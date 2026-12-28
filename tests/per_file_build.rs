@@ -1681,6 +1681,90 @@ fn a_lone_member_of_a_call_cycle_walks_its_bodies_as_the_whole_build_does() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-Order` (loft#3144) — a call takes the text buffer its callee got after the second pass
+/// at the same place in a file built alone as in the whole build.  `a::pu` and `pin` call each
+/// other, so `pu` gets its buffer once both passes are done, and its callers get theirs at the
+/// end of their variables; the header says so (`@fact … late_text`), and `b`, built alone, reads
+/// `pu` without the buffer until then.  Answers by hand: `three(3)` = "a3" in `r.t`; `w` =
+/// `two(1)` "a1", "-", `three(2)` = "p2" and `pu(1)`'s "a1"; `qu(5)` = `three(2)` "p2a1", `w`,
+/// `r.t` and `pu(4)`'s "a4".
+/// @falsified-at: 351a6b769f — `b`'s unit built alone differs from its cut: the callers' buffers
+/// are numbered before the records the parse makes.
+#[test]
+fn a_call_takes_a_late_text_buffer_where_the_whole_build_gives_it() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("late_text");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            r#"pub fn pu(n: integer) -> text {
+  seen: vector<integer> = [];
+  pin(n, seen)
+}
+fn pin(n: integer, seen: &vector<integer>) -> text {
+  if n <= 0 { return ""; }
+  seen += [n];
+  if n == 2 { return "p{n}{pu(n - 1)}"; }
+  "a{n}"
+}
+pub fn two(n: integer) -> text { pu(n) }
+pub fn three(n: integer) -> text { two(n) }
+pub struct R { pub v: vector<integer>, pub t: text }
+pub fn rec(n: integer) -> R { R { v: [n], t: three(n) } }
+"#,
+        ),
+        (
+            "lib/b.loft",
+            r#"use a;
+pub fn qu(n: integer) -> text {
+  s: vector<integer> = [n];
+  r = a::rec(3);
+  w = "{a::two(1)}-{a::three(n - 3)}";
+  if n > 3 { return "{a::three(len(s) + 1)}{w}{r.t}{a::pu(4)}"; }
+  a::three(n)
+}
+"#,
+        ),
+        (
+            "whole.loft",
+            "use b;\nfn main() {\n  println(b::qu(5));\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "p2a1a1-p2a1a3a4",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["a", "b"] {
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[("LOFT_PLACE_OVER_PARSED", "1")],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 B8) — a lone job reads a placed partner the
 /// whole build's walk reads later as unread, as the whole build does.  `p::f`'s early
 /// `return q::g(n)` calls a function on its call cycle that the whole build reads after `f`,
@@ -4683,7 +4767,9 @@ pub fn two(o: &text, n: integer) {
 /// differ: a generator's frame carries its function's number in names only this unit uses
 /// (`unnumbered`), and `type_of` reads rows the unit holds beside the numbers it asks them by,
 /// so it has no body here.
-/// @falsified-at 6c79227c55: `loft_drop_enter`'s type and the parse table differ.
+/// @falsified-at 6c79227c55: `loft_drop_enter`'s type and the parse table differ.  6d412263e4: a
+/// unit with `f_castv` alone differs in the parse table (loft#3233: a text cast to a vector
+/// answered an empty one once another file declared a type).
 #[test]
 fn a_librarys_unit_holds_no_number_of_the_program_it_was_built_for() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -4817,6 +4903,7 @@ pub fn f_coal(n: integer) -> integer { f: fn(integer) -> integer = a1; f = num; 
 pub fn f_match(n: integer) -> integer { f = match n { 1 => a1, _ => num }; f(n) }
 pub fn f_parse2(n: integer) -> integer { p = Pk.parse("{{a:4}}"); p.a }
 pub fn f_parsev(n: integer) -> integer { p = Pv.parse("{{v:[1,2]}}"); len(p.v) }
+pub fn f_castv(n: integer) -> integer { len("[{{a:1}},{{a:2}}]" as vector<Pk>) + n }
 pub fn f_fmts(n: integer) -> integer { p = Pk { a: n, b: "z" }; len("{p}") }
 pub fn f_fmtj(n: integer) -> integer { p = Pv { v: [n] }; len("{p:j}") }
 pub fn f_fmte(n: integer) -> integer { c = Blue; len("{c}") }

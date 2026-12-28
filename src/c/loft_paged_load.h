@@ -50,6 +50,7 @@ static int loft_pg_begin(loft_cx *cx, loft_pg *r, loft_ref local, loft_str path,
     cx->gate_paged = 1;
     cx->gate_trie_v1 = 0;
     cx->gate_legacy_nul = 0;
+    cx->gate_lost = 0;
 #ifdef LOFT_NET
     int ok = known == 0xFFFF || (url ? loft_net_gate(cx, p, sc, 0, 0, 0) : loft_image_gate(cx, p, sc, 0, 0));
 #else
@@ -71,10 +72,14 @@ static int loft_pg_begin(loft_cx *cx, loft_pg *r, loft_ref local, loft_str path,
         loft_pg_refuse(cx, p, refusal);
         ok = 0;
     }
+    r->lost = cx->gate_lost;
+    cx->gate_lost = 0;
     if (!ok) loft_pg_close(cx, r);
     else {
         r->trie_v1 = cx->gate_trie_v1;
         r->legacy_nul = cx->gate_legacy_nul;
+        r->path = p;
+        p = 0;
     }
     free(p);
     return ok;
@@ -293,6 +298,61 @@ static uint32_t loft_pg_copy_vector(loft_cx *cx, loft_pg *r, const loft_tdesc *T
     return nrec;
 }
 
+#ifdef LOFT_UPGRADE
+/* The entry of type `tp` at `at`, just read, given what the null it holds owes; 0, refused. */
+static int loft_pg_lost_fill(loft_cx *cx, loft_pg *r, loft_ref at, uint16_t tp) {
+    loft_ub why = { 0, 0, 0 };
+    int ok = loft_lost_fill(cx, (const loft_lost *) r->lost, r->path, at, tp, &why);
+    if (!ok) loft_pg_refuse(cx, r->path, loft_ub_str(cx, &why));
+    loft_ub_free(cx, &why);
+    return ok;
+}
+#endif
+
+/* Stores::paged_nulls_fill: can every entry of `at`, each a record and the place in it, be given
+ * what it needs?  Asked before the first is filed, of copies in a store of their own; 0, refused by
+ * the field's name, where one cannot. */
+static int loft_pg_nulls_fill(loft_cx *cx, loft_pg *r, const loft_tdesc *T, const loft_u32s *at, uint16_t content) {
+#ifdef LOFT_UPGRADE
+    const loft_lost *lost = (const loft_lost *) r->lost;
+    if (!lost || !loft_lost_refusable(lost)) return 1;
+    uint32_t bytes = T[content].size, words = (8 + bytes + 7) / 8;
+    uint16_t nr = loft_store_scratch(cx, words);
+    int fits = 1;
+    uint8_t *buf = (uint8_t *) malloc((size_t) bytes + 4);
+    if (!buf) { fputs("loft: out of memory\n", stderr); abort(); }
+    for (size_t i = 0; fits && i + 1 < at->n; i += 2) {
+        if (at->p[i] == 0) continue;
+        r->taken = 0;
+        loft_ref e = { nr, loft_st_claim(cx, &cx->stores[nr], words), 8, 0 };
+        loft_zero_fill(cx, &cx->stores[nr], e.rec);
+        loft_pg_read(cx, r, (uint64_t) at->p[i] * 8 + at->p[i + 1], buf, bytes);
+        memcpy(loft_at(cx, &cx->stores[nr], e.rec, e.pos), buf, bytes);
+        loft_pg_relocate(cx, r, T, nr, e.rec, e.pos, content);
+        fits = loft_pg_lost_fill(cx, r, e, content);
+    }
+    free(buf);
+    loft_store_drop(cx, nr);
+    return fits;
+#else
+    (void) T;
+    (void) at;
+    (void) content;
+    return 1;
+#endif
+}
+
+static int loft_pg_nulls_fill_records(loft_cx *cx, loft_pg *r, const loft_tdesc *T, const loft_u32s *found, uint16_t content) {
+    loft_u32s at = loft_u32s_new(cx, found->n * 2);
+    for (size_t i = 0; i < found->n; i++) {
+        loft_u32s_push(cx, &at, found->p[i]);
+        loft_u32s_push(cx, &at, 8);
+    }
+    int fits = loft_pg_nulls_fill(cx, r, T, &at, content);
+    free(at.p);
+    return fits;
+}
+
 /* Stores::copy_entry: the located entry `(src_rec, src_pos)` copied into `local` — a hash entry
  * into a slot the local table hands out, a tree's into a record of its own — its pointers
  * relocated, and filed by the collection's own insert. */
@@ -326,14 +386,20 @@ static int loft_pg_copy_entry(loft_cx *cx, loft_pg *r, const loft_tdesc *T, loft
     }
     free(buf);
     loft_pg_relocate(cx, r, T, local.store_nr, e.rec, e.pos, content);
+#ifdef LOFT_UPGRADE
+    /* A null the stored field had room for and this one has not becomes the default, before the
+     * entry is filed under its key. */
+    if (r->lost && !loft_pg_lost_fill(cx, r, e, content)) return 0;
+#endif
     if (kind == LOFT_PG_HASH) (void) loft_h_add(cx, local, e, keys, nk);
     else loft_rx_add(cx, local, e.rec, keys, nk, kind == LOFT_PG_TRIE);
     return 1;
 }
 
-/* Stores::load_one: one key located — a hash by its digest, a trie by its text — and copied. */
-static int loft_pg_load_one(loft_cx *cx, loft_pg *r, const loft_tdesc *T, loft_ref local, uint16_t content, const loft_key *keys, int nk,
-                            int kind, const loft_kv *kv) {
+/* Stores::locate_one: one key's entry — a hash's by its digest, a trie's by its text — as its
+ * record, 0 where the key is absent, and the place in it. */
+static uint32_t loft_pg_locate_one(loft_cx *cx, loft_pg *r, loft_ref local, const loft_key *keys, int kind, const loft_kv *kv,
+                                   uint32_t *at) {
     uint32_t rec = 0, pos = 0;
     if (kind == LOFT_PG_HASH) {
         rec = loft_pg_hash_find(cx, r, local.rec, local.pos, kv, 1, keys, &pos);
@@ -341,7 +407,8 @@ static int loft_pg_load_one(loft_cx *cx, loft_pg *r, const loft_tdesc *T, loft_r
         rec = loft_pg_trie_find(cx, r, local.rec, local.pos, kv->s, keys);
         pos = 8;
     }
-    return rec != 0 && loft_pg_copy_entry(cx, r, T, local, content, keys, nk, kind, rec, pos);
+    *at = pos;
+    return rec;
 }
 
 /* store_load_key / store_load_keys / store_load_key_text / store_load_keys_text: each key's
@@ -353,7 +420,16 @@ static loft_word loft_pg_load_keys_as(loft_cx *cx, const loft_tdesc *T, loft_ref
     loft_pg r;
     int64_t loaded = 0;
     if (!loft_pg_begin(cx, &r, local, path, sc, refusal)) return 0;
-    for (int64_t i = 0; i < n; i++) loaded += loft_pg_load_one(cx, &r, T, local, content, keys, nk, kind, &kv[i]);
+    loft_u32s at = loft_u32s_new(cx, (size_t) n * 2);
+    for (int64_t i = 0; i < n; i++) {
+        uint32_t pos;
+        loft_u32s_push(cx, &at, loft_pg_locate_one(cx, &r, local, keys, kind, &kv[i], &pos));
+        loft_u32s_push(cx, &at, pos);
+    }
+    if (loft_pg_nulls_fill(cx, &r, T, &at, content))
+        for (size_t i = 0; i < at.n; i += 2)
+            loaded += at.p[i] != 0 && loft_pg_copy_entry(cx, &r, T, local, content, keys, nk, kind, at.p[i], at.p[i + 1]);
+    free(at.p);
     if (label) {
         char head[256];
         if (strcmp(label, "store_load_key_text") == 0 && n == 1 && kv[0].kind == LOFT_KV_TEXT)
@@ -419,7 +495,8 @@ static int64_t loft_pg_load_prefix(loft_cx *cx, const loft_tdesc *T, loft_ref lo
     if (t != 0) {
         loft_u32s found = loft_u32s_new(cx, 16);
         loft_prx_prefix_walk(cx, &r, t, keys, pre, limit < 0 ? SIZE_MAX : (size_t) limit, &found);
-        for (size_t i = 0; i < found.n; i++) loaded += loft_pg_copy_entry(cx, &r, T, local, content, keys, nk, LOFT_PG_TRIE, found.p[i], 8);
+        size_t n = loft_pg_nulls_fill_records(cx, &r, T, &found, content) ? found.n : 0;
+        for (size_t i = 0; i < n; i++) loaded += loft_pg_copy_entry(cx, &r, T, local, content, keys, nk, LOFT_PG_TRIE, found.p[i], 8);
         free(found.p);
     }
     char head[256];
@@ -461,7 +538,8 @@ static int64_t loft_pg_load_box_kv(loft_cx *cx, const loft_tdesc *T, loft_ref lo
             loft_rx_corners(cx, nk, fa, ta, qlo, qhi);
             loft_u32s found = loft_u32s_new(cx, 16);
             loft_prx_box_walk(cx, &r, tree, keys, nk, qlo, qhi, limit < 0 ? SIZE_MAX : (size_t) limit, &found);
-            for (size_t i = 0; i < found.n; i++)
+            size_t n = loft_pg_nulls_fill_records(cx, &r, T, &found, content) ? found.n : 0;
+            for (size_t i = 0; i < n; i++)
                 loaded += loft_pg_copy_entry(cx, &r, T, local, content, keys, nk, LOFT_PG_RADIX, found.p[i], 8);
             free(found.p);
         }
@@ -514,7 +592,13 @@ static int64_t loft_pg_load_range(loft_cx *cx, const loft_tdesc *T, loft_ref loc
             if (loft_pg_key_cmp(cx, &r, &khi, 1, inner, 8 + i * esize, keys) < 0) break;
             loft_u32s_push(cx, &at, 8 + i * esize);
         }
-        count = (uint32_t) at.n;
+        loft_u32s each = loft_u32s_new(cx, at.n * 2);
+        for (size_t i = 0; i < at.n; i++) {
+            loft_u32s_push(cx, &each, inner);
+            loft_u32s_push(cx, &each, at.p[i]);
+        }
+        count = loft_pg_nulls_fill(cx, &r, T, &each, content) ? (uint32_t) at.n : 0;
+        free(each.p);
         if (count != 0) {
             loft_store_t *s = &cx->stores[local.store_nr];
             uint32_t words = (8 + count * esize + 7) / 8, vec;
@@ -527,6 +611,12 @@ static int64_t loft_pg_load_range(loft_cx *cx, const loft_tdesc *T, loft_ref loc
                 for (uint32_t b = 0; b + 4 <= esize; b += 4) loft_set_u32(cx, s, vec, dst + b, loft_pg_u32(cx, &r, inner, at.p[i] + b));
                 loft_pg_relocate(cx, &r, T, local.store_nr, vec, dst, content);
             }
+#ifdef LOFT_UPGRADE
+            for (uint32_t i = 0; r.lost && i < count; i++) {
+                loft_ref el = { local.store_nr, vec, 8 + i * esize, 0 };
+                (void) loft_pg_lost_fill(cx, &r, el, content);
+            }
+#endif
         }
         free(at.p);
     }

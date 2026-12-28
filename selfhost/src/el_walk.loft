@@ -17,6 +17,7 @@
 
 use el;
 use el_diag;
+use ir;
 use syntax::*;
 
 // An item the walk reads: its file's source times `AT`, plus its node in that file.
@@ -245,6 +246,19 @@ pub fn note_item(e: el::El, item: integer, seq: integer) {
     },
     _ => {}
   }
+}
+
+// `Parser::body_unread` (`@FR-O-Borrow-Final`): on the body sweep, is `d` a function whose body
+// this walk has not read yet?  Its signature is declared, but what it returns is not.  A
+// recursive call is none: the function's own return is the one being read.
+pub fn body_unread(e: el::El, d: integer) -> boolean {
+  e.header_sweep == 2 && d != e.context && !e.pass1_ended.contains(d) && e.walk_fns[d] != null
+}
+
+// Is callee `d` native, a function with no loft body at all?  One whose body this walk has not
+// read yet has no code either, and is none.
+pub fn native_here(e: el::El, d: integer) -> boolean {
+  !body_unread(e, d) && ((el::def(e, d).code[0] ?? ir::NdNull) is NdNull)
 }
 
 // `Parser::walk_rank`: between the sweeps, each indexed function's group, each group's members and

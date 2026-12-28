@@ -145,6 +145,8 @@ unchanged is copied raw.
 | field added | its default: a constant is written directly; an expression runs over the upgraded record after the carried fields, so it may read `$` |
 | field removed | not copied, nor the heap it owned |
 | number widened (narrow to wide integer, single to double float) | converted; a null stays null (`@FR-L-Null`) |
+| a field, a list's elements or a tuple's member lost its `?` | a stored value stays; a stored null becomes the default a constructor gives (`@FR-L-Upgrade-Null`) |
+| a struct field gained a `?` (`S` to `S?`) | holds what is stored |
 | number narrowed, a field's kind changed | **refused**, naming the field and both types |
 | a field now holds a type of another name | **refused**, naming both types; a library qualifier one side lacks (`assets::Scene` / `Scene`) is the same name — the qualifier only tells two libraries' same-named types apart in one program, so a store written beside a second `Scene` names it differently from a program that loads one, and the fields decide |
 | a type that holds itself (`next: N?`) changes | each value held in a record of its own is converted, chain by chain |
@@ -180,7 +182,7 @@ struct Item {                          // v2 of { id, label, price }
 | `store_load` | converted in memory; the file is left as it is |
 | `store_load_url`, `store_load_url_trusted` | converted in memory, after the pin is checked; the sidecar is `<url>.dschema` over the same transport |
 | `swap_world` on a live build swap | the running world converts into the new build's types |
-| the working-set loaders above | refused (`refuse_paged`, so the program can read the refusal back) |
+| the working-set loaders above | refused (`refuse_paged`, so the program can read the refusal back); a field that lost its `?` and kept its layout (`integer?` to `integer`) loads, each entry given its defaults as it is copied (`paged_nulls.rs`), and a load that needs a computed default is refused before it files anything |
 | `loft layout upgrade <program> <store>…` | the FILE is upgraded in place: written beside, swapped in, the original kept as `<path>.old` (a later upgrade replaces it) |
 
 An image with no sidecar is refused too: nothing records the layout it was written with
@@ -210,12 +212,12 @@ It runs on every record of `Item` converted from a store older than the program,
 fields carried by name and the added fields' defaults; `old` is filled by name from the stored
 record, and a field the stored record lacks takes its default, as an omitted field does in a constructor.
 
-A field that loses its `?` needs a value where the store holds null, and only the routine can
-give it one (`@FR-L-Upgrade-Null`).  Declare the field with its `?` in `old`, and the routine is
-asked: `item.score = old.score ?? -1`.  Until it writes, a stored null is the field's default,
-and a routine that never writes the field is reported (`upgrade-null-dropped`).
-Without such a routine a narrow number (`i32?`) is refused, and a type whose layout has room for
-null (`integer?`, `text?`) is read as it is, null included.
+A field that loses its `?` needs no routine: a stored null becomes the field's default
+(`@FR-L-Upgrade-Null`), so a good default in the struct is all most changes ask.  The load converts
+in memory and leaves the file as it is, so every load converts again until the program writes the
+store or `loft layout upgrade` does.  A routine gives it another value:
+declare the field with its `?` in `old`, and `item.score = old.score ?? -1` stands over the default.
+A routine that declares it so and never writes the field is reported (`upgrade-null-dropped`).
 
 `[package] data_compatible_with = "2.0"`
 refuses stores written before 2.0 (retiring the routine's older branches), and

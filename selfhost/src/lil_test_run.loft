@@ -14,6 +14,7 @@
 // with store-watermark isolation, void-return leak checks, `@EXPECT_FAIL`, `@IGNORE`, and
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
+use lil_exit;
 use lex;
 use syntax;
 use el;
@@ -64,6 +65,7 @@ use lex_syntax_diag;
 use el_diag;
 use post_scope_lints;
 use sandbox;
+use sandbox_policy;
 use lil_test_ann;
 use lil_test_diag;
 use debug_log;
@@ -554,7 +556,7 @@ pub fn compile_bundle_with_placed(
   active_src = if des.ok { des.source } else { raw_src };
   rep.is_script = des.ok || ann.script;
   libs = resolve_libs(f, cli_libs, cli_project, ann);
-  sb_cfg = sandbox::policy_of(f);
+  sb_cfg = sandbox_policy::policy_of(f);
   if sb_cfg.active {
     rep.sandbox_policy_seen = true;
   }
@@ -647,7 +649,7 @@ pub fn compile_bundle_with_placed(
         with_headers = per_file::write_dir() != "" || (env_variable("LOFT_CHECK_HEADERS") ?? "") != "";
         bodies: hash<header_write::ParseBody[d]> = [];
         if with_headers {
-          bodies = header_write::parse_bodies(b);
+          bodies = header_write::parse_bodies(b, e.placed);
         }
         sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
         if len(sr) > 0 {
@@ -1075,15 +1077,11 @@ pub fn empty_placed_state() -> per_file::PlacedState {
   per_file::empty_placed_state()
 }
 
-pub fn worse_exit_code(a: integer, b: integer) -> integer {
-  worse_exit(a, b)
-}
-
 // Whether a `[sandbox]` policy governs `prog_path`, asked before the build is chosen: a sandboxed
 // program is built whole, from the bodies admission judges (`@FR-Cap-Deny`).
 pub fn is_sandboxed(prog_path: text) -> boolean {
   // The policy is looked for upwards from the program, which a bare file name gives no start.
-  sandbox::policy_of(canonical_path(prog_path)).active
+  sandbox_policy::policy_of(canonical_path(prog_path)).active
 }
 
 pub fn compile_for_cli(
@@ -1453,7 +1451,7 @@ pub fn run_sandbox_check(std: ir::Bundle, prog_path: text, cli_libs: vector<text
     for r in refused { eprintln(r); }
     return 1;
   }
-  println(if rep.sandbox_checked { "Admitted: no admission violations.\n{rep.complexity}" } else { sandbox::nothing_designated(canonical_path(prog_path)) });
+  println(if rep.sandbox_checked { "Admitted: no admission violations.\n{rep.complexity}" } else { sandbox_policy::nothing_designated(canonical_path(prog_path)) });
   0
 }
 
@@ -1603,7 +1601,7 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
     total_fail += rep.failed;
     if rep.failed > 0 || rep.stop_code != 0 {
       files_failed += 1;
-      worst = worse_exit(worst, rep.exit);
+      worst = lil_exit::worst(worst, rep.exit);
       if rep.stop_code >= 2 && first_stop == 0 {
         first_stop = rep.stop_code;
       }
@@ -1635,19 +1633,11 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
   if len(specs) == 1 && first_stop >= 2 {
     return first_stop;
   }
-  if files_failed > 0 { worse_exit(worst, 1) } else { 0 }
+  if files_failed > 0 { lil_exit::worst(worst, 1) } else { 0 }
 }
 
 // The code a run with outcomes `a` and `b` exits with (@C200,
 // @F48).
-fn exit_rank(code: integer) -> integer {
-  if code == 0 { 0 } else if code == 101 { 6 } else if code == 3 { 5 } else if code == 4 { 4 } else if code == 124 { 3 } else if code == 2 { 2 } else { 1 }
-}
-
-fn worse_exit(a: integer, b: integer) -> integer {
-  if exit_rank(b) > exit_rank(a) { b } else { a }
-}
-
 pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean) -> integer {
   run_pure_batch_full(std_path, inputs, cli_libs, cli_project, leak_check, no_warnings, deny_warnings, false)
 }

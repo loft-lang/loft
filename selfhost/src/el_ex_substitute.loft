@@ -660,6 +660,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
     NdBlock { block } => ir::NdBlock { block: [substitute_block(e, block[0], h, bound)] },
     NdLoop { block } => ir::NdLoop { block: [substitute_block(e, block[0], h, bound)] },
     NdInsert { items } => ir::NdInsert { items: substitute_all_code(e, items, h, bound) },
+    NdParallel { arms } => ir::NdParallel { arms: substitute_all_code(e, arms, h, bound) },
     NdSet { var, inner } => ir::NdSet { var: var, inner: substitute_code(e, inner, h, bound) },
     NdReturn { inner } => ir::NdReturn { inner: substitute_code(e, inner, h, bound) },
     NdIf { cond, t, f } => ir::NdIf { cond: substitute_code(e, cond, h, bound), t: substitute_code(e, t, h, bound), f: substitute_code(e, f, h, bound) },
@@ -803,6 +804,7 @@ pub fn retarget_trim(n: ir::Node, from: integer, to: integer, max_args: integer,
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: retarget_all_trim(items, from, to, max_args, dropped) },
+    NdParallel { arms } => ir::NdParallel { arms: retarget_all_trim(arms, from, to, max_args, dropped) },
     NdSet { var, inner } => ir::NdSet { var: var, inner: retarget_trim(inner, from, to, max_args, dropped) },
     NdReturn { inner } => ir::NdReturn { inner: retarget_trim(inner, from, to, max_args, dropped) },
     NdIf { cond, t, f } => ir::NdIf { cond: retarget_trim(cond, from, to, max_args, dropped), t: retarget_trim(t, from, to, max_args, dropped), f: retarget_trim(f, from, to, max_args, dropped) },
@@ -883,6 +885,7 @@ fn reconcile_call_node(e: el::El, f: ir::Function, n: ir::Node, ref_def: integer
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for c in items { reconcile_call_node(e, f, c, ref_def, promoted) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for c in arms { reconcile_call_node(e, f, c, ref_def, promoted) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
     NdReturn { inner } => ir::NdReturn { inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
     NdIf { cond, t, f: fn_ } => ir::NdIf { cond: reconcile_call_node(e, f, cond, ref_def, promoted), t: reconcile_call_node(e, f, t, ref_def, promoted), f: reconcile_call_node(e, f, fn_, ref_def, promoted) },
@@ -914,6 +917,7 @@ fn init_promoted_text_refs(n: ir::Node, promoted: vector<integer>) -> ir::Node {
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for c in items { init_promoted_text_refs(c, promoted) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for c in arms { init_promoted_text_refs(c, promoted) }] },
     _ => n
   }
 }
@@ -1363,6 +1367,7 @@ pub fn strip_rebind(e: el::El, n: ir::Node, p: integer, orig: integer) -> ir::No
       ir::NdBlock { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: without_witness(e, items, p, orig) },
+    NdParallel { arms } => ir::NdParallel { arms: without_witness(e, arms, p, orig) },
     NdLoop { block } => {
       bl = block[0]!;
       bl.operators = strip_rebind_all(e, bl.operators, p, orig);

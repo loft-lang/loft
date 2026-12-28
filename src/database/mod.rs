@@ -11,6 +11,10 @@ mod equality;
 mod field_groups;
 mod image_sound;
 mod layout_parse;
+#[cfg(paged_store)]
+mod paged_nulls;
+#[cfg(paged_store)]
+pub(crate) use paged_nulls::LostNulls;
 mod release;
 pub use release::{Release, version_triple};
 mod upgrade;
@@ -180,6 +184,15 @@ pub struct Field {
     /// read from a document has only this row to be held to ([`Stores::number_fits`]).  Carried
     /// like `nullable`, never RENDERED.
     pub range: Option<NumberRange>,
+    /// `@FR-L-Upgrade-Null` — which elements of a collection field were DECLARED nullable: bit
+    /// `n` for those `n + 1` levels in (`vector<integer?>` is 1, `vector<vector<text?>>` is 2),
+    /// eight levels at most.  A collection's row does not say it, for the reason `nullable`
+    /// gives.  Carried like `nullable`, never RENDERED.
+    pub elem_null: u8,
+    /// `@FR-L-Upgrade-Null` — whether the declared default is one the program computes
+    /// (`integer = $.id * 10`), which no loader that reads page by page can write.  Carried like
+    /// `nullable`, never RENDERED.
+    pub computed: bool,
     pub(self) other_indexes: Vec<u16>, // For now only fields on the same record
 }
 
@@ -260,6 +273,8 @@ impl Field {
             nullable,
             target,
             range: None,
+            elem_null: 0,
+            computed: false,
             other_indexes,
         }
     }

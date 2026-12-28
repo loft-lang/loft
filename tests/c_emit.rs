@@ -2508,11 +2508,14 @@ fn the_c_store_allocator_places_every_record_where_store_does() {
         }
         pos += words;
     }
-    let mut c = String::from(
+    let mut c = String::from(include_str!("../src/c/loft_os.h"));
+    c.push_str(
         "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
     );
     c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cc.h"));
     c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_text.h"));
     c.push_str(include_str!("../src/c/loft_store.h"));
     c.push_str(
         r#"
@@ -2617,11 +2620,14 @@ fn a_store_grows_by_the_same_step_on_both_runtimes() {
         // The request fits and the step does not.
         (200_000_000, 200_000_001, narrow, None),
     ];
-    let mut c = String::from(
+    let mut c = String::from(include_str!("../src/c/loft_os.h"));
+    c.push_str(
         "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
     );
     c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cc.h"));
     c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_text.h"));
     c.push_str(include_str!("../src/c/loft_store.h"));
     c.push_str("int main(void) {\n");
     let mut want = String::new();
@@ -2762,12 +2768,15 @@ fn a_store_bound_to_a_file_holds_the_same_bytes_on_both_runtimes() {
     for f in [&rust_file, &c_file] {
         let _ = fa::remove_file(f);
     }
-    let mut c = String::from(
+    let mut c = String::from(include_str!("../src/c/loft_os.h"));
+    c.push_str(
         "#if !defined(_WIN32)\n#define _POSIX_C_SOURCE 200809L\n#define LOFT_POSIX_HOST 1\n#endif\n\
          #include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
     );
     c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cc.h"));
     c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_text.h"));
     c.push_str(include_str!("../src/c/loft_store.h"));
     c.push_str("#if defined(_WIN32)\n#include <windows.h>\n#endif\n");
     c.push_str(include_str!("../src/c/loft_mapped.h"));
@@ -3840,11 +3849,14 @@ fn a_growth_past_the_word_count_stops_the_c() {
         eprintln!("skipped: no cc on PATH");
         return;
     }
-    let mut c = String::from(
+    let mut c = String::from(include_str!("../src/c/loft_os.h"));
+    c.push_str(
         "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
     );
     c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cc.h"));
     c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_text.h"));
     c.push_str(include_str!("../src/c/loft_store.h"));
     c.push_str(
         "\nint main(void) {\n    loft_cx *cx = &loft_main_cx;\n    loft_store_t s;\n    memset(&s, 0, sizeof s);\n    \
@@ -10713,7 +10725,11 @@ fn a_kept_record_handover_asks_only_the_names_that_can_hold_the_record() {
            a = fn(q: integer) -> integer { q + k };\n\
            b = fn(q: integer) -> integer { q * k };\n\
            y = if c { a } else { b };\n\
-           for i in 0..3 { g = fn(q: integer) -> integer { y(q) * 10 + i }; if i == 1 { found = g; } }\n\
+           n = y(1);\n\
+           for i in 0..3 {\n\
+             g = fn(q: integer) -> integer { if c { a(q) * 10 + n + i } else { b(q) } };\n\
+             if i == 1 { found = g; }\n\
+           }\n\
            found\n\
          }\n\
          fn main() { f = chosen(4, true); println(\"{f(3)}\"); }\n",

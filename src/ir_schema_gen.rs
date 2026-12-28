@@ -873,6 +873,9 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t89, "target", 0);
     let vec_range = db.vector(t0);
     db.field(t89, "range", vec_range);
+    let levels = db.byte(0, false);
+    db.field(t89, "elem_null", levels);
+    db.field(t89, "computed", t4);
     let t140 = db.vector(t9);
     let _ = t140; // may be unused
     db.field(t90, "nr", 0);
@@ -1050,6 +1053,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t112, "consts", vec_consts);
     let vec_tail_self_admitted = db.vector(t0);
     db.field(t112, "tail_self_admitted", vec_tail_self_admitted);
+    db.field(t112, "target", 0);
     let t145 = db.vector(t111);
     let _ = t145; // may be unused
     let t146 = db.vector(t113);

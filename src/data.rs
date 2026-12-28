@@ -255,6 +255,14 @@ impl DefIndex {
         self.by_name.get(name).map(|b| b.first.1)
     }
 
+    /// Every definition `name` is bound to, whichever source binds it.
+    pub(crate) fn every(&self, name: &str) -> impl Iterator<Item = u32> + '_ {
+        self.by_name
+            .get(name)
+            .into_iter()
+            .flat_map(|b| b.iter().map(|(_, nr)| nr))
+    }
+
     /// Bound in ANY source.
     pub(crate) fn contains_name(&self, name: &str) -> bool {
         self.by_name.contains_key(name)
@@ -692,6 +700,25 @@ impl Value {
         }
     }
 
+    /// The local the node itself names, its children apart: a walk reaches the node under a
+    /// `Span` by itself, and every other node names none, or only through a child.  A function
+    /// value that keeps nothing (`FnRef` at `u16::MAX`) names no local either.
+    #[must_use]
+    pub fn frame_var(&self) -> Option<u16> {
+        match self {
+            Value::FnRef(_, u16::MAX, _) => None,
+            Value::Var(v)
+            | Value::Set(v, _)
+            | Value::CallRef(v, _)
+            | Value::FnRef(_, v, _)
+            | Value::FnRefDnr(v)
+            | Value::TupleGet(v, _)
+            | Value::TuplePut(v, _, _)
+            | Value::Iter(v, ..) => Some(*v),
+            _ => None,
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,
@@ -741,7 +768,7 @@ impl Value {
                 b.renumber_frame_var(from, to);
                 c.renumber_frame_var(from, to);
             }
-            Value::TupleGet(v, _) => {
+            Value::TupleGet(v, _) | Value::FnRefDnr(v) => {
                 if *v == from {
                     *v = to;
                 }
@@ -3369,10 +3396,12 @@ impl Type {
             }
             // `__nullable<R>` is how a list or a field stores the `R?` the author wrote.
             Type::Enum(t, _, _) | Type::Reference(t, _)
-                if source
-                    && let Some(payload) = data.nullable_payload_struct(*t) =>
+                if source && let Some(payload) = data.nullable_payload_struct(*t) =>
             {
-                format!("{}?", Type::Reference(payload, Deps::none()).render(data, true))
+                format!(
+                    "{}?",
+                    Type::Reference(payload, Deps::none()).render(data, true)
+                )
             }
             // A `__tuple<…>` RECORD is how `(T-Ref-Rep)` stores the tuple a record-backed `&(…)`
             // names; the author wrote the TUPLE, so a message shows `(integer, text)` and not the
@@ -5223,7 +5252,8 @@ pub struct Definition {
     pub type_params: Vec<u32>,
     /// @PLN165 D3 — the type template this struct was minted from (`Box<integer>` → `Box`), or
     /// `u32::MAX`.  A stored fact: reading it back out of the instance's NAME is the decoder
-    /// problem finding 3 names.
+    /// problem finding 3 names.  For an arm of a `parallel` block, the function it was taken
+    /// from (`scopes::arm_bodies`).
     pub instance_of: u32,
     /// @PLN165 D3 — the instance's type arguments, in the template's header order.
     pub instance_args: Vec<Type>,
@@ -5316,7 +5346,8 @@ pub struct Definition {
 }
 
 impl Definition {
-    /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), or a
+    /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), an arm of a
+    /// `parallel` block (`__arm_*`), or a
     /// default value lowered into a function of its own (`__dflt_*`, loft#699 for a parameter,
     /// loft#703 for a field).  Never an entry point or a test, whatever its signature: a
     /// default's function has no parameter when its value reads none, and every runner that
@@ -5327,6 +5358,7 @@ impl Definition {
     pub fn is_compiler_written_fn(&self) -> bool {
         self.label().starts_with("n___lambda_")
             || self.label().starts_with("n___dflt_")
+            || self.label().starts_with("n___arm_")
             || self.label() == "n___par_template"
     }
 
@@ -6656,6 +6688,44 @@ pub const PARAMS_REBINDS_OWNED: u8 = 1;
 /// … writes whole (a reassignment, or a record copied into a `&` place).
 pub const PARAMS_WHOLE_WRITES: u8 = 2;
 
+/// When and how a function's text answer got a buffer of its caller's after the second pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LateText {
+    /// The round of `Parser::after_pass2`'s loop that gave it, from 1.
+    pub round: u16,
+    /// The buffer's place among the parameters.
+    pub attr: u16,
+    /// The parameters the answer borrowed before.
+    pub borrows: Vec<u16>,
+}
+
+impl LateText {
+    /// As a header's `@fact` holds it: `<round> <place> <borrowed parameter>…`.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let mut out = format!("{} {}", self.round, self.attr);
+        for b in &self.borrows {
+            out.push(' ');
+            out.push_str(&b.to_string());
+        }
+        out
+    }
+
+    /// [`Self::encode`] read back; `None` for a text that is not one.
+    #[must_use]
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut parts = text.split(' ').map(|n| n.parse::<u16>().ok());
+        let round = parts.next()??;
+        let attr = parts.next()??;
+        let borrows = parts.collect::<Option<Vec<u16>>>()?;
+        Some(Self {
+            round,
+            attr,
+            borrows,
+        })
+    }
+}
+
 #[allow(dead_code)]
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
@@ -6733,6 +6803,15 @@ pub struct Data {
     /// ([`Self::note_swept_borrows`]); for a function placed from its header, only where its
     /// final return has others (`headers::Header::swept`).
     pub swept_borrows: HashMap<u32, Vec<u16>>,
+    /// The functions whose text answer got its hidden buffer after the second pass
+    /// (`Parser::targeted_tret_promotion`): a header names them (`scopes::FACT_LATE_TEXT`).
+    pub late_text: HashMap<u32, LateText>,
+    /// For each of [`Self::late_text`] placed from its header and not yet given its buffer:
+    /// the buffer's parameter and the return type that borrows it ([`Self::withhold_late_text`]).
+    pub withheld_text: HashMap<u32, (Attribute, Type)>,
+    /// The body and variables of each template before a call in it took a late text buffer
+    /// ([`Self::late_text`]).  Its instances were made from that body, so its header holds it.
+    pub templates_before_late_text: HashMap<u32, (Value, crate::variables::Function)>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -8000,6 +8079,9 @@ impl Data {
             returns_elsewhere: HashMap::new(),
             declared_attrs: HashMap::new(),
             swept_borrows: HashMap::new(),
+            late_text: HashMap::new(),
+            withheld_text: HashMap::new(),
+            templates_before_late_text: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
@@ -13586,8 +13668,15 @@ impl Data {
         let elm = tp.without_deps();
         let tp = &elm;
         let fld_tp = Type::Vector(Box::new(tp.clone()), Deps::none());
-        let fld = fld_tp.name(self);
-        if self.def_nr(&fld) == u32::MAX {
+        let mut fld = fld_tp.name(self);
+        let mut named = self.def_nr(&fld);
+        if named != u32::MAX && !self.is_vector_of(named, tp) {
+            // Another type of the element's name has the plain one here: a program's `Ch`
+            // beside a library's.
+            fld = self.apart_vector_name(tp);
+            named = self.def_nr(&fld);
+        }
+        if named == u32::MAX {
             let d = self.add_def(&fld, lexer.pos(), DefType::Vector);
             self.definitions[d as usize].returned = fld_tp;
             let owner = self.type_def_nr(tp);
@@ -14253,6 +14342,23 @@ impl Data {
         }
     }
 
+    /// The `S?` a value has that is read from a slot typed `__nullable<S>`, or `None` for any
+    /// other type.  `LOFT_NO_LAMBDA_ANSWERS_VALUE=1` knows none.
+    #[must_use]
+    pub fn slot_value_type(&self, tp: &Type) -> Option<Type> {
+        if !matches!(tp, Type::Enum(_, true, _))
+            || !self.is_nullable_wrapper(tp)
+            || crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_ANSWERS_VALUE").is_some())
+        {
+            return None;
+        }
+        let payload = self.nullable_struct_payload(tp)?;
+        Some(Type::Optional(Box::new(Type::Reference(
+            payload,
+            Deps::none(),
+        ))))
+    }
+
     /// The two spellings of a nullable STRUCT, compared as one type: `τ?` written by the
     /// author (`Optional(Reference(S))`) against the synthetic enum the field rewrite
     /// produces (`Enum(__nullable<S>, true)`).
@@ -14502,6 +14608,12 @@ impl Data {
             format!("vector<{}>", self.def(d_nr).name)
         };
         let mut v_nr = self.def_nr(&vec_name);
+        if v_nr != u32::MAX && !self.is_vector_of(v_nr, elem) {
+            let apart = self.collection_def_nr(elem);
+            if apart != u32::MAX {
+                v_nr = apart;
+            }
+        }
         if v_nr == u32::MAX {
             v_nr = self.add_def(&vec_name, pos, DefType::Vector);
             self.set_parent(v_nr, d_nr);
@@ -15063,7 +15175,7 @@ impl Data {
         // `@FR-G-Mono` — how a `T?` element is stored is a function of what `T` is bound to, so
         // a template names it by a holder of its own that each instance binds beside `T`.
         if self.is_type_var_placeholder(struct_d) {
-            return Type::Reference(self.element_holder(lexer, struct_d), Deps::none());
+            return Type::Reference(self.element_holder(struct_d), Deps::none());
         }
         // `@C182`, `@FR-L-OutOfLine` — the element of a struct on a size cycle is a link word,
         // `0` when absent (`Data::element_is_link_word`: the vector is an `array`),
@@ -15088,7 +15200,7 @@ impl Data {
     /// The holder an element of `vector<T?>` is written with ([`Self::element_holder_of`]),
     /// minted where there is none.  Its name spells `T?`, so a message shows the type the
     /// author wrote.  A holder answers itself (`@FR-N-Idem`).
-    fn element_holder(&mut self, lexer: &mut Lexer, tv: u32) -> u32 {
+    fn element_holder(&mut self, tv: u32) -> u32 {
         if self.element_holder_var(tv).is_some() {
             return tv;
         }
@@ -15509,15 +15621,64 @@ impl Data {
     /// The DROP sites' own narrow question, and deliberately not [`Type::heap_def_nr`]
     /// widened: that predicate's `Reference | Enum` pattern is written out across the parser,
     /// the scope pass, both backends and the hoist, so widening IT moves all of them at once
-    /// (`formal/heap-history.md` D-heap-13 records the count).  Keyed exactly as `vector_def` keys the
-    /// def it creates — the element's `Type::name`, which is what separates two element DEFS
-    /// that share a spelling (`vector_wrapper_is_per_element_def_not_per_spelling`) — so the
-    /// lookup and the mint cannot disagree, and deps are dropped first because a binding's
-    /// type carries them and the def's name never does.
+    /// (`formal/heap-history.md` D-heap-13 records the count).
+    ///
+    /// Found by the element's DEFINITION, in whichever source recorded it: the passes that ask
+    /// run with the program's source current, where a library's `vector<Ch>` has no name and a
+    /// program's own `Ch` has the same one.  Of several (each source records its own) the first,
+    /// which is one type and one release; one that says its element goes before one only a
+    /// layout named, since a release walks the element.
     #[must_use]
     pub fn collection_def_nr(&self, elem: &Type) -> u32 {
         let bare = Type::Vector(Box::new(elem.without_deps()), Deps::none());
-        self.def_nr(&bare.name(self))
+        let find = |name: &str| {
+            self.def_names
+                .every(name)
+                .filter(|&d| self.def_type(d) == DefType::Vector && self.is_vector_of(d, elem))
+                .min_by_key(|&d| (!matches!(self.def(d).returned, Type::Vector(..)), d))
+        };
+        find(&bare.name(self))
+            .or_else(|| find(&self.apart_vector_name(elem)))
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Is `d`, a definition named as a vector of `elem` is, the vector of that very type — and
+    /// not of another one of its name?  One made for a layout alone ([`Self::check_vector`])
+    /// says its element as its parent.
+    fn is_vector_of(&self, d: u32, elem: &Type) -> bool {
+        match &self.def(d).returned {
+            Type::Vector(held, _) => {
+                Self::element_definition(held) == Self::element_definition(elem)
+            }
+            _ => self.def(d).parent == self.type_def_nr(elem),
+        }
+    }
+
+    /// The one definition an element of type `t` is spelled from, past `?` and nested vectors:
+    /// a record, an enum or a keyed collection's record.
+    fn element_definition(t: &Type) -> Option<u32> {
+        match t.base() {
+            Type::Vector(inner, _) => Self::element_definition(inner),
+            Type::Enum(d, _, _)
+            | Type::Reference(d, _)
+            | Type::Sorted(d, _, _)
+            | Type::Index(d, _, _)
+            | Type::Radix(d, _, _)
+            | Type::Trie(d, _, _)
+            | Type::Hash(d, _, _) => Some(*d),
+            _ => None,
+        }
+    }
+
+    /// The name of a vector of `elem` where another type of the element's name has the plain
+    /// one: the definition's identity behind it, as [`Self::vector_wrapper_name`] does.
+    fn apart_vector_name(&self, elem: &Type) -> String {
+        let mut name = Type::Vector(Box::new(elem.without_deps()), Deps::none()).name(self);
+        if let Some(d) = Self::element_definition(elem) {
+            name.push('#');
+            name.push_str(&self.declared_identity(d));
+        }
+        name
     }
 
     /// The definition key of `type_def`'s synthesized drop cascade —
@@ -16898,6 +17059,54 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
+    }
+
+    /// Take the late text buffer `late` off the declaration of `d`, a function placed from its
+    /// header: the second pass of the whole build read `d`'s callers before `d` had it, and a
+    /// file built alone reads them as that pass did ([`Self::give_late_text`]).
+    pub fn withhold_late_text(&mut self, d: u32, late: LateText) {
+        let k = usize::from(late.attr);
+        let def = &mut self.definitions[d as usize];
+        if k >= def.attributes.len() || self.withheld_text.contains_key(&d) {
+            return;
+        }
+        let buffer = def.attributes.remove(k);
+        def.attr_names.remove(&buffer.name);
+        for at in def.attr_names.values_mut().filter(|at| **at > k) {
+            *at -= 1;
+        }
+        let plain = def
+            .returned
+            .clone()
+            .rewrap_deps(&Deps::attrs(late.borrows.clone()));
+        let full = std::mem::replace(&mut def.returned, plain);
+        self.withheld_text.insert(d, (buffer, full));
+        self.late_text.insert(d, late);
+    }
+
+    /// Give each placed function that got its text buffer in `round` that buffer back, and
+    /// answer them, in the order of their numbers.
+    pub fn give_late_text(&mut self, round: u16) -> Vec<u32> {
+        let mut due: Vec<u32> = self
+            .withheld_text
+            .keys()
+            .copied()
+            .filter(|d| self.late_text[d].round <= round)
+            .collect();
+        due.sort_unstable();
+        for &d in &due {
+            let k = usize::from(self.late_text[&d].attr);
+            if let Some((buffer, full)) = self.withheld_text.remove(&d) {
+                let def = &mut self.definitions[d as usize];
+                for at in def.attr_names.values_mut().filter(|at| **at >= k) {
+                    *at += 1;
+                }
+                def.attr_names.insert(buffer.name.clone(), k);
+                def.attributes.insert(k, buffer);
+                def.returned = full;
+            }
+        }
+        due
     }
 
     /// @PLN253 — the bodies are swept and none is walked for good yet: what each function's

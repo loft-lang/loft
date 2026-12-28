@@ -1426,6 +1426,31 @@ impl Run<'_> {
         }
     }
 
+    /// `@FR-O-Complete`, `@FR-C-Arms` — the arms of a `parallel` block, each on a worker of its own.
+    /// An arm is a call of a function that is followed as any other is (`scopes::arm_bodies`).  An
+    /// arm still written out in this body makes values no release is placed for.
+    pub(super) fn par_arms(&mut self, arms: &[Value]) {
+        for arm in arms {
+            if !matches!(arm.unspan(), Value::Call(..)) {
+                self.find(
+                    "leak",
+                    u32::MAX,
+                    "what an arm of a `parallel` block makes has no release".to_string(),
+                );
+            }
+        }
+    }
+
+    fn par_left(&mut self, how: &str) {
+        let detail = format!("a path reaches {how} with the results of a `par` loop standing");
+        self.par_left_found.insert(super::Finding {
+            kind: "leak",
+            site: u32::MAX,
+            detail: detail.clone(),
+        });
+        self.find("leak", u32::MAX, detail);
+    }
+
     /// Every store that may still be live at an exit is a leak; the graphs judge the same exit
     /// (`shapes_exit`).
     pub(super) fn exit(&mut self, st: &mut State, how: &str) {
@@ -1436,13 +1461,7 @@ impl Run<'_> {
         }
         // `@FR-O-Complete`, loft#3054: an exit that leaves a `par` loop drops its results.
         if !st.par_open.is_empty() {
-            let detail = format!("a path reaches {how} with the results of a `par` loop standing");
-            self.par_left_found.insert(super::Finding {
-                kind: "leak",
-                site: u32::MAX,
-                detail: detail.clone(),
-            });
-            self.find("leak", u32::MAX, detail);
+            self.par_left(how);
         }
         // A store a HIDDEN buffer parameter holds (`OpDatabase(__retbuf)`, `Origin::MintInto`)
         // goes back to the caller through that buffer, which the caller releases: no leak of

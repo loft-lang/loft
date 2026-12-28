@@ -96,5 +96,4 @@ registered	loft#1519	Cited by the Rust unit tests of a vector wrapper's naming (
 registered	loft#956	Cited by a Rust unit test of a keyed collection's diagnostic spelling; the port has no unit tests.
 registered	loft#1411	the port sizes an element through a `&` in the closure file's `type_elm`, which peels the `&`	selfhost/src/el_ex_closure.loft
 registered	@FR-E-Truthy-1	the port owes it: a missing warning (the never-null lints — `redundant-coalesce`, `redundant-null-negation`, `constant-condition` and the two beside them — that ask whether a non-null slot can read null); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#940	the port owes it: a missing warning (`shadowed-by-method`: a library free function whose bare name a standard-library method takes); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@PLN253	the per-file build has no port yet: a cycle member built alone is part of it (@PLN249 B11)

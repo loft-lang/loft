@@ -302,20 +302,32 @@ impl Stores {
         }
     }
 
-    /**
-    Add a new field to a structure
-    # Panics
-    When the field has a position outside the structure size or on a non-structure type.
-    */
-    pub fn field(&mut self, structure: u16, name: &str, content: u16) -> u16 {
-        if content == u16::MAX {
-            return 0;
+    /// Record which elements of collection field `name` are declared nullable
+    /// ([`Field::elem_null`]).
+    pub fn set_field_elem_null(&mut self, structure: u16, name: &str, levels: u8) {
+        if structure != u16::MAX
+            && let Parts::Struct(s) | Parts::EnumValue(_, s) =
+                &mut self.types[structure as usize].parts
+            && let Some(f) = s.iter_mut().find(|f| f.name == name)
+        {
+            f.elem_null = levels;
         }
-        let mut others = Vec::new();
-        // Which numbers each EXISTING field gains, as a list: a keyed member arriving last has
-        // to give its siblings each other as well as itself (see the `(Col-Group)` block below).
-        let mut linked: std::collections::HashMap<u16, Vec<u16>> = std::collections::HashMap::new();
-        let mut matched: Vec<u16> = Vec::new();
+    }
+
+    /// Record that the program computes the declared default of field `name`
+    /// ([`Field::computed`]).
+    pub fn set_field_computed(&mut self, structure: u16, name: &str) {
+        if structure != u16::MAX
+            && let Parts::Struct(s) | Parts::EnumValue(_, s) =
+                &mut self.types[structure as usize].parts
+            && let Some(f) = s.iter_mut().find(|f| f.name == name)
+        {
+            f.computed = true;
+        }
+    }
+
+    /// `structure` holds a field of type `content`: a parent of it, or of what the collection holds.
+    fn note_parent(&mut self, structure: u16, content: u16) {
         if matches!(
             self.types[content as usize].parts,
             Parts::Struct(_) | Parts::EnumValue(_, _) | Parts::Enum(_)
@@ -342,6 +354,23 @@ impl Stores {
                 self.types[c as usize].parents.insert(structure);
             }
         }
+    }
+
+    /**
+    Add a new field to a structure
+    # Panics
+    When the field has a position outside the structure size or on a non-structure type.
+    */
+    pub fn field(&mut self, structure: u16, name: &str, content: u16) -> u16 {
+        if content == u16::MAX {
+            return 0;
+        }
+        let mut others = Vec::new();
+        // Which numbers each EXISTING field gains, as a list: a keyed member arriving last has
+        // to give its siblings each other as well as itself (see the `(Col-Group)` block below).
+        let mut linked: std::collections::HashMap<u16, Vec<u16>> = std::collections::HashMap::new();
+        let mut matched: Vec<u16> = Vec::new();
+        self.note_parent(structure, content);
         if let Parts::Struct(fld) | Parts::EnumValue(_, fld) = &self.types[structure as usize].parts
         {
             // @FR-Col-Group — the pairing test, and the one place a group is FORMED.
@@ -444,6 +473,8 @@ impl Stores {
                 nullable: false,
                 target: u16::MAX,
                 range: None,
+                elem_null: 0,
+                computed: false,
                 other_indexes: others,
             });
             self.mark_group_views(structure, &matched, num);
@@ -4477,6 +4508,8 @@ mod layout_tests {
                 nullable: false,
                 target: u16::MAX,
                 range: None,
+                elem_null: 0,
+                computed: false,
                 other_indexes: Vec::new(),
             });
         }

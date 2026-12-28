@@ -18,6 +18,7 @@ use scope_handles;
 use opt_vr_leaves;
 use ir_pass_tree;
 use scope_arm_binds;
+use scope_inline_returns;
 
 // The `__ref_N` an inline record literal
 // built and answers, -1 for none.
@@ -331,22 +332,35 @@ pub fn capture_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer)
 }
 
 // `@FR-L-CapOwn` (loft#2886): the definitions frame `f`
-// answers for, its own and the template it is an instance of.
+// answers for: its own, the template it is an instance of, and the function an arm of a `parallel`
+// block was taken from (`scope_arm_bodies`).
 // (`Data::fn_def_nr`: a body's variables carry the name as written, its definition `n_<name>`;
 // a lambda's is a made definition, which the by-name lookup passes over.)
 fn frame_ids(b: ir::Bundle, f: ir::Function) -> vector<integer> {
+  d = frame_def(b, f);
+  ids: vector<integer> = [];
+  // (A definition is made after the one it is an instance of.)
+  #decreases d + 1
+  while d >= 0 {
+    ids += [d];
+    d = b.data.definitions[d]!.instance_of;
+  }
+  ids
+}
+
+// The definition whose name the variable table `f` carries, -1 for none.
+pub fn frame_def(b: ir::Bundle, f: ir::Function) -> integer {
   d = scope_fn::def_nr(b, "n_{f.name}");
-  if d < 0 {
-    for df in b.data.definitions {
-      if d < 0 && df.made && df.name == "n_{f.name}" {
-        d = df#index;
-      }
+  if d >= 0 {
+    return d;
+  }
+  for df in b.data.definitions {
+    // (A table a pass made carries its definition's whole name.)
+    if (df.made && df.name == "n_{f.name}") || df.name == f.name {
+      return df#index;
     }
   }
-  if d < 0 {
-    return [];
-  }
-  [d, b.data.definitions[d]!.instance_of]
+  -1
 }
 
 // `@FR-L-CapOwn` (loft#2886): the attribute of
@@ -499,25 +513,18 @@ fn captured_only_by_borrowers(b: ir::Bundle, f: ir::Function, builds: CaptureBui
   any
 }
 
-// Does a closure record the declared return
-// names (`CalleeFrame`) hold the store of local `witness`, through a capture its cascade follows?
-pub fn escaping_record_holds(b: ir::Bundle, f: ir::Function, d_nr: integer, witness: integer) -> boolean {
+// Does a closure record that leaves the frame hold the store of local `witness`, through a
+// capture its cascade follows?
+pub fn escaping_record_holds(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, witness: integer) -> boolean {
   if !scope_fn::is_captured(f, witness) {
     return false;
   }
   nm = scope_fn::name(f, witness);
-  for raw in scope_fn::depend(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) {
-    if raw == scope_fn::NONE || (raw / 32768) % 2 != 1 {
-      continue;
-    }
-    w = raw - 32768;
-    if w >= scope_fn::count(f) {
-      continue;
-    }
+  for w in 0..scope_fn::count(f) {
     match scope_fn::tp(f, w) {
       TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
         a = capture_slot(b, f, record, nm);
-        if a >= 0 && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
+        if a >= 0 && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) && scope_capture_adoption::record_store_leaves_frame(s, b, f, w) {
           return true;
         }
       },
@@ -991,13 +998,19 @@ pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   }
   if !rebound {
     c = join_capture_witness(b, f, builds, v);
-    if c < 0 {
-      return slots;
+    if c >= 0 && !name_ended(s, c) && !adoption_build_is_conditional(f, builds, c) {
+      c = -1;
     }
-    // The local of a block that has ended names nothing any more (loft#3198).
-    at = scope_scan::get(s.var_scope, c);
-    ended = at >= 0 && at != s.scope && !scope_fn::has(s.stack, at);
-    if !ended && !adoption_build_is_conditional(f, builds, c) {
+    if c < 0 {
+      // The buffer of a literal the capture took: a local that is still there answers for it, and
+      // one whose block has ended cannot (loft#3239).
+      for p in scope_scan::list_of(builds.buffer_adopted, v) {
+        if c < 0 && name_ended(s, p % 65536) && captured_adopter_released(b, f, builds, p % 65536) {
+          c = p % 65536;
+        }
+      }
+    }
+    if c < 0 {
       return slots;
     }
   }
@@ -1019,6 +1032,12 @@ pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
     }
   }
   slots
+}
+
+// Has the block of local `c` ended at this exit?  It names nothing any more (loft#3198).
+fn name_ended(s: scope_scan::Scopes, c: integer) -> boolean {
+  at = scope_scan::get(s.var_scope, c);
+  at >= 0 && at != s.scope && !scope_fn::has(s.stack, at)
 }
 
 // Release `v`, one arm of a join, unless a record of `slots` (`join_capture_slots`) was built and
@@ -1141,6 +1160,15 @@ pub fn record_lets_go(s: scope_scan::Scopes, record: integer, off: integer) -> i
   present = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: record }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: record }] } };
   detach = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: record }, ir::NdInt { n: off }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] };
   ir::NdIf { cond: present, t: detach, f: ir::NdNull }
+}
+
+// The locals whose stores the capture `c` may have handed to a record: `c` itself, the backing of
+// each of its builds and each arm of a choice it was bound to.
+pub fn capture_stores(builds: CaptureBuilds, c: integer) -> vector<integer> {
+  out: vector<integer> = [c, scope_scan::get(builds.backing, c)];
+  out += scope_scan::list_of(builds.backings_at_builds, c);
+  out += scope_scan::list_of(builds.join_arms_at_build, c);
+  out
 }
 
 // The byte position of the slot the closure record in
@@ -1658,8 +1686,12 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   root_now = -1;
   if viewed {
     holder = store_holder(w.latest, roots[0]!);
-    scope_scan::put(w.latest, v, holder);
-    hr = scope_scan::get(w.root_of, holder);
+    // (A root that is itself a view releases nothing: the store is released by the local at the end
+    // of what it views, `m = many(7)[0]!; w = m.i.xs`, `@FR-H-FreeTwice`.)
+    behind = backing_chain(f, holder);
+    scope_scan::put(w.latest, v, if len(behind) > 0 { behind[-1]! } else { holder });
+    of_root = scope_scan::get(w.root_of, roots[0]!);
+    hr = if of_root >= 0 { of_root } else { scope_scan::get(w.root_of, holder) };
     hg = scope_scan::get(w.generation, holder);
     root_now = if hr >= 0 { hr } else { holder * 4294967296 + (if hg < 0 { 0 } else { hg }) };
   } else if cb >= 0 {
@@ -1735,8 +1767,12 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
       }
     }
   }
-  bufs: vector<integer> = [];
-  adopted_work_refs(b, rhs, f, scope_fn::def_nr(b, "OpDatabase"), bufs);
+  minted: vector<integer> = [];
+  adopted_work_refs(b, rhs, f, scope_fn::def_nr(b, "OpDatabase"), minted);
+  // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the local is
+  // that store's one name (loft#3239).
+  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  bufs = [for m in minted if !scope_fn::has(moved, m) { m }];
   if len(bufs) == 0 {
     list_remove(w.minted, v);
   } else {
@@ -1883,7 +1919,14 @@ fn join_arm_stores(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> vector<inte
       out += [a];
     }
   }
-  out
+  // A `??` whose value the bind took whole (`@FR-H-Move`) is no join: its temps were reset behind
+  // the bind, and the destination owns whichever store ran (loft#3239).
+  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  for a in out {
+    if !scope_fn::has(moved, a) { return out; }
+  }
+  none: vector<integer> = [];
+  none
 }
 
 fn join_owner_walk(n: ir::Node, f: ir::Function, out: vector<integer>) {

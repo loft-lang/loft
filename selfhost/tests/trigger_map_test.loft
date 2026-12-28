@@ -37,6 +37,8 @@ fn test_the_release_an_install_takes_speaks_for_its_package() {
 fn test_the_map_follows_its_index() {
   d = "{temp_dir() ?? "."}/loft-trigger-map-{now()}-{ticks()}";
   _ = mkdir_all(d);
+  lil_trigger_map::refresh(d, catalogue(), 0, rules());
+  assert(!exists("{d}/triggers.json"), "no index, no map");
   content = catalogue().to_json();
   _ = file("{d}/index.json").write(content);
   lil_trigger_map::refresh(d, catalogue(), size(content) + 1, rules());

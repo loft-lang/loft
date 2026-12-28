@@ -8980,10 +8980,8 @@ use #count instead"
             Type::Reference(d, _) => self.data.boxed_tuple(*d),
             _ => None,
         };
-        if let Some(stored) = self.nullable_record_element(ret) {
-            return stored;
-        }
-        crate::data::Data::normalize_stored_tuple_type(&boxed.unwrap_or_else(|| ret.clone()))
+        let element = boxed.unwrap_or_else(|| ret.clone());
+        self.inferred_element(crate::data::Data::normalize_stored_tuple_type(&element))
     }
 
     /// Validate `filter` arguments and extract `(in_elem_type, fn_d_nr)`.

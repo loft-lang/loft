@@ -2480,9 +2480,10 @@ static void loft_replace_in_scratches(loft_cx *cx, loft_ref c, loft_ref old_e, l
 static loft_ref loft_scratch_of(loft_cx *cx, loft_ref c, const loft_ref *e, const uint32_t *recs, uint32_t n, uint32_t width) {
     loft_store_t *s = loft_store_of(cx, c);
     /* `build_rec_scratch`: a read-only (an exposed) source cannot take a claim, so its snapshot
-     * gets a writable store of its own, freed with it. */
+     * gets a writable store of its own, freed with it.  So does one a worker or an arm reads: its
+     * bytes are the starter's (`pinned`), which every other reader reads at the same time. */
     uint16_t home = c.store_nr;
-    if (s->read_only) {
+    if (s->read_only || s->pinned) {
         loft_ref fresh = loft_ref_null(cx);
         loft_database(cx, &fresh, 1);
         home = fresh.store_nr;

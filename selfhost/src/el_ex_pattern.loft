@@ -28,6 +28,7 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_format;
 use el_ex_if;
 use el_ex_return;
 use el_ex_match;
@@ -983,7 +984,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         }
         ft = el::def(e, vd).attributes[fa]!.typedef[0];
         pnm0 = el_types::elem_name(e, el_types::without_deps(ft));
-        if pnm0 != "" && el_schema::wants_vector_def(e, pnm0) {
+        if pnm0 != "" && el_schema::wants_vector_def(e, pnm0, el_types::without_deps(ft)) {
           fa0 = if e.at >= 0 { e.at } else { 0 };
           #decreases len(e.p.src) - fa0
           while fa0 < len(e.p.src) && !(e.p.src[fa0] is FatArrow) {
@@ -1137,7 +1138,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   } else {
     fr = field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
     pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));
-    if pnm != "" && el_schema::wants_vector_def(e, pnm) {
+    if pnm != "" && el_schema::wants_vector_def(e, pnm, el_types::without_deps(proj!.ft)) {
       fa = if e.at >= 0 { e.at } else { 0 };
       #decreases len(e.p.src) - fa
       while fa < len(e.p.src) && !(e.p.src[fa] is FatArrow) {
@@ -1894,7 +1895,7 @@ pub fn empty_vector_arm(e: el::El, vars: el_vars::Vars, body: integer?, expected
     ein = match evt { TyVector { inner } => inner, _ => ir::TyVoid };
     enm = el_types::elem_name(e, ein);
     if enm != "" {
-      if el_schema::wants_vector_def(e, enm) {
+      if el_schema::wants_vector_def(e, enm, ein) {
         match e.p.nodes[body!] {
           SVecLit { at } => { el_schema::make_vector_def(e, ein, enm, el::pos_at(e, closing_bracket(e, at)), true, narrow_early: false); },
           _ => {}
@@ -1945,7 +1946,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
     // (Under a keyed expectation the block arm's literal is built as the collection, `arm_expect`.)
     bkn = vars.expect_node;
     bkt = vars.expect;
-    if keyed_kind(el_types::base(vars.arm_expect)) {
+    if keyed_kind(el_types::base(vars.arm_expect)) || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 {
       el_ex_if::arm_expect(e, vars, body, vars.arm_expect);
     }
     b = el_ex_assign::parse_block(e, vars, body, "match_arm", expected);
@@ -1989,10 +1990,10 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   kept_node = vars.expect_node;
   kept_tp = ex(ir::NdNull, vars.expect);
   // (…a keyed collection the same way: each literal is built as it.)
-  if e.p.nodes[body] is SIf && (el_types::base(vars.arm_expect) is TyVector || keyed_kind(el_types::base(vars.arm_expect))) {
+  if e.p.nodes[body] is SIf && el_ex_if::reads_arms(e, vars.arm_expect) {
     vars.expect_node = body;
     vars.expect = vars.arm_expect;
-  } else if el_types::base(vars.arm_expect) is TyVector || keyed_kind(el_types::base(vars.arm_expect)) {
+  } else if el_ex_if::reads_arms(e, vars.arm_expect) {
     // (A literal of records answering the arm is read against the expected vector too.)
     el_ex_if::arm_expect(e, vars, body, vars.arm_expect);
   }

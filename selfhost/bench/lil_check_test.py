@@ -110,6 +110,36 @@ class SlowPrograms(unittest.TestCase):
         self.assertFalse(at("lib/process/tests/lines.loft"))
         self.assertFalse(at("../loft-suite/rules/heap/H-Drop/a.loft"))
 
+    def test_plain_programs_compare_printed_text_and_refusals(self):
+        """Every plain `main` program runs through the port front end and compares stdout."""
+        self.assertFalse(hasattr(lil_check, "_is_legacy_plain"))
+        self.assertTrue(lil_check._is_plain_prog('fn main() { println("12"); }\n'))
+        self.assertTrue(lil_check._is_plain_prog('// @SCRIPT\nprintln("12");\n'))
+        self.assertFalse(lil_check._is_plain_prog('#test\nfn t() {}\nfn main() {}\n'))
+        self.assertFalse(lil_check._is_plain_prog('fn test_one() {}\nfn main() {}\n'))
+        self.assertFalse(lil_check._is_plain_prog('// @EXPECT_ERROR: x\nfn main() {}\n'))
+        self.assertFalse(lil_check._is_plain_prog('fn main() {}\n', fail_file=True))
+        ok_line = "  ok    /p/a.loft  (1 fn: main)\n"
+        self.assertEqual(
+            lil_check._eval_vm_output(True, False, 0, "12\n", 0, "12\n" + ok_line, ""),
+            ("agree", ["main"]),
+        )
+        self.assertEqual(
+            lil_check._eval_vm_output(True, False, 0, "12", 0, "12" + ok_line, ""),
+            ("agree", ["main"]),
+        )
+        self.assertEqual(
+            lil_check._eval_vm_output(True, False, 0, "12\n", 0, "99\n" + ok_line, "")[0],
+            "differ stdout mismatch",
+        )
+        self.assertEqual(
+            lil_check._eval_vm_output(
+                False, False, 0, "5\n  ok    /p/a.loft  (1 fn: main)\n", 0, "6\n" + ok_line, "",
+                compare_stdout=True,
+            )[0],
+            "differ stdout mismatch",
+        )
+
 
 class CutOff(unittest.TestCase):
     """A run that takes too long says how far it came."""

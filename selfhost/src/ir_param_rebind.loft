@@ -225,10 +225,10 @@ fn fresh_rebind(b: ir::Bundle, code: ir::Node, d: integer, op: ir::Node, param: 
           if len(args) == 0 && callee == ops.null_ref {
             return true;
           }
-          if len(args) == 0 || callee < 0 || callee >= len(b.data.definitions) {
+          if callee < 0 || callee >= len(b.data.definitions) {
             return false;
           }
-          buf = ir_pass_tree::var_of(args[len(args) - 1]!) ?? -1;
+          buf = binds::answer_buffer(b, callee, args);
           if buf < 0 || buf == param || buf == wit || b.data.definitions[callee]!.def_type != 1 {
             return false;
           }

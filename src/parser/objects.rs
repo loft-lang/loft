@@ -5169,13 +5169,69 @@ impl Parser {
     /// also answers `true` when the closer is followed by `.` or `[`.
     pub(crate) fn peek_paren_value_apart(&mut self) -> bool {
         let saved = self.lexer.link();
+        let mut found = false;
+        let closed = self.walk_group(|lexer| {
+            found = lexer.peek_token(",") || lexer.peek_token("..") || lexer.peek_token("..=");
+            found
+        });
+        if closed {
+            self.lexer.cont();
+            found = self.lexer.peek_token(".")
+                || self.lexer.peek_token("[")
+                || self.lexer.peek_token("as");
+        }
+        self.lexer.revert(saved);
+        found
+    }
+
+    /// `@FR-G-Assoc` (loft#3248) — `(x ?? y) ?? d` standing here is read as `x ?? y ?? d`: the
+    /// brackets of a `??` chain that another default follows are taken out of the tokens.  The
+    /// same operand answers either way, and without them each one is an arm of its own, whose
+    /// bind copies or moves it; with them the chain is one subject, held in a temporary that
+    /// the bind and the scope pass then have to tell apart from its operands.
+    ///
+    /// A group keeps its brackets when it is no plain chain (a tuple, a range) and when a
+    /// `return`, `break` or `continue` stands in it, which would take the `?? d` as its own.
+    pub(crate) fn open_coalesce_group(&mut self) {
+        while self.lexer.peek_token("(") {
+            let open = self.lexer.link();
+            let mut chain = false;
+            // Brackets that hold nothing but brackets: the walk meets the inner opener and its
+            // own closer at its level, and no other token.
+            let (mut met, mut opens) = (0, false);
+            self.lexer.cont();
+            let closed = self.walk_group(|lexer| {
+                chain |= lexer.peek_token("??");
+                opens |= met == 0 && lexer.peek_token("(");
+                met += 1;
+                [",", "..", "..=", "return", "break", "continue"]
+                    .iter()
+                    .any(|t| lexer.peek_token(t))
+            });
+            if closed && (chain || (opens && met == 2)) {
+                let close = self.lexer.link();
+                self.lexer.cont();
+                if self.lexer.peek_token("??") {
+                    self.lexer.revert_without_group(open, close);
+                    continue;
+                }
+            }
+            self.lexer.revert(open);
+            return;
+        }
+    }
+
+    /// Walk from inside a group just opened to its own closer, asking `stop` at each token of
+    /// the group's own level.  `true` with the lexer on the closing `)`; `false` when `stop`
+    /// answered yes, or at a `;`, another closer or the end of the input.  The caller holds a
+    /// [`link`](crate::lexer::Lexer::link) and goes back to it.
+    fn walk_group(&mut self, mut stop: impl FnMut(&crate::lexer::Lexer) -> bool) -> bool {
         let mut depth: i32 = 0;
         // The depth to return to as each open interpolation hole closes.
         let mut holes: Vec<i32> = Vec::new();
-        let mut found = false;
         loop {
             match self.lexer.peek().has.clone() {
-                LexItem::None => break,
+                LexItem::None => return false,
                 LexItem::CString(_) => {
                     // Past the string, then the parse's own two questions: does a NESTED
                     // literal still hold a hole open, or did a plain one leave the lexer in
@@ -5206,14 +5262,8 @@ impl Parser {
                         depth = outer;
                         continue;
                     }
-                } else if self.lexer.peek_token(",")
-                    || self.lexer.peek_token("..")
-                    || self.lexer.peek_token("..=")
-                {
-                    found = true;
-                    break;
-                } else if self.lexer.peek_token(";") {
-                    break;
+                } else if stop(&self.lexer) || self.lexer.peek_token(";") {
+                    return false;
                 }
             }
             if self.lexer.peek_token("(")
@@ -5226,20 +5276,12 @@ impl Parser {
                 || self.lexer.peek_token("}")
             {
                 if depth == 0 {
-                    if self.lexer.peek_token(")") {
-                        self.lexer.cont();
-                        found = self.lexer.peek_token(".")
-                            || self.lexer.peek_token("[")
-                            || self.lexer.peek_token("as");
-                    }
-                    break;
+                    return self.lexer.peek_token(")");
                 }
                 depth -= 1;
             }
             self.lexer.cont();
         }
-        self.lexer.revert(saved);
-        found
     }
 
     /// Read ahead over a `{x:…}` spec, from its `:`, in the modes the spec branch of
@@ -8160,11 +8202,13 @@ impl Parser {
     /// reads `expected`).  An instance of a generic struct or enum is its own context; a
     /// nullable one in either spelling (`τ?`, and `__nullable<τ>`, which a nullable record
     /// field is rewritten to before pass 2) is `τ?`, as a nullable local's annotation is.
-    /// `None` for a type no generic literal builds.
+    /// A type a template builds is its own context too, so a template in an arm of the place's
+    /// value builds it (`@FR-F-Target-Pos`).  `None` for every other type.
     pub(crate) fn literal_context(&self, tp: &Type) -> Option<Type> {
         let generic = |d: u32| d != u32::MAX && self.data.def(d).instance_of != u32::MAX;
         match tp.base() {
             Type::Reference(d, _) | Type::Enum(d, _, _) if generic(*d) => Some(tp.clone()),
+            _ if self.interpolation_target(tp) != u32::MAX => Some(tp.clone()),
             _ => self
                 .data
                 .nullable_struct_payload(tp)
@@ -10857,6 +10901,9 @@ impl Parser {
         // The sibling classification in `parse_object_field` peels the same way; the
         // nullability checks at the bottom of this function keep `td` itself.
         let td_base = td.base().clone();
+        if Self::is_untyped_empty_literal(value, exp_tp) && self.refuses_empty_vector(&td) {
+            return None;
+        }
         // @PLN25 — null-source convert: a nullable struct SOURCE (a call / variable
         // of type `Reference(S)`, possibly the null sentinel) assigned to a synthetic
         // `__nullable<S>` field.  Build the `Some` variant from the source when

@@ -31,14 +31,13 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part | Why here |
 |---|---|---|
-| 1 | [0](#part-0--the-check-says-pass-for-a-program-the-port-refuses) | the check says "pass" for programs the port refuses |
-| 2 | [10](#part-10--messages-the-port-does-not-give) | a user sees other help than with Rust |
-| 3 | [3](#part-3--the-test-runner-does-what-the-rust-wrappers-do) | 31 Rust tests wait on it |
-| 4 | [1](#part-1--the-same-c-as-rust-byte-for-byte) | a condition of the switch (S2) |
-| 5 | [11](#part-11--the-register-of-known-gaps-is-true) | the list of gaps names some that are closed |
+| 1 | [10](#part-10--messages-the-port-does-not-give) | a user sees other help than with Rust |
+| 2 | [3](#part-3--the-test-runner-does-what-the-rust-wrappers-do) | 31 Rust tests wait on it |
+| 3 | [1](#part-1--the-same-c-as-rust-byte-for-byte) | a condition of the switch (S2) |
+| 4 | [11](#part-11--the-register-of-known-gaps-is-true) | the list of gaps names some that are closed |
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
-the ledger of the tests inside `src/`.  Parts 2, 4 and 9 are done but for what they name.
+the ledger of the tests inside `src/`.  Parts 0, 2, 4 and 9 are done but for what they name.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 
@@ -47,29 +46,29 @@ the ledger of the tests inside `src/`.  Parts 2, 4 and 9 are done but for what t
 starts from the image of the Rust front end, so its "pass" says nothing of `lil_elab` and `lil_middle`.
 1,394 programs go that way (S3 in [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it)).
 
-It hides a real fault.  Rust answers 12 on both backends; the port refuses the program with "Cannot modify
-'x': it is a view of const parameter 'v'", though `x` is a number and a copy:
+Done.  `_is_legacy_plain` is gone from `selfhost/bench/lil_check.py`: every plain `main` program now
+elaborates and closes through `lil_elab` and `lil_middle` in the existing 24-file warm-up batches, runs
+on both `lil_vm` and `cgen`, and compares its printed text and diagnostics with Rust's.
 
-```loft
-fn tot(v: const vector<integer>) -> integer { s = 0; for x in v { x *= 2; s += x; } s }
-fn main() { println("{tot([1, 2, 3])}"); }
-```
+Running all 4,880 defined and attic programs through that path exposed no wrong printed answer, two
+lifetime leaks, and seventeen refusals or diagnostic mismatches — all cured with cells under their rules:
 
-`attic/scripts/a-view-of-a-const-value-leaves-its-copies-writable.loft` holds it, and the check calls that
-file right.  Given the program above by its own name, the check does see it.
-
-| Order | What |
-|---|---|
-| 1 | Cure this refusal: a loop variable over a `const` list that holds a number, another scalar or a text is the reader's own (`x += "a"` is refused in the same way).  A record is a view, and stays refused, as in Rust |
-| 2 | Let the check run every plain program through the port's own front end in both halves, and compare what it prints with what Rust prints.  Run it once over all of them and write down here what else was hidden, wrong answers first |
-| 3 | Cure what that shows, one cause for one commit, each with a suite cell under its rule |
-
-A vector function whose whole body is a `panic(…)` is still refused ("a function returning a vector from
-this tail: block halt").  Take it with row 3.
-
-**Done when** the check compares the printed text and the messages of every program through the port's own
-front end, and says "pass" for none that `selfhost/bench/lil_loft.py` refuses.  Keep the time of the whole
-check within what it is: it is at its limit, so run the programs in the batches that are there.
+- **Leaks**: short lambdas with hinted heap-carrying tuple returns (`reduce` over `(integer, text)` in
+  `I-Map`, 6 text buffers) and cooperative `par_block` arm work stores (`C-Arms`, 3 stores).
+- **Runtime / VM marshaling**: `store_load` sidecar `rekey` (`,order=1`) and `LOFT_UPGRADE` converting
+  loads (`L-Sound`: `2237`, `golden-images-whole`).
+- **Front-end refusals**: loop variable over a `const` scalar or text list (`Const-Value`); diverging
+  `panic(…)` tail and mid-body `return` inside a diverging tail branch of a vector function (`F-Ret`,
+  `C-Never`); null fallback of text `??` on pass 1 (`N-Coalesce`); constant tuple-literal destructuring
+  into place targets (`T-Destruct`); function-value and `vector<fn(…)>` type arguments in generic
+  monomorphs (`G-Mono`); `tuple_hint_type` unwrapping `__nullable<S>` on boxed tuple returns (`F-Ret`);
+  value-comprehension constant-fill folding into the constant store (`H-ConstRecord`); and indexed
+  element check before copy-of-droppable on generator vectors.
+- **Diagnostic parity**: read-only `&tuple` advice and spare scalar `-> &T`; local view of a
+  `?`-discharged call member; `const` parameter bits preserved across `if`/`match` arm joins; closure
+  write to a loop view of a `const` record collection (`Const-Value`); suppressing duplicate `map`
+  callback-writes error after `const-to-plain-parameter` (`Const-Value`); and continuing to
+  `@FR-C-ParInput` after a `par` worker element-type mismatch (`C-ParInput`).
 
 ## Part 1 — The same C as Rust, byte for byte
 
@@ -81,6 +80,7 @@ check within what it is: it is at its limit, so run the programs in the batches 
 | 2 | A value is held (`LOFT_HOLD`) in the one and has a hold of its own (`loft_vh`) in the other | `rules/heap/H-Stride/a-slice-pattern-reads-a-linked-element-through-its-record-id.loft` |
 | 3 | Rust makes one `__ncc`, `__vdb` and `_tupcopy` more | `rules/calls/F-Ret/153-p4-a-nullable-parameter-and-return-deliver-like-their-dense-twins.loft` |
 | 4 | The routines that show a record stand in another order, and with them every number | `rules/types/N-Store/2949-a-nullable-record-put-in-a-dense-place-or-a-keyed-collection-is-reported.loft` |
+| 5 | A name used again in a later scope with another type has its number in another order (`for y in z { … }`, then `y = R { … }`), and one program's type names lack `vector` | `rules/concurrency/C-Arms/an-arm-reads-what-is-around-it-and-keeps-copies-of-its-own.loft` |
 
 Rows 2 to 4 come from a sample of 24 programs on `980a09f3b5`: of the 20 that both write, 14 are the same
 and 6 differ, in 15 of 694 functions.  Before row 2, run the comparison over the corpus in its shards
@@ -164,6 +164,14 @@ Left: `lil_middle` copies a node's children at each level of such a chain
 ([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through
 `place!` (`r.n! += 1`) is refused, its meaning not ruled.
 
+A closure over a `&fn(…)` parameter that the function gives another closure is refused by both, but
+by the port with a message of its own ("a lambda that captures a local of its function: of this
+type TyRefVar") and not with (L-CapName)'s, which names the line: `a_link_given_another` in
+`loft-suite/rules/closures/L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`.
+
+`({ c = w[i]; c })!` on an absent element stops with `{ c = w[i]; c } is null` in Rust and with
+`a value is null` in the port: a `!` on a block names the block's text.
+
 Done as well: outside its file a library's `type Handle = integer` is no number (@C140,
 `selfhost/src/abstract_alias.loft`, with its test).
 
@@ -236,6 +244,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  13 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), and what a program shows only on another machine |
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
 | 11 | The port's interpreter had no production mode: a panic, a failed assertion and a second free ended the run, and none was logged (@C66) | **written**, not yet run on the port: `selfhost/tests/production_test.loft` |
+| 12 | A default that the program computes, met by a store of an older layout: the loaders that read page by page give a stored null the type's own value where the Rust refuses the load (loft#3148), and a whole load gives a variant's new field 0 (loft#3249).  The C writer and the type rows carry the fact (`DbField.computed`); the elaborator does not set it yet, nor does it make the function for a variant's field (`el_schema.loft`, `el_upgrade.loft`) | read |
 
 **Done when** the rest of row 9 has its tests, and a running program is told of a `\` in a path
 (R18; how is question 4 of [QUESTIONS.md](QUESTIONS.md)).
@@ -326,13 +335,6 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 
 | Order | What is missing | Seen |
 |---|---|---|
-| 1 | `read-in-own-binding`: `x = x + 1` with no `x` before it is refused, without the code and without the way out ("compute the value from other variables, or bind `x` first") | run |
-| 2 | `h["a".."b"]` over a hash: Rust says that a range needs an ordered collection and what to use; the port says "refused: an index that is a range, a key list or a limit" | run |
-| 3 | `Sh.Dot { r: 1 }`: Rust names the two spellings that build it; the port says "Expect token ;" | run |
-| 4 | "Too many parameters for `go`" where Rust names the receiver too, `Th.go` | run |
-| 5 | Seven codes that no source file of the port holds: `view-copied`, `walk-or-write`, `avoidable-copy`, `link-of-a-copy`, `text-parse-may-fail`, `shadowed-by-method`, `lib-flag-override` | search |
-| 6 | An unknown function gets no hint that a published package exports one of that name (loft#789) | read |
-| 7 | `loft install` does not say that a package with a C shim needs a C compiler, or that one with a native library of its own cannot be used | read |
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
@@ -353,6 +355,28 @@ then advice.  A line about a second operator table or another speed device of th
 the word "speed" in its reason.
 
 **Done when** each line left was run on both compilers, and says what a program shows.
+
+## Part 12 — Commands that answer without doing the work, and the host tools
+
+A command the port has by name only is worse than one it lacks: it ends well.  Found by reading each
+command beside its Rust (2026-12-27); "read" is that and no more.  The host tools are step 3d of
+[README § Phase ordering](README.md#phase-ordering).
+
+| Order | What | State |
+|---|---|---|
+| 1 | `loft build` made the native program whatever it was asked: a target nobody declared, `html`, an asset step and a declared `[[test]]` were passed over in silence, and `loft check` ran `tests/` instead | **done**: `lil_build_plan.loft`, `selfhost/tests/build_plan_test.loft`; its words are the Rust's |
+| 2 | `loft doc` wrote the lines of a source in a `<pre>`: no guides, no members, no installed package | **done**: `doc_page.loft` and `lil_doc.loft`, `selfhost/tests/doc_test.loft`; the pages of four packages are the Rust's byte for byte |
+| 3 | A page (`--html`) was a shell of the port's own over the WASI module: text out only, with no canvas, wait, declared file or font, or check of what the module imports | **done**: `cgen_page.loft`, `lil_wasm.loft`, `lil_html.loft`, `lil_app_files.loft` and the page itself in `doc/loft-page.html.in`; `selfhost/tests/html_test.loft`. Five programs were run in Chromium beside the page the Rust makes of them, with equal output. To do: a page on threads, run |
+| 4 | `loft debug` pauses nothing: `break` and `step` move a line number over the source | read |
+| 5 | The REPL: 14 tests of `repl.rs` have no counterpart | read |
+| 6 | A 32-bit device image is not looked through for 64-bit work (`esp_width64.rs`) | read |
+| 7 | Android packaging ends before the signed package (`android.rs`) | read |
+| 8 | `LOFT_PROFILE` on the port's interpreter (`profiler.rs`) | read |
+| 9 | `gendoc`: the site from `doc_page.loft`, with the Run panel, the index, the print sheet and the PDF source | read |
+| 10 | The language server and the debug adapter | read |
+
+**Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
+Rust first.
 
 ## What others have in hand
 

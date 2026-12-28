@@ -37,6 +37,7 @@ use cgen_w;
 use cgen_names;
 use cgen_unit;
 use cgen_clibs;
+use cgen_page;
 use cgen_tables;
 use opt_destination;
 use opt_version;
@@ -571,7 +572,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   }
   shipped = ship || ir::shipped_units();
   max_depth = if shipped { 0 } else { MAX_CALL_DEPTH };
-  split = !shipped && (per_file::c_units_asked() || (st.per_file && per_file::active()));
+  split = !shipped && b.target == ir::HOST && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   main_c = cgen_names::c_name_mode(b, dups, mi, st.per_file);
   pre = "";
@@ -619,7 +620,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     cgen_wide_ledger::write(b, a.fns, "{RUNTIME_END}{prog_body}");
     unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
-    unit += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
+    unit += if b.target == ir::PAGE { cgen_page::entry(anchor, call) } else { "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n" };
     tidied = cgen_tidy::drop_unnamed_keeping(unit, RUNTIME_END, keep);
     return Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" };
   }
@@ -631,7 +632,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   cgen_wide_ledger::write(b, [mi], "{RUNTIME_END}{prog_empty}");
   out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
-  out += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
+  out += if b.target == ir::PAGE { cgen_page::entry(anchor, call) } else { "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n" };
   // The finished program names what it uses: what nothing names is not written.
   Unit { code: cgen_tidy::drop_unnamed(out, RUNTIME_END), refused: "" }
 }

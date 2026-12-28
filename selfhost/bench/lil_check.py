@@ -67,8 +67,6 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "selfhost", "cover"))
 sys.path.insert(0, os.path.join(ROOT, "selfhost", "front"))
 import baseline  # noqa: E402
-import census  # noqa: E402
-import cgen_survey  # noqa: E402
 import elab_gate  # noqa: E402
 import run_image_survey  # noqa: E402
 import step_timings  # noqa: E402
@@ -101,8 +99,44 @@ ARMED_SWITCH_RE = re.compile(r"\b(LOFT_[A-Z0-9_]+)=([^\s`.,;)]+)")
 FRESH_PROCESS_RE = re.compile(r"^\s*//\s*@FRESH_PROCESS\b", re.M)
 DOUBLE_FREE_RE = re.compile(r"\[double-free\] ([1-9][0-9]*) re-free|\[double-free\] store #[0-9]+ freed again")
 CWD_DIRECTIVE_RE = re.compile(r"^\s*#cwd\b", re.M)
-STORE_REPORT_RE = re.compile(r"^\s*store #\d+:.*\n?", re.M)
+STORE_REPORT_RE = re.compile(r"^(?:\s*store #\d+:|stores: \d+ live|  #\d+ ).*\n?", re.M)
 OK_SUMMARY_RE = re.compile(r"^\s*ok\s+\S+\s+\((\d+)\s+fns?(?:,\s*\d+\s+ignored)?(?::\s*([^)]*))?\)\s*$")
+OK_SUMMARY_TAIL_RE = re.compile(r"  ok    \S+  \((\d+) fns?(?:, \d+ ignored)?(?:: ([^)]*))?\)\r?\n?(?:[\s\S]*)$")
+TEST_TRAILER_RE = re.compile(r"  (?:ok|FAIL)    \S+  \([^\n]*\)\r?\n?(?:[\s\S]*)$")
+DIAG_STDOUT_LINE_RE = re.compile(r"^\s*(?:Warning|Advice|Error)(?:\[|:)")
+PLAIN_MAIN_RE = re.compile(r"^\s*(?:pub\s+)?fn\s+main\s*\(", re.M)
+TEST_DECL_RE = re.compile(r"^\s*#test\s*$|^\s*(?:pub\s+)?fn\s+test[A-Za-z0-9_]*\s*\(", re.M)
+
+
+def _is_plain_prog(src, fail_file=False, fail_fns=()):
+    """True when `src` runs as a standalone `main` program (`// @SCRIPT`, or `fn main` with no
+    `#test` / `fn test…`, diagnostic assertions, or `@EXPECT_FAIL`)."""
+    if SCRIPT_ANN.search(src) is not None:
+        return True
+    if DIAGNOSTIC_ANN.search(src) is not None or fail_file or fail_fns:
+        return False
+    return PLAIN_MAIN_RE.search(src) is not None and TEST_DECL_RE.search(src) is None
+
+
+def _wants_stdout_compare(src, fail_file=False, fail_fns=(), ignore_fns=()):
+    """Plain `main` programs (including `@EXPECT_WARNING` plain `main` programs) compare printed text;
+    `#test` / `fn test…` suites and 0-function helper files do not."""
+    if fail_file or fail_fns or ignore_fns:
+        return False
+    return PLAIN_MAIN_RE.search(src) is not None and TEST_DECL_RE.search(src) is None
+
+
+def _strip_test_noise(raw):
+    """Program stdout from a `--tests` run, without per-file summary, coverage footer, or compiler warnings."""
+    trimmed = TEST_TRAILER_RE.sub("", raw or "")
+    kept = []
+    for ln in trimmed.splitlines(True):
+        if re.match(r"^\s*ok\s+\S+\s+\(expected (?:error|warning)", ln):
+            continue
+        if DIAG_STDOUT_LINE_RE.match(ln):
+            continue
+        kept.append(ln)
+    return STORE_REPORT_RE.sub("", "".join(kept))
 
 
 def build_runner(loft, out, env):
@@ -795,27 +829,6 @@ def _fmt_runner_fault(out_g, err_g, rc_g):
     return f"fault exit {rc_g}"
 
 
-def _is_legacy_plain(f, suite):
-    if _has_companions(f):
-        return False
-    in_legacy_home = (
-        f.startswith(os.path.join(ROOT, "tests", "scripts") + os.sep)
-        or (suite and f.startswith(os.path.abspath(suite) + os.sep))
-    )
-    if not (in_legacy_home and census.plain(f)):
-        return False
-    try:
-        with open(f, encoding="utf-8", errors="replace") as fh:
-            src = fh.read()
-            return (
-                ARMED_LINE_RE.search(src) is None
-                and ARMED_FAIL_RE.search(src) is None
-                and FRESH_PROCESS_RE.search(src) is None
-            )
-    except OSError:
-        return True
-
-
 def _exec_env_sig(cenv, check_df):
     """Execution-relevant switches for emitted-C and VM verdict caching (pure lists so JSON round-trips equal)."""
     keys = (
@@ -872,7 +885,8 @@ def _with_preload_shims(vm_env, shims):
 
 def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout, *,
                                mode, user_args, native_fns, out_w, check_df, cacheable,
-                               exp_stdout=None, log_conf_p=None, exp_log=None, job_tmp=None):
+                               exp_stdout=None, log_conf_p=None, exp_log=None, job_tmp=None,
+                               compare_stdout=False):
     """Compile `got_c` via the shared emitted-C hash cache (`LOFT_NATIVE_CACHE_DIR`) and execute
     (or reuse the cached verdict when the emitted-C hash and execution signature match)."""
     with open(got_c, "rb") as fh:
@@ -886,8 +900,11 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
     rel_name = f"native-c-{c_key}{exe_suffix}"
     cache_dir = scratch.shared_native_cache_dir(ROOT, cenv)
     use_cache = cacheable and exp_stdout is None and log_conf_p is None and exp_log is None
-    sig = [mode, list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df)),
-           STORE_REPORT_RE.sub("", out_w) if mode == "script" else ""]
+    want_std = (
+        STORE_REPORT_RE.sub("", out_w) if mode == "script"
+        else (_strip_test_noise(out_w) if compare_stdout else "")
+    )
+    sig = [mode, list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df)), want_std, bool(compare_stdout)]
     if use_cache and verdict_cache.enabled():
         cached_v = verdict_cache.get_lil_c_exec(ROOT, loft, cenv, f, libs, c_key, sig)
         if cached_v is not None:
@@ -913,7 +930,7 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
             elif check_leak and "stores not freed at program exit" in err_x:
                 comp = "fault store leak"
             elif rc_x == 0:
-                want_out = exp_stdout if exp_stdout is not None else STORE_REPORT_RE.sub("", out_w)
+                want_out = exp_stdout if exp_stdout is not None else want_std
                 if STORE_REPORT_RE.sub("", out_x) != want_out:
                     comp = "fail stdout mismatch"
                 elif not _check_log_records(log_txt, exp_log):
@@ -932,6 +949,8 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
             elif rc_x == 0:
                 if exp_stdout is not None and STORE_REPORT_RE.sub("", out_x) != exp_stdout:
                     comp = "fail stdout mismatch"
+                elif exp_stdout is None and compare_stdout and STORE_REPORT_RE.sub("", out_x) != want_std:
+                    comp = "fail stdout mismatch"
                 elif not _check_log_records(log_txt, exp_log):
                     comp = "fail log mismatch"
                 else:
@@ -941,6 +960,7 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
                 comp = f"fault exit {rc_x} {tail}".strip()
         else:
             failed_fn = ""
+            outs = []
             for fn in native_fns:
                 # The file's `@ARGS` go to a function that takes them, as on the interpreter.
                 given = () if not user_args or _takes_nothing(f, fn) else user_args
@@ -952,8 +972,11 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
                 if check_leak and "stores not freed at program exit" in err_x:
                     failed_fn = f"{fn}: store leak"
                     break
+                outs.append(out_x)
             if failed_fn:
                 comp = f"fault {failed_fn}"
+            elif exp_stdout is None and compare_stdout and STORE_REPORT_RE.sub("", "".join(outs)) != want_std:
+                comp = "fail stdout mismatch"
             elif not _check_log_records(log_txt, exp_log):
                 comp = "fail log mismatch"
             else:
@@ -1010,6 +1033,14 @@ def _encode_wire_item(s):
              .replace("|", "\\p"))
 
 
+def _lib_flags(f):
+    """The `--lib` directories the file's `@ARGS` names: without them a downloaded package of the same
+    name as the module it uses is taken in its place."""
+    found = re.findall(r"^// @ARGS:(.*)$", open(f, encoding="utf-8", errors="replace").read(), re.M)
+    dirs = re.findall(r"--lib[ =](\S+)", " ".join(found))
+    return [x for d in dirs for x in ("--lib", os.path.join(ROOT, d))]
+
+
 def _parse_stage_row(line):
     cols = line.rstrip("\r\n").split("\t")
     get = lambda idx, d="": cols[idx] if idx < len(cols) else d
@@ -1032,10 +1063,12 @@ def _parse_stage_row(line):
     }
 
 
-def _rewrite_stage_row_paths(cols, raw_store="", closed_store=""):
+def _rewrite_stage_row_paths(cols, raw_store="", closed_store="", is_script=None):
     patched = list(cols) + [""] * max(0, 14 - len(cols))
     patched[2] = _encode_wire_item(raw_store)
     patched[3] = _encode_wire_item(closed_store)
+    if is_script is not None:
+        patched[8] = "1" if is_script else "0"
     return "\t".join(patched[:14])
 
 
@@ -1054,7 +1087,8 @@ def _elab_env_sig(cenv, run_cwd):
 
 
 def _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, *,
-                    exp_stdout=None, log_txt=None, exp_log=None, pure_prog=False):
+                    exp_stdout=None, log_txt=None, exp_log=None, pure_prog=False,
+                    compare_stdout=False):
     discovered_fns = ["main"] if pure_prog else None
     stop = _classify_runner_stop(rc_g, out_g, err_g)
     if stop:
@@ -1065,17 +1099,25 @@ def _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, *,
         if pure_prog:
             body_g = out_g
         else:
+            m_tail = OK_SUMMARY_TAIL_RE.search(out_g)
+            trimmed_g = out_g[:m_tail.start()] if m_tail else out_g
+            if m_tail:
+                discovered_fns = [x.strip() for x in (m_tail.group(2) or "").split(",") if x.strip()]
             kept_lines = []
-            for gl in out_g.splitlines():
-                m_ok = OK_SUMMARY_RE.match(gl)
+            for gl in trimmed_g.splitlines(True):
+                m_ok = OK_SUMMARY_RE.match(gl.rstrip("\r\n"))
                 if m_ok:
                     discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
                     continue
                 if re.match(r"^\s*ok\s+\S+\s+\(expected (?:error|warning)", gl):
                     continue
+                if is_script and DIAG_STDOUT_LINE_RE.match(gl):
+                    continue
                 kept_lines.append(gl)
-            body_g = "\n".join(kept_lines) + ("\n" if kept_lines else "")
+            body_g = "".join(kept_lines)
         if is_script and exp_stdout is None and STORE_REPORT_RE.sub("", body_g) != STORE_REPORT_RE.sub("", out_w):
+            return "differ stdout mismatch", discovered_fns
+        if not is_script and compare_stdout and exp_stdout is None and _strip_test_noise(body_g) != _strip_test_noise(out_w):
             return "differ stdout mismatch", discovered_fns
         if exp_stdout is not None and STORE_REPORT_RE.sub("", body_g) != exp_stdout:
             return "differ stdout mismatch", discovered_fns
@@ -1108,7 +1150,8 @@ def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeou
         return "agree", "pass"
     is_diag = DIAGNOSTIC_ANN.search(src) is not None
     cell_timeout = min(timeout, 30) if is_diag else timeout
-    is_script = SCRIPT_ANN.search(src) is not None
+    is_script = _is_plain_prog(src, fail_file, fail_fns)
+    compare_stdout = _wants_stdout_compare(src, fail_file, fail_fns, ignore_fns)
     has_cwd = CWD_DIRECTIVE_RE.search(src) is not None
     suite_abs = os.path.abspath(suite) if suite else ""
     run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
@@ -1117,10 +1160,17 @@ def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeou
         cenv = {**_cell_env_for(src, env), "TMPDIR": job_tmp}
         tool_env, vm_env = _tool_stage_envs(cenv)
         check_df = bool(cenv.get("LOFT_DOUBLE_FREE"))
-        flag = "--interpret" if is_script else "--tests"
-        rc_w, out_w, _ = _proc([loft, flag, f], cenv, cell_timeout, cwd=run_cwd)
-        rc_g, out_g, err_g = _proc([runner, "--tests", std, f], vm_env, cell_timeout, cwd=run_cwd)
-        front, discovered_fns = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g)
+        lib_flags = [a for d in libs for a in ("--lib", d)]
+        if is_script:
+            rc_w, out_w, _ = _proc([loft, *lib_flags, "--interpret", f, *user_args], cenv, cell_timeout, cwd=run_cwd)
+            rc_g, out_g, err_g = _proc([runner, "--pure", *lib_flags, std, f, *user_args], vm_env, cell_timeout, cwd=run_cwd)
+            front, discovered_fns = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, pure_prog=True)
+        else:
+            rc_w, out_w, _ = _proc([loft, *lib_flags, "--tests", f], cenv, cell_timeout, cwd=run_cwd)
+            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], vm_env, cell_timeout, cwd=run_cwd)
+            front, discovered_fns = _eval_vm_output(
+                is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, compare_stdout=compare_stdout,
+            )
         if skip_cgen_on_hold and front != "agree":
             return front, "skipped (front held)"
         if is_diag and front == "fault timeout":
@@ -1142,6 +1192,7 @@ def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeou
             discovered_fns=discovered_fns, src_test_fns=src_test_fns,
             ignore_fns=ignore_fns, fail_fns=fail_fns, peeled_fns=peeled_fns,
             out_w=out_w, check_df=check_df, cacheable=cacheable,
+            compare_stdout=(compare_stdout and not peeled_fns),
         )
         return front, comp
     finally:
@@ -1151,7 +1202,8 @@ def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeou
 def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout, *,
                    is_script, fail_file, user_args, discovered_fns, src_test_fns,
                    ignore_fns, fail_fns, peeled_fns, out_w, check_df, cacheable,
-                   exp_stdout=None, log_conf_p=None, exp_log=None, job_tmp=None):
+                   exp_stdout=None, log_conf_p=None, exp_log=None, job_tmp=None,
+                   compare_stdout=False):
     tool_env, _ = _tool_stage_envs(cenv)
     ship_flag = ["--ship"] if cenv.get("LOFT_SHIP") else []
     if is_script:
@@ -1182,6 +1234,7 @@ def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd
             mode="main_args", user_args=user_args, native_fns=(), out_w=out_w,
             check_df=check_df, cacheable=cacheable,
             exp_stdout=exp_stdout, log_conf_p=log_conf_p, exp_log=exp_log, job_tmp=job_tmp,
+            compare_stdout=(compare_stdout and not others),
         )
         if comp != "pass" or not others:
             return comp
@@ -1191,9 +1244,10 @@ def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd
         return "pass" if "no test functions" in refused else refused
     return _compile_and_run_emitted_c(
         f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
-        mode="tests", user_args=user_args, native_fns=others, out_w="",
+        mode="tests", user_args=user_args, native_fns=others, out_w=out_w,
         check_df=check_df, cacheable=cacheable,
         exp_stdout=exp_stdout, log_conf_p=log_conf_p, exp_log=exp_log, job_tmp=job_tmp,
+        compare_stdout=(compare_stdout and ("main" not in native_fns or "main" in others)),
     )
 
 
@@ -1281,7 +1335,6 @@ def _take_oracle_sigs(paths, loft, env, suite, tmp, timeout, jobs):
     the checks, so the stage keys that carry its output are ready; `(programs, seconds)`."""
     import time
     t0 = time.monotonic()
-    front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
 
     def one(f):
         try:
@@ -1289,10 +1342,7 @@ def _take_oracle_sigs(paths, loft, env, suite, tmp, timeout, jobs):
                 src = fh.read()
         except OSError:
             return
-        if _is_legacy_plain(f, suite):
-            verdict_cache.legacy_sig(ROOT, loft, front_env, f, tuple(elab_gate.lib_dirs(src)), timeout)
-        else:
-            OSIG[f] = _oracle_sig(f, tuple(elab_gate.lib_dirs(src, f)), loft, src, env, suite, tmp, timeout)
+        OSIG[f] = _oracle_sig(f, tuple(elab_gate.lib_dirs(src, f)), loft, src, env, suite, tmp, timeout)
     with cf.ThreadPoolExecutor(jobs) as ex:
         list(ex.map(lambda p: _timed(os.path.relpath(p, ROOT), "oracle", one, p), [p for p in paths if os.path.isfile(p)]))
     return len(paths), time.monotonic() - t0
@@ -1323,10 +1373,12 @@ def _own_compiled_run(f, loft, base, env, suite, tmp, timeout):
     its interpreter does, or `""`.  A program that `base` too answers so is no fault of the edit."""
     with open(f, encoding="utf-8", errors="replace") as fh:
         src = fh.read()
-    if _parse_test_meta(src)[0]:
+    ignore_file, _, fail_file, fail_fns, user_args, _ = _parse_test_meta(src)
+    if ignore_file:
         return ""
     libs = tuple(elab_gate.lib_dirs(src, f))
-    is_script = SCRIPT_ANN.search(src) is not None
+    lib_flags = [a for d in libs for a in ("--lib", d)]
+    is_script = _is_plain_prog(src, fail_file, fail_fns)
     suite_abs = os.path.abspath(suite) if suite else ""
     run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
     job_tmp = tempfile.mkdtemp(prefix="own-", dir=tmp)
@@ -1336,10 +1388,11 @@ def _own_compiled_run(f, loft, base, env, suite, tmp, timeout):
         def differs(of, native):
             if of is loft:
                 run = lambda n: verdict_cache.tests_oracle(ROOT, of, f, libs, is_script, run_cwd, cenv, timeout,
-                                                           job_tmp=job_tmp, native=n)
+                                                           job_tmp=job_tmp, native=n, user_args=user_args)
             else:
-                flags = lambda n: ["--native" if n else "--interpret"] if is_script else ["--tests", *(["--native"] if n else [])]
-                run = lambda n: _proc([of, *flags(n), f], cenv, timeout, cwd=run_cwd)
+                flags = lambda n: [*lib_flags, "--native" if n else "--interpret"] if is_script else [*lib_flags, "--tests", *(["--native"] if n else [])]
+                tail = user_args if is_script else ()
+                run = lambda n: _proc([of, *flags(n), f, *tail], cenv, timeout, cwd=run_cwd)
             (rc, out, err), (rc_n, out_n, err_n) = run(False), run(native)
             if rc_n == -9:
                 return "timeout"
@@ -1360,7 +1413,8 @@ def _own_compiled_run(f, loft, base, env, suite, tmp, timeout):
 def _oracle_sig(f, libs, loft, src, env, suite, tmp, timeout):
     """`--keep-stages`: the digest of Rust's own run of the program (`rc`, stdout), which every
     verdict compares against; `None` when it timed out, so nothing is cached on it."""
-    is_script = SCRIPT_ANN.search(src) is not None
+    _, _, fail_file, fail_fns, user_args, _ = _parse_test_meta(src)
+    is_script = _is_plain_prog(src, fail_file, fail_fns)
     is_diag = DIAGNOSTIC_ANN.search(src) is not None
     cell_timeout = min(timeout, 30) if is_diag else timeout
     suite_abs = os.path.abspath(suite) if suite else ""
@@ -1368,7 +1422,9 @@ def _oracle_sig(f, libs, loft, src, env, suite, tmp, timeout):
     job_tmp = tempfile.mkdtemp(prefix="osig-", dir=tmp)
     try:
         cenv = {**_cell_env_for(src, env), "TMPDIR": job_tmp}
-        rc, out, _ = verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
+        rc, out, _ = verdict_cache.tests_oracle(
+            ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp, user_args=user_args,
+        )
     finally:
         shutil.rmtree(job_tmp, ignore_errors=True)
     if rc == -9:
@@ -1427,9 +1483,14 @@ def _run_armed_fail_one(f, src, libs, loft, cgen, std, stages, job_tmp, base_cen
     else:
         rc_g, out_g, err_g = _proc([vm_exe, "--batch-run", m2_out, std], vm_run_env, cell_timeout, cwd=run_cwd)
     all_vm = out_g + "\n" + err_g
+    lib_flags = [a for d in libs for a in ("--lib", d)]
     front_err = ""
     if rc_g == 0 or (exp and exp not in all_vm):
-        front_err = f"armed-fail {'passed' if rc_g == 0 else 'missed'} '{exp[:36]}'"
+        oracle_cmd = [loft, *lib_flags, "--interpret", f, *user_args] if is_prog else [loft, *lib_flags, "--tests", f]
+        rc_w, out_w, err_w = _proc(oracle_cmd, cenv, cell_timeout, cwd=run_cwd)
+        all_w = out_w + "\n" + err_w
+        if rc_w != 0 and (not exp or exp in all_w):
+            front_err = f"armed-fail {'passed' if rc_g == 0 else 'missed'} '{exp[:36]}'"
 
     if interp_only:
         return front_err, ""
@@ -1482,8 +1543,10 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
     runs = _parse_armed_runs(src)
     is_diag = DIAGNOSTIC_ANN.search(src) is not None
     cell_timeout = min(timeout, 30) if is_diag else timeout
-    is_script = SCRIPT_ANN.search(src) is not None
+    is_script = _is_plain_prog(src, fail_file, fail_fns)
     is_prog = is_script or (exp_stdout is not None and not any(ln.strip() == "#test" for ln in src.splitlines()))
+    compare_stdout = not fail_file and not fail_fns and not ignore_fns
+    lib_flags = [a for d in libs for a in ("--lib", d)]
     has_cwd = CWD_DIRECTIVE_RE.search(src) is not None
     suite_abs = os.path.abspath(suite) if suite else ""
     run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
@@ -1525,7 +1588,7 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
                     oracle_cmd = [loft]
                     if cenv.get("LOFT_DENY_WARNINGS") == "1":
                         oracle_cmd.append("--deny-warnings")
-                    oracle_cmd.extend(["--interpret", f, *user_args] if is_prog else ["--tests", f])
+                    oracle_cmd.extend([*lib_flags, "--interpret", f, *user_args] if is_prog else [*_lib_flags(f), "--tests", f])
                     rc_w, out_w, _ = _proc(oracle_cmd, cenv, cell_timeout, cwd=run_cwd)
                     if row["diag_done"] and row["failed"] == 0 and row["stop_code"] == 0:
                         fr = "agree" if rc_w == 0 else f"differ silent-pass (oracle exit {rc_w})"
@@ -1570,7 +1633,7 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
                     oracle_cmd.extend(["--log-conf", w_conf])
                 if cenv.get("LOFT_DENY_WARNINGS") == "1":
                     oracle_cmd.append("--deny-warnings")
-                oracle_cmd.extend(["--interpret", f, *user_args] if is_prog else ["--tests", f])
+                oracle_cmd.extend([*lib_flags, "--interpret", f, *user_args] if is_prog else [*_lib_flags(f), "--tests", f])
                 w_env = {**cenv, "LOFT_LOG_CONF": w_conf} if w_conf else cenv
                 rc_w, out_w, _ = _proc(oracle_cmd, w_env, cell_timeout, cwd=run_cwd)
                 vm_conf, vm_log_txt = _stage_log_conf(log_conf_p, job_tmp)
@@ -1584,7 +1647,7 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
                 fr, discovered_fns = _eval_vm_output(
                     is_prog, check_df, rc_w, out_w, rc_g, out_g, err_g,
                     exp_stdout=exp_stdout, log_txt=vm_log_txt, exp_log=exp_log,
-                    pure_prog=is_prog,
+                    pure_prog=is_prog, compare_stdout=(compare_stdout and not peeled_fns),
                 )
                 if fr != "agree" and agg_front == "agree":
                     agg_front = fr
@@ -1592,7 +1655,7 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
                         return agg_front, "skipped (front held)"
             elif is_prog and exp_stdout is None:
                 w_conf, _ = _stage_log_conf(log_conf_p, job_tmp)
-                oracle_cmd = [loft, *(["--log-conf", w_conf] if w_conf else []), "--interpret", f, *user_args]
+                oracle_cmd = [loft, *(["--log-conf", w_conf] if w_conf else []), *lib_flags, "--interpret", f, *user_args]
                 _, out_w, _ = _proc(oracle_cmd, cenv, cell_timeout, cwd=run_cwd)
 
             got_c = os.path.join(job_tmp, "prog.c")
@@ -1605,6 +1668,7 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
                 ignore_fns=ignore_fns, fail_fns=fail_fns, peeled_fns=peeled_fns,
                 out_w=out_w, check_df=check_df, cacheable=False,
                 exp_stdout=exp_stdout, log_conf_p=log_conf_p, exp_log=exp_log, job_tmp=job_tmp,
+                compare_stdout=(compare_stdout and not peeled_fns),
             )
             if co != "pass" and agg_comp == "pass":
                 agg_comp = co
@@ -1673,7 +1737,9 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
 
     is_diag = DIAGNOSTIC_ANN.search(src) is not None
     cell_timeout = min(timeout, 30) if is_diag else timeout
-    is_script = SCRIPT_ANN.search(src) is not None
+    is_script = _is_plain_prog(src, fail_file, fail_fns)
+    compare_stdout = _wants_stdout_compare(src, fail_file, fail_fns, ignore_fns)
+    lib_flags = [a for d in libs for a in ("--lib", d)]
     has_cwd = CWD_DIRECTIVE_RE.search(src) is not None
     suite_abs = os.path.abspath(suite) if suite else ""
     run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
@@ -1685,6 +1751,14 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
         esig = _elab_env_sig(cenv, run_cwd)
         cl, vdict = verdict_cache.get_lil_stage_chain(ROOT, loft, env, f, libs) if use_vc else ({}, {})
         stage_updates = {}
+
+        def _run_oracle():
+            if use_vc:
+                return verdict_cache.tests_oracle(
+                    ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp, user_args=user_args,
+                )
+            cmd = [loft, *lib_flags, "--interpret", f, *user_args] if is_script else [loft, *lib_flags, "--tests", f]
+            return _proc(cmd, cenv, cell_timeout, cwd=run_cwd)
 
         # ── Stage 1 (`lil_elab`, executed at most once per file) ──
         raw_hit = verdict_cache.get_lil_raw_artifact(ROOT, loft, env, f, libs, esig) if use_vc else None
@@ -1705,11 +1779,10 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                     front = stop_el
                     comp = "skipped (front held)" if skip_cgen_on_hold else f"refused ({stop_el})"
                 else:
-                    rc_w, out_w, _ = (
-                        verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
-                        if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
+                    rc_w, out_w, _ = _run_oracle()
+                    front, _ = _eval_vm_output(
+                        is_script, check_df, rc_w, out_w, rc_el, out_el, err_el, compare_stdout=compare_stdout,
                     )
-                    front, _ = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_el, out_el, err_el)
                     comp = "skipped (front held)" if (skip_cgen_on_hold and front != "agree") else f"refused (exit {rc_el})"
                 if use_vc and "timeout" not in front and "timeout" not in comp:
                     verdict_cache.set_lil_defined_verdict(ROOT, loft, env, f, libs, front, None if comp.startswith("skipped") else comp, osig=osig)
@@ -1737,11 +1810,8 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 front = stop_1
                 comp = "skipped (front held)" if skip_cgen_on_hold else f"refused ({stop_1})"
             else:
-                rc_w, out_w, _ = (
-                    verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
-                    if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
-                )
-                if not is_script and row["diag_done"]:
+                rc_w, out_w, _ = _run_oracle()
+                if row["diag_done"]:
                     if row["failed"] == 0 and row["stop_code"] == 0:
                         front = "agree" if rc_w == 0 else f"differ silent-pass (oracle exit {rc_w})"
                         comp = "skipped (front held)" if (skip_cgen_on_hold and front != "agree") else "pass"
@@ -1754,7 +1824,9 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                     with open(m2_diag, "w", encoding="utf-8", newline="\n") as mfh:
                         mfh.write(row_line_norm + "\n")
                     rc_g, out_g, err_g = _proc([vm_exe, "--batch-run", m2_diag, std], vm_env, cell_timeout, cwd=run_cwd)
-                    front, _ = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g)
+                    front, _ = _eval_vm_output(
+                        is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, compare_stdout=compare_stdout,
+                    )
                     if skip_cgen_on_hold and front != "agree":
                         comp = "skipped (front held)"
                     elif row["diag_done"] and row["failed"] == 0 and row["stop_code"] == 0:
@@ -1809,7 +1881,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                         verdict_cache.set_lil_closed_artifact(
                             ROOT, loft, env, closed_sha, verdict_cache.read_image_pair(closed_path_disk),
                         )
-            if use_vc and "timeout" not in mid_stop:
+            if use_vc and "timeout" not in mid_stop and "cannot write closed image" not in mid_stop and "cannot load" not in mid_stop:
                 stage_updates["lil_raw_mid"] = {
                     "raw": raw_sha, "mid_d": cl["mid"], "stop": mid_stop,
                     "closed": closed_sha, "peeled": sorted(peeled_fns),
@@ -1820,10 +1892,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             if mid_stop.startswith(("refused", "unscoped", "unpassed", "stopped", "unwritten")):
                 front = mid_stop
             else:
-                rc_w, _, _ = (
-                    verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
-                    if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
-                )
+                rc_w, _, _ = _run_oracle()
                 front = f"oracle-fail exit {rc_w}" if rc_w != 0 else f"fault {mid_stop}"
             comp = "skipped (front held)" if skip_cgen_on_hold else f"refused ({mid_stop})"
             if use_vc and "timeout" not in front and "timeout" not in comp:
@@ -1855,7 +1924,8 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             return cp
 
         # ── Stage 3A (`lil_vm` + cached Rust `tests_oracle`, keyed by `closed_sha` + `D_vm`) ──
-        vm_sig = [is_script, list(_exec_env_sig(cenv, check_df))] + ([osig] if keep else [])
+        eff_compare_stdout = compare_stdout and not peeled_fns
+        vm_sig = [is_script, eff_compare_stdout, list(user_args), list(_exec_env_sig(cenv, check_df))] + ([osig] if keep else [])
         vm_rec = vdict.get("lil_closed_vm") if use_vc else None
         out_w_cached = None
         if vm_rec and vm_rec.get("closed") == closed_sha and vm_rec.get("vm_d") == cl.get("vm") and vm_rec.get("sig") == vm_sig:
@@ -1869,14 +1939,13 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             cp_path = _ensure_closed_on_disk()
             m2_run = os.path.join(job_tmp, "m2_run.tsv")
             with open(m2_run, "w", encoding="utf-8", newline="\n") as mfh:
-                mfh.write(_rewrite_stage_row_paths(m2_cols, raw_store="", closed_store=cp_path) + "\n")
-            rc_w, out_w_cached, _ = (
-                verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
-                if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
-            )
+                mfh.write(_rewrite_stage_row_paths(m2_cols, raw_store="", closed_store=cp_path, is_script=is_script) + "\n")
+            rc_w, out_w_cached, _ = _run_oracle()
             vm_run_env = _with_preload_shims(vm_env, _pkg_shim_sos(f, libs))
             rc_g, out_g, err_g = _proc([vm_exe, "--batch-run", m2_run, std], vm_run_env, cell_timeout, cwd=run_cwd)
-            front, discovered_fns = _eval_vm_output(is_script, check_df, rc_w, out_w_cached, rc_g, out_g, err_g)
+            front, discovered_fns = _eval_vm_output(
+                is_script, check_df, rc_w, out_w_cached, rc_g, out_g, err_g, compare_stdout=eff_compare_stdout,
+            )
             if use_vc and "timeout" not in front:
                 stage_updates["lil_closed_vm"] = {
                     "closed": closed_sha, "vm_d": cl["vm"], "sig": vm_sig,
@@ -1895,7 +1964,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
         # ── Stage 3B (`cgen`, keyed by `closed_sha` + `D_cgen`, reusing the SAME closed `.store`!) ──
         cand_fns = discovered_fns if discovered_fns is not None else src_test_fns
         native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
-        comp_sig = [verdict_cache.COMPILED_RUN, is_script, bool(fail_file), list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df))] + ([osig] if keep else [])
+        comp_sig = [verdict_cache.COMPILED_RUN, is_script, eff_compare_stdout, bool(fail_file), list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df))] + ([osig] if keep else [])
         cg_rec = vdict.get("lil_closed_cgen") if use_vc else None
         if cg_rec and cg_rec.get("closed") == closed_sha and cg_rec.get("cgen_d") == cl.get("cgen") and cg_rec.get("sig") == comp_sig:
             STATS.hit(f, "cgen", verdict_cache.stage_written_this_run(f, libs, "lil_closed_cgen"))
@@ -1904,11 +1973,8 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             STATS.note(f, "cgen", "ran", (_rec_why(cg_rec, [
                 ("cgen_d", cl.get("cgen"), "cgen tool changed"), ("closed", closed_sha, "closed image changed"),
             ]) or _sig_why(cg_rec.get("sig"), comp_sig, keep)) if use_vc else "cache off")
-            if is_script and out_w_cached is None:
-                _, out_w_cached, _ = (
-                    verdict_cache.tests_oracle(ROOT, loft, f, libs, True, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
-                    if use_vc else _proc([loft, "--interpret", f], cenv, cell_timeout, cwd=run_cwd)
-                )
+            if (is_script or eff_compare_stdout) and out_w_cached is None:
+                _, out_w_cached, _ = _run_oracle()
             cp_path = _ensure_closed_on_disk()
             got_c = os.path.join(job_tmp, "prog.c")
             exec_cwd = run_cwd if has_cwd else os.path.dirname(f)
@@ -1919,6 +1985,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 discovered_fns=discovered_fns, src_test_fns=src_test_fns,
                 ignore_fns=ignore_fns, fail_fns=fail_fns, peeled_fns=peeled_fns,
                 out_w=(out_w_cached or ""), check_df=check_df, cacheable=cacheable,
+                compare_stdout=eff_compare_stdout,
             )
             if use_vc and "timeout" not in comp:
                 stage_updates["lil_closed_cgen"] = {
@@ -2013,14 +2080,22 @@ def _prewarm_non_plain_chunk(chunk, run_cwd, cenv_base, loft, elab_exe, mid_exe,
                     m2_row = _parse_stage_row(m2_line)
                     peeled_fns = set(m2_row["credited_fns"])
                     if m2_row["stop_code"] != 0 or not m2_row["closed_store"] or not os.path.isfile(m2_row["closed_store"]):
+                        if "cannot write closed image" in m2_row["stop_reason"] or "cannot load" in m2_row["stop_reason"]:
+                            continue
                         mid_stop = _classify_runner_stop(m2_row["stop_code"], "", m2_row["stop_reason"]) or f"exit {m2_row['stop_code'] or 2}"
                         closed_sha = ""
                     else:
                         mid_stop = ""
-                        closed_sha = verdict_cache.image_pair_sha(m2_row["closed_store"])
+                        cpath = m2_row["closed_store"]
+                        closed_sha = verdict_cache.image_pair_sha(cpath)
                         verdict_cache.set_lil_closed_artifact(
-                            ROOT, loft, env, closed_sha, verdict_cache.read_image_pair(m2_row["closed_store"]),
+                            ROOT, loft, env, closed_sha, verdict_cache.read_image_pair(cpath),
                         )
+                        for p_rm in (cpath, f"{cpath}.dschema"):
+                            try:
+                                os.unlink(p_rm)
+                            except OSError:
+                                pass
                     if "timeout" not in mid_stop:
                         verdict_cache.update_lil_stage_chain(ROOT, loft, env, f, libs, {
                             "lil_raw_mid": {
@@ -2031,60 +2106,6 @@ def _prewarm_non_plain_chunk(chunk, run_cwd, cenv_base, loft, elab_exe, mid_exe,
                                 ).split("\t"),
                             }
                         })
-    finally:
-        shutil.rmtree(chunk_dir, ignore_errors=True)
-
-
-def _prewarm_legacy_plain_chunk(chunk, libs, loft, elab_exe, std, tmp, front_env, timeout):
-    """Batch-verify up to `BATCH_SIZE` legacy-plain files in ONE `lil_elab --elab --batch` invocation."""
-    chunk_dir = tempfile.mkdtemp(prefix="blp-", dir=tmp)
-    try:
-        pending = []
-        for idx, (f, can_fast) in enumerate(chunk):
-            ok_oc, img_pair, r_stderr, dr_out, dr_err = verdict_cache.parsed_oracle(
-                ROOT, loft, [elab_exe, "--defs"], f, libs, std, front_env,
-            )
-            if not ok_oc:
-                continue
-            pimg = os.path.join(chunk_dir, f"p_{idx}.store")
-            verdict_cache.write_image_pair(pimg, img_pair)
-            pending.append((str(idx), f, can_fast, pimg, r_stderr, dr_out, dr_err))
-        if not pending:
-            return
-        manifest = os.path.join(chunk_dir, "elab_batch.tsv")
-        with open(manifest, "w", encoding="utf-8", newline="\n") as mfh:
-            for tag, f, _, pimg, _, _, _ in pending:
-                mfh.write(f"{tag}\t{pimg}\t{f}\n")
-        btimeout = max(timeout, 30 * len(pending))
-        eenv = {
-            **front_env, "LOFT_ELAB_LIB": ":".join(libs), "LOFT_TIMEOUT": str(btimeout),
-            "LOFT_REPORT_CONTRACT": "1", "LOFT_REPORT_STATE": "1", "LOFT_TRACE_VARFLAGS": "*",
-        }
-        rc_b, out_b, err_b = _proc([elab_exe, "--elab", "--batch", manifest, std], eenv, btimeout + 30)
-        if rc_b == -9:
-            return
-        out_blocks = elab_gate._split_batch_stream(out_b)
-        err_blocks = elab_gate._split_batch_stream(err_b)
-        for tag, f, can_fast, _, r_stderr, dr_out, dr_err in pending:
-            if tag not in out_blocks or tag not in err_blocks:
-                continue
-            rc_i, out_i = out_blocks[tag]
-            _, err_i = err_blocks[tag]
-            lines = out_i.splitlines()
-            refused = [l[len("refused: "):] for l in lines if l.startswith("refused: ")]
-            if refused:
-                verdict_cache.set_elab_verdict(ROOT, loft, front_env, f, libs, "refused", refused[0])
-                verdict_cache.set_front_verdict(ROOT, loft, front_env, f, libs, "refused", [refused[0][:100]])
-            elif rc_i == 0 and can_fast:
-                mine = [l for l in lines if not l.startswith(("refused: ", "refused-in: "))]
-                want = dr_out.splitlines()
-                if mine == want:
-                    own = {mm.group(1) for mm in (re.match(r"^#\d+ (\S+) type=[145] ", l) for l in want) if mm}
-                    cdiff, _ = elab_gate.contract_compare(elab_gate.contract_facts(r_stderr), elab_gate.contract_facts(err_i), own)
-                    sdiff = elab_gate.state_compare(elab_gate.state_table(dr_err), elab_gate.state_table(err_i), own)
-                    if not cdiff and not sdiff:
-                        verdict_cache.set_elab_verdict(ROOT, loft, front_env, f, libs, "agree", "")
-                        verdict_cache.set_front_verdict(ROOT, loft, front_env, f, libs, "agree", [""], exact_elab=True)
     finally:
         shutil.rmtree(chunk_dir, ignore_errors=True)
 
@@ -2108,9 +2129,7 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
         return
     elab_exe, mid_exe, _ = stages
     suite_abs = os.path.abspath(suite) if suite else ""
-    front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
     np_groups = {}
-    lp_groups = {}
     for f in file_paths:
         if not os.path.isfile(f) or _reads_the_compiler(f):
             continue
@@ -2119,29 +2138,19 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
                 src = fh.read()
         except OSError:
             continue
-        if _is_legacy_plain(f, suite):
-            libs = tuple(elab_gate.lib_dirs(src))
-            cfv, _ = verdict_cache.get_front_verdict(ROOT, loft, front_env, f, libs)
-            if cfv is not None:
-                continue
-            can_fast = verdict_cache.can_fast_verify_via_elab(ROOT, loft, front_env, f, libs)
-            leg_hit = verdict_cache.get_legacy_raw_artifact(ROOT, loft, front_env, f, libs)
-            if leg_hit is None:
-                lp_groups.setdefault(libs, []).append((f, can_fast))
-        else:
-            if _is_special_defined(f, src):
-                continue
-            libs = tuple(elab_gate.lib_dirs(src, f))
-            cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs, osig=OSIG.get(f, ""))
-            if cfr is not None and (cco is not None or (skip_cgen_on_hold and cfr != "agree")):
-                continue
-            ignore_file, _, _, _, _, _ = _parse_test_meta(src)
-            if ignore_file:
-                continue
-            run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
-            cenv_base = _cell_env_for(src, env)
-            esig = _elab_env_sig(cenv_base, run_cwd)
-            np_groups.setdefault((run_cwd, esig), (cenv_base, []))[1].append((f, libs))
+        if _is_special_defined(f, src):
+            continue
+        libs = tuple(elab_gate.lib_dirs(src, f))
+        cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs, osig=OSIG.get(f, ""))
+        if cfr is not None and (cco is not None or (skip_cgen_on_hold and cfr != "agree")):
+            continue
+        ignore_file, _, _, _, _, _ = _parse_test_meta(src)
+        if ignore_file:
+            continue
+        run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
+        cenv_base = _cell_env_for(src, env)
+        esig = _elab_env_sig(cenv_base, run_cwd)
+        np_groups.setdefault((run_cwd, esig), (cenv_base, []))[1].append((f, libs))
 
     tasks = []
     total_np = sum(len(items) for _, items in np_groups.values())
@@ -2149,28 +2158,17 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
     for (run_cwd, _), (cenv_base, items) in np_groups.items():
         if len(items) >= 2:
             for k in range(0, len(items), np_chunk):
-                tasks.append(("np", items[k:k + np_chunk], run_cwd, cenv_base))
-    total_lp = sum(len(items) for items in lp_groups.values())
-    lp_chunk = max(3, min(BATCH_SIZE, (total_lp + max(1, jobs) - 1) // max(1, jobs))) if total_lp else BATCH_SIZE
-    for libs, items in lp_groups.items():
-        if len(items) >= 2:
-            for k in range(0, len(items), lp_chunk):
-                tasks.append(("lp", items[k:k + lp_chunk], libs, None))
+                tasks.append((items[k:k + np_chunk], run_cwd, cenv_base))
     if not tasks:
         return
     with cf.ThreadPoolExecutor(jobs) as ex:
-        futs = []
-        for kind, chunk, arg1, arg2 in tasks:
-            if kind == "np":
-                futs.append(ex.submit(
-                    _timed, _chunk_name(chunk), "prewarm",
-                    _prewarm_non_plain_chunk, chunk, arg1, arg2, loft, elab_exe, mid_exe, std, tmp, env, timeout,
-                ))
-            else:
-                futs.append(ex.submit(
-                    _timed, _chunk_name(chunk), "prewarm",
-                    _prewarm_legacy_plain_chunk, chunk, arg1, loft, elab_exe, std, tmp, front_env, timeout,
-                ))
+        futs = [
+            ex.submit(
+                _timed, _chunk_name(chunk), "prewarm",
+                _prewarm_non_plain_chunk, chunk, run_cwd, cenv_base, loft, elab_exe, mid_exe, std, tmp, env, timeout,
+            )
+            for chunk, run_cwd, cenv_base in tasks
+        ]
         with Progress("warm-up batches done", len(futs)) as said:
             for fut in cf.as_completed(futs):
                 fut.result()
@@ -2184,20 +2182,6 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheabl
     timeout = BUDGET.bound(timeout)
     if not os.path.isfile(f):
         return "missing: not in the suite this tree pins", "missing"
-    if _is_legacy_plain(f, suite):
-        front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
-        _, fv, what = run_image_survey.one(
-            f, loft, runner, tmp, front_env, timeout, front_std=std, stages=stages,
-        )
-        front = "agree" if fv in ("agree", "stores") else f"{fv} {what[0] if what else ''}".strip()
-        if skip_cgen_on_hold and front != "agree":
-            if cacheable_cgen and verdict_cache.enabled():
-                ccv, ccwhat = verdict_cache.get_cgen_run_verdict(ROOT, loft, env, f, quiet=True)
-                if ccv is not None:
-                    return front, _fmt_comp(ccv, ccwhat)
-            return front, "skipped (front held)"
-        _, cv, cwhat = cgen_survey.run_one(f, loft, cgen, tmp, env, timeout, cacheable_gen=cacheable_cgen)
-        return front, _fmt_comp(cv, cwhat)
     return _check_defined_non_plain(
         f, loft, runner, cgen, std, tmp, env, timeout, suite,
         cacheable=cacheable_cgen, skip_cgen_on_hold=skip_cgen_on_hold, stages=stages,

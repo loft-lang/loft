@@ -89,6 +89,28 @@ static void an_interrupt_is_passed_on(void) {
 }
 #endif
 
+#if defined(LOFT_POSIX_HOST)
+/* What the driver hands this program is its own (loft#3178); anything else goes on. */
+static void a_child_does_not_take_this_programs_place(void) {
+    static const char *const own[] = { "LOFT_SOURCE_DIR",  "LOFT_NATIVE_MAIN_FILE", "LOFT_LIVE_SRC",
+                                       "LOFT_LIVE_STDLIB", "LOFT_LIVE_LIBS",        "LOFT_LIVE_DRIVER" };
+    for (size_t i = 0; i < sizeof own / sizeof *own; i++) setenv(own[i], "/here", 1);
+    setenv("LOFT_SOURCE_DIRECTORY", "kept", 1);
+    setenv("LOFT_TIMEOUT", "kept", 1);
+    loft_child c = started("echo \"$LOFT_SOURCE_DIR$LOFT_NATIVE_MAIN_FILE$LOFT_LIVE_SRC$LOFT_LIVE_STDLIB"
+                           "$LOFT_LIVE_LIBS$LOFT_LIVE_DRIVER|$LOFT_SOURCE_DIRECTORY$LOFT_TIMEOUT|${PATH:+path}\"");
+    char said[64] = { 0 };
+    size_t n = 0;
+    ssize_t k;
+    while (n < sizeof said - 1 && (k = read(c.out, said + n, sizeof said - 1 - n)) > 0) n += (size_t) k;
+    CHECK(strcmp(said, "|keptkept|path\n") == 0, "the child has %s", said);
+    CHECK(ended(c.pid) == 0, "it ends");
+    /* A program swapped in by a live reload is this one still. */
+    CHECK(strcmp(getenv("LOFT_SOURCE_DIR"), "/here") == 0, "this program keeps its own");
+    for (size_t i = 0; i < sizeof own / sizeof *own; i++) unsetenv(own[i]);
+}
+#endif
+
 /* Windows gives the exit code of an MSYS program that a signal ended as the signal times 256. */
 static void a_signals_exit_code_reads_as_on_unix(void) {
     static const int64_t said[][2] = {
@@ -104,6 +126,7 @@ int main(void) {
     RUN(a_child_ends_with_its_program);
 #endif
     RUN(an_interrupt_is_passed_on);
+    RUN(a_child_does_not_take_this_programs_place);
 #endif
     RUN(a_signals_exit_code_reads_as_on_unix);
     DONE();

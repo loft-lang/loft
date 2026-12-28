@@ -227,6 +227,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: write_triplets(e, vars, [for o in items { rewrite_vector_writes(e, vars, o, stale, bound) }], stale, bound) },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { rewrite_vector_writes(e, vars, o, stale, bound) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
     NdReturn { inner } => ir::NdReturn { inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
     NdIf { cond, t, f } => ir::NdIf { cond: rewrite_vector_writes(e, vars, cond, stale, bound), t: rewrite_vector_writes(e, vars, t, stale, bound), f: rewrite_vector_writes(e, vars, f, stale, bound) },
@@ -552,6 +553,7 @@ pub fn retarget_rows(e: el::El, n: ir::Node, stale: integer, fresh: integer) -> 
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for o in items { retarget_rows(e, o, stale, fresh) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { retarget_rows(e, o, stale, fresh) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: retarget_rows(e, inner, stale, fresh) },
     NdReturn { inner } => ir::NdReturn { inner: retarget_rows(e, inner, stale, fresh) },
     NdIf { cond, t, f } => ir::NdIf { cond: retarget_rows(e, cond, stale, fresh), t: retarget_rows(e, t, stale, fresh), f: retarget_rows(e, f, stale, fresh) },

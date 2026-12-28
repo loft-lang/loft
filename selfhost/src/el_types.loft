@@ -604,6 +604,13 @@ pub fn nullable_record_of(e: el::El, t: ir::TypeT) -> integer {
   -1
 }
 
+// `Parser::inferred_element`: the element type a vector takes from an item of type `t` where
+// nothing declares it — an `S?` item gives the slot a written `vector<S?>` has.
+pub fn inferred_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  slot = nullable_record_element(e, t);
+  if slot is TyVoid { t } else { slot }
+}
+
 // `Data::nullable_enum_for`: the synthetic `__nullable<S>` — a struct enum of a unit `Null`
 // (discriminant 1) and a `Some` (2) holding `payload: S` inline — made once per struct.  The
 // enum is keyed on the struct's own source (two libraries may each have a `Chunk`); its
@@ -651,12 +658,13 @@ pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
   en
 }
 
-// The nullable scalars a vector's element may be, stored as the scalar itself: a plain
+// The nullable scalars a vector's element may be, stored as the scalar itself: an eight-byte
 // `integer?`, a `float?`, a `boolean?` — the scalar's name, or "" for any other type.
 pub fn nullable_scalar_elem(e: el::El, t: ir::TypeT) -> text {
   match t {
     TyOptional { inner } => match inner {
-      TyInteger { spec } => if elem_name(e, inner) == "integer" && spec.forced_size == 0 { "integer" } else { "" },
+      // (A declared range of no narrow width keeps `integer`'s eight bytes and its null.)
+      TyInteger { spec } => if spec.forced_size == 0 && narrow_width(spec) == 0 { "integer" } else { "" },
       TyFloat => "float",
       TySingle => "single",
       TyBoolean => "boolean",

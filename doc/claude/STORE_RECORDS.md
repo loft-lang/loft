@@ -346,7 +346,10 @@ dst)`, or out of a block whose value is `w`, as a `!`-unwrapped call's) leaves `
 shares `w`'s lease: a hook on `w` after it is the second drop of the member.  Reported as `copied-lease`: that hook, and a copy
 out of an argument or an element, of a type owning a droppable with no `OpCopy`
 (`@FR-H-Lease`); a hook on a value its hand-off flag says moved; a return of a store every path
-ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live store whose hook
+ran the hook on (`@FR-H-DropOnce`).  A hook that ran only where its store is not `w`'s
+(`OpDistinctStore(v, w)`) spares the return temp too on the arm that answers `w` into it
+(`answers_into`), so each arm of `return if c { f } else { g }` may release what `f` or `g` does
+not hold.  Reported as `hook-twice`: a hook on a live store whose hook
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
@@ -412,7 +415,9 @@ A `par` row (`n_parallel_buf_get_ref`) of a worker answering its element (summar
 record of the vector the loop's `n_parallel_queue_ref` names, until `n_parallel_buf_drop_ref`: a
 free of the row ends that vector.  Which loops a path is inside is part of its state
 (`State::par_open`, every result kind), so an exit reached with one's results standing is a leak
-(`LOFT_NO_PAR_EXIT_DROP=1` lowers such exits).  A row of a worker answering a store of its own lives in the
+(`LOFT_NO_PAR_EXIT_DROP=1` lowers such exits).  An arm of a `parallel` block is a
+function of its own, followed as any other; one written out in the body is a leak (`Run::par_arms`,
+`LOFT_NO_ARM_BODY=1`).  A row of a worker answering a store of its own lives in the
 par buffer, which the records do not follow, and stays unknown.
 A write through a `&fn` parameter hands the closure on, and outside a loop a later read of the
 link names it (`LOFT_RECORDS_NO_LINK_READS_WRITE=1`), so `OpFnRefDetachShared(old, new)` nulls
@@ -540,7 +545,8 @@ An owning record local rebound from a value that reads it and answers a view (`x
 copies into a fresh store (`re_arm`, and the C writer's `reading_view_copy`, one test:
 `bind_lowering::answers_a_view_to_copy`); `LOFT_NO_READING_VIEW_COPY=1` binds the view.  A diverging
 coalesce bound in its buffer's own scope (`q = mq(4) ?? return`) frees `q` only where it names a
-store other than the buffer; `LOFT_NO_COALESCE_SAME_SCOPE_WITNESS=1` frees both.  A null test of a temp's
+store other than the buffer; `LOFT_NO_COALESCE_SAME_SCOPE_WITNESS=1` frees both.  The same holds where the coalesce ends a
+value block (`x = { f()! }`); `LOFT_NO_NESTED_COALESCE_WITNESS=1` frees both there.  A null test of a temp's
 field (`Holder.parse(t).rows == null`) reads it in place, the temp's lift owning the store;
 `LOFT_NO_NULL_TEST_PROJECTION_VIEW=1` captures it in a work-ref that frees it again.  The records
 read an operator answering a heap value from a text (`OpCastVectorFromText`) as a mint.  A
@@ -578,10 +584,21 @@ both backends reset to the whole null, `rec` included, so the hook its null test
 run on the freed record.  A `match` of lambdas carries every
 arm's closure record in its deps, as the `if` twin does (`arm_join_type`);
 `LOFT_NO_MATCH_ARM_RECORD_DEP=1` keeps only the first arm's, and the fn-ref's release then pairs
-with that record alone.  A collection
+with that record alone.  A template arm's record is its builder's (`__fmt_N`), so the join
+borrows it there too; `LOFT_NO_MATCH_ARM_TEMPLATE_DEP=1` makes the join its owner, and
+the binding and the builder both release it.  A collection
 coalesce read inline (`(g ?? nr_h(i))[i]`) lifts its fallback call into a `__lift_N` inside the
 arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consumes it;
-`LOFT_NO_COALESCE_ARM_LIFT=1` leaves the call inline, and a keyed fallback leaks.  Where
+`LOFT_NO_COALESCE_ARM_LIFT=1` leaves the call inline, and a keyed fallback leaks.  A discharged
+call answering a keyed collection (`f()!`) is held by a work-ref the frame releases
+(`null_coalesce_exit`); `LOFT_NO_KEYED_DISCHARGE_OWNER=1` leaves its store to no name.  A keyed member a destructure
+binds (`(a, b) = (mk(1), mk(2))`) is copied into the local's own store (`keyed_member_bind`);
+`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A discharged keyed
+answer of a call through a function value (`f(1)!`) is lifted as the call read inline is
+(`inline_struct_return`); `LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT=1` leaves its store to no name.  A
+captured view that is copied (`@FR-H-Materialise`) depends on the frame's buffer, and the closure's
+record releases it (`note_materialised_backing`; `LOFT_NO_CAPTURED_COPY_BACKING=1` lets both
+release it).  Where
 the fn-ref lift makes a local a view (`v = h(k)`), an append backing the local's guarded mint
 marked never-free releases its own store again (`scan_set`); `LOFT_NO_LIFT_BACKING_FREE=1` keeps
 it never-free, and the C output leaks it.  A record of another type

@@ -245,6 +245,9 @@ fn render_facts(ts: vector<ir::DbType>, nodes: vector<integer>, name_ids: vector
         if f.nullable {
           lines += ["{nm}.{f.name}\tnullable"];
         }
+        if f.elem_null != 0 {
+          lines += ["{nm}.{f.name}\telements={f.elem_null}"];
+        }
         if f.target != 65535 {
           tn = if scope_fn::has(name_ids, f.target) { tp_name(ts, f.target) } else { "" };
           lines += ["{nm}.{f.name}\ttarget={tn}"];

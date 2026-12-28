@@ -302,6 +302,44 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
 
 // `collect_views_to_materialise`'s second answer: the views written back into their own place
 // after that place was written (`view-written-back`, `@FR-B-View`, `@FR-B-Disturb`).
+// `collect_views_to_materialise`'s condemned-view list for `advice[view-copied]` (`@FR-H-Materialise`).
+pub struct CopiedView {
+  pub view: integer,
+  pub container: integer,
+  pub cause: integer,
+  pub via: integer,
+  pub line: integer
+}
+
+pub fn copied_views_on(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, def_line: integer) -> vector<CopiedView> {
+  w = blank_vw(f);
+  reset_walk(w, cache, b, d_nr, code, f, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", true);
+  w.line = def_line;
+  w.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
+  walk_root_id(w, cache, b, code, scope_link_reaim::empty_id_tree());
+  record_condemned_backs(w, scope_write_back::end_backs(w.wb));
+  wt = scope_call_writes::written_through_locals(b, code, cache.cw_done, cache.cw_mask);
+  if env_variable("LOFT_NO_CLOSURE_WRITE_THROUGH") == null {
+    scope_call_writes::closure_written_captures(b, code, cache.cw_done, cache.cw_mask, wt);
+  }
+  out: vector<CopiedView> = [];
+  for o in w.out {
+    v = o#index;
+    nm = scope_fn::fn_label(f, v);
+    if o < 0 || nm.starts_with("_plink") || nm.starts_with("__vplace") || nm.starts_with("__ref_") || !wt.contains(v) {
+      continue;
+    }
+    d = w.dists[w.out_c[v]!]!;
+    cause = if d.replaced { REASSIGNED } else if d.rebuilt { OVERWRITTEN } else { d.cause };
+    if cause == WRITTEN || cause == WRITTEN_THROUGH {
+      continue;
+    }
+    line = if d.line == 0 { def_line } else { d.line };
+    out += [CopiedView { view: v, container: d.container, cause: cause, via: d.via, line: line }];
+  }
+  out
+}
+
 pub fn written_backs_on(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<WriteBack> {
   w = blank_vw(f);
   reset_walk(w, cache, b, d_nr, code, f, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", true);
@@ -947,13 +985,22 @@ fn walk_leading_values_id(w: VW, cache: VWCache, b: ir::Bundle, v: ir::Node, vid
   }
   match vu {
     NdCall { def_nr: cd, args: cargs } => {
+      quiet = true;
       for a in cargs {
         akid = if a#index < len(uid.kids) { uid.kids[a#index]! } else { scope_link_reaim::empty_id_tree() };
-        if !walk_leading_values_id(w, cache, b, a, akid) {
+        if walk_leading_values_id(w, cache, b, a, akid) {
+          continue;
+        }
+        // `@FR-P-Cap-View` — an operand with an effect in front of a match: what it ends is
+        // noted first, and the match is then walked in its order, so a capture its arm ends and
+        // reads is seen (`LOFT_NO_VALUE_AFTER_EFFECT=1`).
+        if !w.keeps.on || !carrier_after(cargs, a#index) || env_variable("LOFT_NO_VALUE_AFTER_EFFECT") != null {
           return false;
         }
+        leaf_id(w, cache, b, a, akid.id);
+        quiet = false;
       }
-      ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
+      quiet && ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
     },
     NdSet { inner: si } => {
       skid = if len(uid.kids) > 0 { uid.kids[0]! } else { scope_link_reaim::empty_id_tree() };
@@ -974,6 +1021,16 @@ fn walk_leading_values_id(w: VW, cache: VWCache, b: ir::Bundle, v: ir::Node, vid
     NdEnum => true,
     _ => ir_same_read::pure(b, vu)
   }
+}
+
+// Does an operand behind number `at` hold a value with statements of its own?
+fn carrier_after(args: vector<ir::Node>, at: integer) -> boolean {
+  for i in at + 1..len(args) {
+    if holds_carrier(args[i]!) {
+      return true;
+    }
+  }
+  false
 }
 
 // Does evaluating `n` run statements of its own — a value `if` or `match`, a block, a spliced
@@ -2495,6 +2552,34 @@ fn is_dbref_type(t: ir::TypeT) -> boolean {
   }
 }
 
+// Does the value `n` give the local it is bound to a store, on some path?  Each arm of a `??` or a
+// branch value is a path (`m = mq(8) ?? mb(1)`, `@FR-B-Disturb`).
+fn hands_over_a_store(f: ir::Function, b: ir::Bundle, n: ir::Node) -> boolean {
+  rhs = scope_fn::unspan(n);
+  match rhs {
+    NdVar { n: src } => record_typed(f, src),
+    NdCall { def_nr } => {
+      d = b.data.definitions[def_nr];
+      d != null && (d!.name.starts_with("n_") || binds::loft_defined(b, def_nr))
+    },
+    NdBlock => tail_hands_over(f, b, rhs),
+    NdInsert => tail_hands_over(f, b, rhs),
+    NdIf { cond: _, t, f: e } => hands_over_a_store(f, b, t) || hands_over_a_store(f, b, e),
+    NdTuple => true,
+    _ => false
+  }
+}
+
+// A block hands over what its tail does: an arm's call, or the local it was built in.
+fn tail_hands_over(f: ir::Function, b: ir::Bundle, n: ir::Node) -> boolean {
+  last = scope_fn::unspan(opt_vr_shape::tail(n));
+  match last {
+    NdBlock => false,
+    NdInsert => false,
+    _ => hands_over_a_store(f, b, last)
+  }
+}
+
 // The stores `n` establishes inline: an `OpDatabase`, the @C86
 // whole-value bind of a record local, a bind from a call, a tuple, and a whole-container fill —
 // a keyed local rebound from a call is `OpReplaceKeyed(__lift, h)`, so that op is the
@@ -2520,19 +2605,7 @@ fn established(w: VW, b: ir::Bundle, n: ir::Node) {
       }
     },
     NdSet { var, inner } => {
-      rhs = scope_fn::unspan(inner);
-      establishes = match rhs {
-        NdVar { n: src } => record_typed(w.f, src),
-        NdCall { def_nr } => {
-          d = b.data.definitions[def_nr];
-          d != null && (d!.name.starts_with("n_") || binds::loft_defined(b, def_nr))
-        },
-        NdBlock => match scope_fn::unspan(opt_vr_shape::tail(rhs)) { NdVar { n: src } => record_typed(w.f, src), _ => false },
-        NdInsert => match scope_fn::unspan(opt_vr_shape::tail(rhs)) { NdVar { n: src } => record_typed(w.f, src), _ => false },
-        NdTuple => true,
-        _ => false
-      };
-      if establishes {
+      if hands_over_a_store(w.f, b, inner) {
         note_established(w, var);
       }
     },
@@ -3595,7 +3668,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   }
   for v in used {
     if in_range(w, v) && w.shaken[v]! >= 0 {
-      if w.keeps.on {
+      if w.keeps.on && !scope_capture_keep::bound_within(w.f, stmt, v) {
         if scope_capture_keep::holds_text(w.f, v) {
           scope_capture_keep::read_text(w.keeps, v);
         } else {
@@ -4470,7 +4543,7 @@ fn note_captures_built(w: VW, stmt: ir::Node) {
   }
   if builds {
     for v in used {
-      if in_range(w, v) && scope_fn::is_captured(w.f, v) && scope_capture_keep::views_a_place(w.f, v) {
+      if in_range(w, v) && scope_fn::is_captured(w.f, v) && scope_capture_keep::views_a_place(w.f, v) && !scope_capture_keep::bound_within(w.f, stmt, v) {
         scope_capture_keep::build(w.keeps, v);
       }
     }

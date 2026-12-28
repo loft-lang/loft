@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F48 — what a run keeps for the next is never another program's: one script read against two library
+// roads, or against a library that has changed since, answers what is there now, on every backend and
+// with keeping turned off (`LOFT_NO_CACHE`).
+//
+// CHANNEL: what the program prints, run by the loft beside this program.  Every arm is run twice, so
+// the second has a build to take.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+fn library(root: text, answer: text) {
+  _ = mkdir_all("{root}/part/src");
+  _ = file("{root}/part/loft.toml").write("[package]\nname = \"part\"\nversion = \"0.1.0\"\n[library]\nentry = \"src/part.loft\"\n");
+  _ = file("{root}/part/src/part.loft").write("pub fn told() -> text {{ \"{answer}\" }}\n");
+}
+
+fn answer(d: text, mode: text, road: text, no_cache: text) -> text {
+  c: process::Command = "/usr/bin/env {process::args([if no_cache == "" { "LOFT_KEPT_BUILD_TEST=1" } else { "LOFT_NO_CACHE={no_cache}" }])} {process::path(beside())} {process::flag(mode)} --lib {process::path("{d}/{road}")} {process::path("{d}/prog.loft")}";
+  r = c.run(timeout: 120000);
+  "{r.stdout}{r.stderr}"
+}
+
+fn held(mode: text, no_cache: text) {
+  if !exists("/usr/bin/env") { return; }
+  d = "{temp_dir() ?? "."}/loft-kept-{now()}-{ticks()}";
+  library("{d}/one", "first");
+  library("{d}/two", "second");
+  _ = file("{d}/prog.loft").write("use part;\nfn main() {{ println(part::told()); }}\n");
+  for _round in 0..2 {
+    got = answer(d, mode, "one", no_cache);
+    assert(got == "first\n", "{mode}: {got}");
+    got = answer(d, mode, "two", no_cache);
+    assert(got == "second\n", "{mode}: {got}");
+  }
+  // The same length, and as good as the same moment.
+  library("{d}/one", "third");
+  got = answer(d, mode, "one", no_cache);
+  assert(got == "third\n", "{mode}, changed: {got}");
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}
+
+fn test_the_road_to_a_library_is_part_of_what_was_kept() {
+  for mode in ["--interpret", "--native-c"] { held(mode, ""); }
+}
+
+fn test_the_answers_are_the_same_with_nothing_kept() {
+  for mode in ["--interpret", "--native-c"] { held(mode, "1"); }
+}

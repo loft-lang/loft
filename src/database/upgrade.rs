@@ -71,6 +71,9 @@ struct Run<'m> {
     /// Filling a routine's `old` record: its elements are copies, never the record a stored
     /// reference names.
     projecting: bool,
+    /// The declared range of the numbers in the collection being converted
+    /// ([`crate::database::Field::range`]), for an element that takes its default.
+    range: Option<crate::database::NumberRange>,
     /// How many values deep the conversion is on this stack.
     depth: u32,
     /// The collections and children [`MAX_DEPTH`] values down, converted from here once the
@@ -90,6 +93,7 @@ struct Later {
     to: DbRef,
     into: Container,
     projecting: bool,
+    range: Option<crate::database::NumberRange>,
 }
 
 /// @PLN196 step 9 — the `upgrade(from: Release, old: O, item: T)` routine the programmer
@@ -266,6 +270,7 @@ impl Stores {
                 from,
                 scratch: None,
                 projecting: false,
+                range: None,
                 depth: 0,
                 later: Vec::new(),
             };
@@ -486,6 +491,7 @@ impl Stores {
         let mut owed = vec![self.owed.fills.split_off(owed_from)];
         while let Some(l) = run.later.pop() {
             run.projecting = l.projecting;
+            run.range = l.range;
             self.convert(run, l.pair, &l.from, &l.to, l.into)?;
             pending.push(std::mem::take(&mut run.pending));
             owed.push(self.owed.fills.split_off(owed_from));
@@ -521,6 +527,7 @@ impl Stores {
                 to: *to,
                 into,
                 projecting: run.projecting,
+                range: run.range,
             });
             return Ok(());
         }
@@ -543,17 +550,72 @@ impl Stores {
         let FieldFrom::Present { field, pair } = *planned else {
             return planned.clone();
         };
-        let null = self.is_null(
-            &self.allocations[from.store_nr as usize],
-            from.rec,
-            from.pos + u32::from(of[field].position),
-            run.old_ids[&of[field].content],
-        );
+        let at = DbRef {
+            pos: from.pos + u32::from(of[field].position),
+            ..*from
+        };
+        let null = self.stored_null(&at, run.old_ids[&of[field].content]);
         if null {
             FieldFrom::Default
         } else {
             FieldFrom::Old { field, pair }
         }
+    }
+
+    /// Why the null stored for field `i` of new record type `tp`, planned as `planned`, has no
+    /// value to become: the field declares none and its type has none, and no routine runs on the
+    /// record.  `None` for every other field.
+    fn no_value(&self, run: &Run, planned: &FieldFrom, tp: u16, i: usize) -> Option<String> {
+        let f = self.record_fields(tp).get(i)?;
+        let refused = matches!(planned, FieldFrom::Present { .. })
+            && !run.projecting
+            && f.default.is_none()
+            && !run.fills.contains_key(&(tp, f.name.clone()))
+            && !run.map.projections.contains_key(&tp)
+            && !self.takes_default(f.content);
+        refused
+            .then(|| Stores::needs_routine(&format!("{}.{}", self.types[tp as usize].name, f.name)))
+    }
+
+    /// The refusal of a stored null at `place`, which has no default to become.
+    pub(super) fn needs_routine(place: &str) -> String {
+        format!(
+            "`{place}` holds no null and has no default, and the store holds a null there: \
+             declare a default, or give it a value in an `upgrade` routine"
+        )
+    }
+
+    /// Has a value of type `tp` a default (`@FR-N-Default`)?  An enum by its row's
+    /// [`crate::database::Type::default_tag`], a record by its fields, and a stored reference has
+    /// none.
+    pub(super) fn takes_default(&self, tp: u16) -> bool {
+        match &self.types[tp as usize].parts {
+            Parts::DbRef => false,
+            Parts::ChildRec(held) => self.has_default_record(*held),
+            Parts::Enum(_) => {
+                self.types[tp as usize].default_tag != 0
+                    || self.types[tp as usize].declared_name().starts_with("__")
+            }
+            Parts::Struct(fs) => fs
+                .iter()
+                .all(|f| f.nullable || f.default.is_some() || self.takes_default(f.content)),
+            _ => true,
+        }
+    }
+
+    /// Does the slot at `at`, of old type `tp`, hold null?  An enum has two such bytes: 0, which
+    /// a record holds before a write, and 255, which writing a null leaves; a value held out of
+    /// line is null when its field names no record.
+    pub(super) fn stored_null(&self, at: &DbRef, tp: u16) -> bool {
+        let store = &self.allocations[at.store_nr as usize];
+        match self.types[tp as usize].parts {
+            Parts::Enum(_) => return Stores::enum_is_null(store.get_byte(at.rec, at.pos, 0) as u8),
+            Parts::ChildRec(_) => {
+                return matches!(store.get_u32_raw(at.rec, at.pos), 0 | DbRef::ABSENT_REC);
+            }
+            _ => {}
+        }
+        self.is_null(store, at.rec, at.pos, tp)
     }
 
     /// [`Self::convert`] of a value that is converted now.
@@ -590,6 +652,11 @@ impl Stores {
                 let of = Self::old_fields(run, p.old);
                 for (i, planned) in plan.iter().enumerate() {
                     let from_field = &self.present_or_default(run, planned, from, &of);
+                    if matches!(from_field, FieldFrom::Default)
+                        && let Some(why) = self.no_value(run, planned, new_tp, i)
+                    {
+                        return Err(why);
+                    }
                     let (npos, ncontent, nname) = match &self.types[new_tp as usize].parts {
                         Parts::Struct(fs) | Parts::EnumValue(_, fs) => {
                             (fs[i].position, fs[i].content, fs[i].name.clone())
@@ -619,19 +686,9 @@ impl Stores {
                         // Filled by filing through the group's source member.
                         FieldFrom::Group { .. } => {}
                         FieldFrom::Default | FieldFrom::Present { .. } => {
-                            if let Some(f) = run.fills.get(&(new_tp, nname.clone())) {
-                                run.pending.push(Pending::Fill {
-                                    rec: *to,
-                                    name: f.clone(),
-                                });
-                            } else if run.owe {
-                                self.owed.fills.push((
-                                    *to,
-                                    owed_key(new_tp, i as u16),
-                                    DbRef::NULL,
-                                ));
-                            }
                             self.write_absent_value(ncontent, new_tp, i as u16, &field_to);
+                            self.owe_record_defaults(run, ncontent, &field_to);
+                            self.owe_default(run, to, new_tp, i as u16, &nname);
                         }
                         FieldFrom::Layout => {
                             if nname == "enum"
@@ -655,8 +712,62 @@ impl Stores {
                 }
                 Ok(())
             }
-            How::Elements { elem } => self.convert_elements(run, *elem, from, old_tp, into),
+            How::Elements { elem, fill } => {
+                self.convert_elements(run, (*elem, *fill), from, old_tp, into)
+            }
             How::Child { .. } => self.convert_child(run, &p.how, from, to, into),
+        }
+    }
+
+    /// Field `i` of the new record at `to` takes a default this conversion may not know: a
+    /// computed one is written by the program afterwards.
+    fn owe_default(&mut self, run: &mut Run, to: &DbRef, tp: u16, i: u16, name: &str) {
+        if let Some(f) = run.fills.get(&(tp, name.to_string())) {
+            run.pending.push(Pending::Fill {
+                rec: *to,
+                name: f.clone(),
+            });
+        } else if run.owe {
+            self.owed.fills.push((*to, owed_key(tp, i), DbRef::NULL));
+        }
+    }
+
+    /// [`Self::owe_default`] for every field of the value of type `tp` at `to`, which was given its
+    /// default as a whole: a record's, those of the variant an enum took, and of a value held out
+    /// of line.  A field's own comes after those of the value in it, which it replaces.
+    fn owe_record_defaults(&mut self, run: &mut Run, tp: u16, to: &DbRef) {
+        let st = &self.allocations[to.store_nr as usize];
+        match &self.types[tp as usize].parts {
+            Parts::ChildRec(held) => {
+                let (held, rec) = (*held, st.get_u32_raw(to.rec, to.pos));
+                if rec != 0 && rec != DbRef::ABSENT_REC {
+                    self.owe_record_defaults(run, held, &DbRef { rec, pos: 8, ..*to });
+                }
+            }
+            Parts::Enum(values) => {
+                let tag = st.get_byte(to.rec, to.pos, 0) as u8;
+                if !Stores::enum_is_null(tag)
+                    && let Some(&(variant, _)) = values.get(usize::from(tag) - 1)
+                    && variant != u16::MAX
+                {
+                    self.owe_record_defaults(run, variant, to);
+                }
+            }
+            Parts::Struct(fs) | Parts::EnumValue(_, fs) => {
+                let fields: Vec<(String, u16, u16)> = fs
+                    .iter()
+                    .map(|f| (f.name.clone(), f.content, f.position))
+                    .collect();
+                for (i, (name, content, position)) in fields.iter().enumerate() {
+                    let at = DbRef {
+                        pos: to.pos + u32::from(*position),
+                        ..*to
+                    };
+                    self.owe_record_defaults(run, *content, &at);
+                    self.owe_default(run, to, tp, i as u16, name);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -708,7 +819,7 @@ impl Stores {
                 rec: st.get_u32_raw(from.rec, from.pos),
                 pos: 8,
             },
-            Held::Inline => *from,
+            Held::Inline | Held::Plain => *from,
             Held::Tagged { at, some } if tag(from) == i32::from(some) => DbRef {
                 pos: from.pos + u32::from(at),
                 ..*from
@@ -736,6 +847,9 @@ impl Stores {
                 st.set_byte(to.rec, to.pos, 0, 0);
                 return Ok(());
             }
+            // An empty one never comes here: the field or the list that held it gives the
+            // default (`FieldFrom::Present`, `How::Elements`).
+            Held::Plain if absent => return Ok(()),
             Held::Out => {
                 let rec = st.claim(words);
                 st.zero_fill(rec);
@@ -747,7 +861,7 @@ impl Stores {
                 };
                 (child, Container::At(child, tp))
             }
-            Held::Inline => (*to, into),
+            Held::Inline | Held::Plain => (*to, into),
             Held::Tagged { at, some } => {
                 st.set_byte(to.rec, to.pos, 0, i32::from(some));
                 let payload = DbRef {
@@ -1014,12 +1128,50 @@ impl Stores {
         }
     }
 
+    /// The element `rec` of a collection of type `coll_tp`, field `field` of `parent_tp`, where the
+    /// store holds a null and the program none: its type's default.
+    fn default_element(
+        &mut self,
+        run: &mut Run,
+        (parent_tp, field): (u16, u16),
+        coll_tp: u16,
+        elem_tp: u16,
+        rec: &DbRef,
+    ) -> Result<(), String> {
+        if !run.projecting && !self.takes_default(elem_tp) {
+            let at = if field == u16::MAX {
+                self.types[coll_tp as usize].name.clone()
+            } else {
+                let f = &self.record_fields(parent_tp)[field as usize];
+                format!("{}.{}[]", self.types[parent_tp as usize].name, f.name)
+            };
+            return Err(Stores::needs_routine(&at));
+        }
+        self.write_default_element(elem_tp, run.range, rec);
+        self.owe_record_defaults(run, elem_tp, rec);
+        Ok(())
+    }
+
+    /// The key of the element `rec` of a collection of type `coll_tp`, as a message names it.
+    fn key_text(&self, rec: &DbRef, coll_tp: u16) -> String {
+        crate::keys::get_key(rec, &self.allocations, &self.types[coll_tp as usize].keys)
+            .iter()
+            .map(|c| match c {
+                crate::keys::Content::Long(v) => v.to_string(),
+                crate::keys::Content::Float(v) => crate::ops::shortest_f64(*v),
+                crate::keys::Content::Single(v) => crate::ops::shortest_f32(*v),
+                crate::keys::Content::Str(t) => format!("\"{}\"", t.str()),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Rebuild the collection at `from` element by element into the new store, filing each
     /// element through the new program's own allocate-and-file pair.
     fn convert_elements(
         &mut self,
         run: &mut Run,
-        elem: usize,
+        (elem, fill): (usize, bool),
         from: &DbRef,
         old_tp: u16,
         into: Container,
@@ -1030,6 +1182,11 @@ impl Stores {
             Container::Field(rec, tp, f) => (rec, tp, f, self.field_ref(&rec, tp, f)),
             Container::At(slot, tp) => (slot, tp, u16::MAX, slot),
         };
+        if field != u16::MAX {
+            run.range = self.record_fields(parent_tp)[field as usize].range;
+        }
+        let range = run.range;
+        let old_elem = run.old_ids[&run.map.pairs[elem].old];
         let coll_tp = self.sub_record_type(parent_tp, field);
         let Some(elements) = self.old_elements(from, old_tp) else {
             self.allocations[slot.store_nr as usize].set_u32_raw(
@@ -1058,7 +1215,12 @@ impl Stores {
             let owed_from = self.owed.fills.len();
             let later_from = run.later.len();
             let fixups_from = run.fixups.len();
-            self.convert(run, elem, &src, &rec, Container::At(rec, elem_tp))?;
+            run.range = range;
+            if fill && self.stored_null(&src, old_elem) {
+                self.default_element(run, (parent_tp, field), coll_tp, elem_tp, &rec)?;
+            } else {
+                self.convert(run, elem, &src, &rec, Container::At(rec, elem_tp))?;
+            }
             self.record_finish(&parent, &rec, parent_tp, field);
             let stage = rec;
             let rec = self.filed(&rec);
@@ -1108,20 +1270,7 @@ impl Stores {
                 }
             }
             if self.collection_count(&slot, coll_tp) == before {
-                let key = crate::keys::get_key(
-                    &rec,
-                    &self.allocations,
-                    &self.types[coll_tp as usize].keys,
-                )
-                .iter()
-                .map(|c| match c {
-                    crate::keys::Content::Long(v) => v.to_string(),
-                    crate::keys::Content::Float(v) => crate::ops::shortest_f64(*v),
-                    crate::keys::Content::Single(v) => crate::ops::shortest_f32(*v),
-                    crate::keys::Content::Str(t) => format!("\"{}\"", t.str()),
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+                let key = self.key_text(&rec, coll_tp);
                 let place = self.container_name(&into, coll_tp);
                 return Err(format!(
                     "{place}: two stored records share the key [{key}] under the new \
@@ -1229,10 +1378,15 @@ impl Stores {
         if elem == u16::MAX {
             return;
         }
-        let size = self.size(elem);
-        let st = &mut self.allocations[rec.store_nr as usize];
-        for b in 0..u32::from(size) {
-            st.set_byte(rec.rec, rec.pos + b, 0, 0);
+        self.zero_value(rec, elem);
+    }
+
+    /// Clear the bytes of the value of type `tp` at `at`.
+    pub(super) fn zero_value(&mut self, at: &DbRef, tp: u16) {
+        let size = u32::from(self.size(tp));
+        let st = &mut self.allocations[at.store_nr as usize];
+        for b in 0..size {
+            st.set_byte(at.rec, at.pos + b, 0, 0);
         }
     }
 }
@@ -1425,7 +1579,7 @@ impl Stores {
         // or a later release wrote, is converted by name alone.
         let routines = &self.routines_for(&id.version, routines);
         let map = self.upgrade_map(&old, old_root, new_root, true, routines);
-        if current.layout_hash == id.layout_hash && current.dump == id.dump && !map.asks_null {
+        if current.layout_hash == id.layout_hash && current.dump == id.dump && !map.fills_null {
             return Ok(None);
         }
         let changes = map.changes;
@@ -1511,7 +1665,7 @@ impl Stores {
         // load of a store that release wrote (@FR-L-Upgrade-Routine).
         let routines = self.routines_for(&id.version, routines);
         let map = self.upgrade_map(&old, old_root, new_root, true, &routines);
-        if current.layout_hash == id.layout_hash && current.dump == id.dump && !map.asks_null {
+        if current.layout_hash == id.layout_hash && current.dump == id.dump && !map.fills_null {
             return Ok(WorldUpgrade {
                 version: id.version,
                 same: true,
@@ -1569,20 +1723,27 @@ impl Stores {
     }
 
     /// `@FR-L-Upgrade-Null` — must a store whose `.dschema` is `sidecar`, of the layout this
-    /// program reads as `root`, still be converted, because a registered routine is asked about
-    /// the nulls of a field that lost its `?`?
-    pub(crate) fn asks_null(&self, sidecar: &str, root: u16) -> bool {
-        if self.upgrade_routines.is_empty() {
+    /// program reads as `current`, still be converted, because a field or the elements of one
+    /// lost their `?` and a null there takes a default?  Equal facts settle it without a map:
+    /// nothing lost a `?` in them.  A store the map cannot carry is read as it is, unless a
+    /// routine waits for it.
+    pub(crate) fn fills_null(
+        &self,
+        sidecar: &str,
+        current: &crate::schema_sidecar::LayoutIdentity,
+        root: u16,
+    ) -> bool {
+        if crate::schema_sidecar::LayoutIdentity::from_sidecar(sidecar)
+            .is_none_or(|id| id.facts == current.facts)
+        {
             return false;
         }
         let Ok((id, old, old_root)) = recorded_layout(sidecar, "the store") else {
             return false;
         };
         let routines = self.routines_for(&id.version, &self.upgrade_routines);
-        !routines.is_empty()
-            && self
-                .upgrade_map(&old, old_root, root, true, &routines)
-                .asks_null
+        let map = self.upgrade_map(&old, old_root, root, true, &routines);
+        map.fills_null && (map.refusals.is_empty() || !routines.is_empty())
     }
 
     /// The upgrade map from the layout `old` (rooted at `old_root`) to this program's

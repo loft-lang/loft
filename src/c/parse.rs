@@ -389,6 +389,11 @@ impl Cx<'_> {
             }
             Some(Content::Str(s)) => ("LOFT_PD_STR", 0, 0, s.str().to_string()),
         };
+        let computed = if f.computed {
+            " | LOFT_PD_COMPUTED"
+        } else {
+            ""
+        };
         // Every field written, positionally: a row that stopped early would leave the group and
         // the target to the compiler's zero, which `-Wextra` reports at every row.
         let group = if group.is_empty() {
@@ -406,7 +411,7 @@ impl Cx<'_> {
             )
         });
         format!(
-            "{{ {}, {}, {}, {}, {}, {}, {dkind}, {}, UINT64_C({dbits:#x}), {}, {}{group}, {target}, {range} }}",
+            "{{ {}, {}, {}, {}, {}, {}, {dkind}{computed}, {}, UINT64_C({dbits:#x}), {}, {}{group}, {target}, {range} }}",
             c_string(&f.name),
             f.content,
             f.position,

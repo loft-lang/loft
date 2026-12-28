@@ -1,0 +1,154 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A function answers no text that it released on the way to its `return` (`@FR-H-Free`): the caller
+// would read freed bytes.  Judged for each `return` and each path to it, because a function with two
+// text locals rightly releases the one it does not answer.  A finding is a fault of the compiler, never
+// of the program.
+// Part of the scope and lifetime tracker (`@I60`).
+use ir;
+use binds;
+use scope_free_vars;
+use store_records_types;
+
+pub struct TextEnd {
+  pub d_nr: integer,
+  pub var_nr: integer,
+  pub line: integer,
+}
+
+struct Walk {
+  d_nr: integer,
+  free_nr: integer,
+  null_nr: integer,
+  line: integer,
+  // What was released on a path that a `break` ends: it reaches what follows the loop.
+  breaks: vector<integer>,
+  found: vector<TextEnd>,
+}
+
+fn either(a: vector<integer>, b: vector<integer>) -> vector<integer> {
+  store_records_types::iset_union(a, b)
+}
+
+// Whether nothing after `n` runs: it returns, or (`or_break`) leaves its loop.
+fn leaves(n: ir::Node, or_break: boolean) -> boolean {
+  match binds::unspan_node(n) {
+    NdReturn { inner: _ } => true,
+    NdBreak { n: _ } => or_break,
+    NdBlock { block } => any_leaves(block[0]!.operators, or_break),
+    NdInsert { items } => any_leaves(items, or_break),
+    NdIf { cond: _, t, f } => leaves(t, or_break) && leaves(f, or_break),
+    _ => false,
+  }
+}
+
+fn any_leaves(ops: vector<ir::Node>, or_break: boolean) -> boolean {
+  for op in ops {
+    if leaves(op, or_break) { return true; }
+  }
+  false
+}
+
+fn all_of(w: Walk, ops: vector<ir::Node>, freed: vector<integer>) -> vector<integer> {
+  now = freed;
+  for op in ops { now = walk(w, op, now); }
+  now
+}
+
+// What of `arm_freed` the statement after the `if` meets.
+fn after_arm(w: Walk, arm: ir::Node, arm_freed: vector<integer>) -> vector<integer> {
+  if leaves(arm, false) {
+    return [];
+  }
+  if leaves(arm, true) {
+    w.breaks = either(w.breaks, arm_freed);
+    return [];
+  }
+  arm_freed
+}
+
+// The text locals released when `n` ends, given those released before it.
+fn walk(w: Walk, n: ir::Node, freed: vector<integer>) -> vector<integer> {
+  match binds::unspan_node(n) {
+    NdLine { n: l } => { w.line = l; freed }
+    NdCall { def_nr, args } => {
+      if def_nr == w.free_nr {
+        for a in args {
+          return match binds::unspan_node(a) {
+            NdVar { n: v } => store_records_types::iset_add(freed, v),
+            _ => freed,
+          };
+        }
+      }
+      all_of(w, args, freed)
+    }
+    NdCallRef { var: _, args } => all_of(w, args, freed),
+    NdReturn { inner } => {
+      now = walk(w, inner, freed);
+      v = scope_free_vars::returned_var_null_unified(inner, w.null_nr);
+      if store_records_types::iset_has(now, v) && !any_of(w.found, v) {
+        w.found += [TextEnd { d_nr: w.d_nr, var_nr: v, line: w.line }];
+      }
+      now
+    }
+    NdIf { cond, t, f } => {
+      before = walk(w, cond, freed);
+      one = walk(w, t, before);
+      other = walk(w, f, before);
+      either(before, either(after_arm(w, t, one), after_arm(w, f, other)))
+    }
+    NdBlock { block } => all_of(w, block[0]!.operators, freed),
+    NdLoop { block } => {
+      // (A `break` inside leaves this loop, not the one around it.)
+      outer = w.breaks;
+      w.breaks = [];
+      body = all_of(w, block[0]!.operators, freed);
+      now = either(freed, either(body, w.breaks));
+      w.breaks = outer;
+      now
+    }
+    NdInsert { items } => all_of(w, items, freed),
+    NdTuple { items } => all_of(w, items, freed),
+    NdParallel { arms } => all_of(w, arms, freed),
+    NdIter { var: _, create, next, init } => all_of(w, [create, next, init], freed),
+    NdSet { var: _, inner } => walk(w, inner, freed),
+    NdTuplePut { var: _, idx: _, inner } => walk(w, inner, freed),
+    NdDrop { inner } => walk(w, inner, freed),
+    NdYield { inner } => walk(w, inner, freed),
+    _ => freed,
+  }
+}
+
+fn any_of(found: vector<TextEnd>, v: integer) -> boolean {
+  for e in found {
+    if e.var_nr == v { return true; }
+  }
+  false
+}
+
+fn op_named(b: ir::Bundle, name: text) -> integer {
+  for d in b.data.definitions {
+    if d.name == name { return d#index; }
+  }
+  -1
+}
+
+// Every answer among the functions from `lo` on that was released before it is given.
+pub fn findings(b: ir::Bundle, lo: integer) -> vector<TextEnd> {
+  out: vector<TextEnd> = [];
+  free_nr = op_named(b, "OpFreeText");
+  null_nr = op_named(b, "OpNullRefSentinel");
+  if free_nr < 0 {
+    return out;
+  }
+  for d in b.data.definitions {
+    if d#index < lo || d.def_type != 1 || len(d.code) == 0 || len(d.returned) == 0 || !(binds::base(d.returned[0]!) is TyText) {
+      continue;
+    }
+    w = Walk { d_nr: d#index, free_nr: free_nr, null_nr: null_nr, line: 0, breaks: [], found: [] };
+    _ = walk(w, d.code[0]!, []);
+    out += w.found;
+  }
+  out
+}

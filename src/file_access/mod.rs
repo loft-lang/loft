@@ -905,7 +905,12 @@ pub fn case_clash(full: &str) -> Result<(), String> {
         match existing.parent() {
             Some(up) => {
                 missing = existing.file_name().map(str::to_string);
-                existing = up;
+                // A bare name is an entry of the working directory (`#cwd`).
+                existing = if up.is_empty() {
+                    PathText::parse(".", up.flavor())
+                } else {
+                    up
+                };
             }
             None => return Ok(()),
         }

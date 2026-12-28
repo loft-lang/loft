@@ -2161,7 +2161,14 @@ impl Parser {
 
     fn refuse_reshape_under_reference(&mut self) {
         crate::timeout::checkpoint_phase("parse/reshape-refusals/growth");
-        for r in crate::scopes::reshape_refusals(&self.data, &self.database) {
+        // The parser's own refusal names the local the arm assigns; this one the ways round it.
+        let mut refused = if self.lexer.diagnostics().level() < Level::Error {
+            crate::scopes::arm_write_refusals(&mut self.data)
+        } else {
+            Vec::new()
+        };
+        refused.extend(crate::scopes::reshape_refusals(&self.data, &self.database));
+        for r in refused {
             let pos = crate::lexer::Position {
                 file: crate::lexer::intern_file(&r.file),
                 line: r.line,

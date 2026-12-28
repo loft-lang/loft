@@ -13,6 +13,7 @@
 // `--generate-log-config`, `--migrate-long`, and project subcommands (`new`, `cache`, `develop`,
 // `doc`, `build`, `check`).
 
+use lil_exit;
 use ir;
 use load;
 use per_file;
@@ -32,6 +33,8 @@ use lil_intel;
 use lil_compat_cmd;
 use lil_project;
 use lil_new;
+use lil_doc;
+use lil_registry_cache;
 use lil_migrate_long;
 use lil_layout;
 use lil_library_image;
@@ -39,6 +42,7 @@ use lil_per_file;
 use lil_registry;
 use lil_package;
 use lil_targets;
+use test_target;
 use lil_interactive;
 use loft_version::LOFT_VERSION;
 
@@ -49,19 +53,6 @@ fn is_output_path(s: text) -> boolean {
 fn env_on(name: text) -> boolean {
   v = env_variable(name) ?? "";
   v == "1" || v == "true"
-}
-
-fn resolve_test_target(raw: text) -> text {
-  if raw == "" || exists(raw) || raw.find("/") != null || raw.find("::") != null || raw.ends_with(".loft") {
-    return raw;
-  }
-  if exists("tests/{raw}.loft") {
-    return "tests/{raw}.loft";
-  }
-  if exists("tests/{raw}") {
-    return "tests/{raw}";
-  }
-  raw
 }
 
 // Climb from `start` up to 8 parents looking for `<root>/default/01_code.loft` + `<root>/src/c/loft_rt.h`.
@@ -181,10 +172,12 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
     err_code = 2;
     return null;
   }
+  // (`LOFT_NO_CACHE` turns off what a run keeps for the next; the images loft came with are not that.)
+  keeps = !no_std_cache && (env_variable("LOFT_NO_CACHE") ?? "") == "";
   cdir = cache_dir() ?? "{temp_dir() ?? "/tmp"}/loft-cache";
   _ = mkdir_all(cdir);
   cached_store = lil_library_image::path(cdir, def_dir, "{program_directory()}/loft", w32);
-  if !no_std_cache && exists(cached_store) {
+  if keeps && exists(cached_store) {
     loaded_c = load::load(cached_store);
     if loaded_c != null {
       err_code = 0;
@@ -197,7 +190,7 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
     err_code = 3;
     return null;
   }
-  if !no_std_cache {
+  if keeps {
     _ = load::save(e.b, cached_store);
   }
   err_code = 0;
@@ -343,6 +336,9 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
   0
 }
 
+// This loft, as another program is told of it.
+fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" } else { "" }}" }
+
 #long "inherited"
 pub fn run_cli(raw_args: vector<text>) -> integer {
   was_legacy = false;
@@ -393,6 +389,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   has_html = false;
   html_out = "";
   html_names = false;
+  html_threads = -1;
+  html_host_provided = false;
   has_native_android = false;
   native_android_out = "";
   has_native_esp = false;
@@ -692,8 +690,12 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       }
     } else if a == "--names" {
       html_names = true;
-    } else if a == "--threads" || a == "--no-threads" || a == "--host-provided" || a == "--no-host-check" {
-      // Cross-target browser flags accepted and validated downstream.
+    } else if a == "--threads" {
+      html_threads = 1;
+    } else if a == "--no-threads" {
+      html_threads = 0;
+    } else if a == "--host-provided" || a == "--no-host-check" {
+      html_host_provided = true;
     } else if a == "--fresh" {
       fresh_repl = true;
     } else if a == "--lib-worker" || a == "--lib-server" {
@@ -783,28 +785,20 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         check_only = true;
       } else {
         rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-        std_rc = 0;
-        std = resolve_std_bundle(path_dir, path_given, std_rc);
-        if std == null { return std_rc; }
-        rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
-        return lil_project::run_project_build(std!, rt_dir, rest, true, timeout_secs);
+        return lil_project::run_project_build(rest, true, own_tool());
       }
     } else if a == "targets" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       return lil_intel::run_targets(rest);
     } else if a == "build" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      std_rc = 0;
-      std = resolve_std_bundle(path_dir, path_given, std_rc);
-      if std == null { return std_rc; }
-      rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
-      return lil_project::run_project_build(std!, rt_dir, rest, false, timeout_secs);
+      return lil_project::run_project_build(rest, false, own_tool());
     } else if a == "test" {
       ttarget = "tests";
       test_subcommand = true;
       if i < len(raw_args) && !raw_args[i]!.starts_with("-") {
         first_t = raw_args[i]!;
-        ttarget = resolve_test_target(first_t);
+        ttarget = test_target::resolved(first_t);
         test_target_given = true;
         i += 1;
         extra: vector<text> = [];
@@ -852,7 +846,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return lil_project::run_develop(rest);
     } else if a == "doc" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_project::run_doc(rest);
+      return lil_doc::run(rest, lil_registry_cache::home());
     } else if a == "fmt" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       return lil_fmt::run_fmt(rest);
@@ -987,7 +981,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       eprintln("loft test: one target per run, but two were given (`{tests_dir}`, `{file_name}`).\nRun them one at a time, or name a directory to run everything under it.");
       return 1;
     }
-    tests_dir = if test_subcommand { resolve_test_target(file_name) } else { file_name };
+    tests_dir = if test_subcommand { test_target::resolved(file_name) } else { file_name };
     file_name = "";
   }
 
@@ -1042,7 +1036,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
           lil_test_run::run_pure_batch_from_std(std!, [dtarget], dlibs, dd, leak_check, !strict_deps, dep_warn_deny, true)
         };
         if drc != 0 {
-          host_rc = lil_test_run::worse_exit_code(host_rc, 1);
+          host_rc = lil_exit::worst(host_rc, 1);
         }
       }
     }
@@ -1191,11 +1185,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return lil_c_driver::emit_program_c_file(b_em!, placed_em, rt_dir, out_c_path);
   }
 
-  if has_native_wasm {
-    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, denied, rt_dir, false);
-  }
-  if has_html {
-    return lil_targets::build_html_page(std!, file_name, html_out, ship_build, html_names, has_debug_flag, lib_dirs, project_dir, no_warnings, denied, rt_dir);
+  if has_native_wasm || has_html {
+    ask = lil_targets::Ask { file_name: file_name, lib_dirs: lib_dirs, project_dir: project_dir, no_warnings: no_warnings, deny_warnings: denied, rt_dir: rt_dir, out: if has_native_wasm { native_wasm_out } else { html_out }, ship: ship_build, names: html_names, threads: html_threads, host_provided: html_host_provided, assets: target_assets };
+    return if has_native_wasm { lil_targets::build_native_wasm(std!, ask) } else { lil_targets::build_html_page(std!, ask, has_debug_flag) };
   }
   if has_native_esp {
     return lil_targets::build_native_esp(std!, file_name, native_esp_dir, target_assets, lib_dirs, project_dir, no_warnings, denied, rt_dir);

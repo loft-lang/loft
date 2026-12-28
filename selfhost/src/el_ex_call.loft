@@ -454,7 +454,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     past = if vars.call_tok >= 0 { el::past_call(e, vars.call_tok) } else { -1 };
     if el_ex_generic::overfilled_call(e, vars, def, given) {
       p_ov = el_ex_generic::predict_template_return(e, d, types, at: past);
-      return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
+      return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
     }
     if e.first_pass {
       p = el_ex_generic::predict_template_return(e, d, types, at: past);
@@ -504,7 +504,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   }
   n = if len(def.attributes) - nwb < len(given) { len(given) } else { len(def.attributes) - nwb };
   if el_ex_generic::overfilled_call(e, vars, def, given) {
-    return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
+    return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
   }
   if e.first_pass && len(given) > 0 {
     el_head_cells::note_cursor_hand_on(e, vars, def.name, given);
@@ -902,6 +902,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           continue;
         }
       }
+    }
+    if el_convert::refuse_empty_vector(e, empty_arg_syntax(e, vars, a#index, a.name), pt) {
+      conv += [arg];
+      continue;
     }
     if el_types::base(at) is TyTuple && el_types::base(pt) is TyTuple {
       ube = el_ex_tuple::unbox_tuple_element(e, vars, ex(arg, at));

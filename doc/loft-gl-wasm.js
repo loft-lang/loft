@@ -657,9 +657,9 @@ function buildLoftImports(canvas, output, getMem, asyncCtrl) {
       // @PLN97 store_load_url_trusted: async fetch() bridged to a SYNCHRONOUS
       // loft call via asyncify — the same driver the headless page uses (see
       // main.rs / WASM_STORE_LOAD_URL.md).  Invoked TWICE per fetch:
-      //  (1) NORMAL state: start fetch(url), then ac.suspend() unwinds the
+      //  (1) NORMAL state: start fetch(url), then ac.hold() unwinds the
       //      whole wasm stack to the event loop (return value ignored).
-      //  (2) REWINDING (===2): the fetch resolved + resume() replayed the
+      //  (2) REWINDING (===2): the fetch resolved + wake() replayed the
       //      stack here — ac.suspend() stop_rewinds and we RETURN the byte
       //      length (0xFFFFFFFF on error → net::fetch_bytes maps it to Err).
       // The bytes are copied out separately by loft_host_http_get_copy.
@@ -673,9 +673,10 @@ function buildLoftImports(canvas, output, getMem, asyncCtrl) {
         const url = readStr(ptr, len);
         asyncCtrl.httpBytes = null;
         fetch(url)
-          .then(async r => { asyncCtrl.httpBytes = r.ok ? new Uint8Array(await r.arrayBuffer()) : null; ac.resume('loft_start'); })
-          .catch(() => { asyncCtrl.httpBytes = null; ac.resume('loft_start'); });
-        ac.suspend();
+          .then(async r => { asyncCtrl.httpBytes = r.ok ? new Uint8Array(await r.arrayBuffer()) : null; })
+          .catch(() => { asyncCtrl.httpBytes = null; })
+          .then(() => ac.wake());
+        ac.hold();
         return 0;
       },
       loft_host_http_get_copy(ptr) {
@@ -715,10 +716,10 @@ function buildLoftImports(canvas, output, getMem, asyncCtrl) {
               const b = new Uint8Array(await r.arrayBuffer());
               asyncCtrl.httpBytes = (r.status === 206) ? b : b.subarray(off, off + n);
             }
-            ac.resume('loft_start');
           })
-          .catch(() => { asyncCtrl.httpBytes = null; ac.resume('loft_start'); });
-        ac.suspend();
+          .catch(() => { asyncCtrl.httpBytes = null; })
+          .then(() => ac.wake());
+        ac.hold();
         return 0;
       },
       loft_host_http_range_total() {

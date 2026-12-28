@@ -2051,7 +2051,7 @@ pub fn warn_upgrade_nulls(e: el::El, b: ir::Bundle) {
       if at == el::NO_TYPE || written.contains(at) {
         continue;
       }
-      msg = "`{a.name}` lost its `?`, and this routine does not give it a value: a stored null becomes the default of its type";
+      msg = "`{a.name}` lost its `?`, and this routine does not give it a value: a stored null becomes its default";
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "upgrade-null-dropped", msg, def.position.file, def.position.line, def.position.pos);
       diagnostics::fix_last(e.diags, "write `{into}.{a.name} = {was}.{a.name} ?? <value>`", "an old record without a value needs one", "null coalescing · @F2");
     }

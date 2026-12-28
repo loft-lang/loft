@@ -24,8 +24,10 @@ use scope_nested_refs;
 use scope_kept_closure;
 use scope_loop_captures;
 use scope_reshape_refusals;
+use scope_par_writes;
 use scope_handoff;
 use post_scope_dead_stores;
+use post_scope_avoidable_copy;
 use scope_view_walk;
 use scope_fn;
 use vp_census;
@@ -686,6 +688,80 @@ fn syn_tuple_place_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, i
   }
 }
 
+// The element type of a collection expression `recv` when statically resolvable, or null.
+fn expr_collection_elem_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, recv0: integer) -> ir::TypeT? {
+  idx = checked_value(p, recv0);
+  if idx < 0 || idx >= len(p.nodes) {
+    return null;
+  }
+  match p.nodes[idx]! {
+    SParen { e } => if e != null { expr_collection_elem_type(b, p, def, e!) } else { null },
+    SName { name } => match el_types::base(find_var_type(def.variables, name)) {
+      TyVector { inner } => inner,
+      _ => null
+    },
+    SMember { e: mrecv, name: fname, call: mcall } => if !mcall && mrecv != null {
+      rname = syn_root_var(p, mrecv!);
+      if rname != "" {
+        rtp = el_types::base(find_var_type(def.variables, rname));
+        if rtp is TyReference { n } {
+          if n >= 0 && n < len(b.data.definitions) {
+            for attr in b.data.definitions[n]!.attributes {
+              if attr.name == fname && len(attr.typedef) > 0 {
+                match el_types::base(attr.typedef[0]!) {
+                  TyVector { inner: fi } => { return fi; },
+                  _ => { return null; }
+                }
+              }
+            }
+          }
+        }
+      }
+      for sd in b.data.definitions {
+        if sd.def_type == el::DT_STRUCT {
+          for attr in sd.attributes {
+            if attr.name == fname && len(attr.typedef) > 0 {
+              match el_types::base(attr.typedef[0]!) {
+                TyVector { inner: sfi } => { return sfi; },
+                _ => {}
+              }
+            }
+          }
+        }
+      }
+      null
+    } else { null },
+    SCall { f } => if f != null {
+      match p.nodes[f!]! {
+        SName { name: cname, member: cmem } => if cmem == "" {
+          for cd in b.data.definitions {
+            if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
+              match el_types::base(cd.returned[0] ?? ir::TyVoid) {
+                TyVector { inner: rfi } => { return rfi; },
+                _ => { return null; }
+              }
+            }
+          }
+          null
+        } else { null },
+        _ => null
+      }
+    } else { null },
+    SIndex { e: irecv, range: irng } => if !irng && irecv != null {
+      up = expr_collection_elem_type(b, p, def, irecv!);
+      if up == null {
+        null
+      } else {
+        match el_types::base(up!) {
+          TyVector { inner: nfi } => nfi,
+          _ => null
+        }
+      }
+    } else { null },
+    _ => null
+  }
+}
+
 #long "inherited"
 fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {
   idx = checked_value(p, idx0);
@@ -752,6 +828,10 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
     SIndex { e: recv, range: is_rng } => {
       if !is_rng {
         if recv == null { return false; }
+        etp = expr_collection_elem_type(b, p, def, recv!);
+        if etp != null {
+          return type_refuses_copy(b, etp!);
+        }
         // An element releases what its collection does (loft#3008), whether a name, a member, a call or a
         // literal answers that collection.
         return slice_copies(b, p, def, recv!);
@@ -2312,6 +2392,149 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
   }
 }
 
+fn copied_view_sentence(fn_name: text, name: text, container: text, cause: integer, via: text) -> text {
+  if cause == scope_view_walk::REASSIGNED {
+    return "in `{fn_name}`, `{name}` was copied out of `{container}` because `{container}` is reassigned{via} while `{name}` is in use — a view names a place inside `{container}`, and giving `{container}` a new value leaves nothing for it to point at. Writes through `{name}` no longer reach `{container}`.";
+  }
+  if cause == scope_view_walk::RELEASED {
+    return "in `{fn_name}`, `{name}` was copied out of `{container}` because a field of `{container}` that `{name}` views is set to a value that may be null{via} while `{name}` is in use — writing null releases the record the view names. Writes through `{name}` no longer reach `{container}`.";
+  }
+  if cause == scope_view_walk::OVERWRITTEN {
+    return "in `{fn_name}`, `{name}` was copied out of `{container}` because the part of `{container}` that holds it is given a whole new value{via} while `{name}` is in use — the write releases what the old value owned, and `{name}` names a piece of it. Writes through `{name}` no longer reach `{container}`.";
+  }
+  if cause == scope_view_walk::GROWN {
+    return "in `{fn_name}`, `{name}` was copied out of `{container}` because `{container}` grows{via} while `{name}` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `{name}` no longer reach `{container}`.";
+  }
+  "in `{fn_name}`, `{name}` was copied out of `{container}` because `{container}` is modified{via} while `{name}` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `{name}` no longer reach `{container}`."
+}
+
+fn is_keep_var_node(n: ir::Node, keeps: const vector<integer>) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => keeps.contains(v),
+    _ => false
+  }
+}
+
+fn is_keep_leaf_stmt(n: ir::Node, keeps: const vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => {
+      if keeps.contains(var) {
+        return true;
+      }
+      if is_keep_var_node(inner, keeps) {
+        return true;
+      }
+      match scope_fn::unspan(inner) {
+        NdCall { args } => len(args) > 0 && is_keep_var_node(args[0]!, keeps),
+        _ => false
+      }
+    }
+    NdCall { args } => {
+      for a in args {
+        if is_keep_var_node(a, keeps) {
+          return true;
+        }
+      }
+      false
+    }
+    _ => false
+  }
+}
+
+fn strip_keep_nodes(n: ir::Node, keeps: const vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: strip_keep_nodes(inner, keeps) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [for o in bl.operators if !is_keep_leaf_stmt(o, keeps) { strip_keep_nodes(o, keeps) }];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [for t in bl.result { t }], scope: bl.scope, var_size: bl.var_size }] }
+    }
+    NdLoop { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [for o in bl.operators if !is_keep_leaf_stmt(o, keeps) { strip_keep_nodes(o, keeps) }];
+      ir::NdLoop { block: [ir::Block { name: bl.name, operators: ops, result: [for t in bl.result { t }], scope: bl.scope, var_size: bl.var_size }] }
+    }
+    NdInsert { items } => ir::NdInsert { items: [for o in items if !is_keep_leaf_stmt(o, keeps) { strip_keep_nodes(o, keeps) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: strip_keep_nodes(cond, keeps), t: strip_keep_nodes(t, keeps), f: strip_keep_nodes(f, keeps) },
+    NdSet { var, inner } => if keeps.contains(var) { ir::NdNull } else { ir::NdSet { var: var, inner: strip_keep_nodes(inner, keeps) } },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { strip_keep_nodes(a, keeps) }] },
+    NdReturn { inner } => ir::NdReturn { inner: strip_keep_nodes(inner, keeps) },
+    NdDrop { inner } => ir::NdDrop { inner: strip_keep_nodes(inner, keeps) },
+    NdTuple { items } => ir::NdTuple { items: [for a in items { strip_keep_nodes(a, keeps) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: strip_keep_nodes(inner, keeps) },
+    _ => n
+  }
+}
+
+fn strip_keep_type_deps(t: ir::TypeT, keeps: const vector<integer>) -> ir::TypeT {
+  match t {
+    TyReference { n, dep } => ir::TyReference { n: n, dep: [for d in dep if !keeps.contains(d) { d }] },
+    TyVector { inner, dep } => ir::TyVector { inner: strip_keep_type_deps(inner, keeps), dep: [for d in dep if !keeps.contains(d) { d }] },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: [for d in dep if !keeps.contains(d) { d }] },
+    _ => t
+  }
+}
+
+fn strip_keep_fn(f: ir::Function, keeps: const vector<integer>) -> ir::Function {
+  cf = scope_fn::copy_function(f);
+  n = len(cf.variables);
+  first_keep = n;
+  for k in keeps {
+    if k < first_keep {
+      first_keep = k;
+    }
+  }
+  cf.variables = [for i in 0..first_keep {
+    v = cf.variables[i]!;
+    v.type_def = [for t in v.type_def { strip_keep_type_deps(t, keeps) }];
+    v
+  }];
+  cf.names = [for nm in cf.names if nm.nr < first_keep && !keeps.contains(nm.nr) { nm }];
+  cf
+}
+
+fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
+  dmap = scope_view_walk::disturbed_params(b, std_end);
+  nd = len(b.data.definitions);
+  walker = scope_view_walk::new_walker(b, dmap);
+  for d_nr in std_end..nd {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+      continue;
+    }
+    keeps: vector<integer> = [];
+    for kv in def.variables.variables {
+      if kv.name.starts_with("__keep_capture_") {
+        keeps += [kv#index];
+      }
+    }
+    vbody = if len(keeps) > 0 { strip_keep_nodes(body, keeps) } else { body };
+    vf = if len(keeps) > 0 { strip_keep_fn(def.variables, keeps) } else { def.variables };
+    def_file = if def.position.file == "" { e.file } else { def.position.file };
+    fn_name = binds::original_name(def);
+    seen: vector<text> = [];
+    for cv in scope_view_walk::copied_views_on(walker, b, d_nr, vbody, vf, def.position.line) {
+      name = vp_census::author_spelling(scope_fn::name(vf, cv.view));
+      container = scope_fn::name(vf, cv.container);
+      if name.starts_with("_") || container.starts_with("_") {
+        continue;
+      }
+      via = if cv.via >= 0 && cv.via < nd { " inside the call to `{binds::original_name(b.data.definitions[cv.via]!)}`" } else { "" };
+      key = "{name}|{container}|{cv.cause}|{via}|{cv.line}";
+      if seen.contains(key) {
+        continue;
+      }
+      seen += [key];
+      msg = copied_view_sentence(fn_name, name, container, cv.cause, via);
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "view-copied", msg, def_file, cv.line, 0);
+      diagnostics::fix_last(e.diags, "finish with `{name}` before line {cv.line}", "writes through `{name}` are meant to reach `{container}`", "move · @F106");
+      diagnostics::fix_last(e.diags, "bind `{name}` again after line {cv.line}", "`{name}` should name the place as `{container}` holds it after the change", "move · @F106");
+    }
+  }
+}
+
 pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if tree >= 0 && tree < len(e.p.nodes) {
     check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
@@ -2327,6 +2550,13 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
       break;
     }
   }
+  // `@FR-C-Arms` — an arm that writes what is around its block.  (The elaborator's own refusal
+  // names the local the arm assigns; this one the ways round it.)
+  if !diagnostics::has_errors(e.diags) {
+    for aw in scope_par_writes::arm_write_refusals(b, std_end) {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", aw.message, aw.file, aw.line, 1);
+    }
+  }
   // `@FR-B-Ref-Reshape` — a call handed both a container and a reference into it.
   for rr in scope_reshape_refusals::call_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", rr.message, rr.file, rr.line, 1);
@@ -2334,7 +2564,8 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   for nr in scope_nested_refs::nested_ref_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", nr.message, nr.file, nr.line, 1);
   }
-  // `@FR-L-CapOwn` — a closure kept from a loop that shares a closure it captures.
+  // `@FR-L-CapOwn` — a closure kept from a loop that shares a closure it captures.  `@FR-L-CapOnce` —
+  // a name another closure captured, or one holding a closure over a closure, given another closure.
   for kc in scope_kept_closure::kept_closure_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", kc.message, kc.file, kc.line, 1);
   }
@@ -2354,6 +2585,8 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   post_scope_double_move::warn_double_move(e, b, std_end);
   post_scope_linked_group::warn_linked_group_append(e, b, std_end);
   warn_written_back_views(e, b, std_end);
+  advise_copied_views(e, b, std_end);
+  post_scope_avoidable_copy::advise_avoidable_copies(e, b, std_end);
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;

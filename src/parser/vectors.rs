@@ -6098,6 +6098,45 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         t
     }
 
+    /// An empty `[]` where a value of `want` is asked.  It has no element to be typed by, so only a
+    /// place that holds a collection says what it is; any other place is the program's error.  Taken
+    /// silently it wrote 0 into a number and handed a function a reference for one.  A type the first
+    /// pass does not know, a type variable and a bare standard-library collection are left open.
+    pub(crate) fn refuses_empty_vector(&mut self, want: &Type) -> bool {
+        let mut base = want.base();
+        while let Type::RefVar(inner) | Type::Rewritten(inner) = base {
+            base = inner.base();
+        }
+        let settled = match base {
+            Type::Text(_) | Type::Tuple(_) | Type::Function(..) => true,
+            Type::Enum(nr, _, _) => {
+                let name = &self.data.def(*nr).name;
+                name != "enumerate" && (!name.starts_with("__") || name.starts_with("__nullable<"))
+            }
+            Type::Reference(nr, _) => {
+                let def = self.data.def(*nr);
+                def.def_type == DefType::EnumValue
+                    || (def.def_type == DefType::Struct
+                        && def.source != crate::data::STD_SOURCE
+                        && (!def.name.starts_with("__") || def.name.starts_with("__tuple<")))
+            }
+            Type::Integer(..) | Type::Float | Type::Single | Type::Boolean | Type::Character => {
+                true
+            }
+            _ => false,
+        };
+        if !settled || self.first_pass || self.data.mentions_type_var(want) {
+            return false;
+        }
+        let shown = want.source_name(&self.data);
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "an empty vector `[]` is not a value of type {shown}"
+        );
+        true
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "the literal's every shape (empty, keyed, comprehension, repeat, the walk offer) meets here"
@@ -6106,6 +6145,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let open = self.open_literal.take();
         if self.lexer.peek_token("]") {
             self.settle_vector_literal(&[]); // `[]` fits a `vector<Handle>`
+            if self.refuses_empty_vector(var_tp) {
+                self.lexer.has_token("]");
+                *val = Value::Null;
+                return Type::Unknown(0);
+            }
         }
         // `(E-Asgn)` — a KEYED field of an OPEN instance (`Parser::TV_FIELD`, deferred to each
         // monomorph) is no place to build into: the literal builds apart, as a standalone one
@@ -8101,6 +8145,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && val.any_node(&mut |n| matches!(n, Value::CallRef(..)))
     }
 
+    /// The element type a vector takes from an item of type `tp` where nothing declares it.
+    /// `@FR-L-Null-Tag` — a struct laid into the vector has no value to spend on absence, so an
+    /// `S?` item gives the tagged slot a written `vector<S?>` has; every other type is its own
+    /// slot.
+    pub(super) fn inferred_element(&mut self, tp: Type) -> Type {
+        self.nullable_record_element(&tp).unwrap_or(tp)
+    }
+
     /// The element variable of a literal or comprehension no context typed, once its items are read.
     ///
     /// A literal in VALUE position with no hint — a `for` source, a format hole — mints its
@@ -8547,6 +8599,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     }
                 }
             }
+            *in_t = self.inferred_element(in_t.clone());
         }
         if t.is_unknown() {
             t = in_t.clone();
@@ -9356,6 +9409,20 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 args.first().map(Value::unspan),
                 Some(Value::Var(v)) if *v < self.vars.count() && self.vars.label(*v) == "__closure"
             )
+    }
+
+    /// Is `val` a field or an element, however deep, of a variable the closure captured?  The
+    /// variable is the one outside (`@FR-L-CapHeap`), so a part of it is a place as it is there.
+    pub(crate) fn place_in_a_capture(&self, val: &Value) -> bool {
+        let Value::Call(d, args) = val.unspan() else {
+            return false;
+        };
+        matches!(
+            self.data.def(*d).name(),
+            "OpGetField" | "OpGetVector" | "OpVectorRef"
+        ) && args
+            .first()
+            .is_some_and(|a| self.reads_a_capture_whole(a) || self.place_in_a_capture(a))
     }
 
     /// Which RECORD TYPE declares the collection field that `val` reads, and at which byte
@@ -11259,11 +11326,21 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 return;
             }
             let db = self.cl("OpDatabase", &[Value::Var(o), Value::Int(i32::from(kt))]);
+            // A null yields null: `OpCopyRecord` alone would turn it into a default record.  The
+            // test and the copy read ONE value, so what a call answers is held for them.
+            let mut hold = Vec::new();
+            let mut src = src;
+            if matches!(tp, Type::Optional(_)) && matches!(src.unspan(), Value::CallRef(..)) {
+                let item = self.create_unique("yielditem", tp);
+                if item != u16::MAX {
+                    self.vars.defined(item);
+                    hold.push(v_set(item, std::mem::replace(&mut src, Value::Var(item))));
+                }
+            }
             let copy = self.cl(
                 "OpCopyRecord",
                 &[src.clone(), Value::Var(o), Value::Int(i32::from(kt))],
             );
-            // A null yields null: `OpCopyRecord` alone would turn it into a default record.
             let fill = if matches!(tp, Type::Optional(_))
                 && let Some(is_null) = self.null_test(src, tp, false)
             {
@@ -11276,11 +11353,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 v_block(vec![db, copy], Type::Void, "yield_copy_fill")
             };
             let owned_tp = owned_create.depending(o);
-            *val = v_block(
-                vec![v_set(o, Value::Null), fill, Value::Var(o)],
-                owned_tp,
-                "yield_copy",
-            );
+            let mut ops = vec![v_set(o, Value::Null)];
+            ops.append(&mut hold);
+            ops.push(fill);
+            ops.push(Value::Var(o));
+            *val = v_block(ops, owned_tp, "yield_copy");
             return;
         }
         let Type::Vector(b, _) = tp.base() else {
@@ -11293,30 +11370,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.vars.defined(o);
         let mut ops = self.vector_db(&elm, o);
-        ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
         let elem_tp = self.append_elem_tp(&elm);
-        ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
-        // An absent vector stays absent: appended, it would become the empty one.  The copy ends
-        // in its local on either path, where `yield_handed_temps` reads what is handed over.
-        if matches!(tp, Type::Optional(_))
-            && let Some(is_null) = self.null_test(val.clone(), tp, false)
-        {
-            let absent = v_set(o, self.null_value(tp));
-            ops = vec![
-                absent,
-                v_if(
-                    is_null,
-                    Value::Null,
-                    v_block(ops, Type::Void, "yield_copy_fill"),
-                ),
-            ];
+        let args = [Value::Var(o), src, Value::Int(elem_tp)];
+        // An absent vector stays absent (`@FR-L-Null`): appended, it would become the empty one.
+        // The replace carries the absence over and reads the source once.
+        if matches!(tp, Type::Optional(_)) {
+            ops.push(self.cl("OpReplaceVector", &args));
+        } else {
+            ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
+            ops.push(self.cl("OpAppendVector", &args));
         }
         ops.push(Value::Var(o));
-        *val = v_block(
-            ops,
-            tp.with_deps(&Deps::frame1(o)),
-            "yield_copy",
-        );
+        *val = v_block(ops, tp.with_deps(&Deps::frame1(o)), "yield_copy");
     }
 
     /// The tuple half of [`Self::yield_owned_value`].
@@ -11430,7 +11495,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         fn source_in(data: &crate::data::Data, ops: &[Value]) -> Option<Value> {
             ops.iter().rev().find_map(|op| match op.unspan() {
                 Value::Call(d, args) => match data.def(*d).name() {
-                    "OpAppendVector" => args.get(1).cloned(),
+                    "OpAppendVector" | "OpReplaceVector" => args.get(1).cloned(),
                     "OpReplaceKeyed" | "OpCopyRecord" => args.first().cloned(),
                     _ => None,
                 },
@@ -11823,6 +11888,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Value::Call(d, _) => {
                 let name = self.data.def(*d).name();
                 name.starts_with("OpGet") || !name.starts_with("Op")
+            }
+            // A value block answers its tail and a branch one of its arms, so `h += mk()!`,
+            // `h += mk() ?? return` and `h += if c { a } else { b }` name what those do.  The
+            // block a literal builds in (`Vector`) is the one constructed on the spot.
+            Value::Block(bl) => {
+                bl.name != "Vector"
+                    && bl
+                        .operators
+                        .last()
+                        .is_some_and(|tail| self.source_names_a_collection(tail))
+            }
+            Value::If(_, a, b) => {
+                self.source_names_a_collection(a) || self.source_names_a_collection(b)
             }
             _ => false,
         }

@@ -105,12 +105,12 @@ impl Parser {
             // A lifetime-bearing tuple is boxed as a declared one is (`boxed_tuple_return`,
             // loft#1349): handed up bare, its text member is a `__ret_text_N` the callee cannot
             // free and the caller only copies from.
-            // `@FR-L-Null-Which` — an element of a `vector<S?>` handed on is answered as `S?`, the
-            // pointer a written `-> S?` names: the tagged form is a slot's.  Answered as the slot,
-            // the return copied the payload where the tag belongs.
-            let tail = t.unrewritten().without_deps();
-            let tail = self.tagged_pointer_type(&tail).map_or(tail, |(_, p)| p);
-            adopted = self.boxed_tuple_return(tail);
+            // `@FR-L-Null` — a tail read out of a `vector<S?>` element is typed as the slot it
+            // is stored in; what the lambda answers is the `S?` its author wrote (loft#3229).
+            // `LOFT_NO_LAMBDA_ANSWERS_VALUE=1` answers the slot again.
+            let answer = t.unrewritten().without_deps();
+            let answer = self.data.slot_value_type(&answer).unwrap_or(answer);
+            adopted = self.boxed_tuple_return(answer);
             self.data.definitions[self.context as usize].returned = adopted.clone();
             // Remembered past the body, where `infer_ret_defs` is cleared: the late
             // buffer reservation between the passes admits a lambda only if its return
@@ -171,17 +171,26 @@ impl Parser {
             && ls.iter().any(|&v| Self::block_defines_var(l, v))
         {
             let td = *td;
+            // `@FR-N-Join` — the copy is of a value that may be absent: `{ v = f(); v }` over an
+            // `S?` answers `S?`.
+            let answered = |owned: Type| {
+                if t.peel_optional().1 {
+                    Type::optional(owned)
+                } else {
+                    owned
+                }
+            };
             // loft#2188 — pass 1 reports what pass 2 lowers this to: an owned copy, not a borrow
             // of the block's local.  The binding takes its type from pass 1, and a branch
             // `r = if s == 0 { mk(q) } else { t = mk(w); t }` read as a borrow of `t` there,
             // so `r` was never freed and the other arm's fresh store leaked on every run that
             // took it — on both backends.
             if self.first_pass {
-                return Type::Reference(td, Deps::none());
+                return answered(Type::Reference(td, Deps::none()));
             }
             let last = l.len() - 1;
             let w = self.materialize_view_value(td, &mut l[last]);
-            return self.vars.tp(w).clone();
+            return answered(self.vars.tp(w).clone());
         }
         // loft#1494 — the COLLECTION half of the arm above, and the same rule: a block used
         // as a VALUE whose tail reads a collection OUT OF a local defined inside it

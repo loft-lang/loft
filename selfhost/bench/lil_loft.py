@@ -41,6 +41,8 @@ _TARGET_ONLY_ENV = (
     "LOFT_WIDTH",
     "LOFT_WIDE_LEDGER",
     "LOFT_NO_CACHE",
+    "LOFT_HOME",
+    "LOFT_FIX_LINES",
 )
 
 
@@ -417,6 +419,7 @@ def main(argv=None):
         targets = []
         no_warn = False
         deny_warn = False
+        explain = False
         j = 0
         while j < len(args):
             tok = args[j]
@@ -424,6 +427,11 @@ def main(argv=None):
                 out_img = args[j + 1]
                 j += 2
             elif tok == "--check":
+                j += 1
+            elif tok == "--explain":
+                explain = True
+                j += 1
+            elif tok.startswith("--errors="):
                 j += 1
             elif tok == "--no-warnings":
                 no_warn = True
@@ -456,17 +464,18 @@ def main(argv=None):
             lflags.append("--no-warnings")
         if deny_warn:
             lflags.append("--deny-warnings")
+        run_env = dict(env, LOFT_EXPLAIN="1") if explain else env
         if emit_flag == "--check":
             tmp_c = scratch.run_dir("loft-lil-check-")
             try:
                 out_st = os.path.join(tmp_c, "chk.store")
-                p = subprocess.run([runner, "--emit-image", *lflags, out_st, targets[0], std], env=env, timeout=timeout)
+                p = subprocess.run([runner, "--emit-image", *lflags, out_st, targets[0], std], env=run_env, timeout=timeout)
                 if p.returncode == 0:
                     print("ok")
                 return p.returncode
             finally:
                 shutil.rmtree(tmp_c, ignore_errors=True)
-        p = subprocess.run([runner, emit_flag, *lflags, out_img, targets[0], std], env=env, timeout=timeout)
+        p = subprocess.run([runner, emit_flag, *lflags, out_img, targets[0], std], env=run_env, timeout=timeout)
         return p.returncode
 
     if args and (args[0] in ("introspect", "--introspect") or "--introspect" in args):

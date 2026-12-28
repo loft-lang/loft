@@ -33,8 +33,19 @@ pub struct FileNames {
   pub own_name: text,
 }
 
+// Whether `p` starts at a drive, as every whole path on Windows does.
+fn has_drive(p: text) -> boolean { size(p) > 1 && p.byte_at(1) == ':' as integer }
+
+fn is_whole(p: text) -> boolean { p.starts_with("/") || has_drive(p) }
+
+// The whole path of `parts`; one that begins with a drive has nothing before it.
+fn joined(parts: vector<text>) -> text {
+  whole = parts.join("/");
+  if len(parts) > 0 && has_drive(parts[0]!) { whole } else { "/{whole}" }
+}
+
 fn path_parts(p: text) -> vector<text> {
-  full = if p.starts_with("/") { p } else { "{env_variable("PWD") ?? ""}/{p}" };
+  full = if is_whole(p) { p } else { "{env_variable("PWD") ?? ""}/{p}" };
   parts: vector<text> = [];
   for seg in full.split('/') {
     if seg == "" || seg == "." {
@@ -54,7 +65,7 @@ fn path_parts(p: text) -> vector<text> {
 // The name `file` is stored under in a state whose headers lie in `home`.  A name that is no
 // file is kept.
 pub fn stored_file(home: text, file: text) -> text {
-  if file == "" || file.starts_with("<") || (!file.starts_with("/") && !exists(file)) {
+  if file == "" || file.starts_with("<") || (!is_whole(file) && !exists(file)) {
     return file;
   }
   if ir::is_stdlib_source(file) {
@@ -66,6 +77,10 @@ pub fn stored_file(home: text, file: text) -> text {
   #ends "same advances by one per round and stops at the shorter path's length"
   while same < len(from) && same < len(to) && from[same]! == to[same]! {
     same += 1;
+  }
+  if same == 0 && len(to) > 0 && has_drive(to[0]!) {
+    // No steps lead to another drive.
+    return joined(to);
   }
   up = len(from) - same;
   start = if up == 0 { "./" } else { [for _ in 0..up { "../" }].join("") };
@@ -81,13 +96,13 @@ pub fn found_file(home: text, name: text) -> text {
   parts = path_parts(home);
   for seg in name.split('/') {
     if seg == ".." {
-      if len(parts) == 0 { return "<{name}>"; }
+      if len(parts) == 0 || (len(parts) == 1 && has_drive(parts[0]!)) { return "<{name}>"; }
       parts.remove(len(parts) - 1);
     } else if seg != "" && seg != "." {
       parts += [seg];
     }
   }
-  "/{parts.join("/")}"
+  joined(parts)
 }
 
 // The names a header written into `home` gives, `own` being the file it is of.
@@ -164,6 +179,28 @@ pub struct PlacedImport {
 
 // Transient per-file / placed metadata carried beside a `.store` bundle (`<path>.placed`)
 // between `lil_elab`, `lil_middle`, and `cgen` so `ir.loft`'s store schema stays unchanged.
+// When and how a function's text answer got a buffer of its caller's after the second pass
+// (`data::LateText`): the round of `el_tret::promote_text_returns` that gave it, from 1, the
+// buffer's place among the parameters, and the parameters the answer borrowed before.  A function
+// placed from its header waits without the buffer (`withheld`) until that round.
+pub struct LateText {
+  pub d: integer,
+  pub round: integer,
+  pub attr: integer,
+  pub borrows: vector<integer>,
+  pub withheld: boolean,
+  pub buffer: vector<ir::Attribute>,
+  pub full: vector<ir::TypeT>,
+}
+
+// A template's body before a call in it took a late text buffer: its instances were made from
+// that body, so its header holds it (`Data::templates_before_late_text`).
+pub struct TemplateBody {
+  pub d: integer,
+  pub code: vector<ir::Node>,
+  pub variables: ir::Function,
+}
+
 pub struct PlacedState {
   pub per_file: boolean,
   pub scoped: boolean,
@@ -188,6 +225,69 @@ pub struct PlacedState {
   // The functions a body other files' units copy names (`Data::copied_callees`): private or not,
   // another unit calls them.
   pub copied_callees: vector<integer>,
+  // Read in the run that made them alone: a header is written there, so no stage file holds them.
+  pub late_text: vector<LateText>,
+  pub templates_before: vector<TemplateBody>,
+}
+
+// `LateText::encode`: `<round> <place> <borrowed parameter>…`, "" for a function that has none.
+pub fn late_text_fact(st: PlacedState, d: integer) -> text {
+  for lt in st.late_text {
+    if lt.d == d {
+      return [for n in [lt.round, lt.attr] + lt.borrows { "{n}" }].join(" ");
+    }
+  }
+  ""
+}
+
+// `Data::withhold_late_text`: take the late buffer the header's answer `fact` names off the
+// declaration of `d`: the whole build's second pass read `d`'s callers before `d` had it.
+pub fn withhold_late_text(b: ir::Bundle, st: PlacedState, d: integer, fact: text) {
+  ns = parse_ints(fact);
+  def = b.data.definitions[d]!;
+  if len(ns) < 2 || ns[1]! >= len(def.attributes) || late_text_fact(st, d) != "" {
+    return;
+  }
+  k = ns[1]!;
+  borrows = [for n in ns if n#index > 1 { n }];
+  st.late_text += [LateText {
+    d: d,
+    round: ns[0]!,
+    attr: k,
+    borrows: borrows,
+    withheld: true,
+    buffer: [def.attributes[k]!],
+    full: def.returned
+  }];
+  plain = ir::TyText { dep: borrows };
+  b.data.definitions[d].returned = [if (def.returned[0] ?? ir::TyVoid) is TyOptional { ir::TyOptional { inner: plain } } else { plain }];
+  b.data.definitions[d].attributes = [for a in def.attributes if a#index != k { a }];
+}
+
+// `Data::give_late_text`: give each placed function that got its buffer in `round` that buffer
+// back, and answer them.
+pub fn give_late_text(b: ir::Bundle, st: PlacedState, round: integer) -> vector<integer> {
+  due: vector<integer> = [];
+  for lt in st.late_text {
+    if !lt.withheld || lt.round > round {
+      continue;
+    }
+    old = b.data.definitions[lt.d]!.attributes;
+    b.data.definitions[lt.d].attributes = old[0..lt.attr] + lt.buffer + old[lt.attr..];
+    b.data.definitions[lt.d].returned = lt.full;
+    st.late_text[lt#index].withheld = false;
+    due += [lt.d];
+  }
+  due
+}
+
+pub fn waits_for_late_text(st: PlacedState) -> boolean {
+  for lt in st.late_text {
+    if lt.withheld {
+      return true;
+    }
+  }
+  false
 }
 
 pub fn empty_placed_state() -> PlacedState {
@@ -211,6 +311,8 @@ pub fn empty_placed_state() -> PlacedState {
     link_homes: [],
     ref_targets: [],
     copied_callees: [],
+    late_text: [],
+    templates_before: [],
   }
 }
 

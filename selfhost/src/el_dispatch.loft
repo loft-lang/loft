@@ -1141,6 +1141,47 @@ pub fn original_name(key: text) -> text {
   if r.starts_with("#") { r[1..] } else { r }
 }
 
+// `Data::user_facing_name`: `Type.name` for a method so the receiver stays visible, the
+// template's user-facing name for an instance, and the unmangled author name for a free function.
+pub fn user_facing_name(e: el::El, d0: integer) -> text {
+  cur = d0;
+  for _step in 0..8 {
+    name = el::def(e, cur).name;
+    if name.starts_with("n_") {
+      rest0 = name[2..];
+      at0 = rest0.find("@");
+      return if at0 != null { rest0[0..at0!] } else { rest0 };
+    }
+    kind = binds::split_key_kind(name);
+    if kind != binds::KEY_METHOD && kind != binds::KEY_INSTANCE {
+      return name;
+    }
+    body = name[2..];
+    digits = 0;
+    #decreases len(body) - digits
+    while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
+      digits += 1;
+    }
+    n = body[0..digits] as integer ?? 0;
+    spelling = body[digits..digits + n];
+    rest1 = body[digits + n + 1..];
+    if rest1 == "" {
+      return name;
+    }
+    at1 = rest1.find("@");
+    clean = if at1 != null { rest1[0..at1!] } else { rest1 };
+    if kind == binds::KEY_METHOD {
+      return "{spelling}.{clean}";
+    }
+    tmpl = el::def_nr(e, clean);
+    if tmpl < 0 || tmpl == cur {
+      return if clean.starts_with("n_") { clean[2..] } else { clean };
+    }
+    cur = tmpl;
+  }
+  el::def(e, cur).name
+}
+
 // ── argument hints (`free_call_hint`, the method call's hint) ──
 
 // The definition that types a bare call's arguments before the call is selected: the one free

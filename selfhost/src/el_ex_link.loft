@@ -42,10 +42,10 @@ use el_ex_substitute;
 use types;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
-// `__ref_N` the body names nowhere but inside a `one_buffer_chain` — is the caller's too, so a
-// literal tail builds into it.  -1 for any other function.  A record with a `__nullable<…>`
-// field is left out (`record_is_fully_written_by_a_literal`): its literal relies on a zeroed
-// record.
+// `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail
+// call is handed — is the caller's too, so a literal builds into it.  -1 for any other function.
+// A record with a `__nullable<…>` field is left out (`record_is_fully_written_by_a_literal`):
+// its literal relies on a zeroed record.
 pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
   if env_variable("LOFT_NO_LITERAL_EXIT_BUFFER") != null {
     return -1;
@@ -54,24 +54,39 @@ pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> in
   if def.def_type != el::DT_FUNCTION || len(ops) == 0 || def.name.contains("__lambda") {
     return -1;
   }
-  for a in def.attributes {
-    if a.hidden && el_types::base(a.typedef[0]) is TyReference {
-      if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || has_nullable_field(e, heap_def(a.typedef[0])) {
-        return -1;
-      }
-      w = el_vars::var(vars, a.name);
-      if w < 0 || !vars.vars[w].argument {
-        return -1;
-      }
-      for op in ops {
-        if el_ir::names_outside_chain(op, w) {
-          return -1;
-        }
-      }
-      return w;
+  ba = binds::hidden_return_buffer_attr(def) ?? -1;
+  if ba < 0 {
+    return -1;
+  }
+  a = def.attributes[ba]!;
+  td = heap_def(a.typedef[0] ?? ir::TyVoid);
+  if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || td < 0 || td != heap_def(def.returned[0] ?? ir::TyVoid) || !fully_written_by_literal(e, td) {
+    return -1;
+  }
+  w = el_vars::var(vars, a.name);
+  if w < 0 || !vars.vars[w].argument {
+    return -1;
+  }
+  for op in ops {
+    if el_ir::names_outside_chain(op, w) && !(op#index == len(ops) - 1 && tail_hands_on(op, w)) {
+      return -1;
     }
   }
-  -1
+  w
+}
+
+// `Parser::tail_hands_on`: is `n` a call handed `v` as its buffer, behind any argument lifts,
+// every other argument leaving `v` alone?
+fn tail_hands_on(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdInsert { items } => len(items) > 0 && len([for l in items[..-1] if el_ir::names_outside_chain(l, v) { 1 }]) == 0 && tail_hands_on(items[-1]!, v),
+    NdCall { def_nr: _, args } => {
+      handed = [for g in args if el_ir::unspan(g) == ir::NdVar { n: v } { 1 }];
+      naming = [for g in args if el_ir::names_outside_chain(g, v) { 1 }];
+      len(handed) > 0 && len(naming) == len(handed)
+    },
+    _ => false
+  }
 }
 
 // `record_is_fully_written_by_a_literal`: a literal writes every byte of a `td` record — none
@@ -396,9 +411,18 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
   el_ir::v_block(tls, ir::TyReference { n: el::def_nr(e, "reference"), dep: [wt] }, "text_ref")
 }
 
+// The work ref that carries a link to a place, for a `&` parameter.  In a lambda it is numbered apart from
+// the `__ref_N` that hold values: the first pass reads a captured record as a local and the second as a
+// place in the closure record, so one pass takes a carrier where the other links directly.  Counted
+// together, the buffer the lambda answers in had another name on each pass, and the call it ends in was
+// handed one of its own, freed before the caller read it (loft#3180).
+fn link_carrier(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
+  if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") { el_vars::work_ref_p2(vars, t) } else { el_vars::work_ref(vars, t) }
+}
+
 // The link to a record place no local holds: a carrier that borrows it, and the link to the carrier.
 pub fn place_carrier(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, reason: text) -> ir::Node {
-  wv = el_vars::work_ref(vars, el_types::base(at));
+  wv = link_carrier(e, vars, el_types::base(at));
   if !e.first_pass {
     el_vars::set_skip_free(vars, wv, reason);
     // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
@@ -446,10 +470,10 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     kt = ir::NdInt { n: el::def(e, ns_struct).known_type };
     held = ir::TyOptional { inner: ir::TyReference { n: ns_struct, dep: [] } };
     viewed = ir::TyOptional { inner: ir::TyReference { n: ns_struct, dep: el_types::deps(at) } };
-    view = el_vars::work_ref(vars, viewed);
+    view = link_carrier(e, vars, viewed);
     el_vars::set_skip_free(vars, view, reason);
     el_vars::mark_inline(vars, view, reason);
-    tmp = el_vars::work_ref(vars, held);
+    tmp = link_carrier(e, vars, held);
     sentinel = el::cl(e, "OpNullRefSentinel", []);
     present = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [ir::NdVar { n: view }])]);
     vars.arg_pres += [
@@ -513,7 +537,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     if slot_d != null && slot_kt != 0 {
       if e.first_pass {
         // (The `?` of the field's read is peeled first, as `convert` peels a nullable source.)
-        fwv = el_vars::work_ref(vars, el_types::base(at));
+        fwv = link_carrier(e, vars, el_types::base(at));
         return ir::NdInsert { items: [el_ir::v_set(fwv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: fwv }])] };
       }
       cell = el_vars::work_ref_p2(vars, ir::TyReference { n: slot_d!, dep: [] });
@@ -534,7 +558,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the field `l` links.)
     // (So is a written capture's cell, `OpGetInt(OpGetDbRef(__closure, pos), 0)`: the cell the
     // capture shares is the variable's own — P17-G7.)
-    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef") || reads_a_capture_whole(e, get_base));
+    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef") || reads_a_capture_whole(e, get_base) || place_in_a_capture(e, get_base));
     // (A struct's TUPLE field handed to a `&(…)` parameter, `bump(h.pair)` — `@FR-T-Ref-Src`:
     // the field is its `__tuple<…>` record inline in the host, `OpGetField(h, pos, <tuple>)`,
     // held in a second-pass work ref borrowing the host and linked, as a vector's element is.)
@@ -553,7 +577,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // record: a place, as the variable is outside the closure — P17-G6.  A nullable pointee is
     // refused at the call, with its reason.)
     cap_whole = reads_a_capture_whole(e, place) && !(inner is TyOptional);
-    if !on_place && !cap_whole && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
+    if !on_place && !cap_whole && !place_in_a_capture(e, place) && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
       if !e.first_pass {
         if tuple_param {
           el::diag_error(e, -1, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");
@@ -655,7 +679,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     match place {
       NdTupleGet { var: htv, idx: hti } => {
         if vars.call_tok >= 0 && record_heap_member_link(e, vars, htv, hti, el::pos_at(e, el::past_call(e, vars.call_tok))) && e.first_pass {
-          hwv = el_vars::work_ref(vars, at);
+          hwv = link_carrier(e, vars, at);
           return ir::NdInsert { items: [el_ir::v_set(hwv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: hwv }])] };
         }
       },
@@ -675,7 +699,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       // (Typed as the place's read: a reference member borrows the container the place is in.)
       troot1 = place_root(e, place);
       twt = if troot1 >= 0 && len(itel) > 0 { ir::TyTuple { elems: [for itm in itel { match itm { TyReference { n: itn, dep: itdp } => ir::TyReference { n: itn, dep: if itdp.contains(troot1) { itdp } else { itdp + [troot1] } }, _ => itm } }] } } else { inner };
-      twv = el_vars::work_ref(vars, twt);
+      twv = link_carrier(e, vars, twt);
       return ir::NdInsert { items: [el_ir::v_set(twv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: twv }])] };
     }
     refuse_known(e, at, "a `&` argument that is not a local");

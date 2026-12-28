@@ -44,8 +44,9 @@ pub enum How {
     /// A collection rebuilt element by element in the new layout: each element converted
     /// through `elem` (an index into [`UpgradeMap::pairs`]) and inserted into the new kind,
     /// so a changed key, a new index or a changed stride is laid out by the new program's
-    /// own insert.
-    Elements { elem: usize },
+    /// own insert.  `fill` says a stored element may be null where the new kind's may not: a
+    /// null one takes its type's default (`@FR-L-Upgrade-Null`).
+    Elements { elem: usize, fill: bool },
     /// A value one of the layouts holds out of line (`@FR-L-OutOfLine`), converted through
     /// `elem` from where the old layout holds it (`was`) to where the new one does (`now`);
     /// absent stays absent.  The two differ where a changed definition lets the value hold
@@ -63,6 +64,8 @@ pub enum Held {
     /// In the field: a nullable struct (`__nullable<S>`), the tag `some` and the struct `at`
     /// bytes in; tag 0 is absent.
     Tagged { at: u16, some: u8 },
+    /// In the field, which always holds one: a struct declared without a `?`.
+    Plain,
 }
 
 /// Where one field of a new record takes its value from.
@@ -73,7 +76,7 @@ pub enum FieldFrom {
     Old { field: usize, pair: usize },
     /// `@FR-L-Upgrade-Null` — the old field `field`, which may hold null, where the new one may
     /// not: a stored value is converted through `pair`, a stored null leaves the new
-    /// definition's default, and the record's `upgrade` routine is asked.
+    /// definition's default, which the record's `upgrade` routine may write over.
     Present { field: usize, pair: usize },
     /// The new definition's default: the field did not exist.
     Default,
@@ -115,9 +118,9 @@ pub struct UpgradeMap {
     /// store, the pair that fills the routine's `old` struct from a stored record: each of
     /// its fields from the old field of that name, or its default when the store has none.
     pub projections: BTreeMap<u16, usize>,
-    /// `@FR-L-Upgrade-Null` — a field lost its `?` and its record's routine reads it as it was
-    /// stored.  The layouts may be equal all the same: the store is converted, not read raw.
-    pub asks_null: bool,
+    /// `@FR-L-Upgrade-Null` — a field, or the elements of one, lost its `?`.  The layouts may be
+    /// equal all the same: the store is converted, not read raw.
+    pub fills_null: bool,
 }
 
 impl UpgradeMap {
@@ -154,7 +157,7 @@ impl UpgradeMap {
             map: UpgradeMap::default(),
             memo: BTreeMap::new(),
             closures: BTreeMap::new(),
-            present: false,
+            lost: 0,
         };
         let root = d.root_label(old_root, new_root);
         d.pair(old_root, new_root, &root);
@@ -198,8 +201,10 @@ struct Deriver<'a> {
     map: UpgradeMap,
     memo: BTreeMap<(u16, u16), usize>,
     closures: BTreeMap<(bool, u16), String>,
-    /// The next pair is of a value known not to be null ([`FieldFrom::Present`]).
-    present: bool,
+    /// Which `?`s the value of the next pair lost: bit 0 its own, bit `n` that of its elements
+    /// `n` levels in.  A null there takes a default where the plan meets it, so the pair itself
+    /// is of a value known not to be null (`@FR-L-Upgrade-Null`).
+    lost: u32,
 }
 
 /// The values a number's encoding can hold, as an inclusive range; `None` for a type that is
@@ -319,10 +324,11 @@ fn change_why(on: &LayoutNode, nn: &LayoutNode) -> String {
 fn holder(d: &LayoutDesc, id: u16, node: &LayoutNode) -> Option<(u16, Held)> {
     let vs = match node {
         LayoutNode::ChildRec(e) => return Some((*e, Held::Out)),
+        LayoutNode::Record(_) => return Some((id, Held::Plain)),
         LayoutNode::Choices(vs) => vs,
         _ => return None,
     };
-    if !d.names.get(&id)?.starts_with("__nullable<") {
+    if !is_nullable_struct(d, id) {
         return Some((id, Held::Inline));
     }
     vs.iter().find_map(|(v, _)| {
@@ -338,6 +344,21 @@ fn holder(d: &LayoutDesc, id: u16, node: &LayoutNode) -> Option<(u16, Held)> {
             },
         ))
     })
+}
+
+/// Is type `id` a `S?`, the enum of an absent and a present struct?
+fn is_nullable_struct(d: &LayoutDesc, id: u16) -> bool {
+    d.names
+        .get(&id)
+        .is_some_and(|n| n.starts_with("__nullable<"))
+}
+
+/// Do two records name one type?  By [`same_type_name`], or both are tuples of as many
+/// members: a tuple has no name of its own, so its members decide, each compared with its
+/// counterpart (`(integer, text?)` and `(integer, text)`).
+fn one_record(a: &str, of: &[LayoutField], b: &str, nf: &[LayoutField]) -> bool {
+    let tuple = |n: &str| n.starts_with("__tuple<");
+    same_type_name(a, b) || (tuple(a) && tuple(b) && of.len() == nf.len())
 }
 
 /// Is `name` the record of a captured closure, in this file or qualified by another's?
@@ -426,6 +447,9 @@ impl Deriver<'_> {
                     if f.nullable {
                         lines.push(format!("{name}.{}?", f.name));
                     }
+                    if f.elem_null != 0 {
+                        lines.push(format!("{name}.{}[{:x}]?", f.name, f.elem_null));
+                    }
                     if f.target != u16::MAX {
                         lines.push(format!("{name}.{}->{}", f.name, self.name(new, f.target)));
                     }
@@ -454,7 +478,8 @@ impl Deriver<'_> {
     /// of an index group is filed record by record, because filing is what reaches a sibling
     /// (`@FR-Col-Group`) — a member added to the group would otherwise stay empty.
     fn pair_as(&mut self, old: u16, new: u16, path: &str, whole: bool) -> Option<usize> {
-        let present = std::mem::take(&mut self.present);
+        let lost = std::mem::take(&mut self.lost);
+        let whole = whole && lost == 0;
         if whole && let Some(i) = self.memo.get(&(old, new)) {
             return Some(*i);
         }
@@ -504,12 +529,13 @@ impl Deriver<'_> {
             return Some(self.push(old, new, How::Same));
         }
         // Reserve the slot first, so a recursive type pairs with itself.
+        let kept = self.memo.get(&(old, new)).copied();
         let at = self.push(old, new, How::Same);
-        let how = self.how(old, &on, new, &nn, path, present);
-        if present {
+        if lost != 0 {
             // Another field of these types holds its nulls: it is judged for itself.
-            self.memo.remove(&(old, new));
+            self.forget(old, new, kept);
         }
+        let how = self.how(old, &on, new, &nn, path, lost);
         match how {
             Some(h) => {
                 self.map.pairs[at].how = h;
@@ -517,6 +543,50 @@ impl Deriver<'_> {
             }
             None => None,
         }
+    }
+
+    /// The pair just pushed for `(old, new)` serves one field only: the pair the types had
+    /// before it, `kept`, is theirs again.
+    fn forget(&mut self, old: u16, new: u16, kept: Option<usize>) {
+        match kept {
+            Some(at) => self.memo.insert((old, new), at),
+            None => self.memo.remove(&(old, new)),
+        };
+    }
+
+    /// `@FR-L-Upgrade-Null` — may an element stored as `oe` be null where one of `ne` may not?
+    /// `lost` is the collection's mask ([`Self::lost`]), which a store that recorded no `?` of
+    /// its elements leaves empty; a number's encoding and a `S?` say it themselves.
+    fn elements_lose_null(&self, oe: u16, ne: u16, lost: u32) -> bool {
+        lost & 2 != 0 || self.type_loses_null(oe, ne)
+    }
+
+    /// `@FR-L-Upgrade-Null` — do the two types say it themselves: a number whose stored encoding
+    /// has room for null and whose own has none, or a stored `S?` read as `S`?  All there is to go by in a store
+    /// that recorded no facts.  An `integer` always has room for null, so it says nothing.
+    fn type_loses_null(&self, oe: u16, ne: u16) -> bool {
+        let (Some(on), Some(nn)) = (self.old.nodes.get(&oe), self.new.nodes.get(&ne)) else {
+            return false;
+        };
+        if let (Some((.., onull)), Some((.., nnull))) = (number_range(on), number_range(nn)) {
+            return onull && !nnull && !matches!(on, LayoutNode::Base(_));
+        }
+        matches!(nn, LayoutNode::Record(_)) && is_nullable_struct(self.old, oe)
+    }
+
+    /// The plan of a collection at `path` rebuilt from elements `oe` into elements `ne`.
+    fn elements(&mut self, oe: u16, ne: u16, path: &str, lost: u32) -> Option<How> {
+        let fill = self.elements_lose_null(oe, ne, lost);
+        let at = format!("{path}[]");
+        if fill {
+            self.map.fills_null = true;
+            self.map.changes.push(format!(
+                "{at} holds no null: a stored one becomes its default"
+            ));
+        }
+        self.lost = (lost >> 1) | u32::from(fill);
+        let elem = self.pair(oe, ne, &at)?;
+        Some(How::Elements { elem, fill })
     }
 
     fn push(&mut self, old: u16, new: u16, how: How) -> usize {
@@ -533,13 +603,13 @@ impl Deriver<'_> {
         new: u16,
         nn: &LayoutNode,
         path: &str,
-        present: bool,
+        lost: u32,
     ) -> Option<How> {
         let (old_name, new_name) = (self.name(false, old), self.name(true, new));
         match (on, nn) {
             (LayoutNode::Record(of), LayoutNode::Record(nf))
             | (LayoutNode::EnumValue(_, of), LayoutNode::EnumValue(_, nf)) => {
-                if !same_type_name(&old_name, &new_name) {
+                if !one_record(&old_name, of, &new_name, nf) {
                     self.refuse(
                         path,
                         format!("now holds a `{new_name}` where the store holds a `{old_name}`"),
@@ -583,8 +653,7 @@ impl Deriver<'_> {
                         format!("{path}: each `{elem}` moves back inline, because no keyed collection over `{elem}` is left")
                     });
                 }
-                let elem = self.pair(*oe, *ne, &format!("{path}[]"))?;
-                Some(How::Elements { elem })
+                self.elements(*oe, *ne, path, lost)
             }
             (LayoutNode::Iterated(oi), LayoutNode::Iterated(ni)) => {
                 self.keyed(oi, on, ni, nn, path)
@@ -609,8 +678,8 @@ impl Deriver<'_> {
                         return None;
                     }
                     if onull && !nnull {
-                        if present {
-                            // Reported where the field lost its `?`.
+                        if lost & 1 != 0 {
+                            // Reported where the value lost its `?`.
                             return Some(How::Widen);
                         }
                         self.refuse(
@@ -649,7 +718,15 @@ impl Deriver<'_> {
     ) -> Option<How> {
         let elem = self.pair(old, new, path)?;
         let held = self.name(true, new);
-        if was != Held::Out {
+        if was != Held::Out && now != Held::Out {
+            // The same place: only whether it may be empty changed, and a lost `?` is reported
+            // where the value lost it.
+            if was == Held::Plain {
+                self.map
+                    .changes
+                    .push(format!("{path}: may be null, and holds what is stored"));
+            }
+        } else if was != Held::Out {
             self.map.changes.push(format!(
                 "{path}: the `{held}` moves into a record of its own, because it can now hold itself"
             ));
@@ -662,7 +739,8 @@ impl Deriver<'_> {
     }
 
     /// The value and its holder on each side, where at least one layout holds the value out of
-    /// line and both hold the same type; `None` for any other pair and for a captured closure.
+    /// line, or one of the two as a `S?`, and both hold the same type; `None` for any other pair
+    /// and for a captured closure.
     fn held_out(
         &self,
         old: u16,
@@ -670,7 +748,11 @@ impl Deriver<'_> {
         new: u16,
         nn: &LayoutNode,
     ) -> Option<(u16, Held, u16, Held)> {
-        if !matches!(on, LayoutNode::ChildRec(_)) && !matches!(nn, LayoutNode::ChildRec(_)) {
+        let plain = |n: &LayoutNode| matches!(n, LayoutNode::Record(_));
+        if !matches!(on, LayoutNode::ChildRec(_))
+            && !matches!(nn, LayoutNode::ChildRec(_))
+            && plain(on) == plain(nn)
+        {
             return None;
         }
         let (oe, was) = holder(self.old, old, on)?;
@@ -702,7 +784,7 @@ impl Deriver<'_> {
             return None;
         }
         let (oe, ne) = (oi.elem(), ni.elem());
-        let elem = self.pair(oe, ne, &format!("{path}[]"))?;
+        let how = self.elements(oe, ne, path, 0)?;
         let (ok, nk) = (self.key_names(false, oi), self.key_names(true, ni));
         if ok != nk {
             self.map.changes.push(format!(
@@ -711,7 +793,7 @@ impl Deriver<'_> {
                 ok.join(", ")
             ));
         }
-        Some(How::Elements { elem })
+        Some(how)
     }
 
     /// The plan of a value enum whose name did not change: each old variant to the new one of
@@ -850,14 +932,39 @@ impl Deriver<'_> {
             }
             match of.iter().position(|x| x.is_data() && x.name == f.name) {
                 Some(i) => {
+                    let lost = self.nulls_lost(&oname, o, &of[i], f);
+                    self.lost = lost;
                     let pair = self.pair_as(of[i].content, f.content, &fpath, false)?;
-                    plan.push(FieldFrom::Old { field: i, pair });
+                    plan.push(if lost & 1 != 0 {
+                        FieldFrom::Present { field: i, pair }
+                    } else {
+                        FieldFrom::Old { field: i, pair }
+                    });
                 }
                 None => plan.push(FieldFrom::Default),
             }
         }
         self.map.pairs[at].how = How::Record(plan);
         Some(at)
+    }
+
+    /// `@FR-L-Upgrade-Null`, @C216 — the `?`s that field `new` of record `name` (new type `tp`) lost
+    /// since it was stored as `old`, as [`Self::lost`] counts them, its own one reported.
+    fn nulls_lost(&mut self, name: &str, tp: u16, old: &LayoutField, new: &LayoutField) -> u32 {
+        let own = !new.nullable && (old.nullable || self.type_loses_null(old.content, new.content));
+        if own {
+            self.map.fills_null = true;
+            self.map.changes.push(format!(
+                "{name}.{} holds no null: a stored one becomes its default{}",
+                new.name,
+                if self.routine_reads_null(tp, &new.name) {
+                    ", and its `upgrade` routine is asked"
+                } else {
+                    ""
+                }
+            ));
+        }
+        u32::from(own) | (u32::from(old.elem_null & !new.elem_null) << 1)
     }
 
     /// `@FR-L-Upgrade-Null` — does the routine of new record type `tp` read the stored `field`
@@ -996,23 +1103,17 @@ impl Deriver<'_> {
                         continue;
                     }
                     let whole = f.group.iter().all(|g| *g == u16::MAX);
-                    let asked =
-                        of[i].nullable && !f.nullable && self.routine_reads_null(new_id, &f.name);
-                    if asked {
-                        self.map.asks_null = true;
-                        self.map.changes.push(format!(
-                            "{name}.{} holds no null: a stored one takes its default, and its `upgrade` routine is asked",
-                            f.name
-                        ));
-                    }
-                    self.present = asked;
+                    let lost = self.nulls_lost(name, new_id, &of[i], f);
+                    self.lost = lost;
                     match self.pair_as(
                         of[i].content,
                         f.content,
                         &format!("{path}.{}", f.name),
                         whole,
                     ) {
-                        Some(pair) if asked => plan.push(FieldFrom::Present { field: i, pair }),
+                        Some(pair) if lost & 1 != 0 => {
+                            plan.push(FieldFrom::Present { field: i, pair })
+                        }
                         Some(pair) => plan.push(FieldFrom::Old { field: i, pair }),
                         None => ok = false,
                     }

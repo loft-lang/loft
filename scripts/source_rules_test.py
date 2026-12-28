@@ -65,6 +65,7 @@ class Broken(unittest.TestCase):
             "error-setter": ("src/lib.rs", add("self.runtime_error = Some(x);")),
             "frame-push": ("src/lib.rs", add("self.call_stack.push(x);")),
             "store-type": ("src/c/loft_cx.h", add("int a = s->known;")),
+            "published-call": ("src/c/loft_cx.h", add("LOFT_PUB_SET(a, b(c));")),
             "platform-gates": ("src/lib.rs", add("#[cfg(unix)]")),
             "python-utf8": ("Makefile", lambda text: text.replace("export PYTHONUTF8 := 1", "")),
             "script-hazards": ("scripts/weekly.py", add("p.read" + "_text()")),

@@ -546,7 +546,8 @@ impl Parser {
     /// Does the copy the TEMPLATE emitted already suit `tp`?
     ///
     /// Each member kind is copied by its own step, so the step present in the block names the
-    /// kind the copy was built for: `OpCopyRecord` a record, `OpAppendVector` a vector,
+    /// kind the copy was built for: `OpCopyRecord` a record, `OpAppendVector` (or, for a nullable
+    /// one, `OpReplaceVector`) a vector,
     /// `OpReplaceKeyed` a keyed collection.  Comparing that against the type this monomorph
     /// bound is what tells a guess that happened to be right from one that has to be redone —
     /// and it asks the question of the block's own contents rather than of a flag set
@@ -559,7 +560,9 @@ impl Parser {
                     "OpCopyRecord" => {
                         fits |= matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _));
                     }
-                    "OpAppendVector" => fits |= matches!(tp.base(), Type::Vector(_, _)),
+                    "OpAppendVector" | "OpReplaceVector" => {
+                        fits |= matches!(tp.base(), Type::Vector(_, _))
+                    }
                     "OpReplaceKeyed" => {
                         fits |= matches!(
                             tp.base(),

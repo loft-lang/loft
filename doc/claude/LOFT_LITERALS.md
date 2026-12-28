@@ -198,9 +198,22 @@ fields assigned one after the other, is refused; two separate structs over `v` a
 `fact = fn(n: integer) -> integer { if n <= 1 { 1 } else { n * fact(n - 1) } }` is refused,
 whether `fact` held a function before or not: a lambda captures its variables when it is
 built, so it would call the earlier `fact`, not itself.  For recursion write a nested
-`fn` (below).  To wrap the earlier function, give it a name of its own first:
-`base = log; log = fn(s: text) -> text { base("[x] {s}") }`.  A rebinding of a value that is
+`fn` (below).  To wrap the earlier function, give the new one a name of its own:
+`log2 = fn(s: text) -> text { log("[x] {s}") }`.  A rebinding of a value that is
 not a function is not refused: a lambda there reads the earlier value, as above.
+
+**A closure over a closure keeps its name** (`@FR-L-CapOnce`).  After
+`sent = fn() -> integer { price() + 2 }`, `sent` calls the closure `price` holds now, for good.
+Giving `price` another closure is refused, since `sent` would not see it, and so is giving `sent`
+another one, also in another block of the function.  Give the new closure a name of its own
+(`price2 = fn() -> integer { … }`).  Binding `price` more than once *before* `sent` is made is fine.
+
+**A captured name holds one closure's owner** (`@FR-L-CapName`).  After
+`price = if member { off } else { add }`, a closure that calls `price` is refused, and so is one over a
+name that holds a lambda on one run and a call's answer on another.  Give each closure a name and
+choose inside the closure that calls them:
+`twice = fn(x: integer) -> integer { if member { off(x) * 2 } else { add(x) * 2 } }`.  Calling
+`price` directly, or passing it on, is fine.
 
 **A named function inside a body** (`@FR-L-FnNested`).  `fn name(…) -> R { … }` inside a function
 or block is a local function: a lambda bound to `name` that may also call itself.  It captures

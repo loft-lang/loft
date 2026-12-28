@@ -1440,6 +1440,21 @@ pub fn refuse_link_apart(e: el::El, vars: el_vars::Vars, v: integer, have: ir::T
   true
 }
 
+// An empty `[]` (`n`) where a value of `want` is asked: it has no element to be typed by, so only a place
+// that holds a collection says what it is, and any other place is the program's error.  Taken silently
+// it wrote 0 into a number and handed a function a reference for one.  Answers whether it was reported.
+pub fn refuse_empty_vector(e: el::El, n: integer, want: ir::TypeT) -> boolean {
+  if e.first_pass || n < 0 || !match e.p.nodes[n] { SVecLit { items } => len(items) == 0, _ => false } {
+    return false;
+  }
+  kind = value_kind(e, want);
+  if kind == 0 || kind == 7 || kind >= 10 {
+    return false;
+  }
+  el::diag_error(e, e.p.nodes[n].at, "an empty vector `[]` is not a value of type {source_type_name(e, want)}");
+  true
+}
+
 // `validate_convert` for two types that are `apart`: the program's error at token `at`, naming the
 // place `what` the value arrives at.  Answers whether it was reported.
 pub fn refuse_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, what: text, at: integer) -> boolean {
