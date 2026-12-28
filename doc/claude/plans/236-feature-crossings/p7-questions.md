@@ -31,6 +31,14 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 | P7-Q11 | A list whose first item is `S` and a later one `S?` | `vector<S>`, with a warning at the later item | keep: the first item sets the type everywhere |
 | P7-Q12 | A block that ends in a local of type `S?` | answers `S?` | keep |
 | P7-Q13 | A default after a value that is always there: `f()! ?? d`, `S { … } ?? d`, `[1, 2] ?? d` | accepted in silence; the default never runs | add an advice: the code reads as if the value could be absent |
+| P7-Q14 | `fn f() -> text { c: text? = null; c }`: a `text?` local answered where `text` is declared | null, in silence; the same with a parameter `t` warns, but not after `t += "x"` | warn there too, as `(N-Store)` says; it is new noise in programs that compile clean today |
+| P7-Q15 | `r + f()` where `r: text?` is null and `f` does something | `f` does not run, where it does run for `integer?` and for `r += f()` | run it: an operand of `+` is evaluated whatever the other holds |
+
+## Rules added
+
+- `(H-TextAppend)` in [formal/heap.md](../../formal/heap.md): `o.s += t` writes the addition behind the text the field
+  holds, and no name of the old text sees it change (loft#3297).  It states the cost; the answer
+  is what `(E-Asgn-Compound)` already gave.
 
 ## Not a question of meaning
 
