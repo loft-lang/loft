@@ -296,7 +296,7 @@ living in a temporary (`t = pick(t, mk(k).code)`), at the tail as well: the temp
 variable the dep list could name (`Parser::nullable_record_views_a_temp`).
 **`LOFT_NO_TEMP_VIEW_UNRENAME=1`** keeps the rename, and the temporary's store is freed twice.
 Guard `O-Buffer/3057-…` in
-`doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
+`loft-suite/rules/`.
 
 A `??`, `if` or `match` written to a nullable slot is bound to a name first when one of its arms
 is a captured record or a variable that holds one, so the slot takes a copy and the variable keeps
@@ -315,7 +315,7 @@ block (`x = { f()! }`), in an arm of an `if` or a `match`, as a comprehension's 
 buffer the call was handed release one store once.  **`LOFT_NO_NESTED_COALESCE_WITNESS=1`** reads
 the value alone, and both release it.  Guard
 `H-FreeTwice/a-call-that-ends-a-value-block-is-released-once.loft` in
-`doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
+`loft-suite/rules/`.
 
 A call that answers a keyed collection of its own is handed no buffer, so `f()!` and
 `f() ?? return` hold its store in a work-ref the frame releases, and the value is copied out of it

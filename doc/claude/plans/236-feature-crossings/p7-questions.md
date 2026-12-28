@@ -42,8 +42,7 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 
 ## Not a question of meaning
 
-- The new suite cells wait in [probes/p7-match-completeness/suite](probes/p7-match-completeness/suite)
-  until this session may push to `loft-suite`.
+- The suite cells are in `loft-suite`, under the rule each guards.
 - This session makes no `offer`: it may push its own branch only.  The merger takes
   `laptop-superinstructions` from its commits (owner): a commit titled `WIP:` is not finished, and
   the newest commit with a `Ready-to-merge:` line, which says what was checked, is the cut.

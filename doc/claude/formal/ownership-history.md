@@ -3625,7 +3625,7 @@ mid-body `return`'s rename is taken back; loft in loft `el_ex_copy::nullable_rec
 `LOFT_NO_TEMP_VIEW_UNRENAME=1` switches it off, and the lifetime checker then reports
 `double-end` and `use-after-end`.  Boundary: 27 programs on both backends, eight of them failing
 before.  Found by the compiled self-hosted front end, whose own `or_test(test, …)` loop is the
-shape.  Guard: `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/O-Buffer/3057-a-returned-nullable-local-a-call-may-leave-viewing-a-temporary-keeps-its-own-store.loft`.
+shape.  Guard: `loft-suite/rules/ownership/O-Buffer/3057-a-returned-nullable-local-a-call-may-leave-viewing-a-temporary-keeps-its-own-store.loft`.
 
 ### D-own-57 — OPENED AND CLOSED (2026-11-20): a kept local rebound leaks what it displaces or aliases an argument
 
