@@ -35,7 +35,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
-| 1 | [Tests that nothing runs](#10-test-programs-in-the-wrong-place) | the next pull request is red on it, and it is short |
 | 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all, and stepping back stores only what changed |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 8 | [A variable named like a temporary](#8-a-variable-named-like-a-compiler-temporary) | loft#3329: the port refuses what Rust takes |
@@ -589,11 +588,7 @@ tags in `selfhost/tests/lang_server_test.loft` are assembled at runtime so `scri
 `suite_curate.py uncited --check`, `falsify-review.py --check`, `doc_hygiene`, and `index_hygiene` are
 green and all fifteen moved cells pass on both halves.
 
-Open: eight files of `selfhost/tests/` have no entry in `tests/selfhost.rs`, so nothing runs them:
-`components`, `debug_channel`, `debug_wire`, `fmt`, `lang_server`, `live_reload`, `program_end` and `serve`
-(each `_test.loft`).  Give each its test in the lists there, as the files beside them have.
-
-**Done when** `cargo test --test selfhost` is green.  Merge `refs/keep/next-pass` first.
+The eight tests of `selfhost/tests/` that nothing ran stand in `tests/selfhost.rs`.
 
 Rows 1 to 6 stand on `refs/keep/next-pass`, joined from `532140acd2`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
