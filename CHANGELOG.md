@@ -1133,7 +1133,8 @@ parameter ended the program without a word, or crashed it; compiled, it was righ
 **A closure handed out beside one that stays reads its own values.**  Where two closures of one
 function capture the same local and one of them is handed out by a choice or under a second name,
 the closure that stayed took the value along, so the other read freed data or the value leaked.  The same
-where the other was built for an early `return` (part of #3254).
+where the other was built for an early `return`, and where the name can hold either of them, or a closure that a
+call answered (`s2 = if p { s1 } else { outer }; s2`) (#3254).
 
 **A closure over a record read out of a tuple.**  `t = (made(4), 1); k = t.0; g = fn() -> integer { k.n };`
 stopped with "a store was freed twice" (#3074).
