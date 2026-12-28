@@ -939,6 +939,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     if ps == null && !e.ret_site_unsettled && attr_nr(el::def(e, e.context), "__retbuf") < 0 && match body_tail(code) { NdBlock { block: mtb1 } => mtb1[0].name == "scalar_match" || mtb1[0].name == "match", _ => false } {
       ps = [for mtd in el_types::deps(b.tp) if mtd >= 0 && mtd < len(vars.vars) && vars.vars[mtd]!.argument && !hidden_param(e, vars, mtd) { mtd }];
     }
+    if ps != null && attr_nr(el::def(e, e.context), "__retbuf") < 0 && join_answers_a_local(e, vars, body_tail(code), b.tp) {
+      ps = null;
+    }
     if ps != null {
       r0 = el::def(e, e.context).returned[0];
       ds = el_types::deps(r0);
@@ -1854,10 +1857,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     };
     // (Where every arm answers a name, a literal or `null`, `ls` holds those names: a local viewing a
     // parameter — a pattern capture — is copied out of it, and the parameter is not borrowed.)
-    if arms_answer_names(e, p1_if) {
+    p1_local = join_answers_a_local(e, vars, p1_if, vars.tail_tp[0] ?? ir::TyVoid);
+    if p1_local || arms_answer_names(e, p1_if) {
       p1_cands = [];
     }
-    if p1_if is NdIf {
+    if p1_if is NdIf && !p1_local {
       _ = el_ex_into::branch_params(vars, p1_if, p1_cands);
     }
     for p1d in p1_cands {
@@ -2883,6 +2887,25 @@ fn leaf_locals(vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
     }
   }
   out
+}
+
+// Does an arm of the join `n`, typed `tp`, answer a record of this frame — a local the program
+// wrote, a pattern's capture, or a call that hands one back?  After an exit that took the buffer
+// such a join is copied into it whole, and the result borrows no parameter another arm names.
+fn join_answers_a_local(e: el::El, vars: el_vars::Vars, n: ir::Node, tp: ir::TypeT) -> boolean {
+  join = match el_ir::unspan(n) {
+    NdBlock { block } => if (block[0].name == "scalar_match" || block[0].name == "match") && len(block[0].operators) > 0 { el_ir::last(block[0].operators) } else { n },
+    _ => n
+  };
+  if !(el_ir::unspan(join) is NdIf) {
+    return false;
+  }
+  for v in leaf_locals(vars, join) + el_types::deps(tp) {
+    if v >= 0 && v < len(vars.vars) && (!vars.vars[v]!.argument || hidden_param(e, vars, v)) && !el_vars::is_compiler_generated(vars, v) {
+      return true;
+    }
+  }
+  false
 }
 
 // The locals of the body (not the buffer `buf`, not a parameter) the branch `n` answers, its
