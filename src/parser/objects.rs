@@ -4189,8 +4189,13 @@ impl Parser {
                 self.convert(&mut text_expr, &tp, &Type::Text(crate::data::Deps::none()));
             }
             // Get the database vector type for vector<elem>.
+            // A narrow number's alias has no store type of its own: its elements' row is asked.
             let elem_kt = self.data.def(elem_d_nr).known_type();
-            let vec_kt = self.database.vector(elem_kt);
+            let vec_kt = if elem_kt == u16::MAX {
+                self.vector_of(&elem_tp)
+            } else {
+                self.database.vector(elem_kt)
+            };
             let parse_call = self.cl(
                 "OpCastVectorFromText",
                 &[text_expr, Value::Int(i32::from(vec_kt)), Value::Int(0)],

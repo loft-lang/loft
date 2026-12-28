@@ -443,8 +443,14 @@ fn top_item(e: el::El, it: integer) {
           _ => {}
         }
       }
+      e.machine_types = e.default && body == null;
       key = parse_function(e, at, name, params, ret, body, is_op, tvars, ret_const, annots, ret_amp: ret_amp);
+      e.machine_types = false;
       e.type_vars = [];
+      // A written body of the standard library is under the regime it is made in (@PLN217).
+      if e.default && body != null && el_types::regime32(e) && key != "" && el::def_nr(e, key) >= 0 {
+        e.b.data.definitions[el::def_nr(e, key)].width32 = true;
+      }
       // What a restricted caller must be granted to call it: read on each pass, so set as written.
       if cap != null && key != "" && el::def_nr(e, key) >= 0 { e.b.data.definitions[el::def_nr(e, key)].cap = syntax::cap_text(e.p, cap!); }
       // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test
@@ -3022,8 +3028,14 @@ pub fn alias_fact(e: el::El, tn: integer) -> text {
 
 // `Data::body_width32`: each function from definition `from` on whose body is in a file under
 // the 32-bit regime (`width32_files`).  An instance keeps its template's position, so one minted
-// from a template in a 64-bit file is wide (`mark_wide_instance`).
+// from a template in a 64-bit file is wide (`mark_wide_instance`).  The standard library's own
+// bodies were marked where they were read.
 pub fn mark_width32(e: el::El, from: integer) {
+  for wd in e.b.data.definitions {
+    if wd#index >= from && wd.def_type == el::DT_FUNCTION && wd.instance_of >= 0 && el::def(e, wd.instance_of).width32 {
+      e.b.data.definitions[wd#index].width32 = true;
+    }
+  }
   if len(e.width32_files) == 0 {
     return;
   }
@@ -3033,7 +3045,7 @@ pub fn mark_width32(e: el::El, from: integer) {
     }
   }
   for wd in e.b.data.definitions {
-    if wd#index >= from && wd.def_type == el::DT_FUNCTION && (wd.source != el::STD_SOURCE || wd.instance_of >= 0) && e.width32_files.contains(wd.position.file) {
+    if wd#index >= from && wd.def_type == el::DT_FUNCTION && wd.source != el::STD_SOURCE && e.width32_files.contains(wd.position.file) {
       e.b.data.definitions[wd#index].width32 = true;
     }
   }

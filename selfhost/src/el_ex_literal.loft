@@ -1801,7 +1801,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     for it in order {
       // An item that is no literal (`build_vector_list`'s record arm): copied into its element.
       if it < 0 {
-        ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+        ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
         if mixed_enum >= 0 {
           // A value of the enum is copied whole into the fresh element.
           mx = xs[it#index]!;
@@ -1812,7 +1812,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           mxn = mx.tp is TyNull || el_ir::unspan(mx.code) is NdNull || match el_ir::unspan(mx.code) { NdCall { def_nr: mnd, args: mna } => len(mna) == 0 && el::def(e, mnd).name == "OpNullRefSentinel", _ => false };
           if mxn && !e.first_pass {
             ls += [el::cl(e, "OpCopyRecord", [el::cl(e, "OpNullRefSentinel", []), at, ir::NdInt { n: el::def(e, mixed_enum).known_type + 16384 }])];
-            ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+            ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
             continue;
           }
           mx_enum = match el_types::base(mx.tp) {
@@ -1827,7 +1827,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           rec_write_idxs += [len(ls)];
           ls += [el::cl(e, "OpCopyRecord", [mx.code, at, ir::NdInt { n: el::def(e, mixed_enum).known_type + (if mx_give { 32768 } else { 0 }) + 16384 }])];
           ls += el_ex_link::disarm_copied_work_ref(e, vars, mx.code, mx_give);
-          ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+          ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
           continue;
         }
         if el_ir::reads_var(xs[it#index]!.code, v) {
@@ -1841,7 +1841,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           rec_write_idxs += [len(ls)];
           ls += [cop_node];
         }
-        ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+        ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
         continue;
       }
       fields: vector<integer> = [];
@@ -1879,7 +1879,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           fl = stage_pushes(e, vars, fl!, elm, v);
         }
       }
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       // `object_fields`' own header (a fresh record) is the element's `OpNewRecord` here.
       for op in fl! {
         if op#index >= 2 {
@@ -1890,7 +1890,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           ls += [op];
         }
       }
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
     if append && v >= 0 && own_out < 0 && !e.first_pass && rec_reads_dest {
       srow_app = el_ex_vector::append_row(e, in_t);
@@ -1952,7 +1952,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // The ops that fill an element, apart from the ones that make and finish it in `w`.
     fills: vector<integer> = [];
     for it in items {
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if e.p.nodes[it] is SComprehension {
         nc = el_ex_loop::comprehension_into(e, vars, elm, it, declared: inner_t, append: true);
@@ -1961,12 +1961,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           NdNull => { return refused_build(); },
           _ => { fills += [len(ls)]; ls += [nc.code]; }
         }
-        ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+        ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
         continue;
       }
       if e.p.nodes[it] is SVecLit {
         if el_ex_place::vec_lit_len(e, it) == 0 {
-          ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+          ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
           continue;
         }
         b = vector_build(e, vars, elm, it, inner_t, append: true);
@@ -1975,7 +1975,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           NdNull => { return refused_build(); },
           _ => { fills += [len(ls)]; ls += [b.x.code]; }
         }
-        ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+        ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
         continue;
       }
       nx = xs[it#index]!;
@@ -1995,7 +1995,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         ncopy = el::cl(e, "OpCopyRecord", [nx.code, at, ir::NdInt { n: ivt + 16384 + (if ngive { 32768 } else { 0 }) }]);
         ls += [if in_t is TyOptional && nx.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [nx.code]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), ncopy) } else { ncopy }];
       }
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
     // `@FR-I-Comp`, `@FR-O-Detach`: a literal replacing the local it reads reads what the local
     // held when the statement began.
@@ -2020,9 +2020,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if td >= 0 && el_types::is_open_instance(e, td) {
       for x in xs {
         ls += [
-          el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])),
+          el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])),
           el_ir::v_block([at, x.code], in_t, "tvtupleelem"),
-          el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])
+          el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])
         ];
       }
       xs = [];
@@ -2045,13 +2045,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           return refused_build();
         }
         ls += [
-          el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])),
+          el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])),
           tes!,
-          el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])
+          el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])
         ];
         continue;
       }
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       xts = match x.tp { TyTuple { elems: xe } => xe, _ => [] };
       for m in parts {
         // A tuple member is written FLATTENED at its own offsets in the element
@@ -2114,7 +2114,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];
         }
       }
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
     xs = [];
   }
@@ -2146,12 +2146,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: [v] });
     at = ir::NdVar { n: elm };
     for x in xs {
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       match x.code {
         NdInsert { items: steps } => { ls += steps; },
         _ => { ls += [x.code]; }
       }
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
     xs = [];
   }
@@ -2180,12 +2180,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         ls += [el::cl(e, "OpPushInt4", [w, fpush])];
         continue;
       }
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       match fw! {
         NdBlock { block: fwb } => { ls += fwb[0].operators; },
         _ => { ls += [fw!]; }
       }
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
     xs = [];
   }
@@ -2194,11 +2194,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     at = ir::NdVar { n: elm };
     kt = el::def(e, senum).known_type;
     for x in xs {
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       se_give = el_ex_link::gives_away_its_store(e, x.code);
       ls += [el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if se_give { 32768 } else { 0 }) + 16384 }])];
       ls += el_ex_link::disarm_copied_work_ref(e, vars, x.code, se_give);
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
     xs = [];
   }
@@ -2209,13 +2209,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     at = ir::NdVar { n: elm };
     for x in xs {
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       copy = el_ex_link::record_item_copy(e, vars, elm, rd, x);
       if copy == null {
         return refused_build();
       }
       ls += copy!;
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
     xs = [];
   }
@@ -2243,7 +2243,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     el_vars::set_var_type(vars, elm, ir::TyVector { inner: inner_t, dep: [v] });
     at = ir::NdVar { n: elm };
     for x in xs {
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
         ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: if in_t is TyOptional { -1 } else { 0 } }])];
@@ -2252,7 +2252,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         vcopy = el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 + (if vgive { 32768 } else { 0 }) }]);
         ls += [if in_t is TyOptional && x.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [x.code]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), vcopy) } else { vcopy }];
       }
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
     xs = [];
   }
@@ -2261,24 +2261,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       ls += [el::cl(e, push, push_args(e, vars, in_t, w, x.code))];
     } else {
       at = ir::NdVar { n: elm };
-      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }]))];
       ls += [elem_write(e, in_t, at, x.code)];
-      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
     }
   }
   if rep_code != null {
     // The copy names the element's own `vector<…>` row (`vector_of`): a narrow integer's
     // (`vector<i32>`), where the store is the plain `vector<integer>`.
-    rk = r.vec_known;
-    match in_t {
-      TyInteger { spec } => if el_types::int4(spec) || el_types::uint4(spec) || el_types::narrow_width(spec) > 0 {
-        ct = el_schema::content_type(e, in_t);
-        if ct >= 0 {
-          rk = el_schema::vector_type(e, ct);
-        }
-      },
-      _ => {}
-    }
+    rk = el_ex_base::made_row(e, r);
     ls += [el::cl(e, "OpAppendCopy", [w, rep_code!, ir::NdInt { n: rk }])];
   }
   if late_store {

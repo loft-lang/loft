@@ -587,6 +587,12 @@ impl Parser {
                 }
                 if let Some(fit) = self.arm_fits_named_width(&true_type, &false_code, &false_type) {
                     false_type = fit;
+                } else if Self::misfits_named_width(&true_type, &false_type)
+                    || (named_width
+                        && matches!(false_type, Type::Void)
+                        && !self.arms_of_statement_construct)
+                {
+                    self.refuse_misfit("else", &false_type, &true_type, &else_pos);
                 }
                 // loft#1540 — two functions join to the parameters BOTH declare `const`: the
                 // value is whichever arm ran, so the expression promises no more than either.

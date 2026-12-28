@@ -1548,13 +1548,13 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
 // scalar or a heap slot holds the null and warns; a narrow integer width is refused.  The heap
 // half is `@FR-N-Opt`, written for every `τ`: a reference, a collection or an enum warns as a
 // scalar does, and never escalates.
-pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer) -> boolean {
+pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer, never_error: boolean = false) -> boolean {
   if !nstore_asked(e, should) {
     return false;
   }
   nm = source_type_name(e, should);
   narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
-  if narrow_int {
+  if narrow_int && !never_error {
     el::diag_error(e, at, "`null` cannot be stored into {what} of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
     return true;
   }

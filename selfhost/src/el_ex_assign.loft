@@ -1688,7 +1688,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           }
           vptxt = vpc!;
         }
-        vp_elem_kt = el::def(e, vpd).known_type;
+        // (A narrow number's is the row its elements are stored by, which its alias has not.)
+        vp_elem_kt = if vpt is TyInteger { el_schema::content_type(e, vpt) } else { el::def(e, vpd).known_type };
         vp_vec_kt = el_schema::vector_type(e, vp_elem_kt);
         vpcode = el::cl(e, "OpCastVectorFromText", [vptxt, ir::NdInt { n: vp_vec_kt }, ir::NdInt { n: 0 }]);
       }
@@ -3681,7 +3682,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     o = el_ex_into::object_into(e, vars, v, rhs!);
     vars.bind_declares = false;
     // `@FR-N-Decl`: a local declared as one variant takes no other.
-    if vars.annotated.contains(v) && el_convert::another_variant(e, el_types::base(o.tp), el_types::base(was)) {
+    if vars.annotated.contains(v) && el_convert::another_variant(e, el_types::base(el_types::unrewritten(o.tp)), el_types::base(was)) {
       el_convert::reject_retype(e, vars, v, was, el_types::unrewritten(o.tp), e.at);
       return ex(ir::NdNull, ir::TyVoid);
     }

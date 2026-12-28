@@ -866,11 +866,10 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
     return ex(ir::NdNull, ir::TyVoid);
   }
   sb = el_types::base(step);
-  plain_int = match sb { TyInteger { spec } => el_types::narrow_width(spec) == 0 && spec.forced_size == 0, _ => false };
   text_item = sb is TyText;
   ref_item = (sb is TyReference) || (sb is TyVector) || el_types::struct_enum_def(sb) >= 0;
-  scalar_item = (sb is TyBoolean) || (sb is TyFloat) || (sb is TySingle) || (sb is TyCharacter) || (sb is TyEnum);
-  if (!plain_int && !text_item && !ref_item && !scalar_item) || cr == null {
+  scalar_item = (sb is TyInteger) || (sb is TyBoolean) || (sb is TyFloat) || (sb is TySingle) || (sb is TyCharacter) || (sb is TyEnum);
+  if (!text_item && !ref_item && !scalar_item) || cr == null {
     el::refuse(e, "a `for` over a user `next` of this element type: {type_kind(step)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1527,7 +1526,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
     i = ir::NdVar { n: idx };
     w = ir::NdVar { n: mat };
     ck = el::def(e, el_d).known_type;
-    vk = ir::NdInt { n: r!.vec_known };
+    vk = ir::NdInt { n: el_ex_base::made_row(e, r!) };
     next = el_ir::v_block([el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), el::cl(e, "OpStep", [ir::NdVar { n: state }, src, ir::NdInt { n: on }, ir::NdInt { n: arg }])], elem, "sorted iter next");
     brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     steps = [
@@ -2156,12 +2155,15 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     in_t = ir::TyEnum { n: pe_c, is_ref: true, dep: [] };
   }
   conv_body = b.code;
+  // (A body whose value is converted is no constant fill: what is pushed is not what is written.)
+  converted = false;
   if !el_types::is_unknown(declared) && !(declared is TyVoid) {
     if el_types::base(declared) is TyInteger && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
-    } else if el_types::base(declared) is TyFloat && el_types::base(in_t) is TyInteger {
+    } else if (el_types::base(declared) is TyFloat || el_types::base(declared) is TySingle) && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
       conv_body = stored(e, vars, b, in_t) ?? b.code;
+      converted = true;
     } else if declared is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(declared)), in_t) {
       in_t = el_types::without_deps(declared);
     }
@@ -2177,7 +2179,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   fill_lo = -1;
   fill_incl = false;
   fill_zero = false;
-  if v >= 0 && !as_value && !starts_with(el_vars::label(vars, v), "_") && push != "" && ranged && filter == null && constant_body(e, b.code, b.tp) {
+  if v >= 0 && !as_value && !starts_with(el_vars::label(vars, v), "_") && push != "" && ranged && filter == null && !converted && constant_body(e, b.code, b.tp) {
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
         if lo != null && hi != null {
@@ -2362,7 +2364,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     steps += [if ren_bsrc >= 0 { el_ex_base::rename_var(fc!, v, ren_bsrc) } else { fc! }];
   }
   if made_tup {
-    tek = ir::NdInt { n: r.vec_known };
+    tek = ir::NdInt { n: el_ex_base::made_row(e, r) };
     tfs_c = el_ex_object::tuple_field_set(e, vars, tup_elems, ir::NdVar { n: celm }, 0, ir::NdVar { n: comp }, comp_slot_tp, "tuple_elem_set");
     if tfs_c == null {
       el::refuse(e, "a comprehension of this element type: {type_kind(in_t)}");
@@ -2370,7 +2372,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), tfs_c!, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
-    ek = ir::NdInt { n: r.vec_known };
+    ek = ir::NdInt { n: el_ex_base::made_row(e, r) };
     wr = if in_t is TyText {
       el::cl(e, "OpSetText", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdVar { n: comp }])
     } else if made_narrow {
@@ -2421,7 +2423,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       el::refuse(e, "a range comprehension that fills or unrolls a constant");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    wk = ir::NdInt { n: r.vec_known };
+    wk = ir::NdInt { n: el_ex_base::made_row(e, r) };
     steps += [el_ir::v_set(comp, cbody_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, wk, ir::NdInt { n: 65535 }])), el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp }), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, wk, ir::NdInt { n: 65535 }])];
   } else {
     steps += [el_ir::v_set(comp, cbody_code), el::cl(e, push, el_ex_literal::push_args(e, vars, in_t, dest, ir::NdVar { n: comp }))];
@@ -2511,7 +2513,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     items += [
       el::cl(e, push, el_ex_literal::push_args(e, vars, in_t, dest, value)),
-      el::cl(e, "OpAppendCopy", [dest, count_code, ir::NdInt { n: r.vec_known }])
+      el::cl(e, "OpAppendCopy", [dest, count_code, ir::NdInt { n: el_ex_base::made_row(e, r) }])
     ];
     return ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }

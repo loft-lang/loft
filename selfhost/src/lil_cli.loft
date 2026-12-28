@@ -159,14 +159,15 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   exe_dir = program_directory();
   root = discover_loft_root(path_dir, false);
   sources = if root != "" { "{root}/default" } else { "default" };
-  if !no_std_cache && exe_dir != "" && exists("{exe_dir}/std.store") && lil_library_image::of_sources("{exe_dir}/std.store", sources) {
+  // (The images loft comes with hold the library as a 64-bit program uses it.)
+  if !no_std_cache && !w32 && exe_dir != "" && exists("{exe_dir}/std.store") && lil_library_image::of_sources("{exe_dir}/std.store", sources) {
     loaded_e = load::load("{exe_dir}/std.store");
     if loaded_e != null {
       err_code = 0;
       return loaded_e;
     }
   }
-  if !no_std_cache && root != "" && exists("{root}/target/selfhost-tools/std.store") && lil_library_image::of_sources("{root}/target/selfhost-tools/std.store", sources) {
+  if !no_std_cache && !w32 && root != "" && exists("{root}/target/selfhost-tools/std.store") && lil_library_image::of_sources("{root}/target/selfhost-tools/std.store", sources) {
     loaded_t = load::load("{root}/target/selfhost-tools/std.store");
     if loaded_t != null {
       err_code = 0;

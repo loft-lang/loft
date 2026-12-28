@@ -4320,6 +4320,11 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     rec = el_ex_vector::append_row(e, inner);
   }
   vk = vector_store(e, inner, nm);
+  // (A `limit` range as wide as an `integer` has no row by its name.)
+  if rec < 0 && inner is TyInteger {
+    rec = el_schema::content_type(e, inner);
+    vk = el_schema::vector_type(e, rec);
+  }
   fr = four_byte_field_rows(e, d, fname, inner);
   if len(fr) == 2 {
     vk = fr[0]!;

@@ -251,6 +251,10 @@ fn use_decl(e: el::El, it: integer) {
   if !el::use_exists(e, lib) {
     road = library_road(e, lib);
     if road.entry == "" {
+      // (The first pass walks a file twice, its headers and its bodies: told by the first of them.)
+      missing = "library-not-found\t{e.source}\t{lib}";
+      if e.ambiguity_reported.contains(missing) { return; }
+      e.ambiguity_reported += [missing];
       for d in [for f in e.flag_lib_dirs { f }] + [for l in e.lib_dirs { l }] + [root] {
         if d != "" { tell_faults(e, "{d}/{lib}/loft.toml"); }
       }
@@ -328,7 +332,7 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   if el_headers::try_place_library(e, id, alias, f, eff_lbl, load_library) {
     return;
   }
-  src = file(f).content() ?? "";
+  src = el::source_text(e, f) ?? "";
   p = syntax::prepare(lex(src));
   tree = syntax::parse_file(p);
   bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);

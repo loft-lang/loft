@@ -294,10 +294,10 @@ fn struct_constant_as_vector(e: el::El, code: ir::Node, st: ir::TypeT, rows: el_
   r = ir::NdVar { n: rec };
   steps: vector<ir::Node> = [
     el::cl(e, "OpDatabase", [r, ir::NdInt { n: rows.main_known }]),
-    el_ir::v_set(rec, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: rows.vec_known }, ir::NdInt { n: 65535 }]))
+    el_ir::v_set(rec, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: el_ex_base::made_row(e, rows) }, ir::NdInt { n: 65535 }]))
   ];
   steps += writes;
-  steps += [el::cl(e, "OpFinishRecord", [r, r, ir::NdInt { n: rows.vec_known }, ir::NdInt { n: 65535 }]), r];
+  steps += [el::cl(e, "OpFinishRecord", [r, r, ir::NdInt { n: el_ex_base::made_row(e, rows) }, ir::NdInt { n: 65535 }]), r];
   el_ir::v_block(steps, ir::TyVector { inner: st, dep: [] }, "Vector")
 }
 
@@ -353,7 +353,9 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
   if tp != null {
     was = e.context;
     e.context = d;
+    e.machine_types = e.default;
     t = el_types::parse_type(e, tp!);
+    e.machine_types = false;
     e.context = was;
     if t != null && (e.first_pass || !el_types::is_unknown(t!)) {
       el::set_returned(e, d, t!);

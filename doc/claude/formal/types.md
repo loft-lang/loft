@@ -792,6 +792,8 @@ gap, see [../plans/102-stability-contract/formal-audit.md](../plans/102-stabilit
   (I-Join)    a variable assigned e₁ … eₙ in a scope has type  ⨆ᵢ τᵢ  where τᵢ are the
               synthesised assignment types.  (Its width is the join of all writes,
               never just the first/narrowest.)
+              An arm that is no number, beside one of a named width (`i32`, `u8`), is refused
+              as beside a plain `integer`; a character there is its number.
 ```
 
 **In words.** An integer's type is its value *range*. A narrower integer fits a wider one
