@@ -912,7 +912,9 @@ fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>, arms: v
             arm_holders(op, jt, holders);
           }
           for h in holders {
-            if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
+            // (`_ncr_N` holds the answer a default `b()!` checked, loft#3295.)
+            label = scope_fn::fn_label(f, h);
+            if (label.starts_with("__") || label.starts_with("_ncr_")) && !scope_fn::is_skip_free(f, h) {
               out += [h];
             }
           }

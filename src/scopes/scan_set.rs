@@ -4002,7 +4002,10 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16>
                         });
                     }
                     out.extend(holders.into_iter().filter(|&h| {
-                        function.label(h).starts_with("__") && !function.is_skip_free(h)
+                        // `_ncr_N` holds the answer a default `b()!` checked (loft#3295).
+                        let label = function.label(h);
+                        (label.starts_with("__") || label.starts_with("_ncr_"))
+                            && !function.is_skip_free(h)
                     }));
                 }
                 if let Some(last) = b.operators.last() {
