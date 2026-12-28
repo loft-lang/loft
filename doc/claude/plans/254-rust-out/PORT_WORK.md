@@ -445,11 +445,11 @@ of the check for its time, and no limit is raised.  These three are yours.  Piec
 once, before the merge above: make them on commit `2351980682` itself, and push that small cut to
 `refs/keep/porter-c-writer-time`, so that it can be joined without the rest of the branch.
 
-| Piece | Where | What it does too often | Share of the C writer |
-|---|---|---|---|
-| 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % |
-| 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % |
-| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % |
+| Piece | Where | What it does too often | Share of the C writer | State |
+|---|---|---|---|---|
+| 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % | **done** (`c34890cbf9`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `220.45 s` -> `189.45 s` |
+| 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % | **done** (`6b0eb0b7b0`, pushed to `refs/keep/porter-c-writer-time`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `189.45 s` -> `185.04 s` |
+| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % | waiting on upstream work in `opt_range.loft` |
 
 Two things to leave as they are: the function `kids` in `opt_vr_shape.loft` stays, as `wl_walk` in
 `opt_vr_facts.loft` still calls it; and `is_release_statement` and `place_ref_call_inner` in `own.loft`
@@ -466,10 +466,10 @@ processor time of `store_records_test.loft` before and after in the commit text.
 Loft in loft is to be the next loft, so a test it does not run is a test loft does not have.  Two lists
 name such tests, and both go to empty:
 
-| Order | List | Programs | Why they are on it |
-|---|---|---|---|
-| 1 | `selfhost/bench/loft_in_loft.attic.fails.tsv` | `a-variant-compared-in-a-condition-keeps-its-body`, `the-lexer-decodes-an-escape-once` | the check does not name this repository's `lib/`, where `parser` and `lexer` are; with `--lib lib` the Rust runs both |
-| 2 | `SLOW_PROGRAMS` in `selfhost/bench/lil_check.py` | `load_test.loft`, `op_names_test.loft`, `lifetime_report_test.loft` | a step takes longer than its 300 seconds; `op_names_test` is refused as well, and `load_test` wants images that `tests/selfhost.rs` writes |
+| Order | List | Programs | Why they are on it | State |
+|---|---|---|---|---|
+| 1 | `selfhost/bench/loft_in_loft.attic.fails.tsv` | `a-variant-compared-in-a-condition-keeps-its-body`, `the-lexer-decodes-an-escape-once` | the check does not name this repository's `lib/`, where `parser` and `lexer` are; with `--lib lib` the Rust runs both | **done** (`56176f099b`): `--lib <ROOT>/lib` passed for `/attic/` cells in `lil_check.py` and `elab_gate.py`; 2/2 pass both halves; list emptied and `MAX_LIL_ATTIC_FAILS = 0` locked in `tests/doc_hygiene.rs` |
+| 2 | `SLOW_PROGRAMS` in `selfhost/bench/lil_check.py` | `load_test.loft`, `op_names_test.loft`, `lifetime_report_test.loft` | a step takes longer than its 300 seconds; `op_names_test` is refused as well, and `load_test` wants images that `tests/selfhost.rs` writes | **done** (`f9b00e78d9`): aligned `el_walk_places::walk_local_links` with `walk_replace::collect_local_links` (`TyRefVar` only), curing the spurious `@FR-I-Replace` refusal on `binds_an_owner`; all three pass both halves within 300 s per step (`load_test` slowest 107.6 s, `op_names_test` slowest 204.4 s, `lifetime_report_test` slowest 186.2 s); `SLOW_PROGRAMS` emptied and locked to `set()` in `lil_check_test.py` |
 
 For the second list: profile the step that is slow, name the function before changing it, and say so in the
 offer, as two hands work on the same tools.

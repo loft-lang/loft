@@ -867,7 +867,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   }
   // A promoted return buffer (an argument) is built into: its mint guarded to reuse a buffer
   // the caller handed in live, and no reset, provided a literal writes every byte of the record.
-  if !e.first_pass && vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer && record_fully_written_by_literal(e, d) {
+  if !e.first_pass && vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer && el_schema::record_fully_written_by_literal(e, d) {
     r = ir::NdVar { n: v };
     live = el_ir::v_if(el::cl(e, "OpRefIsNull", [r]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [r]));
     mint = ops[1] ?? ir::NdNull;
@@ -890,32 +890,6 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   staged += ops;
   literal_route(e, n, "literal_into_place=in_place(local{primed_notes(e, n, d)})");
   ex(ir::NdInsert { items: staged }, ir::TyRewritten { inner: ir::TyReference { n: d, dep: [] } })
-}
-
-// Does a literal write every byte of `td` (no inline `__nullable<S>` field)?
-fn has_inline_nullable_field(e: el::El, d: integer) -> boolean {
-  for a in el::def(e, d).attributes {
-    ed = match a.typedef[0] ?? ir::TyVoid { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-    if ed >= 0 && starts_with(el::def(e, ed).name, "__nullable<") && !el_schema::out_of_line(e, d, a#index) {
-      return true;
-    }
-  }
-  false
-}
-
-pub fn record_fully_written_by_literal(e: el::El, td: integer) -> boolean {
-  if td < 0 {
-    return false;
-  }
-  if el::def(e, td).def_type == el::DT_ENUM {
-    for x in e.b.data.definitions {
-      if x.def_type == el::DT_ENUM_VALUE && x.parent == td && has_inline_nullable_field(e, x#index) {
-        return false;
-      }
-    }
-    return true;
-  }
-  !has_inline_nullable_field(e, td)
 }
 
 // `literal_into_place`, as Rust's trace prints it at the end of a record literal written into a
@@ -1512,62 +1486,6 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
   res
 }
 
-// loft#926: warn when one struct literal fills two or more members of one linked collection group.
-fn literal_collection_elem(t: ir::TypeT) -> integer {
-  match el_types::base(t) {
-    TySorted { n } => n,
-    TyIndex { n } => n,
-    TyHash { n } => n,
-    TyRadix { n } => n,
-    TyTrie { n } => n,
-    TyVector { inner } => match inner {
-      TyReference { n } => n,
-      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-      _ => -1
-    },
-    _ => -1
-  }
-}
-
-fn warn_literal_linked_group_fill(e: el::El, def: ir::Definition, handed_names: vector<text>, at: integer) {
-  elems: vector<integer> = [];
-  for a in def.attributes {
-    el_d = literal_collection_elem(a.typedef[0] ?? ir::TyVoid);
-    if el_d >= 0 && !elems.contains(el_d) {
-      elems += [el_d];
-    }
-  }
-  for el_d in elems {
-    members: vector<text> = [];
-    any_keyed = false;
-    for a in def.attributes {
-      atp = el_types::base(a.typedef[0] ?? ir::TyVoid);
-      if literal_collection_elem(atp) == el_d {
-        members += [a.name];
-        if !(atp is TyVector) {
-          any_keyed = true;
-        }
-      }
-    }
-    if len(members) < 2 || !any_keyed {
-      continue;
-    }
-    given = [for nm in members if handed_names.contains(nm) { nm }];
-    if len(given) < 2 {
-      continue;
-    }
-    holder = given[0]!;
-    rest = given[1..];
-    others = [for nm in rest { "`{nm}`" }].join(", ");
-    route = if len(rest) == 1 { "is a second route" } else { "are second routes" };
-    own = if len(rest) == 1 { "a collection of its own" } else { "collections of their own" };
-    fills = if len(rest) == 1 { "both" } else { "all of them" };
-    el::diag_warn(e, "linked-group-double-fill", at, "{others} {route} to `{holder}`'s records, not {own} — this literal fills {fills}, so one record set ends up holding everything they were given");
-    diagnostics::fix_last(e.diags, "give each field its own element type so they stay independent", "the fields were meant to be two separate collections", "keyed collections · @F7");
-    diagnostics::fix_last(e.diags, "fill the group once, through one member", "the fields were meant as two routes to one record set", "keyed collections · @F7");
-  }
-}
-
 #long "inherited"
 fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -1605,8 +1523,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
       _ => {}
     }
   }
+  // loft#926: warn when one struct literal fills two or more members of a linked collection group.
   if !e.first_pass && !e.default && len(handed_names) >= 2 && (env_variable("LOFT_NO_LINKED_GROUP") ?? "") == "" {
-    warn_literal_linked_group_fill(e, def, handed_names, e.p.nodes[fields[0]!].at);
+    el_schema::warn_literal_linked_group_fill(e, def, handed_names, e.p.nodes[fields[0]!].at);
   }
   for off in group {
     list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: off }, ir::NdInt { n: 0 }])];

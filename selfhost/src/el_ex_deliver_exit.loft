@@ -12,6 +12,7 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
+use el_schema;
 use el_trace;
 use el_ex_link;
 use el_ex_vector;
@@ -874,7 +875,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
 // `x` is not such a literal.
 pub fn object_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb: integer, result: ir::TypeT, stage: boolean = true) -> ir::Node? {
   rb_td = match el_types::base(el_types::peel_link(el_vars::tp(vars, rb))) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-  if !el_ex_into::record_fully_written_by_literal(e, rb_td) {
+  if !el_schema::record_fully_written_by_literal(e, rb_td) {
     return null;
   }
   w = -1;
