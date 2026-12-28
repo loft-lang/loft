@@ -833,6 +833,19 @@ pub fn type_placeholder_element(e: el::El, vars: el_vars::Vars, elm: integer, in
   el_vars::set_var_type(vars, elm, typed);
 }
 
+// An item that reads an element of a vector of tuples (`[ts[0]]`) names the element's record: it
+// is unboxed first, as a bind of one is, and its members are written one by one.  Null for any
+// other item.  The first pass takes the work ref alone.
+fn unboxed_item(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
+  elems = match el_types::base(x.tp) { TyTuple { elems } => elems, _ => return null };
+  reads = match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name == "OpGetVector" || el::def(e, def_nr).name == "OpGetVectorNullable", _ => false };
+  td = if reads { el_types::tuple_def_of(e, [for em in elems { el_types::without_deps(em) }]) } else { -1 };
+  if td < 0 {
+    return null;
+  }
+  el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems, force_p1: true)
+}
+
 // The `___fn_ref_tmp_N` a function value that is no local takes on the first pass, as an item of
 // a vector literal and as a member of a tuple item.
 fn mint_function_items(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) {
@@ -1164,6 +1177,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // (A function value's item that is no local mints its `___fn_ref_tmp_N` on the first pass, as
   // `fn_number_write` does on the second: Rust's variables persist across passes.)
   if e.first_pass {
+    for x in xs {
+      _ = unboxed_item(e, vars, x);
+    }
     for x in xs {
       mint_function_items(vars, x.code, if el_types::is_unknown(in_t) { x.tp } else { in_t });
     }
@@ -2112,6 +2128,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
       xs = [];
     }
+    // (Every item is read before the first is written.)
+    if !e.first_pass {
+      xs = [for x in xs { unboxed_item(e, vars, x) ?? x }];
+    }
     for x in xs {
       parts = match el_ir::unspan(x.code) { NdTuple { items } => items, _ => [] };
       if len(fs) != len(elems) {
@@ -2119,12 +2139,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         return refused_build();
       }
       if len(parts) != len(elems) {
-        // (An element read, `[ts[0]]`, names the element's record: it is unboxed first, as a bind
-        // of one is, and its members are written one by one.)
-        elem_read = match el_ir::unspan(x.code) { NdCall { def_nr: erd } => el::def(e, erd).name == "OpGetVector" || el::def(e, erd).name == "OpGetVectorNullable", _ => false };
-        ubx = if elem_read && !e.first_pass { el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems) } else { null };
-        src_x = ubx ?? x;
-        tes = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src_x.code, src_x.tp, "tuple_elem_set");
+        tes = el_ex_object::tuple_field_set(e, vars, elems, at, 0, x.code, x.tp, "tuple_elem_set");
         if tes == null {
           el::refuse(e, "a vector of tuples with an item that is no tuple literal");
           return refused_build();
