@@ -4,6 +4,7 @@
 // @F6 — Expression elaboration, part: vector and struct literals (built, appended and stored,
 // the untyped `[]`) with the narrow step's range guard, file rows and the field
 // pushes of an appended item.
+use el_fitted_functions;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -1025,7 +1026,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // the element type names the signature, loft#1067.)
       if el_types::base(item_want) is TyFunction && (e.p.nodes[it] is SLambda || e.p.nodes[it] is SName) {
         vars.lambda_node = it;
-        vars.lambda_hint = el_types::base(item_want);
+        vars.lambda_hint = if el_types::is_unknown(declared) { el_fitted_functions::of_sibling(el_types::base(item_want)) } else { el_types::base(item_want) };
       }
       // (`tuple_hint_type`: a tuple literal item reads the declared element as its expected
       // type, so an empty `[]` member knows the vector it builds — `[(1, [])]`.)

@@ -31,6 +31,29 @@ pub fn function_hint(e: el::El, vars: el_vars::Vars) -> ir::TypeT {
   ir::TyVoid
 }
 
+// `ConstParams::from_sibling`: a function type read off a sibling arm or element, or off the first
+// pass's reading of the same value, is no written one.  A bit of `consts` past those a type is
+// compared and shown by, on the expectation alone.
+const OF_SIBLING = 40;
+
+pub fn of_sibling(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: dep, consts: consts | (1 << OF_SIBLING) },
+    TyOptional { inner } => ir::TyOptional { inner: of_sibling(inner) },
+    _ => t
+  }
+}
+
+// `Parser::assignment_expects`: what an assignment to local `v` expects of its value.  The first one
+// to a local with no written type has its type from the first pass's reading of that same value.
+pub fn assignment_expects(vars: el_vars::Vars, v: integer) -> ir::TypeT {
+  t = el_vars::tp(vars, v);
+  if vars.vars[v].argument || vars.annotated.contains(v) || len([for g in vars.fn_sources if g.v == v { v }]) > 0 {
+    return t;
+  }
+  of_sibling(t)
+}
+
 fn visible(e: el::El, d: integer) -> vector<integer> {
   [for a in el::def(e, d).attributes if !a.hidden && !starts_with(el::param_label(e, d, a#index), "__") { a#index }]
 }
@@ -47,7 +70,7 @@ pub fn fits_by_defaults(e: el::El, d: integer, hint: ir::TypeT) -> integer {
     TyFunction { args: want, result: ret, consts } => {
       have = visible(e, d);
       named = len(want);
-      if len(have) <= named || el::def(e, d).returned_ref || ((consts >> 32) & 1) == 1 || !fits(e, el::def(e, d).returned[0] ?? ir::TyVoid, ret) {
+      if len(have) <= named || ((consts >> OF_SIBLING) & 1) == 1 || el::def(e, d).returned_ref || ((consts >> 32) & 1) == 1 || !fits(e, el::def(e, d).returned[0] ?? ir::TyVoid, ret) {
         return -1;
       }
       for ai in 0..len(have) {

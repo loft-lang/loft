@@ -6,6 +6,7 @@
 // `el_ex_closure` (a lambda and the closure record it captures into), `el_ex_tuple` (tuple
 // literals, member reads and copies), `el_ex_name` (a name, a type or a size as a value) and
 // `el_ex_bind` (what a bind to a local lowers to beside the `Set`).
+use el_fitted_functions;
 use el_fn_sources;
 use el_held_defaults;
 use el_ex_base::*;
@@ -3732,7 +3733,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   outer_expect_node = vars.expect_node;
   outer_expect = ex(ir::NdNull, vars.expect);
   vars.expect_node = rhs!;
-  vars.expect = el_vars::tp(vars, v);
+  vars.expect = el_fitted_functions::assignment_expects(vars, v);
   outer_bind = vars.bind_rhs;
   vars.bind_rhs = op == "=";
   outer_target = vars.assign_target;
