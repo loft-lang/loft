@@ -19,8 +19,8 @@
 // the closure captures that (loft#3055, loft#3139).  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use walk_view;
-use opt_vr_leaves;
 use lower;
 use scope_fn;
 use scope_call_writes;
@@ -208,7 +208,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
       if part && why == "drops" {
         p.refused += [Refused { line: m.line, own: -1, x: x, why: "part" }];
       } else if part && !copies && (why == "written" || why == "kind") {
-        if opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, x)) {
+        if type_hooks::owns_droppable(b, scope_fn::tp(f, x)) {
           p.refused += [Refused { line: m.line, own: -1, x: x, why: "part" }];
         } else if len([for y in w.fills if y.x == x { 1 }]) == 1 && !scope_fn::is_argument(f, x) {
           if !scope_fn::has(p.owned, x) { p.owned += [x]; }
@@ -370,7 +370,7 @@ fn refused(b: ir::Bundle, code: ir::Node, at: integer, x: integer, w: Walked, f:
     TyReference { n } => if b.data.definitions[n]!.name.starts_with("__cell_") { return "written"; },
     _ => { return "kind"; }
   }
-  if opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, x)) {
+  if type_hooks::owns_droppable(b, scope_fn::tp(f, x)) {
     return "drops";
   }
   same = one_store(x, f);
@@ -698,7 +698,7 @@ fn read_the_copies(b: ir::Bundle, steps: vector<ir::Node>, named: vector<Named>,
         record = args[0]!;
         kept += [ir::NdCall { def_nr: def_nr, args: [record, args[1]!, ir::NdVar { n: c }] }];
         r = ir_pass_tree::var_of(record) ?? -1;
-        if r >= 0 && !fresh && !borrowed && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, r)) {
+        if r >= 0 && !fresh && !borrowed && !type_hooks::owns_droppable(b, scope_fn::tp(f, r)) {
           built = ir::NdIf { cond: scope_fn::op(b, "OpRefIsNull", [record]), t: ir::NdBoolean { b: false }, f: scope_fn::op(b, "OpConvBoolFromRef", [record]) };
           old = scope_fn::op(b, "OpGetDbRef", [record, args[1]!]);
           displaced += [ir::NdIf { cond: built, t: scope_fn::op(b, "OpFreeRef", [old]), f: ir::NdNull }];

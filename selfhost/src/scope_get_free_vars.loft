@@ -9,6 +9,7 @@
 // (`pair_literal_buffers`).  Part of the scope and dependency/lifetime tracker (@I60).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_scan;
 use scope_free_vars;
@@ -23,7 +24,6 @@ use scope_closure_keep;
 use scope_capture_builds;
 use scope_capture_adoption;
 use scope_arm_release;
-use opt_names;
 
 // The frees a scope exit emits.  Free placement is
 // derived, not decided (`@FR-O-Derived`): a local is freed iff it owns its store and does not
@@ -1691,7 +1691,7 @@ fn big_cascades(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vecto
     return big_at > 0 && hook_of_var(ls[big_at - 1]!, big);
   }
   rebound_fix && rec >= 0 && scope_capture_adoption::closure_record_leaves_frame(s, b, f, big)
-    && opt_names::drop_cascade_nr(b, rec) != opt_names::NONE
+    && type_hooks::drop_cascade_nr(b, rec) != type_hooks::NONE
 }
 
 // The closure records each `fn` local is bound to (`Set(f, …FnRef(_, r)…)`), into `out`.

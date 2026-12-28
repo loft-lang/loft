@@ -24,10 +24,10 @@
 // scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use walk_view;
 use ir_pass_tree;
 use own;
-use opt_vr_leaves;
 use scope_args;
 use scope_arm_binds;
 use scope_backings;
@@ -79,7 +79,7 @@ pub fn bind_apart(b: ir::Bundle, from: integer) {
 }
 
 fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
-  scope_fn::is_captured(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v))
+  scope_fn::is_captured(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
 }
 
 // `n` with `q`'s life cut in the innermost statement list every mention of `q` is in: an arm's,

@@ -9,6 +9,7 @@
 // tuples must carry their presence (`promote_presence`).
 
 use ir;
+use type_hooks;
 use loop_shape;
 use cgen_types;
 use el_ir;
@@ -80,7 +81,7 @@ pub fn local_uses_ok(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::Val
   moot: vector<boolean> = [];
   for x in def.variables.variables {
     w = x#index;
-    moot += [!opt_vr_leaves::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) && (opt_vr_shape::at(c.locals, w) >= 0 || built[w]!)];
+    moot += [!type_hooks::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) && (opt_vr_shape::at(c.locals, w) >= 0 || built[w]!)];
   }
   no_inside: vector<boolean> = if phantom { [] } else { [for _ in sz { false }] };
   edges: vector<integer> = [];
@@ -258,7 +259,7 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
   binds0 = opt_vr_shape::binds_of_body(b, d);
   dropped = opt_vr_leaves::dropped_reads(b, body, sz);
   no_inside: vector<boolean> = [for _ in sz { false }];
-  not_drop: vector<boolean> = [for x in def.variables.variables { !opt_vr_leaves::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }];
+  not_drop: vector<boolean> = [for x in def.variables.variables { !type_hooks::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }];
   edges: vector<integer> = [];
   edges_done = false;
   for _ in 0..nv + 1 {

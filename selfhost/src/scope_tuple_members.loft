@@ -8,13 +8,13 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_scan;
 use scope_args;
 use scope_backings;
 use binds;
 use own;
-use opt_names;
 
 // What the scan knows about a tuple's members when
 // it releases them; all empty is `MemberFacts::NONE`, the bare release.
@@ -129,8 +129,8 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
       handed_off = claim >= 0 && scope_fn::has(facts.handed, claim);
       d = own::heap_def_nr(scope_fn::base(elems[idx]!));
       if !handed_off && d != null {
-        cascade = opt_names::drop_cascade_nr(b, d!);
-        if cascade != opt_names::NONE {
+        cascade = type_hooks::drop_cascade_nr(b, d!);
+        if cascade != type_hooks::NONE {
           hook = ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpConvBoolFromRef"), args: [elem] }, t: ir::NdCall { def_nr: cascade, args: [elem] }, f: ir::NdNull };
           flag = scope_scan::tmap_get(facts.moved, 0, key(v, idx));
           out += [if flag >= 0 { ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook } } else { hook }];

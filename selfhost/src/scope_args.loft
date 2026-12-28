@@ -11,6 +11,7 @@
 // dependency/lifetime tracker (@I60).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_scan;
 use binds;
@@ -22,7 +23,6 @@ use own;
 use scope_scan_set;
 use scope_handoff;
 use scope_move_elide;
-use opt_names;
 use opt_lease;
 use lower;
 use scope_handoff;
@@ -428,7 +428,7 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
   // `LOFT_NO_LENT_ANSWER_COPY=1` copies it.
   if d!.returned_ref && env_variable("LOFT_NO_LENT_ANSWER_COPY") == null {
     r = match t { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
-    if r >= 0 && opt_names::drop_cascade_nr(b, r) != opt_names::NONE && !opt_lease::leases_whole(b, r) {
+    if r >= 0 && type_hooks::drop_cascade_nr(b, r) != type_hooks::NONE && !opt_lease::leases_whole(b, r) {
       return no_bind();
     }
   }

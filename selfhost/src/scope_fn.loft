@@ -799,6 +799,30 @@ pub fn reads_var(n: ir::Node, v: integer) -> boolean {
   }
 }
 
+// Does `n` read local `v`: by its name, as a tuple whose member it takes, or as a function value?
+// A `Set` of `v` alone is no read.
+pub fn names_local(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSpan { inner } => names_local(inner, v),
+    NdVar { n: x } => x == v,
+    NdTupleGet { var: tx } => tx == v,
+    NdFnRef { var: fx } => fx == v,
+    NdFnRefDnr { n: dx } => dx == v,
+    NdCallRef { var: cx, args } => if cx == v { true } else { for ch in args { if names_local(ch, v) { return true; } } false },
+    NdSet { inner } => names_local(inner, v), NdReturn { inner } => names_local(inner, v),
+    NdDrop { inner } => names_local(inner, v), NdYield { inner } => names_local(inner, v), NdTuplePut { inner } => names_local(inner, v),
+    NdIf { cond, t, f } => names_local(cond, v) || names_local(t, v) || names_local(f, v),
+    NdIter { create, next, init } => names_local(create, v) || names_local(next, v) || names_local(init, v),
+    NdCall { args } => { for ch in args { if names_local(ch, v) { return true; } } false },
+    NdInsert { items } => { for ch in items { if names_local(ch, v) { return true; } } false },
+    NdTuple { items } => { for ch in items { if names_local(ch, v) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if names_local(ch, v) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if names_local(ch, v) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if names_local(ch, v) { return true; } } false },
+    _ => false
+  }
+}
+
 // Is one of `ops` called anywhere in `n`?  It reads the tree in place, where `children` answers
 // copies: a pass that rebuilds a body asks this first, as most bodies hold nothing for it.
 pub fn calls_any(n: ir::Node, ops: vector<integer>) -> boolean {

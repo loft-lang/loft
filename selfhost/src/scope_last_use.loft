@@ -10,10 +10,10 @@
 // tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_confinement;
 use ir_pass_tree;
-use opt_names;
 use own;
 
 // Which store each local holds, and each store's
@@ -452,7 +452,7 @@ pub fn drop_bearing_stores(b: ir::Bundle, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
     d = own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
-    if d != null && opt_names::drop_cascade_nr(b, d!) != opt_names::NONE {
+    if d != null && type_hooks::drop_cascade_nr(b, d!) != type_hooks::NONE {
       out += [v];
     }
   }
