@@ -477,6 +477,15 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.dn4_coalesce = e.p.nodes[l] is SAs;
   x = el_ex_assign::expression(e, vars, l);
   vars.dn4_coalesce = outer;
+  // `@FR-G-Assoc`, `@FR-N-Coal` (loft#3248): `(a ?? [1]) ?? [2]` reads as `a ?? ([1] ?? [2])`;
+  // pass 1 leaves a vector literal or comprehension's code as `NdNull`, so mark it `"Vector"`
+  // here to mint the same view holder `__ncc_N` as pass 2.
+  if e.first_pass && el_ir::unspan(x.code) is NdNull && el_types::base(x.tp) is TyVector {
+    ul = el_ex_base::unparen(e, l);
+    if (e.p.nodes[ul] is SVecLit && el_ex_place::vec_lit_len(e, ul) > 0) || e.p.nodes[ul] is SComprehension || match e.p.nodes[ul] { SBin { op: uop } => uop == "+", _ => false } {
+      x = ex(el_ir::v_block([ir::NdNull], x.tp, "Vector"), x.tp);
+    }
+  }
   if x.tp is TyVoid {
     no_left_value(e, l, "??");
     _ = el_ex_assign::expression(e, vars, r);

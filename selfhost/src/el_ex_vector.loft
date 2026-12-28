@@ -2991,7 +2991,9 @@ pub fn check_known_operand(e: el::El, vars: el_vars::Vars, op_ex: Ex, syn_n: int
     return;
   }
   v = match el_ir::unspan(op_ex.code) { NdVar { n } => n, _ => -1 };
-  if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
+  // Only an undeclared user identifier placeholder from pass 1 is reported; a compiler-made
+  // binding (such as a failed `par` worker's `_<b>_par<loop>`) was already diagnosed.
+  if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !vars.vars[v].made && !el_vars::was_defined(vars, v) {
     saved_at = e.at;
     st = el_ex_null::node_start(e, syn_n);
     e.at = if st > 0 { st } else { e.p.nodes[syn_n].at };
