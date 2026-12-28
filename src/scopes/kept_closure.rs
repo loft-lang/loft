@@ -285,6 +285,12 @@ fn place_base(v: &Value) -> Option<u16> {
     }
 }
 
+/// Does the body build a closure record?  Only such a body captures a closure, which every refusal
+/// here is about: no other needs its assignments listed.
+fn builds_a_closure(vars: &Function) -> bool {
+    (0..vars.count()).any(|v| super::capture_builds::is_record_local(vars, v))
+}
+
 /// The refusals of definition `d_nr`.
 pub(super) fn kept_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let mut out: Vec<ReshapeRefusal> = Vec::new();
@@ -292,6 +298,7 @@ pub(super) fn kept_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusa
     if crate::env_once!(std::env::var_os("LOFT_NO_KEPT_CLOSURE_REFUSAL").is_some())
         || !matches!(def.def_type, DefType::Function)
         || matches!(def.code, Value::Null)
+        || !builds_a_closure(&def.variables)
     {
         return out;
     }
@@ -539,6 +546,7 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
     if crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_CLOSURE_REFUSAL").is_some())
         || !matches!(def.def_type, DefType::Function)
         || matches!(def.code, Value::Null)
+        || !builds_a_closure(&def.variables)
     {
         return Vec::new();
     }

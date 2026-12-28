@@ -169,6 +169,9 @@ by the port with a message of its own ("a lambda that captures a local of its fu
 type TyRefVar") and not with (L-CapName)'s, which names the line: `a_link_given_another` in
 `loft-suite/rules/closures/L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`.
 
+`({ c = w[i]; c })!` on an absent element stops with `{ c = w[i]; c } is null` in Rust and with
+`a value is null` in the port: a `!` on a block names the block's text.
+
 Done as well: outside its file a library's `type Handle = integer` is no number (@C140,
 `selfhost/src/abstract_alias.loft`, with its test).
 
