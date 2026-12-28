@@ -1482,7 +1482,7 @@ pub fn new_state(ops: Ops) -> St {
 fn memo_get(st: St, d: integer) -> Own? {
   k = st.memo[d];
   if k != null {
-    return k!.class;
+    return k.class;
   }
   for c in st.cut {
     if c.d == d {

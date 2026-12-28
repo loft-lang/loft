@@ -61,8 +61,7 @@ fn to_promote(e: el::El, asked: vector<integer>) -> vector<integer> {
   flagged: vector<integer> = [];
   for nr in asked {
     d = e.b.data.definitions[nr]!;
-    // The reader's own file alone (`report_tret_promotions`): a library's signature is its own.
-    if d.source == el::MAIN_SOURCE && d.def_type == el::DT_FUNCTION && has_statements(d) && own::text_return_orphan_risk(e.b, nr) != "" {
+    if el::is_active_source(e, d.source) && d.def_type == el::DT_FUNCTION && has_statements(d) && own::text_return_orphan_risk(e.b, nr) != "" {
       flagged += [nr];
     }
   }
