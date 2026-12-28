@@ -2485,6 +2485,12 @@ pub fn tag_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, slot: ir::TypeT, 
     NdReturn { inner } => {
       return ir::NdReturn { inner: inner };
     },
+    // (What a match that runs past its last arm answers: the sentinel already.)
+    NdCall { def_nr } => {
+      if el::def(e, def_nr).name == "OpNullRefSentinel" {
+        return el::cl(e, "OpNullRefSentinel", []);
+      }
+    },
     _ => {}
   }
   r = el_ex_into::read_through_tag(e, vars, ex(n, slot));
