@@ -116,7 +116,7 @@ pub(crate) fn narrow_elm_read(
 /// Reading it off the wrong one is not a wrong PLACE, because a missing argument declines,
 /// but it is a place not named: the read then keeps pointing at the destination being built.
 /// Each nullable peer reads at the same position as the op it mirrors.
-fn element_index_arg(name: &str) -> Option<usize> {
+pub(super) fn element_index_arg(name: &str) -> Option<usize> {
     match name {
         "OpGetVector" | "OpGetVectorNullable" => Some(2),
         "OpVectorRef" | "OpVectorRefNullable" => Some(1),

@@ -5713,7 +5713,12 @@ use a separate collection or add after the loop"
     /// fields landed in two elements.  Such a variable is read into a temporary before the
     /// statement and the place reads the temporary; every other assignment is untouched.
     fn fix_place_before_value(&mut self, code: &mut Value, to: &Value) {
-        if !matches!(to.unspan(), Value::Call(..)) || self.first_pass {
+        // A record write that took its place's indices into temps already
+        // ([`Self::record_place_turn`]) spells the place its own way.
+        if !matches!(to.unspan(), Value::Call(..))
+            || self.first_pass
+            || !code.any_node(&mut |n| n.unspan() == to.unspan())
+        {
             return;
         }
         let mut read: Vec<u16> = Vec::new();
@@ -8150,6 +8155,9 @@ use a separate collection or add after the loop"
         // on the destination — the temp breaks the alias.  Scoped to TRUE aliasing
         // (`ir_mentions_var`) so the non-aliased `t = v[a..b]` keeps the direct
         // fast path; `+=` never clears, so it stays on the direct path below too.
+        // A vector linked to another (`b = &a`) is that other's store under a second name, so
+        // a slice read through ANY other name — `b = a[1..3]`, `a = b[1..3]`, `b = h.v[1..3]` of
+        // `b = &h.v` — may read what the clear empties (`@FR-B-Ref-Write`).
         // Read through `base()` here and below: a `vector<T>?` destination is a vector
         // (`@FR-L-Null`), and a slice with a nullable bound binds one (loft#2306).
         if materialisable_iter_shape
@@ -8158,7 +8166,7 @@ use a separate collection or add after the loop"
             && var_nr != u16::MAX
             && op == "="
             && !self.first_pass
-            && ir_mentions_var(code, var_nr)
+            && (ir_mentions_var(code, var_nr) || self.is_amp_vector_local(var_nr))
         {
             // A slice of THIS vector over a scalar element kind keeps its range in place
             // (`OpKeepRange`): the clamped bounds the prelude computes, then one move inside
@@ -10975,7 +10983,16 @@ use a separate collection or add after the loop"
     /// ([`Self::addressing_has_effects`]) becomes an integer temp, set in source order, and the
     /// chain reads the temp.  `None` when an effect stands anywhere else — the chain's root, a
     /// keyed lookup's key — which only the element binding of `@PLN102 F2` keeps to one run.
-    fn lift_index_temps(&mut self, chain: &mut Value) -> Option<Vec<Value>> {
+    pub(crate) fn lift_index_temps(&mut self, chain: &mut Value) -> Option<Vec<Value>> {
+        self.lift_index_temps_where(chain, &|p, index| p.addressing_has_effects(index))
+    }
+
+    /// [`Self::lift_index_temps`] for the indices `lifts` picks.
+    fn lift_index_temps_where(
+        &mut self,
+        chain: &mut Value,
+        lifts: &dyn Fn(&Self, &Value) -> bool,
+    ) -> Option<Vec<Value>> {
         let target = match chain {
             Value::Span(b) => &mut b.1,
             other => other,
@@ -10984,16 +11001,16 @@ use a separate collection or add after the loop"
             return (!self.addressing_has_effects(target)).then(Vec::new);
         };
         let d = *d;
-        if !crate::use_analysis::is_projection_op(&self.data, d) {
+        if !crate::use_analysis::names_a_place(&self.data, d) {
             return (!self.addressing_has_effects(target)).then(Vec::new);
         }
-        let name = self.data.def(d).name().to_string();
-        let mut sets = self.lift_index_temps(args.first_mut()?)?;
+        let index_at = super::vectors::element_index_arg(self.data.def(d).name());
+        let mut sets = self.lift_index_temps_where(args.first_mut()?, lifts)?;
         for (k, arg) in args.iter_mut().enumerate().skip(1) {
-            if !self.addressing_has_effects(arg) {
+            if !lifts(self, arg) {
                 continue;
             }
-            if !(name == "OpGetVector" && k == 2) {
+            if Some(k) != index_at {
                 return None;
             }
             let tmp = self.create_unique("_index", &crate::data::I32);
@@ -11002,6 +11019,68 @@ use a separate collection or add after the loop"
             sets.push(v_set(tmp, index));
         }
         Some(sets)
+    }
+
+    /// `@FR-E-Asgn` — a record or struct-enum written into an element or a field of one
+    /// (`h.ps[next(h)] = made(h)`): the place's indices reduce first, then the value.  The copy
+    /// that writes a record reads its source before the place, so an index that runs code, or
+    /// that the value can change, is taken into a temp ahead of the write.  Answers the temps
+    /// and the place that reads them; `None` where the order cannot be told, or where a call
+    /// stands in the place outside an index.  `LOFT_NO_RECORD_PLACE_TURN=1` answers `None`.
+    pub(crate) fn record_place_turn(
+        &mut self,
+        to: &Value,
+        val: &Value,
+        f_type: &Type,
+    ) -> Option<(Vec<Value>, Value)> {
+        if !matches!(f_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
+            || !matches!(to.unspan(), Value::Call(..))
+            || self.is_null_source(val)
+            || crate::env_once!(std::env::var_os("LOFT_NO_RECORD_PLACE_TURN").is_some())
+        {
+            return None;
+        }
+        let mut place = to.clone();
+        let sets = self.lift_index_temps_where(&mut place, &|p, index| {
+            p.addressing_has_effects(index) && !p.addressing_only_reads(index)
+                || p.value_changes_index(val, index)
+        })?;
+        (!sets.is_empty()).then_some((sets, place))
+    }
+
+    /// Can evaluating `val` change what `index` reads?  A local by an assignment of it or its `&`
+    /// handed on; a record, a collection or a link by any call, which may write what it reaches,
+    /// and by a write in a block of `val` itself.
+    fn value_changes_index(&self, val: &Value, index: &Value) -> bool {
+        let runs_code = self.ir_has_user_call(val);
+        index.any_node(&mut |n| {
+            let Value::Var(x) = n else {
+                return false;
+            };
+            let tp = self.vars.tp(*x);
+            if crate::data::is_dbref(tp.base()) || matches!(tp.base(), Type::RefVar(_)) {
+                return runs_code || self.writes_through(val, *x);
+            }
+            val.any_node(&mut |m| match m {
+                Value::Set(y, _) => y == x,
+                Value::CallRef(..) => self.vars.is_captured(*x),
+                Value::Call(d, args) => {
+                    self.data.def(*d).name() == "OpCreateStack"
+                        && matches!(args.first().map(Value::unspan), Some(Value::Var(y)) if y == x)
+                }
+                _ => false,
+            })
+        })
+    }
+
+    /// Does an operator of `val` write a place reached from `x`?
+    fn writes_through(&self, val: &Value, x: u16) -> bool {
+        val.any_node(&mut |n| {
+            matches!(n, Value::Call(d, args)
+                if self.data.def(*d).name().starts_with("Op")
+                    && !crate::pure_reuse::reads_only(self.data.def(*d).name())
+                    && args.first().is_some_and(|a| ir_mentions_var(a, x)))
+        })
     }
 
     /// Does evaluating `v` only READ: every call an operator that reads its operands
