@@ -139,6 +139,12 @@ fn ref_tuple_field_offset(elems: &[Type], idx: usize) -> u16 {
     u16::try_from(crate::data::element_stack_offsets(elems)[idx]).unwrap_or(u16::MAX)
 }
 
+/// `@FR-B-Ref-Intro` — is `v` a `&fn(…)` link?  Its slot holds a reference to the function value,
+/// so a read of either half (the function's number at 0, the closure record at 8) goes through it.
+fn fn_link(stack: &Stack, v: u16) -> bool {
+    matches!(stack.function.tp(v), Type::RefVar(inner) if matches!(inner.base(), Type::Function(..)))
+}
+
 impl State {
     /**
     Define byte code for a function.
@@ -821,9 +827,17 @@ impl State {
             ValueType::FnRefDnr => {
                 // P215: project the d_nr (first 8B of the fn-ref slot) via
                 // OpVarInt — its dispatcher reads 8B regardless of declared type.
-                let v_pos = stack.var_pos(node.fnref_dnr_var());
-                stack.add_op("OpVarInt", self);
-                self.code_add(v_pos);
+                let v = node.fnref_dnr_var();
+                let v_pos = stack.var_pos(v);
+                if fn_link(stack, v) {
+                    stack.add_op("OpVarRef", self);
+                    self.code_add(v_pos);
+                    stack.add_op("OpGetInt", self);
+                    self.code_add(0u16);
+                } else {
+                    stack.add_op("OpVarInt", self);
+                    self.code_add(v_pos);
+                }
                 crate::data::I64.clone()
             }
             // Span passthrough + the two never-reachable
@@ -4675,8 +4689,15 @@ impl State {
             && let Some(Value::Var(v)) = parameters.first()
         {
             let var_pos = stack.var_pos(*v);
-            stack.add_op("OpFnRefClosure", self);
-            self.code_add(var_pos);
+            if fn_link(stack, *v) {
+                stack.add_op("OpVarRef", self);
+                self.code_add(var_pos);
+                stack.add_op("OpGetStackRef", self);
+                self.code_add(8u16);
+            } else {
+                stack.add_op("OpFnRefClosure", self);
+                self.code_add(var_pos);
+            }
             return stack.data.def(op).returned().clone();
         }
         if stack.data.def(op).name() == "OpFnRefDetachShared"

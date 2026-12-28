@@ -854,6 +854,9 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
+parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
+
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
 said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.
