@@ -490,6 +490,21 @@ that file, and at the other places that take an element: `+=` of a list literal 
 
 **Done when** the program of the issue answers as Rust on both halves and is a cell in the suite.
 
+### 7. A library that is not found is looked up once
+
+loft#3321: every `use` that no folder answers reads the registry's index again, about 0.65 s each, so a
+check of `lil_elab.loft` spends minutes on it.  Claim it first.  Read the index once per run, in the Rust
+and in the port, and answer every later question from what was read; what is printed stays the same.
+
+**Done when** `loft --check` of `selfhost/bench/lil_elab.loft` with its library folders reads the index
+once (`strace -c` or a count in the commit text), with the time before and after, and a test holds the
+number of reads.
+
+Rows 1 to 4 stand on `refs/keep/next-pass`, joined from `15dc8844f7`.  One line of it was put back: in
+`el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
+replaces the place through its link must be seen; the bind itself is taken by the cure in
+`el_walk_replace.loft`.  Merge that ref before the next offer.
+
 An issue goes by age: take the oldest one you hold first, and file what you find on the way without
 claiming it, unless the same commit cures it.
 
