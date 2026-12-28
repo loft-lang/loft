@@ -269,12 +269,12 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return keyed_slice(e, vars, x, lo, hi, null);
   }
   if bound && el_types::base(x.tp) is TyVector {
-    return vector_slice(e, vars, x, lo, hi, inclusive, vec_lit: e.p.nodes[c!] is SVecLit);
+    return vector_slice(e, vars, x, lo, hi, inclusive, vec_lit: e.p.nodes[c!] is SVecLit, site: c!);
   }
   // A vector slice in any other value position (an argument, a concatenation's operand) is the
   // fresh vector its range copies (`___iter_vec_N`), as a block's value is.
   if el_types::base(x.tp) is TyVector {
-    it = vector_slice(e, vars, x, lo, hi, inclusive, vec_lit: e.p.nodes[c!] is SVecLit);
+    it = vector_slice(e, vars, x, lo, hi, inclusive, vec_lit: e.p.nodes[c!] is SVecLit, site: c!);
     step = match it.tp { TyIterator { step: st } => st, _ => ir::TyVoid };
     if step is TyVoid {
       return it;
@@ -407,13 +407,96 @@ fn sliced_subject(e: el::El, x: Ex, vec_lit: boolean = false) -> integer {
   }
 }
 
+// `Parser::names_slice_source`, `@FR-H-Drop` — is the source of a slice, which no local names, held in
+// a local of its own?  `for x in made()[0..2]` is `v = made(); for x in v[0..2]`: the elements' hooks
+// are run through the local that names the vector.  What a function value answers is named whatever
+// its elements are (`f()[0..2]`): no buffer of this frame holds it, so the local is its one owner
+// (`@FR-O-Owner`).
+fn names_slice_source(e: el::El, x: Ex) -> boolean {
+  if env_variable("LOFT_NO_SLICE_SOURCE") != null || !(el_types::base(x.tp) is TyVector) || el_ex_iter_attr::is_source_place(e, x.code) {
+    return false;
+  }
+  of_a_function_value(x.code) || el_types::type_owns_hook(e, el_types::base(x.tp), "#drop", [])
+}
+
+// Does a function value answer `n`, directly or under the `!` or `??` that discharges it?  Any other
+// node answers through a buffer or a local, which has its own release.
+fn of_a_function_value(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCallRef => true,
+    NdBlock { block } => {
+      if block[0].name == "fn_call_tmp" {
+        return true;
+      }
+      if block[0].name == "ncr" || block[0].name == "ncc" {
+        for op in block[0].operators {
+          if match el_ir::unspan(op) { NdSet { inner } => of_a_function_value(inner), _ => false } {
+            return true;
+          }
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// The local of `names_slice_source`, named for its site so that both passes name it alike
+// (`Function::slice_source`).
+fn slice_source(e: el::El, vars: el_vars::Vars, site: integer, t: ir::TypeT) -> integer {
+  key = e.context * 1048576 + site;
+  name = "";
+  before = 0;
+  for k in e.subject_sites {
+    if !(e.subject_names[k#index] ?? "").starts_with("slice#source") {
+      continue;
+    }
+    if k == key {
+      name = e.subject_names[k#index] ?? "";
+    } else if k / 1048576 == e.context {
+      before += 1;
+    }
+  }
+  if name == "" {
+    name = "slice#source{before + 1}";
+    e.subject_sites += [key];
+    e.subject_names += [name];
+  }
+  v = el_vars::add_variable(vars, name, t, el_vars::Written);
+  if !e.first_pass {
+    el_vars::set_var_type(vars, v, t);
+  }
+  el_vars::set_defined(vars, v);
+  v
+}
+
+// A read out of a call's answer (`held(c, h).v`) with the call bound to its container, or null.
+fn held_projection(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node? {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: pd, args: pa } => match el_ir::unspan(pa[0] ?? ir::NdNull) {
+      NdCall { def_nr: cd } => {
+        if !el_ex_assign::minting_call(e, pa[0]!) {
+          return null;
+        }
+        rt = el::def(e, cd).returned[0] ?? ir::TyVoid;
+        cw = el_vars::work_ref_p2(vars, el_types::without_deps(rt));
+        el_vars::mark_inline(vars, cw, "bind_inline_container");
+        box = el_ir::v_block([el_ir::v_set(cw, pa[0]!), ir::NdVar { n: cw }], el_types::with_deps(rt, [cw]), "inline_container");
+        ir::NdCall { def_nr: pd, args: [for a in pa { if a#index == 0 { box } else { a } }] }
+      },
+      _ => null
+    },
+    _ => null
+  }
+}
+
 // `parse_in_range_body` for a slice of a vector local with plain scalar elements, read where an
 // assignment binds it: the range's preamble — the length, the two bounds as written and then
 // clamped (`slice_clamp_bound`), the walk's `_next_N` and `_index_N` — carried as an `NdIter`
 // whose `init` the bind keeps (`materialize_iterator`).  Any other subject, a record element and
 // a nullable bound are refused by name.
 #long "inherited"
-pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, hi: vector<integer>, inclusive: boolean, vec_lit: boolean = false) -> Ex {
+pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, hi: vector<integer>, inclusive: boolean, vec_lit: boolean = false, site: integer = -1) -> Ex {
   elem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
   // (A nullable element is read as the element it is stored as: `get_val`'s `Optional(τ)`.)
   bare = match elem { TyOptional { inner: oi } => oi, _ => elem };
@@ -431,7 +514,19 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   // A field read off an element at an index nothing proves (`ws[step(c)].items`) is `τ?` only
   // for the element's sake: it is named once like any other subject that is no place to repeat.
   field_of_element = x.tp is TyOptional && calls(e, el_ir::unspan(x.code), "OpGetField");
-  if sv < 0 && !place && !(x.tp is TyOptional) && el_ex_assign::minting_call(e, x.code) {
+  if sv < 0 && !place && names_slice_source(e, x) {
+    // `Parser::name_slice_source`: the local takes the place of the container a call is held in;
+    // a field of a call's record is read out of its container still.
+    source = x.code;
+    if el_ex_assign::minting_call(e, x.code) {
+      el_vars::mark_inline(vars, el_vars::work_ref_p2(vars, el_types::without_deps(x.tp)), "bind_inline_container");
+    } else {
+      source = held_projection(e, vars, x.code) ?? x.code;
+    }
+    held = slice_source(e, vars, site, el_types::base(x.tp));
+    held_at = [el_ir::v_set(held, source)];
+    sv = held;
+  } else if sv < 0 && !place && !(x.tp is TyOptional) && el_ex_assign::minting_call(e, x.code) {
     cw = el_vars::work_ref_p2(vars, x.tp);
     el_vars::mark_inline(vars, cw, "bind_inline_container");
     held = el_vars::work_ref(vars, el_types::without_deps(x.tp));
@@ -448,25 +543,8 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     // block (`v[1..][1..]`, `db.bags["m"]!.items[1..4]`) borrows its container (skip-free, inline);
     // a non-projection call whose answer borrows nothing (`j.keys()`) hands back a fresh store the name owns
     // (`@FR-O-Owner`).
-    named = x.code;
     fresh = !vec_lit && ssubj == 2;
-    match el_ir::unspan(x.code) {
-      NdCall { def_nr: pd, args: pa } => {
-        match el_ir::unspan(pa[0] ?? ir::NdNull) {
-          NdCall { def_nr: cd } => {
-            if !fresh && el_ex_assign::minting_call(e, pa[0]!) {
-              rt = el::def(e, cd).returned[0] ?? ir::TyVoid;
-              cw = el_vars::work_ref_p2(vars, el_types::without_deps(rt));
-              el_vars::mark_inline(vars, cw, "bind_inline_container");
-              box = el_ir::v_block([el_ir::v_set(cw, pa[0]!), ir::NdVar { n: cw }], el_types::with_deps(rt, [cw]), "inline_container");
-              named = ir::NdCall { def_nr: pd, args: [for a in pa { if a#index == 0 { box } else { a } }] };
-            }
-          },
-          _ => {}
-        }
-      },
-      _ => {}
-    }
+    named = if fresh { x.code } else { held_projection(e, vars, x.code) ?? x.code };
     held = el_vars::work_ref(vars, el_types::without_deps(x.tp));
     if !fresh {
       el_vars::mark_inline(vars, held, "parse_in_range_body");

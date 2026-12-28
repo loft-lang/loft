@@ -5679,7 +5679,9 @@ impl Parser {
         // `*data != Value::Null` is also what says `subject_tp` is a real type: the three
         // callers that pass no subject pass `Type::Null` beside it, and a fourth that ever
         // passed a subject without its type would fall out at `named == u16::MAX`.
-        if *data != Value::Null && !Self::is_repeatable_place(&self.data, data) {
+        if self.names_slice_source(data, subject_tp) {
+            iter_prelude.push(self.name_slice_source(data, subject_tp));
+        } else if *data != Value::Null && !Self::is_repeatable_place(&self.data, data) {
             let named = self.vars.work_refs(subject_tp, &mut self.lexer);
             if named != u16::MAX {
                 // …unless nothing else keeps it.  A CALL whose result carries no deps hands
