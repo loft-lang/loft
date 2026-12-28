@@ -34,7 +34,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
-| 1 | [Test programs in the wrong place](#10-test-programs-in-the-wrong-place) | the next pull request is red on it, and it is short |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 8 | [A variable named like a temporary](#8-a-variable-named-like-a-compiler-temporary) | loft#3329: the port refuses what Rust takes |
 | 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
@@ -179,7 +178,7 @@ The reading found more of the same, cured with them:
   comprehension, the rest of a `match`, a generator of tuples, a user's `next`, `filter` and `map` to
   tuples, a nested literal, a parse and a lookup by a nullable key; a bound of a `float` key was read as
   an integer.  What an element is made by now comes from one place (`el_ex_base::made_row`):
-  `tests/scripts/a-narrow-element-is-made-copied-and-read-at-its-own-width.loft`.
+  `loft-suite/rules/heap/H-Stride/a-narrow-element-is-made-copied-and-read-at-its-own-width.loft`.
 - Two vectors of different kinds were added by their bytes on both sides, and an arm that is no number
   passed beside an `i32`: loft-lang/loft#3296, loft-lang/loft#3290.
 
@@ -578,24 +577,14 @@ named the place (`Parser::needs_nullable_wrap`).  Claim it first.
 
 ### 10. Test programs in the wrong place
 
-A new test of the language is a cell in loft-suite, under its rule.  Fifteen programs under
-`tests/scripts/` came with the port and are named by nothing here, so four tests of `tests/doc_hygiene.rs`
-and `tests/index_hygiene.rs` are red.  Three scripts list what is wrong, each in seconds:
-
-```bash
-python3 scripts/scripts_named.py check          # the programs to move, each with the rule it cites
-python3 scripts/suite_curate.py uncited --check # programs without a rule: one too many
-python3 scripts/falsify-review.py --check       # receipts without a channel, a witness and what holds
-```
-
-Move each to `rules/<chapter>/<Rule>/` in loft-suite with the rule in its header and a full receipt, and
-take it out of `tests/scripts/`.  Three cite no rule yet: `3187-an-empty-vector-beside-null`,
-`a-plain-enum-discharged` and `a-text-if-appended-where-a-text-is-answered`.  A baseline is never raised.
-In `selfhost/tests/lang_server_test.loft`, `@P42` and `@P99` read as references to issues: build the tag
-from two pieces of text, or take tags that exist and one that the checker is told of.
-
-**Done when** the three scripts and `cargo test --test index_hygiene` are green, and the moved cells pass on
-both halves.  Merge `refs/keep/next-pass` first.
+Done: all fifteen unnamed programs under `tests/scripts/` moved to `rules/<chapter>/<Rule>/` in
+`loft-suite` with their formal rule in the header (`@FR-C-Only`, `@FR-Path-Inside`, `@FR-B-Copy`,
+`@FR-R-AppendTwin`, `@FR-I-For`, `@FR-Slice-KeyedIter`, `@FR-N-Decl`, `@FR-H-Stride`, `@FR-N-Present`,
+`@FR-Disp-Select`, `@FR-Col-Concat`, `@FR-E-Asgn-Compound`, `@FR-F-Spec`, `@FR-I-Join`) and full
+four-field falsification receipts (`CHANNEL`, `ARMED`, `WITNESS`, `HOLDS`), and the synthetic tracker
+tags in `selfhost/tests/lang_server_test.loft` are assembled at runtime so `scripts_named.py check`,
+`suite_curate.py uncited --check`, `falsify-review.py --check`, `doc_hygiene`, and `index_hygiene` are
+green and all fifteen moved cells pass on both halves.
 
 Rows 1 to 6 stand on `refs/keep/next-pass`, joined from `532140acd2`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
