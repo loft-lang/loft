@@ -196,7 +196,7 @@ pub fn push_args(e: el::El, vars: el_vars::Vars, t: ir::TypeT, w: ir::Node, x: i
   match t {
     TyInteger { spec } => {
       if el_types::narrow_width(spec) > 0 {
-        g = if e.first_pass { null } else { el_convert::guard_discharge(e, vars, x, t) };
+        g = if e.first_pass || el_convert::discharge_guarded(x) { null } else { el_convert::guard_discharge(e, vars, x, t) };
         return [w, ir::NdInt { n: spec.min }, g ?? x];
       }
     },
@@ -1323,9 +1323,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           continue;
         }
         // (An item that may not fit is the program's error, reported once by the store's
-        // conversion; the item stays as written.)
-        _ = el_convert::convert_store(e, vars, x.code, x.tp, in_t);
-        conv += [x];
+        // conversion; the item stays as written.  One that is a `??` is guarded there.)
+        dg = el_convert::convert_store(e, vars, x.code, x.tp, in_t);
+        conv += [if dg != null && el_convert::discharge_guarded(dg!) { ex(dg!, x.tp) } else { x }];
         continue;
       }
     }
@@ -1578,7 +1578,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       for x in xs {
         if el_ir::reads_var(x.code, v) {
           tmp = el_vars::create_unique(vars, "build_val", in_t);
-          gval = if match in_t { TyInteger { spec } => el_types::narrow_width(spec) > 0, _ => false } { el_convert::guard_discharge(e, vars, x.code, in_t) ?? x.code } else { x.code };
+          gval = if match in_t { TyInteger { spec } => el_types::narrow_width(spec) > 0 && !el_convert::discharge_guarded(x.code), _ => false } { el_convert::guard_discharge(e, vars, x.code, in_t) ?? x.code } else { x.code };
           staged += [el_ir::v_set(tmp, gval)];
           carried += [ex(ir::NdVar { n: tmp }, x.tp)];
         } else {
@@ -2889,7 +2889,7 @@ pub fn place_or_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
 }
 
 // Is `a` a strict prefix of the projection chain `place` (`b` or `b.h` for `b.h.v`)?
-fn place_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
+pub fn place_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
   p = el_ir::unspan(place);
   for _depth in 0..64 {
     p = match p {

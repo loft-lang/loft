@@ -2236,7 +2236,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // elements, or that the walk reads, stays on the loop.)
   field_fill = v < 0 && plain_vector_place(e, dest) && env_variable("LOFT_NO_FIELD_FILL") == null
     && match el_ex_base::place_root(e, dest) { -1 => false, fpr => !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, fpr)) };
-  can_fill_dest = field_fill || v >= 0 && !append && (as_value || (!starts_with(el_vars::label(vars, v), "_") && !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, v))));
+  // (So does an append to a local the comprehension does not read.)
+  can_fill_dest = field_fill || v >= 0 && (as_value && !append || (!starts_with(el_vars::label(vars, v), "_") && !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, v))));
   if can_fill_dest && push != "" && ranged && filter == null && constant_body(e, b.code, b.tp) {
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
@@ -3881,9 +3882,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   } else if range {
     // (`iter_for` makes `{id}#index` first, at the count type, whatever the walk's own type: a
     // `u8` range's counters are `u8`, its index is not.)
-    if src_id != "_" {
-      el_vars::set_defined(vars, el_vars::index_variable(vars, id, count_type(e)));
-    }
+    el_vars::set_defined(vars, el_vars::index_variable(vars, id, count_type(e)));
     _ = el_ex_base::start_loop(e, vars);
     rw = el_ex_for::range_walk(e, vars, id, source);
     if rw == null {

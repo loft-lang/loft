@@ -626,25 +626,6 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
   out
 }
 
-// Does `n` call a function the program declares with an argument that reads local `v`?
-pub fn hands_to_call(e: el::El, n: ir::Node, v: integer) -> boolean {
-  match n {
-    NdSpan { inner } => hands_to_call(e, inner, v),
-    NdCall { def_nr, args } => {
-      user = !starts_with(el::def(e, def_nr).name, "Op") && el::def(e, def_nr).source == e.source;
-      for a in args {
-        if (user && el_ir::reads_var(a, v)) || hands_to_call(e, a, v) {
-          return true;
-        }
-      }
-      false
-    },
-    NdIf { cond, t, f } => hands_to_call(e, cond, v) || hands_to_call(e, t, v) || hands_to_call(e, f, v),
-    NdBlock { block } => len([for bo in block[0].operators if hands_to_call(e, bo, v) { 1 }]) > 0,
-    _ => false
-  }
-}
-
 // The generic-instance target type a literal or template-qualified variant standing in a place of
 // type `tp` inherits (loft#2731, `@FR-G-Type`), or `TyVoid` when `tp` names no generic instance.
 pub fn literal_context(e: el::El, tp: ir::TypeT) -> ir::TypeT {

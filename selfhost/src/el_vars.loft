@@ -2007,7 +2007,11 @@ pub fn take_over(v: Vars, kept: ir::Function) {
 // binding (loft#915), scoped to the loop's body (LOFT.md, the `for` loop), so a second loop
 // cannot inherit the first's type, deps or storage (loft#690); the suffix is on the name
 // because the C names a local by it, where two locals of one name would collide (loft#928).
+// (`_` names nothing a body can read: every loop over it takes the one spelling.)
 pub fn loop_binding(v: Vars, name: text) -> text {
+  if name == "_" {
+    return name;
+  }
   e = v.loop_binds[name];
   if e == null {
     v.loop_binds += [LoopCount { name: name, n: 1 }];

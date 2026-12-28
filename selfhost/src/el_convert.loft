@@ -373,6 +373,17 @@ fn narrowing_int_store(src: ir::TypeT, dst: ir::TypeT) -> boolean {
   }
 }
 
+// Does the subject of this `??` already pass through a checked cast (`dn4_cast`)?  The store it
+// goes into then adds no second one.
+pub fn discharge_guarded(code: ir::Node) -> boolean {
+  subject = match el_ir::unspan(code) {
+    NdBlock { block } => match (if block[0].name == "ncc" { block[0].operators[0] ?? ir::NdNull } else { ir::NdNull }) { NdSet { inner } => inner, _ => ir::NdNull },
+    NdIf { t } => t,
+    _ => ir::NdNull
+  };
+  match el_ir::unspan(subject) { NdBlock { block: sb } => sb[0].name == "dn4cast", _ => false }
+}
+
 // `Parser::range_guard_inside_discharge` (@PLN152): a `??` discharge stored into a non-nullable
 // narrow slot is guarded INSIDE the discharge — its subject takes the checked cast, so a value
 // that does not fit falls to the author's default — whether or not a range proves it fits.
