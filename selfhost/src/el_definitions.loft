@@ -1953,6 +1953,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     el_retpromo::report(e, vars, code, body!, el_retpromo::body_end(e, body!), inferred: infers && e.first_pass);
     if e.first_pass {
       withdraw_written_text_buffers(e, vars, e.context);
+      widen_captured_fn_halves(e, vars);
       add_capture_owner_slots(e, vars, e.context);
       el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!, code);
       reject_shared_mutable_scalar_captures(e, vars, e.context);
@@ -2225,6 +2226,55 @@ pub fn c_param_count(sig: text) -> integer? {
   why = "";
   s = c_signature::parse("", sig, c_signature::host(), why);
   if s == null { null } else { len(s.params) }
+}
+
+// `finalize_capture_storage`'s last step (`@FR-L-CapOwn`), at a function's pass-1 body end: where a
+// captured fn-ref local holds no ONE lambda of this function — it was bound again later, or bound to
+// what a call answered — the closure half beside its capture (`<name>__clos`) is typed
+// `__fn_record`, so a release asks the number beside it which record it holds.
+fn widen_captured_fn_halves(e: el::El, vars: el_vars::Vars) {
+  for rec_nm in vars.lambda_recs {
+    lam = el::made_nr(e, "n___lambda_{rec_nm[10..]}");
+    rec = if lam >= 0 { el::def(e, lam).closure_record } else { -1 };
+    if rec < 0 || rec == el::NONE {
+      continue;
+    }
+    for a in el::def(e, rec).attributes {
+      half = a.name;
+      if !half.ends_with("__clos") {
+        continue;
+      }
+      slot = half[..size(half) - 6];
+      if el_ex_base::attr_nr(el::def(e, rec), slot) < 0 {
+        continue;
+      }
+      v = el_vars::var(vars, captured_by_slot(e, lam, slot));
+      if v < 0 {
+        continue;
+      }
+      one = false;
+      for cb in vars.closure_bound {
+        if cb == v && (vars.closure_bound_d[cb#index] ?? -1) >= 0 {
+          one = true;
+        }
+      }
+      if !one {
+        fr = el_ex_closure::fn_record_def(e, ir::Position { ..el::def(e, rec).position });
+        e.b.data.definitions[rec].attributes[a#index].typedef = [ir::TyReference { n: fr, dep: [el_types::MARKER] }];
+      }
+    }
+  }
+}
+
+// The local a slot of lambda `lam`'s record holds: a union record names one after the lambda
+// (`<name>__<lambda>`) or its frame (`f<frame>__<name>`), as `el_ex_closure::capture_slot` reads it.
+fn captured_by_slot(e: el::El, lam: integer, slot: text) -> text {
+  by_lambda = "__{lam}";
+  if slot.ends_with(by_lambda) {
+    return slot[..size(slot) - size(by_lambda)];
+  }
+  by_frame = "f{el::lambda_frame(e, lam)}__";
+  if slot.starts_with(by_frame) { slot[size(by_frame)..] } else { slot }
 }
 
 // `add_capture_owner_slots` (`@FR-L-CapOwn`, `@FR-O-Witness`), at a function's pass-1 body end:
