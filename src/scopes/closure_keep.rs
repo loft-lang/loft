@@ -221,6 +221,27 @@ impl Scopes<'_> {
         out
     }
 
+    /// The owning fn-refs every mention of which lies in loop body `bl`: dead at its `}`,
+    /// where [`Self::closure_keep_pass_end`] releases what they hold.
+    pub(super) fn dead_at_pass_end(&self, bl: &Block, function: &Function) -> Vec<u16> {
+        if !self.closure_keep.gated || self.loops.is_empty() || bl.result != Type::Void {
+            return Vec::new();
+        }
+        let here = mentions_of(bl);
+        self.closure_keep
+            .owning
+            .iter()
+            .copied()
+            .filter(|t| {
+                here.get(t)
+                    .is_some_and(|&n| n > 0 && Some(&n) == self.mentions.get(t))
+                    && self.var_scope.contains_key(t)
+                    && !function.is_captured(*t)
+                    && !function.is_skip_free(*t)
+            })
+            .collect()
+    }
+
     /// `@FR-L-CapKeep` at the END OF A PASS: the statements that release what a loop body's
     /// fn-ref holds where no other name kept it.
     ///
@@ -244,25 +265,8 @@ impl Scopes<'_> {
         if !self.closure_keep.gated || self.loops.is_empty() || bl.result != Type::Void {
             return Vec::new();
         }
-        let mut here: HashMap<u16, usize> = HashMap::default();
-        for op in &bl.operators {
-            for (v, n) in var_mentions_in(op) {
-                *here.entry(v).or_insert(0) += n;
-            }
-        }
-        let dead: Vec<u16> = self
-            .closure_keep
-            .owning
-            .iter()
-            .copied()
-            .filter(|t| {
-                here.get(t)
-                    .is_some_and(|&n| n > 0 && Some(&n) == self.mentions.get(t))
-                    && self.var_scope.contains_key(t)
-                    && !function.is_captured(*t)
-                    && !function.is_skip_free(*t)
-            })
-            .collect();
+        let here = mentions_of(bl);
+        let dead = self.dead_at_pass_end(bl, function);
         // A record built INLINE (`run(fn() {…})`) has no fn-ref of its own: its only name is
         // the value the build hands to the expression around it, so it is dead at the end of
         // the block its build lies in.  (Its local is also named by the function's head
@@ -1188,6 +1192,9 @@ pub(crate) struct ClosureKeep {
     /// The `___clos_N` locals whose build lies inside a loop: only such a site builds twice in
     /// one frame, so only its records can coexist and need a hand-over (`closure_keep_handover`).
     loop_built: HashSet<u16>,
+    /// The fn-refs that end with the pass whose releases are being written
+    /// ([`Scopes::dead_at_pass_end`]): they are declared outside it and carry nothing out of it.
+    pub(super) pass_dead: Vec<u16>,
     /// The records each holder can name, read off its binds ([`records_held`]); a holder left
     /// out may name any.
     held: HashMap<u16, HashSet<u16>>,
@@ -1221,6 +1228,8 @@ impl ClosureKeep {
     /// The locals captured by a record a fn-ref can keep from one run of its build to the next
     /// (a gated frame): such records COEXIST, so each must borrow its capture and one owner
     /// slot carry the store (`owner_witness_locals`).
+    /// Only a build in a loop runs twice: records of builds outside one have a local each, and
+    /// which of them leaves is asked of the record (`capture_adoption::group_leaver_is_per_run`).
     pub(crate) fn kept_captures(&self) -> Vec<u16> {
         if !self.gated || self.one_name {
             return Vec::new();
@@ -1229,6 +1238,7 @@ impl ClosureKeep {
             .captures
             .iter()
             .filter(|(r, _, _)| self.kept_elsewhere(*r))
+            .filter(|(r, _, _)| self.loop_built.contains(r) || crate::keys::captor_leaver_off())
             .map(|(_, _, x)| *x)
             .collect();
         out.sort_unstable();
@@ -1241,6 +1251,17 @@ impl ClosureKeep {
     pub(crate) fn decides_link(&self, r: u16) -> bool {
         self.gated && !self.links.is_empty() && self.records.contains(&r)
     }
+}
+
+/// How often each variable is named in `bl`.
+fn mentions_of(bl: &Block) -> HashMap<u16, usize> {
+    let mut here: HashMap<u16, usize> = HashMap::default();
+    for op in &bl.operators {
+        for (v, n) in var_mentions_in(op) {
+            *here.entry(v).or_insert(0) += n;
+        }
+    }
+    here
 }
 
 /// The closure records each holder of `keep` can name: those its binds build, and those of the

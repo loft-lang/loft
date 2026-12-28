@@ -1466,6 +1466,38 @@ pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
       return true;
     }
   }
+  env_variable("LOFT_NO_CAPTOR_LEAVER") == null && a_name_decides_the_leaver(s, b, f, g.locals)
+}
+
+// Do the exits hand out two or more of `locals` between them, and does one of them name a fn local
+// that holds such a record on some runs only (`s2 = if p { s1 } else { outer }; s2`)?
+fn a_name_decides_the_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, locals: vector<integer>) -> boolean {
+  handed: vector<integer> = [];
+  for arm in returned_records_by_arm(s, b, f) {
+    for r in arm.items {
+      if scope_fn::has(locals, r) {
+        scope_scan::set_add(handed, r);
+      }
+    }
+  }
+  if len(handed) < 2 {
+    return false;
+  }
+  names: vector<integer> = [];
+  sources: vector<integer> = [];
+  unused: vector<integer> = [];
+  for leaf in returned_leaves(b, s, f, sources, unused) {
+    scope_free_vars::collect_return_sources(b, s, leaf, names);
+  }
+  for v in names {
+    if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !scope_fn::fn_label(f, v).starts_with("__ret_") && scope_arm_release::captured_record(f, s.def_code, v) < 0 {
+      for r in scope_arm_release::possible_records(f, s.def_code, v) {
+        if scope_fn::has(locals, r) {
+          return true;
+        }
+      }
+    }
+  }
   false
 }
 

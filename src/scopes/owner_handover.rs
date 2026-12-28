@@ -157,6 +157,23 @@ fn handover(from: Hold, to: Hold, data: &Data) -> Value {
     )
 }
 
+/// Does `op` hand the store in `from`'s owner slot back to the frame
+/// (`Scopes::owner_slot_give_back`)?  A record that stays and captures the store comes first:
+/// the frame's holder is released at the end, and nothing asks there which record still reads it.
+fn gives_back(op: &Value, from: Hold, data: &Data) -> bool {
+    let Value::If(_, then, other) = op.unspan() else {
+        return false;
+    };
+    let Value::Insert(ops) = other.unspan() else {
+        return gives_back(then, from, data);
+    };
+    matches!(ops.first().map(Value::unspan), Some(Value::Set(_, held))
+        if matches!(held.unspan(), Value::Call(d, args)
+            if *d == data.def_nr("OpGetDbRef")
+                && matches!(args[0].unspan(), Value::Var(w) if *w == from.record)
+                && matches!(args[1].unspan(), Value::Int(off) if *off == from.own)))
+}
+
 fn insert_handovers(code: &mut Value, holds: &HashMap<u16, Vec<Hold>>, data: &Data) {
     let ops = match code.unspan_mut() {
         Value::Block(bl) | Value::Loop(bl) => Some(&mut bl.operators),
@@ -168,6 +185,7 @@ fn insert_handovers(code: &mut Value, holds: &HashMap<u16, Vec<Hold>>, data: &Da
         let mut at = 0;
         while at < ops.len() {
             let mut before = Vec::new();
+            let mut place = at;
             if let Some(w) = released_record(&ops[at], data) {
                 for hs in holds.values() {
                     let Some(&from) = hs.iter().find(|h| h.record == w) else {
@@ -176,11 +194,22 @@ fn insert_handovers(code: &mut Value, holds: &HashMap<u16, Vec<Hold>>, data: &Da
                     for &to in hs.iter().filter(|h| h.record != w) {
                         before.push(handover(from, to, data));
                     }
+                    // This release's own give-back: one ahead of an earlier release is that one's.
+                    let own = ops[..at]
+                        .iter()
+                        .rposition(|op| released_record(op, data) == Some(w))
+                        .map_or(0, |r| r + 1);
+                    if let Some(back) = ops[own..at]
+                        .iter()
+                        .position(|op| gives_back(op, from, data))
+                    {
+                        place = place.min(own + back);
+                    }
                 }
             }
             let n = before.len();
             for (k, op) in before.into_iter().enumerate() {
-                ops.insert(at + k, op);
+                ops.insert(place + k, op);
             }
             at += n + 1;
         }

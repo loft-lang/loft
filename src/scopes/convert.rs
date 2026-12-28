@@ -688,7 +688,11 @@ impl Scopes<'_> {
         for &v in &scope_vars {
             self.var_mapping.remove(&v);
         }
+        if !is_return {
+            self.closure_keep.pass_dead = self.dead_at_pass_end(bl, function);
+        }
         let frees = self.free_vars(is_return, &expr, function, data, &bl.result, self.scope);
+        self.closure_keep.pass_dead.clear();
         if !is_return {
             ls.extend(self.let_go_at_pass_end(&frees, data));
         }

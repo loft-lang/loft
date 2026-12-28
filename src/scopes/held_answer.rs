@@ -31,6 +31,7 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
     }
     for &d_nr in fresh {
         fold_held_answer(data, d_nr);
+        answer_chosen_apart(data, d_nr);
         name_handed_back(data, d_nr);
     }
 }
@@ -58,6 +59,28 @@ pub(crate) fn fold_held_answer(data: &mut Data, d_nr: u32) {
     held.retain(|&r| mentions(&def.code, r) == 2);
     if !held.is_empty() {
         write(&mut data.definitions[d_nr as usize].code, &held);
+    }
+}
+
+/// `@FR-L-CapOne` — `s2 = if p { s1 } else { outer }; if early { s2 } else { outer }`: an arm that
+/// names a fn local whose closure the text cannot tell leaves by an exit of its own, as `if early {
+/// return s2; } outer` does.  One exit for both arms stood the frame's other names down for `s2`
+/// and for `outer`, and the one not answered was released by nobody.
+/// `LOFT_NO_MIXED_NAME_RELEASE=1` keeps the one exit.
+fn answer_chosen_apart(data: &mut Data, d_nr: u32) {
+    let def = data.def(d_nr);
+    if crate::keys::mixed_name_release_off()
+        || !matches!(def.def_type, DefType::Function)
+        || !matches!(def.returned().base(), Type::Function(..))
+    {
+        return;
+    }
+    let vars = def.variables();
+    if any_exit(&def.code, &mut |e| {
+        matches!(e, Value::Var(v) if !vars.is_argument(*v)
+            && super::capture_adoption::captured_record(vars, &def.code, *v).is_none())
+    }) {
+        crate::variants::exit_by_arm(&mut data.definitions[d_nr as usize].code);
     }
 }
 

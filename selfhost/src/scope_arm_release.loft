@@ -7,6 +7,7 @@ use ir;
 use ir_pass_tree;
 use scope_capture_adoption;
 use scope_capture_builds;
+use scope_closure_keep;
 use scope_fn;
 use scope_free_vars;
 use scope_get_free_vars;
@@ -33,6 +34,8 @@ pub struct ArmRelease {
   pub shared: boolean,
   // Each record that captured this one lets go of it first (`captors_let_go`).
   pub captors: vector<ir::Node>,
+  // The fn locals that may hold this record or a call's closure (`name_outlives_arm_release`).
+  pub mixed: vector<integer>,
   pub code: ir::Node,
   pub set_dbref: integer,
   pub null_ref: integer,
@@ -74,6 +77,12 @@ pub fn arm_ops(rel: ArmRelease, arm: ir::Node, f: ir::Function) -> vector<ir::No
       }
     }
   }
+  // A name that may hold a call's closure instead is released by the sweep, and lets go of this
+  // record first.
+  for h in rel.mixed {
+    held = ir::NdCall { def_nr: rel.fn_closure, args: [ir::NdVar { n: h }] };
+    ops += [ir::NdIf { cond: ir::NdCall { def_nr: rel.distinct, args: [held, ir::NdVar { n: rel.v }] }, t: ir::NdNull, f: scope_fn::v_set(h, ir::NdNull) }];
+  }
   ops += [ir::NdCall { def_nr: rel.free_ref, args: [ir::NdVar { n: rel.v }] }];
   // Released here or handed out, it is no captor's any more.
   out: vector<ir::Node> = [for op in rel.captors { op }];
@@ -102,6 +111,14 @@ pub fn chosen_closure(leaf: ir::Node, f: ir::Function, code: ir::Node) -> intege
     NdVar { n: v } => if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && captured_record(f, code, v) < 0 && len(possible_records(f, code, v)) > 1 { v } else { -1 },
     _ => -1
   }
+}
+
+// `@FR-L-CapKeep` — may fn local `h` hold record `r` of this frame on one run and, on another, a
+// closure the text does not name (`s1 = made(n); s2 = if p { fn… } else { s1 };`)?  An arm that
+// releases `r` has not released `h` then: the sweep does, by store.
+// `LOFT_NO_MIXED_NAME_RELEASE=1` takes the arm's release for the name's.
+pub fn name_outlives_arm_release(s: scope_scan::Scopes, f: ir::Function, h: integer, r: integer) -> boolean {
+  s.closure_keep.gated && env_variable("LOFT_NO_MIXED_NAME_RELEASE") == null && scope_fn::has(s.closure_keep.holders, h) && len(records_behind(f, s.def_code, h)) == 0 && scope_fn::has(possible_records(f, s.def_code, h), r)
 }
 
 // Does the exit that answers fn local `v` settle every record of this frame `v` may hold: the text
@@ -177,7 +194,7 @@ pub fn arm_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adopte
       }
     }
   }
-  ArmRelease { v: v, holders: scope_scan::list_of(released, v), slots: slots, shared: shared, captors: captors_let_go(s, b, f, v, scope_fn::NONE, [for e in released { e.v }]), code: s.def_code, set_dbref: s.ops.set_dbref, null_ref: s.ops.null_ref_sentinel, free_ref: s.ops.free_ref, distinct: s.ops.distinct_store, fn_closure: s.ops.fn_ref_closure }
+  ArmRelease { v: v, holders: scope_scan::list_of(released, v), slots: slots, shared: shared, captors: captors_let_go(s, b, f, v, scope_fn::NONE, [for e in released { e.v }]), mixed: [for h in scope_closure_keep::closure_keep_live(s, []) if name_outlives_arm_release(s, f, h, v) { h }], code: s.def_code, set_dbref: s.ops.set_dbref, null_ref: s.ops.null_ref_sentinel, free_ref: s.ops.free_ref, distinct: s.ops.distinct_store, fn_closure: s.ops.fn_ref_closure }
 }
 
 fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_capture_adoption::Adopters, o: integer, released: vector<scope_scan::VarList>, in_scope: vector<integer>, held: vector<HeldClosure>, slots: vector<SlotRule>) {

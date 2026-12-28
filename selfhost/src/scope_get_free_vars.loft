@@ -645,7 +645,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
     }
   }
   for r in local_records {
-    if !scope_fn::has(s.arm_released_records, r) {
+    if !scope_fn::has(s.arm_released_records, r) || scope_arm_release::name_outlives_arm_release(s, f, v, r) {
       arm_released = false;
     }
   }
@@ -975,6 +975,15 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     }
     if ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && (scope_fn::base(scope_fn::tp(f, ret_var)) is TyFunction) {
       scope_scan::set_add(rets, ret_var);
+    }
+    // `@FR-L-CapKeep` — a name that outlives this scope (`s`, set in a loop's pass) carries a record
+    // out of it as a return does.
+    if env_variable("LOFT_NO_CAPTOR_LEAVER") == null {
+      for h in scope_closure_keep::closure_keep_live(s, exited) {
+        if !scope_fn::is_argument(f, h) && !scope_fn::has(s.closure_keep.pass_dead, h) {
+          scope_scan::set_add(rets, h);
+        }
+      }
     }
     rets = scope_tuple_members::sorted_ints(rets);
     captors: vector<scope_capture_builds::OwnerSlots> = [];

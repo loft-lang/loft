@@ -828,6 +828,17 @@ impl Scopes<'_> {
                                 && matches!(function.tp(r).base(), Type::Function(..))
                         })
                         .collect();
+                    // `@FR-L-CapKeep` — a name that outlives this scope (`s`, set in a loop's pass)
+                    // carries a record out of it as a return does.
+                    if !crate::keys::captor_leaver_off() {
+                        let mut here: Vec<u16> = exited.iter().copied().collect();
+                        here.extend(&self.closure_keep.pass_dead);
+                        rets.extend(
+                            self.closure_keep_live(&here)
+                                .into_iter()
+                                .filter(|&h| !function.is_argument(h)),
+                        );
+                    }
                     rets.sort_unstable();
                     rets.dedup();
                     let owner = match function.tp(v).depend().as_slice() {
@@ -1554,6 +1565,9 @@ impl Scopes<'_> {
                     && local_records
                         .iter()
                         .all(|r| self.arm_released_records.contains(r))
+                    && !local_records.iter().any(|&r| {
+                        self.name_outlives_arm_release(function, data.def(self.d_nr).code(), v, r)
+                    })
                     && !crate::env_once!(
                         std::env::var_os("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN").is_some()
                     );

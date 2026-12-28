@@ -1211,7 +1211,7 @@ fn lambdas_of(function: &Function, code: &Value, c: u16) -> Vec<u16> {
 
 /// Every closure record captured fn local `c` may hold on some run: what [`captured_record`]
 /// names, and each arm of a branch and each earlier bind besides.
-fn possible_records(function: &Function, code: &Value, c: u16) -> Vec<u16> {
+pub(super) fn possible_records(function: &Function, code: &Value, c: u16) -> Vec<u16> {
     fn tails(v: &Value, work: &mut Vec<u16>, out: &mut Vec<u16>) {
         match v.unspan() {
             Value::Var(w) => work.push(*w),
@@ -2020,6 +2020,33 @@ pub(super) fn group_leaver_is_per_run(
     });
     bound.iter().any(|(&h, rs)| {
         rs.len() > 1 && (returned || !leaving_captors(data, function, d_nr, h).is_empty())
+    }) || !crate::keys::captor_leaver_off()
+        && a_name_decides_the_leaver(data, function, d_nr, &locals)
+}
+
+/// Do the exits hand out two or more of `locals` between them, and does one of them name a fn
+/// local that holds such a record on some runs only (`s2 = if p { s1 } else { outer }; s2`)?
+fn a_name_decides_the_leaver(data: &Data, function: &Function, d_nr: u32, locals: &[u16]) -> bool {
+    let code = data.def(d_nr).code();
+    let mut handed: Vec<u16> = returned_records_by_arm(data, function, d_nr).concat();
+    handed.retain(|r| locals.contains(r));
+    handed.sort_unstable();
+    handed.dedup();
+    if handed.len() < 2 {
+        return false;
+    }
+    let mut names = Vec::new();
+    for leaf in returned_leaves(data, function, code, &mut Vec::new()) {
+        collect_return_sources(leaf, data, &mut names);
+    }
+    names.iter().any(|&v| {
+        v < function.count()
+            && matches!(function.tp(v).base(), Type::Function(..))
+            && !function.label(v).starts_with("__ret_")
+            && captured_record(function, code, v).is_none()
+            && possible_records(function, code, v)
+                .iter()
+                .any(|r| locals.contains(r))
     })
 }
 

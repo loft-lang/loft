@@ -295,7 +295,11 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       s.var_mapping[v] = -1;
     }
   }
+  if !is_return {
+    s.closure_keep.pass_dead = scope_closure_keep::dead_at_pass_end(s, bl, f);
+  }
   frees = scope_free_vars::free_vars(s, b, is_return, expr, f, result, s.scope);
+  s.closure_keep.pass_dead = [];
   if !is_return {
     ls += scope_closure_keep::let_go_at_pass_end(s, frees);
   }

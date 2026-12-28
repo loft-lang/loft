@@ -880,6 +880,9 @@ pub struct ClosureKeep {
   // The records whose build lies inside a loop: only such a site builds twice in one frame, so only
   // its records can coexist and need a hand-over (`closure_keep_handover`).
   pub loop_built: vector<integer>,
+  // The fn-refs that end with the pass whose releases are being written (`dead_at_pass_end`):
+  // they are declared outside it and carry nothing out of it.
+  pub pass_dead: vector<integer>,
   // The records each holder can name, read off its binds (`records_held`); a holder left out may
   // name any.
   pub held: vector<scope_scan::VarList>
@@ -895,7 +898,7 @@ pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
     capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [],
-    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: []
+    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], pass_dead: [], held: []
   }
 }
 
@@ -921,7 +924,10 @@ pub fn kept_captures(k: ClosureKeep) -> vector<integer> {
   }
   out: vector<integer> = [];
   for ci in 0..len(k.capture_records) {
-    if kept_elsewhere(k, k.capture_records[ci]!) {
+    // Only a build in a loop runs twice; other records have a local each, and which of them leaves
+    // is asked of the record (`group_leaver_is_per_run`).
+    once = !scope_fn::has(k.loop_built, k.capture_records[ci]!) && env_variable("LOFT_NO_CAPTOR_LEAVER") == null;
+    if !once && kept_elsewhere(k, k.capture_records[ci]!) {
       scope_scan::set_add(out, k.capture_locals[ci]!);
     }
   }
@@ -2430,6 +2436,27 @@ fn lives_in_block(s: scope_scan::Scopes, here: vector<integer>, x: integer) -> b
   (here[m] ?? 0) == (s.mentions[m] ?? 0)
 }
 
+// The owning fn-refs every mention of which lies in loop body `bl`: dead at its `}`, where
+// `closure_keep_pass_end` releases what they hold.
+pub fn dead_at_pass_end(s: scope_scan::Scopes, bl: ir::Block, f: ir::Function) -> vector<integer> {
+  dead: vector<integer> = [];
+  if !s.closure_keep.gated || len(s.loops) == 0 || !((bl.result[0] ?? ir::TyVoid) is TyVoid) {
+    return dead;
+  }
+  here: vector<integer> = [];
+  for op in bl.operators {
+    mentions_into_keep(op, here);
+  }
+  for t in s.closure_keep.owning {
+    hn = if t >= 0 && t < len(here) { here[t]! } else { 0 };
+    mn = if t >= 0 && t < len(s.mentions) { s.mentions[t]! } else { -1 };
+    if hn > 0 && hn == mn && scope_scan::in_scope(s, t) && !scope_fn::is_captured(f, t) && !scope_fn::is_skip_free(f, t) {
+      dead += [t];
+    }
+  }
+  dead
+}
+
 // At the end of a loop pass, releases what a
 // body fn-ref holds where no other name kept it.  A frame backing (`__vdb_N`) that names a store
 // the record's cascade releases lets go of it first, or the frame frees it again
@@ -2444,14 +2471,7 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
   for op in bl.operators {
     mentions_into_keep(op, here);
   }
-  dead: vector<integer> = [];
-  for t in s.closure_keep.owning {
-    hn = if t >= 0 && t < len(here) { here[t]! } else { 0 };
-    mn = if t >= 0 && t < len(s.mentions) { s.mentions[t]! } else { -1 };
-    if hn > 0 && hn == mn && scope_scan::in_scope(s, t) && !scope_fn::is_captured(f, t) && !scope_fn::is_skip_free(f, t) {
-      dead += [t];
-    }
-  }
+  dead = dead_at_pass_end(s, bl, f);
   built_here: vector<integer> = [];
   for op in bl.operators {
     collect_built_here(op, s.ops.database, built_here);
@@ -3049,11 +3069,37 @@ fn handover_node(b: ir::Bundle, from: Hold, to: Hold, ops: scope_scan::Ops) -> i
   }
 }
 
+// Does `op` hand the store in `from`'s owner slot back to the frame
+// (`scope_scan::owner_slot_give_back`)?  A record that stays and captures the store comes first:
+// the frame's holder is released at the end, and nothing asks there which record still reads it.
+fn gives_back(op: ir::Node, from: Hold, ops: scope_scan::Ops) -> boolean {
+  match scope_fn::unspan(op) {
+    NdIf { t, f: other } => match scope_fn::unspan(other) {
+      NdInsert { items } => {
+        if len(items) == 0 {
+          return false;
+        }
+        match scope_fn::unspan(items[0]!) {
+          NdSet { inner } => match scope_fn::unspan(inner) {
+            NdCall { def_nr: d, args } => d == ops.get_dbref && (ir_pass_tree::var_of(args[0]!) ?? -1) == from.record && (ir_pass_tree::int_of(args[1]!) ?? -1) == from.own,
+            _ => false
+          },
+          _ => false
+        }
+      },
+      _ => gives_back(t, from, ops)
+    },
+    _ => false
+  }
+}
+
 fn rewrite_handover_ops(b: ir::Bundle, list: vector<ir::Node>, holds: vector<Hold>, caps: vector<integer>, ops: scope_scan::Ops) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for op in list {
     w = released_record(b, op);
     if w >= 0 {
+      before: vector<ir::Node> = [];
+      place = len(out);
       for c in caps {
         from_idx = -1;
         for h in holds {
@@ -3065,10 +3111,28 @@ fn rewrite_handover_ops(b: ir::Bundle, list: vector<ir::Node>, holds: vector<Hol
           from = holds[from_idx]!;
           for h in holds {
             if h.cap == c && h.record != w {
-              out += [handover_node(b, from, h, ops)];
+              before += [handover_node(b, from, h, ops)];
             }
           }
+          // This release's own give-back: one ahead of an earlier release is that one's.
+          back = -1;
+          for o in out {
+            if back < 0 && gives_back(o, from, ops) {
+              back = o#index;
+            } else if released_record(b, o) == w {
+              back = -1;
+            }
+          }
+          if back >= 0 && back < place {
+            place = back;
+          }
         }
+      }
+      if len(before) > 0 {
+        after = [for o in out[place..len(out)] { o }];
+        out = [for o in out[0..place] { o }];
+        out += before;
+        out += after;
       }
     }
     out += [insert_handovers(b, op, holds, caps, ops)];

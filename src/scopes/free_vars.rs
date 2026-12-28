@@ -117,6 +117,24 @@ impl Scopes<'_> {
             && (!function.is_argument(v) || self.is_promoted_ret_buffer(function, data, v))
     }
 
+    /// `@FR-L-CapKeep` — may fn local `h` hold record `r` of this frame on one run and, on another,
+    /// a closure the text does not name (`s1 = made(n); s2 = if p { fn… } else { s1 };`)?  An arm
+    /// that releases `r` has not released `h` then: the sweep does, by store.
+    /// `LOFT_NO_MIXED_NAME_RELEASE=1` takes the arm's release for the name's.
+    pub(super) fn name_outlives_arm_release(
+        &self,
+        function: &Function,
+        body: &Value,
+        h: u16,
+        r: u16,
+    ) -> bool {
+        self.closure_keep.gated
+            && !crate::keys::mixed_name_release_off()
+            && self.closure_keep.holders.contains(&h)
+            && super::capture_adoption::records_behind(function, body, h).is_empty()
+            && super::capture_adoption::possible_records(function, body, h).contains(&r)
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn free_vars(
         &mut self,
@@ -243,6 +261,11 @@ impl Scopes<'_> {
                         Vec::new()
                     };
                     let captors = self.captors_let_go(data, function, Some(v), u16::MAX, &by_arm);
+                    let others: Vec<u16> = self
+                        .closure_keep_live(&[])
+                        .into_iter()
+                        .filter(|&h| self.name_outlives_arm_release(function, body, h, v))
+                        .collect();
                     let release = |arm: &Value| {
                         let chosen = chosen_closure(arm, function, body);
                         let taking: Vec<u16> = holders
@@ -285,6 +308,16 @@ impl Scopes<'_> {
                                 }
                                 _ => ops.push(empty_slot),
                             }
+                        }
+                        // A name that may hold a call's closure instead is released by the sweep,
+                        // and lets go of this record first.
+                        for &h in &others {
+                            let held = Value::Call(fn_closure, vec![Value::Var(h)]);
+                            ops.push(v_if(
+                                Value::Call(distinct, vec![held, Value::Var(v)]),
+                                Value::Null,
+                                v_set(h, Value::Null),
+                            ));
                         }
                         ops.push(call("OpFreeRef", v, data));
                         // Released here or handed out, it is no captor's any more.
