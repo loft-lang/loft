@@ -130,6 +130,14 @@ impl Found {
 pub(super) fn live_as_long_as_the_holders(code: &mut Value, vars: &Function, data: &Data) {
     let mut lifts: Vec<(usize, usize, u16)> = shared_captures(code, vars, data)
         .into_iter()
+        // A vector's store has a backing local, which the frame declares: only the hooks of its
+        // elements go by its own name.
+        .filter(|(x, ..)| {
+            matches!(
+                vars.tp(*x).base(),
+                Type::Reference(..) | Type::Enum(_, true, _)
+            ) || data.type_owns_droppable_anywhere(vars.tp(*x))
+        })
         .filter_map(|(x, _, homes)| {
             let first = homes.iter().filter(|h| !h.across_a_loop);
             let home = first.min_by_key(|h| (h.depth, h.at))?;
@@ -173,7 +181,7 @@ pub(super) fn refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
         .collect()
 }
 
-/// Each struct local several builds in fields capture, with the line of the first build and where
+/// Each local several builds in fields capture, with the line of the first build and where
 /// the structs from outside its block are declared.
 fn shared_captures(code: &Value, vars: &Function, data: &Data) -> Vec<(u16, u32, Vec<Home>)> {
     if !crate::keys::shared_capture_outlives_block()
@@ -189,10 +197,6 @@ fn shared_captures(code: &Value, vars: &Function, data: &Data) -> Vec<(u16, u32,
         if held.captures.iter().filter(|o| o.local == c.local).count() > 1
             && shared.iter().all(|s| s.0 != c.local)
             && !vars.is_argument(c.local)
-            && matches!(
-                vars.tp(c.local).base(),
-                Type::Reference(..) | Type::Enum(_, true, _)
-            )
         {
             shared.push((c.local, c.line));
         }

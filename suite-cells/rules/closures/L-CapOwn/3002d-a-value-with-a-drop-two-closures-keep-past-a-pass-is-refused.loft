@@ -8,17 +8,21 @@
 // The hook has to wait for the last closure that reads the value, and which one that is is a fact
 // of the run.  A copy for each closure would run the hook once per copy.
 //
+// loft#3325: a vector of such values too.  There the hook ran twice (`a_list`) or never
+// (`from_a_call`), and `j` answered from a later pass (`left_early`).
+//
 // `main` comes first so each expectation belongs to its function.  `kept_by_one`, `in_the_pass` and
 // `reads_first` are right and carry no refusal.
 //
-// @falsified-at: 4f46e552e — interpret exit 1 -> 0, interpret expectations FAIL/4 -> 4/4, native exit 1 -> 0, native expectations FAIL/4 -> 4/4
+// @falsified-at: 4f46e552e — interpret exit 1 -> 0, interpret expectations FAIL/7 -> 7/7, native exit 1 -> 0, native expectations FAIL/7 -> 7/7
 // CHANNEL: the refusal message.
-// WITNESS: main reports none of the four refusals, and the closures read a released store.
+// WITNESS: main reports none of the seven refusals, and the closures read a released store.
 // HOLDS: nothing runs (a refusal file).
-fn main() { println("{writes(3)} {only_reads(3)} {in_one_struct(3)} {in_a_block(3)} {kept_by_one(3)} {in_the_pass(3)} {reads_first(3)}"); }
+fn main() { println("{writes(3)} {only_reads(3)} {in_one_struct(3)} {in_a_block(3)} {a_list(3)} {left_early(3)} {from_a_call(3)} {kept_by_one(3)} {in_the_pass(3)} {reads_first(3)}"); }
 
 struct D { n: integer }
 operator drop(self: D) { }
+fn some(i: integer) -> vector<D> { [D { n: i }] }
 struct H { f: fn(integer) -> integer }
 
 // @EXPECT_ERROR: closures made in this loop share `x_writes` and are kept after its pass, and releasing `x_writes` runs a `drop`
@@ -61,6 +65,39 @@ fn in_a_block(n: integer) -> integer {
   for i in 0..n {
     x_in_a_block = D { n: i };
     if i == 1 { h = H { f: fn(q: integer) -> integer { q + x_in_a_block.n } }; j = H { f: fn(q: integer) -> integer { q - x_in_a_block.n } }; }
+  }
+  h.f(90) + j.f(1)
+}
+
+// @EXPECT_ERROR: closures made in this loop share `x_a_list` and are kept after its pass, and releasing `x_a_list` runs a `drop`
+fn a_list(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x_a_list = [D { n: i }];
+    if i == 1 { h = H { f: fn(q: integer) -> integer { q + x_a_list[0]!.n } }; } j = H { f: fn(q: integer) -> integer { q + x_a_list[0]!.n } };
+  }
+  h.f(90) + j.f(1)
+}
+
+// @EXPECT_ERROR: closures made in this loop share `x_left_early` and are kept after its pass, and releasing `x_left_early` runs a `drop`
+fn left_early(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x_left_early = [D { n: i }];
+    h = H { f: fn(q: integer) -> integer { q + x_left_early[0]!.n } }; if i == 1 { break; } j = H { f: fn(q: integer) -> integer { q + x_left_early[0]!.n } };
+  }
+  h.f(90) + j.f(1)
+}
+
+// @EXPECT_ERROR: closures made in this loop share `x_from_a_call` and are kept after its pass, and releasing `x_from_a_call` runs a `drop`
+fn from_a_call(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x_from_a_call = some(i);
+    h = H { f: fn(q: integer) -> integer { q + x_from_a_call[0]!.n } }; j = H { f: fn(q: integer) -> integer { q + x_from_a_call[0]!.n } };
   }
   h.f(90) + j.f(1)
 }

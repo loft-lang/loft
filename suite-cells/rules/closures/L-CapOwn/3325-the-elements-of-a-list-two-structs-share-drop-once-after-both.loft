@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @catches: LOFT_NO_CAPTURE_OUTLIVES_BLOCK — the hook of a call's answer never runs.
+//
+// loft#3325, `@FR-H-Drop`, `@FR-L-CapOwn` — THE ELEMENTS OF A LIST THE CLOSURES OF TWO STRUCTS SHARE RUN THEIR
+// `drop` ONCE, AFTER BOTH CLOSURES WERE CALLED.
+//
+// The list is made in an `if`; the structs are from outside it.
+//
+// Axes this file MOVES: how the list is made (a literal, a call); one or two elements; whether a
+// closure writes an element; whether the block runs.  Axes it HOLDS FIXED: two structs, both of
+// this frame; no loop, where such a list is refused (`3002d`).
+//
+// @falsified-at: ba163d5d2 — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 1 assertion failures -> 0
+// CHANNEL: the asserts on the trace.
+// WITNESS: main and the switch above write no `d2` for `called`.
+// HOLDS: `literal`, `written` and the block that does not run, right on main.
+struct D { n: integer }
+operator drop(self: D) { note("d{self.n}"); }
+struct H { f: fn(integer) -> integer }
+
+fn trace() -> text { "loft_3325_trace.tmp" }
+
+fn note(s: text) {
+  had = file(trace()).content() ?? "";
+  if !file(trace()).write("{had}{s} ") { println("trace write failed"); }
+}
+
+fn some(i: integer) -> vector<D> { [D { n: i }, D { n: i + 10 }] }
+
+fn literal(n: integer) {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = [D { n: 2 }];
+    h = H { f: fn(q: integer) -> integer { q + x[0]!.n } };
+    j = H { f: fn(q: integer) -> integer { q - x[0]!.n } };
+  }
+  note("{h.f(90)} {j.f(1)}");
+}
+
+fn called(n: integer) {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = some(2);
+    h = H { f: fn(q: integer) -> integer { q + x[0]!.n } };
+    j = H { f: fn(q: integer) -> integer { q - x[1]!.n } };
+  }
+  note("{h.f(90)} {j.f(1)}");
+}
+
+fn written(n: integer) {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = [D { n: 2 }];
+    h = H { f: fn(q: integer) -> integer { x[0].n = q; q } };
+    j = H { f: fn(q: integer) -> integer { q + x[0]!.n } };
+  }
+  note("{h.f(90)} {j.f(1)}");
+}
+
+fn clear() {
+  if file(trace()).exists() && !delete(trace()) { println("trace delete failed"); }
+}
+
+fn told(run: fn(integer), n: integer) -> text {
+  clear();
+  run(n);
+  file(trace()).content() ?? ""
+}
+
+fn main() {
+  a = told(literal, 3);
+  b = told(called, 3);
+  c = told(written, 3);
+  d = told(called, 0);
+  clear();
+  assert(a == "92 -1 d2 ", "literal: {a}");
+  assert(b == "92 -11 d2 d12 ", "called: {b}");
+  assert(c == "90 91 d90 ", "written: {c}");
+  assert(d == "90 1 ", "not run: {d}");
+}

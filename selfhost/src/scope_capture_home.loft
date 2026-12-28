@@ -173,7 +173,7 @@ struct Places { lists: integer, wanted: vector<integer>, of: vector<Place> }
 // Where a holder is declared outside the block that made the value it holds.
 struct Home { depth: integer, list: integer, at: integer, across_a_loop: boolean }
 
-// A struct local several builds in fields capture, with the line of the first build and where the
+// A local several builds in fields capture, with the line of the first build and where the
 // structs from outside its block are declared.
 struct Shared { x: integer, line: integer, homes: vector<Home> }
 
@@ -184,9 +184,15 @@ struct Lift { list: integer, at: integer, x: integer }
 // declared where the first of those structs is, so the frame's release of it comes after theirs.
 // Not across a loop: a struct from outside it keeps closures of one pass, and
 // `scope_pass_handover` says what each of them reads.
-pub fn live_as_long_as_the_holders(code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+pub fn live_as_long_as_the_holders(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
   lifts: vector<Lift> = [];
   for s in shared_captures(code, f, ops.set_dbref, ops.copy_record, ops.child_rec) {
+    // A vector's store has a backing local, which the frame declares: only the hooks of its elements
+    // go by its own name.
+    own_store = match scope_fn::base(scope_fn::tp(f, s.x)) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
+    if !own_store && !type_hooks::owns_droppable(b, scope_fn::tp(f, s.x)) {
+      continue;
+    }
     first: Home? = null;
     for h in s.homes {
       if !h.across_a_loop && (first == null || h.depth < first!.depth || (h.depth == first!.depth && h.at < first!.at)) {
@@ -255,11 +261,6 @@ fn shared_captures(code: ir::Node, f: ir::Function, set_ref: integer, copy: inte
     x = c.x;
     if len([for o in taken if o.x == x { 1 }]) < 2 || len([for s in out if s.x == x { 1 }]) > 0 || scope_fn::is_argument(f, x) {
       continue;
-    }
-    match scope_fn::base(scope_fn::tp(f, x)) {
-      TyReference => {},
-      TyEnum { is_ref } => if !is_ref { continue; },
-      _ => { continue; }
     }
     out += [Shared { x: x, line: c.line, homes: [] }];
   }

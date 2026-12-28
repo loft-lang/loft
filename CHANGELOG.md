@@ -24,9 +24,10 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 ### May need a change in your code
 
 **A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
-the last closure that reads the value, and which one that is differs from run to run; today the closures
-read a value that was already released.  It is an error now: read what the closures need into a variable
-of the loop first (`s = x.n;`), or make them after the loop (loft#3002).
+the last closure that reads the value, and which one that is differs from run to run.  The closures read
+a value that was already released, and for a list of such values the hooks ran twice, or never.  It is an
+error now: read what the closures need into a variable of the loop first (`s = x.n;`), or make them
+after the loop (loft#3002, loft#3325).
 
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
@@ -886,6 +887,9 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**The elements of a list from a call run their `drop` when two closures share the list.**  With `x = made();`
+in an `if` and closures over `x` in two structs from outside it, the hooks never ran (loft#3325).
 
 **A value that two structs' closures share lives as long as those structs.**  `if c { x = Q { … };
 h = H { f: fn() { … x … } }; j = H { f: fn() { … x … } }; }` with `h` and `j` from outside the `if`
