@@ -757,7 +757,7 @@ fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
     return;
   }
   classed_ok = env_variable("LOFT_NO_CLASSED_STAND_DOWN") == null;
-  one_holders: vector<integer> = if classed_ok { scope_closure_keep::one_holder_records(b, f, s.def_code) } else { [] };
+  one_holders: vector<integer> = if classed_ok { s.closure_keep.one_holders } else { [] };
   k = len(releases) - 1;
   #decreases k
   while k >= 0 {

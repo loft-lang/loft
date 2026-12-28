@@ -1204,7 +1204,9 @@ pub fn arm_value_delivers_record(leaf: ir::Node, r: integer, f: ir::Function, co
 pub fn free_record_in_omitting_arms(op: ir::Node, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> ir::Node {
   match op {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
-    NdReturn { inner } => ir::NdReturn { inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
+    // `@FR-H-FreeTwice`: an explicit `return` was swept as it was scanned, which put this release
+    // before its value; the body's tail sweep reaches it again.
+    NdReturn { inner } => if env_variable("LOFT_NO_RETURN_ARM_SWEPT_ONCE") != null { ir::NdReturn { inner: free_record_in_omitting_arms(inner, r, f, tp, release) } } else { op },
     NdDrop { inner } => ir::NdDrop { inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
     NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: free_record_in_omitting_arms(t, r, f, tp, release), f: free_record_in_omitting_arms(e, r, f, tp, release) },
     NdBlock { block } => {

@@ -912,7 +912,10 @@ pub struct ClosureKeep {
   pub loop_built: vector<integer>,
   // The records each holder can name, read off its binds (`records_held`); a holder left out may
   // name any.
-  pub held: vector<scope_scan::VarList>
+  pub held: vector<scope_scan::VarList>,
+  // The records released on one route only (`one_holder_records`), read off the body before the
+  // scope pass changes it.
+  pub one_holders: vector<integer>
 }
 
 // Does record local `r` hold nothing after each of its builds, the closure having moved to the name
@@ -925,7 +928,7 @@ pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
     capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [],
-    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: []
+    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: [], one_holders: []
   }
 }
 
@@ -981,6 +984,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   if env_variable("LOFT_NO_CLOSURE_KEEP") != null {
     return out;
   }
+  out.one_holders = one_holder_records(b, f, code);
   out.given = scope_called_closures::given_builds(b, f, code);
   confined = pass_confined_records(b, f, code);
   mirrored = false;
@@ -1071,6 +1075,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
 fn only_given(k: ClosureKeep) -> ClosureKeep {
   out = no_closure_keep();
   out.given = k.given;
+  out.one_holders = k.one_holders;
   out
 }
 

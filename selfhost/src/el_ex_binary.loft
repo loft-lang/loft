@@ -628,7 +628,9 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // A default that halts (`?? panic("…")`, `?? exit(1)`) runs where the subject is absent, as
   // a jump does, and the coalesce is typed from the subject (@PLN179 finding 019); the first
   // pass takes every void default that way.
-  if (d.tp is TyVoid || d.tp is TyNever) && (e.first_pass || el_ex_if::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
+  // (A labelled `i#break` is an ordinary default on both passes: only the bare words are jumps.)
+  labelled = match e.p.nodes[r] { SPostfix { op: lop } => lop == "#break" || lop == "#continue", _ => false };
+  if (d.tp is TyVoid || d.tp is TyNever) && ((e.first_pass && !labelled) || el_ex_if::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
     // (A struct-enum local read first into a bind's destination borrows nothing, as at a jump.)
     if strip_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
       x.tp = el_types::with_deps(x.tp, []);

@@ -2217,7 +2217,7 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
         continue;
       }
       match atp {
-        TyReference { n: d, dep } => if v >= 0 && len(dep) > 0 {
+        TyReference { n: d } => if v >= 0 {
           vec_param = vars.vars[v]!.argument && (el_types::base(el_types::peel_link(el_vars::tp(vars, v))) is TyVector);
           rec_ok = vec_param || (el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && (el_types::base(el_vars::tp(vars, v)) is TyReference));
           if rec_ok {

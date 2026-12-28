@@ -483,7 +483,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     el::refuse(e, "a slice of a vector that is no local of plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if (tv_elem || (place && heap_elem)) && el_types::elem_name(e, elem) != "" && el_schema::wrapper_def_of(e, elem, el_types::elem_name(e, elem)) < 0 {
+  if tv_elem && el_types::elem_name(e, elem) != "" && el_schema::wrapper_def_of(e, elem, el_types::elem_name(e, elem)) < 0 {
     el_schema::make_vector_def(e, elem, el_types::elem_name(e, elem), el::pos_at(e, if e.at >= 0 { e.at } else { 0 }), true, narrow_early: false);
   }
   subj = if sv >= 0 { ir::NdVar { n: sv } } else { el_ir::unspan(x.code) };
@@ -782,18 +782,22 @@ pub fn slice_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, rhs: intege
     rr0 = match x.code { NdIter { create: rc0 } => place_root(e, rc0), _ => -1 };
     if rr0 >= 0 {
       elem = el_types::with_deps(elem, [rr0]);
-      rnm = el_types::elem_name(e, elem);
-      st = if rhs >= 0 { el_ex_vector::slice_target(e, rhs) } else { -1 };
-      // (A slice that may be absent binds a `vector<T>?`, which declares nothing.)
-      if rnm != "" && st >= 0 && el::def_nr(e, "vector<{rnm}>") < 0 && slice_null_flag(vars, x) < 0 {
-        sat = match e.p.nodes[st] { SIndex { at } => at, _ => -1 };
-        // (`at` may name the token after the `[`.)
-        if sat > 0 && !(e.p.src[sat] is LBracket) && e.p.src[sat - 1] is LBracket {
-          sat -= 1;
-        }
-        if sat >= 0 && e.p.src[sat] is LBracket {
-          el_schema::make_vector_def(e, elem, rnm, el::pos_at(e, closing_bracket(e, sat) + 1), true, narrow_early: false);
-        }
+    }
+  }
+  // (Every element kind's vector is declared by the bind, and by no slice read where it stands:
+  // `len(b.xs[0..2])` declares nothing.)
+  if e.first_pass {
+    rnm = el_types::elem_name(e, elem);
+    st = if rhs >= 0 { el_ex_vector::slice_target(e, rhs) } else { -1 };
+    // (A slice that may be absent binds a `vector<T>?`, which declares nothing.)
+    if rnm != "" && st >= 0 && el_schema::wrapper_def_of(e, elem, rnm) < 0 && slice_null_flag(vars, x) < 0 {
+      sat = match e.p.nodes[st] { SIndex { at } => at, _ => -1 };
+      // (`at` may name the token after the `[`.)
+      if sat > 0 && !(e.p.src[sat] is LBracket) && e.p.src[sat - 1] is LBracket {
+        sat -= 1;
+      }
+      if sat >= 0 && e.p.src[sat] is LBracket {
+        el_schema::make_vector_def(e, elem, rnm, el::pos_at(e, closing_bracket(e, sat) + 1), true, narrow_early: false);
       }
     }
   }

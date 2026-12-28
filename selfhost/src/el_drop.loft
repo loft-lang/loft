@@ -282,34 +282,48 @@ fn arm_drop_marks(e: el::El, h: Hook) {
     if tg < 0 {
       tg = hook;
     }
-    self_var = -1;
-    for v in el::def(e, tg).variables.variables {
-      if (v.name == "self" || v.name == "both") && self_var < 0 {
-        self_var = v#index;
-      }
+    bracket(e, tg, d.known_type, enter, leave);
+    // The except cascade is the outermost release of a record whose store a closure took over
+    // through one member: bracketed the same.
+    xh = except_hook();
+    own_x = ir::kept_hook(e.b.data, el::source_nr(e, d.source, cascade_name(e, t, xh)), t, -1);
+    xg = if own_x >= 0 { own_x } else { ir::kept_hook(e.b.data, el::def_nr(e, cascade_name(e, t, xh)), t, -1) };
+    if xg >= 0 {
+      bracket(e, xg, d.known_type, enter, leave);
     }
-    if self_var < 0 || len(el::def(e, tg).code) == 0 {
-      continue;
+  }
+}
+
+// Release `tg` of the type `known_type` opened with `OpDropEnter` and closed with `OpDropLeave`; one
+// that is bracketed already stays.
+fn bracket(e: el::El, tg: integer, known_type: integer, enter: integer, leave: integer) {
+  self_var = -1;
+  for v in el::def(e, tg).variables.variables {
+    if (v.name == "self" || v.name == "both") && self_var < 0 {
+      self_var = v#index;
     }
-    code = el::def(e, tg).code[0]!;
-    armed = match code { NdBlock { block } => match block[0]!.operators[0] ?? ir::NdNull { NdCall { def_nr: fd } => fd == enter, _ => false }, _ => false };
-    if armed {
-      continue;
-    }
-    tp = ir::NdInt { n: d.known_type };
-    first = ir::NdCall { def_nr: enter, args: [ir::NdVar { n: self_var }, tp] };
-    last = ir::NdCall { def_nr: leave, args: [ir::NdVar { n: self_var }, tp] };
-    void_block = match code { NdBlock { block } => (block[0]!.result[0] ?? ir::TyVoid) is TyVoid, _ => false };
-    if void_block {
-      bl = match code { NdBlock { block } => block[0]!, _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
-      // A cascade ending in the release of a child of its own type (released last for
-      // `@FR-R-TailSelf`) marks this record released before it, so the self-call stays its tail.
-      tail_self = match el_ir::unspan(el_ir::last(bl.operators)) { NdIf { cond: _, t: tc, f: _ } => match el_ir::unspan(tc) { NdCall { def_nr: cd } => cd == tg, _ => false }, _ => false };
-      bl.operators = if tail_self { [first] + bl.operators[..len(bl.operators) - 1] + [last, el_ir::last(bl.operators)] } else { [first] + bl.operators + [last] };
-      e.b.data.definitions[tg].code = [ir::NdBlock { block: [bl] }];
-    } else {
-      e.b.data.definitions[tg].code = [el_ir::v_block([first, code, last], ir::TyVoid, "drop_once")];
-    }
+  }
+  if self_var < 0 || len(el::def(e, tg).code) == 0 {
+    return;
+  }
+  code = el::def(e, tg).code[0]!;
+  armed = match code { NdBlock { block } => match block[0]!.operators[0] ?? ir::NdNull { NdCall { def_nr: fd } => fd == enter, _ => false }, _ => false };
+  if armed {
+    return;
+  }
+  tp = ir::NdInt { n: known_type };
+  first = ir::NdCall { def_nr: enter, args: [ir::NdVar { n: self_var }, tp] };
+  last = ir::NdCall { def_nr: leave, args: [ir::NdVar { n: self_var }, tp] };
+  void_block = match code { NdBlock { block } => (block[0]!.result[0] ?? ir::TyVoid) is TyVoid, _ => false };
+  if void_block {
+    bl = match code { NdBlock { block } => block[0]!, _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
+    // A cascade ending in the release of a child of its own type (released last for
+    // `@FR-R-TailSelf`) marks this record released before it, so the self-call stays its tail.
+    tail_self = match el_ir::unspan(el_ir::last(bl.operators)) { NdIf { cond: _, t: tc, f: _ } => match el_ir::unspan(tc) { NdCall { def_nr: cd } => cd == tg, _ => false }, _ => false };
+    bl.operators = if tail_self { [first] + bl.operators[..len(bl.operators) - 1] + [last, el_ir::last(bl.operators)] } else { [first] + bl.operators + [last] };
+    e.b.data.definitions[tg].code = [ir::NdBlock { block: [bl] }];
+  } else {
+    e.b.data.definitions[tg].code = [el_ir::v_block([first, code, last], ir::TyVoid, "drop_once")];
   }
 }
 

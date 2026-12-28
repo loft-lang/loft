@@ -2032,8 +2032,9 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
     TyTuple { elems: ee } => {
       td = el_types::tuple_def_of(e, ee);
       // (A member of a tuple a local holds, `t.0.0`, reads no record, so it makes no
-      // `__tuple<…>` type: one over a keyed collection makes its key fields immutable.)
-      if td < 0 && e.first_pass && !(el_ir::unspan(x.code) is NdTupleGet) {
+      // `__tuple<…>` type: one over a keyed collection makes its key fields immutable.  Nor does
+      // a member of a tuple literal, `(a, b).1`.)
+      if td < 0 && e.first_pass && !(el_ir::unspan(x.code) is NdTupleGet) && !(el_ir::unspan(x.code) is NdTuple) {
         td = el_types::tuple_def(e, [for em in ee { el_types::without_deps(em) }], el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));
       }
       elem_read = match el_ir::unspan(x.code) { NdCall { def_nr: xd } => el::def(e, xd).name == "OpGetVector", _ => false };
