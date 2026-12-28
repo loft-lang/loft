@@ -833,6 +833,25 @@ pub fn type_placeholder_element(e: el::El, vars: el_vars::Vars, elm: integer, in
   el_vars::set_var_type(vars, elm, typed);
 }
 
+// The `___fn_ref_tmp_N` a function value that is no local takes on the first pass, as an item of
+// a vector literal and as a member of a tuple item.
+fn mint_function_items(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) {
+  t = el_types::base(tp);
+  if t is TyFunction {
+    if !(el_ir::unspan(code) is NdVar) {
+      el_vars::set_defined(vars, el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(t, [])));
+    }
+    return;
+  }
+  members = match t { TyTuple { elems } => elems, _ => [] };
+  parts = match el_ir::unspan(code) { NdTuple { items } => items, _ => [] };
+  if len(members) == len(parts) {
+    for m in members {
+      mint_function_items(vars, parts[m#index]!, m);
+    }
+  }
+}
+
 #long "inherited"
 pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT, append: boolean = false, value: boolean = false, hinted: boolean = true, at_close: boolean = false, borrows: vector<integer> = [], typed: boolean = false, elm_made: integer = -1, seed: vector<ir::Node> = [], dest: ir::Node = ir::NdNull) -> Built {
   // What the element is declared as, or what the first item makes it where nothing declares it.
@@ -1144,12 +1163,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   in_t = elem_decl;
   // (A function value's item that is no local mints its `___fn_ref_tmp_N` on the first pass, as
   // `fn_number_write` does on the second: Rust's variables persist across passes.)
-  if e.first_pass && (el_types::base(in_t) is TyFunction || (el_types::is_unknown(in_t) && len(xs) > 0 && el_types::base(xs[0]!.tp) is TyFunction)) {
+  if e.first_pass {
     for x in xs {
-      if !(el_ir::unspan(x.code) is NdVar) {
-        ft1 = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(if el_types::base(in_t) is TyFunction { el_types::base(in_t) } else { el_types::base(x.tp) }, []));
-        el_vars::set_defined(vars, ft1);
-      }
+      mint_function_items(vars, x.code, if el_types::is_unknown(in_t) { x.tp } else { in_t });
     }
   }
   if el_types::is_unknown(in_t) {
