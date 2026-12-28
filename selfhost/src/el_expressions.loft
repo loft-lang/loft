@@ -319,7 +319,8 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     // (`OpReplaceKeyed`, as a keyed struct field takes it); a vector literal is filled in
     // record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the
     // member itself, field `u16::MAX`) — so is a vector local or a call's vector (loft#1675).
-    if !(full is TyOptional) && el_ex_base::keyed_kind(mt) && (um2 is NdTupleGet || um2 is NdBlock || um2 is NdVar || um2 is NdCall) {
+    // What a branch answers is copied whole, from whichever arm is taken.
+    if !(full is TyOptional) && el_ex_base::keyed_kind(mt) && (um2 is NdTupleGet || um2 is NdBlock || um2 is NdVar || um2 is NdCall || um2 is NdIf) {
       kkt = el_schema::keyed_type(e, mt);
       if kkt >= 0 {
         kplace = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: kkt }]);
