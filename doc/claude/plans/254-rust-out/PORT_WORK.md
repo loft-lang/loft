@@ -33,7 +33,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 |---|---|---|
 | 1 | [Bring the branch to the named base](#1-bring-the-branch-to-the-named-base) | nine files conflict, and who changed them solves them best |
 | 2 | [Every program, not a sample](#2-every-program-not-a-sample) | the changes reach 102 files and were run on a few programs each |
-| 3 | [The C writer's time](#3-the-c-writers-time) | waits for the names of the functions |
+| 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -423,11 +423,28 @@ the note.
 
 ### 3. The C writer's time
 
-Not to be started yet: `lib/loft_cgen` and `lib/loft_opt` are being measured, and the walks to change will
-be named here first.  Until this section names them, leave both libraries' walks alone.
+That loft in loft is too slow is a fault in itself, cured like a wrong answer: a program is never left out
+of the check for its time, and no limit is raised.  These three are yours.  Pieces 1 and 2 can start at
+once, before the merge above: make them on commit `2351980682` itself, and push that small cut to
+`refs/keep/porter-c-writer-time`, so that it can be joined without the rest of the branch.
 
-The aim: `scope_check_test.loft` and `store_records_test.loft` pass inside the 300 seconds the check
-gives one program, with the same C written, byte for byte.
+| Piece | Where | What it does too often | Share of the C writer |
+|---|---|---|---|
+| 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % |
+| 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % |
+| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % |
+
+Piece 3 waits: the same file has other work in hand, and its commit comes first.  Leave every other walk in
+`lib/loft_cgen` and `lib/loft_opt` alone for the same reason.
+
+After those, the programs that `SLOW_PROGRAMS` in `selfhost/bench/lil_check.py` leaves out, one at a time:
+`load_test.loft`, `op_names_test.loft` and `lifetime_report_test.loft`.  Profile the step that is slow, name
+the function before changing it, and say so in the offer, as two hands work on the same tools.  The entry
+goes when the program passes.
+
+**Done when** each piece writes the same C, byte for byte, over a shard of the corpus, with the
+processor time of `store_records_test.loft` before and after in the commit text, and `SLOW_PROGRAMS` is
+empty.  The check gives each step of a program 300 seconds.
 
 ## What others have in hand
 
