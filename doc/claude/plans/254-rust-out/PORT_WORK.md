@@ -29,7 +29,8 @@ the checks: [LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
 
 ## Who takes what
 
-Two hands work from this file, so each part has one name.  A part without your name is not yours, also
+Two hands work from this file, so each part has one name (`cloud-no-rust` has its order in
+[its own file](../../work/cloud-no-rust.md)).  A part without your name is not yours, also
 when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and one that is claimed is left.
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
