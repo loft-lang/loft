@@ -3057,21 +3057,21 @@ fn tuple_callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, 
 
 // A named callback's per-element call: a callee answering a heap value takes the hidden buffers an
 // ordinary call site fills, through `call_args` (loft#945).
-fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, elm_t: ir::TypeT) -> ir::Node? {
+fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, arg: Ex) -> ir::Node? {
   def = el::def(e, d);
   if def.def_type != el::DT_GENERIC && len(def.attributes) == 1 && !(def.attributes[0]!.typedef[0] is TyRefVar) {
-    return ir::NdCall { def_nr: d, args: [ir::NdVar { n: elm_v }] };
+    return ir::NdCall { def_nr: d, args: [arg.code] };
   }
   vars.call_at = at;
   vars.call_tok = at;
-  cr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: elm_v }], [elm_t], callback: true);
+  cr = el_ex_call::call_args(e, vars, d, [arg.code], [arg.tp], callback: true);
   vars.call_at = -2;
   if cr == null {
     return null;
   }
   match cr!.code {
     NdCall { def_nr: cd, args: ca } => if cd == d && len(ca) > 0 && !(el::def(e, cd).attributes[0]!.typedef[0] is TyRefVar) {
-      ca[0] = ir::NdVar { n: elm_v };
+      ca[0] = arg.code;
       return ir::NdCall { def_nr: cd, args: ca };
     },
     _ => {}
@@ -4257,9 +4257,11 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
     return ex(ir::NdNull, rt);
   }
   test: ir::Node = ir::NdNull;
+  // `@FR-L-Null-Tag` — a callback takes the value `S?`, which the slot holds tagged.
+  whole = ex(ir::NdVar { n: elm }, elm_t);
+  one = if in_tup { if fv >= 0 { el_ex_tuple::unbox_tuple_dbref(e, vars, whole.code, in_tup_def, in_tup_elems) ?? whole } else { whole } } else if el_ex_base::is_nullable_wrapper(e, elm_t) { el_ex_into::read_through_tag(e, vars, whole) ?? whole } else { whole };
   if fv >= 0 {
-    pcb_arg = if in_tup { (el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm }, in_tup_def, in_tup_elems) ?? ex(ir::NdVar { n: elm }, elm_t)).code } else { ir::NdVar { n: elm } };
-    test = ir::NdCallRef { var: fv, args: [pcb_arg] };
+    test = ir::NdCallRef { var: fv, args: [one.code] };
   } else if in_tup {
     pcc_tup = tuple_callback_call(e, vars, at, d, elm, in_tup_def, in_tup_elems);
     if pcc_tup == null {
@@ -4267,7 +4269,7 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
     }
     test = pcc_tup!;
   } else {
-    cc = callback_call(e, vars, at, d, elm, elm_t);
+    cc = callback_call(e, vars, at, d, one);
     if cc == null {
       return ex(ir::NdNull, rt);
     }

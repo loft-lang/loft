@@ -1904,7 +1904,6 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
 }
 
 pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
-  tbinds = [el_types::TypeBinding { holder: h, bound: bound }];
   u = el_ir::unspan(n);
   match u {
     NdCall { def_nr, args } => {

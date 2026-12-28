@@ -888,7 +888,7 @@ pub fn is_template_lambda(e: el::El, d: integer) -> boolean {
   d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_GENERIC && starts_with(ir::def_label(el::def(e, d)), "n___lambda_")
 }
 
-pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, h: integer, bound: ir::TypeT, vbinds: vector<el_types::TypeBinding>, wrap_rows: &vector<integer>) -> integer {
+pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, h: integer, bound: ir::TypeT, wrap_rows: &vector<integer>) -> integer {
   wclosed = substitute_many(e, el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, [h], [bound]);
   welem = el_types::without_deps(match el_types::base(wclosed) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
   if !e.first_pass {

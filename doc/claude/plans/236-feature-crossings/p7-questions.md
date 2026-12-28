@@ -34,14 +34,6 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 | P7-Q14 | `fn f() -> text { c: text? = null; c }`: a `text?` local answered where `text` is declared | warned, as `return c;` and an `integer?` are; a parameter after `t += "x"` too | decided: warn (`(N-Store)`) |
 | P7-Q15 | `r + f()` where `r: text?` is null and `f` does something | `f` runs, and the sum is null | decided: run it (`(E-Left)`) |
 
-## Open work
-
-- A generic over a list of records that may be absent (loft#3229): `T` is the value's type, `R?`, in
-  every parameter, and only the element of a `vector<T>` is stored with its tag (`@FR-L-Null-Tag`,
-  `@FR-G-Mono`), as the hand-written twin stores it.  The marks a template puts on the elements of
-  `vector<T?>` (`TV_ELEM_READ`, `TV_ELEM_SET`) go on those of `vector<T>` too, and an instance whose
-  `T` cannot be absent drops them.  20 of 24 rows of the matrix answer wrong today or are refused.
-
 ## Rules added
 
 - `(H-TextAppend)` in [formal/heap.md](../../formal/heap.md): `o.s += t` writes the addition behind the text the field
