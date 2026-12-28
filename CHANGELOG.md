@@ -859,6 +859,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A library's own type may have a name the standard library uses, wherever it is named.**  In a library,
+`fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
+Euler's number.  The same text as a program was accepted, and now the library is too.
+
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
 said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.
