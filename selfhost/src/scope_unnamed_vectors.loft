@@ -29,6 +29,11 @@ use scope_inline_returns;
 // The operators that answer a place inside their first argument.
 const PROJECTIONS = ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"];
 
+// `projection_ops`: does operator `name` answer a place inside its first argument?
+pub fn answers_a_place(name: text) -> boolean {
+  len([for p in PROJECTIONS if p == name { p }]) > 0
+}
+
 struct Namer {
   cascades: vector<integer>,
   count: integer,
@@ -234,7 +239,7 @@ fn name_arg(nm: &Namer, b: ir::Bundle, f: ir::Function, arg: ir::Node, inside: b
   reads_on = match scope_fn::unspan(arg) {
     NdCall { def_nr } => {
       name = ir_pass_tree::def_name(b, def_nr);
-      name == "OpGetText" || binds::loft_defined(b, def_nr) || len([for p in PROJECTIONS if p == name { p }]) > 0
+      name == "OpGetText" || binds::loft_defined(b, def_nr) || answers_a_place(name)
     },
     NdCallRef => true,
     NdIf => true,

@@ -53,7 +53,12 @@ pub(super) fn mark_borrowed_captures(
             continue;
         }
         let function = &data.def(d_nr).variables;
-        let builds = capture_build_backings(data, function, data.def(d_nr).code());
+        let mut builds = capture_build_backings(data, function, data.def(d_nr).code());
+        if let Some(read) = function.capture_builds() {
+            builds
+                .stays_beside_a_leaver
+                .clone_from(&read.stays_beside_a_leaver);
+        }
         let (mut adopters, mut never_adopted) = capture_store_adopters(data, function, &builds);
         owned_by_takeover.extend(
             never_adopted
@@ -3473,7 +3478,8 @@ pub(super) fn capture_attr_is_cascade_relevant(data: &Data, record: u32, a: usiz
 ///
 /// A record that borrows for the struct it is built in ([`handed_host_records`]) takes nothing
 /// here either: the frame outlives it and keeps each holder's release.  Nor does one over a local
-/// the frame releases by its own name (loft#3239).
+/// the frame releases by its own name (loft#3239), or one that stays while another over the same
+/// local may leave ([`stays_beside_a_leaver`]).
 pub(super) fn owner_slot_takes(
     data: &Data,
     function: &Function,
@@ -3486,7 +3492,10 @@ pub(super) fn owner_slot_takes(
     let frees_itself = function.proxy_says_owned(c)
         && function.owner_witness(c).is_none()
         && function.join_owners(c).is_empty();
-    if frees_itself || builds.handed_host.contains(&record) && crate::keys::handed_host_borrows() {
+    if frees_itself
+        || builds.handed_host.contains(&record) && crate::keys::handed_host_borrows()
+        || builds.stays_beside_a_leaver.contains(&(record, c))
+    {
         return false;
     }
     let name = function.name(c);
@@ -3499,6 +3508,209 @@ pub(super) fn owner_slot_takes(
             || holds_a_copy_in_a_loop(function, builds, c)
             || !join_arm_holders(function, builds, c).is_empty())
         && !record_adopts_capture(data, function, builds, record, a)
+}
+
+/// `@FR-L-CapOwn` — the closure records left behind on every path, each with a captured local that
+/// a record which may leave captured too: "a record left BEHIND never frees at all, so there the
+/// frame's release is the store's only one".  The one that stays borrows the local, wherever it was
+/// built, and the holder's store goes to the one that leaves, or ends with the frame on the runs
+/// that build none.
+///
+/// Only a local given its value once, outside every loop: a store a later value displaces is ended
+/// there, and the record that stays may still read it.
+///
+/// `LOFT_NO_STAYING_CLOSURE_BORROW=1` gives the store to the first of them that is built.
+pub(super) fn stays_beside_a_leaver(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    d_nr: u32,
+    code: &Value,
+) -> HashSet<(u32, u16)> {
+    let mut out = HashSet::default();
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_STAYING_CLOSURE_BORROW")) {
+        return out;
+    }
+    let records: Vec<(u16, u32)> = (0..function.next_var())
+        .filter(|&w| super::capture_builds::is_record_local(function, w))
+        .filter_map(|w| match function.tp(w).base() {
+            Type::Reference(r, _) => Some((w, *r)),
+            _ => None,
+        })
+        .collect();
+    if records.len() < 2 {
+        return out;
+    }
+    let out_of_frame = carried_out(data, function, code);
+    let leaves: Vec<bool> = records
+        .iter()
+        .map(|&(w, _)| out_of_frame.contains(&w) || record_leaves_frame(data, function, d_nr, w))
+        .collect();
+    if !leaves.contains(&true) || !leaves.contains(&false) {
+        return out;
+    }
+    for c in 0..function.count() {
+        if !function.is_captured(c) || function.is_argument(c) {
+            continue;
+        }
+        let name = function.name(c);
+        let over = |r: u32| {
+            super::capture_builds::capture_slot(data, function, r, name) != usize::MAX
+                && !records
+                    .iter()
+                    .any(|&(w, of)| of == r && builds.records_built_in_loop.contains(&w))
+        };
+        let may_leave = |r: u32| {
+            records
+                .iter()
+                .zip(&leaves)
+                .any(|(&(_, of), &leaves)| of == r && leaves)
+        };
+        if !records.iter().any(|&(_, r)| over(r) && may_leave(r)) || !assigned_once(code, c) {
+            continue;
+        }
+        out.extend(
+            records
+                .iter()
+                .filter(|&&(_, r)| over(r) && !may_leave(r))
+                .map(|&(_, r)| (r, c)),
+        );
+    }
+    out
+}
+
+/// Where a value goes: into a local or a closure record of this frame, past the frame, or nowhere.
+#[derive(Clone, Copy)]
+enum Goes {
+    Into(u16),
+    Out,
+    Nowhere,
+}
+
+/// `@FR-L-CapOwn` — the locals whose closure may leave the frame, on some path and under any name:
+/// what no one of them can carry out stays.  A name bound to another, an arm of a branch and a
+/// closure's captures are followed; a use that is not known to keep the closure here counts as
+/// carrying it out.
+fn carried_out(data: &Data, function: &Function, code: &Value) -> HashSet<u16> {
+    let mut flows: Vec<(u16, Goes)> = Vec::new();
+    closure_flows(data, code, Goes::Out, &mut flows);
+    let mut out: HashSet<u16> = HashSet::default();
+    loop {
+        let before = out.len();
+        for &(from, to) in &flows {
+            let leaves = match to {
+                Goes::Out => true,
+                Goes::Into(v) => {
+                    out.contains(&v)
+                        || function.is_argument(v)
+                        || matches!(function.tp(v), Type::RefVar(_))
+                }
+                Goes::Nowhere => false,
+            };
+            if leaves {
+                out.insert(from);
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// Can a value of this type hold a closure?
+fn may_hold_closure(tp: &Type) -> bool {
+    !matches!(
+        tp.base(),
+        Type::Void
+            | Type::Null
+            | Type::Integer(..)
+            | Type::Boolean
+            | Type::Float
+            | Type::Single
+            | Type::Character
+            | Type::Text(_)
+    )
+}
+
+/// The flows of [`carried_out`]: each local read in `n`, with where the value of `n` goes.
+fn closure_flows(data: &Data, n: &Value, goes: Goes, flows: &mut Vec<(u16, Goes)>) {
+    match n.unspan() {
+        Value::Var(v) | Value::FnRef(_, v, _) | Value::TupleGet(v, _) => flows.push((*v, goes)),
+        Value::Set(to, value) => closure_flows(data, value, Goes::Into(*to), flows),
+        Value::Return(value) => closure_flows(data, value, Goes::Out, flows),
+        Value::Drop(value) => closure_flows(data, value, Goes::Nowhere, flows),
+        Value::If(test, t, f) => {
+            closure_flows(data, test, Goes::Nowhere, flows);
+            closure_flows(data, t, goes, flows);
+            closure_flows(data, f, goes, flows);
+        }
+        Value::Block(bl) => closure_flows_in(data, &bl.operators, goes, flows),
+        Value::Insert(ops) => closure_flows_in(data, ops, goes, flows),
+        Value::Loop(bl) => closure_flows_in(data, &bl.operators, Goes::Nowhere, flows),
+        Value::Call(d, args) => {
+            let def = data.def(*d);
+            let sets = data.op_sets();
+            let into = |a: Option<&Value>| a.and_then(Value::base_var).map(Goes::Into);
+            // Where the first operand goes, and where the others do.
+            let (first, rest) = if sets.frees.contains(d) || sets.drop_functions.contains(d) {
+                (Goes::Nowhere, Goes::Nowhere)
+            } else if sets.projections.contains(d) {
+                (goes, Goes::Nowhere)
+            } else if def.name().starts_with("Op") {
+                // An operator keeps an operand in the place it writes, or answers it.
+                if sets.write_first_arg.contains(d) {
+                    (Goes::Nowhere, into(args.first()).unwrap_or(Goes::Out))
+                } else if matches!(def.returned(), Type::Void) {
+                    let other = args.iter().skip(1).find_map(|a| into(Some(a)));
+                    (
+                        other.unwrap_or(Goes::Nowhere),
+                        into(args.first()).unwrap_or(Goes::Out),
+                    )
+                } else if may_hold_closure(def.returned()) {
+                    (goes, goes)
+                } else {
+                    (Goes::Nowhere, Goes::Nowhere)
+                }
+            } else if may_hold_closure(def.returned())
+                || def
+                    .attributes()
+                    .iter()
+                    .any(|a| matches!(a.typedef, Type::RefVar(_)))
+            {
+                (Goes::Out, Goes::Out)
+            } else {
+                (Goes::Nowhere, Goes::Nowhere)
+            };
+            for (i, a) in args.iter().enumerate() {
+                closure_flows(data, a, if i == 0 { first } else { rest }, flows);
+            }
+        }
+        // What a closure's call answers may be a closure it captured.
+        Value::CallRef(f, args) => {
+            flows.push((*f, goes));
+            for a in args {
+                // The closure's own record is handed to its body, as any other argument.
+                let own = matches!(a.unspan(), Value::Call(d, of)
+                    if data.def(*d).name() == "OpFnRefClosure"
+                        && matches!(of.first().map(Value::unspan), Some(Value::Var(g)) if g == f));
+                closure_flows(data, a, if own { goes } else { Goes::Out }, flows);
+            }
+        }
+        other => other.for_each_child(&mut |c| closure_flows(data, c, Goes::Out, flows)),
+    }
+}
+
+/// [`closure_flows`] of statements, the last of which is the value.
+fn closure_flows_in(data: &Data, ops: &[Value], goes: Goes, flows: &mut Vec<(u16, Goes)>) {
+    let last = ops.len().saturating_sub(1);
+    for (i, op) in ops.iter().enumerate() {
+        closure_flows(
+            data,
+            op,
+            if i == last { goes } else { Goes::Nowhere },
+            flows,
+        );
+    }
 }
 
 /// loft#3125 — is `c`, captured by a build in a loop, bound from a place it copies (`x = v[0]!`)?
