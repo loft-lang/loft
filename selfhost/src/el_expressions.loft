@@ -808,7 +808,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     },
     _ => e.first_pass
   };
-  if boxed_call_tail {
+  // (So is an `if` or a `match` whose every arm is such a call: the first arm's buffer is renamed
+  // (`Rename`), the others keep their own (`SkipJoinArm`).)
+  boxed_call_arms = btd >= 0 && btail_syn >= 0 && (e.p.nodes[btail_syn] is SIf || e.p.nodes[btail_syn] is SMatch) && arms_call_for(e, btail_syn, btd);
+  if boxed_call_tail || boxed_call_arms {
     btd = -1;
   }
   boxed_bad = false;
@@ -2114,6 +2117,37 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   fin
+}
+
+// Does every arm under the syntax `n` end in a call, by name, of a function answering the record
+// `td`?  Asked of the syntax, so both passes give one verdict.
+fn arms_call_for(e: el::El, n: integer, td: integer) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SIf { then, other } => other != null && arms_call_for(e, then, td) && arms_call_for(e, other!, td),
+    SMatch { arms } => {
+      for a in arms {
+        body = match e.p.nodes[a] { SArm { body: ab } => ab, _ => null };
+        if body == null || !arms_call_for(e, body!, td) {
+          return false;
+        }
+      }
+      len(arms) > 0
+    },
+    SBlock { at: _ } => {
+      t = el_ex_deliver::tail_syntax(e, n);
+      t >= 0 && t != n && arms_call_for(e, t, td)
+    },
+    SParen { e: pe } => pe != null && arms_call_for(e, pe!, td),
+    SCall { f } => {
+      nm = if f == null { "" } else { match e.p.nodes[f!] { SName { name, member } => if member == "" { name } else { "" }, _ => "" } };
+      d = if nm == "" { -1 } else { el::def_nr(e, "n_{nm}") };
+      d >= 0 && match el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) { TyReference { n: rd } => rd == td, _ => false }
+    },
+    _ => false
+  }
 }
 
 // An `if` tail's candidate: the one its arms hand back where every other arm answers null

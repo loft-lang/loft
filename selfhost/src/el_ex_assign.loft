@@ -1032,6 +1032,12 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       }
     }
   }
+  // @PLN239 `@FR-F-Ret`: a `??` tail whose subject is the return buffer itself (`palt(p) ?? p`)
+  // answers the buffer on its present arm; its default is copied into it where it stands, so the
+  // tail answers the buffer on both arms (`block_result=ncc-arm-copy`).
+  if !e.first_pass && context == "return from block" && len(l) > 0 && !el::def(e, e.context).returned_ref && el::def(e, e.context).def_type != el::DT_GENERIC && env_variable("LOFT_NO_NCC_ARM_COPY") == null {
+    l = l[..-1] + [ncc_arm_copy(e, vars, l[-1]!, result)];
+  }
   // loft#1368 (`tail_is_borrowing_branch`, `@FR-F-Ret`): a record function whose tail is an
   // `if` answering two or more of its parameters binds it to a `___ret_join_N` local first, so
   // each arm is copied through its own temp and the function answers a fresh record.
@@ -4844,4 +4850,44 @@ fn owned_vec_into_buffered(e: el::El, vars: el_vars::Vars, op: text, v: integer,
   ov_op = if el_vars::tp(vars, v) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
   ov_ls += [el::cl(e, ov_op, [ir::NdVar { n: v }, ir::NdVar { n: ov_fwd }, ir::NdInt { n: ov_rec }])];
   ex(ir::NdInsert { items: ov_ls }, ir::TyVoid)
+}
+
+// The `??` block `tail` with its default arm copied into the return buffer its subject was renamed
+// onto; `tail` itself where it is another shape, or its subject is no promoted buffer.
+fn ncc_arm_copy(e: el::El, vars: el_vars::Vars, tail: ir::Node, result: ir::TypeT) -> ir::Node {
+  td = match el_types::base(result) { TyReference { n: rd } => rd, _ => el_types::struct_enum_def(el_types::base(result)) };
+  if td < 0 {
+    return tail;
+  }
+  payload = el_ex_into::nullable_payload(e, td);
+  if payload >= 0 {
+    td = payload;
+  }
+  bl = match el_ir::unspan(tail) { NdBlock { block } => if block[0].name == "ncc" && len(block[0].operators) > 0 { block[0] } else { return tail }, _ => return tail };
+  match el_ir::unspan(el_ir::last(bl.operators)) {
+    NdIf { cond, t, f } => {
+      w = match el_ir::unspan(t) { NdVar { n: tn } => tn, _ => -1 };
+      if w < 0 || el_expressions::present_tested(e, cond) != w || !promoted_buffer(e, vars, w) {
+        return tail;
+      }
+      // (The buffer tested absent on this path, so the copy needs no store test.)
+      copied = el_ex_copy::copy_arms(e, vars, f, w, td, ir::TyReference { n: td, dep: [w] });
+      if copied == null {
+        return tail;
+      }
+      el_trace::route(e, "block_result=ncc-arm-copy");
+      bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), ir::NdIf { cond: cond, t: t, f: copied! });
+      el_ir::respan(tail, ir::NdBlock { block: [bl] })
+    },
+    _ => tail
+  }
+}
+
+// `is_promoted_buffer`: is `v` the local pass 1 renamed onto this function's hidden return buffer?
+fn promoted_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if v < 0 || v >= len(vars.vars) || !vars.vars[v]!.argument || el_vars::label(vars, v) == "__retbuf" {
+    return false;
+  }
+  a = el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+  a >= 0 && el::def(e, e.context).attributes[a]!.hidden
 }
