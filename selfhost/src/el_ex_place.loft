@@ -1821,7 +1821,7 @@ pub fn vec_lit_len(e: el::El, n: integer) -> integer {
 // `__index_N` set ahead in `vars.place_setup`, in source order; null where an effect stands
 // anywhere else (the chain's root, a keyed lookup's key).  Read once, an effectful index cannot
 // address one element for the read and another for the write (loft#1825).
-fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node? {
+pub fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node? {
   lift_index_temps_where(e, vars, chain, null)
 }
 
