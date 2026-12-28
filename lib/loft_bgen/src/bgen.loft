@@ -394,7 +394,7 @@ fn fn_link(g: Gen, v: integer) -> boolean {
 }
 
 // The node under any source span: one cursor walked down the parameter, so the answer is a view
-// of `n` and nothing is copied (O-Move).  The writer asks it at every `if` and every call.
+// of `n` and nothing is copied (`@FR-O-Move`).  The writer asks it at every `if` and every call.
 fn unspan(n: ir::Node) -> ir::Node {
   at = n;
   #ends "each round steps one span down a finite tree"
