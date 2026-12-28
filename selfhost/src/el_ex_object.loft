@@ -499,7 +499,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
   froot = if !(r is NdVar) && !e.first_pass { place_root(e, r) } else { -1 };
   plain_items = el_convert::plain_scalar(el_types::base(inner)) || el_types::base(inner) is TyText;
   if !e.first_pass && !keyed && plain_items && len(items) > 0 && el_ex_into::attempt_is_dropped(e, vars) {
-    left_by_the_attempt(e, vars, items, xs, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), if r is NdVar { v } else { froot }, inner, elm);
+    left_by_the_attempt(e, vars, items, xs, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), if (r is NdVar) { v } else { froot }, inner, elm);
   } else if froot >= 0 && !el_vars::is_compiler_generated(vars, froot) && plain_items {
     froute4 = false;
     for fx in xs {
