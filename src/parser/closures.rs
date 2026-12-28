@@ -1563,20 +1563,6 @@ fn summarised_param_writes(data: &Data, fn_nr: u32) -> Option<Vec<bool>> {
 }
 
 impl Parser {
-    /// `@FR-L-CapScalar` (@C198) — is `tp`, an attribute of a closure record, a value struct
-    /// held INLINE: the record's own copy (`Reference` with no deps), or the tagged slot of a
-    /// `V?` (`__nullable<V>`)?  A shared capture is a `Reference` with the share marker.
-    pub(crate) fn inline_value_capture(&self, tp: &Type) -> bool {
-        // `@FR-N-Shape`: a `τ?` is τ's own layout, so the wrapper is peeled first.
-        match tp.base() {
-            Type::Enum(syn, true, _) => self
-                .nullable_payload_struct(*syn)
-                .is_some_and(|d| self.data.is_value_struct(d)),
-            _ => matches!(tp.base(), Type::Reference(d, deps)
-                if self.data.is_value_struct(*d) && deps.is_empty()),
-        }
-    }
-
     /// `@FR-L-CapScalar` (@C198) — a closure that reads a value struct answers the value the
     /// variable had at the build.  Where nothing can change the variable from the build on, the
     /// variable's own store holds exactly that value for as long as the closure can be called,
@@ -1629,7 +1615,7 @@ impl Parser {
                 continue;
             }
             for a in 0..self.data.attributes(rec) {
-                if self.inline_value_capture(&self.data.attr_type(rec, a)) {
+                if self.data.inline_value_capture(&self.data.attr_type(rec, a)) {
                     inline.push((*lam, self.data.attr_name(rec, a)));
                 }
             }
@@ -1675,7 +1661,7 @@ impl Parser {
                     continue;
                 }
                 let a = self.capture_attr(*lam, rec, &name);
-                if a != usize::MAX && self.inline_value_capture(&self.data.attr_type(rec, a)) {
+                if a != usize::MAX && self.data.inline_value_capture(&self.data.attr_type(rec, a)) {
                     self.data.retype_capture_attr(rec, a, shared.clone());
                 }
             }
