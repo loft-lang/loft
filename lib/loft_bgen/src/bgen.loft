@@ -379,6 +379,15 @@ fn stack_effect(g: Gen, op: integer) {
   g.position += pushed(def.returned[0] ?? ir::TyVoid) - popped;
 }
 
+// `@FR-B-Ref-Intro` (loft#3270) — is `v` a `&fn(…)` link?  Its slot holds a reference to the function
+// value, so a read of either half (the function's number at 0, the closure record at 8) goes through it.
+fn fn_link(g: Gen, v: integer) -> boolean {
+  match base(var_of(g, v).type_def[0] ?? ir::TyVoid) {
+    TyRefVar { inner } => base(inner) is TyFunction,
+    _ => false
+  }
+}
+
 // The node under any source span.
 fn unspan(n: ir::Node) -> ir::Node {
   match n {
@@ -1272,6 +1281,12 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   }
   // Each names the fn-ref VARIABLE, read in place: only its distance is written (loft#1609,
   // loft#1636).
+  if name == "OpFnRefClosure" && first >= 0 && fn_link(g, first) {
+    init_slot(g, first, "OpVarRef");
+    add_op(g, "OpGetStackRef");
+    put_u16(g.o, 8);
+    return true;
+  }
   if (name == "OpDropFnRef" || name == "OpFnRefClosure") && first >= 0 {
     at = var_pos(g, first);
     add_op(g, name);
@@ -3265,7 +3280,13 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     NdTupleGet { var, idx } => bgen_tuple::get(g, var, idx),
     NdTuplePut { var, idx, inner } => bgen_tuple::put(g, var, idx, inner),
     NdFnRefDnr { n } => {
-      init_slot(g, n, "OpVarInt");
+      if fn_link(g, n) {
+        init_slot(g, n, "OpVarRef");
+        add_op(g, "OpGetInt");
+        put_u16(g.o, 0);
+      } else {
+        init_slot(g, n, "OpVarInt");
+      }
       ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } }
     }
     _ => unwritten(g, "a node of another kind"),
