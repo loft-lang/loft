@@ -2552,36 +2552,48 @@ fn is_foreign_self_reference(e: el::El, d: integer, g: integer) -> boolean {
 // the bound arguments, in creation order, so a nested one finds its inner argument paired — as
 // Rust does before declaring the monomorph, predicting its result and ranking it — each with the
 // lexer past the call, where a tuple it closes is made (`at`, else the call at `e.at`).  A tuple or a
-// foreign self-reference closes only where the template's own types name it (loft#2546).  The
-// pairs are not carried: the port substitutes each type where it reads it (`close_open`).
+// foreign self-reference closes only where the template's own types name it (loft#2546).
 pub fn open_instance_bindings(e: el::El, g: integer, vars: vector<integer>, bounds: vector<ir::TypeT>, at: integer = -1) {
-  own = open_instances_named_by(e, g);
+  _ = closed_instances(e, g, vars, bounds, at: at);
+}
+
+// The definitions `open_instance_bindings` closes to, in creation order.
+pub fn closed_instances(e: el::El, g: integer, vars: vector<integer>, bounds: vector<ir::TypeT>, at: integer = -1) -> vector<integer> {
+  closed: vector<integer> = [];
+  own: vector<integer> = [];
+  own_known = false;
   binds: vector<TypeBinding> = [for h in vars { TypeBinding { holder: h, bound: bounds[h#index] ?? ir::TyVoid } }];
   n = len(e.b.data.definitions);
   d = 0;
   while d < n {
     if is_open_instance(e, d) {
       tuple_record = el::def(e, d).instance_of < 0;
-      if own.contains(d) || !(tuple_record || is_foreign_self_reference(e, d, g)) {
-        hit = false;
-        for a in el::def(e, d).instance_args {
-          for h in vars {
-            if type_mentions(e, a, h) {
-              hit = true;
-            }
+      hit = false;
+      for a in el::def(e, d).instance_args {
+        for h in vars {
+          if type_mentions(e, a, h) {
+            hit = true;
           }
         }
-        if hit {
+      }
+      if hit {
+        if !own_known {
+          own = open_instances_named_by(e, g);
+          own_known = true;
+        }
+        if own.contains(d) || !(tuple_record || is_foreign_self_reference(e, d, g)) {
           args = [for a in el::def(e, d).instance_args { close_open(e, a, binds) }];
           bound = if tuple_record { tuple_def(e, args, if at >= 0 { el::pos_at(e, at) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } }) } else { instance_def(e, el::def(e, d).instance_of, args) };
           if bound >= 0 && bound != d {
             binds += [TypeBinding { holder: d, bound: e.b.data.definitions[bound]!.returned[0] ?? ir::TyReference { n: bound, dep: [] } }];
+            closed += [bound];
           }
         }
       }
     }
     d += 1;
   }
+  closed
 }
 
 // The tuple shapes `t` holds, innermost first (`copy_instance_field`'s walk, reversed).

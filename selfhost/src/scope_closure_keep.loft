@@ -1078,7 +1078,7 @@ fn only_given(k: ClosureKeep) -> ClosureKeep {
 // null holds none, and a call's answer is a value of its own (`@FR-F-Ret`) unless the callee is
 // handed something that holds a closure.  Any other right-hand side may be the displaced closure (a
 // build that fills its record again, a field read, a callee handed `v`) and answers no.
-fn rhs_is_another_closure(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function) -> boolean {
+pub fn rhs_is_another_closure(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function) -> boolean {
   if env_variable("LOFT_NO_FRESH_FNREF_REBIND") != null {
     return false;
   }

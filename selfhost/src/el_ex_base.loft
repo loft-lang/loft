@@ -3163,6 +3163,10 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     if evs0 >= 0 {
       return evs0;
     }
+    // (Looked up on the first pass: a record held deeper is laid out after it.)
+    if e.first_pass {
+      return -1;
+    }
     ct0 = el_schema::content_type(e, t);
     return if ct0 >= 0 { el_schema::vector_type(e, ct0) } else { -1 };
   }

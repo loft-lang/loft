@@ -444,7 +444,8 @@ fn tuple_place(e: el::El, vars: el_vars::Vars, x: Ex, subject: integer) -> Ex? {
       if len(re) == 0 || !ref_tuple_record_ok(re) {
         return null;
       }
-      td = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], el::pos_at(e, subject));
+      // (A tuple read out of a record has its definition; one that has none lies in no place.)
+      td = el_types::tuple_def_of(e, [for m in re { el_types::without_deps(m) }]);
       rec = if td >= 0 { el_ex_link::tuple_field_record(e, el_ir::unspan(x.code), td) } else { null };
       if rec == null || place_root(e, rec!) < 0 || !el_ex_link::is_place_read_node(e, rec!) {
         return null;
@@ -2387,6 +2388,9 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   el_vars::set_skip_free(vars, elm, "collect_iterator_subject");
   cnt = el_vars::create_unique(vars, "stream_n", int_t);
   el_vars::set_defined(vars, cnt);
+  if e.first_pass {
+    el_ex_literal::vector_of(e, elem);
+  }
   setup: vector<ir::Node> = [];
   if !e.first_pass {
     // (The second pass names the vector's rows: a wrapper made this pass is laid out now,
