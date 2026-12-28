@@ -1421,7 +1421,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     // A text into a vector's text element replaces it (`OpSetTextReplace`); so does one into a
     // text field of a nullable place (a `text?` field, a field of an `R?` local), a `null` as the
     // text null.
-    if op == "=" && pb is TyText && (el_types::base(x.tp) is TyText || ((field_place || (!field_place && match rd_place { NdCall { args } => place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional, _ => false })) && x.tp is TyNull)) {
+    if op == "=" && pb is TyText && (el_types::base(x.tp) is TyText || ((field_place || (!field_place && match rd_place { NdCall { args } => place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional, _ => false }) || pt is TyOptional) && x.tp is TyNull)) {
       wt = place_write(e, rd_place, if x.tp is TyNull { el::cl(e, "OpConvTextFromNull", []) } else { x.code });
       if wt != null {
         return ex(wt!, ir::TyVoid);

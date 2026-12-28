@@ -70,7 +70,7 @@ fn answers_and_reads() {
   w = ["a", "b"]; txt(w, f) = "z"; check("tail text", "{w}", "[\"a\",\"z\"]");
   v = mk(); p = &v[grows_far(v)]; p.a = 7; check("grown far", "{len(v)} {v[1].a}", "102 7");
   v = mk(); p2 = &v[news(v)]; p2.a = 7; check("replaced", hp(v), "1 7 ");
-  v = mk(); p3 = &v[0]; p3 = v[writes1(v)]; check("written through, reads before", hp(v), "6 50 ");
+  v = mk(); p3 = &v[0]; p3 = v[writes1(v)]!; check("written through, reads before", hp(v), "6 50 ");
   n = [1, 2]; i = &n[0]; i = n[nwr(n)]; check("number through, reads before", "{n}", "[2,50]");
   w = ["a", "b"]; t = &w[0]; t = w[twr(w)]; check("text through, reads before", "{w}", "[\"b\",\"zz\"]");
   v = mk(); q = &v[f(0)].l[f(-1)]; q = 7; check("index in a list of the element", "{v[1].l}", "[7]");

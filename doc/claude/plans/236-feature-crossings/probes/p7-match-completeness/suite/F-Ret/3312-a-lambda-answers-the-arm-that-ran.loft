@@ -225,6 +225,47 @@ fn local_24() {
   check("field and list", "{a2(true)}{a2(false)}", "[8,3][3,9]");
 }
 
+fn exit_capture_ret() {
+  w = [1];
+  f = fn(c: boolean) -> vector<integer> { x = [8]; if c { return w; } x };
+  check("capture ret", "{f(true)}{f(false)}", "[1][8]");
+}
+
+fn exit_closing_ret() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; y = [9]; if c { return x; } return y; };
+  check("closing ret", "{f(true)}{f(false)}", "[8][9]");
+}
+
+fn exit_null_dfield() {
+  f = fn(c: boolean) -> vector<integer>? { b = Box2 { v: [3], o: null }; b.v };
+  check("null dfield", "{f(true)}{f(false)}", "[3][3]");
+}
+
+fn exit_null_ofield() {
+  f = fn(c: boolean) -> vector<integer>? { b = Box2 { v: [3], o: if c { [4] } else { null } }; b.o };
+  check("null ofield", "{f(true)}{f(false)}", "[4]null");
+}
+
+fn exit_null_ret() {
+  f = fn(c: boolean) -> vector<integer>? { x = [8]; y = [9]; if c { return x; } y };
+  check("null ret", "{f(true)}{f(false)}", "[8][9]");
+}
+
+fn exit_null_ret_null() {
+  f = fn(c: boolean) -> vector<integer>? { x = [8]; if c { return null; } x };
+  check("null ret null", "{f(true)}{f(false)}", "null[8]");
+}
+
+fn exit_null_ret_x_null() {
+  f = fn(c: boolean) -> vector<integer>? { x = [8]; if c { return x; } null };
+  check("null ret x null", "{f(true)}{f(false)}", "[8]null");
+}
+
+fn exit_null_local_null() {
+  f = fn(c: boolean) -> vector<integer>? { x = [8]; if c { x } else { null } };
+  check("null local null", "{f(true)}{f(false)}", "[8]null");
+}
+
 fn main() {
   field_1();
   field_2();
@@ -268,4 +309,12 @@ fn main() {
   local_22();
   local_23();
   local_24();
+  exit_capture_ret();
+  exit_closing_ret();
+  exit_null_dfield();
+  exit_null_ofield();
+  exit_null_ret();
+  exit_null_ret_null();
+  exit_null_ret_x_null();
+  exit_null_local_null();
 }

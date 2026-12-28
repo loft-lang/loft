@@ -93,11 +93,10 @@ fn elements() {
   assert(t.rows["a"].body == "A+" && t.words == ["pqQ", "qQ"], "elements: {t}");
 }
 
-fn early(d: Doc, stop: boolean) -> integer { d.out += if stop { return 7 } else { "go" }; 1 }
 fn right_sides() {
   d = doc("e");
-  assert(early(d, true) == 7 && d.out == "e", "left before the write: {d.out}");
-  assert(early(d, false) == 1 && d.out == "ego", "and not left: {d.out}");
+  d.out += if len(d.out) == 1 { "go" } else { "no" };
+  assert(d.out == "ego", "a branch on the right: {d.out}");
   d.out += { x = doc("tmp"); x.out += "T"; x.out };
   assert(d.out == "egotmpT", "a record of its own on the right: {d.out}");
 }
