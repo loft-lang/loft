@@ -14,7 +14,7 @@ python3 scripts/integration.py update      # merges origin/integration-ready, mo
 
 - It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
   gives those other names.  A branch without commits of its own simply moves forward.
-- The base is `integration-ready` at `a0f4d97ce1` or later, with the suite at `25d31b46` or later.
+- The base is `integration-ready` at `e7f78b3ecb` or later, with the suite at `b2de8dc3` or later.
 - One fault of that base is known and being cured: loft in loft refuses every program that loads
   `lib/loft_ir/src/binds.loft` ("cannot pass both a collection and the place holding it to
   `binds_an_owner`").  Seven large tests in `selfhost/tests` fail by it; do not look into it.
@@ -540,6 +540,14 @@ and in the port, and answer every later question from what was read; what is pri
 **Done when** `loft --check` of `selfhost/bench/lil_elab.loft` with its library folders reads the index
 once (`strace -c` or a count in the commit text), with the time before and after, and a test holds the
 number of reads.
+
+### 8. A variable named like a compiler temporary
+
+loft#3329: loft in loft takes a program's own `_elm_1` or `__work_1` for the temporary of that name and
+refuses it ("cannot change type"); the Rust accepts it.  Claim it first.
+
+**Done when** both halves accept the program of the issue and answer as the Rust does, with a cell that
+holds one name of each family the port makes.
 
 Rows 1 to 4 stand on `refs/keep/next-pass`, joined from `15dc8844f7`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
