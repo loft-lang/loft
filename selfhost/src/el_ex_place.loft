@@ -58,6 +58,7 @@ use diagnostics;
 use el_cell;
 use el_ex_frame_release;
 use el_ex_tail_view;
+use el_place_node;
 use el_ex_text_return;
 use el_ex_format;
 use el_ex_substitute;
@@ -1766,7 +1767,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     knr = match kplace { NdCall { args: ka } => match ka[2] ?? ir::NdNull { NdInt { n: kn } => kn, _ => -1 }, _ => -1 };
     if kbit >= 0 && knr >= 0 {
       if keyed_field_in_group(e, vars, kplace) {
-        if same_place_node(e, kplace, x.code) {
+        if el_place_node::same_place_node(e, kplace, x.code) {
           return ex(ir::NdInsert { items: [] }, ir::TyVoid);
         }
         gclears = el_ex_into::keyed_group_clear(e, vars, kplace);
@@ -2425,7 +2426,7 @@ pub fn ends_in_value(n: ir::Node) -> boolean {
 pub fn binds_inside(e: el::El, vars: el_vars::Vars, n: ir::Node, place: ir::Node) -> boolean {
   match n {
     NdSet { var, inner } => {
-      if own::is_dbref(el_types::base(el_vars::tp(vars, var))) && (same_place_node(e, inner, place) || reads_through(e, inner, place)) {
+      if own::is_dbref(el_types::base(el_vars::tp(vars, var))) && (el_place_node::same_place_node(e, inner, place) || reads_through(e, inner, place)) {
         return true;
       }
     },
@@ -4907,96 +4908,6 @@ fn assign_iter_dbref(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::Ty
     el::cl(e, "OpSetDbRef", [args[0]!, args[1]!, gv])
   ];
   ex(ir::NdInsert { items: pre_g }, ir::TyVoid)
-}
-
-fn same_place_op(e: el::El, da: integer, db: integer) -> boolean {
-  if da == db {
-    return true;
-  }
-  na = el::def(e, da).name;
-  nb = el::def(e, db).name;
-  (na == "OpGetVector" && nb == "OpGetVectorNullable") || (na == "OpGetVectorNullable" && nb == "OpGetVector")
-    || (na == "OpVectorRef" && nb == "OpVectorRefNullable") || (na == "OpVectorRefNullable" && nb == "OpVectorRef")
-}
-
-pub fn same_place_node(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
-  ua = el_ir::unspan(a);
-  ub = el_ir::unspan(b);
-  match ua {
-    NdVar { n: va } => match ub { NdVar { n: vb } => va == vb, _ => false },
-    NdInt { n: ia } => match ub { NdInt { n: ib } => ia == ib, _ => false },
-    NdCall { def_nr: da, args: aa } => match ub {
-      NdCall { def_nr: db, args: ab } => {
-        if !same_place_op(e, da, db) || len(aa) != len(ab) {
-          return false;
-        }
-        for x in aa {
-          if !same_place_node(e, x, ab[x#index]!) {
-            return false;
-          }
-        }
-        true
-      },
-      _ => false
-    },
-    _ => ua == ub
-  }
-}
-
-pub fn contains_place_node(e: el::El, n: ir::Node, target: ir::Node) -> boolean {
-  if same_place_node(e, n, target) {
-    return true;
-  }
-  match n {
-    NdSpan { pos: _, inner } => contains_place_node(e, inner, target),
-    NdCall { def_nr: _, args } => len([for x in args if contains_place_node(e, x, target) { 1 }]) > 0,
-    NdCallRef { var: _, args } => len([for x in args if contains_place_node(e, x, target) { 1 }]) > 0,
-    NdSet { var: _, inner } => contains_place_node(e, inner, target),
-    NdTuplePut { var: _, idx: _, inner } => contains_place_node(e, inner, target),
-    NdReturn { inner } => contains_place_node(e, inner, target),
-    NdDrop { inner } => contains_place_node(e, inner, target),
-    NdYield { inner } => contains_place_node(e, inner, target),
-    NdIf { cond, t, f } => contains_place_node(e, cond, target) || contains_place_node(e, t, target) || contains_place_node(e, f, target),
-    NdInsert { items } => len([for x in items if contains_place_node(e, x, target) { 1 }]) > 0,
-    NdTuple { items } => len([for x in items if contains_place_node(e, x, target) { 1 }]) > 0,
-    NdParallel { arms } => len([for x in arms if contains_place_node(e, x, target) { 1 }]) > 0,
-    NdIter { var: _, create, next, init } => contains_place_node(e, create, target) || contains_place_node(e, next, target) || contains_place_node(e, init, target),
-    NdBlock { block } => len([for x in block[0]!.operators if contains_place_node(e, x, target) { 1 }]) > 0,
-    NdLoop { block } => len([for x in block[0]!.operators if contains_place_node(e, x, target) { 1 }]) > 0,
-    _ => false
-  }
-}
-
-pub fn replace_place_node(e: el::El, n: ir::Node, target: ir::Node, src: integer) -> ir::Node {
-  if same_place_node(e, n, target) {
-    return ir::NdVar { n: src };
-  }
-  match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_place_node(e, inner, target, src) },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { replace_place_node(e, x, target, src) }] },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for x in args { replace_place_node(e, x, target, src) }] },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_place_node(e, inner, target, src) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: replace_place_node(e, inner, target, src) },
-    NdReturn { inner } => ir::NdReturn { inner: replace_place_node(e, inner, target, src) },
-    NdDrop { inner } => ir::NdDrop { inner: replace_place_node(e, inner, target, src) },
-    NdYield { inner } => ir::NdYield { inner: replace_place_node(e, inner, target, src) },
-    NdIf { cond, t, f } => ir::NdIf { cond: replace_place_node(e, cond, target, src), t: replace_place_node(e, t, target, src), f: replace_place_node(e, f, target, src) },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { replace_place_node(e, x, target, src) }] },
-    NdTuple { items } => ir::NdTuple { items: [for x in items { replace_place_node(e, x, target, src) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { replace_place_node(e, x, target, src) }] },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: replace_place_node(e, create, target, src), next: replace_place_node(e, next, target, src), init: replace_place_node(e, init, target, src) },
-    NdBlock { block } => {
-      b = block[0]!;
-      b.operators = [for x in b.operators { replace_place_node(e, x, target, src) }];
-      ir::NdBlock { block: [b] }
-    },
-    NdLoop { block } => {
-      b = block[0]!;
-      b.operators = [for x in b.operators { replace_place_node(e, x, target, src) }];
-      ir::NdLoop { block: [b] }
-    },
-    _ => n
-  }
 }
 
 // The local a compound assignment's place is rooted in — `t` of `t.1`, `t.0.x`, `t.v[2]` — or -1.

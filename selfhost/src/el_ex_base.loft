@@ -8,6 +8,7 @@ use ir;
 use syntax::*;
 use el;
 use el_ir;
+use el_place_node;
 use el_ex_copy;
 use el_ex_deliver;
 use el_length;
@@ -1560,7 +1561,7 @@ pub fn reads_through(e: el::El, n: ir::Node, place: ir::Node) -> boolean {
   match n {
     NdSpan { inner } => reads_through(e, inner, place),
     NdCall { args } => {
-      if len(args) > 0 && el_ex_place::same_place_node(e, args[0], place) {
+      if len(args) > 0 && el_place_node::same_place_node(e, args[0], place) {
         return true;
       }
       for a in args {

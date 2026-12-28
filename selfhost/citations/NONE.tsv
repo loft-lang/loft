@@ -246,6 +246,7 @@ selfhost/src/fix_choice.loft	the choice of `loft fix --apply`, which the Rust ma
 selfhost/src/lil_app_files.loft	the files a built program carries, which the Rust finds in host modules
 selfhost/src/lil_build_plan.loft	what `loft build` does, which the Rust reads in a host module
 selfhost/src/lil_doc.loft	the command `loft doc`, a host module of the Rust
+selfhost/src/el_place_node.loft	port only: two places compared and replaced in the tree
 selfhost/src/lil_html.loft	the page around a wasm module, a host module of the Rust
 selfhost/src/lil_wasm.loft	the clang and the WASI sysroot of this machine, a host module of the Rust
 selfhost/src/slot_check.loft	port only: the invariants of the slot placement, asked by its tests
