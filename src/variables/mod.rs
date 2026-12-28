@@ -2395,6 +2395,15 @@ impl Function {
         &Value::Null
     }
 
+    /// The walk of the current loop reads its source `from` out of the local `held` from here on.
+    pub fn hold_loop_value(&mut self, from: &Value, held: u16) {
+        if let Some(l) = self.loops.get_mut(self.current_loop as usize)
+            && *l.value == *from
+        {
+            *l.value = Value::Var(held);
+        }
+    }
+
     pub fn loop_value(&self, var_nr: u16) -> &Value {
         let mut c = self.current_loop;
         while c != u16::MAX {

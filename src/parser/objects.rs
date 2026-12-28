@@ -5394,7 +5394,7 @@ impl Parser {
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
             }
             self.vars.defined(for_var);
-            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
             let if_step = if self.lexer.has_token("if") {
                 let mut if_expr = Value::Null;
                 self.expression(&mut if_expr);

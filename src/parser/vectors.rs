@@ -4969,7 +4969,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
             None => Vec::new(),
         };
-        let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
+        let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
         let mut if_step = if self.lexer.has_token("if") {
             let mut if_expr = Value::Null;
             let at = self.lexer.peek().position;

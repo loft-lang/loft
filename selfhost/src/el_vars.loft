@@ -135,6 +135,34 @@ pub struct LoopSpelling {
   pub prior: integer
 }
 
+// A key range of a sorted or an index (`s[lo..hi]`, `s[lo..=hi]`, either end
+// open): its iterator `_iter_N`, started by `OpIterate(c, on, arg, keys, n, from…, n, to…)`
+// and stepped by `OpStep` — the record, or the null sentinel past the range.
+pub struct KeyRange {
+  pub iter: integer,
+  pub start: ir::Node,
+  pub coll: ir::Node,
+  pub on: integer,
+  pub arg: integer,
+  pub elem: ir::TypeT,
+  // A walk of the WHOLE collection: `x#iter_state` and `x#index`, started with no bounds.
+  pub whole: boolean = false,
+  pub idx: integer = -1,
+  // A partial key (`s[k1]` of a `sorted<T[k1, k2]>`, `parse_key`'s partial-key match): the
+  // range `k1..=k1`, its step block named "Partial key match".
+  pub partial: boolean = false,
+  // What stands before the walk's start: a call source held in `_vector_N` (`hold_loop_source`).
+  pub pre: vector<ir::Node> = [],
+  // The local that holds the walk's source, and that source (`el_ex_key_range::range_source`).
+  pub held: integer = -1,
+  pub source: ir::Node = ir::NdNull,
+  // The store type `OpRemove` takes inside a key range walk — an index's own, a sorted one's
+  // element type — and the field syntax node.
+  pub rm_tp: integer = 0,
+  pub fie: integer = -1,
+  pub ct: ir::TypeT = ir::TyVoid
+}
+
 pub struct KeyLoop {
   pub lv: integer,
   pub iter: integer,
@@ -703,6 +731,11 @@ pub struct Vars {
   // while an item is checked at an enum element; -1 elsewhere.
   pub enum_hint: integer = -1,
   pub iterable_context: boolean = false,
+  // The source a loop is about to read, whether `rev(…)` was written round it, and, when it is a
+  // key range or a partial key over any place, the walk it answered (box-of-one).
+  pub range_site: integer = -1,
+  pub range_rev: boolean = false,
+  pub range_made: vector<KeyRange> = [],
   pub wide_lit_ok: boolean = false,
   pub head_vars: vector<integer> = [],
   pub head_cells: vector<integer> = [],

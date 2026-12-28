@@ -2255,7 +2255,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let dep = self.container_dep(code, &t);
             self.pending_key_facts = std::mem::take(&mut key_facts);
             self.parse_key(code, &t, &key_types);
-            if let Some(cv) = dep {
+            if let Some(cv) = Self::held_range_source(code).or(dep) {
                 elm_type = elm_type.depending(cv);
             }
             // See the Hash/Radix arm above; the lookup result is nullable.
@@ -4414,6 +4414,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 }
             }
             let iter = self.create_unique("iter", &crate::data::I64);
+            let mut walked = typedef.clone();
+            let bind = self.hold_range_source(code, &mut walked);
+            let typedef = &walked;
             // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
             self.range_walks
                 .insert((self.context, iter), typedef.clone());
@@ -4472,7 +4475,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             ls.push(Value::Int(nr as i32));
             ls.append(&mut key);
-            let start = v_set(iter, self.cl("OpIterate", &ls));
+            let mut start = v_set(iter, self.cl("OpIterate", &ls));
+            if let Some(bind) = bind {
+                start = Value::Insert(vec![bind, start]);
+            }
             let mut ls = vec![Value::Var(iter)];
             self.fill_iter(&mut ls, code, typedef, false, inclusive);
             // S16b: annotate the step-block with the element type, not the collection type,
@@ -4512,6 +4518,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             let inclusive = true;
             let iter = self.create_unique("iter", &crate::data::I64);
+            let mut walked = typedef.clone();
+            let bind = self.hold_range_source(code, &mut walked);
+            let typedef = &walked;
             // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
             self.range_walks
                 .insert((self.context, iter), typedef.clone());
@@ -4528,7 +4537,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 ls.push(Value::Int(nr as i32));
                 ls.extend(from_key);
             }
-            let start = v_set(iter, self.cl("OpIterate", &ls));
+            let mut start = v_set(iter, self.cl("OpIterate", &ls));
+            if let Some(bind) = bind {
+                start = Value::Insert(vec![bind, start]);
+            }
             let mut ls = vec![Value::Var(iter)];
             {
                 let loop_nr = self.vars.start_loop();

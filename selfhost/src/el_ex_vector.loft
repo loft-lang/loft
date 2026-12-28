@@ -297,7 +297,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return ex(el_ir::v_block(before + [copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
   }
   if !(el_types::base(x.tp) is TyText) {
-    krs = keyed_range_slice(e, vars, x, at, lo, hi, inclusive);
+    krs = keyed_range_slice(e, vars, n, x, at, lo, hi, inclusive);
     if krs != null {
       return krs!;
     }
@@ -1260,10 +1260,13 @@ fn coordinate_range(e: el::El, n: integer, lo: vector<integer>) -> boolean {
   marked || (len(lo) == 1 && e.p.nodes[lo[0]] is STupleLit)
 }
 
-fn keyed_range_slice(e: el::El, vars: el_vars::Vars, x: Ex, at: integer, lo: vector<integer>, hi: vector<integer>, inclusive: boolean) -> Ex? {
+fn keyed_range_slice(e: el::El, vars: el_vars::Vars, n: integer, x: Ex, at: integer, lo: vector<integer>, hi: vector<integer>, inclusive: boolean) -> Ex? {
   bt = el_types::base(x.tp);
   if !(bt is TySorted || bt is TyIndex || bt is TyHash || bt is TyRadix) {
     return null;
+  }
+  if (bt is TySorted || bt is TyIndex) && vars.iterable_context && vars.range_site == n {
+    return el_ex_key_range::range_source(e, vars, n, x);
   }
   el_d = el_types::keyed_elem(bt);
   names = el_types::key_names(bt);
@@ -1300,6 +1303,10 @@ fn keyed_range_slice(e: el::El, vars: el_vars::Vars, x: Ex, at: integer, lo: vec
     }
   }
   if vars.iterable_context {
+    // (The bounds have no walk here to stand in: never answered as the whole collection.)
+    if !e.first_pass && (bt is TySorted || bt is TyIndex) {
+      el::refuse(e, "a key range read as something other than a loop's source");
+    }
     return ex(x.code, bt);
   }
   ex(ir::NdNull, if el_d >= 0 { ir::TyReference { n: el_d, dep: [] } } else { ir::TyNever })
@@ -1375,7 +1382,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   }
   if ranged && limit == null {
     inc_idx = match e.p.nodes[written] { SIndex { inclusive: inc0 } => inc0, _ => false };
-    krs2 = keyed_range_slice(e, vars, x, at, keys, hi, inc_idx);
+    krs2 = keyed_range_slice(e, vars, written, x, at, keys, hi, inc_idx);
     if krs2 != null {
       return krs2!;
     }
@@ -1993,6 +2000,10 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   names = el_types::key_names(ct);
   if len(keys) != len(names) {
     if (ct is TyIndex || ct is TySorted) && len(names) > 1 && len(keys) > 0 && len(keys) < len(names) {
+      part = vars.range_site >= 0 && match e.p.nodes[vars.range_site] { SIndex { at: pat, keys: pks } => pat == at && len(pks) == len(keys), _ => false };
+      if part && vars.iterable_context {
+        return el_ex_key_range::range_source(e, vars, vars.range_site, x);
+      }
       pk_d0 = el_types::key_bearing_def(e, el_d);
       for pk_e in keys {
         pk_a0 = attr_nr(el::def(e, pk_d0), names[pk_e#index] ?? "");

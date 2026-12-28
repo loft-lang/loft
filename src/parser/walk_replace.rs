@@ -33,6 +33,10 @@ fn const_u16(v: Option<&Value>) -> Option<u16> {
     }
 }
 
+/// The collection a walk reads, its type, the state variable of a keyed range, and the local that
+/// holds the source of one (`Parser::hold_range_source`).
+pub(crate) type WalkSource = (Value, Type, Option<u16>, Option<u16>);
+
 impl Parser {
     /// Extract a [`ReplacePlace`] from `node`.  Fallback `_ => None`: a literal or non-projection
     /// call answers a fresh or computed value, not an assignable place in a frame variable, so no
@@ -248,11 +252,7 @@ impl Parser {
 
     /// Resolve the underlying collection expression, collection `Type`, and optional keyed-range
     /// `OpIterate` state variable before walk lowering wraps `expr` into a temp, snapshot or `Iter`.
-    pub(crate) fn extract_walk_source(
-        &self,
-        expr: &Value,
-        in_type: &Type,
-    ) -> Option<(Value, Type, Option<u16>)> {
+    pub(crate) fn extract_walk_source(&self, expr: &Value, in_type: &Type) -> Option<WalkSource> {
         if let Value::Iter(_, init, next, _) = expr.unspan() {
             if let Value::Block(bl) = next.unspan()
                 && bl.name == "Vector Index"
@@ -265,12 +265,22 @@ impl Parser {
                 let deps = self
                     .replace_place_of(&sub)
                     .map_or_else(Deps::none, |p| Deps::frame1(p.root));
-                return Some((sub, Type::Vector(Box::new(elm), deps), None));
+                return Some((sub, Type::Vector(Box::new(elm), deps), None, None));
             }
             if let Some((sv, sub)) = find_keyed_range_iterate(init, &self.data)
                 && let Some(ktp) = self.range_walks.get(&(self.context, sv))
             {
-                return Some((sub, ktp.peel_link().clone(), Some(sv)));
+                // The place the walk reads is the one its source names, not the local that holds
+                // it (`hold_range_source`).
+                let held = Self::held_range_source(expr);
+                let sub = match (held, init.unspan()) {
+                    (Some(_), Value::Insert(ops)) => match ops.first().map(Value::unspan) {
+                        Some(Value::Set(_, source)) => (**source).clone(),
+                        _ => sub,
+                    },
+                    _ => sub,
+                };
+                return Some((sub, ktp.peel_link().clone(), Some(sv), held));
             }
             return None;
         }
@@ -281,11 +291,11 @@ impl Parser {
                 "n_spatial_range" | "n_trie_prefix"
             )
         {
-            return Some((args[0].clone(), in_type.peel_link().clone(), None));
+            return Some((args[0].clone(), in_type.peel_link().clone(), None, None));
         }
         let peeled = in_type.peel_link();
         if matches!(peeled.base(), Type::Vector(..)) || crate::data::is_keyed(peeled.base()) {
-            return Some((expr.clone(), peeled.clone(), None));
+            return Some((expr.clone(), peeled.clone(), None, None));
         }
         None
     }
@@ -334,7 +344,7 @@ impl Parser {
 
     #[must_use]
     pub(crate) fn build_walk_rewrite(
-        walk_src: Option<(Value, Type, Option<u16>)>,
+        walk_src: Option<WalkSource>,
         held_var: Option<u16>,
         scratch_var: u16,
         iter_var: u16,
@@ -342,7 +352,7 @@ impl Parser {
         for_var: u16,
         step_var: u16,
     ) -> Option<WalkRewrite> {
-        let (sub_expr, coll_tp, range_sv) = walk_src?;
+        let (sub_expr, coll_tp, range_sv, range_held) = walk_src?;
         if scratch_var != u16::MAX {
             Some(WalkRewrite::Snapshot {
                 scratch_var,
@@ -350,7 +360,7 @@ impl Parser {
                 for_var,
                 step_var,
             })
-        } else if let Some(hv) = held_var {
+        } else if let Some(hv) = held_var.or(range_held) {
             Some(WalkRewrite::Held {
                 held_var: hv,
                 coll_tp,
@@ -392,7 +402,8 @@ impl Parser {
         if self.first_pass || self.default {
             return;
         }
-        let Some((sub, coll_tp, range_sv)) = self.extract_walk_source(src_expr, src_tp) else {
+        let Some((sub, coll_tp, range_sv, range_held)) = self.extract_walk_source(src_expr, src_tp)
+        else {
             return;
         };
         let Some(place) = self.replace_place_of(&sub) else {
@@ -401,7 +412,7 @@ impl Parser {
         if self.compilers_own_source(place.root) {
             return;
         }
-        let rewrite = if let Some(held_var) = held {
+        let rewrite = if let Some(held_var) = held.or(range_held) {
             WalkRewrite::Held { held_var, coll_tp }
         } else if let Value::Set(scratch_var, _) = fill.unspan() {
             WalkRewrite::Snapshot {
