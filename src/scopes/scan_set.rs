@@ -2806,7 +2806,7 @@ impl Scopes<'_> {
         }
         if let Some(&w) = self.owner_witness.get(&v) {
             let kind = self.witness_kind(value, v, ov, function, data);
-            let kind = self.kind_past_moved_literals(kind, v, ov);
+            let kind = self.kind_past_moved_literals(kind, v, ov, &set_value, function, data);
             let plain_release = release_witness(w, self.witness_hook(function, data, v, w), data);
             let guarded_release = v_if(
                 Value::Call(
@@ -3654,8 +3654,17 @@ impl Scopes<'_> {
     /// into `v` are left out of the temps that may hold the store.  Such a buffer is reset behind
     /// the bind (`pair_adopted_literal_buffers`), so the witness takes the literal's store: read as
     /// still held by its buffer, the store had no owner and leaked at the next rebind.  A bind whose
-    /// every store sat in moved buffers is `Other` before them.
-    fn kind_past_moved_literals(&self, kind: WitnessSet, v: u16, ov: u16) -> WitnessSet {
+    /// every store sat in temps is `Other` before them: the temps of its scanned value that did
+    /// not move (another arm's lifted call) still release their own store.
+    fn kind_past_moved_literals(
+        &self,
+        kind: WitnessSet,
+        v: u16,
+        ov: u16,
+        scanned: &Value,
+        function: &Function,
+        data: &Data,
+    ) -> WitnessSet {
         if !self.literal_moves.contains(&ov) && !self.literal_moves.contains(&v) {
             return kind;
         }
@@ -3671,7 +3680,13 @@ impl Scopes<'_> {
                 if self.moved_buffer.is_some_and(|(local, _)| local == ov)
                     || self.moved_temps.iter().any(|&(local, _)| local == ov) =>
             {
-                WitnessSet::MintUnless(Vec::new())
+                match super::witness::delivering_temps(scanned, function, data) {
+                    Some((mut temps, _)) => {
+                        temps.retain(|&t| !moved(t));
+                        WitnessSet::MintUnless(temps)
+                    }
+                    None => WitnessSet::Other,
+                }
             }
             kept => kept,
         }
@@ -4068,9 +4083,14 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16>
                 }
             }
             Value::Block(b) => {
-                if b.name == crate::parser::Parser::JOIN_ARM_OWNER
-                    && let Some(&Value::Var(h)) = b.operators.last().map(Value::unspan)
+                // The record a literal or the copy of a borrowed answer stands in is such an
+                // owner, unless it is the local itself.
+                if let Some(&Value::Var(h)) = b.operators.last().map(Value::unspan)
                     && !function.is_skip_free(h)
+                    && (b.name == crate::parser::Parser::JOIN_ARM_OWNER
+                        || matches!(b.name, "Object" | "materialized_view_return")
+                            && function.label(h).starts_with("__")
+                            && !crate::keys::moved_arm_store_off())
                 {
                     arms.push(h);
                 }

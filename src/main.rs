@@ -10895,6 +10895,17 @@ fn main() {
                 eprintln!("{e}");
                 std::process::exit(1);
             });
+            app_files::refuse_signing_files(
+                std::path::Path::new(&program_dir),
+                "loft.toml: [[embed]]",
+                files
+                    .iter()
+                    .map(|f| (f.page_path.as_str(), f.source.as_path())),
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            });
             embeds_declared = !files.is_empty();
             loft::html_embed::base_fs_js(&files).unwrap_or_else(|e| {
                 eprintln!("{e}");

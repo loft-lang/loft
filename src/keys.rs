@@ -4007,6 +4007,12 @@ pub fn held_answer_in_place() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HELD_ANSWER_IN_PLACE"))
 }
 
+/// `LOFT_NO_MOVED_ARM_STORE=1` — a local that takes a `??` leaves the literal in the arm beside it to
+/// that literal's own buffer, and still borrows from the temps it took (`@FR-H-Move`).
+pub fn moved_arm_store_off() -> bool {
+    crate::env_once!(env_set("LOFT_NO_MOVED_ARM_STORE"))
+}
+
 /// `LOFT_NO_HAND_BACK_NAME=1` — a call at an exit that may hand back a closure the frame names keeps
 /// no name for its answer, and the frame's release of that closure frees it (`@FR-L-CapOwn`).
 #[must_use]

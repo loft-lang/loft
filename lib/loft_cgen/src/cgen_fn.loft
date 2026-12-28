@@ -7,7 +7,6 @@
 // (doc/claude/plans/91-self-host/12-c-generator.md § The function writer).  A function in, the
 // C definition of its body (`<name>__fr`) out, byte for byte as the Rust writer writes it — or
 // a refusal that names the first construct this writer does not carry, never another body.
-//
 // The function writer of `@I68`, the native C99 generator.
 //
 // Carried: a function whose parameters and locals are 64-bit integers and booleans, answering
