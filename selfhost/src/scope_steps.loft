@@ -88,7 +88,7 @@ fn hold_results(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Functi
       if !(scope_fn::base(given) is TyVector) {
         return n;
       }
-      tp = scope_inline_returns::reopt(given is TyOptional, scope_inline_returns::with_deps(scope_inline_returns::peeled(given), []));
+      tp = scope_inline_returns::reopt(given is TyOptional, scope_inline_returns::with_deps(scope_fn::peeled(given), []));
       holder = scope_scan::new_buffer_var(s, f, tp);
       if !scope_fn::has(f.inline_refs, holder) {
         f.inline_refs += [holder];

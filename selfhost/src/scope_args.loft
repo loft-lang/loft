@@ -408,7 +408,7 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
     if bound != scope_fn::NONE && bound >= 0 {
       return no_bind();
     }
-    return ArmBind { kind: 1, tp: scope_inline_returns::reopt(given! is TyOptional, scope_inline_returns::with_deps(scope_inline_returns::peeled(given!), [])), elem: 0 };
+    return ArmBind { kind: 1, tp: scope_inline_returns::reopt(given! is TyOptional, scope_inline_returns::with_deps(scope_fn::peeled(given!), [])), elem: 0 };
   }
   d = b.data.definitions[d_nr];
   if d == null || !binds::loft_defined(b, d_nr) {
