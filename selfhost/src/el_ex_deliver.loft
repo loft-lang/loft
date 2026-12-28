@@ -2462,6 +2462,10 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
       if len(bl.operators) == 0 {
         return n;
       }
+      // (A template lambda's read of a capture is one value, copied in as the read it becomes.)
+      if el_ex_base::reads_a_capture_whole(e, n) {
+        return ir::NdInsert { items: el_ex_base::copy_view_into(e, b, n, rec) + [b] };
+      }
       if bl.name == "Vector" && literal_backing_store(bl) >= 0 {
         // `@FR-H-DropOnce` — an accumulator that lost its deps names no backing to free; the
         // block that built it does, and the elements are the buffer's from here on.
