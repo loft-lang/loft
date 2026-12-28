@@ -19,6 +19,9 @@ git fetch origin && git show origin/tuxedo-merger:doc/claude/work/<your branch>.
   their order.  Do not edit it: say what is done in your commits, and the row goes at the join.
 - **The base**: `git fetch origin && git merge origin/tuxedo-merger`.  Always a merge, never a rebase, and not
   `main`, which is behind.  Do it before each new row.
+- **For now**: a `lil_elab` built from the newest base ends on every program with "a store was freed twice".  A
+  cure is being made; until this line is gone, take that message as this fault and not as yours, and check the
+  port with a tool built before `97e532550e`, or by its type check.
 - **Offer a cut** when one or more rows are finished: push your own branch, with a line in the message of the
   last commit.  Only what has that line is joined, up to that commit:
 
