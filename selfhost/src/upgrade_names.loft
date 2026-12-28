@@ -5,7 +5,7 @@
 // default the program computes (`upgrade_names::fill_name`) and what calls an `upgrade` routine
 // (`upgrade_names::routine_name`).  And which functions the compiler wrote a sandboxed one is judged
 // with (`sandbox::referenced_defs`, `@FR-Cap-Safe`, `@FR-L-Upgrade-Routine`).
-// Part of the sandbox policy and its enforcement (`@I82`).
+// Part of the store upgrade (`@I70`) and of the sandbox policy and its enforcement (`@I82`).
 
 use ir;
 use el;
