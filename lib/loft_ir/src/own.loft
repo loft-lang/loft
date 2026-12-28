@@ -1251,6 +1251,45 @@ pub fn view_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> bo
   view_roots(b, arg, out, false)
 }
 
+// The value `n` gives variable `v`, where it is `v`'s assignment.
+fn set_value(n: ir::Node, v: integer) -> ir::Node? {
+  match n {
+    NdSpan { pos: _, inner } => set_value(inner, v),
+    NdSet { var, inner } => if v >= 0 && var == v { inner } else { null },
+    _ => null
+  }
+}
+
+// The value `f()!` checks and answers, `{ w = f(); if absent(w) { … }; w }`, where its block hands
+// it on instead of owning it (`hand_over_discharged`, loft#3252): as an arm it is `f()`.  Null for
+// a block that answers a variable or a store it keeps.
+pub fn discharged_value(n: ir::Node) -> ir::Node? {
+  match n {
+    NdSpan { pos: _, inner } => discharged_value(inner),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if block[0].name != "ncr" || len(ops) == 0 {
+        return null;
+      }
+      tail = var_of(ops[len(ops) - 1]!) ?? -1;
+      held: vector<integer> = [];
+      depend(block[0].result[0] ?? ir::TyVoid, held);
+      if has(held, tail) {
+        return null;
+      }
+      // (An argument of the call lifted out of it stands before the assignment.)
+      for op in ops {
+        val = set_value(op, tail);
+        if val != null && !is_null_node(val!) {
+          return val;
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
 // `view_root_slots` for a CALL ARGUMENT, read after the
 // call: a join arm's owning call has put its value in its frame buffer by then, and an
 // argument's block or insert has run, so its last operator names its value.
@@ -1349,22 +1388,29 @@ fn visible_index(d: ir::Definition, callee_base: integer) -> integer {
   r
 }
 
+// The argument (its position) a call gives the callee's parameter `callee_base`; -1 where the
+// caller passes none a witness could name.
+fn lent_arg(b: ir::Bundle, callee_d: integer, callee_base: integer, caller_args: vector<ir::Node>) -> integer {
+  def = b.data.definitions[callee_d]!;
+  if callee_base == MAX || callee_base >= len(def.attributes) {
+    return -1;
+  }
+  at = def.attributes[callee_base]!;
+  if at.hidden && !is_synth_buffer(attr_label(at)) {
+    return -1;
+  }
+  i = visible_index(def, callee_base);
+  if i >= len(caller_args) { -1 } else { i }
+}
+
 // `Err(arg)` of `structural_arg_base`: the argument is a call only the oracle can root.
 const ARG_IS_CALL = -2;
 
 // A base, MAX for none, or ARG_IS_CALL for
 // the `Err(arg)` whose argument sits at `visible_index`.
 fn structural_arg_base(b: ir::Bundle, callee_d: integer, callee_base: integer, caller_args: vector<ir::Node>) -> integer {
-  def = b.data.definitions[callee_d]!;
-  if callee_base == MAX || callee_base >= len(def.attributes) {
-    return MAX;
-  }
-  at = def.attributes[callee_base]!;
-  if at.hidden && !is_synth_buffer(attr_label(at)) {
-    return MAX;
-  }
-  i = visible_index(def, callee_base);
-  if i >= len(caller_args) {
+  i = lent_arg(b, callee_d, callee_base, caller_args);
+  if i < 0 {
     return MAX;
   }
   roots: vector<integer> = [];
@@ -2052,6 +2098,15 @@ fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<
   callee_base = base_of(callee_own)!;
   if returns_one_of_several_args(b, callee_d) {
     return Join { base: MAX };
+  }
+  // An argument that holds no store lends none: the join's other side, what the callee makes, is
+  // then the whole of the answer.
+  if is_join(callee_own) {
+    i = lent_arg(b, callee_d, callee_base, caller_args);
+    roots: vector<integer> = [];
+    if i >= 0 && view_root_slots(b, caller_args[i]!, roots) && len(roots) == 0 {
+      return Owned;
+    }
   }
   base = caller_arg_base(b, st, callee_d, callee_base, caller_args, func, defs);
   if is_join(callee_own) { Join { base: base } } else { Borrowed { base: base } }

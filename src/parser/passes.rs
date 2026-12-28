@@ -820,10 +820,19 @@ impl Parser {
         let pending = std::mem::take(&mut self.pending_tuple_args);
         for (context, callee, index, local) in pending {
             let d = self.data.def_nr(&callee);
-            if d == u32::MAX {
-                continue;
-            }
-            let Some(param) = self.data.def(d).attributes().get(index) else {
+            // (A name with several definitions: one that links the argument is enough, since the
+            // choice between them may be made at run time, loft#3259.)
+            let callees = if d == u32::MAX {
+                self.data
+                    .overload_routines(callee.strip_prefix("n_").unwrap_or(&callee))
+            } else {
+                vec![d]
+            };
+            let Some(param) = callees
+                .iter()
+                .filter_map(|&c| self.data.def(c).attributes().get(index))
+                .find(|p| d != u32::MAX || matches!(p.typedef.base(), Type::RefVar(_)))
+            else {
                 continue;
             };
             let mut record_elems = None;

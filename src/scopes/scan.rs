@@ -946,7 +946,14 @@ impl Scopes<'_> {
                     let borrowed = if is_read && crate::data::is_scalar(&bl.result) {
                         HashSet::default()
                     } else {
-                        Self::result_borrow_roots(&ls, data)
+                        Self::result_borrow_roots(
+                            &ls,
+                            crate::parser::vectors::is_keyed(bl.result.base())
+                                && !crate::env_once!(
+                                    std::env::var_os("LOFT_NO_KEYED_ARGUMENT_HOIST").is_some()
+                                ),
+                            data,
+                        )
                     };
                     // A `??` temp whose home lies further out (a `read` block's) is carried
                     // out whether or not this block's result borrows it.
@@ -1993,7 +2000,7 @@ impl Scopes<'_> {
     /// (`__ncc_N = OpGetVectorNullable(OpGetField(tmp, …))`), so a var is resolved
     /// through its in-block assignment before being reported.  Assigned a branch, it may point
     /// into what any arm delivers (`__ncc_N = if … { __lift_N = e; __lift_N } else { null }`).
-    fn result_borrow_roots(ops: &[Value], data: &Data) -> HashSet<u16> {
+    fn result_borrow_roots(ops: &[Value], keyed: bool, data: &Data) -> HashSet<u16> {
         // var -> what its assignment points into, for Sets seen in this block.
         let mut from: HashMap<u16, Vec<u16>> = HashMap::default();
         for op in ops {
@@ -2002,7 +2009,14 @@ impl Scopes<'_> {
                 super::witness::value_tails(rhs, &mut tails);
                 let into: Vec<u16> = tails
                     .into_iter()
-                    .filter_map(|t| Self::borrow_root(t, data))
+                    .flat_map(|t| {
+                        let answered = if keyed {
+                            Self::keyed_arguments_answered(t, data)
+                        } else {
+                            Vec::new()
+                        };
+                        answered.into_iter().chain(Self::borrow_root(t, data))
+                    })
                     .collect();
                 if !into.is_empty() {
                     from.insert(*v, into);
@@ -2048,6 +2062,32 @@ impl Scopes<'_> {
             }
         });
         roots
+    }
+
+    /// The variables a call may answer as its own keyed collection (`w = same(__lift_1)`, `same`
+    /// returning its argument): `w` then IS that argument's collection, and the block's exit
+    /// released the lift under its reader (`@FR-H-FreeAll`: a release follows the last read).
+    /// Through a function value every variable argument may be the one.
+    /// `LOFT_NO_KEYED_ARGUMENT_HOIST=1` leaves the lift to the block.
+    fn keyed_arguments_answered(val: &Value, data: &Data) -> Vec<u16> {
+        let named = |a: &Value| match a.unspan() {
+            Value::Var(v) => Some(*v),
+            _ => None,
+        };
+        match val.unspan() {
+            Value::Call(d, args)
+                if data.loft_defined(*d)
+                    && crate::parser::vectors::is_keyed(data.def(*d).returned().base())
+                    && data.def(*d).returns_borrowed_view() =>
+            {
+                let deps = data.def(*d).returned().depend();
+                deps.iter()
+                    .filter_map(|&i| args.get(usize::from(i)).and_then(named))
+                    .collect()
+            }
+            Value::CallRef(_, args) => args.iter().filter_map(named).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The variable a value points INTO, following getter chains; `None` when it

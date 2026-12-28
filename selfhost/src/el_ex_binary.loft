@@ -683,7 +683,7 @@ fn branch_mints_on_every_arm(e: el::El, n: ir::Node) -> boolean {
 // `?? break` or a `?? panic(…)` has already asked about (the "ncr" block)?  Its default is never
 // run, so the `??` answers the value itself (`@FR-N-Coal`, loft#3248): held in a `__ncc_N` beside
 // its own buffer, the record had two owners.  Anything else keeps the test and the default.
-fn is_never_absent(n: ir::Node) -> boolean {
+pub fn is_never_absent(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdBlock { block } => block[0].name == "ncr" || block[0].name == "Object" || block[0].name == "EnumUnitLit",
     _ => false

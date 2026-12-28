@@ -262,7 +262,9 @@ fn buffers_of(b: ir::Bundle, f: ir::Function, value: ir::Node, out: &vector<inte
   match scope_fn::unspan(value) {
     NdCall { def_nr } => {
       buffer = scope_backings::call_buffer_of(value, f);
-      if buffer < 0 || own::returns_borrowed_view(b.data.definitions[def_nr]!) {
+      // (A read of the buffer, `OpLengthVector(__ref_1)`, is handed it as well.)
+      ret = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
+      if buffer < 0 || !(scope_fn::base(ret) is TyVector) || own::returns_borrowed_view(b.data.definitions[def_nr]!) {
         return false;
       }
       out += [buffer];

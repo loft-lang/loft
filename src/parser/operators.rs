@@ -1071,6 +1071,11 @@ impl Parser {
                     }
                 }
             }
+            // `f()!` handed on (`Self::hand_over_discharged`) is `f()`: its temp owns nothing, so
+            // naming it protected the store of the argument `f` answered (loft#3252).
+            Value::Block(bl) if let Some(val) = crate::use_analysis::discharged_value(bl) => {
+                out.push(val);
+            }
             // A value block's arms are its TAIL's: a plain arm block holds the one value, and
             // a `match` lowers to a block that binds its subject first (`scalar_match`,
             // `tuple_match`, `vector_match`, …) and then holds the `if` chain that chooses
@@ -5906,6 +5911,8 @@ impl Parser {
             && let Some(owned) = self.materialise_owned_call(&rhs, &result_type)
         {
             rhs = owned;
+        } else if crate::data::is_keyed(&result_type) {
+            self.hand_over_discharged(&mut rhs, !result_type.depend().is_empty());
         }
         if let Value::Var(_) = code {
             // Simple variable: reading twice is side-effect-free.
@@ -5927,11 +5934,12 @@ impl Parser {
             let tmp = self.create_unique("_ncc", lhs_type);
             // `@FR-N-Coal` (loft#3248): a record that is present by its form is the value, and
             // its default is never run.  Held in the temporary beside its own buffer, it had two
-            // owners, and the bind released it twice.
-            if matches!(
+            // owners, and the bind released it twice.  A keyed collection is the same.
+            if (matches!(
                 lhs_type.base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
-            ) && Self::is_never_absent(code)
+            ) || crate::data::is_keyed(lhs_type))
+                && Self::is_never_absent(code)
             {
                 self.vars.set_skip_free(tmp);
                 self.convert(code, lhs_type, &result_type);
@@ -6082,6 +6090,73 @@ impl Parser {
             *code = v_block(vec![set_tmp, if_expr], result_type.clone(), "ncc");
         }
         *ctp = Self::wrap_if_fallback_nullable(result_type, fallback_nullable);
+    }
+
+    /// `@FR-H-Move` (loft#3252) — `f(2)!` as an arm of a `??` that borrows nothing is `f(2)`'s
+    /// answer, checked: a keyed collection of its own, which the `??` hands to whatever takes
+    /// its value.  The owner the `!` holds it in (`build_null_coalesce_return`) then releases
+    /// nothing; owned by both, the collection was released twice.
+    /// In a `??` that is a `view` of something, an owner stays one; a `!` of a call that answers
+    /// its argument is no owner in either.
+    /// `LOFT_NO_KEYED_DISCHARGE_MOVE=1` leaves it owned by both.
+    fn hand_over_discharged(&mut self, arm: &mut Value, view: bool) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_KEYED_DISCHARGE_MOVE").is_some()) {
+            return;
+        }
+        match arm.unspan_mut() {
+            Value::If(_, t, e) => {
+                self.hand_over_discharged(t, view);
+                self.hand_over_discharged(e, view);
+            }
+            Value::Block(bl) => {
+                let held = match bl.operators.first().map(Value::unspan) {
+                    Some(Value::Set(w, _)) => Some(*w),
+                    _ => None,
+                };
+                let Some(last) = bl.operators.last_mut() else {
+                    return;
+                };
+                if !view
+                    && bl.name == Self::JOIN_ARM_OWNER
+                    && let Value::Var(w) = last.unspan()
+                    && held == Some(*w)
+                {
+                    // The buffer `g(3)` got because the `!` beside it had an owner
+                    // (`if c { f(2)! } else { g(3) }`): none has one now.
+                    self.vars.set_skip_free(*w);
+                    let Some(Value::Set(_, val)) = bl.operators.first_mut().map(Value::unspan_mut)
+                    else {
+                        return;
+                    };
+                    let val = std::mem::replace(val.as_mut(), Value::Null);
+                    *arm = val;
+                    return;
+                }
+                if bl.name != "ncr" {
+                    self.hand_over_discharged(last, view);
+                } else if let Value::Var(w) = last.unspan()
+                    && held == Some(*w)
+                    && !(view && bl.result.depend().iter().all(|d| d == w))
+                {
+                    // A local of the block, never the frame's owner: whoever takes the value
+                    // releases it, and its null start mints no collection.
+                    let from = *w;
+                    let mut tmp = from;
+                    if bl.result.depend() == [from] {
+                        tmp = self.create_unique("ncr", &bl.result.without_deps());
+                        for op in &mut bl.operators {
+                            super::collections::rename_var(op, from, tmp);
+                        }
+                    }
+                    self.vars.set_skip_free(tmp);
+                    self.vars.mark_inline_ref(tmp);
+                }
+                if !view {
+                    bl.result = bl.result.without_deps();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Remember a `??`'s default arm with its synthesised type (see `coalesce_defaults`).

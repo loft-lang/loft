@@ -13267,18 +13267,7 @@ impl Data {
         if types.is_empty() {
             return vec![Type::Unknown(0)];
         }
-        // `@FR-L-Null-Which` — a tagged `__nullable<S>` is a slot's spelling of `S?` (a vector
-        // element, a field linking one, `@C182`): the call is chosen by the `S?` its read gives.
-        if types.iter().any(|t| self.tagged_pointer_type(t).is_some()) {
-            let read: Vec<Type> = types
-                .iter()
-                .map(|t| {
-                    self.tagged_pointer_type(t)
-                        .map_or_else(|| t.clone(), |(_, p)| p)
-                })
-                .collect();
-            return self.routed_types(&read);
-        }
+        let types = self.held_types(types);
         if types.iter().any(|t| matches!(t, Type::Optional(_))) {
             types
                 .iter()
@@ -13291,8 +13280,23 @@ impl Data {
                 })
                 .collect()
         } else {
-            types.to_vec()
+            types
         }
+    }
+
+    /// The argument types as the call HOLDS them, before any is lifted to `τ?` beside a nullable
+    /// one ([`Self::routed_types`]).  `@FR-L-Null-Which` — a tagged `__nullable<S>` is a slot's
+    /// spelling of `S?` (a vector element, a field linking one, `@C182`): the call is chosen by
+    /// the `S?` its read gives.
+    #[must_use]
+    pub fn held_types(&self, types: &[Type]) -> Vec<Type> {
+        types
+            .iter()
+            .map(|t| {
+                self.tagged_pointer_type(t)
+                    .map_or_else(|| t.clone(), |(_, p)| p)
+            })
+            .collect()
     }
 
     /// The definition a call resolves to by today's LADDER, given EVERY argument's type with

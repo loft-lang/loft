@@ -127,6 +127,11 @@ does so for `v = maybe(1)!`, `v = maybe(1) ?? return`, a member of a tuple, and 
 the spot: `len(make(1))`, `show(maybe(1)!)`, `make(1)[0]!.id`.  The hooks run when the call that reads
 the list has returned.  A program that released such elements itself releases them twice now (#3134).
 
+**A slice of a call's list runs the drop hooks of the whole list.**  `for x in made()[0..2] { … }` ran the hook
+of no element.  Each element's hook now runs once, those outside the slice too, where the loop ends, as it
+does for `v = made(); for x in v[0..2] { … }`.  A slice of what a function in a variable answers,
+`f()[0..2]`, lost the list or stopped the program with a store freed twice; it now works.
+
 **A record that a function lends cannot be copied where it has an `operator drop`.**  With
 `fn one(s: S) -> &Res { s.r }`, `[one(s)]` and `Box { r: one(s) }` copied the record, and its hook ran
 for the copy and for `s`.  They are now refused, as `[s.r]` already was.  Build a new record from its
@@ -925,6 +930,22 @@ call built its answer over its own argument, and the result was wrong without a 
 **`(a() ?? b()) ?? c()` no longer frees its record twice.**  Bound to a name, a `??` chain in
 brackets with one more default after it, and a default after a value that is always there
 (`f()! ?? d`, `S { … } ?? d`), released the record twice or left one behind (#3248).
+
+**`x = f(a) ?? f(2)!` over a hash, a sorted list or an index no longer releases the default
+twice.**  The `!` on the default kept the collection as well as the name it was given to, and the
+program stopped or read released data.  A default that hands back its own argument,
+`f(a) ?? same(d)`, leaves `d` its collection (#3252).  So does one that answers another call's
+answer, `f(a) ?? same(g(2))`, and a default called through a variable, `f(a) ?? r(2)`, is no
+longer left behind.
+
+**A free function chosen by variant can take a `&` parameter.**  With `fn put(a: A, p: &P)` and
+`fn put(b: B, p: &P)`, `put(w, p)` on a `w` whose variant is known only at run time was refused
+with an error about a parameter `d1` that is not in the program; it now changes `p` as the chosen
+function says (#3259).
+
+**A free function chosen by variant can be called beside a nullable argument.**  With
+`fn put(a: A, p: P?)` and `fn put(b: B, p: P?)`, `put(w, p)` with `p: P?`, and `put(w, null)`, were
+refused, where `w.put(p)` was accepted; all three now choose by the variant of `w`.
 
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the

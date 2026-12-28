@@ -248,7 +248,10 @@ impl Namer<'_> {
         match value.unspan() {
             Value::Call(d, _) => {
                 let def = self.data.def(*d);
-                let own = !def.returned_ref && !def.returns_borrowed_view();
+                // A read of the buffer (`OpLengthVector(__ref_1)`) is handed it as well.
+                let own = matches!(def.returned().base(), Type::Vector(..))
+                    && !def.returned_ref
+                    && !def.returns_borrowed_view();
                 let buffer = call_buffer_of(value, self.vars).filter(|_| own);
                 out.extend(buffer);
                 buffer.is_some()

@@ -317,3 +317,20 @@ or viewed (`@FR-H-FreeAll`, `@FR-H-FreeTwice`; `null_coalesce_exit`, `container_
 around two such arms reads it after its release.  Guard
 `H-FreeAll/a-discharged-call-that-answers-a-keyed-collection-is-released-once.loft` beside the
 last.
+
+**A checked keyed default hands its collection on (loft#3252, `@FR-H-FreeTwice`, `@FR-H-Move`,
+default-ON, both backends).**  As an arm of a `??`, `f(2)!` is `f(2)`'s answer with its absence
+asked about, so the value of the `??` owns the collection and the `!` keeps nothing of it
+(`Parser::hand_over_discharged`; the scope pass reads such a block as the call it checks,
+`use_analysis::discharged_value`).  **`LOFT_NO_KEYED_DISCHARGE_MOVE=1`** leaves the `!` its owner,
+and the value releases the collection a second time.  A default that may answer its own argument
+(`f(a) ?? same(d)`, called by name or through a function value) makes that argument a base of the
+value's guarded free; **`LOFT_NO_NCC_ARGUMENT_ARM=1`** reads it as a fresh answer, and `d` is
+released under its reader.  Guard
+`H-FreeTwice/3252-a-checked-default-gives-its-collection-to-the-value.loft`.
+Where that argument is another call's answer (`f(a) ?? same(g(2))`, `same(g(2))!`), its temp lives
+as long as the statement that reads the value (`Scopes::keyed_arguments_answered`);
+**`LOFT_NO_KEYED_ARGUMENT_HOIST=1`** releases it at the end of the `!`, before the read.  A keyed
+name bound to `f(a) ?? r(2)`, `r` a function value, owns its copy;
+**`LOFT_NO_KEYED_JOIN_OWNS=1`** makes it borrow the arm's temp, and the copy leaks.  Guard
+`H-FreeTwice/a-default-that-answers-its-own-argument-releases-it-once.loft`.
