@@ -34,6 +34,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
+| 1 | [Test programs in the wrong place](#10-test-programs-in-the-wrong-place) | the next pull request is red on it, and it is short |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 7 | [A library that is not found](#7-a-library-that-is-not-found-is-looked-up-once) | loft#3321: every unresolved `use` reads the registry index again |
 | 8 | [A variable named like a temporary](#8-a-variable-named-like-a-compiler-temporary) | loft#3329: the port refuses what Rust takes |
@@ -569,6 +570,27 @@ named the place (`Parser::needs_nullable_wrap`).  Claim it first.
 
 **Done when** both halves store the record the link names, on both backends, with a cell under
 `@FR-B-Ref-Uniform` that holds a list, a field and an absent `&Record?`.
+
+### 10. Test programs in the wrong place
+
+A new test of the language is a cell in loft-suite, under its rule.  Fifteen programs under
+`tests/scripts/` came with the port and are named by nothing here, so four tests of `tests/doc_hygiene.rs`
+and `tests/index_hygiene.rs` are red.  Three scripts list what is wrong, each in seconds:
+
+```bash
+python3 scripts/scripts_named.py check          # the programs to move, each with the rule it cites
+python3 scripts/suite_curate.py uncited --check # programs without a rule: one too many
+python3 scripts/falsify-review.py --check       # receipts without a channel, a witness and what holds
+```
+
+Move each to `rules/<chapter>/<Rule>/` in loft-suite with the rule in its header and a full receipt, and
+take it out of `tests/scripts/`.  Three cite no rule yet: `3187-an-empty-vector-beside-null`,
+`a-plain-enum-discharged` and `a-text-if-appended-where-a-text-is-answered`.  A baseline is never raised.
+In `selfhost/tests/lang_server_test.loft`, `@P42` and `@P99` read as references to issues: build the tag
+from two pieces of text, or take tags that exist and one that the checker is told of.
+
+**Done when** the three scripts and `cargo test --test index_hygiene` are green, and the moved cells pass on
+both halves.  Merge `refs/keep/next-pass` first.
 
 Rows 1 to 6 stand on `refs/keep/next-pass`, joined from `532140acd2`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
