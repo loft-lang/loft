@@ -1388,6 +1388,14 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
 
 static char **loft_dir_names(loft_cx *cx, const char *dir, size_t *n);
 
+/* Windows refuses to remove a directory a program works in (ERROR_SHARING_VIOLATION), and its C
+ * library calls that EACCES as well: no permission is missing. */
+#if defined(_WIN32)
+#define LOFT_DIR_IN_USE (_doserrno == 32)
+#else
+#define LOFT_DIR_IN_USE 0
+#endif
+
 /* OpRmdir: the EMPTY directory goes. */
 static int64_t loft_fs_rmdir(loft_cx *cx, loft_str raw) {
     char *path = loft_resolve(cx, raw);
@@ -1404,10 +1412,11 @@ static int64_t loft_fs_rmdir(loft_cx *cx, loft_str raw) {
     if (loft_wcall(path, _wrmdir) == 0) code = LOFT_FS_OK;
 #endif
     else if (errno == ENOENT) code = LOFT_FS_NOT_FOUND;
-    else if (errno == EACCES || errno == EPERM) code = LOFT_FS_PERMISSION_DENIED;
+    else if ((errno == EACCES || errno == EPERM) && !LOFT_DIR_IN_USE) code = LOFT_FS_PERMISSION_DENIED;
     else if (errno == ENOTEMPTY || errno == EEXIST) code = LOFT_FS_NOT_EMPTY;
     else {
-        /* The system refuses `.` by its name, whatever it holds: the entries answer. */
+        /* The system refuses `.` by its name or as a directory in use, whatever it holds: the
+         * entries answer. */
         size_t n = 0;
         char **names = loft_dir_names(cx, path, &n);
         if (n > 0) code = LOFT_FS_NOT_EMPTY;
