@@ -15453,7 +15453,7 @@ impl Data {
             self.def_names
                 .every(name)
                 .filter(|&d| self.def_type(d) == DefType::Vector && self.is_vector_of(d, elem))
-                .min_by_key(|&d| (!matches!(self.def(d).returned, Type::Vector(..)), d))
+                .min_by_key(|&d| (!matches!(self.def(d).returned.base(), Type::Vector(..)), d))
         };
         find(&bare.name(self))
             .or_else(|| find(&self.apart_vector_name(elem)))
@@ -15464,7 +15464,7 @@ impl Data {
     /// not of another one of its name?  One made for a layout alone ([`Self::check_vector`])
     /// says its element as its parent.
     fn is_vector_of(&self, d: u32, elem: &Type) -> bool {
-        match &self.def(d).returned {
+        match self.def(d).returned.base() {
             Type::Vector(held, _) => {
                 Self::element_definition(held) == Self::element_definition(elem)
             }

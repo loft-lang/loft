@@ -596,9 +596,9 @@ static int64_t loft_now_us(loft_cx *cx) {
 
 /* A size in bytes as a message says it (`1.0 GiB`). */
 static void loft_heap_human(loft_cx *cx, char *out, uint64_t b) {
-    if (b >= ((uint64_t) 1 << 30)) sprintf(out, "%.1f GiB", (double) b / (double) ((uint64_t) 1 << 30));
-    else if (b >= ((uint64_t) 1 << 20)) sprintf(out, "%.1f MiB", (double) b / (double) ((uint64_t) 1 << 20));
-    else if (b >= ((uint64_t) 1 << 10)) sprintf(out, "%.1f KiB", (double) b / (double) ((uint64_t) 1 << 10));
+    if (b >= ((uint64_t) 1 << 30)) sprintf(out, "%.1f GiB", (loft_fword) b / (loft_fword) ((uint64_t) 1 << 30));
+    else if (b >= ((uint64_t) 1 << 20)) sprintf(out, "%.1f MiB", (loft_fword) b / (loft_fword) ((uint64_t) 1 << 20));
+    else if (b >= ((uint64_t) 1 << 10)) sprintf(out, "%.1f KiB", (loft_fword) b / (loft_fword) ((uint64_t) 1 << 10));
     else sprintf(out, "%llu B", (unsigned long long) b);
 }
 
