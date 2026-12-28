@@ -776,6 +776,22 @@ fn asked_row(e: el::El, t: ir::TypeT) {
   }
 }
 
+// Is this instance's record result an open instance of the template's (`-> Box<T>`), closed by one of
+// its bindings (`from_open`)?  A plain record's literal was delivered nowhere by the template and stays
+// in its own store (`Parser::promote_monomorph_record_return`).
+fn result_was_open(e: el::El, d: integer, h: integer, bound: ir::TypeT, hs: vector<integer>, bounds: vector<ir::TypeT>) -> boolean {
+  td = match el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) { TyReference { n } => n, _ => return false };
+  if el_types::is_open_instance(e, h) && match el_types::base(bound) { TyReference { n: bn } => bn == td, _ => false } {
+    return true;
+  }
+  for oh in hs {
+    if el_types::is_open_instance(e, oh) && match el_types::base(bounds[oh#index] ?? ir::TyVoid) { TyReference { n: on } => on == td, _ => false } {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true, all_hs: vector<integer> = [], all_bounds: vector<ir::TypeT> = [], origin: integer = -1) -> boolean {
   tmpl = el::def(e, g);
   is_tv = el_types::type_var(e, el_types::base(bound)) >= 0;
@@ -1185,7 +1201,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     el_ex_tuple::promote_monomorph_tuple_return(e, d);
     el_ex_tuple::settle_absent_tuples(e, d);
     el_ex_instance_rewrite::promote_monomorph_vector_return(e, d, g: g);
-    if !is_tv {
+    if !is_tv && result_was_open(e, d, h, bound, all_hs, all_bounds) {
       el_ex_name::promote_monomorph_record_return(e, d);
     }
     if el_trace::on() {
