@@ -247,19 +247,20 @@ A file's class is its majority, and the two readings above found a fifth to a ha
 tests in a file outside it.  `test_ledger.py` therefore classes each test again, from its own
 body and the helpers of the file it calls, and `test-ledger-tests.tsv` carries that class.
 
+The files in the folders of `tests/` are read too: `tests/issues/` alone holds 867 tests, which no ledger
+named while the script read `tests/*.rs`.
+
 | A test's class | Tests | What closes it |
 |---|---|---|
-| language — a loft program and the answer or refusal it must give | 1,772 | A suite cell: found, extended by a case, or written |
-| wrapper — runs a `.loft` file that exists | 477 | The file, once the runner can arm it as the wrapper does |
-| output — reads what the compiler prints | 738 | The same output of the loft toolchain (waits on P2) |
-| host — a host tool, the command line, the harness | 786 | Moves with that tool's port (P4) |
-| script — runs a script or reads the tree | 83 | The ledger of scripts (R6) |
-| leaves — a Rust type or function | 245 | Nothing to make |
+| language — a loft program and the answer or refusal it must give | 2,664 | A suite cell: found, extended by a case, or written |
+| wrapper — runs a `.loft` file that exists | 486 | The file, once the runner can arm it as the wrapper does |
+| output — reads what the compiler prints | 780 | The same output of the loft toolchain (waits on P2) |
+| host — a host tool, the command line, the harness | 810 | Moves with that tool's port (P4) |
+| script — runs a script or reads the tree | 85 | The ledger of scripts (R6) |
+| leaves — a Rust type or function | 268 | Nothing to make |
 
-So 2,249 of the 4,101 tests want a `.loft` equivalent, where the classes of the files said
-2,727; 303 of the language tests have a `.loft` test naming their rule or issue.  The
-language tests sit in every class of file: 1,189 in the candidate files, 325 in the owed
-ones, 253 in files that mostly read output.
+So 3,150 of the 5,093 tests want a `.loft` equivalent; 461 of the language tests have a `.loft`
+test naming their rule or issue.
 
 Against the 106 tests judged by hand the per-test class agrees for 77, and for 84 on the
 split that sizes the work (wants an equivalent, reads output, host or leaves); the class of
