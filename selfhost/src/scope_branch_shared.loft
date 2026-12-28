@@ -196,7 +196,7 @@ fn visit(b: ir::Bundle, sw: SharedWalk, n: ir::Node) {
       visit(b, sw, inner);
       // A name set to null holds nothing to share: the scope pass empties each name where it
       // lets go, and this walk answers the same before that pass and after.
-      if v >= 0 && is_fn_local(sw.f, v) && !(scope_fn::unspan(inner) is NdNull) {
+      if v >= 0 && is_fn_local(sw.f, v) && !(scope_fn::is_null(inner)) {
         k = scope_scan::get(sw.count, v);
         k = if k < 0 { 1 } else { k + 1 };
         scope_scan::put(sw.count, v, k);

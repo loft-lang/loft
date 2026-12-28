@@ -182,7 +182,7 @@ pub fn scope_hook_var(s: scope_scan::Scopes, b: ir::Bundle, op: ir::Node) -> int
 pub fn hook_var(ops: scope_scan::Ops, b: ir::Bundle, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdIf { cond, t, f } => {
-      if !(scope_fn::unspan(f) is NdNull) {
+      if !(scope_fn::is_null(f)) {
         return -1;
       }
       w = match scope_fn::unspan(cond) {
@@ -552,7 +552,7 @@ pub fn link_install_snapshot(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
   }
   next = -1;
   for i in from..len(ops) {
-    if !(scope_fn::unspan(ops[i]!) is NdLine) {
+    if !(scope_fn::is_line(ops[i]!)) {
       next = i;
       break;
     }
@@ -571,15 +571,27 @@ pub fn link_install_snapshot(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
 }
 
 fn holds_install(n: ir::Node) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { return holds_install(inner); }, _ => {} }
+  match n {
     NdBlock { block } => if len(block) > 0 && block[0]!.name == "param_install" { return true; },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if holds_install(c) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if holds_install(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if holds_install(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdSet { inner: sub } => { if holds_install(sub) { return true; } },
+    NdReturn { inner: sub } => { if holds_install(sub) { return true; } },
+    NdDrop { inner: sub } => { if holds_install(sub) { return true; } },
+    NdYield { inner: sub } => { if holds_install(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if holds_install(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if holds_install(when) { return true; } if holds_install(yes) { return true; } if holds_install(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if holds_install(made) { return true; } if holds_install(walked) { return true; } if holds_install(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -633,7 +645,7 @@ fn snapshot_end(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, disp: int
 pub fn in_place_rebuild(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> PrePost {
   st = scope_fn::unspan(stmt);
   match st {
-    NdIf { t, f: rebuilt } => if scope_fn::unspan(t) is NdNull { st = scope_fn::unspan(rebuilt); },
+    NdIf { t, f: rebuilt } => if scope_fn::is_null(t) { st = scope_fn::unspan(rebuilt); },
     _ => {}
   }
   ov = -1;
@@ -1176,7 +1188,7 @@ pub fn displaced_capture(b: ir::Bundle, write: ir::Node, f: ir::Function) -> ir:
       wn = scope_args::def_name(b, def_nr);
       if wn == "OpClearKeyed" && len(args) == 2 {
         args[0]!
-      } else if wn == "OpCopyRecord" && len(args) == 3 && scope_fn::unspan(args[0]!) is NdVar {
+      } else if wn == "OpCopyRecord" && len(args) == 3 && scope_fn::is_var(args[0]!) {
         args[1]!
       } else {
         ir::NdNull

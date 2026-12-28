@@ -214,10 +214,23 @@ fn blocked(n: ir::Node) -> boolean {
     NdFnRefDnr => return true,
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if blocked(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if blocked(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if blocked(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if blocked(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdSet { inner: sub } => { if blocked(sub) { return true; } },
+    NdReturn { inner: sub } => { if blocked(sub) { return true; } },
+    NdDrop { inner: sub } => { if blocked(sub) { return true; } },
+    NdYield { inner: sub } => { if blocked(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if blocked(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if blocked(when) { return true; } if blocked(yes) { return true; } if blocked(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if blocked(made) { return true; } if blocked(walked) { return true; } if blocked(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -309,7 +322,7 @@ struct Parts { ok: boolean }
 fn parts_walk(b: ir::Bundle, n: ir::Node, q: integer, params: vector<integer>, code: ir::Node, depth: integer, s: Parts) {
   match n {
     NdSet { var, inner } => {
-      if var == q && !(scope_fn::unspan(inner) is NdNull) && !part_of_params(b, inner, params, code, depth) {
+      if var == q && !(scope_fn::is_null(inner)) && !part_of_params(b, inner, params, code, depth) {
         s.ok = false;
       }
     },
@@ -448,13 +461,13 @@ pub fn is_release(b: ir::Bundle, v: ir::Node) -> boolean {
       name = ir_pass_tree::def_name(b, def_nr);
       name.starts_with("OpFree") || name.starts_with("OpClear") || name == "OpDropFnRef"
     },
-    NdIf { t, f } => is_release(b, t) && (scope_fn::unspan(f) is NdNull || is_release(b, f)),
+    NdIf { t, f } => is_release(b, t) && (scope_fn::is_null(f) || is_release(b, f)),
     _ => false
   }
 }
 
 pub fn is_line(v: ir::Node) -> boolean {
-  scope_fn::unspan(v) is NdLine
+  scope_fn::is_line(v)
 }
 
 // `last_value`: the last operator that is not a line marker, -1 none.
@@ -639,7 +652,7 @@ fn fd_ops(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, in_value: boole
       fd_deliver(b, f, op, deliver[2]!, s);
     } else if len(deliver) == 3 && i == deliver[1]! {
       // the delivery's own `return x`
-    } else if len(pat) == 2 && i == pat[0]! && scope_fn::unspan(op) is NdSet {
+    } else if len(pat) == 2 && i == pat[0]! && scope_fn::is_set(op) {
       match scope_fn::unspan(op) { NdSet { inner } => fd_value(b, f, inner, s), _ => {} }
     } else if len(pat) == 2 && i == pat[1]! {
       // the pattern's own `__ret_N`
@@ -668,7 +681,7 @@ fn fd_deliver(b: ir::Bundle, f: ir::Function, v: ir::Node, x: integer, s: Finder
       ops = block[0]!.operators;
       for op in ops {
         i = op#index;
-        if two_step(b, ops, i, x, f) >= 0 && scope_fn::unspan(op) is NdSet {
+        if two_step(b, ops, i, x, f) >= 0 && scope_fn::is_set(op) {
           match op {
             NdSpan { pos: sp_p } => {
               prev2 = s.cur_pos;

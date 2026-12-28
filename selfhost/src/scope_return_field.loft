@@ -32,8 +32,6 @@ struct Ops {
 }
 
 struct Cx {
-  b: ir::Bundle,
-  f: ir::Function,
   ops: Ops,
   rb: integer,
   // `binds`: every variable's binds, each its field path's root (-1 for none).
@@ -51,9 +49,9 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
   if rb < 0 || !ir_pass_tree::has_block(code, "materialized_view_return") {
     return code;
   }
-  cx = Cx { b: b, f: f, ops: ops, rb: rb, bind_var: [], bind_root: [] };
+  cx = Cx { ops: ops, rb: rb, bind_var: [], bind_root: [] };
   collect_binds(cx, code);
-  walk(cx, code)
+  walk(b, f, cx, code)
 }
 
 // The operators this pass reads, null where the standard library lacks one.
@@ -100,10 +98,10 @@ pub fn may_take(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Functio
   if src is NdNull {
     return false;
   }
-  cx = Cx { b: b, f: f, ops: ops, rb: rb, bind_var: [], bind_root: [] };
+  cx = Cx { ops: ops, rb: rb, bind_var: [], bind_root: [] };
   collect_binds(cx, code);
-  r = source_root(cx, src);
-  r >= 0 && owned_local(cx, r)
+  r = source_root(f, cx, src);
+  r >= 0 && owned_local(f, cx, r)
 }
 
 // The hidden return buffer, where it is a parameter
@@ -122,16 +120,30 @@ fn own_return_buffer(d: ir::Definition, f: ir::Function) -> integer {
 }
 
 fn collect_binds(cx: Cx, n: ir::Node) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { collect_binds(cx, inner); return; }, _ => {} }
+  match n {
     NdSet { var: v, inner } => {
       cx.bind_var += [v];
       cx.bind_root += [field_path_root(cx.ops, inner)];
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    collect_binds(cx, c);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_binds(cx, kid); },
+    NdCallRef { args: kids } => for kid in kids { collect_binds(cx, kid); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_binds(cx, kid); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_binds(cx, kid); },
+    NdInsert { items: kids } => for kid in kids { collect_binds(cx, kid); },
+    NdTuple { items: kids } => for kid in kids { collect_binds(cx, kid); },
+    NdParallel { arms: kids } => for kid in kids { collect_binds(cx, kid); },
+    NdSet { inner: sub } => { collect_binds(cx, sub); },
+    NdReturn { inner: sub } => { collect_binds(cx, sub); },
+    NdDrop { inner: sub } => { collect_binds(cx, sub); },
+    NdYield { inner: sub } => { collect_binds(cx, sub); },
+    NdTuplePut { inner: sub } => { collect_binds(cx, sub); },
+    NdIf { cond: when, t: yes, f: no } => { collect_binds(cx, when); collect_binds(cx, yes); collect_binds(cx, no); },
+    NdIter { create: made, next: walked, init: start } => { collect_binds(cx, made); collect_binds(cx, walked); collect_binds(cx, start); },
+    _ => {}
   }
 }
 
@@ -173,18 +185,18 @@ fn with_block(n: ir::Node, bl: ir::Block) -> ir::Node {
   }
 }
 
-fn walk(cx: Cx, node: ir::Node) -> ir::Node {
+fn walk(b: ir::Bundle, vars: ir::Function, cx: Cx, node: ir::Node) -> ir::Node {
   m = node;
   bl = block_of(node);
-  if bl != null && bl!.name == "materialized_view_return" && admit(cx, bl!) >= 0 {
-    return with_block(node, apply(cx, bl!, admit(cx, bl!)));
+  if bl != null && bl!.name == "materialized_view_return" && admit(b, vars, cx, bl!) >= 0 {
+    return with_block(node, apply(vars, cx, bl!, admit(b, vars, cx, bl!)));
   }
   if bl != null {
     t = tested_exit(cx, bl!.operators);
     if t != null {
-      root = admit(cx, t!.exit);
+      root = admit(b, vars, cx, t!.exit);
       if root >= 0 {
-        exit = apply(cx, t!.exit, root);
+        exit = apply(vars, cx, t!.exit, root);
         ops = [for o in bl!.operators if o#index < t!.at { o }];
         ops += [ir::NdBlock { block: [exit] }];
         m = with_block(node, ir_pass_tree::with_operators(bl!, ops));
@@ -195,7 +207,7 @@ fn walk(cx: Cx, node: ir::Node) -> ir::Node {
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for c in kids { walk(cx, c) }])
+  ir_pass_tree::with_children(m, [for c in kids { walk(b, vars, cx, c) }])
 }
 
 struct Tested { at: integer, exit: ir::Block }
@@ -299,17 +311,17 @@ fn guards_own_buffer(cx: Cx, op: ir::Node) -> boolean {
 }
 
 // The root of the copy's source, -1 for a decline.
-fn source_root(cx: Cx, src: ir::Node) -> integer {
+fn source_root(vars: ir::Function, cx: Cx, src: ir::Node) -> integer {
   r = field_path_root(cx.ops, src);
   if r >= 0 {
     return r;
   }
   v = match scope_fn::unspan(src) { NdVar { n } => n, _ => return -1 };
-  if scope_fn::is_argument(cx.f, v) {
+  if scope_fn::is_argument(vars, v) {
     return -1;
   }
-  deps = scope_fn::deps(cx.f, v);
-  if len(deps) != 1 || deps[0]! >= scope_fn::count(cx.f) {
+  deps = scope_fn::deps(vars, v);
+  if len(deps) != 1 || deps[0]! >= scope_fn::count(vars) {
     return -1;
   }
   any = false;
@@ -326,15 +338,15 @@ fn source_root(cx: Cx, src: ir::Node) -> integer {
 
 // A nullable root (`S?`) declines with every other type: the marker is read, not fallen through
 // (`@FR-N-Shape`).
-fn owned_local(cx: Cx, root: integer) -> boolean {
-  if scope_fn::is_argument(cx.f, root) || root == cx.rb || scope_fn::is_skip_free(cx.f, root) {
+fn owned_local(vars: ir::Function, cx: Cx, root: integer) -> boolean {
+  if scope_fn::is_argument(vars, root) || root == cx.rb || scope_fn::is_skip_free(vars, root) {
     return false;
   }
-  x = cx.f.variables[root];
+  x = vars.variables[root];
   if x == null || x!.caller_hidden_buf {
     return false;
   }
-  match scope_fn::tp(cx.f, root) {
+  match scope_fn::tp(vars, root) {
     TyReference { dep } => len(dep) == 0,
     TyEnum { is_ref, dep } => is_ref && len(dep) == 0,
     _ => false
@@ -370,7 +382,7 @@ fn released_after(cx: Cx, ops: vector<ir::Node>, k: integer, root: integer) -> b
 
 // A bind, or the guarded mint of a caller-handed buffer
 // (`@FR-O-LazyBuffer`).
-fn before_copy(cx: Cx, op: ir::Node) -> boolean {
+fn before_copy(vars: ir::Function, cx: Cx, op: ir::Node) -> boolean {
   match scope_fn::unspan(op) {
     NdSet => true,
     NdIf { cond } => match scope_fn::unspan(cond) {
@@ -382,7 +394,7 @@ fn before_copy(cx: Cx, op: ir::Node) -> boolean {
         if b < 0 || b == cx.rb {
           return false;
         }
-        x = cx.f.variables[b];
+        x = vars.variables[b];
         x != null && x!.caller_hidden_buf
       },
       _ => false
@@ -392,7 +404,7 @@ fn before_copy(cx: Cx, op: ir::Node) -> boolean {
 }
 
 // The root whose field is returned, -1 for a decline.
-fn admit(cx: Cx, bl: ir::Block) -> integer {
+fn admit(b: ir::Bundle, vars: ir::Function, cx: Cx, bl: ir::Block) -> integer {
   ops = bl.operators;
   n = len(ops);
   if n < 4 {
@@ -411,7 +423,7 @@ fn admit(cx: Cx, bl: ir::Block) -> integer {
   }
   i = 1;
   #decreases n - 1 - i
-  while i < n - 1 && before_copy(cx, ops[i]!) {
+  while i < n - 1 && before_copy(vars, cx, ops[i]!) {
     i += 1;
   }
   src = ir::NdNull;
@@ -426,20 +438,20 @@ fn admit(cx: Cx, bl: ir::Block) -> integer {
     },
     _ => return -1
   }
-  root = source_root(cx, src);
-  if root < 0 || !owned_local(cx, root) {
+  root = source_root(vars, cx, src);
+  if root < 0 || !owned_local(vars, cx, root) {
     return -1;
   }
-  if tp < 0 || tp > 65535 || !types::owns_heap(cx.b.types, tp) {
+  if tp < 0 || tp > 65535 || !types::owns_heap(b.types, tp) {
     return -1;
   }
   frees_root = false;
   for k in i + 1..n - 1 {
     op = ops[k]!;
     ok = match scope_fn::unspan(op) {
-      NdCall { def_nr, args } => (def_nr == cx.ops.free_text && len(args) == 1 && scope_fn::unspan(args[0]!) is NdVar)
-        || (def_nr == cx.ops.free_if_distinct && len(args) == 2 && scope_fn::unspan(args[0]!) is NdVar && scope_fn::unspan(args[1]!) is NdVar)
-        || (def_nr == cx.ops.free_ref && len(args) == 1 && scope_fn::unspan(args[0]!) is NdVar),
+      NdCall { def_nr, args } => (def_nr == cx.ops.free_text && len(args) == 1 && scope_fn::is_var(args[0]!))
+        || (def_nr == cx.ops.free_if_distinct && len(args) == 2 && scope_fn::is_var(args[0]!) && scope_fn::is_var(args[1]!))
+        || (def_nr == cx.ops.free_ref && len(args) == 1 && scope_fn::is_var(args[0]!)),
       _ => false
     };
     if !ok {
@@ -479,7 +491,7 @@ fn with_call(op: ir::Node, d: integer, args: vector<ir::Node>) -> ir::Node {
 }
 
 // The field answered, the root's store handed over.
-fn apply(cx: Cx, bl: ir::Block, root: integer) -> ir::Block {
+fn apply(vars: ir::Function, cx: Cx, bl: ir::Block, root: integer) -> ir::Block {
   ops = bl.operators;
   n = len(ops);
   out: vector<ir::Node> = [];
@@ -490,7 +502,7 @@ fn apply(cx: Cx, bl: ir::Block, root: integer) -> ir::Block {
       continue;
     }
     if source == null {
-      if before_copy(cx, op) {
+      if before_copy(vars, cx, op) {
         out += [op];
         continue;
       }

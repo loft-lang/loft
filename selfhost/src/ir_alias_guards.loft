@@ -41,7 +41,7 @@ fn var_pair(args: vector<ir::Node>) -> GuardPair? {
 fn hook_tests_presence(t: ir::Node, w: integer, present: integer) -> boolean {
   match scope_fn::unspan(t) {
     NdIf { cond, f } => {
-      if !(scope_fn::unspan(f) is NdNull) {
+      if !(scope_fn::is_null(f)) {
         return false;
       }
       match scope_fn::unspan(cond) {
@@ -61,7 +61,7 @@ fn collect_guards(n: ir::Node, guarded: integer, distinct: integer, present: int
         out += [pr!];
       }
     },
-    NdIf { cond, t, f } => if scope_fn::unspan(f) is NdNull {
+    NdIf { cond, t, f } => if scope_fn::is_null(f) {
       match scope_fn::unspan(cond) {
         NdCall { def_nr: dg, args: dargs } => if dg == distinct {
           dpr = var_pair(dargs);
@@ -117,7 +117,7 @@ fn rewrite_node(n: ir::Node, guards: vector<GuardPair>, guarded: integer, distin
         return ir::NdCall { def_nr: plain, args: [ir::NdVar { n: pr!.w }] };
       }
     },
-    NdIf { cond, t, f } => if scope_fn::unspan(f) is NdNull {
+    NdIf { cond, t, f } => if scope_fn::is_null(f) {
       match scope_fn::unspan(cond) {
         NdCall { def_nr: dg, args: dargs } => if dg == distinct {
           dpr = var_pair(dargs);

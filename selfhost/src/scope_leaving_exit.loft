@@ -452,8 +452,8 @@ fn exit_list(b: ir::Bundle, f: ir::Function, x: Exits, ops: vector<ir::Node>, h:
 }
 
 fn forget_touched(x: Exits, n: ir::Node, h: Held) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { forget_touched(x, inner, h); return; }, _ => {} }
+  match n {
     NdSet { var: v } => forget(h, v),
     NdCall { def_nr: d, args } => if (d == x.database || d == x.set_dbref) && len(args) > 0 {
       v = ir_pass_tree::var_of(args[0]!);
@@ -463,7 +463,21 @@ fn forget_touched(x: Exits, n: ir::Node, h: Held) {
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    forget_touched(x, c, h);
+  match n {
+    NdCall { args: kids } => for kid in kids { forget_touched(x, kid, h); },
+    NdCallRef { args: kids } => for kid in kids { forget_touched(x, kid, h); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { forget_touched(x, kid, h); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { forget_touched(x, kid, h); },
+    NdInsert { items: kids } => for kid in kids { forget_touched(x, kid, h); },
+    NdTuple { items: kids } => for kid in kids { forget_touched(x, kid, h); },
+    NdParallel { arms: kids } => for kid in kids { forget_touched(x, kid, h); },
+    NdSet { inner: sub } => { forget_touched(x, sub, h); },
+    NdReturn { inner: sub } => { forget_touched(x, sub, h); },
+    NdDrop { inner: sub } => { forget_touched(x, sub, h); },
+    NdYield { inner: sub } => { forget_touched(x, sub, h); },
+    NdTuplePut { inner: sub } => { forget_touched(x, sub, h); },
+    NdIf { cond: when, t: yes, f: no } => { forget_touched(x, when, h); forget_touched(x, yes, h); forget_touched(x, no, h); },
+    NdIter { create: made, next: walked, init: start } => { forget_touched(x, made, h); forget_touched(x, walked, h); forget_touched(x, start, h); },
+    _ => {}
   }
 }

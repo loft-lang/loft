@@ -60,8 +60,23 @@ fn find(n: ir::Node, code: ir::Node, f: ir::Function, o: Ops, tmps: vector<integ
       }
     }
   }
-  for c in scope_fn::children(n) {
-    find(c, code, f, o, tmps);
+  match n {
+    NdSpan { inner: sub } => { find(sub, code, f, o, tmps); },
+    NdCall { args: kids } => for kid in kids { find(kid, code, f, o, tmps); },
+    NdCallRef { args: kids } => for kid in kids { find(kid, code, f, o, tmps); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(kid, code, f, o, tmps); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(kid, code, f, o, tmps); },
+    NdInsert { items: kids } => for kid in kids { find(kid, code, f, o, tmps); },
+    NdTuple { items: kids } => for kid in kids { find(kid, code, f, o, tmps); },
+    NdParallel { arms: kids } => for kid in kids { find(kid, code, f, o, tmps); },
+    NdSet { inner: sub } => { find(sub, code, f, o, tmps); },
+    NdReturn { inner: sub } => { find(sub, code, f, o, tmps); },
+    NdDrop { inner: sub } => { find(sub, code, f, o, tmps); },
+    NdYield { inner: sub } => { find(sub, code, f, o, tmps); },
+    NdTuplePut { inner: sub } => { find(sub, code, f, o, tmps); },
+    NdIf { cond: when, t: yes, f: no } => { find(when, code, f, o, tmps); find(yes, code, f, o, tmps); find(no, code, f, o, tmps); },
+    NdIter { create: made, next: walked, init: start } => { find(made, code, f, o, tmps); find(walked, code, f, o, tmps); find(start, code, f, o, tmps); },
+    _ => {}
   }
 }
 

@@ -721,34 +721,44 @@ fn in_range(w: VW, v: integer) -> boolean {
 fn snap(w: VW) -> Snap {
   Snap {
     open: [for e in w.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }],
-    view_depth: [for x in w.view_depth { x }],
-    view_key: [for x in w.view_key { x }],
-    idx_has: [for x in w.idx_has { x }],
-    idx_run: [for x in w.idx_run { x }],
-    idx_val: [for x in w.idx_val { x }],
-    shaken: [for x in w.shaken { x }],
-    shaken_by: [for x in w.shaken_by { x }],
-    maybe_own: [for x in w.maybe_own { x }],
-    plain_binds: [for x in w.plain_binds { x }],
+    view_depth: w.view_depth,
+    view_key: w.view_key,
+    idx_has: w.idx_has,
+    idx_run: w.idx_run,
+    idx_val: w.idx_val,
+    shaken: w.shaken,
+    shaken_by: w.shaken_by,
+    maybe_own: w.maybe_own,
+    plain_binds: w.plain_binds,
     read_from: [for x in w.read_from { ReadFrom { v: x.v, c: x.c } }],
-    written: [for x in w.written { x }],
+    written: w.written,
     ended: scope_capture_keep::copy_ended(w.keeps.ended)
   }
 }
 
 fn restore(w: VW, s: Snap) {
   w.open = [for e in s.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
-  w.view_depth = [for x in s.view_depth { x }];
-  w.view_key = [for x in s.view_key { x }];
-  w.idx_has = [for x in s.idx_has { x }];
-  w.idx_run = [for x in s.idx_run { x }];
-  w.idx_val = [for x in s.idx_val { x }];
-  w.shaken = [for x in s.shaken { x }];
-  w.shaken_by = [for x in s.shaken_by { x }];
-  w.maybe_own = [for x in s.maybe_own { x }];
-  w.plain_binds = [for x in s.plain_binds { x }];
+  w.view_depth.clear();
+  w.view_depth += s.view_depth;
+  w.view_key.clear();
+  w.view_key += s.view_key;
+  w.idx_has.clear();
+  w.idx_has += s.idx_has;
+  w.idx_run.clear();
+  w.idx_run += s.idx_run;
+  w.idx_val.clear();
+  w.idx_val += s.idx_val;
+  w.shaken.clear();
+  w.shaken += s.shaken;
+  w.shaken_by.clear();
+  w.shaken_by += s.shaken_by;
+  w.maybe_own.clear();
+  w.maybe_own += s.maybe_own;
+  w.plain_binds.clear();
+  w.plain_binds += s.plain_binds;
   w.read_from = [for x in s.read_from { ReadFrom { v: x.v, c: x.c } }];
-  w.written = [for x in s.written { x }];
+  w.written.clear();
+  w.written += s.written;
   w.keeps.ended = scope_capture_keep::copy_ended(s.ended);
 }
 
@@ -1149,14 +1159,14 @@ fn arm_returns(branch: ir::Node) -> boolean {
   ops: vector<ir::Node> = match branch {
     NdBlock { block } => block[0].operators,
     NdInsert { items } => items,
-    _ => return scope_fn::unspan(branch) is NdReturn
+    _ => return scope_fn::is_return(branch)
   };
   k = len(ops) - 1;
   #decreases k
-  while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+  while k >= 0 && (scope_fn::is_line(ops[k]!)) {
     k -= 1;
   }
-  k >= 0 && (scope_fn::unspan(ops[k]!) is NdReturn)
+  k >= 0 && (scope_fn::is_return(ops[k]!))
 }
 
 fn open_guard_captures(w: VW, b: ir::Bundle, cond: ir::Node) {
@@ -1362,7 +1372,7 @@ fn reaim_after(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
 // binding.
 fn note_binding_depth(w: VW, stmt: ir::Node) {
   match scope_fn::unspan(stmt) {
-    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) && in_range(w, var) && w.bound_at[var]! < 0 {
+    NdSet { var, inner } => if !(scope_fn::is_null(inner)) && in_range(w, var) && w.bound_at[var]! < 0 {
       w.bound_at[var] = len_open(w);
     },
     _ => {}
@@ -3186,7 +3196,7 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
   if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds_memo(cache, b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
     return true;
   }
-  if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
+  if len(cdef.code) == 0 || (scope_fn::is_null(cdef.code[0]!)) {
     return false;
   }
   mkey = "{callee}:{k}:{j}:{fld}";
@@ -3217,7 +3227,7 @@ pub fn callee_param_dead(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, ca
   if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds(b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
     return true;
   }
-  if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
+  if len(cdef.code) == 0 || (scope_fn::is_null(cdef.code[0]!)) {
     return false;
   }
   if k < opt_vr_fnvalue::CAPTURE {
@@ -3266,7 +3276,7 @@ pub fn tail(n: ir::Node) -> ir::Node {
       ops = block[0]!.operators;
       for i in 0..len(ops) {
         o = ops[len(ops) - 1 - i]!;
-        if !(scope_fn::unspan(o) is NdLine) {
+        if !(scope_fn::is_line(o)) {
           return tail(o);
         }
       }
@@ -3275,7 +3285,7 @@ pub fn tail(n: ir::Node) -> ir::Node {
     NdInsert { items } => {
       for i in 0..len(items) {
         o = items[len(items) - 1 - i]!;
-        if !(scope_fn::unspan(o) is NdLine) {
+        if !(scope_fn::is_line(o)) {
           return tail(o);
         }
       }
@@ -3513,7 +3523,7 @@ fn ref_sets_mask(b: ir::Bundle, d: &ir::Definition, n: ir::Node, cand: integer, 
   match n {
     NdSpan { inner } => ref_sets_mask(b, d, inner, cand, mask),
     NdSet { var, inner } => {
-      if var >= 0 && var < 60 && (cand & (1 << var)) != 0 && (mask & (1 << var)) == 0 && !(scope_fn::unspan(inner) is NdNull) && !link_set_repoints(b, d.variables, var, inner) {
+      if var >= 0 && var < 60 && (cand & (1 << var)) != 0 && (mask & (1 << var)) == 0 && !(scope_fn::is_null(inner)) && !link_set_repoints(b, d.variables, var, inner) {
         mask = mask | (1 << var);
       }
       ref_sets_mask(b, d, inner, cand, mask);
@@ -4743,7 +4753,7 @@ pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
   todo: vector<integer> = [];
   for d_nr in std_end..len(b.data.definitions) {
     def = &b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
       continue;
     }
     for x in def.variables.variables {
@@ -4790,7 +4800,7 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
   cache = new_walker(b, dmap);
   for d_nr in std_end..nd_all {
     def = &b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
       continue;
     }
     has_amp = false;

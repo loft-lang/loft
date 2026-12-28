@@ -567,7 +567,7 @@ struct Want {
 // `PresenceWalk::param_of`: the tuple-parameter `(idx, key)` of variable `v` of `d` — idx -1 none.
 fn param_of(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, v: integer, key: &integer) -> integer {
   key = -1;
-  def = b.data.definitions[d]!;
+  def = &b.data.definitions[d]!;
   if !def.variables.variables[v]!.argument {
     return -1;
   }

@@ -348,7 +348,7 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, in_l
         if !known {
           w.hosted += [Hosted { record: v, field: built[0]!, replaces: replaces }];
         }
-      } else if !(scope_fn::unspan(inner) is NdNull) {
+      } else if !(scope_fn::is_null(inner)) {
         bk = backing_of(b, f, v, inner, o.get_field);
         if bk >= 0 && bk != v && scope_capture_adoption::base_var(inner) == bk {
           w.views = [for x in w.views if x.local != v { x }] + [View { local: v, code: scope_fn::unspan(inner) }];
@@ -896,7 +896,7 @@ fn made_now(m: Moves, bk: integer, at_start: boolean) -> vector<ir::Node> {
 fn after(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, op: ir::Node) -> vector<ir::Node> {
   match scope_fn::unspan(op) {
     NdSet { var, inner } => {
-      if scope_fn::unspan(inner) is NdNull {
+      if scope_fn::is_null(inner) {
         return made_now(m, var, true);
       }
       bk = backing_of(b, f, var, inner, o.get_field);

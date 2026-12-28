@@ -310,7 +310,7 @@ fn tail_of(v: ir::Node) -> ir::Node {
 fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
-    NdSet { var: x, inner } => if x == v && !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var: x, inner } => if x == v && !(scope_fn::is_null(inner)) {
       out += [inner];
     },
     _ => {}

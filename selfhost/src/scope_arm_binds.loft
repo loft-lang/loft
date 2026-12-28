@@ -156,7 +156,7 @@ fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {
       views(f, q, [own.w]);
     },
     // (A nullable member is replaced whole: an arm that is a bare null has no write.)
-    NdCall { def_nr, args } => if (def_nr == arms.append || (def_nr == arms.replace && len(args) == 3 && !has_null_arm(args[1]!))) && len(args) == 3 && is_place(args[0]!) && !(scope_fn::unspan(args[1]!) is NdVar) && (hands_on(args[1]!, arms) || makes_in_an_arm(b, args[1]!)) {
+    NdCall { def_nr, args } => if (def_nr == arms.append || (def_nr == arms.replace && len(args) == 3 && !has_null_arm(args[1]!))) && len(args) == 3 && is_place(args[0]!) && !(scope_fn::is_var(args[1]!)) && (hands_on(args[1]!, arms) || makes_in_an_arm(b, args[1]!)) {
       mine = in_arms_of(args[1]!, Write { op: def_nr, source: 1, args: args });
       changed = true;
     } else if def_nr == arms.copy && len(args) == 3 && is_place(args[1]!) && makes_in_an_arm(b, args[0]!) && !has_null_arm(args[0]!) {
@@ -415,14 +415,26 @@ fn in_block(n: ir::Node) -> ir::Node {
 }
 
 fn mentions(n: ir::Node, x: integer) -> boolean {
-  u = scope_fn::unspan(n);
-  if binds_or_reads(u) == x {
+  match n { NdSpan { inner } => { return mentions(inner, x); }, _ => {} }
+  if binds_or_reads(n) == x {
     return true;
   }
-  for c in scope_fn::children(u) {
-    if mentions(c, x) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if mentions(kid, x) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if mentions(kid, x) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdSet { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdReturn { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdDrop { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdYield { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdTuplePut { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if mentions(when, x) { return true; } if mentions(yes, x) { return true; } if mentions(no, x) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if mentions(made, x) { return true; } if mentions(walked, x) { return true; } if mentions(start, x) { return true; } },
+    _ => {}
   }
   false
 }
