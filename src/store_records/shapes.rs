@@ -1480,10 +1480,11 @@ impl Run<'_> {
             .copied()
             .unwrap_or(u32::MAX);
         let summary = self.summaries.get(&d).copied();
-        // A `-> T?` callee may answer null instead, as the records read it (`Run::call`): a
-        // graph of its own, so the arms a null test of the answer opens are followed
-        // (`LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` mints the record alone).
+        // A `-> T?` callee a return of which answers null may do so instead, as the records read
+        // it (`Run::call`): a graph of its own, so the arms a null test of the answer opens are
+        // followed (`LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` mints the record alone).
         let may_null = matches!(self.data.def(d).returned(), crate::data::Type::Optional(_))
+            && self.nulls.contains(&d)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
         let arg = |run: &Self, g: &Graph, i: u16| {
             args.get(i as usize)
@@ -1626,7 +1627,8 @@ impl Run<'_> {
     /// The two arms of a test: per arm, every graph that may take it, and those of them the
     /// graphs are sure take it (no unknown target and no test the graphs cannot read decided
     /// it).  An arm the records rule out runs only its sure graphs (`shapes_shadow`).
-    pub(super) fn shapes_split(&self, cond: &Value, sh: &Shapes) -> [(Shapes, Shapes); 2] {
+    pub(super) fn shapes_split(&self, cond: &Value, st: &State) -> [(Shapes, Shapes); 2] {
+        let sh = &st.shapes;
         let Shapes::Set(gs) = sh else {
             return [(sh.clone(), Shapes::Off), (sh.clone(), Shapes::Off)];
         };
@@ -1637,7 +1639,7 @@ impl Run<'_> {
             (String::new(), false)
         };
         for g in gs {
-            let (a, b) = self.split_graph(cond, g.clone());
+            let (a, b) = self.split_graph(cond, g.clone(), st);
             for (mut g, sure) in a {
                 self.note(&mut g, main, |_, _| {
                     format!("`{text}` holds{}", if sure { "" } else { " (not read)" })
@@ -1665,8 +1667,33 @@ impl Run<'_> {
         [arm(t), arm(f)]
     }
 
+    /// The SAME arm of an identity test with one side unknown: that local names the other's
+    /// store `t`, unless the records rule the store out for it.  A buffer forgotten past the
+    /// cap (`widen`) never names another buffer's store: learned as naming it, one store had
+    /// two owners and two frees.  `LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED=1` learns it either way.
+    fn learn(st: &State, g: &Graph, v: &Value, t: Tgt) -> Graph {
+        let mut g = g.clone();
+        if let Value::Var(x) = v.unspan() {
+            let off = crate::env_once!(
+                std::env::var_os("LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED").is_some()
+            );
+            let t = if off {
+                t
+            } else {
+                Allowed::of(&Self::pts(st, *x)).reduce(&g, t)
+            };
+            g.names.insert(*x, t);
+        }
+        g
+    }
+
     #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
-    fn split_graph(&self, cond: &Value, g: Graph) -> (Vec<(Graph, bool)>, Vec<(Graph, bool)>) {
+    fn split_graph(
+        &self,
+        cond: &Value,
+        g: Graph,
+        st: &State,
+    ) -> (Vec<(Graph, bool)>, Vec<(Graph, bool)>) {
         let yes = |g: Graph| (vec![(g, true)], Vec::new());
         let no = |g: Graph| (Vec::new(), vec![(g, true)]);
         let both = |t: Graph, f: Graph| (vec![(t, false)], vec![(f, false)]);
@@ -1680,11 +1707,11 @@ impl Run<'_> {
             Value::Boolean(true) => yes(g),
             Value::Boolean(false) => no(g),
             Value::If(c, then_v, else_v) => {
-                let (gt, gf) = self.split_graph(c, g);
+                let (gt, gf) = self.split_graph(c, g, st);
                 let (mut t, mut f) = (Vec::new(), Vec::new());
                 for (arm, part) in [(&**then_v, gt), (&**else_v, gf)] {
                     for (x, sx) in part {
-                        let (a, b) = self.split_graph(arm, x);
+                        let (a, b) = self.split_graph(arm, x, st);
                         t.extend(a.into_iter().map(|(y, sy)| (y, sx && sy)));
                         f.extend(b.into_iter().map(|(y, sy)| (y, sx && sy)));
                     }
@@ -1695,7 +1722,7 @@ impl Run<'_> {
                 let arg = |i: usize| a.get(i).map_or(Tgt::Unknown, |v| self.operand(&g, v));
                 match self.op_name(*d) {
                     "OpNot" if a.len() == 1 => {
-                        let (t, f) = self.split_graph(&a[0], g);
+                        let (t, f) = self.split_graph(&a[0], g, st);
                         (f, t)
                     }
                     "OpRefIsNull" => match arg(0) {
@@ -1747,8 +1774,8 @@ impl Run<'_> {
                             None => {
                                 let sm = match (x, y) {
                                     (Tgt::Unknown, Tgt::Unknown) => g.clone(),
-                                    (Tgt::Unknown, t) => set(g.clone(), &a[0], t),
-                                    (t, _) => set(g.clone(), &a[1], t),
+                                    (Tgt::Unknown, t) => Self::learn(st, &g, &a[0], t),
+                                    (t, _) => Self::learn(st, &g, &a[1], t),
                                 };
                                 both(g, sm)
                             }

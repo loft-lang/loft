@@ -2824,11 +2824,12 @@ impl Run<'_> {
                 }
             }
         };
-        // A `-> T?` callee may answer null whichever store it answers otherwise: its summary
-        // names the stores alone.  Read as never null, the default of a `??` over the call was
+        // A `-> T?` callee with a return that answers null does so whichever store it answers
+        // otherwise: its summary names the stores alone.  Read as never null, the default of a `??` over the call was
         // an arm that cannot run, and what that arm released was followed by nothing (loft#3276).
         // `LOFT_RECORDS_NO_NULL_ANSWER=1` adds the null to a store the callee made only.
         if matches!(def.returned(), crate::data::Type::Optional(_))
+            && self.nulls.contains(&d)
             && !val.pts.contains(&Pt::Unknown)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_NULL_ANSWER").is_some())
         {
