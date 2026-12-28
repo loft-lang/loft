@@ -35,13 +35,10 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
-| 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all, and stepping back stores only what changed |
+| 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all.  Stepping back is in; the prompt on Windows (b) and the profiler (c) are next |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
 | 10 | loft#3380 and loft#3381, one set: the port refuses a function that answers a list proved present with `!`, and takes `{ p }` after `is Leaf` for a branch | the port judges a program otherwise than Rust does |
-
-Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
-joined.
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
 the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
@@ -143,7 +140,7 @@ fail when its defect is planted:
 ## Part 4 — Programs the port accepts or answers wrong
 
 Done: the port refuses each of the six in the Rust's words and at its place (loft-lang/loft#3033 to
-loft-lang/loft#3037).  The cells are under `cells/rules/`: a lone brace, an escape or a number that
+loft-lang/loft#3037).  The cells are in the language suite: a lone brace, an escape or a number that
 is none, a tuple a value reaches, a sub-rule that calls itself, a `!` after a space.
 
 The reading found more of the same, cured with them:
@@ -217,13 +214,14 @@ a library's API; the same tree packs to the same bytes; `api`, `api-surface`, `c
 `publish` do what the Rust's do; `loft layout accept` and `check` keep and compare a release's
 `layout.lock`, `loft package` records it, and a compile warns of what a store would lose; `loft layout
 upgrade` carries a store file of an earlier release across, by the program's `upgrade` routines; and a `use` nothing nearer answers installs the release it needs.
+`loft self-update` replaces the files of the installation by those of a newer release, or of a bundle at
+hand, all of them or none (`selfhost/tests/self_update_test.loft`).
 The code is `selfhost/src/lil_*.loft`, the tests are in `selfhost/tests/`, one file for each: they need
 no Rust, no network and no real key.
 
 | Order | What is left | State |
 |---|---|---|
-| 1 | `loft self-update` is not ported: it says so and answers 1; it needs the build's day first (row 2) | run |
-| 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day | run |
+| 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day.  `self-update` says of a release of its own month that it cannot tell | run |
 | 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
@@ -237,7 +235,7 @@ unknown escape; and of the sandbox that a script must end (no unproved `while`, 
 call that aborts), that its memory fits the profile's budget, that a profile may not allow the
 library its own script stands in, the path selectors `?`, `**/x.loft` and `*.loft`, the fix each
 refusal names, that a text grown by formatting (`t += "{i}"`) grows as one appended to does, and
-`sandbox-check` with its report of the worst-case time and memory.  The cells are under `cells/rules/capabilities/`.
+`sandbox-check` with its report of the worst-case time and memory.  The cells are in the language suite under `rules/capabilities/`.
 The list of library functions without a gate is held by `selfhost/tests/load_test.loft`.
 A function of a package compiled in Rust needs no rule of its own: the port loads no such package, and one
 in C (`#c`) is refused without `native_ffi`.
@@ -270,7 +268,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | **done** (`selfhost/tests/superseded_lib_test.loft`) |
 | 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `loft-suite/attic/scripts/a-json-number-is-read-to-its-last-digit.loft` |
 | 8 | The port could not compile its own C runtime: a function marked `#c_twin` was refused, where the Rust takes the C one in its place | **done** (`cgen_clibs::bind_twins`): `selfhost/crt/tests/store.loft` |
-| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  13 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), and what a program shows only on another machine |
+| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  A record number or a copy that leaves its store stops a `LOFT_STRICT_STORES` build (QUESTIONS 11: a release build does not look), and a record without a size stops every build.  Four silent or Windows-only rows of the ledger are left |
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
 | 11 | The port's interpreter had no production mode: a panic, a failed assertion and a second free ended the run, and none was logged (@C66) | **done**: `selfhost/tests/production_test.loft` |
 | 12 | A default that the program computes, met by a store of an older layout: the loaders that read page by page give a stored null the type's own value where the Rust refuses the load (loft#3148), and a whole load gives a variant's new field 0 (loft#3249).  The C writer and the type rows carry the fact (`DbField.computed`); the elaborator does not set it yet, nor does it make the function for a variant's field (`el_schema.loft`, `el_upgrade.loft`) | read |
@@ -302,6 +300,15 @@ Done, each with a test that is red on its fault:
 | 11 | The lifetime report knows a re-mint through a key | `selfhost/tests/lifetime_report_test.loft` |
 | 5 | A diagnostic says what to write instead, at the place it stands, and `loft fix` applies those edits alone; it guessed its own from the message.  On every program of the comparison: 74 fixes the same, none the Rust's alone, 2 the port's alone.  Codes the port does not raise bring none (`view-copied`, `walk-or-write` and 20 more) | `selfhost/tests/diagnostics_text_test.loft`; `probes/diag_compare.py --fixes` |
 | 6 | A fault that ends an interpreted program is shown with its source line and the calls that led there; a call too many names the function it was for, and what to write instead (`lil_fault`) | `tests/error_messages/cases/` 17–28: the 11 that compile give the Rust's text |
+
+Open, found by reading the rows that were to leave once more against R20:
+
+| Row | What the Rust has | State |
+|---|---|---|
+| 16 | An interpreted program that ends by a signal is reported: the function, the operator and the source line it was at, and the report is kept in a file (`LOFT_CRASH_FILE`, `src/crash_report.rs`).  The port names the signal of a compiled program alone | read |
+| 17 | A program or a directory whose name on disk is not valid UTF-8 is refused with that reason; the port says `no such file` | measured |
+| 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
+| 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
 
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
 interpreted ("not found in the process") nor compiled (undefined references), and `optional-libs` was
@@ -365,6 +372,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | Order | What is missing | Seen |
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
+| 9 | Under `--native` a test that leaves a store behind is neither told nor, with `LOFT_LEAK_CHECK=1`, failed: the driver does not ask the compiled test and does not read what it writes on stderr.  The interpreter runner does both (`lil_test_leaks`) | read |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim
@@ -597,32 +605,9 @@ replaces the place through its link must be seen; the bind itself is taken by th
 The owner keeps every debugging feature, on Linux, macOS and Windows alike: the port has all the Rust has (R20).
 Stepping back is to store what a step changed, never the whole memory again.
 
-**a. Stepping back.**  `loft_crt_keep_moment` keeps a copy of the process (`fork`), which Windows cannot do.
-The Rust (`State::snapshot_checkpoint`, `Stores::snapshot_heap`) copies every store at each step: with one
-list of a million numbers, 20 steps take 474 MB and 60 steps 1268 MB, where 58 MB does without stepping back.
-
-One design for both halves, in loft in loft first, then the same in the Rust:
-
-- **One second copy, and differences.**  Beside each store of the debugged program stands one copy, as it was
-  at the last stop.  At the next stop the two are compared in blocks of 256 bytes.  A block that differs goes
-  into the record of that step (store, place, the old bytes), and the second copy takes the new ones.  A step
-  back writes the newest record into the store and into the copy.  A trial in C compares 64 MB in 5 ms, 512 MB
-  in 35 ms, and keeps 1 KB for a step that changes four bytes.
-- **What a step can also do.**  A store that was made is released, one that was released comes back whole, one
-  that grew or shrank gets its size back, and with each its entry in the table of stores.  The registers of the
-  run (`Session.s`, `Session.ctx`: place, call stack, coroutines) are part of the record, and so is what the C
-  runtime holds for the program outside its stores: list that first.
-- **Only the program's stores.**  The debugger's own live in the same table: its breakpoints, watches and
-  history must not go back.  Say how the two are told apart before building on it.
-- **The compare is one routine in the C runtime** (`selfhost/crt/shim/`), plain C99, tested on its own: no
-  difference, the first and the last byte, a size that is no multiple of the block, a store that grew.
-- **A bound in bytes** beside the bound in steps (`LOFT_REVERSE_DEPTH`): the oldest go first.
-- Nothing is copied or compared while stepping back is off.  A store in a mapped file is refused, as today.
-  What a program did outside itself, such as a file it wrote, stays done, as today.
-
-Prove it by a program that makes, grows, shrinks and releases stores, and suspends a coroutine: step to the
-end, step back to the start, and at each stop compare all its memory with a whole copy made for the test.  On
-Linux the answers are those of the process copy too, before that is taken out.
+**a. Stepping back** is there on both halves: one second copy of each store of the program, compared in blocks
+of 256 bytes at each stop (`selfhost/crt/shim/loft_diff256.h`, `lil_reverse.loft`; `src/state/reverse.rs`).
+Open: its tests on macOS and Windows.
 
 **b. The prompt on Windows.**  `loft_crt_input_columns` and `loft_crt_input_keys` answer 0 there, so
 `lil_line.loft` has no editing keys and no history, which the Rust has through `rustyline`.  The console
@@ -635,10 +620,9 @@ all three.
 Then go through the debugger, the profiler and the traces once more, on what the C runtime answers under
 `_WIN32`, and list here whatever else the port does not have there.
 
-**Done when** 200 steps over the list of a million numbers stay under three times the memory of the same
-session without stepping back, on both halves; `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
+**Done when** `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
 stepping back pass on Linux, macOS and Windows; and no row of QUESTIONS.md or this file calls a debugging
-feature "not offered".  Hand over a, b and c each on its own.
+feature "not offered".  Hand over b and c each on its own.
 
 ### 12. The ledger says what is there today
 

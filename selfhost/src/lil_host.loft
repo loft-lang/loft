@@ -1,0 +1,36 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — which release is for the machine this loft runs on.
+
+use crt;
+use process;
+
+// The name of the release for a machine, from what `uname -s` and `uname -m` say of it.  A processor
+// nothing is released for keeps its own name, and a Linux without glibc is `-musl` (`glibc`): neither finds
+// a release, where another's name would bring a program that does not start (loft#2127).
+pub fn triple_of(system: text, machine: text, glibc: boolean) -> text {
+  arch = match machine { "arm64" => "aarch64", "amd64" => "x86_64", "" => "unknown", _ => machine };
+  match system {
+    "Darwin" => "{arch}-apple-darwin",
+    "Linux" => "{arch}-unknown-linux-{if glibc { "gnu" } else { "musl" }}",
+    _ => "{arch}-unknown-{if system == "" { "unknown" } else { system.to_lowercase() }}"
+  }
+}
+
+pub fn host_triple() -> text {
+  if crt::windows() {
+    return "x86_64-pc-windows-msvc";
+  }
+  u_cmd: process::Command = "uname -s -m";
+  r = u_cmd.run(timeout: 3000);
+  parts = [for w in r.stdout.trim().split(' ') if r.ok && w != "" { w }];
+  system = parts[0] ?? "";
+  glibc = false;
+  if system == "Linux" {
+    asked: process::Command = "getconf GNU_LIBC_VERSION";
+    glibc = asked.run(timeout: 3000).ok;
+  }
+  triple_of(system, parts[1] ?? "", glibc)
+}

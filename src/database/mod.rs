@@ -17,6 +17,7 @@ mod paged_nulls;
 pub(crate) use paged_nulls::LostNulls;
 mod release;
 pub use release::{Release, version_triple};
+pub(crate) mod reverse;
 mod upgrade;
 mod upgrade_map;
 pub use field_groups::{LinkedFieldGroup, LinkedFieldKind};
@@ -522,6 +523,15 @@ impl Allocations {
     #[must_use]
     pub fn view(&self) -> (&crate::walks::WalkTable, &[Store]) {
         (&self.walks, &self.stores)
+    }
+
+    #[must_use]
+    pub(crate) fn snapshot_walks(&self) -> crate::walks::WalkTableSnapshot {
+        self.walks.snapshot()
+    }
+
+    pub(crate) fn restore_walks(&mut self, snap: &crate::walks::WalkTableSnapshot) {
+        self.walks.restore(snap);
     }
 }
 

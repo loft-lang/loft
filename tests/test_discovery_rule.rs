@@ -262,14 +262,7 @@ fn test_c() { panic(\"c fails alone\"); }
 /// @PLN193 P2 — `LOFT_LEAK_CHECK=1` asks every function that returned cleanly whether it
 /// left a store behind, on both backends, and does not ask one that faulted (the halt skips
 /// scope-exit cleanup, so its residue is the halt's — the exemption `src/main.rs` applies at
-/// a program's exit).  What this guard can show on HEAD is the PASS half and the exemption:
-/// no program in the corpus leaks any more (`tests/wrap.rs` has gated that since @P317), and
-/// every free-related bisect switch still frees, so a leaking subject cannot be written
-/// here.  The FAIL half rests on the two readers it reuses, each guarded on its own: the
-/// interpreter asks `State::collect_store_leaks`, whose guard is `tests/leak.rs`, and the
-/// native child's `stores not freed at program exit` line is the one `tests/native.rs` has
-/// failed the corpus on.  The day a cell of the language suite leaks, its report is this
-/// gate's first falsification — record it here.
+/// a program's exit).  A test that does leave one is the subject of the test below.
 #[test]
 fn the_leak_gate_asks_a_clean_return_and_not_a_fault() {
     let src = "\
@@ -303,11 +296,80 @@ fn test_a_fault_is_not_asked() {
             "{case}: a clean return passes the armed gate and a declared fault is not asked:\n{armed}"
         );
     }
-    // Unarmed, the runner says nothing about stores at all — the default a library's
-    // `loft test` keeps until it opts in.
+    // Unarmed, the runner says nothing about stores where none is left.
     let plain = run_tests("leak_unarmed", src, &[]);
     assert!(
-        plain.contains("2 passed") && !plain.contains("not freed"),
+        plain.contains("2 passed")
+            && !plain.contains("not freed")
+            && !plain.contains("did not free"),
         "{plain}"
     );
+}
+
+/// `@FR-H-FreeAll` — a store a test leaves behind is a defect in loft that its author cannot
+/// cure, so `loft test` tells it in ONE line for the file, on both backends, and the run still
+/// passes, `--deny-warnings` included; `LOFT_LEAK_CHECK=1` fails each such test by name.
+///
+/// The subject leaks because `LOFT_NO_OWNER_WITNESS=1` leaves out the release of a local that
+/// holds now a record of its own and now an element.
+/// `@falsified-at: 7a55ad76c6` — the runner says nothing without `LOFT_LEAK_CHECK=1`, and
+/// with it counts types where it says stores and, on the interpreter, passes `test_number`.
+#[test]
+fn a_test_that_leaves_a_store_is_told_once_and_still_passes() {
+    let src = "\
+struct V { x: integer }
+fn mk(i: integer) -> V { V { x: i } }
+fn mixed(from: integer) -> integer {
+  vs = [V { x: 1 }, V { x: 2 }];
+  c = vs[0]!;
+  n = 0;
+  for i in from..4 { if i % 2 == 0 { c = mk(i); } else { c = vs[1]!; } n += c.x; }
+  n
+}
+fn test_first() { assert(mixed(0) == 6, \"first\"); }
+fn test_clean() { assert(1 == 1, \"clean\"); }
+fn test_number() -> integer { mixed(0) }
+fn test_last() { assert(mixed(0) == 6, \"last\"); }
+// @EXPECT_FAIL: on purpose
+fn test_a_fault_is_not_asked() { assert(mixed(0) == 7, \"on purpose\"); }
+";
+    let leaks = ("LOFT_NO_OWNER_WITNESS", "1");
+    for (case, extra) in [
+        ("left_interp", &["--deny-warnings"][..]),
+        ("left_native", &["--native", "--deny-warnings"][..]),
+    ] {
+        let told = run_tests_env(case, src, extra, &[leaks]);
+        let lines: Vec<&str> = told
+            .lines()
+            .filter(|l| l.contains("did not free"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{case}: one line for the file:\n{told}");
+        assert!(
+            lines[0].contains(
+                "subject.loft: loft did not free 6 stores made by test_first and 2 more tests (V×2). "
+            ) && !lines[0].contains("kt="),
+            "{case}: {}",
+            lines[0]
+        );
+        assert!(
+            told.contains("test result: ok. 5 passed") && !told.contains("not freed at"),
+            "{case}: the tests pass, and nothing else is said:\n{told}"
+        );
+        let quiet = run_tests_env(case, src, &[extra, &["--no-warnings"]].concat(), &[leaks]);
+        assert!(!quiet.contains("did not free"), "{case}:\n{quiet}");
+
+        let armed = run_tests_env(case, src, extra, &[leaks, ("LOFT_LEAK_CHECK", "1")]);
+        for name in ["test_first", "test_number", "test_last"] {
+            assert!(
+                armed.contains(&format!("FAIL  subject.loft::{name}  —")),
+                "{case}: {name} fails under the gate:\n{armed}"
+            );
+        }
+        assert!(
+            armed.contains("(3 failed, 2 passed)")
+                && armed.contains("2 store")
+                && !armed.contains("did not free"),
+            "{case}: only the tests that are asked fail, each with the stores it left:\n{armed}"
+        );
+    }
 }

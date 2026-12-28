@@ -62,16 +62,8 @@ fn event(a: Adapter, name: text, body: text) {
 // ── Asking ──
 
 fn ask(a: Adapter, request: text) -> vector<text> {
-  a.engine.note = "{a.seq},{a.handles}";
   leaving = false;
   out = lil_rpc::drive(a.engine, request, leaving);
-  if a.engine.came_back {
-    // Everything here is as it was then, and the editor has heard more since.
-    parts = [for x in a.engine.note.split(',') { x as integer ?? 0 }];
-    a.seq = max(a.seq, parts[0] ?? 0);
-    a.handles = max(a.handles, parts[1] ?? 0);
-    a.waiting = [];
-  }
   a.waiting += lil_rpc::heard(a.engine);
   out
 }
@@ -233,8 +225,7 @@ fn look_at_stack(a: Adapter) {
 // ── The requests ──
 
 fn greeting() -> text {
-  // (Windows keeps no moment to step back to.)
-  "{{\"supportsConfigurationDoneRequest\":true,\"supportsConditionalBreakpoints\":true,\"supportsEvaluateForHovers\":true,\"supportsTerminateRequest\":true,\"supportsSetVariable\":true,\"supportsDataBreakpoints\":true,\"supportsStepBack\":{!crt::windows()}}}"
+  "{{\"supportsConfigurationDoneRequest\":true,\"supportsConditionalBreakpoints\":true,\"supportsEvaluateForHovers\":true,\"supportsTerminateRequest\":true,\"supportsSetVariable\":true,\"supportsDataBreakpoints\":true,\"supportsStepBack\":true}}"
 }
 
 // Answers one request; false when the editor is done.
@@ -383,6 +374,7 @@ pub fn serve(std: ir::Bundle, libs: vector<text>, project: text) -> integer {
     waiting: []
   };
   a.engine.listening = true;
+  raw = crt::input_keys(true);
   #ends "a message of the input is taken for each round, and its end answers"
   while true {
     m: text? = null;
@@ -397,6 +389,7 @@ pub fn serve(std: ir::Bundle, libs: vector<text>, project: text) -> integer {
     // (What is no message has nobody to answer.)
     if v.kind() == "JObject" && !request(a, v) { break; }
   }
+  if raw { _ = crt::input_keys(false); }
   lil_rpc::finish(a.engine);
   0
 }

@@ -1961,6 +1961,10 @@ static void loft_host_sync(loft_cx *cx) {
 }
 #endif
 
+#ifndef LOFT_STORE_SKIP
+#define LOFT_STORE_SKIP(nr) 0
+#endif
+
 static uint32_t loft_store_make(loft_cx *cx, int counted) {
     uint32_t nr = 0;
 #ifdef LOFT_HOSTED
@@ -1978,7 +1982,7 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
     else
 #endif
     if (cx->hint_table == cx->stores && cx->hint <= cx->nstores) nr = cx->hint;
-    while (nr < cx->nstores && cx->stores[nr].live) nr++;
+    while (nr < cx->nstores && (cx->stores[nr].live || LOFT_STORE_SKIP(nr))) nr++;
 #ifdef LOFT_STRICT_STORES
     if (LOFT_STRICT_ON) cx->strict_floor = nr + 1;
     if (LOFT_STRICT_ON && nr >= 0xFFFF) {
@@ -2046,7 +2050,30 @@ LOFT_HOT_INLINE uint32_t loft_claim(loft_cx *cx, loft_store_t *s, uint32_t words
     return loft_st_claim(cx, s, words);
 }
 
+#ifdef LOFT_STRICT_STORES
+/* A checking build stops at a record number or a copy that leaves its store, as the interpreter
+ * always does (`Store::read`, `block_in_bounds`): such a number is damage, never a program's own. */
+static LOFT_COLD void loft_outside_store(loft_store_t *s, uint32_t rec, uint32_t byte, size_t n) {
+    fflush(stdout);
+    fprintf(stderr, "Store access out of bounds: rec=%u fld=%u width=%zu store_bytes=%llu type=%u"
+            " \xe2\x80\x94 the reference is corrupt, not merely out of range\n",
+            (unsigned) rec, (unsigned) byte, n, (unsigned long long) s->size * 8, (unsigned) LOFT_KNOWN(*s));
+    abort();
+}
+LOFT_HOT_INLINE void loft_within(loft_store_t *s, uint32_t rec, uint32_t byte, size_t n) {
+#ifdef LOFT_FOREIGN
+    if (rec == LOFT_FOREIGN_REC) return;
+#endif
+    if (LOFT_STRICT_ON && LOFT_UNLIKELY((uint64_t) rec * 8 + byte + n > (uint64_t) s->size * 8)) {
+        loft_outside_store(s, rec, byte, n);
+    }
+}
+#else
+#define loft_within(s, rec, byte, n) ((void) 0)
+#endif
+
 LOFT_HOT_INLINE uint8_t *loft_at(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t byte) {
+    loft_within(s, rec, byte, 1);
 #ifdef LOFT_FOREIGN
     /* `Store::read`'s intercept: the foreign record is served from the foreign bytes. */
     if (LOFT_UNLIKELY(rec == LOFT_FOREIGN_REC)) return loft_foreign_at(cx, s, byte);
@@ -4910,6 +4937,8 @@ static void loft_rx_remove_claims(loft_cx *cx, const loft_tdesc *T, uint16_t tp,
 static void loft_copy_bytes(loft_cx *cx, loft_ref to, uint32_t to_off, loft_ref from, uint32_t from_off, size_t n) {
     if (n == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, to))) return;
+    loft_within(loft_store_of(cx, to), to.rec, to.pos + to_off, n);
+    loft_within(loft_store_of(cx, from), from.rec, from.pos + from_off, n);
     memmove(loft_at(cx, loft_store_of(cx, to), to.rec, to.pos + to_off),
             loft_at(cx, loft_store_of(cx, from), from.rec, from.pos + from_off), n);
 }

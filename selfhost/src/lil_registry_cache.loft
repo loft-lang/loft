@@ -37,10 +37,10 @@ pub fn cache_in(home: text) -> text {
   "{home}/.loft/registry"
 }
 
-pub fn registry_url() -> text {
-  own = env_variable("LOFT_REGISTRY_URL") ?? "";
-  if own != "" { own } else { DEFAULT_URL }
-}
+pub fn registry_url() -> text { address(env_variable("LOFT_REGISTRY_URL") ?? "") }
+
+// The registry somebody named, or loft's own.
+pub fn address(own: text) -> text { if own != "" { own } else { DEFAULT_URL } }
 
 // The feed lies beside the index.
 pub fn feed_url(index_url: text) -> text {

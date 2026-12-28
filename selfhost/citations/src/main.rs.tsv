@@ -1,18 +1,19 @@
 uncarried	0
+port	selfhost/src/backslash_path.loft
+port	selfhost/src/el_def_fields.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
-port	selfhost/src/el_def_fields.loft
-port	selfhost/src/lil_cli.loft
-port	selfhost/src/backslash_path.loft
 port	selfhost/src/lil_api.loft
+port	selfhost/src/lil_api_items.loft
+port	selfhost/src/lil_cli.loft
 port	selfhost/src/lil_compat.loft
 port	selfhost/src/lil_compat_cmd.loft
 port	selfhost/src/lil_layout.loft
 port	selfhost/src/lil_maintain.loft
 port	selfhost/src/lil_new.loft
 port	selfhost/src/lil_publish.loft
+port	selfhost/src/lil_self_update.loft
 port	selfhost/src/lil_yank.loft
-port	selfhost/src/lil_api_items.loft
 registered	@C200	the exit codes of the command line, which the port does not replace; its test runner keeps the same table	selfhost/src/lil_test_run.loft
 registered	@C102	The native toolchain line of `--version` and the fall-back to interpreting without a C compiler belong to the command line, which the port's driver does not replace.
 registered	@C164	The files an `--html` page carries; the port builds no page.
@@ -75,7 +76,6 @@ registered	loft#1059	The wasm trap report of an `--html` page; the port builds n
 registered	loft#1088	The network summary printed at the end of a run, which the port's driver does not replace.
 registered	loft#1171	The profiler notice of a native run, which the port's driver does not replace.
 registered	loft#1238	The native artifacts built up front and the wasm-opt step, which the port's driver does not replace.
-registered	loft#1497	`loft verify-self` reads the standard library the loader reads.	selfhost/src/lil_verify_self.loft
 registered	loft#1499	Finding the stdlib in an unpacked release bundle, which the port's driver does not replace.
 registered	loft#1684	The program cache key, which the port's driver does not replace.
 registered	loft#1751	`loft install` moves a declaration it was given a version for.	selfhost/src/lil_registry_cmd.loft

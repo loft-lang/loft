@@ -85,6 +85,9 @@ fn test_a_slot_that_is_released_is_followed_by_its_like() {
   has(told([local("t", a_text()), local("u", a_text())], in_turn(), [8, 16]), "in part of the same bytes");
   none(told([local("t", a_text()), local("u", a_text())], in_turn(), [8, 8]));
   none(told([local("t", a_text()), local("v", a_vector())], in_turn(), []));
+  // Two store handles are released alike, whatever they lead to; what is not released only has to be apart in time.
+  none(told([local("r", ir::TyReference { n: 1, dep: [] }), local("v", a_vector())], in_turn(), [8, 8]));
+  none(told([local("n", ir::TyFloat), local("b", ir::TyBoolean)], in_turn(), [8, 8]));
 }
 
 // `x` is done before the loop's own `y` begins, and `y` begins again in the next pass.

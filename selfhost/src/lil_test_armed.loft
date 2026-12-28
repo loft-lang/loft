@@ -10,6 +10,7 @@ use lil_exit;
 use ir;
 use process;
 use lil_test_ann;
+use lil_exit;
 use lil_test_run;
 use lil_c_driver;
 use lil_per_file;

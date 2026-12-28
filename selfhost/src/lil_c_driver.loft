@@ -8,6 +8,7 @@
 // monolithic and `@PLN249` split-unit compilation + linking through `lib/process`, content-keyed
 // `.loft/cache/` binary caching, `--out <dir>`, and `loft test --native`.
 
+use file_name;
 use ir;
 use per_file;
 use cgen;
@@ -163,18 +164,9 @@ pub fn msvc_args(gnu: vector<text>) -> vector<text> {
   out
 }
 
-pub fn file_stem(p: text) -> text {
-  nm = lil_test_run::base_name(p);
-  if nm.ends_with(".loft") {
-    return nm[0..nm.size() - 5];
-  }
-  dot = nm.rfind(".") ?? -1;
-  if dot > 0 { nm[0..dot] } else { nm }
-}
-
 pub fn default_native_emit_path(prog_path: text) -> text {
   d = lil_test_run::parent_dir(prog_path);
-  st = file_stem(prog_path);
+  st = file_name::file_stem(prog_path);
   dir = if d == "" { ".loft" } else { "{d}/.loft" };
   _ = mkdir_all(dir);
   "{dir}/{st}.c"
@@ -604,7 +596,7 @@ pub fn write_dist(built: const BuiltBinary, prog_path: text, dist_dir: text) -> 
     return 2;
   }
   exe_ext = if crt::windows() { ".exe" } else { "" };
-  dst = "{dist_dir}/{file_stem(prog_path)}{exe_ext}";
+  dst = "{dist_dir}/{file_name::file_stem(prog_path)}{exe_ext}";
   bytes = read_bytes(built.exe_path);
   if bytes == null || !write_bytes(dst, bytes!) {
     eprintln("loft: cannot write executable to {dst}");
