@@ -530,7 +530,8 @@ impl Parser {
                 && let Some(elm) = self.combinator_source_elem(&t)
                 && self.lexer.peek_token("(")
             {
-                let as_vector = Type::Vector(Box::new(elm), crate::data::Deps::none());
+                let stored = self.nullable_record_element(&elm).unwrap_or(elm);
+                let as_vector = Type::Vector(Box::new(stored), crate::data::Deps::none());
                 let stub = self.data.find_fn(u16::MAX, &field, &as_vector);
                 if stub != u32::MAX && self.data.def(stub).builtin() {
                     self.lexer.token("(");

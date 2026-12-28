@@ -182,6 +182,16 @@ impl Parser {
                 .operators
                 .last()
                 .is_some_and(|tail| arm_holders(tail, &self.data, &mut holders)),
+            // A template types `v[i]!` without the borrow its concrete twin has; the name the
+            // `!` tested says it.
+            Value::Block(bl) if bl.name == "ncr" && bl.result.depend().is_empty() => {
+                if let Some(Value::Var(v)) = bl.operators.last().map(Value::unspan)
+                    && !self.vars.tp(*v).depend().is_empty()
+                {
+                    holders.push(*v);
+                }
+                !holders.is_empty()
+            }
             Value::If(..) | Value::Block(..) => {
                 captured_arms(&value, &self.data, &mut holders);
                 !holders.is_empty()

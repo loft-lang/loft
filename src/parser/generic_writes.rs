@@ -260,15 +260,26 @@ impl Parser {
         Value::Call(d, args)
     }
 
+    /// The tagged element a list of this instance stores a value of type `bound` in, where the
+    /// bindings say it has one (`Type::tagged_element_rule`).
+    pub(super) fn tagged_element_of(bound: &Type, bindings: &[(u32, Type)]) -> Option<Type> {
+        let Type::Optional(inner) = bound else {
+            return None;
+        };
+        let Type::Reference(record, _) = inner.as_ref() else {
+            return None;
+        };
+        bindings
+            .iter()
+            .find(|(_, rule)| rule.tagged_element_payload() == Some(*record))
+            .map(|(wrapper, _)| Type::Enum(*wrapper, true, crate::data::Deps::none()))
+    }
+
     /// The element a write of a template's `vector<T?>` stores in this instance, where storing
     /// the null of one asks for more than its value's own setter: a tagged record
     /// (`@FR-L-Null-Tag`), an enum's record, a link word (`@FR-L-OutOfLine`), a vector.  `tp` is
     /// the row the write names; `None` where the element's value holds its own null.
-    fn nullable_element_binding<'b>(
-        tp: i32,
-        bindings: &'b [(u32, Type)],
-        data: &Data,
-    ) -> Option<&'b Type> {
+    fn nullable_element_binding(tp: i32, bindings: &[(u32, Type)], data: &Data) -> Option<Type> {
         let mask = i32::from(crate::keys::COPY_TP_MASK);
         bindings
             .iter()
@@ -276,16 +287,17 @@ impl Parser {
                 let row = data.def(*holder).known_type();
                 row != u16::MAX && i32::from(row) & mask == tp & mask
             })
-            .filter(|(holder, bound)| {
-                data.element_holder_var(*holder).is_some()
-                    && (data.is_nullable_wrapper(bound)
+            .and_then(|(_, bound)| {
+                Self::tagged_element_of(bound, bindings).or_else(|| {
+                    (data.is_nullable_wrapper(bound)
                         || (bound.is_optional()
                             && matches!(
                                 bound.base(),
                                 Type::Enum(_, true, _) | Type::Reference(..) | Type::Vector(..)
                             )))
+                    .then(|| bound.clone())
+                })
             })
-            .map(|(_, bound)| bound)
     }
 
     /// A write of a nullable element ([`Self::nullable_element_binding`]) in the instance's own
@@ -616,7 +628,7 @@ impl Parser {
             if let (Some((elm_var, container, src_value, _)), Some(element)) = (&matched, tagged) {
                 Self::nullable_element_triplet(
                     (*elm_var, container, src_value),
-                    element,
+                    &element,
                     &mut out,
                     vars,
                     data,
@@ -857,11 +869,7 @@ impl Parser {
             return Value::Call(d, args);
         };
         if let Some(element) = Self::nullable_element_binding(*copy_tp, bindings, data) {
-            return v_block(
-                vec![elem, args[0].clone()],
-                element.clone(),
-                Self::TV_ELEM_SET,
-            );
+            return v_block(vec![elem, args[0].clone()], element, Self::TV_ELEM_SET);
         }
         let Some(concrete) = Self::element_write_binding(*copy_tp, bindings, data)
             .filter(|bound| Self::is_rewritable_vector_element_target(bound))
@@ -1025,6 +1033,21 @@ impl Parser {
     /// `Type` variant fails the build here until someone decides which it is.
     pub(super) fn wrap_vector_get_val(code: Value, tp: &Type, data: &Data) -> Value {
         let p = Value::Int(0);
+        // `@FR-L-Null-Tag` — a record that may be absent is behind its tag in the slot, and its
+        // value is the record or null: stamped here, read in the instance's frame.
+        if let Type::Optional(inner) = tp
+            && match inner.as_ref() {
+                Type::Reference(record, _) => {
+                    !data.element_is_link_word(*record)
+                        && data.existing_nullable_enum(*record).is_some()
+                }
+                // An enum's record is absent by its own first word.
+                Type::Enum(_, true, _) => true,
+                _ => false,
+            }
+        {
+            return crate::data::v_block(vec![code], tp.clone(), Self::TV_ELEM_READ);
+        }
         // @PLN25: peel `Optional(τ)` — a nullable scalar element needs the SAME value-
         // extraction op as its base; without this it fell through with no OpGet
         // and the raw slot was read as a DbRef.

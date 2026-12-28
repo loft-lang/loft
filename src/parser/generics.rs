@@ -1326,17 +1326,7 @@ impl Parser {
         // Per binding, because an associated type is as much a element type as the
         // type variable is.
         let mut new_code = tmpl_code;
-        for (holder, bound_to) in &bindings {
-            let iter_stride = self.vector_elem_read(bound_to);
-            new_code = Self::substitute_type_in_value(
-                new_code,
-                *holder,
-                bound_to,
-                iter_stride,
-                &tmpl_vars,
-                &self.data,
-            );
-        }
+        new_code = self.substitute_bindings_in_value(new_code, &bindings, &tmpl_vars);
         // `from_tv` computed on the PRE-substitution template return, identically to
         // `predict_generic_return_type`, so the second-pass instantiated return type
         // matches the first-pass prediction (the cross-pass H5 contract).
@@ -1471,6 +1461,46 @@ impl Parser {
         }
         self.warn_instance_tail(d_nr, g_nr, &bindings);
         d_nr
+    }
+
+    /// A template's `code` with every pair of `bindings` applied, in order.
+    fn substitute_bindings_in_value(
+        &mut self,
+        mut code: Value,
+        bindings: &[(u32, Type)],
+        tmpl_vars: &Function,
+    ) -> Value {
+        for (holder, bound_to) in bindings {
+            if let Some(payload) = bound_to.tagged_element_payload() {
+                code.map_nodes(&mut |v| {
+                    if let Value::Block(bl) | Value::Loop(bl) = v {
+                        let result = std::mem::replace(&mut bl.result, Type::Void);
+                        bl.result = result.tag_elements(payload, *holder);
+                    }
+                });
+                continue;
+            }
+            // The stride is of the element as it is stored.
+            let stored = bindings
+                .iter()
+                .find(|(_, rule)| {
+                    let payload = rule.tagged_element_payload();
+                    payload.is_some()
+                        && bound_to.is_optional()
+                        && matches!(bound_to.base(), Type::Reference(d, _) if Some(*d) == payload)
+                })
+                .map(|(wrapper, _)| Type::Enum(*wrapper, true, Deps::none()));
+            let iter_stride = self.vector_elem_read(stored.as_ref().unwrap_or(bound_to));
+            code = Self::substitute_type_in_value(
+                code,
+                *holder,
+                bound_to,
+                iter_stride,
+                tmpl_vars,
+                &self.data,
+            );
+        }
+        code
     }
 
     /// F9 (@PLN165 C1): does one type variable take two types from two parameters at this
@@ -1646,17 +1676,7 @@ impl Parser {
         let tmpl_code = self.data.definitions[d as usize].code.clone();
         let tmpl_vars = self.data.definitions[d as usize].variables.clone();
         let mut code = tmpl_code;
-        for (holder, bound_to) in &bindings {
-            let iter_stride = self.vector_elem_read(bound_to);
-            code = Self::substitute_type_in_value(
-                code,
-                *holder,
-                bound_to,
-                iter_stride,
-                &tmpl_vars,
-                &self.data,
-            );
-        }
+        code = self.substitute_bindings_in_value(code, &bindings, &tmpl_vars);
         self.fill_monomorph_body(inst, d, code, &tmpl_vars, &bindings);
         self.lambda_instance_returns_own(inst);
         // The `__closure` parameter names the TEMPLATE's record in the copied table; the
@@ -3175,6 +3195,7 @@ impl Parser {
             .to_string();
         let shown: Vec<String> = bindings
             .iter()
+            .filter(|(_, t)| t.tagged_element_payload().is_none())
             .map(|(_, t)| t.source_name(&self.data))
             .collect();
         let msg = format!(
@@ -3222,17 +3243,7 @@ impl Parser {
                 }
                 let tmpl_vars = self.data.definitions[g_nr as usize].variables.clone();
                 let mut code = tmpl_code;
-                for (holder, bound_to) in &bindings {
-                    let iter_stride = self.vector_elem_read(bound_to);
-                    code = Self::substitute_type_in_value(
-                        code,
-                        *holder,
-                        bound_to,
-                        iter_stride,
-                        &tmpl_vars,
-                        &self.data,
-                    );
-                }
+                code = self.substitute_bindings_in_value(code, &bindings, &tmpl_vars);
                 self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
                 self.pass2_bodies.insert(d_nr);
                 self.data.rows.walked.insert((self.first_pass, d_nr));

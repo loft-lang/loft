@@ -360,8 +360,18 @@ impl Parser {
         // stale row -> fresh row: one entry per bound type variable, then one per type in the
         // template's variable table that is built over one.
         let mut rows: Vec<(i32, i32)> = Vec::new();
+        // The rows an operation on a LIST names, where they differ from the record's: the
+        // element of a record that may be absent is its tagged form (`@FR-L-Null-Tag`).
+        let mut element_rows: Vec<(i32, i32)> = Vec::new();
         for (holder, bound_to) in bindings {
+            if bound_to.tagged_element_payload().is_some() {
+                continue;
+            }
             let stale = i32::from(self.data.def(*holder).known_type());
+            if let Some(Type::Enum(wrapper, _, _)) = Self::tagged_element_of(bound_to, bindings) {
+                let fresh = i32::from(self.data.def(wrapper).known_type());
+                Self::note_row(&mut element_rows, stale, fresh);
+            }
             // A record or enum keeps its RECORD row, which is also its element row; any other
             // binding answers the element row every append and removal of it is lowered with.
             let fresh = match bound_to.base() {
@@ -436,7 +446,13 @@ impl Parser {
                         } else {
                             (*row, 0)
                         };
-                        if let Some((_, fresh)) = rows.iter().find(|(stale, _)| *stale == bare) {
+                        let of_a_list = !element_rows.is_empty() && self.data.names_element_row(*d);
+                        let fresh = element_rows
+                            .iter()
+                            .filter(|_| of_a_list)
+                            .chain(&rows)
+                            .find(|(stale, _)| *stale == bare);
+                        if let Some((_, fresh)) = fresh {
                             args[k] = Value::Int(*fresh | flags);
                         }
                     }
@@ -2131,7 +2147,8 @@ impl Parser {
             Value::Block(bl) if bl.name == Self::TV_NULLCHECK => {
                 let mut bl = *bl;
                 let subject = self.rewrite_generic_type_defaults(bl.operators.remove(0));
-                let tp = bl.result.clone();
+                // `T` may be bound to a `τ?`: the test is `τ`'s, as at a concrete `??`.
+                let tp = bl.result.base().clone();
                 self.coalesce_not_null(&subject, &tp)
             }
             // `@FR-G-Mono` — the deferred `null`.  `bl.result` came through type

@@ -1715,6 +1715,16 @@ impl Parser {
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0))
             }
+            // `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a
+            // variable that names the list's element is `S?`.
+            Type::Vector(elem, _)
+                if matches!(elem.as_ref(), Type::Reference(d, _) if *d == tv_nr)
+                    && let Type::Vector(held, _) = concrete_tp.base()
+                    && data.is_nullable_wrapper(held)
+                    && let Some(payload) = data.nullable_struct_payload(held) =>
+            {
+                Type::optional(Type::Reference(payload, crate::data::Deps::none()))
+            }
             // Every other former descends through the keystone pairing, so a type
             // variable under a `(T, U)`, a `fn(T) -> T`, an `iterator<T>`, a `T?` or
             // a `vector<T>` is found the same way.  `None` is "these two types do not

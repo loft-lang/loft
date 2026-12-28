@@ -3031,6 +3031,9 @@ impl Function {
     /// `[T ↦ C]` over one type — @FR-G-Mono's *"applied throughout"*, for the variable
     /// table.  Its twin for the signature is `Parser::substitute_type`.
     pub(crate) fn subst_type(tp: Type, tv_nr: u32, concrete: &Type) -> Type {
+        if let Some(payload) = concrete.tagged_element_payload() {
+            return tp.tag_elements(payload, tv_nr);
+        }
         match tp {
             Type::Reference(d, deps) if d == tv_nr => {
                 // preserve the original deps when substituting T → concrete.
@@ -3798,7 +3801,13 @@ impl Function {
                 .type_def
                 .deps_ref()
                 .is_none_or(|d| d.is_empty());
+            // `@FR-L-Null-Tag` — a loop over `v.map(f)` walks the list pass 1 predicts and the
+            // cursor pass 2 has: the element of the one is tagged, an item of the other is `S?`.
+            let untagged = matches!(self.variables[nr as usize].type_def, Type::Enum(_, true, _))
+                && matches!(type_def, Type::Optional(inner)
+                    if matches!(inner.as_ref(), Type::Reference(..)));
             if self.variables[nr as usize].type_def.is_unknown()
+                || untagged
                 || (stored_bare && type_def.deps_ref().is_some_and(|d| !d.is_empty()))
             {
                 self.trace_type_change(nr, type_def, "loop_variable(reuse)");

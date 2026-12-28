@@ -8724,7 +8724,12 @@ use #count instead"
             let arg = self.unbox_tuple_from_dbref(Value::Var(for_var), &elems);
             return (arg, Type::Tuple(elems));
         }
-        (Value::Var(for_var), var_tp.clone())
+        // `@FR-L-Null-Tag` — a callback takes the value `S?`, which the slot holds tagged.
+        let (mut arg, mut arg_tp) = (Value::Var(for_var), var_tp.clone());
+        if self.data.is_nullable_wrapper(&arg_tp) {
+            self.read_through_tag(&mut arg, &mut arg_tp);
+        }
+        (arg, arg_tp)
     }
 
     /// A `CallRef` to a callback, carrying the one hidden text work buffer that a
@@ -8807,7 +8812,7 @@ use #count instead"
             return None;
         }
         match src.peel_link() {
-            Type::Vector(elm, _) => Some(*elm.clone()),
+            Type::Vector(elm, _) => Some(self.element_value_type(elm)),
             Type::Sorted(dnr, _, _)
             | Type::Index(dnr, _, _)
             | Type::Hash(dnr, _, _)
@@ -9216,7 +9221,8 @@ use #count instead"
         if self.first_pass {
             let predicted =
                 if let Some(elm) = types.first().and_then(|t| self.combinator_source_elem(t)) {
-                    Type::Vector(Box::new(elm.without_deps()), crate::data::Deps::none())
+                    let stored = self.nullable_record_element(&elm).unwrap_or(elm);
+                    Type::Vector(Box::new(stored.without_deps()), crate::data::Deps::none())
                 } else {
                     placeholder
                 };
