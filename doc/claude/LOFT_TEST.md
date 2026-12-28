@@ -130,7 +130,7 @@ native-runnable function), so a green count cannot stand in for coverage it does
 not have.
 
 **The same line reports @PLN86 admission scope** (#631).  `loft test` applies the
-`[sandbox]` policy from the nearest `loft.toml` at or above each test file (the
+`[sandbox]` policy of the nearest `loft.toml` at or above each test file, as a run does (the
 package root, since a test lives in `tests/` while the code it exercises lives in
 `src/`), and an admission violation FAILS the file just as a compile error does —
 a rejected script cannot run at all, so a suite that reported it green was

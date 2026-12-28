@@ -193,6 +193,8 @@ fn c_profile_signals();
 
 fn c_profile_asked() -> integer;
 #c "loft_crt_profile_asked" "int64_t()"
+fn c_constant_database(io: vector<integer>, bytes: integer, tp: integer) -> integer;
+#c "loft_crt_constant_database" "int64_t(int64_t*, int64_t, int64_t, int64_t)"
 
 fn c_lock_constant(store: integer);
 #c "loft_crt_lock_constant" "void(int64_t)"
@@ -501,6 +503,12 @@ pub fn profile_asked() -> integer {
   c_profile_asked()
 }
 
+// `database` for a constant's store (`consts.loft`): a store of its own whose every word is zero
+// until it is written, since a compiled program carries its words (`@C154`).
+pub fn constant_database(io: vector<integer>, bytes: integer, tp: integer) {
+  c_constant_database(io, bytes, tp);
+}
+
 // A constant's store (`consts.loft`) pinned and read-only, as `Store::lock_constant` leaves it.
 pub fn lock_constant(store: integer) {
   c_lock_constant(store);
@@ -758,14 +766,14 @@ fn c_ptype_set(tp: integer, kind: integer, size: integer, elem: integer, mn: int
 #c "loft_crt_ptype_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_prefill(tp: integer, img: vector<u8>);
 #c "loft_crt_ptype_prefill" "void(int64_t, const uint8_t*, int64_t)"
-fn c_ptype_enum(tp: integer, vt: vector<integer>);
-#c "loft_crt_ptype_enum" "void(int64_t, const int64_t*, int64_t)"
+fn c_ptype_enum(tp: integer, vt: vector<integer>, dflt: integer);
+#c "loft_crt_ptype_enum" "void(int64_t, const int64_t*, int64_t, int64_t)"
 fn c_ptype_vname(tp: integer, k: integer, name: text, nlen: integer);
 #c "loft_crt_ptype_vname" "void(int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_fields(tp: integer, n: integer);
 #c "loft_crt_ptype_fields" "void(int64_t, int64_t)"
-fn c_pfield_set(tp: integer, i: integer, name: text, nlen: integer, content: integer, pos: integer, nullable: integer, skip: integer, type_tag: integer, dkind: integer, di: integer, dnum: vector<float>, ds: text, dslen: integer, target: integer);
-#c "loft_crt_pfield_set" "void(int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const double*, int64_t, const char*, int64_t, int64_t)"
+fn c_pfield_set(tp: integer, i: integer, name: text, nlen: integer, content: integer, pos: integer, nullable: integer, skip: integer, type_tag: integer, dkind: integer, di: integer, dnum: vector<float>, ds: text, dslen: integer, target: integer, range: vector<integer>);
+#c "loft_crt_pfield_set" "void(int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const double*, int64_t, const char*, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, gheld: integer, gnull: integer);
 #c "loft_crt_pfield_group" "void(int64_t, int64_t, const int64_t*, int64_t, int64_t, int64_t, int64_t)"
 fn c_record_from_text(out: vector<integer>, text: text, len: integer, tp: integer, checked: integer) -> integer;
@@ -1519,9 +1527,10 @@ pub fn ptype_prefill(tp: integer, img: vector<u8>) {
   c_ptype_prefill(tp, img);
 }
 
-// An enum row's variants: their record types, and their names by value from 1.
-pub fn ptype_enum(tp: integer, vt: vector<integer>, names: vector<text>) {
-  c_ptype_enum(tp, vt);
+// An enum row's variants: their record types, and their names by value from 1; `dflt` is the tag
+// it defaults to.
+pub fn ptype_enum(tp: integer, vt: vector<integer>, names: vector<text>, dflt: integer) {
+  c_ptype_enum(tp, vt, dflt);
   for k in 0..len(names) {
     c_ptype_vname(tp, k + 1, names[k] ?? "", (names[k] ?? "").size());
   }
@@ -1531,8 +1540,8 @@ pub fn ptype_fields(tp: integer, n: integer) {
   c_ptype_fields(tp, n);
 }
 
-pub fn pfield_set(tp: integer, i: integer, name: text, content: integer, pos: integer, nullable: boolean, skip: boolean, type_tag: boolean, dkind: integer, di: integer, dnum: float, ds: text, target: integer) {
-  c_pfield_set(tp, i, name, name.size(), content, pos, if nullable { 1 } else { 0 }, if skip { 1 } else { 0 }, if type_tag { 1 } else { 0 }, dkind, di, [dnum], ds, ds.size(), target);
+pub fn pfield_set(tp: integer, i: integer, name: text, content: integer, pos: integer, nullable: boolean, skip: boolean, type_tag: boolean, dkind: integer, di: integer, dnum: float, ds: text, target: integer, range: vector<integer>) {
+  c_pfield_set(tp, i, name, name.size(), content, pos, if nullable { 1 } else { 0 }, if skip { 1 } else { 0 }, if type_tag { 1 } else { 0 }, dkind, di, [dnum], ds, ds.size(), target, range);
 }
 
 pub fn pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, gheld: boolean, gnull: boolean) {

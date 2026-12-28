@@ -65,6 +65,17 @@ fn worker_chain(data: &Data, d: u32, walk: &mut DeepWalk) -> Option<String> {
     )
 }
 
+/// `@FR-I-Snapshot` — what the walk of a keyed collection reads its elements from: a snapshot, kept
+/// beside the collection where its store may be written and in a store of its own where a worker
+/// or an arm only reads it.
+const WALK_SNAPSHOTS: [&str; 5] = [
+    "n_hash_sorted",
+    "n_hash_unsorted",
+    "n_radix_sorted",
+    "n_trie_prefix",
+    "n_spatial_range",
+];
+
 /// A function entered with a taint: `(function, write taint, closure taint)`.
 type WalkKey = (u32, u64, u64);
 
@@ -85,6 +96,9 @@ pub(super) struct DeepWalk {
     low: usize,
     partial: HashSet<WalkKey>,
     reaches_none: HashSet<WalkKey>,
+    /// Set for the walk of an arm ([`arm_write_refusals`]): the functions the program takes as a
+    /// value, which a call through one is asked against.
+    values: Option<Vec<u32>>,
 }
 
 impl DeepWalk {
@@ -229,9 +243,12 @@ fn walk_deep_parent_write(
         // `CallRef` target is unknown at compile time: if any argument aliases tainted parent
         // state, refuse conservatively because the runtime callee could mutate through it.
         Value::CallRef(target, args) => {
-            if let Some(reason) =
+            let through = if visited.values.is_some() {
+                callref_arm_write(*target, args, data, current_fn, taint, links, visited)
+            } else {
                 callref_parent_write(*target, args, data, current_fn, taint, links)
-            {
+            };
+            if let Some(reason) = through {
                 return Some(reason);
             }
             for a in args {
@@ -450,6 +467,160 @@ fn callref_parent_write(
     None
 }
 
+/// [`callref_parent_write`] for an arm, which may call a function value with what it reads: a
+/// write only where some function the program takes as a value, of the called type, writes the
+/// parameter the captured state goes to.
+fn callref_arm_write(
+    target: u16,
+    args: &[Value],
+    data: &Data,
+    current_fn: u32,
+    (write_taint, _): (u64, u64),
+    links: &RefVarLinks,
+    walk: &mut DeepWalk,
+) -> Option<String> {
+    let def = data.definitions.get(current_fn as usize)?;
+    let mask = args.iter().enumerate().fold(0u64, |m, (i, a)| {
+        if arg_may_alias_tainted(a, def, links, data, write_taint) {
+            m | 1u64 << i.min(63)
+        } else {
+            m
+        }
+    });
+    let shape = match def.variables.tp(target).base() {
+        Type::Function(ps, ..) if mask != 0 => ps.clone(),
+        _ => return None,
+    };
+    let values = walk.values.clone().unwrap_or_default();
+    values.into_iter().find_map(|f| {
+        let callee = &data.definitions[f as usize];
+        let shown: Vec<&crate::data::Attribute> =
+            callee.attributes.iter().filter(|a| !a.hidden).collect();
+        let fits = shown.len() == shape.len()
+            && shown
+                .iter()
+                .zip(&shape)
+                .all(|(a, tp)| a.typedef.without_deps() == tp.without_deps());
+        let key = (f, mask, 0);
+        if !fits || !walk.visited.insert(key) {
+            return None;
+        }
+        let tainted = shown.iter().enumerate().fold(mask, |m, (i, a)| {
+            if param_can_alias_store(&a.typedef) {
+                m
+            } else {
+                m & !(1u64 << i.min(63))
+            }
+        });
+        let callee_links = collect_refvar_links(callee, data);
+        walk_deep_parent_write(&callee.code, data, f, (tainted, 0), &callee_links, walk)
+            .map(|_| " calls a function value that writes captured state".to_string())
+    })
+}
+
+/// `@FR-C-Arms` — the writes an arm of a `parallel` block makes to what is around it through a
+/// view, a link, a closure or a function it calls: the arm has a copy of the enclosing state, so
+/// such a write is refused.  (The parser refuses the write that names the enclosing local.)
+///
+/// An arm is asked as a worker whose parameters are the enclosing locals it names: `data` takes a
+/// copy of the function that marks them so, for the time of the question.
+#[must_use]
+pub fn arm_write_refusals(data: &mut Data) -> Vec<super::ReshapeRefusal> {
+    let mut out = Vec::new();
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.variables.done {
+            continue;
+        }
+        let mut arms: Vec<Value> = Vec::new();
+        def.code.walk(&mut |n| {
+            if let Value::Parallel(ls) = n {
+                arms.extend(ls.iter().cloned());
+            }
+        });
+        if arms.is_empty() {
+            continue;
+        }
+        let links = collect_refvar_links(def, data);
+        let mut walk = DeepWalk {
+            values: Some(functions_taken_as_values(data)),
+            ..DeepWalk::default()
+        };
+        let own = data.def(d).clone();
+        for arm in arms {
+            let mut asked = own.clone();
+            for v in enclosing_locals(&arm) {
+                asked.variables.become_argument(v);
+            }
+            let as_worker = data.definitions();
+            data.definitions.push(asked);
+            let statements = match arm.unspan() {
+                Value::Block(b) => b.operators.as_slice(),
+                _ => std::slice::from_ref(&arm),
+            };
+            let mut at = own.position.line;
+            for s in statements {
+                match s {
+                    Value::Span(b) => at = b.0.line,
+                    Value::Line(l) => at = *l,
+                    _ => {}
+                }
+                walk.root();
+                let taint = (u64::MAX, 0);
+                if let Some(chain) =
+                    walk_deep_parent_write(s, data, as_worker, taint, &links, &mut walk)
+                {
+                    out.push(super::ReshapeRefusal {
+                        file: own.position.file.to_string(),
+                        line: at,
+                        message: format!(
+                            "an arm of this `parallel` block{chain} — an arm runs over its own \
+                             copy of what is around it, so the write would be lost: write a \
+                             copy made in the arm, or make the change before or after the block"
+                        ),
+                    });
+                    break;
+                }
+            }
+            data.definitions.pop();
+        }
+    }
+    out
+}
+
+/// What `arm` names and does not bind: the enclosing locals it reads.
+fn enclosing_locals(arm: &Value) -> Vec<u16> {
+    let (mut named, mut bound) = (Vec::new(), Vec::new());
+    arm.walk(&mut |n| {
+        named.extend(n.frame_var());
+        if let Value::Set(v, _) = n {
+            bound.push(*v);
+        }
+    });
+    named.sort_unstable();
+    named.dedup();
+    named.retain(|v| !bound.contains(v));
+    named
+}
+
+/// The functions some body takes as a value.
+fn functions_taken_as_values(data: &Data) -> Vec<u32> {
+    let mut out = Vec::new();
+    for d in 0..data.definitions() {
+        data.def(d).code.walk(&mut |n| {
+            if let Value::FnRef(f, ..) = n
+                && let Ok(f) = u32::try_from(*f)
+                && f < data.definitions()
+            {
+                out.push(f);
+            }
+        });
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// True when the first argument of a `ParentWrite` op/builtin (`OpAppendVector`, `OpPushInt`,
 /// `hash_set`, …) resolves to a worker-owned root variable (not viewing any tainted parameter in
 /// `tainted_attrs`, or targeting a hidden return buffer).  Fallback `false` when `args[0]` has no
@@ -625,7 +796,10 @@ fn captured_param_viewed_by(
             }
             continue;
         }
-        stack.extend(def.variables.tp(v).depend());
+        // A text local holds its own bytes, whatever its text was read from.
+        if !matches!(def.variables.tp(v).base(), Type::Text(_)) {
+            stack.extend(def.variables.tp(v).depend());
+        }
         if let Some(linked) = links.get(&v) {
             stack.extend(linked.iter().copied());
         }
@@ -702,6 +876,11 @@ fn call_deep_parent_write(
             | ImpureCategory::Io
             | ImpureCategory::ParCall,
         ) => None,
+        Purity::Impure(ImpureCategory::ParentWrite)
+            if WALK_SNAPSHOTS.contains(&callee_def.name.as_str()) =>
+        {
+            None
+        }
         Purity::Impure(ImpureCategory::ParentWrite) => {
             if first_arg_is_untainted(args, current_fn, links, data, write_taint) {
                 None

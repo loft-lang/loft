@@ -479,7 +479,7 @@ impl Parser {
     }
 
     fn read_leaves_through_tag(&mut self, v: &mut Value, slot: &Type) {
-        match v {
+        match v.unspan_mut() {
             Value::Block(bl) => {
                 if let Some(last) = bl.operators.last_mut() {
                     self.read_leaves_through_tag(last, slot);
@@ -488,11 +488,17 @@ impl Parser {
                     bl.result = pointer;
                 }
             }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.read_leaves_through_tag(last, slot);
+                }
+            }
             Value::If(_, then_v, else_v) => {
                 self.read_leaves_through_tag(then_v, slot);
                 self.read_leaves_through_tag(else_v, slot);
             }
-            Value::Null => {}
+            // A leaf that leaves the function answers nothing here.
+            Value::Null | Value::Return(_) => {}
             Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => {}
             other => {
                 let mut t = slot.clone();
@@ -583,8 +589,17 @@ impl Parser {
         // `LOFT_NO_MATCH_ARM_RECORD_DEP=1` drops it again.
         let fn_ref = matches!(tp.base(), Type::Function(..))
             && !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_RECORD_DEP").is_some());
+        // A TEMPLATE arm's record is its builder's, `__fmt_N`, which the frame releases: the arm
+        // lends it (`@FR-F-Target-Pos`), where a literal's `__ref_p2_N` hands its record over.
+        // Dropped here, `match n { 0 => Cmd { … }, _ => "b{n}" }` typed the join an owner, and
+        // the binding and the builder each released the record (`@FR-H-FreeTwice`).
+        // `LOFT_NO_MATCH_ARM_TEMPLATE_DEP=1` drops it again.
+        let template =
+            !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_TEMPLATE_DEP").is_some());
         kept.retain(|v| {
-            !minted.contains(v) || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
+            !minted.contains(v)
+                || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
+                || (template && self.vars.label(*v).starts_with("__fmt_"))
         });
         if kept.len() == deps.len() {
             return tp.clone();

@@ -51,7 +51,8 @@ fn has(list: vector<integer>, x: integer) -> boolean {
 
 // `call_named`: the arguments of a call of `name` under any spans; null for any other node.
 pub fn call_named(b: ir::Bundle, v: ir::Node, name: text) -> vector<ir::Node>? {
-  match scope_fn::unspan(v) {
+  match v {
+    NdSpan { inner } => call_named(b, inner, name),
     NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == name { args } else { null },
     _ => null,
   }
@@ -264,7 +265,7 @@ pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, targ
         // own sets, the absent arm by the whole copy.
         cargs = call_named(b, els, "OpCopyRecord");
         tb = match scope_fn::unspan(then) { NdBlock { block } => block[0]!.operators, _ => [] };
-        if !names_target(cond, target) && cargs != null && arg_var(cargs!, 1) == target && (scope_fn::unspan(then) is NdBlock) {
+        if !names_target(cond, target) && cargs != null && arg_var(cargs!, 1) == target && (scope_fn::is_block(then)) {
           return whole_copy_covers(b, cargs!, tp) && group_covers_type(b, tb, 0, target, tp, fresh);
         }
         stop = true;
@@ -422,7 +423,7 @@ fn collect_fresh_fields(b: ir::Bundle, ops: vector<ir::Node>, at: integer, targe
 fn guarded_mint(b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
   match scope_fn::unspan(stmt) {
     NdIf { cond, t, f } => {
-      if !(scope_fn::unspan(t) is NdNull) {
+      if !(scope_fn::is_null(t)) {
         return [];
       }
       args = call_named(b, f, "OpDatabase") ?? return [];
@@ -456,7 +457,7 @@ fn other_var(n: ir::Node, v: integer) -> boolean {
 fn call_pair_covers(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: integer, tp: integer, depth: integer) -> boolean {
   rest: vector<ir::Node> = [];
   for i in at..len(ops) {
-    if !(scope_fn::unspan(ops[i]!) is NdLine) {
+    if !(scope_fn::is_line(ops[i]!)) {
       rest += [ops[i]!];
       if len(rest) == 2 {
         break;
@@ -507,7 +508,7 @@ fn call_pair_covers(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: i
       }
       n = arg_int(cp!, 2) ?? -1;
       fresh = n >= 0 && n <= 65535 && (n & COPY_FRESH_DEST) != 0 && (n & COPY_TP_MASK) == tp;
-      fresh && (scope_fn::unspan(other) is NdNull) && buffer_complete(b, f, depth)
+      fresh && (scope_fn::is_null(other)) && buffer_complete(b, f, depth)
     },
     _ => false,
   }
@@ -613,8 +614,23 @@ fn mint_sites(b: ir::Bundle, n: ir::Node, db: Counts, mint: Counts) {
     },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    mint_sites(b, k, db, mint);
+  match n {
+    NdSpan { inner: sub } => { mint_sites(b, sub, db, mint); },
+    NdCall { args: kids } => for kid in kids { mint_sites(b, kid, db, mint); },
+    NdCallRef { args: kids } => for kid in kids { mint_sites(b, kid, db, mint); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { mint_sites(b, kid, db, mint); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { mint_sites(b, kid, db, mint); },
+    NdInsert { items: kids } => for kid in kids { mint_sites(b, kid, db, mint); },
+    NdTuple { items: kids } => for kid in kids { mint_sites(b, kid, db, mint); },
+    NdParallel { arms: kids } => for kid in kids { mint_sites(b, kid, db, mint); },
+    NdSet { inner: sub } => { mint_sites(b, sub, db, mint); },
+    NdReturn { inner: sub } => { mint_sites(b, sub, db, mint); },
+    NdDrop { inner: sub } => { mint_sites(b, sub, db, mint); },
+    NdYield { inner: sub } => { mint_sites(b, sub, db, mint); },
+    NdTuplePut { inner: sub } => { mint_sites(b, sub, db, mint); },
+    NdIf { cond: when, t: yes, f: no } => { mint_sites(b, when, db, mint); mint_sites(b, yes, db, mint); mint_sites(b, no, db, mint); },
+    NdIter { create: made, next: walked, init: start } => { mint_sites(b, made, db, mint); mint_sites(b, walked, db, mint); mint_sites(b, start, db, mint); },
+    _ => {}
   }
 }
 
@@ -716,8 +732,23 @@ fn cw_walk(b: ir::Bundle, n: ir::Node, s: CwScan) {
       _ => {}
     }
   }
-  for k in scope_fn::children(n) {
-    cw_walk(b, k, s);
+  match n {
+    NdSpan { inner: sub } => { cw_walk(b, sub, s); },
+    NdCall { args: kids } => for kid in kids { cw_walk(b, kid, s); },
+    NdCallRef { args: kids } => for kid in kids { cw_walk(b, kid, s); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { cw_walk(b, kid, s); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { cw_walk(b, kid, s); },
+    NdInsert { items: kids } => for kid in kids { cw_walk(b, kid, s); },
+    NdTuple { items: kids } => for kid in kids { cw_walk(b, kid, s); },
+    NdParallel { arms: kids } => for kid in kids { cw_walk(b, kid, s); },
+    NdSet { inner: sub } => { cw_walk(b, sub, s); },
+    NdReturn { inner: sub } => { cw_walk(b, sub, s); },
+    NdDrop { inner: sub } => { cw_walk(b, sub, s); },
+    NdYield { inner: sub } => { cw_walk(b, sub, s); },
+    NdTuplePut { inner: sub } => { cw_walk(b, sub, s); },
+    NdIf { cond: when, t: yes, f: no } => { cw_walk(b, when, s); cw_walk(b, yes, s); cw_walk(b, no, s); },
+    NdIter { create: made, next: walked, init: start } => { cw_walk(b, made, s); cw_walk(b, walked, s); cw_walk(b, start, s); },
+    _ => {}
   }
 }
 
@@ -811,11 +842,23 @@ pub fn mint_type_of(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
       _ => {}
     }
   }
-  for k in scope_fn::children(n) {
-    t = mint_type_of(b, k, buf);
-    if t >= 0 {
-      return t;
-    }
+  match n {
+    NdSpan { inner: sub } => { t = mint_type_of(b, sub, buf); if t >= 0 { return t; } },
+    NdCall { args: kids } => for kid in kids { t = mint_type_of(b, kid, buf); if t >= 0 { return t; } },
+    NdCallRef { args: kids } => for kid in kids { t = mint_type_of(b, kid, buf); if t >= 0 { return t; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { t = mint_type_of(b, kid, buf); if t >= 0 { return t; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { t = mint_type_of(b, kid, buf); if t >= 0 { return t; } },
+    NdInsert { items: kids } => for kid in kids { t = mint_type_of(b, kid, buf); if t >= 0 { return t; } },
+    NdTuple { items: kids } => for kid in kids { t = mint_type_of(b, kid, buf); if t >= 0 { return t; } },
+    NdParallel { arms: kids } => for kid in kids { t = mint_type_of(b, kid, buf); if t >= 0 { return t; } },
+    NdSet { inner: sub } => { t = mint_type_of(b, sub, buf); if t >= 0 { return t; } },
+    NdReturn { inner: sub } => { t = mint_type_of(b, sub, buf); if t >= 0 { return t; } },
+    NdDrop { inner: sub } => { t = mint_type_of(b, sub, buf); if t >= 0 { return t; } },
+    NdYield { inner: sub } => { t = mint_type_of(b, sub, buf); if t >= 0 { return t; } },
+    NdTuplePut { inner: sub } => { t = mint_type_of(b, sub, buf); if t >= 0 { return t; } },
+    NdIf { cond: when, t: yes, f: no } => { t = mint_type_of(b, when, buf); if t >= 0 { return t; } t = mint_type_of(b, yes, buf); if t >= 0 { return t; } t = mint_type_of(b, no, buf); if t >= 0 { return t; } },
+    NdIter { create: made, next: walked, init: start } => { t = mint_type_of(b, made, buf); if t >= 0 { return t; } t = mint_type_of(b, walked, buf); if t >= 0 { return t; } t = mint_type_of(b, start, buf); if t >= 0 { return t; } },
+    _ => {}
   }
   -1
 }
@@ -931,10 +974,23 @@ fn yields_or_parallel(n: ir::Node) -> boolean {
   if n is NdYield || n is NdParallel {
     return true;
   }
-  for k in scope_fn::children(n) {
-    if yields_or_parallel(k) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if yields_or_parallel(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if yields_or_parallel(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdSet { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdReturn { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdDrop { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdYield { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if yields_or_parallel(when) { return true; } if yields_or_parallel(yes) { return true; } if yields_or_parallel(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if yields_or_parallel(made) { return true; } if yields_or_parallel(walked) { return true; } if yields_or_parallel(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -944,10 +1000,10 @@ struct Decls {
 }
 
 fn decl_walk(b: ir::Bundle, f: ir::Function, v: ir::Node, ls: integer, bs: integer, nest: boolean, out: Decls) {
-  n = scope_fn::unspan(v);
-  match n {
+  match v { NdSpan { inner } => { decl_walk(b, f, inner, ls, bs, nest, out); return; }, _ => {} }
+  match v {
     NdSet { var, inner } => {
-      if (scope_fn::unspan(inner) is NdNull) && ls >= 0 && bs >= 0 {
+      if (scope_fn::is_null(inner)) && ls >= 0 && bs >= 0 {
         x = f.variables[var]!;
         t = x.type_def[0] ?? ir::TyVoid;
         rd = match opt_vr_layout::peel_link(t) { TyReference { n: r } => r, _ => -1 };
@@ -966,7 +1022,7 @@ fn decl_walk(b: ir::Bundle, f: ir::Function, v: ir::Node, ls: integer, bs: integ
   }
   nls = ls;
   nbs = bs;
-  match n {
+  match v {
     NdLoop { block } => {
       lp = block[0]!;
       if lp.name == "tail_self" {
@@ -981,8 +1037,22 @@ fn decl_walk(b: ir::Bundle, f: ir::Function, v: ir::Node, ls: integer, bs: integ
     NdBlock { block } => { nbs = block[0]!.scope; },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    decl_walk(b, f, k, nls, nbs, nest, out);
+  match v {
+    NdCall { args: kids } => for kid in kids { decl_walk(b, f, kid, nls, nbs, nest, out); },
+    NdCallRef { args: kids } => for kid in kids { decl_walk(b, f, kid, nls, nbs, nest, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { decl_walk(b, f, kid, nls, nbs, nest, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { decl_walk(b, f, kid, nls, nbs, nest, out); },
+    NdInsert { items: kids } => for kid in kids { decl_walk(b, f, kid, nls, nbs, nest, out); },
+    NdTuple { items: kids } => for kid in kids { decl_walk(b, f, kid, nls, nbs, nest, out); },
+    NdParallel { arms: kids } => for kid in kids { decl_walk(b, f, kid, nls, nbs, nest, out); },
+    NdSet { inner: sub } => { decl_walk(b, f, sub, nls, nbs, nest, out); },
+    NdReturn { inner: sub } => { decl_walk(b, f, sub, nls, nbs, nest, out); },
+    NdDrop { inner: sub } => { decl_walk(b, f, sub, nls, nbs, nest, out); },
+    NdYield { inner: sub } => { decl_walk(b, f, sub, nls, nbs, nest, out); },
+    NdTuplePut { inner: sub } => { decl_walk(b, f, sub, nls, nbs, nest, out); },
+    NdIf { cond: when, t: yes, f: no } => { decl_walk(b, f, when, nls, nbs, nest, out); decl_walk(b, f, yes, nls, nbs, nest, out); decl_walk(b, f, no, nls, nbs, nest, out); },
+    NdIter { create: made, next: walked, init: start } => { decl_walk(b, f, made, nls, nbs, nest, out); decl_walk(b, f, walked, nls, nbs, nest, out); decl_walk(b, f, start, nls, nbs, nest, out); },
+    _ => {}
   }
 }
 
@@ -1005,17 +1075,31 @@ fn is_v(n: ir::Node, v: integer) -> boolean {
 
 // How many non-null assignments each local receives in `node`.
 fn non_null_sets(node: ir::Node, sets: Counts) {
-  n = scope_fn::unspan(node);
-  match n {
+  match node { NdSpan { inner } => { non_null_sets(inner, sets); return; }, _ => {} }
+  match node {
     NdSet { var: lhs, inner: rhs } => {
-      if !(scope_fn::unspan(rhs) is NdNull) {
+      if !(scope_fn::is_null(rhs)) {
         bump(sets, lhs);
       }
     },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    non_null_sets(k, sets);
+  match node {
+    NdCall { args: kids } => for kid in kids { non_null_sets(kid, sets); },
+    NdCallRef { args: kids } => for kid in kids { non_null_sets(kid, sets); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { non_null_sets(kid, sets); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { non_null_sets(kid, sets); },
+    NdInsert { items: kids } => for kid in kids { non_null_sets(kid, sets); },
+    NdTuple { items: kids } => for kid in kids { non_null_sets(kid, sets); },
+    NdParallel { arms: kids } => for kid in kids { non_null_sets(kid, sets); },
+    NdSet { inner: sub } => { non_null_sets(sub, sets); },
+    NdReturn { inner: sub } => { non_null_sets(sub, sets); },
+    NdDrop { inner: sub } => { non_null_sets(sub, sets); },
+    NdYield { inner: sub } => { non_null_sets(sub, sets); },
+    NdTuplePut { inner: sub } => { non_null_sets(sub, sets); },
+    NdIf { cond: when, t: yes, f: no } => { non_null_sets(when, sets); non_null_sets(yes, sets); non_null_sets(no, sets); },
+    NdIter { create: made, next: walked, init: start } => { non_null_sets(made, sets); non_null_sets(walked, sets); non_null_sets(start, sets); },
+    _ => {}
   }
 }
 
@@ -1044,27 +1128,27 @@ fn call_bind_owns_store(b: ir::Bundle, f: ir::Function, sets: Counts, dst: integ
 // Every mention of `v`, judged by its parent.
 #long "inherited"
 fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check) {
-  n = scope_fn::unspan(node);
+  match node { NdSpan { inner } => { check(b, f, sets, inner, c); return; }, _ => {} }
   v = c.v;
   // A MOVED parameter (`@PLN239` P4 S4/S5, `<key>@mv<mask>`) is the third way a callee keeps a
   // caller's record: it owns the store from the call on, so the record does not outlive the
   // pass to be refilled.
-  moved_call = match n {
+  moved_call = match node {
     NdSet { inner: rhs } => rhs,
-    _ => n
+    _ => node
   };
   if binds::moves_in(b, moved_call, v) {
     c.declined = true;
     return;
   }
-  match n {
+  match node {
     NdVar { n: w } => if w == v {
       c.declined = true;
       return;
     },
     NdSet { var: w, inner: rhs } => {
       if w == v {
-        if !(scope_fn::unspan(rhs) is NdNull) {
+        if !(scope_fn::is_null(rhs)) {
           c.declined = true;
         }
         return;
@@ -1154,8 +1238,22 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
     },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    check(b, f, sets, k, c);
+  match node {
+    NdCall { args: kids } => for kid in kids { check(b, f, sets, kid, c); },
+    NdCallRef { args: kids } => for kid in kids { check(b, f, sets, kid, c); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { check(b, f, sets, kid, c); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { check(b, f, sets, kid, c); },
+    NdInsert { items: kids } => for kid in kids { check(b, f, sets, kid, c); },
+    NdTuple { items: kids } => for kid in kids { check(b, f, sets, kid, c); },
+    NdParallel { arms: kids } => for kid in kids { check(b, f, sets, kid, c); },
+    NdSet { inner: sub } => { check(b, f, sets, sub, c); },
+    NdReturn { inner: sub } => { check(b, f, sets, sub, c); },
+    NdDrop { inner: sub } => { check(b, f, sets, sub, c); },
+    NdYield { inner: sub } => { check(b, f, sets, sub, c); },
+    NdTuplePut { inner: sub } => { check(b, f, sets, sub, c); },
+    NdIf { cond: when, t: yes, f: no } => { check(b, f, sets, when, c); check(b, f, sets, yes, c); check(b, f, sets, no, c); },
+    NdIter { create: made, next: walked, init: start } => { check(b, f, sets, made, c); check(b, f, sets, walked, c); check(b, f, sets, start, c); },
+    _ => {}
   }
 }
 

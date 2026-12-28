@@ -110,7 +110,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   if csn >= 0 {
     cst: ir::TypeT = ir::TyReference { n: csn, dep: [] };
     cnm = el_types::elem_name(e, cst);
-    if cnm != "" && el_schema::wants_vector_def(e, cnm) {
+    if cnm != "" && el_schema::wants_vector_def(e, cnm, cst) {
       csemi = at;
       #decreases len(e.p.src) - csemi
       while csemi < len(e.p.src) && !(e.p.src[csemi] is Semi) {

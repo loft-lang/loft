@@ -1,0 +1,231 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74, @I77 — building or diagnosing a package's `[c] shim` during `loft install` so a missing C
+// compiler (or a shim that waits on a dependency's header, @C165) is surfaced at install time
+// rather than inside the first run of a consumer program.
+
+use crt;
+use process;
+
+fn command(prog: text, extra: vector<text>) -> process::Command {
+  c: process::Command = "x";
+  c.argv = [prog] + extra;
+  c.refused = "";
+  c
+}
+
+fn is_msvc(cc: text) -> boolean {
+  ["cl", "cl.exe", "clang-cl", "clang-cl.exe"].contains(cc.basename().to_lowercase())
+}
+
+fn probe(cand: text) -> boolean {
+  if cand == "" {
+    return false;
+  }
+  r = command(cand, [if is_msvc(cand) { "/?" } else { "--version" }]).run(timeout: 5000);
+  r.code >= 0 && r.code != 127
+}
+
+pub fn compiler(cc_override: text = "-") -> text {
+  if cc_override != "-" {
+    return cc_override;
+  }
+  for name in ["LOFT_CC", "CC"] {
+    given = env_variable(name) ?? "";
+    if given != "" {
+      return given;
+    }
+  }
+  for cand in ["cc", "gcc", "clang", "cl"] {
+    if probe(cand) {
+      return cand;
+    }
+  }
+  ""
+}
+
+fn quoted_includes(source: text) -> vector<text> {
+  out: vector<text> = [];
+  for raw in source.split('\n') {
+    ln = raw.trim();
+    if !ln.starts_with("#") {
+      continue;
+    }
+    ln = ln[1..].trim();
+    if !ln.starts_with("include") {
+      continue;
+    }
+    ln = ln["include".size()..].trim();
+    if ln.starts_with("\"") {
+      name = ln[1..];
+      end = name.find("\"");
+      if end != null {
+        out += [name[..end!]];
+      }
+    }
+  }
+  out
+}
+
+pub fn wanted_deps(pkg_dir: text, sources: const vector<text>, deps: const vector<text>) -> vector<text> {
+  wanted: vector<text> = [];
+  todo: vector<text> = [for s in sources { "{pkg_dir}/{s}" }];
+  seen: vector<text> = [];
+  at = 0;
+  for _ in 0..1024 {
+    if at >= len(todo) {
+      break;
+    }
+    f = todo[at]!;
+    at += 1;
+    if !exists(f) || seen.contains(f) {
+      continue;
+    }
+    seen += [f];
+    dir = f.dir();
+    for inc in quoted_includes(file(f).content() ?? "") {
+      loc = "{dir}/{inc}";
+      if exists(loc) {
+        todo += [loc];
+      } else {
+        slash = inc.find("/") ?? -1;
+        if slash > 0 {
+          dep = inc[..slash];
+          if deps.contains(dep) && !wanted.contains(dep) {
+            wanted += [dep];
+          }
+        }
+      }
+    }
+  }
+  wanted
+}
+
+fn runtime_dir() -> text {
+  said = env_variable("LOFT_RUNTIME_DIR") ?? "";
+  if said != "" {
+    return said;
+  }
+  for start in [program_directory(), env_variable("PWD") ?? ""] {
+    at = start;
+    for _ in 0..12 {
+      if at == "" || at == "/" {
+        break;
+      }
+      if exists("{at}/src/c/loft_rt.h") {
+        return "{at}/src/c";
+      }
+      at = at.dir();
+    }
+  }
+  "src/c"
+}
+
+fn host() -> text {
+  if crt::windows() { "Windows" } else { command("uname", ["-s"]).run(timeout: 5000).stdout.trim() }
+}
+
+fn library_file(stem: text) -> text {
+  if crt::windows() { "{stem}.dll" } else if host() == "Darwin" { "lib{stem}.dylib" } else { "lib{stem}.so" }
+}
+
+fn key_of(parts: vector<text>) -> text {
+  h1 = 5381;
+  h2 = 216613626;
+  for p in parts {
+    for i in 0..p.size() {
+      b = p.byte_at(i);
+      h1 = (((h1 * 33) ^ b) & 1073741823);
+      h2 = (((h2 * 65599) + b) & 1073741823);
+    }
+    h1 = ((h1 * 33) ^ 255) & 1073741823;
+    h2 = ((h2 * 65599) + 255) & 1073741823;
+  }
+  "{h1:08x}{h2:08x}"
+}
+
+fn clear_dir(dir: text) {
+  for name in list_dir(dir) ?? [] {
+    at = "{dir}/{name}";
+    if is_dir(at) && !is_symlink(at) { clear_dir(at); } else { _ = delete(at); }
+  }
+  _ = rmdir(dir);
+}
+
+pub fn shim_note(pkg_dir: text, pkg_name: text, rel_sources: const vector<text>, deps: const vector<text>, cc_override: text = "-") -> text {
+  if len(rel_sources) == 0 {
+    return "";
+  }
+  wanted = wanted_deps(pkg_dir, rel_sources, deps);
+  if len(wanted) > 0 {
+    return "  C shim builds on first use: it includes a header of `{wanted.join(\"`, `\")}`";
+  }
+  full: vector<text> = [for s in rel_sources { "{pkg_dir}/{s}" }];
+  for s in full {
+    if !exists(s) {
+      return "  C shim NOT built — `[c] shim` of `{pkg_dir}` names `{s}`, which is not there; `use {pkg_name}` will report it again";
+    }
+  }
+  parts: vector<text> = [];
+  for s in full {
+    parts += [s[pkg_dir.size()..], file(s).content() ?? ""];
+  }
+  origin = key_of(parts);
+  out_dir = "{pkg_dir}/native-auto";
+  cc = compiler(cc_override);
+  if cc == "" || !probe(cc) {
+    for name in list_dir(out_dir) ?? [] {
+      if name.ends_with(".src") && (file("{out_dir}/{name}").content() ?? "") == origin {
+        built = "{out_dir}/{name[..name.size() - 4]}";
+        if exists(built) {
+          return "  C shim built: {built.basename()}";
+        }
+      }
+    }
+    why = if cc == "" {
+      "`[c] shim` of `{pkg_dir}` needs a C compiler, and there is none (set LOFT_CC or CC)"
+    } else {
+      "`[c] shim` needs a C compiler and `{cc}` could not be run. Install one (`cc`/`gcc`/`clang`), or set CC to the one to use"
+    };
+    return "  C shim NOT built — {why}; `use {pkg_name}` will report it again";
+  }
+  said = command(cc, [if is_msvc(cc) { "/?" } else { "--version" }]).run(timeout: 5000);
+  file_name = library_file("{pkg_name}_shim_{key_of([origin, cc, said.stdout, said.stderr])}");
+  to = "{out_dir}/{file_name}";
+  if exists(to) {
+    return "  C shim built: {file_name}";
+  }
+  at = "{out_dir}/.stage.{ticks()}";
+  if !mkdir_all(at).ok() {
+    return "  C shim NOT built — cannot make `{at}` for the `[c] shim` of `{pkg_dir}`; `use {pkg_name}` will report it again";
+  }
+  rt = runtime_dir();
+  args = ["-O2", "-fPIC", "-shared", "-I{at}", "-I{rt}"];
+  if (env_variable("LOFT_WIDTH") ?? "") == "32" {
+    args += ["-DLOFT_WIDTH32"];
+  }
+  if host() == "Darwin" {
+    args += ["-Wl,-install_name,@rpath/{file_name}"];
+  }
+  args += ["-o", "{at}/{file_name}"] + full;
+  if crt::windows() {
+    args += ["-static-libgcc", "-lws2_32", "-lcrypt32", "-ladvapi32"];
+  }
+  args += ["-lm"];
+  r = command(cc, args).run(timeout: 300000);
+  why = "";
+  if r.ok && exists("{at}/{file_name}") {
+    _ = file("{to}.src").write(origin);
+    _ = move("{at}/{file_name}", to);
+  } else {
+    why = "did not compile.\n{r.stderr.trim()}";
+  }
+  clear_dir(at);
+  if exists(to) {
+    "  C shim built: {file_name}"
+  } else {
+    "  C shim NOT built — {why}; `use {pkg_name}` will report it again"
+  }
+}

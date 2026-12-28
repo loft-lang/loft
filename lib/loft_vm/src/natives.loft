@@ -59,7 +59,7 @@ N_STORE_LOAD = 41;
 N_STORE_VERIFY = 43;
 N_UPGRADE_OWED_NEXT = 44;
 N_UPGRADE_OWED_FINISH = 45;
-N_UPGRADE_OWED_REF = 46;
+N_UPGRADE_OWED_RECORD = 46;
 N_UPGRADE_ROUTINE = 47;
 N_UPGRADE_OWED_OLD = 233;
 N_UPGRADE_OWED_FROM = 234;
@@ -239,7 +239,7 @@ pub fn native_handler(name: text) -> integer {
     "n_store_verify" => N_STORE_VERIFY,
     "n_store_upgrade_owed_next" => N_UPGRADE_OWED_NEXT,
     "n_store_upgrade_owed_finish" => N_UPGRADE_OWED_FINISH,
-    "n_store_upgrade_owed_record" => N_UPGRADE_OWED_REF,
+    "n_store_upgrade_owed_record" => N_UPGRADE_OWED_RECORD,
     "n_store_upgrade_owed_old" => N_UPGRADE_OWED_OLD,
     "n_store_upgrade_owed_from" => N_UPGRADE_OWED_FROM,
     "n_store_upgrade_routine" => N_UPGRADE_ROUTINE,
@@ -509,7 +509,7 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
     return native_upgrade_owed_next(nh, stk, sp, io, tb);
   } else if nh == N_UPGRADE_OWED_FINISH {
     return native_upgrade_owed_finish(nh, stk, sp, io, tb);
-  } else if nh == N_UPGRADE_OWED_REF || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM {
+  } else if nh == N_UPGRADE_OWED_RECORD || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM {
     return native_upgrade_owed_ref(nh, stk, sp, io, tb);
   } else if nh == N_YIELD_FRAME {
     return native_yield_frame(nh, stk, sp, io, tb);
@@ -584,7 +584,7 @@ pub fn is_state_native(nh: integer) -> boolean {
 
 // Whether `light` carries native handler `nh`.
 pub fn is_light(nh: integer) -> boolean {
-  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_PROCESS_RUN || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_STORE_RECLAIM || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_REF || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
+  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_PROCESS_RUN || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_STORE_RECLAIM || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_RECORD || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
 }
 
 pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>, why: vector<text>) -> integer {
@@ -1352,7 +1352,7 @@ fn native_upgrade_owed_finish(_nh: integer, stk: integer, sp0: integer, _io: vec
 fn native_upgrade_owed_ref(nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
   sp = sp0;
   at: vector<integer> = [NULL_STORE, 0, 0];
-  crt::upgrade_owed_ref(if nh == N_UPGRADE_OWED_REF { 0 } else if nh == N_UPGRADE_OWED_OLD { 1 } else { 2 }, at);
+  crt::upgrade_owed_ref(if nh == N_UPGRADE_OWED_RECORD { 0 } else if nh == N_UPGRADE_OWED_OLD { 1 } else { 2 }, at);
   crt::set_slot_ref(stk, sp, at[0] ?? NULL_STORE, at[1] ?? 0, at[2] ?? 0);
   sp += 16;
   sp

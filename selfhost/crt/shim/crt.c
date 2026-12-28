@@ -133,6 +133,8 @@ static uint32_t loft_crt_jl[11];
 #define LOFT_JV_FIELDS loft_crt_jl[10]
 #include "loft_json.h"
 #include "loft_parse.h"
+static uint32_t loft_crt_ntypes = 0;
+static loft_ptype *loft_crt_ptypes = 0;
 #include "loft_upgrade.h"
 #include "loft_engine.h"
 #include "loft_log.h"
@@ -2155,6 +2157,28 @@ void loft_crt_store_bytes(char *out, int64_t store, int64_t n) {
     memcpy(out, cx->stores[store].buf, (size_t) n * 8);
 }
 
+/* The store a constant is built in, its root of `bytes` bytes of type `tp` minted: its words are
+ * written into the program, so it is a defined store (`@C154`) of the size a new one has, all of
+ * it zero, whatever the slot held before. */
+int64_t loft_crt_constant_database(int64_t *io, int64_t n, int64_t bytes, int64_t tp) {
+    loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, 0);
+    uint32_t nr = loft_store_new(cx);
+    loft_store_t *s = &cx->stores[nr];
+    loft_heap_moved(cx, s, s->size, 100);
+    free(s->buf);
+    s->size = 100;
+    s->buf = (uint8_t *) calloc(s->size, 8);
+    if (!s->buf) { fputs("loft: out of memory\n", stderr); abort(); }
+    s->defined = 1;
+    loft_st_init(cx, s);
+    loft_ref r = { (uint16_t) nr, LOFT_ST_PRIMARY, 8, 0 };
+    loft_database_typed(cx, &r, (uint32_t) bytes, (uint16_t) tp);
+    loft_crt_put_ref(cx, io, n, r);
+    LOFT_CRT_END(cx);
+    return 0;
+}
+
 /* A constant's store built (`consts.loft`): pinned and read-only, as `Store::lock_constant` and
  * `loft_const_store` leave it. */
 void loft_crt_lock_constant(int64_t store) {
@@ -2171,6 +2195,7 @@ void loft_crt_free_constant(int64_t store) {
     loft_store_t *s = &cx->stores[store];
     s->pinned = 0;
     s->read_only = 0;
+    s->defined = 0;
     loft_free_ref(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
 }
 
@@ -2552,7 +2577,6 @@ int64_t loft_crt_ref_part(int64_t store, int64_t rec, int64_t pos, int64_t which
 static loft_tdesc *loft_crt_types = 0;
 /* Counts the loads: what a holder of a verdict on the table (the compiled bodies) keys it by. */
 static uint32_t loft_crt_types_gen = 0;
-static uint32_t loft_crt_ntypes = 0;
 
 static void loft_crt_drop_types(loft_cx *cx) {
     /* The walk's per-type cache is keyed by the table's address, which the next table may
@@ -3156,7 +3180,6 @@ static const loft_tdesc *loft_parse_types(loft_cx *cx) {
 
 /* ── The parse table (`loft_ptypes`, the C backend's `parse_table`), built at run time from the
  * rows the runner derives from the schema (selfhost/src/ptypes.loft). ─────────────────────── */
-static loft_ptype *loft_crt_ptypes = 0;
 static uint32_t loft_crt_nptypes = 0;
 static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return loft_crt_ptypes; }
 
@@ -3237,10 +3260,11 @@ void loft_crt_ptype_prefill(int64_t tp, const uint8_t *img, int64_t n) {
 }
 
 /* An enum row's variants: their record types; the names follow, one `loft_crt_ptype_vname` each. */
-void loft_crt_ptype_enum(int64_t tp, const int64_t *vt, int64_t n) {
+void loft_crt_ptype_enum(int64_t tp, const int64_t *vt, int64_t n, int64_t dflt) {
     loft_cx *cx = &loft_main_cx;
     loft_ptype *r = loft_crt_prow(cx, tp);
     if (!r) return;
+    r->dflt = (uint8_t) dflt;
     uint16_t *types = (uint16_t *) calloc((size_t) (n > 0 ? n : 1), sizeof *types);
     /* The names by value from 1, as the emitter's `loft_enum{tp}`: slot 0 the empty name. */
     const char **vn = (const char **) calloc((size_t) n + 1, sizeof *vn);
@@ -3273,7 +3297,7 @@ void loft_crt_ptype_fields(int64_t tp, int64_t n) {
 /* Field `i` of record row `tp`, as the C backend's `parse_field` writes it. */
 void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, int64_t content, int64_t pos,
                          int64_t nullable, int64_t skip, int64_t type_tag, int64_t dkind, int64_t di, const double *dnum,
-                         int64_t ndnum, const char *ds, int64_t dslen, int64_t target) {
+                         int64_t ndnum, const char *ds, int64_t dslen, int64_t target, const int64_t *range, int64_t nrange) {
     loft_cx *cx = &loft_main_cx;
     if (tp < 0 || (uint32_t) tp >= loft_crt_nptypes || !loft_crt_ptypes[tp].fields) return;
     loft_pfield *f = (loft_pfield *) &loft_crt_ptypes[tp].fields[i];
@@ -3290,6 +3314,10 @@ void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, 
     f->ds = loft_crt_cstr(cx, ds, dslen);
     f->dslen = (size_t) dslen;
     f->target = (uint16_t) target;
+    f->ranged = nrange == 3;
+    f->low = nrange == 3 ? range[0] : 0;
+    f->high = nrange == 3 ? range[1] : 0;
+    f->absent = nrange == 3 ? range[2] : 0;
 }
 
 /* The linked group field `i` of record row `tp` is a member of: `(position, kind, type)` per

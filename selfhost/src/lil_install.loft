@@ -13,6 +13,7 @@ use lil_manifest;
 use lil_advisory;
 use lil_registry_cache;
 use lil_trigger_map;
+use lil_install_shim;
 
 pub struct Options {
   // Where `.loft` is, and the registry's address.
@@ -34,12 +35,15 @@ pub struct Options {
   pub for_use: boolean = false,
   // What is kept besides what the lock holds, which wins.
   pub beside: vector<lil_release::Pin> = [],
+  // Optional C compiler override for install-time shim builds ("-" probes the environment).
+  pub cc: text = "-",
 }
 
 pub struct Report {
   // `<name> <version>` each.
   pub installed: vector<text>,
   pub there: vector<text>,
+  pub surface: vector<text> = [],
   pub problem: text,
 }
 
@@ -301,7 +305,26 @@ pub fn install_in_line(got: const Source, name: text, range: text, line: text, r
     if p.problem != "" {
       return failed(p.problem);
     }
-    if p.was_there { out.there += ["{t.name} {v}"]; } else { out.installed += ["{t.name} {v}"]; }
+    if p.was_there {
+      out.there += ["{t.name} {v}"];
+    } else {
+      pkg_dir = "{dir}/{t.name}-{v}";
+      pm = lil_manifest::read(file("{pkg_dir}/loft.toml").content() ?? "");
+      if pm.rust_native_refused {
+        // @PLN225 — surface at install time that a package with its own Rust native library cannot run.
+        out.surface += ["{t.name} {v}: not usable — {lil_manifest::RUST_NATIVE_REFUSED}"];
+      }
+      if len(pm.runtime_libs) > 0 {
+        out.surface += ["  runtime libraries: {pm.runtime_libs.join(\", \")}"];
+      }
+      if len(pm.c_shim) > 0 {
+        snote = lil_install_shim::shim_note(pkg_dir, t.name, pm.c_shim, [for pd in pm.dependencies { pd.name }], o.cc);
+        if snote != "" {
+          out.surface += [snote];
+        }
+      }
+      out.installed += ["{t.name} {v}"];
+    }
   }
   if !records {
     return out;
@@ -328,6 +351,10 @@ pub fn report_text(r: const Report) -> text {
   if len(r.there) > 0 {
     out += "Already cached (skipped):\n";
     for i in r.there { out += "  {i}\n"; }
+  }
+  if len(r.surface) > 0 {
+    out += "Native:\n";
+    for s in r.surface { out += "  {s}\n"; }
   }
   out + "{len(r.installed) + len(r.there)} package(s) total\n"
 }

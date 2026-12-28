@@ -518,8 +518,23 @@ fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    unnamed_answers(b, c, f, out);
+  match n {
+    NdSpan { inner: sub } => { unnamed_answers(b, sub, f, out); },
+    NdCall { args: kids } => for kid in kids { unnamed_answers(b, kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { unnamed_answers(b, kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { unnamed_answers(b, kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { unnamed_answers(b, kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { unnamed_answers(b, kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { unnamed_answers(b, kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { unnamed_answers(b, kid, f, out); },
+    NdSet { inner: sub } => { unnamed_answers(b, sub, f, out); },
+    NdReturn { inner: sub } => { unnamed_answers(b, sub, f, out); },
+    NdDrop { inner: sub } => { unnamed_answers(b, sub, f, out); },
+    NdYield { inner: sub } => { unnamed_answers(b, sub, f, out); },
+    NdTuplePut { inner: sub } => { unnamed_answers(b, sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { unnamed_answers(b, when, f, out); unnamed_answers(b, yes, f, out); unnamed_answers(b, no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { unnamed_answers(b, made, f, out); unnamed_answers(b, walked, f, out); unnamed_answers(b, start, f, out); },
+    _ => {}
   }
 }
 

@@ -3481,6 +3481,15 @@ impl Lexer {
         self.cont();
     }
 
+    /// Go back to `open`, which stands on a group's opening bracket, with that bracket and the
+    /// closing one at `close` taken out: the tokens served next are the group's own.
+    pub fn revert_without_group(&mut self, open: Link, close: Link) {
+        self.memory.remove(close.pos);
+        self.memory.remove(open.pos);
+        drop(close);
+        self.revert(open);
+    }
+
     pub fn token(&mut self, token: &'static str) -> bool {
         if self.has_token(token) {
             true

@@ -333,6 +333,8 @@ struct loft_cx {
     /* The gate's sidecar predates version 3: its image may hold a null text as a NUL record
      * (`Store::legacy_nul`). */
     int gate_legacy_nul;
+    /* What a paged gate found of nulls to fill (`loft_lost`), handed to its reader. */
+    void *gate_lost;
     long vc_own;
     uint64_t *vc_starts;
     /* `loft_vc_prepare`: per type of the table `vc_kind_of` (`vc_kind_n` types), what the

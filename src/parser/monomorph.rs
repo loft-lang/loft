@@ -517,7 +517,9 @@ impl Parser {
                     "OpCopyRecord" => {
                         fits |= matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _));
                     }
-                    "OpAppendVector" => fits |= matches!(tp.base(), Type::Vector(_, _)),
+                    "OpAppendVector" | "OpReplaceVector" => {
+                        fits |= matches!(tp.base(), Type::Vector(_, _))
+                    }
                     "OpReplaceKeyed" => {
                         fits |= matches!(
                             tp.base(),
@@ -903,6 +905,7 @@ impl Parser {
         let mut code =
             std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
         Self::retarget_calls(&mut code, &remap);
+        self.unbox_record_answers(&mut code, &remap, d_nr);
         // …and the par-worker d_nr INTEGERS, which `retarget_calls` does not reach
         // (loft#1033). Same two-fact recognition as the collection walk above.
         if !remap.is_empty() {
@@ -1878,6 +1881,21 @@ impl Parser {
         }
     }
 
+    /// The local a template's view copy (`materialized_view_return`) fills, where this
+    /// instance's type of it is no record.
+    fn view_copy_target(&self, bl: &crate::data::Block) -> Option<u16> {
+        let [_, _, Value::Call(_, args), Value::Var(w)] = bl.operators.as_slice() else {
+            return None;
+        };
+        (bl.name == "materialized_view_return"
+            && matches!(args.as_slice(), [_, Value::Var(to), _] if to == w)
+            && !matches!(
+                self.vars.tp(*w).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            ))
+        .then_some(*w)
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn rewrite_generic_type_defaults(&mut self, val: Value) -> Value {
         match val {
@@ -1889,25 +1907,91 @@ impl Parser {
                 };
                 self.unbox_tuple_from_dbref(read, &elems)
             }
-            // @FR-G-Mono — a template returns a local that VIEWS a record through an owned
-            // copy (`materialize_return_into`: `w = null; OpDatabase(w); OpCopyRecord(src, w);
-            // w`), because `T` compiled as a record there.  At a tuple the local is its
-            // unboxed stack tuple and the copy's work-ref substituted to that tuple: the
-            // record ops ran on a tuple (the interpreter indexed a store table with its
-            // bits; `--native` did not compile).  The instance hands the tuple up
-            // as its twin does, and the tuple return boxes it (`synthetic_tuple_return`).
+            // @FR-T-Proj — `b.p.1` in a template holds the tuple of a type variable in a temp and
+            // reads the member from it.  In the instance the tuple is a list of member reads, so
+            // the member IS its own read, as the concrete spelling has it: held in the temp, a
+            // record member was a view nobody copied out of the place that ends here.
             Value::Block(bl)
-                if bl.name == "materialized_view_return"
-                    && let [_, _, Value::Call(_, args), Value::Var(w)] =
+                if bl.name == "tuple_tmp"
+                    && let [Value::Set(w, _), Value::TupleGet(from, _)] =
                         bl.operators.as_slice()
-                    && matches!(args.as_slice(), [_, Value::Var(to), _] if to == w)
-                    && matches!(self.vars.tp(*w).base(), Type::Tuple(_)) =>
+                    && w == from =>
             {
                 let mut bl = *bl;
-                let Value::Call(_, mut args) = bl.operators.swap_remove(2) else {
+                let (Some(Value::TupleGet(w, i)), Some(Value::Set(_, source))) =
+                    (bl.operators.pop(), bl.operators.pop())
+                else {
                     unreachable!("matched above");
                 };
-                self.rewrite_generic_type_defaults(args.swap_remove(0))
+                let mut source = self.rewrite_generic_type_defaults(*source);
+                match source.unspan_mut() {
+                    Value::Tuple(members) if (i as usize) < members.len() => {
+                        return members.swap_remove(i as usize);
+                    }
+                    Value::Block(held)
+                        if held.name == "tuple_unbox"
+                            && matches!(held.operators.last(), Some(Value::Tuple(m)) if (i as usize) < m.len()) =>
+                    {
+                        let Some(Value::Tuple(mut members)) = held.operators.pop() else {
+                            unreachable!("matched above");
+                        };
+                        held.operators.push(members.swap_remove(i as usize));
+                        held.result = bl.result;
+                        return source;
+                    }
+                    _ => {}
+                }
+                bl.operators = vec![crate::data::v_set(w, source), Value::TupleGet(w, i)];
+                Value::Block(Box::new(bl))
+            }
+            // The presence test of the copy below reads a record; any other type of value
+            // carries its own absence.
+            Value::If(_, absent, copied)
+                if matches!(absent.unspan(), Value::Call(d, _)
+                    if self.data.def(*d).name() == "OpNullRefSentinel")
+                    && matches!(copied.unspan(), Value::Block(bl)
+                        if self.view_copy_target(bl).is_some()) =>
+            {
+                self.rewrite_generic_type_defaults(*copied)
+            }
+            // @FR-G-Mono — a template returns a local that VIEWS a record through an owned
+            // copy (`materialize_return_into`: `w = null; OpDatabase(w); OpCopyRecord(src, w);
+            // w`), because `T` compiled as a record there.  The instance copies as its own type
+            // does: a collection through its own copy (loft#3195), a tuple, a text or a number
+            // by handing up the value read, as its twin does (the tuple return boxes it,
+            // `synthetic_tuple_return`).
+            Value::Block(mut bl) if self.view_copy_target(&bl).is_some() => {
+                let (Some(Value::Var(w)), Some(Value::Call(_, mut args))) =
+                    (bl.operators.pop(), bl.operators.pop())
+                else {
+                    unreachable!("matched above");
+                };
+                let source = self.rewrite_generic_type_defaults(args.swap_remove(0));
+                let owned = self.vars.tp(w).without_deps();
+                let rec_tp = match owned.base() {
+                    Type::Vector(elm, _) => self.append_elem_tp(elm),
+                    _ => 0,
+                };
+                match self.collection_copy_into(w, source.clone(), &owned, rec_tp) {
+                    Some(copy) => {
+                        bl.operators = vec![copy, Value::Var(w)];
+                        bl.result = owned.depending(w);
+                        Value::Block(bl)
+                    }
+                    None => source,
+                }
+            }
+            Value::Block(bl) if bl.name == Self::TV_TUPLE_BOX && bl.operators.len() == 2 => {
+                let mut bl = *bl;
+                let mut boxed = self.rewrite_generic_type_defaults(bl.operators.remove(1));
+                if let (Some(Value::Var(w)), Type::Reference(open, _)) =
+                    (bl.operators.first(), bl.result.base())
+                {
+                    let record = self.bound_instance(*open);
+                    let kt = self.data.def(record).known_type();
+                    self.rewrite_tail_tuple_with_work_ref(record, kt, *w, &mut boxed);
+                }
+                boxed
             }
             Value::Block(bl)
                 if bl.name == Self::TV_TUPLE_ELEM && matches!(bl.operators.len(), 2 | 3) =>

@@ -83,29 +83,23 @@ fn displaced_free_asks_the_container_strict_native() {
     assert_no_violation("--native", &[("LOFT_STRICT_STORES", "1")], "strict");
 }
 
-/// The control: with the witness off the guard must FAIL on the interpreter.
+/// The file is clean with both of its defences off, too: the store has one owner.
 ///
-/// Without it the tests above keep passing against an emission that has stopped asking anything —
-/// a guard whose subject was optimised away reads exactly like a guard whose subject is fixed.
-/// This is also the file's re-runnable falsification receipt.
-///
-/// The buffer detach (`LOFT_NO_BUFFER_DETACH`, `@FR-O-Owner`) is a second defence of the same
-/// store: a literal buffer whose store its local took no longer names it, so the displaced free
-/// cannot release it either.  Each alone keeps this file green, so the control turns both off.
+/// The free this file was written for released the default list of a `??` through the view `_vec_N`
+/// of its backing record, which the lowering had made a second owner.  The view owns nothing now
+/// (loft#3133, `@FR-O-Owner`), so no free is left there for a witness to stop.  Turn the witness
+/// (`LOFT_NO_DISPLACED_WITNESS`) and the buffer detach (`LOFT_NO_BUFFER_DETACH`) off, and a
+/// lowering that makes the view an owner again reports a `USE AFTER FREE` here, where the runs
+/// above would hide it: on a build from before loft#3133 this run reports six.
 #[test]
-fn the_container_witness_is_load_bearing() {
-    let (ok, stdout, stderr) = run(
+fn the_default_of_a_coalesce_has_one_owner() {
+    assert_no_violation(
         "--interpret",
         &[
             ("LOFT_NO_DISPLACED_WITNESS", "1"),
             ("LOFT_NO_BUFFER_DETACH", "1"),
             ("LOFT_STRICT_STORES", "1"),
         ],
-    );
-    assert!(
-        !ok && stderr.contains("USE AFTER FREE"),
-        "LOFT_NO_DISPLACED_WITNESS=1 must reproduce the use-after-free on the interpreter — if it \
-         no longer does, this guard has stopped measuring loft#1523\nstdout:\n{stdout}\n\
-         stderr:\n{stderr}"
+        "one owner",
     );
 }

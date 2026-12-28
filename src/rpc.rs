@@ -442,16 +442,9 @@ fn report(session: &mut ReplSession, step_reason: &str, paused: bool, out: &mut 
         }
         out.push(event("stopped", &body));
     } else {
-        for f in session.take_run_faults() {
-            out.push(event(
-                "output",
-                &format!(
-                    "\"category\":\"stderr\",\"text\":{}",
-                    esc(&f.to_string_compact())
-                ),
-            ));
-        }
-        out.push(event("terminated", ""));
+        let failure = session.take_failure();
+        let error = failure.map(|f| format!("\"error\":{}", esc(&f.message_at())));
+        out.push(event("terminated", &error.unwrap_or_default()));
     }
 }
 

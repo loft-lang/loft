@@ -3472,6 +3472,7 @@ pub(crate) fn populate_struct_from_jsonvalue(
     let struct_name = stores.types[struct_kt as usize].name.clone();
     for (f_nr, field) in fields.iter().enumerate() {
         let content_kt = field.content;
+        stores.read_range = field.range;
         let dest_field_pos = dest.pos + u32::from(field.position);
         let slot = DbRef {
             store_nr: dest.store_nr,
@@ -3502,14 +3503,18 @@ pub(crate) fn populate_struct_from_jsonvalue(
         // type cannot hold is reported and then treated as absent, so
         // one field never answers a mismatch two different ways.
         if content_kt == kt_long {
-            match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name) {
+            match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name)
+                .filter(|n| stores.number_fits(content_kt, *n))
+            {
                 Some(v) => {
                     stores.store_mut(dest).set_long(dest.rec, dest_field_pos, v);
                 }
                 None => stores.write_absent_value(content_kt, struct_kt, field_nr, &slot),
             }
         } else if content_kt == kt_int {
-            match unwrap_int(stores, &sub, item_discr, &struct_name, &field.name) {
+            match unwrap_int(stores, &sub, item_discr, &struct_name, &field.name)
+                .filter(|n| stores.number_fits(content_kt, *n))
+            {
                 Some(v) => {
                     stores.store_mut(dest).set_int(dest.rec, dest_field_pos, v);
                 }
@@ -3575,7 +3580,7 @@ pub(crate) fn populate_struct_from_jsonvalue(
             // silent, which is why the set is spelled out rather than defaulted.
             // A number the width cannot hold is absent, as one that is no number is.
             match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name)
-                .filter(|n| stores.narrow_fits(content_kt, *n) != Some(false))
+                .filter(|n| stores.number_fits(content_kt, *n))
             {
                 Some(n) => {
                     stores.write_narrow_value(content_kt, n, &slot);
@@ -3646,6 +3651,7 @@ pub(crate) fn populate_struct_from_jsonvalue(
             }
         }
     }
+    stores.read_range = None;
 }
 
 /// Find a field by name in a JObject's fields vector.  Returns a DbRef
@@ -3919,14 +3925,18 @@ fn populate_vector_from_jarray(
         let absent =
             |stores: &mut Stores| stores.write_absent_value(elem_kt, u16::MAX, u16::MAX, &elm);
         if elem_kt == kt_long {
-            match unwrap_long(stores, &item, item_discr, "vector", &elem_name) {
+            match unwrap_long(stores, &item, item_discr, "vector", &elem_name)
+                .filter(|n| stores.number_fits(elem_kt, *n))
+            {
                 Some(v) => {
                     stores.store_mut(&elm).set_long(elm.rec, elm.pos, v);
                 }
                 None => absent(stores),
             }
         } else if elem_kt == kt_int {
-            match unwrap_int(stores, &item, item_discr, "vector", &elem_name) {
+            match unwrap_int(stores, &item, item_discr, "vector", &elem_name)
+                .filter(|n| stores.number_fits(elem_kt, *n))
+            {
                 Some(v) => {
                     stores.store_mut(&elm).set_int(elm.rec, elm.pos, v);
                 }
@@ -3979,7 +3989,7 @@ fn populate_vector_from_jarray(
             // freshly-appended zero bytes, so `vector<u8?>` `[1,null,3]` reads back
             // `[0,0,0]` without an error.
             match unwrap_long(stores, &item, item_discr, "vector", &elem_name)
-                .filter(|n| stores.narrow_fits(elem_kt, *n) != Some(false))
+                .filter(|n| stores.number_fits(elem_kt, *n))
             {
                 Some(n) => {
                     stores.write_narrow_value(elem_kt, n, &elm);

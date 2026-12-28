@@ -286,6 +286,7 @@ L-Sound	layout	curated	5	2026-11-17	was without a suite cell: loft's tests/scrip
 L-Struct	layout	curated	6	2026-11-17	3 cells: a patch and two agreeing programs
 L-Total	layout	curated	5	2026-11-17	5 cells: four agreeing programs and the one-layout program
 L-Tuple	layout	curated	6	2026-11-17	own dir 3 -> 1: padded record (patch) + written positions + descending alignment 3->1
+L-Upgrade-Null	layout	curated	1	2026-12-27	a store image across programs and releases (a manifest's version and data_compatible_with, an upgrade routine, a project baseline): one suite program cannot stage both writer and reader; guarded by tests/store_upgrade.rs
 L-Upgrade-Old	layout	curated	1	2026-11-17	a store image across programs and releases (a manifest's version and data_compatible_with, an upgrade routine, a project baseline): one suite program cannot stage both writer and reader; guarded by tests/store_upgrade.rs
 L-Upgrade-Routine	layout	curated	1	2026-11-17	a store image across programs and releases (a manifest's version and data_compatible_with, an upgrade routine, a project baseline): one suite program cannot stage both writer and reader; guarded by tests/store_upgrade.rs
 L-Upgrade-Source	layout	curated	1	2026-11-17	a store image across programs and releases (a manifest's version and data_compatible_with, an upgrade routine, a project baseline): one suite program cannot stage both writer and reader; guarded by tests/store_upgrade.rs
@@ -586,9 +587,8 @@ C-Refl	types	curated	2	2026-11-18	two suite cells, distinct cases
 C-Tuple	types	curated	4	2026-11-18	four suite cells, distinct cases
 C-Var	types	curated	15	2026-11-18	merged the tuple-member typing cells (three) and the variant-takes-its-enum cells (two); patch cells and the numbered cores stay
 D-Coll	types	curated	1	2026-11-18	one suite cell
-D-Enum	types	curated	3	2026-11-18	three suite cells, distinct cases
+D-Enum	types	curated	4	2026-12-27	four suite cells: the one default everywhere, a checked parse, a variant cast, an enum without an end
 D-Json	types	curated	1	2026-11-18	first cell, from the formal text: an omitted field, a parse, a literal and appended element, a literal field, an assigned element and field — found and fixed loft#2557
-D-NoEnumF	types	curated	9	2026-11-18	its refused fold's only refused partner carries file-level expectations; kept
 D-NoRef	types	curated	2	2026-11-18	one suite cell
 D-Opt	types	curated	3	2026-11-18	two suite cells, distinct cases
 D-Rec	types	curated	4	2026-11-18	its one refused cell has no refused partner; kept

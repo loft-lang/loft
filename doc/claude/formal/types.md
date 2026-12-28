@@ -453,7 +453,8 @@ function on types, shared with the `S{}` zero value (one home per fact,
 ```
   construct_default : τ ⇀ value        PARTIAL — has_default(τ) is exactly its domain
 
-  (D-Scalar)   construct_default(Integer[r]) = 0            (every width)
+  (D-Scalar)   construct_default(Integer[r]) = 0            (every width; the bound of r nearest
+                                                             0 where r excludes it)
                construct_default(Float)   = 0.0
                construct_default(Single)  = 0.0f
                construct_default(Boolean) = false
@@ -461,41 +462,33 @@ function on types, shared with the `S{}` zero value (one home per fact,
   (D-Text)     construct_default(text)      = ""
   (D-Coll)     construct_default(vector<τ>) = []            (likewise every keyed collection)
   (D-Opt)      construct_default(τ?)        = null          an optional's default IS null
-  (D-Enum)     construct_default(Enum E)    = the FIRST-DECLARED variant of E
+  (D-Enum)     construct_default(Enum E)    = the first-declared variant of E whose own fields
+                                              all have a default (D-Rec), those fields at it
+                 A value of type E that is given none is that variant, and a value of type E?
+                 that is given none is null, wherever the value stands.
   (D-Rec)      construct_default(S)         = S{f₁ = d₁ … fₙ = dₙ}
                  where dᵢ = the field's `= expr` when given, else construct_default(τᵢ)
                  REQUIRES  ∀i. has_default_field(fᵢ)
 
-  the two places the domain STOPS — has_default = FALSE, so `x?` (and `S{}`) is a COMPILE error
+  where the domain STOPS — has_default = FALSE, so `x?` (and `S{}`) is a COMPILE error: here, and
+  at an enum none of whose variants has a default (each leads back to the enum, or to a &τ)
   (D-NoRef)    has_default(&τ) = FALSE
                  a bare reference / non-null DbRef has no zero: there is no "the null pointer"
                  in a language whose storage is non-null by default.
-  (D-NoEnumF)  has_default_field(f : E) = FALSE  when E is a BARE (non-optional) enum other
-               than `JsonValue` (D-Json) and f carries no `= expr`.
-                 An enum's 0 IS its null (variants are 1-based), so a non-null enum field may
-                 not silently zero-fill to it; and choosing a variant as a record's default is
-                 a real decision the author must make.  Fix by supplying the field, giving it
-                 `= <variant>`, or typing it `E?` — which then defaults to `null` by (D-Opt).
-                 A TEXT PARSE fills every field the text leaves out with its default, so it
-                 needs this one too: the asserting `text as T` and `T.parse(…)` are refused
-                 for a T where such a field can be reached — directly, in an inline or
-                 nullable record, a collection's element or a variant's payload — and the
-                 checked `text as T?` answers null when the text leaves one without a value
-                 (omitted, `null`, or a variant the enum lacks, which is listed under
-                 `#errors`, @C148).  A declared `= <variant>` fills an omitted field.
-  (D-Json)     construct_default(JsonValue) = JNull, and has_default_field(f : JsonValue) = TRUE.
-                 `JsonValue` is the one enum with a stated zero: JSON's own absence, the value
-                 `json_parse` answers for malformed text and `field` / `item` for a miss.  So a
+  (D-Json)     construct_default(JsonValue) = JNull, its first-declared variant.
+                 It is JSON's own absence, the value `json_parse` answers for malformed text and
+                 `field` / `item` for a miss.  So a
                  BARE `JsonValue` that is given no value holds `JNull` — an omitted field of a
                  literal, a key a parse leaves out or spells `null` (both parse forms), an
                  element `null` in a `vector<JsonValue>`.  A field declared `JsonValue?` holds
                  `null` in those cases, by (D-Opt).
 ```
 
-**In words.** Every type either has one obvious zero or it has none, and `x?` is exactly
-"discharge with that zero". Scalars go to `0`/`false`/`'\0'`, `text` to `""`, collections to
-empty, a record to itself with every field defaulted. Two things genuinely have no zero, and
-for those `x?` does not compile — you must say what you mean with `??` or `match`.
+**In words.** Every type either has one obvious default or it has none, and `x?` is exactly
+"discharge with that default". Scalars go to `0`/`false`/`'\0'`, `text` to `""`, collections to
+empty, an enum to its first variant, a record to itself with every field defaulted. A bare
+reference genuinely has none, and for that `x?` does not compile — you must say what you mean
+with `??` or `match`.
 
 **The partiality is a TYPE rule, not a runtime one.** This is what keeps `x?` consistent with
 "no *runtime* errors, ever" ([@C80](../DESIGN_DECISIONS.md)): `x?` never fails at run time
@@ -503,14 +496,26 @@ because the cases where no default exists are rejected at *compile* time. `has_d
 static well-definedness condition on the operator, in the same family as `(N-Cast)`'s
 provable-fit requirement — not a check that can fire on a value.
 
-**A bare enum discharges positionally — say it out loud.** `(D-Enum)` makes `x?` on an enum
-mean *the first-declared variant*, so **reordering the variants silently changes what `x?`
-does**, while `x ?? Colour.Red` is order-independent. That asymmetry is deliberate (a bare
-enum has to default to *something*, and first-declared is the only choice that needs no extra
-declaration), but it means `?` on an enum trades an explicit choice for a positional one.
-Prefer `??` where the variant matters. Note the contrast with `(D-NoEnumF)`: a *bare* enum
-discharges to its first variant, yet an enum *field inside a record* refuses to — because
-defaulting a whole record silently is a much bigger claim than defaulting one expression.
+**An enum defaults positionally — say it out loud.** `(D-Enum)` makes the default of an enum
+*the first-declared variant*, so **reordering the variants changes what `x?` answers and what an
+omitted field holds**, while `x ?? Colour.Red` and `tint: Colour = Red` do not depend on the
+order. Put the variant that stands for "nothing chosen" first, and declare the default where the
+variant matters. Where a program must know that no value was given, the type is `E?`: that one is
+null, never the first variant.
+
+**One default for one enum, wherever it is asked.** `Tree { Node { left: Tree, right: Tree }, Leaf }`
+defaults to `Leaf`: a `Node` would need another `Tree`, without end. When several enums lead to
+each other, each one that is stuck moves to its next variant at the same time, so the answer does
+not depend on which of them is asked first. A field with a declared `= expr` ends there.
+
+**Every place that needs a value asks this one function.** A literal that omits a field, `x?`, a
+stored value a loader has to fill, and a text parse. The parse fills what the text leaves out:
+`text as T`, `T.parse(…)` and the checked `text as T?` alike, and the asserting two are refused only
+for a `T` that has no default. A declared `= expr` that is a constant is part of the type and fills
+in every one of these places; one that is computed belongs to the constructor, and a parse or a load
+takes the type's own default there. A `null` the text writes for a field that may not be null, and a
+name the enum has no variant for, do not fit: the checked cast answers null, the other forms take
+the default, and list the name under `#errors` (@C148).
 
 **At a text parse, `?` composes with the CHECKED cast, not the asserting one.** A bare
 `s as integer` on text is ill-typed under `(N-Cast)` — a parse cannot be *asserted* — so
@@ -535,11 +540,18 @@ enum Colour { Red, Green, Blue }
 c: Colour? = null;
 c?                        // Red.  Swap Red/Green in the declaration and this becomes Green.
 
-// (D-NoEnumF) — a record whose enum field has no default cannot itself default
-struct Pixel { tint: Colour, x: integer }
+// (D-Rec), (D-Enum) — a record's enum field defaults as the enum does, and `Colour?` to null
+struct Pixel { tint: Colour, edge: Colour?, x: integer }
 p: Pixel? = null;
-p?                        // COMPILE ERROR: `tint` is a bare enum with no `= expr`
-                          // fixes: `tint: Colour = Colour.Red`, or `tint: Colour?`
+p?                        // Pixel { tint: Red, edge: null, x: 0 }
+
+// (D-Enum) — a variant that needs the enum itself is passed over; with no other there is none
+enum Tree { Node { left: Tree, right: Tree }, Leaf }
+enum Chain { Link { next: Chain } }
+t: Tree? = null;
+t?                        // Leaf
+c: Chain? = null;
+c?                        // COMPILE ERROR: every variant of `Chain` holds a value without a default
 
 // (D-Opt) — an optional defaults to null, so `?` on it is a no-op, not an unwrap
 o: integer? = null;

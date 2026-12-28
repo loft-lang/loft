@@ -1704,7 +1704,7 @@ fn site_followed_by_dot(e: el::El, vars: el_vars::Vars) -> boolean {
 }
 
 // `def_nr` / `any_source_nr` skipping another source's `<T>` placeholder (`@FR-G-Gen-Scope`).
-fn visible_def_nr(e: el::El, name: text) -> integer {
+pub fn visible_def_nr(e: el::El, name: text) -> integer {
   d = el::def_nr(e, name);
   if d >= 0 && el_types::is_type_var_placeholder(e, d) && el::def(e, d).source != e.source { -1 } else { d }
 }
@@ -2105,6 +2105,23 @@ pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) 
   field_get(e, cd, fnr, recv) ?? ir::NdNull
 }
 
+// The same read as a VALUE.  `@FR-L-Null-Which` — the template typed it as its declared `τ?`: an
+// instance's field stored as a tagged `__nullable<τ>` slot is read through its tag, as the twin's is.
+pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
+  read = lower_open_field(e, bl, h, bound);
+  open_d = match el_ir::unspan(bl.operators[0] ?? ir::NdNull) { NdInt { n: dn } => dn, _ => -1 };
+  fnr = match el_ir::unspan(bl.operators[1] ?? ir::NdNull) { NdInt { n: fn0 } => fn0, _ => -1 };
+  if open_d < 0 || fnr < 0 || match read { NdBlock { block } => block[0].name == "tvfield", _ => false } {
+    return read;
+  }
+  ft = el::def(e, close_open_def(e, open_d, h, bound)).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
+  if !is_nullable_wrapper(e, ft) {
+    return read;
+  }
+  tagged = el_ex_into::read_through_tag(e, vars, ex(read, ft));
+  if tagged == null { read } else { tagged!.code }
+}
+
 pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
   if len(bl.operators) < 4 {
     return ir::NdBlock { block: [bl] };
@@ -2199,6 +2216,10 @@ fn open_keyed_field_write(e: el::El, parent_kt: integer, r: ir::Node, a: integer
   kto = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: knr }]);
   out: vector<ir::Node> = [if over { el::cl(e, "OpClearKeyed", [kto, ir::NdInt { n: knr }]) } else { el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }]) }];
   empty = (el_ir::unspan(fval) is NdNull) || match el_ir::unspan(fval) { NdInsert { items } => len([for io in items if !(el_ir::unspan(io) is NdNull) { 1 }]) == 0, _ => false };
+  // (`null` marks a nullable field absent, `@FR-L-Null`.)
+  if at is TyOptional && el_ir::unspan(fval) is NdNull {
+    return out + [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+  }
   if empty {
     return out;
   }
@@ -2266,6 +2287,9 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 vempty = (el_ir::unspan(fval) is NdNull) || match el_ir::unspan(fval) { NdInsert { items: voi } => len([for vo in voi if !(el_ir::unspan(vo) is NdNull) { 1 }]) == 0, _ => false };
                 if vempty {
                   list += [el::cl(e, "OpClearVector", [vto])];
+                  if at is TyOptional && el_ir::unspan(fval) is NdNull {
+                    list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+                  }
                 } else {
                   erow = el_ex_vector::append_row(e, vin);
                   list += [el::cl(e, "OpReplaceVector", [vto, fval, ir::NdInt { n: erow }])];
@@ -2322,6 +2346,10 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               }
             } else {
               if el_types::base(at) is TyVector && !el_schema::out_of_line(e, cd, a) {
+                // (`null` marks a `vector<T>?` absent, as a write to the field does, `@FR-L-Null`.)
+                if at is TyOptional && el_ir::unspan(fval) is NdNull {
+                  list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+                }
                 if !(el_ir::unspan(fval) is NdInsert) && !(el_ir::unspan(fval) is NdNull) {
                   sf = el_ex_object::set_field(e, cd, a, r, fval);
                   list += [sf];

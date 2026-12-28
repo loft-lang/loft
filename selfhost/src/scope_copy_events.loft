@@ -138,8 +138,8 @@ fn takes_code(b: ir::Bundle, facts: Facts, d: integer) -> boolean {
 
 // `e` with the operators that only take a variable's link peeled off.
 fn peel_place(b: ir::Bundle, e: ir::Node) -> ir::Node {
-  u = scope_fn::unspan(e);
-  match u {
+  match e { NdSpan { inner } => { return peel_place(b, inner); }, _ => {} }
+  match e {
     NdCall { def_nr, args } => if len(args) == 1 {
       nm = scope_args::def_name(b, def_nr);
       if nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpRefFromChildRec" {
@@ -148,7 +148,7 @@ fn peel_place(b: ir::Bundle, e: ir::Node) -> ir::Node {
     },
     _ => {}
   }
-  u
+  e
 }
 
 fn add_roots(b: ir::Bundle, args: vector<ir::Node>, out: vector<integer>) {
@@ -208,7 +208,7 @@ fn bind_names(b: ir::Bundle, facts: Facts, f: ir::Function, nd: ir::Node, names:
   match nd {
     NdSpan { inner } => { bind_names(b, facts, f, inner, names, sets, handed, steps); return; },
     NdSet { var, inner } => {
-      if !(scope_fn::unspan(inner) is NdNull) {
+      if !(scope_fn::is_null(inner)) {
         bind_name(b, f, var, inner, names, sets, steps);
       }
       bind_names(b, facts, f, inner, names, sets, handed, steps);
@@ -239,8 +239,23 @@ fn bind_names(b: ir::Bundle, facts: Facts, f: ir::Function, nd: ir::Node, names:
     },
     _ => {}
   }
-  for c in scope_fn::children(nd) {
-    bind_names(b, facts, f, c, names, sets, handed, steps);
+  match nd {
+    NdSpan { inner: sub } => { bind_names(b, facts, f, sub, names, sets, handed, steps); },
+    NdCall { args: kids } => for kid in kids { bind_names(b, facts, f, kid, names, sets, handed, steps); },
+    NdCallRef { args: kids } => for kid in kids { bind_names(b, facts, f, kid, names, sets, handed, steps); },
+    NdBlock { block: body } => for kid in body[0]!.operators { bind_names(b, facts, f, kid, names, sets, handed, steps); },
+    NdLoop { block: body } => for kid in body[0]!.operators { bind_names(b, facts, f, kid, names, sets, handed, steps); },
+    NdInsert { items: kids } => for kid in kids { bind_names(b, facts, f, kid, names, sets, handed, steps); },
+    NdTuple { items: kids } => for kid in kids { bind_names(b, facts, f, kid, names, sets, handed, steps); },
+    NdParallel { arms: kids } => for kid in kids { bind_names(b, facts, f, kid, names, sets, handed, steps); },
+    NdSet { inner: sub } => { bind_names(b, facts, f, sub, names, sets, handed, steps); },
+    NdReturn { inner: sub } => { bind_names(b, facts, f, sub, names, sets, handed, steps); },
+    NdDrop { inner: sub } => { bind_names(b, facts, f, sub, names, sets, handed, steps); },
+    NdYield { inner: sub } => { bind_names(b, facts, f, sub, names, sets, handed, steps); },
+    NdTuplePut { inner: sub } => { bind_names(b, facts, f, sub, names, sets, handed, steps); },
+    NdIf { cond: when, t: yes, f: no } => { bind_names(b, facts, f, when, names, sets, handed, steps); bind_names(b, facts, f, yes, names, sets, handed, steps); bind_names(b, facts, f, no, names, sets, handed, steps); },
+    NdIter { create: made, next: walked, init: start } => { bind_names(b, facts, f, made, names, sets, handed, steps); bind_names(b, facts, f, walked, names, sets, handed, steps); bind_names(b, facts, f, start, names, sets, handed, steps); },
+    _ => {}
   }
 }
 
@@ -704,8 +719,23 @@ fn collect_writes(b: ir::Bundle, f: ir::Function, n: ir::Node, own_copies: vecto
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_writes(b, f, c, own_copies, seq, writes, grown);
+  match n {
+    NdSpan { inner: sub } => { collect_writes(b, f, sub, own_copies, seq, writes, grown); },
+    NdCall { args: kids } => for kid in kids { collect_writes(b, f, kid, own_copies, seq, writes, grown); },
+    NdCallRef { args: kids } => for kid in kids { collect_writes(b, f, kid, own_copies, seq, writes, grown); },
+    NdBlock { block: body } => for kid in body[0]!.operators { collect_writes(b, f, kid, own_copies, seq, writes, grown); },
+    NdLoop { block: body } => for kid in body[0]!.operators { collect_writes(b, f, kid, own_copies, seq, writes, grown); },
+    NdInsert { items: kids } => for kid in kids { collect_writes(b, f, kid, own_copies, seq, writes, grown); },
+    NdTuple { items: kids } => for kid in kids { collect_writes(b, f, kid, own_copies, seq, writes, grown); },
+    NdParallel { arms: kids } => for kid in kids { collect_writes(b, f, kid, own_copies, seq, writes, grown); },
+    NdSet { inner: sub } => { collect_writes(b, f, sub, own_copies, seq, writes, grown); },
+    NdReturn { inner: sub } => { collect_writes(b, f, sub, own_copies, seq, writes, grown); },
+    NdDrop { inner: sub } => { collect_writes(b, f, sub, own_copies, seq, writes, grown); },
+    NdYield { inner: sub } => { collect_writes(b, f, sub, own_copies, seq, writes, grown); },
+    NdTuplePut { inner: sub } => { collect_writes(b, f, sub, own_copies, seq, writes, grown); },
+    NdIf { cond: when, t: yes, f: no } => { collect_writes(b, f, when, own_copies, seq, writes, grown); collect_writes(b, f, yes, own_copies, seq, writes, grown); collect_writes(b, f, no, own_copies, seq, writes, grown); },
+    NdIter { create: made, next: walked, init: start } => { collect_writes(b, f, made, own_copies, seq, writes, grown); collect_writes(b, f, walked, own_copies, seq, writes, grown); collect_writes(b, f, start, own_copies, seq, writes, grown); },
+    _ => {}
   }
 }
 
@@ -925,8 +955,23 @@ fn frame_events(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, n: i
       written += [v];
     }
   }
-  for c in scope_fn::children(n) {
-    frame_events(b, facts, f, names, c, written);
+  match n {
+    NdSpan { inner: sub } => { frame_events(b, facts, f, names, sub, written); },
+    NdCall { args: kids } => for kid in kids { frame_events(b, facts, f, names, kid, written); },
+    NdCallRef { args: kids } => for kid in kids { frame_events(b, facts, f, names, kid, written); },
+    NdBlock { block: body } => for kid in body[0]!.operators { frame_events(b, facts, f, names, kid, written); },
+    NdLoop { block: body } => for kid in body[0]!.operators { frame_events(b, facts, f, names, kid, written); },
+    NdInsert { items: kids } => for kid in kids { frame_events(b, facts, f, names, kid, written); },
+    NdTuple { items: kids } => for kid in kids { frame_events(b, facts, f, names, kid, written); },
+    NdParallel { arms: kids } => for kid in kids { frame_events(b, facts, f, names, kid, written); },
+    NdSet { inner: sub } => { frame_events(b, facts, f, names, sub, written); },
+    NdReturn { inner: sub } => { frame_events(b, facts, f, names, sub, written); },
+    NdDrop { inner: sub } => { frame_events(b, facts, f, names, sub, written); },
+    NdYield { inner: sub } => { frame_events(b, facts, f, names, sub, written); },
+    NdTuplePut { inner: sub } => { frame_events(b, facts, f, names, sub, written); },
+    NdIf { cond: when, t: yes, f: no } => { frame_events(b, facts, f, names, when, written); frame_events(b, facts, f, names, yes, written); frame_events(b, facts, f, names, no, written); },
+    NdIter { create: made, next: walked, init: start } => { frame_events(b, facts, f, names, made, written); frame_events(b, facts, f, names, walked, written); frame_events(b, facts, f, names, start, written); },
+    _ => {}
   }
 }
 
@@ -958,10 +1003,23 @@ pub fn runs_foreign_code_in(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean
   if runs_foreign_code(b, facts, n) {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if runs_foreign_code_in(b, facts, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if runs_foreign_code_in(b, facts, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if runs_foreign_code_in(b, facts, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if runs_foreign_code_in(b, facts, kid) { return true; } },
+    NdBlock { block: body } => for kid in body[0]!.operators { if runs_foreign_code_in(b, facts, kid) { return true; } },
+    NdLoop { block: body } => for kid in body[0]!.operators { if runs_foreign_code_in(b, facts, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if runs_foreign_code_in(b, facts, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if runs_foreign_code_in(b, facts, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if runs_foreign_code_in(b, facts, kid) { return true; } },
+    NdSet { inner: sub } => { if runs_foreign_code_in(b, facts, sub) { return true; } },
+    NdReturn { inner: sub } => { if runs_foreign_code_in(b, facts, sub) { return true; } },
+    NdDrop { inner: sub } => { if runs_foreign_code_in(b, facts, sub) { return true; } },
+    NdYield { inner: sub } => { if runs_foreign_code_in(b, facts, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if runs_foreign_code_in(b, facts, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if runs_foreign_code_in(b, facts, when) { return true; } if runs_foreign_code_in(b, facts, yes) { return true; } if runs_foreign_code_in(b, facts, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if runs_foreign_code_in(b, facts, made) { return true; } if runs_foreign_code_in(b, facts, walked) { return true; } if runs_foreign_code_in(b, facts, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -975,15 +1033,28 @@ pub fn call_runs_foreign(b: ir::Bundle, facts: Facts, names: Names, n: ir::Node)
 // reach a plain bind, and the names of the body are not read.
 pub fn binds_plainly(f: ir::Function, n: ir::Node) -> boolean {
   match n {
-    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) && names_a_heap(scope_fn::tp(f, var)) && scope_fn::is_plain_bind(f, var, inner) {
+    NdSet { var, inner } => if !(scope_fn::is_null(inner)) && names_a_heap(scope_fn::tp(f, var)) && scope_fn::is_plain_bind(f, var, inner) {
       return true;
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if binds_plainly(f, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if binds_plainly(f, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if binds_plainly(f, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if binds_plainly(f, kid) { return true; } },
+    NdBlock { block: body } => for kid in body[0]!.operators { if binds_plainly(f, kid) { return true; } },
+    NdLoop { block: body } => for kid in body[0]!.operators { if binds_plainly(f, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if binds_plainly(f, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if binds_plainly(f, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if binds_plainly(f, kid) { return true; } },
+    NdSet { inner: sub } => { if binds_plainly(f, sub) { return true; } },
+    NdReturn { inner: sub } => { if binds_plainly(f, sub) { return true; } },
+    NdDrop { inner: sub } => { if binds_plainly(f, sub) { return true; } },
+    NdYield { inner: sub } => { if binds_plainly(f, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if binds_plainly(f, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_plainly(f, when) { return true; } if binds_plainly(f, yes) { return true; } if binds_plainly(f, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if binds_plainly(f, made) { return true; } if binds_plainly(f, walked) { return true; } if binds_plainly(f, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -992,10 +1063,23 @@ pub fn holds_fn_ref(n: ir::Node) -> boolean {
   if n is NdFnRef {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if holds_fn_ref(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if holds_fn_ref(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if holds_fn_ref(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if holds_fn_ref(kid) { return true; } },
+    NdBlock { block: body } => for kid in body[0]!.operators { if holds_fn_ref(kid) { return true; } },
+    NdLoop { block: body } => for kid in body[0]!.operators { if holds_fn_ref(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if holds_fn_ref(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if holds_fn_ref(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if holds_fn_ref(kid) { return true; } },
+    NdSet { inner: sub } => { if holds_fn_ref(sub) { return true; } },
+    NdReturn { inner: sub } => { if holds_fn_ref(sub) { return true; } },
+    NdDrop { inner: sub } => { if holds_fn_ref(sub) { return true; } },
+    NdYield { inner: sub } => { if holds_fn_ref(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if holds_fn_ref(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if holds_fn_ref(when) { return true; } if holds_fn_ref(yes) { return true; } if holds_fn_ref(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if holds_fn_ref(made) { return true; } if holds_fn_ref(walked) { return true; } if holds_fn_ref(start) { return true; } },
+    _ => {}
   }
   false
 }

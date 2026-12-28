@@ -13,10 +13,9 @@
 // one, and is built again (loft#3041).
 
 use ir;
+use type_hooks;
 use lib_ids;
 use per_file;
-use opt_names;
-use opt_lease;
 
 const NO_TYPE = 65535;
 const DT_ENUM = 3;
@@ -191,7 +190,7 @@ fn layouts(b: ir::Bundle, st: per_file::PlacedState) -> vector<Layout> {
     }
     d = defs[tp]!;
     hooks = if d < 0 { "" } else {
-      "{bit(b.data.definitions[d]!.value_struct)} {bit(opt_lease::drop_hook_nr(b, d) != opt_names::NONE)}{bit(opt_names::drop_cascade_nr(b, d) != opt_names::NONE)}{bit(opt_lease::copy_hook_nr(b, d) != opt_names::NONE)}{bit(opt_lease::copy_cascade_nr(b, d) != opt_names::NONE)}"
+      "{bit(b.data.definitions[d]!.value_struct)} {bit(type_hooks::drop_hook_nr(b, d) != type_hooks::NONE)}{bit(type_hooks::drop_cascade_nr(b, d) != type_hooks::NONE)}{bit(type_hooks::copy_hook_nr(b, d) != type_hooks::NONE)}{bit(type_hooks::copy_cascade_nr(b, d) != type_hooks::NONE)}"
     };
     inner = match t.parts[0] ?? ir::PtBase {
       PtStruct { fields } => fields_text(tn, b, fields),

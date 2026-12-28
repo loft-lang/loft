@@ -40,3 +40,85 @@ fn test_library_superseded_function_steers_entry_caller() {
   assert(r2.code == 0, "expected exit 0 under LOFT_NO_STEER=1, got {r2.code}: {combined2}");
   assert(!combined2.contains("superseded-call"), "expected LOFT_NO_STEER=1 to silence advice, got: {combined2}");
 }
+
+fn run_lil_check(driver: text, extra_py: text, lib_dir: text, target_file: text) -> text {
+  py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', 'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS')]; ";
+  py_run = "{py_plain}{extra_py}sys.exit(subprocess.call(sys.argv[1:]))";
+  c: process::Command = if lib_dir == "" {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools --check --explain {process::path(target_file)}"
+  } else {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools --check --explain --lib {process::path(lib_dir)} {process::path(target_file)}"
+  };
+  r = c.run(timeout: 120000);
+  "{r.code}\n{r.stdout}\n{r.stderr}"
+}
+
+#test
+fn test_part10_diagnostic_codes_and_registry_hints() {
+  root = if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  };
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  tmp = "{temp_dir() ?? \"/tmp\"}/loft-p10-{now()}-{ticks()}";
+  _ = mkdir_all("{tmp}/shadow/src");
+  _ = mkdir_all("{tmp}/over/proj/src");
+  _ = mkdir_all("{tmp}/over/lib");
+  _ = mkdir_all("{tmp}/home/.loft/registry");
+  _ = mkdir_all("{tmp}/clash_lib");
+
+  // 1. link-of-a-copy
+  _ = file("{tmp}/link_copy.loft").write("struct P {{ x: integer }}\nfn main() {{\n  xs = [P {{ x: 1 }}, P {{ x: 2 }}];\n  c = xs[0];\n  _ = c.x;\n  c = &xs[1];\n  println(\"{{c.x}}\");\n}}\n");
+  g1 = run_lil_check(driver, "", "", "{tmp}/link_copy.loft");
+  assert(g1.contains("[link-of-a-copy]") && g1.contains("bind the link under a second name"), "link-of-a-copy: {g1}");
+
+  // 2. text-parse-may-fail
+  _ = file("{tmp}/text_parse.loft").write("fn main() {{\n  s = \"12\";\n  n = s as integer;\n  println(\"{{n}}\");\n}}\n");
+  g2 = run_lil_check(driver, "", "", "{tmp}/text_parse.loft");
+  assert(g2.contains("[text-parse-may-fail]") && g2.contains("make the cast checked"), "text-parse-may-fail: {g2}");
+
+  // 3. walk-or-write
+  g3 = run_lil_check(driver, "", "", "{root}/tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft");
+  assert(g3.starts_with("0\n") && g3.contains("[walk-or-write]") && g3.contains("fg_c = &fg_c.left"), "walk-or-write: {g3}");
+
+  // 4. shadowed-by-method
+  _ = file("{tmp}/shadow/loft.toml").write("[package]\nname = \"mylib\"\nversion = \"0.1.0\"\n");
+  _ = file("{tmp}/shadow/src/mylib.loft").write("#package\npub fn contains(v: vector<integer>, x: integer) -> boolean {{ len(v) == x }}\n");
+  _ = file("{tmp}/shadow/src/main.loft").write("use mylib;\nfn main() {{ v = [1, 2]; println(\"{{mylib::contains(v, 1)}}\"); }}\n");
+  g4 = run_lil_check(driver, "", "{tmp}/shadow/src", "{tmp}/shadow/src/main.loft");
+  assert(g4.starts_with("0\n") && g4.contains("[shadowed-by-method]") && g4.contains("mylib::contains"), "shadowed-by-method: {g4}");
+
+  // 5. lib-flag-override
+  _ = file("{tmp}/over/proj/loft.toml").write("[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\npinned_dep = \"^0.1.0\"\n");
+  _ = file("{tmp}/over/proj/loft.lock").write("schema_version = 1\n\n[[package]]\nname = \"pinned_dep\"\nversion = \"0.1.2\"\nurl = \"https://example.invalid/p.tar.gz\"\nsha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nsource = \"registry\"\n");
+  _ = file("{tmp}/over/lib/pinned_dep.loft").write("pub fn greet() -> integer {{ 42 }}\n");
+  _ = file("{tmp}/over/proj/src/main.loft").write("use pinned_dep;\nfn main() {{ println(\"{{pinned_dep::greet()}}\"); }}\n");
+  g5 = run_lil_check(driver, "", "{tmp}/over/lib", "{tmp}/over/proj/src/main.loft");
+  assert(g5.starts_with("0\n") && g5.contains("[lib-flag-override]") && g5.contains("not the pinned pinned_dep 0.1.2"), "lib-flag-override: {g5}");
+
+  // 6. view-copied (disturbed slice capture + rekey)
+  g6 = run_lil_check(driver, "", "", "{root}/tests/scripts/164-callee-disturb.loft");
+  assert(g6.starts_with("0\n") && g6.contains("[view-copied]") && g6.contains("in `k_write_inline`, `e` was copied out of `sc`"), "view-copied: {g6}");
+
+  // 7. avoidable-copy (Reorder + DropDead)
+  _ = file("{tmp}/avoid.loft").write("struct Holder {{ v: vector<integer> }}\nfn use_it(h: Holder) -> integer {{ len(h.v) }}\nfn main() {{\n  src = [1, 2, 3];\n  h = Holder {{ v: src }};\n  _dead = len(src);\n  println(\"{{use_it(h)}}\");\n}}\n");
+  g7 = run_lil_check(driver, "", "", "{tmp}/avoid.loft");
+  assert(g7.starts_with("0\n") && g7.contains("[avoidable-copy]") && g7.contains("drop line 6 — `_dead` is never read"), "avoidable-copy: {g7}");
+
+  // 8. loft#789 registry index hints for unresolved bare function and type + same-name collision
+  _ = file("{tmp}/home/.loft/registry/index.json").write("{{\"schema_version\":1,\"packages\":{{\"graphics\":{{\"versions\":{{\"0.2.0\":{{\"url\":\"u\",\"sha256\":\"s\",\"size\":1,\"loft\":\"\",\"published\":\"p\",\"api\":[{{\"sig\":\"pub fn render_chart(w: integer)\"}},{{\"sig\":\"pub struct Chart {{ w: integer }}\"}}]}}}}}}}}}}");
+  _ = file("{tmp}/clash_lib/graphics.loft").write("pub fn other_fn() -> integer {{ 1 }}\n");
+  _ = file("{tmp}/fn_unres.loft").write("fn main() {{ render_chart(1); }}\n");
+  _ = file("{tmp}/fn_clash.loft").write("use graphics;\nfn main() {{ render_chart(graphics::other_fn()); }}\n");
+  set_home = "os.environ['LOFT_HOME']='{tmp}/home'; ";
+  g8 = run_lil_check(driver, set_home, "", "{tmp}/fn_unres.loft");
+  assert(g8.contains("Unknown function render_chart — the `graphics` package provides it; call `graphics::render_chart(…)`"), "loft#789 fn hint: {g8}");
+  g9 = run_lil_check(driver, set_home, "{tmp}/clash_lib", "{tmp}/fn_clash.loft");
+  assert(g9.contains("the `graphics` this build resolved does not have it, and the registry's `graphics` does"), "loft#789 clash: {g9}");
+
+  clean: process::Command = "rm -rf {process::path(tmp)}";
+  _ = clean.run();
+}

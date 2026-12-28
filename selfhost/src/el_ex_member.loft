@@ -17,6 +17,7 @@ use el_vars;
 use el_types;
 use binds;
 use el_schema;
+use el_default;
 use el_convert;
 use frame;
 use el_length;
@@ -1234,7 +1235,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       list += [l!];
       continue;
     }
-    x = el_ex_into::dense_read(e, vars, x, pt);
+    // A list slot or a field of `S?` handed to an `S?` parameter is read through its tag, as a
+    // named function's argument is (`@FR-L-Null-Which`).
+    x = el_ex_into::dense_read(e, vars, x, if pt is TyOptional && !e.first_pass { el_types::base(pt) } else { pt });
     c = stored(e, vars, x, pt);
     if c == null && fn_value_arg_refused(e, vars, x, pt, len(list), v) {
       list += [x.code];
@@ -1403,8 +1406,19 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
 // call cannot know which function the value holds, so it mints what the widest candidate wants
 // (`Data::fnref_text_buffers`), and the call trims the frame to what the target declares.  Only
 // the caller can supply them: a `&text` points into the caller's frame (loft#1116).
+//
+// The count grows where a wider function stands below this body, so only the first buffer draws
+// from the numbering the two passes share; the others are the second pass's own.
 pub fn fnref_text_buffer_vars(e: el::El, vars: el_vars::Vars, params: integer, ret: ir::TypeT) -> vector<integer> {
-  [for _i in 0..fnref_text_buffers(e, params, ret) { el_vars::work_text(vars) }]
+  out: vector<integer> = [];
+  for i in 0..fnref_text_buffers(e, params, ret) {
+    if i == 0 {
+      out += [el_vars::work_text(vars)];
+    } else if !e.first_pass {
+      out += [el_vars::work_text_p2(vars)];
+    }
+  }
+  out
 }
 
 // For a text result: the most hidden text buffers any text function of `params` visible
@@ -2161,10 +2175,10 @@ pub fn parse_target(e: el::El, vars: el_vars::Vars, re: integer) -> integer {
   }
 }
 
-// `Data::parse_unfillable` — loft#2079, `@FR-D-NoEnumF` / `@FR-N-Cast`: can a text parse
+// `Data::parse_unfillable` — loft#2079, `@FR-D-Enum` / `@FR-N-Cast`: can a text parse
 // into `t` leave a field without a value?  A parse fills an omitted field with its default, so a
-// type a parse reaches that has none — a record whose bare enum field declares no
-// `= <variant>`, at any depth: an inline record, a nullable record, a collection's element, a
+// type a parse reaches that has none — a record with a field of an enum that has no default and
+// declares no `= <variant>`, at any depth: an inline record, a nullable record, a collection's element, a
 // struct-enum variant's payload — answers the reason; "" where every field is filled.
 pub fn parse_unfillable(e: el::El, t: ir::TypeT) -> text {
   seen: vector<integer> = [];
@@ -2218,11 +2232,10 @@ fn parse_unfillable_in(e: el::El, t: ir::TypeT, seen: &vector<integer>) -> text 
     if !((at.value[0] ?? ir::NdNull) is NdNull) || at.constant || at.hidden {
       continue;
     }
-    // A bare enum field with no `= <variant>` — `JsonValue` aside: a field of it captures
-    // whatever JSON stands there, so a parse always gives it one.
-    if !(ftp is TyOptional) && match el_types::base(ftp) { TyEnum { n: fen } => !starts_with(el::def(e, fen).name, "__") && el::def(e, fen).name != "JsonValue", _ => false } {
+    // A field of an enum that has no default, with no `= <variant>` of its own.
+    if match ftp { TyEnum { n: fen } => el_default::declared_enum(e, fen) && el_default::default_variant(e, fen, stored: true) < 0, _ => false } {
       tn = display_type_name(e, ftp);
-      return "record `{rn}` has no default: field `{at.name}: {tn}` is an enum with no explicit choice — add `{at.name}: {tn} = <variant>`, or make it `{tn}?` (defaults null)";
+      return "record `{rn}` has no default: field `{at.name}: {tn}` is an enum with no default — add `{at.name}: {tn} = <variant>`, or make it `{tn}?` (defaults null)";
     }
     why = parse_unfillable_in(e, ftp, seen);
     if why != "" {
@@ -2252,8 +2265,8 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
   if e.first_pass {
     return ex(if into_target >= 0 { ir::NdVar { n: into_target } } else { ir::NdNull }, rt);
   }
-  // `T.parse(…)` answers a T, so a field the parse can leave without a value (a bare enum with
-  // no default, `@FR-D-NoEnumF`) is refused here as `text as T` is (`@FR-N-Cast`).
+  // `T.parse(…)` answers a T, so a field the parse can leave without a value (an enum with no
+  // default, `@FR-D-Enum`) is refused here as `text as T` is (`@FR-N-Cast`).
   why = parse_unfillable(e, rt);
   if why != "" {
     t = el::def(e, d).name;
@@ -3269,7 +3282,7 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
 }
 
 // `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
-// one?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
+// one but at a parameter the callee owns?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
 pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
   match el_ir::unspan(call) {
     NdCall { def_nr, args } => {
@@ -3277,16 +3290,22 @@ pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> bo
       if d.def_type != el::DT_FUNCTION || ir_pass_tree::is_operator(d) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
         return false;
       }
-      len([for a in args if may_carry_fn(e, vars, a) { 1 }]) == 0
+      len([for a in args if !scope_displaced_closure::takes_closure(e.b, def_nr, a#index) && may_carry_fn(e, vars, a) { 1 }]) == 0
     },
     _ => false
   }
 }
 
+// `scope_displaced_closure::value_may_carry`, read of a body still being built.
 fn may_carry_fn(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   here = match n {
     NdVar { n: x } => scope_displaced_closure::may_carry(e.b, el_vars::tp(vars, x), []),
     NdCall { def_nr } => scope_displaced_closure::may_carry(e.b, el::def(e, def_nr).returned[0] ?? ir::TyVoid, []),
+    NdFnRef { var } => var != scope_fn::NONE,
+    NdCallRef { var } => match el_types::base(el_vars::tp(vars, var)) {
+      TyFunction { result } => scope_displaced_closure::may_carry(e.b, result, []),
+      _ => true
+    },
     _ => false
   };
   here || len([for c in scope_fn::children(n) if may_carry_fn(e, vars, c) { 1 }]) > 0

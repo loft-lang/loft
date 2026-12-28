@@ -15,12 +15,10 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_handles;
 use binds;
-use opt_names;
-use opt_vr_leaves;
-use opt_vr_layout;
 use ir_pass_tree;
 
 pub const ESCAPE_MOVE = "capture escape move";
@@ -146,25 +144,25 @@ fn attr_nr(d: ir::Definition, nm: text) -> integer {
 // closure runs those hooks itself; it stays in front where the captured value owns nothing
 // droppable.
 fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
-  if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
+  if type_def == type_hooks::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
     return -1;
   }
   def = b.data.definitions[type_def]!;
-  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_#drop"), type_def, opt_names::NONE);
-  if nr == opt_names::NONE { -1 } else { nr }
+  nr = ir::kept_hook(b.data, type_hooks::named(b, def.source, "t_{def.name.size()}{def.name}_#drop"), type_def, type_hooks::NONE);
+  if nr == type_hooks::NONE { -1 } else { nr }
 }
 
 fn drop_cascade_except_nr(b: ir::Bundle, type_def: integer) -> integer {
-  if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
+  if type_def == type_hooks::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
     return -1;
   }
   def = b.data.definitions[type_def]!;
   spelling = def.name;
-  if def.def_type == opt_names::ENUM_VALUE && def.parent != opt_names::NONE && def.parent >= 0 && def.parent < len(b.data.definitions) {
+  if def.def_type == type_hooks::ENUM_VALUE && def.parent != type_hooks::NONE && def.parent >= 0 && def.parent < len(b.data.definitions) {
     spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
   }
-  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept"), type_def, opt_names::NONE);
-  if nr == opt_names::NONE { -1 } else { nr }
+  nr = ir::kept_hook(b.data, type_hooks::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept"), type_def, type_hooks::NONE);
+  if nr == type_hooks::NONE { -1 } else { nr }
 }
 
 fn source_def(b: ir::Bundle, nm: text) -> integer {
@@ -394,7 +392,7 @@ fn owner_place(b: ir::Bundle, ops: Ops, f: ir::Function, arg: ir::Node) -> Place
           if pos == off && !has_field {
             has_field = true;
             field_tp = atp;
-          } else if opt_vr_leaves::owns_droppable(b, atp) {
+          } else if type_hooks::owns_droppable(b, atp) {
             others = true;
           }
         }
@@ -425,7 +423,7 @@ fn owner_place(b: ir::Bundle, ops: Ops, f: ir::Function, arg: ir::Node) -> Place
           TyVector { inner } => inner,
           _ => { return null; }
         };
-        exact = up!.exact && !opt_vr_leaves::owns_droppable(b, elm_tp);
+        exact = up!.exact && !type_hooks::owns_droppable(b, elm_tp);
         has_el = up!.depth == 0 || (up!.depth == 1 && up!.except);
         el_nr = if has_el { type_def_nr(b, elm_tp) } else { -1 };
         return Place {
@@ -509,8 +507,8 @@ fn has_capture(caps: vector<Capture>, c: Capture) -> boolean {
 }
 
 fn collect_owners_walk(b: ir::Bundle, ops: Ops, root_code: ir::Node, f: ir::Function, n: ir::Node, out: &vector<OwnerEntry>, refused: &vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { collect_owners_walk(b, ops, root_code, f, inner, out, refused); return; }, _ => {} }
+  match n {
     NdCall { def_nr: fn_nr, args } => {
       for c in factory_captures(b, fn_nr) {
         if c.fn_ref {
@@ -536,7 +534,7 @@ fn collect_owners_walk(b: ir::Bundle, ops: Ops, root_code: ir::Node, f: ir::Func
               hkind = -1;
               hskip = 0;
               hdepth = 0;
-              if !opt_vr_leaves::owns_droppable(b, pl!.tp) {
+              if !type_hooks::owns_droppable(b, pl!.tp) {
                 hkind = HOOKS_OWNER;
               } else if pl!.exact {
                 hkind = HOOKS_CAPTURED;
@@ -569,8 +567,22 @@ fn collect_owners_walk(b: ir::Bundle, ops: Ops, root_code: ir::Node, f: ir::Func
     },
     _ => {}
   }
-  for ch in scope_fn::children(n) {
-    collect_owners_walk(b, ops, root_code, f, ch, out, refused);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdCallRef { args: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdInsert { items: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdTuple { items: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdParallel { arms: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdSet { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdReturn { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdDrop { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdYield { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdTuplePut { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdIf { cond: when, t: yes, f: no } => { collect_owners_walk(b, ops, root_code, f, when, out, refused); collect_owners_walk(b, ops, root_code, f, yes, out, refused); collect_owners_walk(b, ops, root_code, f, no, out, refused); },
+    NdIter { create: made, next: walked, init: start } => { collect_owners_walk(b, ops, root_code, f, made, out, refused); collect_owners_walk(b, ops, root_code, f, walked, out, refused); collect_owners_walk(b, ops, root_code, f, start, out, refused); },
+    _ => {}
   }
 }
 
@@ -1198,7 +1210,7 @@ fn escape_moves(b: ir::Bundle, ops: Ops, d_nr: integer, owners: vector<OwnerEntr
   candidates: vector<integer> = [];
   for oe in owners {
     if !is_fn_var(f, oe.o) && !scope_fn::is_argument(f, oe.o) && !scope_fn::is_captured(f, oe.o) && (scope_fn::base(scope_fn::tp(f, oe.o)) is TyReference) {
-      if oe.kind == HOOKS_CAPTURED || (oe.kind == HOOKS_OWNER && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, oe.o))) {
+      if oe.kind == HOOKS_CAPTURED || (oe.kind == HOOKS_OWNER && !type_hooks::owns_droppable(b, scope_fn::tp(f, oe.o))) {
         candidates += [oe.o];
       }
     }
@@ -1476,7 +1488,7 @@ fn hook_of(b: ir::Bundle, ops: Ops, node: ir::Node, owner: integer) -> boolean {
         return false;
       }
       return match scope_fn::unspan(t) {
-        NdCall { def_nr: top, args: targs } => top >= 0 && top < len(b.data.definitions) && opt_vr_layout::is_drop_function(b.data.definitions[top]!) && len(targs) == 1 && (ir_pass_tree::var_of(targs[0]!) ?? -1) == owner,
+        NdCall { def_nr: top, args: targs } => top >= 0 && top < len(b.data.definitions) && type_hooks::is_drop_function(b.data.definitions[top]!) && len(targs) == 1 && (ir_pass_tree::var_of(targs[0]!) ?? -1) == owner,
         _ => false
       };
     },

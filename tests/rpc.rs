@@ -889,17 +889,15 @@ fn rpc_steps_into_compiled_routines_as_into_interpreted_ones() {
     assert!(out.contains("a 40 41"), "the answers: {out}");
 }
 
-/// loft#3199 — a run that fails says what failed before `terminated`, after a stop and before one.
-///
-/// @falsified-at: 441279c2a — `terminated` alone
+/// `continue` or `run` on a program that fails: `terminated` carries the message, and a program that
+/// ends or calls `exit` carries none (loft#3199).
 #[test]
-fn rpc_says_what_ended_a_failed_run() {
-    let path = tmp_program(
-        "fails",
-        "fn main() {\n  n = 4;\n  assert(n > 5, \"too few\");\n  print(\"{n}\")\n}\n",
-    );
-    let file = json_path(&path);
-    for line in [2, 4] {
+fn rpc_a_failed_run_says_what_ended_it() {
+    let failing = "fn main() {\n  n = 4;\n  assert(n > 5, \"too few\");\n  print(\"after\");\n}\n";
+    let leaving = "fn main() {\n  n = 4;\n  print(\"a{n}\");\n  exit(3);\n}\n";
+    let ends = |name: &str, code: &str, line: u32| {
+        let path = tmp_program(name, code);
+        let file = json_path(&path);
         let out = drive(&[
             format!("{{\"id\":1,\"req\":\"launch\",\"file\":\"{file}\"}}"),
             format!(
@@ -908,11 +906,18 @@ fn rpc_says_what_ended_a_failed_run() {
             "{\"id\":3,\"req\":\"run\"}".to_string(),
             "{\"id\":4,\"req\":\"continue\"}".to_string(),
         ]);
-        assert_eq!(out.matches("too few").count(), 1, "line {line}: {out}");
+        let _ = fa::remove_file(&path);
+        let first = out.lines().find(|l| l.contains("\"terminated\""));
+        first.unwrap_or_else(|| panic!("no end: {out}")).to_string()
+    };
+    // Failed after the breakpoint, and before the breakpoint was reached.
+    for line in [2, 4] {
+        let end = ends(&format!("fails{line}"), failing, line);
         assert!(
-            out.contains("\"category\":\"stderr\""),
-            "line {line}: {out}"
+            end.contains("\"error\":\"assertion failed: too few at ") && end.contains(":3:1\""),
+            "break at {line}: {end}"
         );
     }
-    let _ = fa::remove_file(&path);
+    let end = ends("leaves", leaving, 2);
+    assert!(!end.contains("error"), "exit is no failure: {end}");
 }

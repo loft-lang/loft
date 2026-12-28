@@ -9,6 +9,7 @@
 // scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_scan;
 use scope_backings;
@@ -18,7 +19,6 @@ use scope_closure_keep;
 use ir_pass_tree;
 use scope_drops;
 use own;
-use opt_names;
 use store_records_unbuilt;
 
 struct Slot {
@@ -516,14 +516,42 @@ fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
     },
     _ => {}
   }
-  if build == null {
-    return [];
-  }
-  released: vector<integer> = [];
-  collect_released_offs(build!, rb, released);
   out: vector<SlotLocal> = [];
-  collect_written_slots(build!, rb, released, out);
+  if build != null {
+    written_by_build(build!, rb, out);
+  } else if u is not NdBlock && env_variable("LOFT_NO_ARGUMENT_REBUILD_RELEASE") == null {
+    builds_in_value(u, rb, out);
+  }
   out
+}
+
+fn written_by_build(build: ir::Node, rb: Rebound, out: vector<SlotLocal>) {
+  released: vector<integer> = [];
+  collect_released_offs(build, rb, released);
+  collect_written_slots(build, rb, released, out);
+}
+
+// `@FR-L-CapKeep` — the builds a statement's own value holds, `each(fn(…) { … })` among them.
+// A block or loop is not stepped into, its statements being asked themselves, nor an `if`'s arm,
+// where the build may not run.
+fn builds_in_value(n: ir::Node, rb: Rebound, out: vector<SlotLocal>) {
+  match scope_fn::unspan(n) {
+    // (A capture with an owner slot is released by the build itself.)
+    NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
+      written: vector<SlotLocal> = [];
+      written_by_build(n, rb, written);
+      for p in written {
+        if owner_of(rb.owners, p.s.record, p.c) == null {
+          out += [p];
+        }
+      }
+    },
+    NdLoop => {},
+    NdIf { cond } => builds_in_value(cond, rb, out),
+    _ => for ch in scope_fn::children(scope_fn::unspan(n)) {
+      builds_in_value(ch, rb, out);
+    }
+  }
 }
 
 fn collect_released_offs(n: ir::Node, rb: Rebound, released: vector<integer>) {
@@ -577,11 +605,15 @@ fn collect_written_slots(n: ir::Node, rb: Rebound, released: vector<integer>, ou
   }
 }
 
-fn release_unless_named(b: ir::Bundle, vars: vector<ir::Variable>, s: Slot, c: integer, rb: Rebound) -> ir::Node {
+// A local of a block whose scope is in `ended` names nothing any more where the release stands.
+fn release_unless_named(b: ir::Bundle, vars: vector<ir::Variable>, s: Slot, c: integer, rb: Rebound, ended: vector<integer>, asked: vector<Slot>) -> ir::Node {
   old = slot_read(s, rb);
-  others: vector<ir::Node> = [ir::NdVar { n: c }];
+  others: vector<ir::Node> = [];
+  if !scope_fn::has(ended, vars[c]!.scope) {
+    others += [ir::NdVar { n: c }];
+  }
   for bk in backings_for(rb.backings, c) {
-    if bk != c {
+    if bk != c && !scope_fn::has(ended, vars[bk]!.scope) {
       others += [ir::NdVar { n: bk }];
     }
   }
@@ -590,7 +622,7 @@ fn release_unless_named(b: ir::Bundle, vars: vector<ir::Variable>, s: Slot, c: i
   // then copies the record it displaces to run ITS hooks (`scope_drops`), and that copy must
   // find the slot empty.
   hooks = store_records_unbuilt::release_cascade_nr(b, vars[c]!.type_def[0] ?? ir::TyVoid);
-  if hooks != opt_names::NONE {
+  if hooks != type_hooks::NONE {
     clear: vector<ir::Node> = [ir::NdVar { n: s.record }, ir::NdInt { n: s.off }, ir::NdCall { def_nr: rb.op_null_sentinel, args: [] }];
     test = ir::NdInsert { items: [ir::NdCall { def_nr: hooks, args: [old] }, test, ir::NdCall { def_nr: rb.op_set_dbref, args: clear }] };
   }
@@ -603,7 +635,7 @@ fn release_unless_named(b: ir::Bundle, vars: vector<ir::Variable>, s: Slot, c: i
   j = len(ss) - 1;
   while j >= 0 {
     o = ss[j]!;
-    if !same_slot(o, s) {
+    if !same_slot(o, s) && !has_slot(asked, o) {
       same = v_if(
         ir::NdCall { def_nr: rb.op_distinct, args: [old, slot_read(o, rb)] },
         ir::NdBoolean { b: false },
@@ -652,8 +684,11 @@ fn release_on_rebuild(b: ir::Bundle, vars: vector<ir::Variable>, n: ir::Node, in
 fn expand_rebuild_ops(b: ir::Bundle, vars: vector<ir::Variable>, ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for op in ops {
+    // Of two records that share a store and are both rebuilt here, the last one asked releases it.
+    asked: vector<Slot> = [];
     for p in slots_written_by(op, rb) {
-      out += [release_unless_named(b, vars, p.s, p.c, rb)];
+      out += [release_unless_named(b, vars, p.s, p.c, rb, [], asked)];
+      asked += [Slot { record: p.s.record, off: p.s.off }];
     }
     out += [op];
   }
@@ -667,12 +702,27 @@ fn release_confined_at_end(vars: vector<ir::Variable>, code: ir::Node, rb: Rebou
   if len(rb.confined) == 0 {
     return code;
   }
-  wrap_outside_confined(vars, code, rb, b, ops)
+  ended: vector<integer> = [];
+  scopes_of_loops(code, false, ended);
+  wrap_outside_confined(vars, code, rb, b, ops, ended)
 }
 
-fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops) -> ir::Node {
+// The scopes of the blocks in a loop of `n`: behind the loop their locals have ended.
+fn scopes_of_loops(n: ir::Node, in_loop: boolean, out: vector<integer>) {
   match n {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(vars, inner, rb, b, sops) },
+    NdLoop { block } => out += [block[0]!.scope],
+    NdBlock { block } => if in_loop { out += [block[0]!.scope]; },
+    _ => {}
+  }
+  inside = in_loop || n is NdLoop;
+  for c in scope_fn::children(n) {
+    scopes_of_loops(c, inside, out);
+  }
+}
+
+fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops, ended: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(vars, inner, rb, b, sops, ended) },
     NdLoop => return n,
     _ => {}
   }
@@ -691,7 +741,7 @@ fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b
               for entry in rb.slots {
                 for s in entry.ss {
                   if s.record == w! && has_slot(rb.confined, s) {
-                    extra += [release_unless_named(b, vars, s, entry.c, rb)];
+                    extra += [release_unless_named(b, vars, s, entry.c, rb, ended, [])];
                   }
                 }
               }
@@ -717,7 +767,7 @@ fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(vars, ch, rb, b, sops) }])
+  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(vars, ch, rb, b, sops, ended) }])
 }
 
 fn leaving_records(code: ir::Node, f: ir::Function, rb: Rebound) -> vector<integer> {
@@ -796,7 +846,7 @@ pub fn released_local(op: ir::Node, free_ref: integer, free_distinct: integer) -
     NdCall { def_nr: d, args } => if (d == free_ref || d == free_distinct) && len(args) > 0 {
       return ir_pass_tree::var_of(args[0]!) ?? -1;
     },
-    NdIf { t, f: e } => if scope_fn::unspan(t) is NdNull {
+    NdIf { t, f: e } => if scope_fn::is_null(t) {
       return released_local(e, free_ref, free_distinct);
     },
     _ => {}
@@ -977,6 +1027,39 @@ fn detach_backings_at_loop_exit(b: ir::Bundle, code: ir::Node, rb: Rebound, leav
   after_outer_loops(code, rb, held)
 }
 
+// A `return` inside the loop is the frame's end on that path: the releases it makes there find
+// each backing a staying record holds let go of, as they do after the loop.
+fn let_go_at_returns(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>) -> ir::Node {
+  kids = [for ch in scope_fn::children(n) { let_go_at_returns(ch, rb, held) }];
+  if len(kids) == 0 {
+    return n;
+  }
+  m = ir_pass_tree::with_children(n, kids);
+  match m {
+    NdBlock { block } => return ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, let_go_before_release(block[0]!.operators, rb, held))] },
+    NdInsert { items } => return ir::NdInsert { items: let_go_before_release(items, rb, held) },
+    _ => {}
+  }
+  m
+}
+
+fn let_go_before_release(ops: vector<ir::Node>, rb: Rebound, held: vector<BackingSlotLocal>) -> vector<ir::Node> {
+  if len([for op in ops if scope_fn::unspan(op) is NdReturn { 1 }]) == 0 {
+    return ops;
+  }
+  out: vector<ir::Node> = [];
+  for op in ops {
+    gone = released_local(op, rb.op_free_ref, rb.op_free_distinct);
+    for h in held {
+      if gone == h.bk {
+        out += [detach_if_held(h.bk, h.s, h.c, rb)];
+      }
+    }
+    out += [op];
+  }
+  out
+}
+
 fn after_outer_loops(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>) -> ir::Node {
   match n {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: after_outer_loops(inner, rb, held) },
@@ -989,13 +1072,14 @@ fn after_outer_loops(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>) -
       bl = block[0]!;
       ops: vector<ir::Node> = [];
       for op in bl.operators {
-        ops += [op];
-        if scope_fn::unspan(op) is NdLoop {
-          for h in held {
-            if loop_builds_slot(op, h.s, rb.op_set_dbref) {
-              ops += [detach_if_held(h.bk, h.s, h.c, rb)];
-            }
-          }
+        if !(scope_fn::is_loop(op)) {
+          ops += [op];
+          continue;
+        }
+        built = [for h in held if loop_builds_slot(op, h.s, rb.op_set_dbref) { h }];
+        ops += [if env_variable("LOFT_NO_RETURN_IN_LOOP_LET_GO") == null { let_go_at_returns(op, rb, built) } else { op }];
+        for h in built {
+          ops += [detach_if_held(h.bk, h.s, h.c, rb)];
         }
       }
       m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] };
@@ -1050,7 +1134,7 @@ fn rebind_in_place_after_call(n: ir::Node, ended: vector<integer>, f: ir::Functi
 
 // Is `n` an insert whose first statement calls `d`?
 fn starts_with_call(n: ir::Node, d: integer) -> boolean {
-  if !(scope_fn::unspan(n) is NdInsert) {
+  if !(scope_fn::is_insert(n)) {
     return false;
   }
   ops = scope_fn::children(scope_fn::unspan(n));

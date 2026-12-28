@@ -991,6 +991,9 @@ pub struct Run {
   // `@FR-L-CapOwn` — the functions whose answer holds, in a record's slot, a store the function
   // made: the caller's cascade of the answer releases it.
   pub holds: vector<boolean>,
+  // The functions some return of which answers null: what a `-> T?` allows and the body never
+  // does is no path of the caller's.
+  pub nulls: vector<boolean>,
   // `@FR-G-Own` — per generator of fn values, the argument positions whose stores a yield hands
   // the consumer (`yield p`): the closure record its CALLER built (loft#2909).
   pub yields: vector<vector<integer>>,
@@ -1014,7 +1017,13 @@ pub struct Run {
   pub keyed_ended: vector<integer> = [],
   pub field_views: vector<integer> = [],
   pub escape_moved: vector<integer> = [],
+  // The scope of the block or loop being read.  An inlined call's body carries the scope of the
+  // block it stands in, so its end is no scope's.
+  pub block_scope: integer = -1,
   pub distinct_guards: vector<integer>,
+  // The return temp the node about to be read answers into, or -1: set at its bind, handed down to
+  // the value of a block and the arms of an `if`, and dropped by every other node (`read_into`).
+  pub answers_into: integer,
   // The function's return buffer, where its type runs a hook (`store_records_unbuilt`); -1: none.
   pub buffer: integer,
   // The function's return buffer, where it is a vector whose elements run a hook; -1 for none.
@@ -1034,6 +1043,8 @@ pub struct Run {
   pub fields_took: vector<FieldTook>,
   pub answer: Summary,
   pub answer_holds: boolean,
+  // Some return answers null.
+  pub answer_null: boolean,
   pub imprecise: boolean,
   pub traced: boolean,
   pub facts_enabled: boolean,

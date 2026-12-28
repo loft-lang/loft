@@ -304,6 +304,7 @@ impl Scopes<'_> {
             return Vec::new();
         }
         let (link_pre, links, link_post) = self.closure_keep_links(function);
+        let in_scope = self.variables(0);
         let mut out = link_pre;
         // `@FR-H-Drop` — each release with where its fn-ref was declared: the last declared goes
         // first, as at every scope's end.  An inline closure was made after them all.
@@ -387,6 +388,18 @@ impl Scopes<'_> {
             for &t in &built_for {
                 release.push(v_set(t, Value::Null));
             }
+            // A closure a call answered ended with this record, so its name holds nothing now:
+            // the frame's own release of it runs where the record was not built.
+            for (rec, off, x) in &self.closure_keep.captured_fns {
+                let x = *self.var_mapping.get(x).unwrap_or(x);
+                if *rec == r
+                    && !outer.contains(off)
+                    && here.contains_key(&x)
+                    && in_scope.contains(&x)
+                {
+                    release.push(v_set(x, Value::Null));
+                }
+            }
             let at = built_for.iter().map(|&t| self.declared_at(t)).max();
             let release = v_if(
                 Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(r)]),
@@ -465,8 +478,9 @@ impl Scopes<'_> {
     /// The slots of closure record `r`, which ends with the block `bl`, whose store the frame
     /// still holds at that end: the record lets go of those.
     ///
-    /// That is every capture the block does not bind.  A closure bound in the block has a record
-    /// local of its own in the frame, which lets go of it where a rebind displaces it.  Any other
+    /// That is every capture the block does not bind.  A closure built in the block has a record
+    /// local of its own in the frame, which lets go of it where a rebind displaces it; one a call
+    /// answered (`f = made(i)`) has none, and ends with the record that captured it.  Any other
     /// capture bound there is the frame's where its local outlives the block and is not bound
     /// again after the build: bound again, it left its store to the record; living in the block
     /// alone, it is released with the pass.
@@ -508,10 +522,15 @@ impl Scopes<'_> {
             .captures
             .iter()
             .filter(|(_, _, x)| bound_at(x).is_none_or(|b| b < built && !lives_here(x)));
+        let has_a_record = |x: &u16| {
+            k.targets
+                .values()
+                .any(|ts| ts.contains(x) || ts.contains(&mapped(x)))
+        };
         let closures = k
             .captured_fns
             .iter()
-            .filter(|(_, _, x)| bound_at(x).is_none() || lives_here(x));
+            .filter(|(_, _, x)| bound_at(x).is_none() || (lives_here(x) && has_a_record(x)));
         captures
             .chain(closures)
             .filter(|(rec, _, _)| *rec == r)

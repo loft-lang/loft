@@ -1056,6 +1056,7 @@ impl Parser {
             crate::use_analysis::return_ownership(&self.data, d_nr)
             && (base as usize) < attrs_n
             && !self.data.def(d_nr).attributes()[base as usize].hidden
+            && self.param_may_lend(d_nr, base as usize)
             && matches!(&self.data.def(d_nr).code, Value::Block(bl)
             if Self::every_return_leaf_views_one_of_as(
                 &self.data,
@@ -1096,6 +1097,15 @@ impl Parser {
         }
     }
 
+    /// Can what `d_nr` answers be a view of its parameter `i`?  A tuple parameter is members in
+    /// the frame, never a store, so a tuple answered as its record was minted for the answer.
+    fn param_may_lend(&self, d_nr: u32, i: usize) -> bool {
+        let def = self.data.def(d_nr);
+        let boxed = matches!(def.returned().base(),
+            Type::Reference(r, _) if self.data.is_tuple_def(*r));
+        !(boxed && matches!(def.attributes()[i].typedef.base(), Type::Tuple(_)))
+    }
+
     /// loft#1880 — the visible heap parameters an instance's every return leaf is a VIEW into
     /// (`v[0]`, `w.h`), with self calls read by induction
     /// ([`Self::every_return_leaf_views_one_of_as`]), or `None`.  A leaf that is a bare parameter
@@ -1111,7 +1121,11 @@ impl Parser {
             .attributes()
             .iter()
             .enumerate()
-            .filter(|(_, a)| !a.hidden && crate::data::has_lifetime_concern(&a.typedef))
+            .filter(|(i, a)| {
+                !a.hidden
+                    && crate::data::has_lifetime_concern(&a.typedef)
+                    && self.param_may_lend(d_nr, *i)
+            })
             .filter_map(|(i, _)| u16::try_from(i).ok())
             .collect();
         if params.is_empty() {

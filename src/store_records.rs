@@ -1079,6 +1079,8 @@ enum Origin {
 struct Answer {
     summary: Summary,
     holds: bool,
+    /// Some return answers null.
+    null: bool,
 }
 
 /// Join one run's answer into the fixpoint's state (`analyse_all`): whether either changed.  An
@@ -1086,6 +1088,7 @@ struct Answer {
 fn settle(
     sum: &mut BTreeMap<u32, Summary>,
     holds: &mut BTreeSet<u32>,
+    nulls: &mut BTreeSet<u32>,
     d: u32,
     answer: Answer,
     imprecise: bool,
@@ -1098,6 +1101,9 @@ fn settle(
     let mut changed = new != sum[&d];
     sum.insert(d, new);
     if answer.holds && !imprecise && holds.insert(d) {
+        changed = true;
+    }
+    if answer.null && !imprecise && nulls.insert(d) {
         changed = true;
     }
     changed
@@ -1391,6 +1397,9 @@ struct Run<'a> {
     /// function made (a closure's capture in a returned payload): the caller's cascade of the
     /// answer is what releases it (`Run::held_by_answer`).
     holds: &'a BTreeSet<u32>,
+    /// The functions some return of which answers null: what a `-> T?` allows and the body
+    /// never does is no path of the caller's.
+    nulls: &'a BTreeSet<u32>,
     /// `@FR-H-RefHome` — per callee, the `(from, to)` argument positions whose references it
     /// copies from one argument into another (`Run::carries_out`, loft#2907).
     carries: &'a Carries,
@@ -1434,8 +1443,15 @@ struct Run<'a> {
     /// The owners an escape move took on some path (`capture_takeover::ESCAPE_MOVE`): a re-mint
     /// of one ends no alias of its store — the names holding it are the closure that took it.
     escape_moved: BTreeSet<u16>,
+    /// The scope of the block or loop being read.  An inlined call's body carries the scope of
+    /// the block it stands in, so its end is no scope's.
+    block_scope: u16,
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
+    /// The return temp the node about to be read answers into: set at its bind, handed down to
+    /// the value of a block and the arms of an `if`, and dropped by every other node
+    /// ([`Run::read_into`]).
+    answers_into: Option<u16>,
     /// The function's return buffer, where its type runs a hook (`unbuilt.rs`).
     buffer: Option<u16>,
     /// The function's return buffer, where it is a vector whose elements run a hook.
@@ -2030,6 +2046,7 @@ fn run_fn<'a>(
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
     holds: &'a BTreeSet<u32>,
+    nulls: &'a BTreeSet<u32>,
     carries: &'a Carries,
     d_nr: u32,
 ) -> Run<'a> {
@@ -2059,6 +2076,7 @@ fn run_fn<'a>(
         ops,
         summaries,
         holds,
+        nulls,
         carries,
         carries_out: BTreeSet::new(),
         yields_out: BTreeSet::new(),
@@ -2074,7 +2092,9 @@ fn run_fn<'a>(
         keyed_ended: Vec::new(),
         field_views: BTreeMap::new(),
         escape_moved: BTreeSet::new(),
+        block_scope: u16::MAX,
         distinct_guards: Vec::new(),
+        answers_into: None,
         buffer: None,
         vector_buffer: None,
         after_hook: false,
@@ -2084,6 +2104,7 @@ fn run_fn<'a>(
         answer: Answer {
             summary: Summary::Bottom,
             holds: false,
+            null: false,
         },
         imprecise: false,
         in_field_reset: 0,
@@ -2499,6 +2520,7 @@ fn analyse_all(
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
     holds: &mut BTreeSet<u32>,
+    nulls: &mut BTreeSet<u32>,
     carries: &mut Carries,
 ) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
@@ -2521,7 +2543,7 @@ fn analyse_all(
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
                 let (answer, imprecise, lines, shape, run_carries, run_yields, run_links) = {
-                    let run = run_fn(data, ops, sum, holds, carries, d);
+                    let run = run_fn(data, ops, sum, holds, nulls, carries, d);
                     let (lines, shape) = finding_lines(data, d, &run);
                     (
                         run.answer,
@@ -2545,7 +2567,7 @@ fn analyse_all(
                     }
                     slow.push((us, d));
                 }
-                changed |= settle(sum, holds, d, answer, imprecise);
+                changed |= settle(sum, holds, nulls, d, answer, imprecise);
                 changed |= carries.grow(d, run_carries, run_yields, run_links);
                 found.insert(d, (lines, imprecise, shape));
             }
@@ -2578,8 +2600,9 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
     let mut holds = BTreeSet::new();
+    let mut nulls = BTreeSet::new();
     let mut carries = Carries::new();
-    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut carries);
+    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut nulls, &mut carries);
     let mut out = Vec::new();
     for (d, (lines, imprecise, shape)) in &found {
         if !imprecise {
@@ -2613,6 +2636,7 @@ pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
             data,
             &ops,
             &mut sum,
+            &mut BTreeSet::new(),
             &mut BTreeSet::new(),
             &mut Carries::new(),
         )
@@ -2683,8 +2707,9 @@ pub fn observe(data: &Data) {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
     let mut holds = BTreeSet::new();
+    let mut nulls = BTreeSet::new();
     let mut carries = Carries::new();
-    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut carries);
+    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut nulls, &mut carries);
     let mut reds = 0usize;
     let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
         (0usize, 0, 0, 0, 0);
@@ -2697,7 +2722,7 @@ pub fn observe(data: &Data) {
             continue;
         }
         if shown {
-            let run = run_fn(data, &ops, &sum, &holds, &carries, d);
+            let run = run_fn(data, &ops, &sum, &holds, &nulls, &carries, d);
             print_records(&run, &name, sum[&d]);
         }
         if check && let Some((lines, false, _)) = found.get(&d) {
@@ -2955,6 +2980,7 @@ mod tests {
             &p.data,
             &ops,
             &mut sum,
+            &mut BTreeSet::new(),
             &mut BTreeSet::new(),
             &mut Carries::new(),
         )

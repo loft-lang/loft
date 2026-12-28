@@ -1,5 +1,5 @@
-// @PLN239 P5 S8, `@FR-L-CapOwn` — wants a copy of the closure (D-clo-54).  Prints `1567`, and leaks
-// nothing under LOFT_LEAK_CHECK=1; wrong on both backends until the copy is built.
+// @PLN239 P5 S8, `@FR-L-CapOnce` (`@C218`) — refused: `f` is captured by another closure and is given
+// a new closure.  With a name of its own for each closure the program runs.
 struct P { a: integer }
 fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
 fn same(f: fn() -> integer) -> fn() -> integer { f }

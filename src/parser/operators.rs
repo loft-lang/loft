@@ -2844,6 +2844,9 @@ impl Parser {
         if precedence >= OPERATORS.len() {
             return self.parse_primary(var_tp, code, parent_tp);
         }
+        if precedence == 0 && !crate::keys::coalesce_left_assoc() {
+            self.open_coalesce_group();
+        }
         let orig_var = if let Value::Var(nr) = code {
             *nr
         } else {
@@ -5340,7 +5343,29 @@ impl Parser {
             *ctp = lhs_type.clone();
             return;
         }
-        let tmp = self.create_unique("ncr", lhs_type);
+        // `@FR-H-FreeAll` — a call answering a KEYED collection is handed no buffer, so its
+        // store has no holder but this temp: it is bound as an inline container is
+        // (`bind_inline_container`), a work-ref the frame releases, and the block's type names
+        // it, so what binds, returns or indexes the value copies out of it or views it.  A
+        // plain temp was the block's answer and released by nobody, and released ahead of the
+        // read in a `match` around two such arms.  A record's or a vector's call has its buffer.
+        // `LOFT_NO_KEYED_DISCHARGE_OWNER=1` binds a plain temp.
+        let owner = crate::data::is_keyed(lhs_type)
+            && matches!(code.unspan(), Value::Call(d, _)
+                if !self.data.def(*d).returned_ref
+                    // A callee that may answer its argument leaves the caller's store here.
+                    && !self.data.def(*d).returns_borrowed_view()
+                    && (self.data.loft_defined(*d) || *d == self.context))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_DISCHARGE_OWNER").is_some());
+        let tmp = if owner {
+            let w = self
+                .vars
+                .work_refs_p2(&lhs_type.without_deps(), &mut self.lexer);
+            self.vars.mark_inline_ref(w);
+            w
+        } else {
+            self.create_unique("ncr", lhs_type)
+        };
         let set_tmp = v_set(tmp, code.clone());
         // `@FR-N-Coal` — "is it present" has ONE home, the one the value-default `??` asks:
         // a struct-enum by its discriminant, a record by its reference, a tuple by its
@@ -5361,7 +5386,9 @@ impl Parser {
         // which has no code until its first pass ends while its return borrows are already
         // inferred from the arms above the call: asked `is_loft_defined` alone, pass 1 kept
         // the borrows, the local stayed a view and the owned answer leaked once per discharge.
-        let block_tp = if matches!(
+        let block_tp = if owner {
+            lhs_type.without_deps().depending(tmp)
+        } else if matches!(
             lhs_type.base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
         ) && matches!(code.unspan(), Value::Call(d, _)
@@ -5615,6 +5642,13 @@ impl Parser {
             let halt = std::mem::replace(&mut rhs, Value::Null);
             self.null_coalesce_exit(code, ctp, lhs_type, halt);
             return;
+        }
+        // `@FR-L-Null-Which` (loft#3232) — a default that is a tagged slot (`v[0] ?? v[1]` over a
+        // `vector<S?>`, an `S?` field) is read through its tag, as the subject is above: read as
+        // the record alone, an absent one was a present record of zeroes.
+        let mut rhs_type = rhs_type;
+        if !crate::env_once!(std::env::var_os("LOFT_NO_COALESCE_DEFAULT_TAG").is_some()) {
+            self.read_through_tag(&mut rhs, &mut rhs_type);
         }
         // loft#1003 — the default's END, for the `redundant-coalesce` deletion span.
         // Taken HERE and not at the caller's tail: by then the cursor has moved past the
@@ -5915,6 +5949,19 @@ impl Parser {
             // `src/scopes.rs::get_free_vars`), so the present-path Str's
             // backing String outlives the block.
             let tmp = self.create_unique("_ncc", lhs_type);
+            // `@FR-N-Coal` (loft#3248): a record that is present by its form is the value, and
+            // its default is never run.  Held in the temporary beside its own buffer, it had two
+            // owners, and the bind released it twice.
+            if matches!(
+                lhs_type.base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            ) && Self::is_never_absent(code)
+            {
+                self.vars.set_skip_free(tmp);
+                self.convert(code, lhs_type, &result_type);
+                *ctp = result_type;
+                return;
+            }
             // value-block-borrow-cleanup cluster IV: extend
             // skip_free from Text to ALL heap-DbRef LHS types.  Same
             // mechanism: the scope-exit free op (`OpFreeText` for text,
@@ -6118,6 +6165,14 @@ impl Parser {
             Value::Insert(ops) => ops.last().is_some_and(|l| self.subject_is_a_projection(l)),
             _ => false,
         }
+    }
+
+    /// Is the value `code` answers present by its form: a literal, or a value a `!`, a
+    /// `?? return`, a `?? break` or a `?? panic(…)` has already asked about (the "ncr" block)?
+    /// Anything else answers no, which keeps the test and the default.
+    fn is_never_absent(code: &Value) -> bool {
+        matches!(code.unspan(), Value::Block(bl)
+            if matches!(bl.name, "ncr" | "Object" | "EnumUnitLit"))
     }
 
     /// Does this `??` subject deliver a RECORD store the frame must own?
@@ -6325,8 +6380,7 @@ impl Parser {
         // `base()`, `c?` on a `&vector<T>?` was refused with "`&vector<T>?` has no default".
         let base = ctp.peel_link().clone();
         // The single well-definedness check (the home `S{}` shares): a bare reference,
-        // or a record with an un-defaulted non-null field or a bare enum field with no
-        // explicit choice, has no default.  `x?` needing one there is a COMPILE error —
+        // or a record with an un-defaulted non-null field whose type has no default, has none.  `x?` needing one there is a COMPILE error —
         // a static check, consistent with "no runtime errors ever" (@C80).  `x?` is new
         // syntax (no program relies on it), so this always fires when the base lacks a
         // default; the message names the culprit and the remedy.
@@ -6584,17 +6638,13 @@ impl Parser {
             }
             // Collections are handled by the caller via `pending_default_src` (parsed
             // in-context), never here — see `handle_default_fallback`.
-            // An enum defaults to its first-defined variant (a marked default variant
-            // would override — arc B; no marker exists yet).  `emit_variant_value`
-            // handles both a unit enum (the discriminant) and a struct-enum (an
-            // allocated variant record with its own fields defaulted).
+            // @FR-D-Enum — `emit_variant_value` handles both a unit enum (the discriminant)
+            // and a struct-enum (an allocated variant record with its own fields defaulted).
             Type::Enum(enum_nr, _, _) => {
-                let first = self.data.attr_name(*enum_nr, 0);
-                if first.is_empty() {
-                    return None;
-                }
+                let variant = self.data.default_variant(*enum_nr)?;
+                let name = self.data.attr_name(*enum_nr, variant);
                 let mut v = Value::Null;
-                let t = self.emit_variant_value(*enum_nr, &first, &mut v);
+                let t = self.emit_variant_value(*enum_nr, &name, &mut v);
                 Some((v, t))
             }
             // A TYPE VARIABLE has no default of its own.  `construct_default` is a
@@ -7237,8 +7287,8 @@ impl Parser {
                 //    the checked `as τ?` (value or null) or the assert-or-default `as τ ?? d`. A
                 //    `?? d` immediately after IS that form — allowed, and typed `τ?` so the `??`
                 //    discharges it (mirrors the DN4 narrowing `coalesced` rule above).
-                // `@FR-D-NoEnumF` — `text as T` asserts the parse produces a T; a field it can leave
-                // without a value (a bare enum with no default) makes that unprovable, so the
+                // `@FR-D-Enum` — `text as T` asserts the parse produces a T; a field it can leave
+                // without a value (an enum with no default) makes that unprovable, so the
                 // asserting cast is refused and the checked `as T?` named — it answers null.
                 if !self.first_pass
                     && !nullable_cast

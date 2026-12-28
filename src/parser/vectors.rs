@@ -5080,23 +5080,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let in_loop = self.in_loop;
         self.in_loop = true;
         // Parse body as an expression-returning block: [for n in range { expr }]
-        // @PLN25 — when the DECLARED element type is the synthetic `__nullable<S>`
-        // enum (a `v: vector<S> = [for … { S{…} }]`, rewritten at the vector-type
-        // chokepoint), pass it as the block's expected type so the body's `S{…}`
-        // builds the `Some` variant (via parse_block's enum-hint) instead of a
-        // bare `S` that then mismatches the rewritten vector type.  Other element
-        // types keep `Unknown` — no behaviour change for non-nullable
-        // comprehensions.
-        let nullable_hint = matches!(&*in_t, Type::Enum(e, true, _)
-            if self.data.def(*e).name.starts_with("__nullable<"));
-        let body_expected = if nullable_hint {
-            in_t.clone()
-        } else {
-            // @PLN25 storage-vs-access-nullability — INFERRED comprehensions stay DENSE
-            // (the struct-literal PEEK is retired). A nullable element comes only from a
-            // DECLARED `vector<?S>` (the first arm above).
-            Type::Unknown(0)
+        // `@FR-L-Null-Tag` — an element slot `__nullable<S>` is how `S?` is STORED; the body
+        // answers the `S?` the author writes, and `build_comprehension_code` lays it into the
+        // slot, tag and payload.
+        let nullable_payload = match in_t.base() {
+            Type::Enum(e, true, _) => self.nullable_payload_struct(*e),
+            _ => None,
         };
+        let nullable_hint = nullable_payload.is_some();
+        let body_expected = Type::Unknown(0);
         // `@FR-T-Chk-Vec`: each element is checked against the declared `τ`, so a literal in
         // the body that needs a type (`[]`, a nested comprehension) reads it from `τ`.
         // Handed as the literal HINT, not as the block's expected type: typed by
@@ -5104,7 +5096,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // destination (`w.ns[i] ?? []` built into the field `w.ns`) lost the dep that says so
         // — the element was then freed as though the body owned it, and `w`'s store with it.
         let saved_expected = self.expected.clone();
-        if declared && !nullable_hint {
+        if let Some(s) = nullable_payload {
+            self.seed_leaving_value_hint(&Type::optional(Type::Reference(s, Deps::none())));
+        } else if declared {
             self.seed_leaving_value_hint(in_t);
         }
         let body_pos = *self.lexer.peek_pos();
@@ -5217,10 +5211,29 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `__tuple<…>` record, so frame borrows on the body's tuple members do not enter the
         // vector's element type.
         elem_type = crate::data::Data::normalize_stored_tuple_type(&elem_type);
+        if let Some(s) = nullable_payload
+            && matches!(elem_type.base(), Type::Null)
+        {
+            elem_type = Type::optional(Type::Reference(s, Deps::none()));
+            self.absent_record_tail(&mut body, &elem_type);
+        }
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
-        if nullable_hint || !declared || same || crate::data::Data::type_has_unresolved(in_t) {
+        let inferred = if declared {
+            Type::Unknown(0)
+        } else {
+            self.inferred_element(elem_type.clone())
+        };
+        if self.tagged_element(&elem_type).is_none() && self.tagged_element(&inferred).is_some() {
+            *in_t = inferred;
+        } else if self
+            .tagged_element(in_t)
+            .is_some_and(|syn| self.needs_nullable_wrap(syn, &elem_type))
+        {
+            // The declared slot is tagged already.
+        } else if nullable_hint || !declared || same || crate::data::Data::type_has_unresolved(in_t)
+        {
             *in_t = elem_type;
         } else if same_kind {
             // The same kind at another width — `integer(-6, 6)` for `integer`, a tuple with
@@ -5646,15 +5659,35 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         //
         // Narrowed to a bare `Var` on purpose: that is the only shape where the slot is an
         // ALIAS rather than a fresh value, so it is exactly the case where the free is wrong.
+        // The value the body answers for a tagged slot is the untagged record.
+        let dense = self.tagged_element(in_t).filter(|syn| {
+            let made = match body.unspan() {
+                Value::Var(v) if *v != u16::MAX => self.vars.tp(*v).clone(),
+                Value::Block(bl) => bl.result.clone().unrewritten(),
+                _ => Type::Unknown(0),
+            };
+            self.needs_nullable_wrap(*syn, &made)
+        });
+        let slot_tp = dense
+            .and_then(|syn| self.nullable_payload_struct(syn))
+            .map_or_else(
+                || in_t.clone(),
+                |s| Type::optional(Type::Reference(s, Deps::none())),
+            );
         let comp_tp = match body.unspan() {
             Value::Var(v) if *v != u16::MAX && !self.vars.tp(*v).depend().is_empty() => {
-                in_t.depending(*v)
+                slot_tp.depending(*v)
             }
+            // What the body views (`[for e in v { e }]`), the slot views.
+            Value::Block(bl) if dense.is_some() => match bl.result.base() {
+                Type::Reference(_, d) => Type::optional(slot_tp.base().with_deps(d)),
+                _ => slot_tp,
+            },
             Value::Block(bl) => {
                 let raw = bl.result.clone().unrewritten();
                 Self::comprehension_tuple_slot_type(in_t, &raw)
             }
-            _ => in_t.clone(),
+            _ => slot_tp,
         };
         let comp_var = self.create_unique("comp", &comp_tp);
         // `@FR-H-Move` — as for a literal no context typed: a comprehension read as a value
@@ -5916,7 +5949,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `set_field`.  @FR-N-Shape: the shape is asked of the peeled element, so a
         // `vector<vector<T>?>` body takes this arm too — asked of `Optional(Vector)` it fell
         // to `set_field`, which stored the DbRef as a 4-byte int.
-        if let (Type::Vector(_, _), nullable) = in_t.peel_optional() {
+        if let Some(syn) = dense {
+            if !self.first_pass {
+                lp.extend(self.emit_nullable_slot_write(
+                    syn,
+                    &Value::Var(elm),
+                    Value::Var(comp_var),
+                    true,
+                ));
+            }
+        } else if let (Type::Vector(_, _), nullable) = in_t.peel_optional() {
             lp.push(self.cl(
                 "OpSetInt4",
                 &[Value::Var(elm), Value::Int(0), Value::Int(0)],
@@ -8123,6 +8165,44 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && val.any_node(&mut |n| matches!(n, Value::CallRef(..)))
     }
 
+    /// The element type a vector takes from an item of type `tp` where nothing declares it.
+    /// `@FR-L-Null-Tag` — a struct laid into the vector has no value to spend on absence, so an
+    /// `S?` item gives the tagged slot a written `vector<S?>` has; every other type is its own
+    /// slot.
+    pub(super) fn inferred_element(&mut self, tp: Type) -> Type {
+        match tp.peel_optional() {
+            (Type::Reference(_, d), true) if !d.is_pointer_marker() => {
+                self.e2_nullable_elem(tp.base().without_deps())
+            }
+            _ => tp,
+        }
+    }
+
+    /// `@FR-L-Null` — a body that answers a bare `null` for a record slot (`tp`, an `S?`)
+    /// answers the absent record.
+    fn absent_record_tail(&mut self, body: &mut Value, tp: &Type) {
+        match body {
+            Value::Span(sp) => self.absent_record_tail(&mut sp.1, tp),
+            Value::Block(bl) => {
+                bl.result = tp.clone();
+                match bl.operators.last_mut() {
+                    Some(tail) => self.absent_record_tail(tail, tp),
+                    None => bl.operators.push(self.cl("OpNullRefSentinel", &[])),
+                }
+            }
+            Value::Null => *body = self.cl("OpNullRefSentinel", &[]),
+            _ => {}
+        }
+    }
+
+    /// The tagged slot (`__nullable<S>`) `tp` names, if it is one.
+    fn tagged_element(&self, tp: &Type) -> Option<u32> {
+        match tp.base() {
+            Type::Enum(e, true, _) if self.nullable_payload_struct(*e).is_some() => Some(*e),
+            _ => None,
+        }
+    }
+
     /// The element variable of a literal or comprehension no context typed, once its items are read.
     ///
     /// A literal in VALUE position with no hint — a `for` source, a format hole — mints its
@@ -8545,6 +8625,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 Type::Tuple(_) => crate::data::Data::tuple_member_stored(&t),
                 _ => t.clone(),
             };
+            *in_t = self.inferred_element(in_t.clone());
         }
         if t.is_unknown() {
             t = in_t.clone();
@@ -9355,8 +9436,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     }
 
     /// Is `val` a field or an element, however deep, of a variable the closure captured?  The
-    /// variable is the one outside (`@FR-L-CapHeap`), so a part of it is a place as it is there
-    /// (loft#3181).
+    /// variable is the one outside (`@FR-L-CapHeap`), so a part of it is a place as it is there.
     pub(crate) fn place_in_a_capture(&self, val: &Value) -> bool {
         let Value::Call(d, args) = val.unspan() else {
             return false;
@@ -11304,23 +11384,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.vars.defined(o);
         let mut ops = self.vector_db(&elm, o);
-        ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
         let elem_tp = self.append_elem_tp(&elm);
-        ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
-        ops.push(Value::Var(o));
-        let copy = v_block(
-            ops,
-            Type::Vector(Box::new(elm), Deps::frame1(o)),
-            "yield_copy",
-        );
-        // An absent vector stays absent: appended, it would become the empty one.
-        *val = if matches!(tp, Type::Optional(_))
-            && let Some(is_null) = self.null_test(val.clone(), tp, false)
-        {
-            v_if(is_null, self.null_value(tp), copy)
+        let args = [Value::Var(o), src, Value::Int(elem_tp)];
+        // An absent vector stays absent (`@FR-L-Null`): appended, it would become the empty one.
+        // The replace carries the absence over and reads the source once.
+        if matches!(tp, Type::Optional(_)) {
+            ops.push(self.cl("OpReplaceVector", &args));
         } else {
-            copy
-        };
+            ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
+            ops.push(self.cl("OpAppendVector", &args));
+        }
+        ops.push(Value::Var(o));
+        *val = v_block(ops, tp.with_deps(&Deps::frame1(o)), "yield_copy");
     }
 
     /// The tuple half of [`Self::yield_owned_value`].
@@ -11434,7 +11509,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         fn source_in(data: &crate::data::Data, ops: &[Value]) -> Option<Value> {
             ops.iter().rev().find_map(|op| match op.unspan() {
                 Value::Call(d, args) => match data.def(*d).name() {
-                    "OpAppendVector" => args.get(1).cloned(),
+                    "OpAppendVector" | "OpReplaceVector" => args.get(1).cloned(),
                     "OpReplaceKeyed" | "OpCopyRecord" => args.first().cloned(),
                     _ => None,
                 },
@@ -11827,6 +11902,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Value::Call(d, _) => {
                 let name = self.data.def(*d).name();
                 name.starts_with("OpGet") || !name.starts_with("Op")
+            }
+            // A value block answers its tail and a branch one of its arms, so `h += mk()!`,
+            // `h += mk() ?? return` and `h += if c { a } else { b }` name what those do.  The
+            // block a literal builds in (`Vector`) is the one constructed on the spot.
+            Value::Block(bl) => {
+                bl.name != "Vector"
+                    && bl
+                        .operators
+                        .last()
+                        .is_some_and(|tail| self.source_names_a_collection(tail))
+            }
+            Value::If(_, a, b) => {
+                self.source_names_a_collection(a) || self.source_names_a_collection(b)
             }
             _ => false,
         }

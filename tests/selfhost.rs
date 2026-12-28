@@ -245,6 +245,7 @@ fn selfhost_file_passes(file: &str) {
         .env("LOFT_SELFHOST_IMAGE", &image)
         .env("LOFT_SELFHOST_KERNELS", &kernels)
         .env("LOFT_SELFHOST_NOT_AN_IMAGE", &not_an_image)
+        .env("LOFT_SELFHOST_LOFT", loft())
         .env("LOFT_TIMEOUT", "120")
         .output()
         .expect("run loft test");

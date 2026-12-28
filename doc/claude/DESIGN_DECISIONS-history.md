@@ -1241,6 +1241,12 @@ with no `= expr` leaves the record with **no default**: `x?` on it and `S{}` omi
 BOTH compile errors.  A *bare* enum still discharges to its first variant (`x?` on `E?`); a
 genuinely `Optional` enum field (`Color?`) defaults `null`.
 
+*(3) was replaced on 2026-12-27 (owner: "all enum types have defaults, and we also use those for
+files", "only the type without ? gets the default").  The soundness it was after is kept by
+writing the default variant's tag instead of zero; the refusal it added was a burden on every
+literal, parse and load of an older file.  A bare enum field now takes the enum's default, and a
+record has none only through a bare reference or an enum with no variant that ends.*
+
 **Why now (pre-1).** This is a contract-1 soundness fix: after =1, compatibility freezes it
 forever.  Blast radius was tiny — three in-repo defaults where the old zero-fill was relied
 on (`File.format = NotExists`, `Lexer.scanned = Unknown`, `Definition.structure =
@@ -5710,3 +5716,17 @@ slice receiver is a vector for every method a vector declares.  And the cell for
 source asserted `"{map(nums(4), dbl)}" == "[0,2,4,6]"`, which this decision changes (a cursor
 in, a cursor out: `iterator`); it collects with a comprehension now.  After these the whole
 of `rules/` — 2570 cells — passes on the interpreter.
+
+## C216 — A stored empty value becomes the default once its field lost the `?`
+
+**Question.** A field goes from `score: integer?` to `score: integer`.  What does a store that
+holds an empty `score` load as (loft#3148)?
+**Before.** A type whose layout has room for a null (`integer?`, `text?`, `boolean?`, a float, an
+enum, a list's `integer?` elements) was read as it lay, so a field that says it holds no null read
+null, and its declared default was passed over.  A narrow number (`i32?` to `i32`), a struct (`S?`
+to `S`) and a tuple were refused, also when no null was stored.
+**Alternatives.** Refuse the load when a null is found, naming the field; or keep the null and warn.
+The first makes the file unreadable until a routine is written, for a change both sides of which are
+consistent; the second leaves the type's promise broken.
+**Decided.** 2026-12-27, owner: take the default and let the load succeed; refuse only a separate
+inconsistency; a file loads whenever a sensible value exists, and a routine is the exception.

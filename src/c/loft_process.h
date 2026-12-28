@@ -43,7 +43,7 @@
 
 /* A Windows exit code read as on Unix: an MSYS/Cygwin program that signal `n` ended answers `n << 8`,
  * which is the `128 + n` it answers there. */
-static int64_t loft_child_code(loft_cx *cx, int64_t r) {
+static loft_word loft_child_code(loft_cx *cx, loft_word r) {
     return r > 0 && (r & 0xff) == 0 && (r >> 8) >= 1 && (r >> 8) <= 64 ? 128 + (r >> 8) : r;
 }
 

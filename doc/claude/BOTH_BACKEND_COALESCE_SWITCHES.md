@@ -19,9 +19,11 @@ operand it chose — so the destination shared that operand's store (a record on
 vector and a call-first chain on both).  Either grouping answers the same operand in the same
 order, so no program's value moves with it.  **`LOFT_COALESCE_LEFT_ASSOC=1`** parses the old form
 and is the first bisect step for a wrong value, a leak or a double release out of a chain of three
-or more operands.  A chain the AUTHOR parenthesised still hands the parser a hoisted subject, and
-is right-associated in the SCOPES pass instead (**`LOFT_NO_COALESCE_REASSOC=1`** keeps loft#1591's
-destination gate, the bisect step for that spelling).  A hoist that holds a whole LOCAL rather
+or more operands.  A chain the AUTHOR parenthesised with a default after it is
+read without its brackets (`Parser::open_coalesce_group`), so it is the same chain; the same switch
+keeps them.  One with a `return`, `break` or `continue` in it keeps its brackets, and any other
+chain that hands the parser a hoisted subject is right-associated in the SCOPES pass
+(**`LOFT_NO_COALESCE_REASSOC=1`** keeps the destination gate (`@FR-G-Assoc`), the bisect step for that).  A hoist that holds a whole LOCAL rather
 than a projection — `(e as B?) ?? d`, `(if c { s } else { null }) ?? d` — is read by the arm lift
 as that local, so the destination copies it as `(B-Copy)` says
 (`loft-suite/rules/binding/B-Copy/1752-a-coalesce-over-a-whole-local-copies.loft`); a projection subject
@@ -50,6 +52,10 @@ identity test `OpDistinctStore(__own_x, x)` at a witnessed local's rebind to nul
 of itself (`cur = cur.next`: by default a null test decides), of a declared parameter
 (`s = c[5]`) and of a local no value of `x` flows into (`x = o.f`; both by default a plain
 release) — `scopes/scan_set.rs`.
+**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement, or before the release of
+an operand's temporary (`(f(mk()) ?? d).r`), as no choice (`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
+the list it came from after `e` is written, and its store is released twice
+(`loft-suite/rules/heap/H-FreeTwice/a-part-of-a-defaulted-list-outlives-the-list.loft`).
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
 only views the chain's temp and releases nothing, so `r = f() ?? S { .. }` in a block or a loop
 body runs the literal's hook nowhere.  **`LOFT_NO_RETURNED_HOOK_GUARD=1`** leaves a hook bare
@@ -57,7 +63,8 @@ where the return site made its free conditional on the store not being the one r
 temp whose record the returned local took runs the hook the caller runs again.  **`LOFT_NO_BUFFER_HOOK_SCOPE=1`** lets a call's vector buffer run its hook at the function's
 end over a binding whose own block has ended (`if c { w = mkv(); }`): that binding ran the hook
 at its block's end and emptied the vector, so the second run releases nothing, and it names a
-local outside its block.  Each is the
+local outside its block; the same in front of the call that fills the buffer, where the binding
+does not exist yet (`if c { return []; } return f() ?? [S { .. }];`).  Each is the
 bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
 (`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
 **`LOFT_NO_STORE_FLOW=1`** makes a record local's free at a record return conditional on its store
@@ -202,6 +209,13 @@ again: the caller reads the buffer and the call's store is left to the run-time 
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
 
+**An absent list handed back is null in the buffer (`@FR-L-Null`, `@FR-O-Buffer`, default-ON,
+parse time, both backends).**  A tail that views a list of a parameter (`{ e }`, `{ v[i] }` for a
+result `vector<T>?`) is copied with its absence by `OpReplaceVector`.  **`LOFT_NO_ABSENT_VIEW_COPY=1`**
+answers the absent element itself, which still names the list it lies in: a caller through a
+function value releases that list.  Guard
+`loft-suite/rules/layout/L-Null/an-absent-element-handed-back-names-no-store.loft`.
+
 **An explicit record return through a fn-ref parameter is copied into the buffer
 (`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value
 parameter answers a store of its own, or the capture of the closure the caller passed, never the
@@ -294,3 +308,19 @@ test per hidden buffer of the callee (`@FR-H-FreeTwice`; `scope_free_op_var`).
 **`LOFT_NO_GUARDED_RELEASE_VAR=1`** sees only a bare release, and
 `return if c { a } else { f(a, k) ?? a }` frees the record it answers.  Guard
 `loft-suite/rules/heap/H-FreeTwice/a-coalesced-answer-leaves-an-arm-whose-callee-takes-two-buffers.loft`.
+
+A discharge or a diverging coalesce is the bound value wherever it stands: at the tail of a value
+block (`x = { f()! }`), in an arm of an `if` or a `match`, as a comprehension's body
+(`@FR-H-FreeTwice`, `@FR-O-Buffer`; `scopes::buffers::coalesce_tail_calls`), so the local and the
+buffer the call was handed release one store once.  **`LOFT_NO_NESTED_COALESCE_WITNESS=1`** reads
+the value alone, and both release it.  Guard
+`H-FreeTwice/a-call-that-ends-a-value-block-is-released-once.loft` in
+`doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
+
+A call that answers a keyed collection of its own is handed no buffer, so `f()!` and
+`f() ?? return` hold its store in a work-ref the frame releases, and the value is copied out of it
+or viewed (`@FR-H-FreeAll`, `@FR-H-FreeTwice`; `null_coalesce_exit`, `container_dep`).
+**`LOFT_NO_KEYED_DISCHARGE_OWNER=1`** holds it in a plain temp: the store leaks, and a `match`
+around two such arms reads it after its release.  Guard
+`H-FreeAll/a-discharged-call-that-answers-a-keyed-collection-is-released-once.loft` beside the
+last.

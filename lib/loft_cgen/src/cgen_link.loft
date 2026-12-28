@@ -210,6 +210,12 @@ fn recipe_name(b: ir::Bundle, tn: lib_ids::TypeNames, name: text, fields: vector
   name
 }
 
+// Where a field's declaration allows null: the field itself in the lowest bit, its elements in
+// the eight above it.  The bit after those says that the program computes its default.
+fn nulls(f: const ir::DbField) -> integer {
+  (if f.nullable { 1 } else { 0 }) + (f.elem_null as integer) * 2 + (if f.computed { 512 } else { 0 })
+}
+
 fn build_recipe(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames, tp: integer, out: &vector<text>, depth: integer) -> boolean {
   if tp < lib_ids::BASE_TYPES || lib_ids::is_declared(tn, tp) {
     return true;
@@ -296,7 +302,14 @@ fn build_recipe(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames, tp: i
           return false;
         }
         cid = tids[f.content] ?? "{f.content}";
-        how += " {cgen_names::c_ident(f.name)}:{cid}:{if f.nullable { 1 } else { 0 }}";
+        how += " {cgen_names::c_ident(f.name)}:{cid}:{nulls(f)}";
+        if len(f.range) == 3 {
+          how += ":{f.range[0]!}:{f.range[1]!}";
+          absent = f.range[2];
+          if absent != null {
+            how += ":{absent!}";
+          }
+        }
       }
     },
     _ => { return false; },

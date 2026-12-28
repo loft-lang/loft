@@ -279,14 +279,14 @@ fn set_var(n: ir::Node) -> integer {
 // `followed_moves`: key each followed removal and insert to its walk index, whose loop variables
 // the builder re-aimed beside the move (`@FR-I-Index`).
 fn followed(b: ir::Bundle, n: ir::Node, p: Proven) {
-  u = scope_fn::unspan(n);
-  if is_named_block(u, "walk follow remove") {
-    ix = reaim_ix(b, block_ops(u), p);
+  match n { NdSpan { inner } => { followed(b, inner, p); return; }, _ => {} }
+  if is_named_block(n, "walk follow remove") {
+    ix = reaim_ix(b, block_ops(n), p);
     if ix >= 0 {
-      mark_removals(b, u, ix, p);
+      mark_removals(b, n, ix, p);
     }
   }
-  ops: vector<ir::Node> = match u {
+  ops: vector<ir::Node> = match n {
     NdBlock { block } => if len(block) > 0 { block[0]!.operators } else { [] },
     NdInsert { items } => items,
     NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] },
@@ -306,7 +306,7 @@ fn followed(b: ir::Bundle, n: ir::Node, p: Proven) {
       }
     }
   }
-  match u {
+  match n {
     NdCall { args } => for c in args { followed(b, c, p); },
     NdCallRef { args } => for c in args { followed(b, c, p); },
     NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { followed(b, c, p); } },
@@ -541,8 +541,8 @@ fn reset(live: vector<integer>, to: vector<integer>) {
 }
 
 fn prove(b: ir::Bundle, p: Proven, n: ir::Node, live: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { prove(b, p, inner, live); return; }, _ => {} }
+  match n {
     NdBlock { block } => if len(block) > 0 { prove_all(b, p, block[0]!.operators, live) },
     NdInsert { items } => prove_all(b, p, items, live),
     NdLoop { block } => {
@@ -550,7 +550,7 @@ fn prove(b: ir::Bundle, p: Proven, n: ir::Node, live: vector<integer>) {
       // lowered by one keeps every `ix < k`.
       all: vector<integer> = [];
       other: vector<integer> = [];
-      writes(b, u, all, other);
+      writes(b, n, all, other);
       written = [for v in all if !is_walk_ix(p, v) || scope_fn::has(other, v) { v }];
       reset(live, keep_facts(live, written));
       if len(block) > 0 {

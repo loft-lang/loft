@@ -998,7 +998,9 @@ impl Parser {
                 // same position insert higher var_nr first so lower var_nr lands first.
                 insertions.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
                 for (pos, r) in insertions {
-                    ls.insert(pos, v_set(r, Value::Null));
+                    if !self.declared_in_its_block(ls, r) {
+                        ls.insert(pos, v_set(r, Value::Null));
+                    }
                 }
             }
             // Auto-lock the stores for every const Reference/Vector argument at the very
@@ -6677,7 +6679,19 @@ use a separate collection or add after the loop"
             && matches!(f_type.base(), Type::RefVar(inner) if matches!(inner.base(), Type::Vector(_, _)))
             && self.vars.is_argument(var_nr)
             && self.lexer.peek_token("[");
-        let prev_read_target = std::mem::replace(&mut self.expected, f_type.clone());
+        // `@FR-Col-Insert` — what a keyed collection's `+=` adds is a VECTOR of its elements, so a
+        // literal inside a value block, an arm or a `??` default is one.  Read at the
+        // collection's own type it built a second collection, which then replaced the first.  A
+        // literal written directly after the `+=` is built through the collection itself.
+        let read_target = if op == "+="
+            && crate::data::is_keyed(f_type.peel_link().base())
+            && !self.lexer.peek_token("[")
+        {
+            Type::Vector(Box::new(f_type.peel_link().base().content()), Deps::none())
+        } else {
+            f_type.clone()
+        };
+        let prev_read_target = std::mem::replace(&mut self.expected, read_target);
         let rhs_pos = *self.lexer.peek_pos();
         // @PLN87 B-Ref-AnnotationOnly — a plain `=` RHS is the one expression position
         // where a leading `&` binds a reference, so open the head there.  A COMPOUND
@@ -12668,15 +12682,19 @@ use a separate collection or add after the loop"
                                 &destr_rhs_pos,
                             );
                         }
-                        if owned_base
-                            && Self::is_collection_type(rhs_elems[i].base())
-                            && let Some(owned) =
-                                self.tuple_member_owned_copy(&mut read, &rhs_elems[i])
-                            && self.vars.exists(v_nr)
-                        {
-                            self.change_var_type(v_nr, &owned);
+                        if let Some(bind) = self.keyed_member_bind(v_nr, &read, &rhs_elems[i]) {
+                            bind
+                        } else {
+                            if owned_base
+                                && Self::is_collection_type(rhs_elems[i].base())
+                                && let Some(owned) =
+                                    self.tuple_member_owned_copy(&mut read, &rhs_elems[i])
+                                && self.vars.exists(v_nr)
+                            {
+                                self.change_var_type(v_nr, &owned);
+                            }
+                            Value::Set(v_nr, Box::new(read))
                         }
-                        Value::Set(v_nr, Box::new(read))
                     } else {
                         let elem_offset = if let Some(offs) =
                             crate::data::stored_tuple_offsets_for_def(
@@ -12725,7 +12743,10 @@ use a separate collection or add after the loop"
                                 &destr_rhs_pos,
                             );
                         }
-                        self.materialize_tuple_element(v_nr, tmp, &elem_tp, view)
+                        match self.keyed_member_bind(v_nr, &view, &elem_tp) {
+                            Some(bind) => bind,
+                            None => self.materialize_tuple_element(v_nr, tmp, &elem_tp, view),
+                        }
                     };
                     steps.push(step);
                 }
@@ -15389,6 +15410,33 @@ use a separate collection or add after the loop"
             || (var_nr != u16::MAX
                 && self.vars.is_argument(var_nr)
                 && matches!(f_type.base(), Type::RefVar(inner) if crate::parser::vectors::is_keyed(inner)))
+    }
+
+    /// `@FR-B-Copy`, `@FR-H-FreeTwice` — a keyed member a destructure binds is copied into the
+    /// local's own store, as `a = t.0` copies it: the tuple it is read off releases the member
+    /// itself.  `None` for any other member, and for a `&` place, whose write goes through.
+    fn keyed_member_bind(&mut self, v_nr: u16, read: &Value, elem: &Type) -> Option<Value> {
+        if self.first_pass
+            || !crate::parser::vectors::is_keyed(elem.base())
+            || !self.vars.exists(v_nr)
+            || self.keyed_place(v_nr, elem)
+            // `LOFT_NO_KEYED_MEMBER_COPY=1` (STORE_RECORDS.md § The checks) binds the raw member.
+            || crate::env_once!(crate::keys::env_set("LOFT_NO_KEYED_MEMBER_COPY"))
+        {
+            return None;
+        }
+        let kt = self.keyed_type_id(elem)?;
+        self.change_var_type(v_nr, &elem.without_deps());
+        for d in self.vars.tp(v_nr).depend() {
+            self.vars.make_independent(v_nr, d);
+        }
+        let mut ops: Vec<Value> = self.keyed_rebind_mint(v_nr, kt).into_iter().collect();
+        ops.push(v_set(v_nr, Value::Null));
+        ops.push(self.cl(
+            "OpReplaceKeyed",
+            &[read.clone(), Value::Var(v_nr), Value::Int(i32::from(kt))],
+        ));
+        Some(Value::Insert(ops))
     }
 
     /// Bind a destructured tuple element to `v_nr` as a value the binding OWNS,

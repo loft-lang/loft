@@ -58,8 +58,8 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, re
 
 // An `x = f(…, x, …)` with `f` a loft-bodied function.
 pub fn has_candidate(b: ir::Bundle, n: ir::Node) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { return has_candidate(b, inner); }, _ => {} }
+  match n {
     NdSet { var: x, inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr: g, args } => if g < len(b.data.definitions) && b.data.definitions[g]!.rust == "" && has_body(b.data.definitions[g]!) {
         for a in args {
@@ -72,10 +72,22 @@ pub fn has_candidate(b: ir::Bundle, n: ir::Node) -> boolean {
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if has_candidate(b, c) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if has_candidate(b, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_candidate(b, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_candidate(b, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_candidate(b, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_candidate(b, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_candidate(b, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_candidate(b, kid) { return true; } },
+    NdSet { inner: sub } => { if has_candidate(b, sub) { return true; } },
+    NdReturn { inner: sub } => { if has_candidate(b, sub) { return true; } },
+    NdDrop { inner: sub } => { if has_candidate(b, sub) { return true; } },
+    NdYield { inner: sub } => { if has_candidate(b, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if has_candidate(b, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_candidate(b, when) { return true; } if has_candidate(b, yes) { return true; } if has_candidate(b, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_candidate(b, made) { return true; } if has_candidate(b, walked) { return true; } if has_candidate(b, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -92,8 +104,23 @@ fn number(v: ir::Node, pos: vector<integer>, fx: Facts) {
     },
     _ => {}
   }
-  for c in scope_fn::children(v) {
-    number(c, pos, fx);
+  match v {
+    NdSpan { inner: sub } => { number(sub, pos, fx); },
+    NdCall { args: kids } => for kid in kids { number(kid, pos, fx); },
+    NdCallRef { args: kids } => for kid in kids { number(kid, pos, fx); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { number(kid, pos, fx); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { number(kid, pos, fx); },
+    NdInsert { items: kids } => for kid in kids { number(kid, pos, fx); },
+    NdTuple { items: kids } => for kid in kids { number(kid, pos, fx); },
+    NdParallel { arms: kids } => for kid in kids { number(kid, pos, fx); },
+    NdSet { inner: sub } => { number(sub, pos, fx); },
+    NdReturn { inner: sub } => { number(sub, pos, fx); },
+    NdDrop { inner: sub } => { number(sub, pos, fx); },
+    NdYield { inner: sub } => { number(sub, pos, fx); },
+    NdTuplePut { inner: sub } => { number(sub, pos, fx); },
+    NdIf { cond: when, t: yes, f: no } => { number(when, pos, fx); number(yes, pos, fx); number(no, pos, fx); },
+    NdIter { create: made, next: walked, init: start } => { number(made, pos, fx); number(walked, pos, fx); number(start, pos, fx); },
+    _ => {}
   }
   if v is NdLoop {
     fx.loop_from += [here];
@@ -131,8 +158,8 @@ fn projected_locals(b: ir::Bundle, code: ir::Node) -> vector<integer> {
 }
 
 fn projected_walk(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { projected_walk(b, inner, out); return; }, _ => {} }
+  match n {
     NdSet { var: v, inner } => {
       rhs = match scope_fn::unspan(inner) {
         NdInsert { items } => if len(items) > 0 { scope_fn::unspan(items[len(items) - 1]!) } else { ir::NdNull },
@@ -149,8 +176,22 @@ fn projected_walk(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    projected_walk(b, c, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { projected_walk(b, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { projected_walk(b, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { projected_walk(b, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { projected_walk(b, kid, out); },
+    NdInsert { items: kids } => for kid in kids { projected_walk(b, kid, out); },
+    NdTuple { items: kids } => for kid in kids { projected_walk(b, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { projected_walk(b, kid, out); },
+    NdSet { inner: sub } => { projected_walk(b, sub, out); },
+    NdReturn { inner: sub } => { projected_walk(b, sub, out); },
+    NdDrop { inner: sub } => { projected_walk(b, sub, out); },
+    NdYield { inner: sub } => { projected_walk(b, sub, out); },
+    NdTuplePut { inner: sub } => { projected_walk(b, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { projected_walk(b, when, out); projected_walk(b, yes, out); projected_walk(b, no, out); },
+    NdIter { create: made, next: walked, init: start } => { projected_walk(b, made, out); projected_walk(b, walked, out); projected_walk(b, start, out); },
+    _ => {}
   }
 }
 
@@ -398,7 +439,7 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
     return false;
   }
   last = body.operators[n - 1]!;
-  if !(scope_fn::unspan(last) is NdReturn) && !exit_ok(cx, last) {
+  if !(scope_fn::is_return(last)) && !exit_ok(cx, last) {
     return false;
   }
   objects_ok(cx, code)
@@ -437,7 +478,7 @@ fn is_var(n: ir::Node, v: integer) -> boolean {
 // `if <present> { null } else { OpDatabase(buf, …) }`.
 fn guarded_mint(b: ir::Bundle, n: ir::Node, buf: integer) -> boolean {
   match scope_fn::unspan(n) {
-    NdIf { t, f } => (mints(b, f, buf) && scope_fn::unspan(t) is NdNull) || (mints(b, t, buf) && scope_fn::unspan(f) is NdNull),
+    NdIf { t, f } => (mints(b, f, buf) && scope_fn::is_null(t)) || (mints(b, t, buf) && scope_fn::is_null(f)),
     _ => false
   }
 }
@@ -603,7 +644,7 @@ fn object_ok(cx: Cx, bl: ir::Block) -> boolean {
   for op in bl.operators[0..n - 1] {
     match scope_fn::unspan(op) {
       NdIf { t, f } => {
-        guarded = (is_mint(cx, f) && scope_fn::unspan(t) is NdNull) || (is_mint(cx, t) && scope_fn::unspan(f) is NdNull);
+        guarded = (is_mint(cx, f) && scope_fn::is_null(t)) || (is_mint(cx, t) && scope_fn::is_null(f));
         if !guarded {
           return false;
         }

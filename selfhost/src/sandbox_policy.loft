@@ -82,23 +82,22 @@ fn ensure_profile(cfg: SandboxConfig, name: text) -> integer {
   len(cfg.profiles) - 1
 }
 
-pub const UNREAD = "this line of the sandbox policy cannot be read: write each list on one line, `mods = [\"a.loft\", \"b.loft\"]`, with its texts in double quotes, a limit as a whole number and `native_ffi` as `true` or `false`";
+pub const UNREAD = "this line of the sandbox policy cannot be read: close every bracket and quote, write a list as `mods = [\"a.loft\", \"b.loft\"]`, a limit as a whole number and `native_ffi` as `true` or `false`";
 
 fn plain(s: text) -> boolean {
   for c in ["\"", "'", "[", "]", "{{", "}}"] { if s.contains(c) { return false; } }
   true
 }
 
-// A bare word, or a text in double quotes.
+// A bare word, or a text in quotes.
 fn whole_text(s: text) -> boolean {
-  if s.size() > 1 && s.starts_with("\"") && s.ends_with("\"") { return plain(s[1..s.size() - 1]); }
+  for q in ["\"", "'"] { if s.size() > 1 && s.starts_with(q) && s.ends_with(q) { return plain(s[1..s.size() - 1]); } }
   for c in s { if c.is_whitespace() { return false; } }
   plain(s)
 }
 
-// Does the line `key = value` of a policy hold its whole value, in a form that is read here?  A list open
-// to the next line, a quote left open and a text in single quotes do not (`@FR-Cap-Deny`: what is not read
-// guards nothing).
+// Does the line `key = value` of a policy hold its whole value, in a form that is read here?  A list or a
+// quote left open does not.  `@FR-Cap-Deny`: what is not read guards nothing, so the program is refused.
 fn read_whole(key: text, value: text) -> boolean {
   if key == "native_ffi" { return value == "true" || value == "false"; }
   if ["max_input_n", "max_depth", "max_string_len", "data_budget"].contains(key) {
@@ -113,13 +112,12 @@ fn read_whole(key: text, value: text) -> boolean {
   value != "" && whole_text(value)
 }
 
-// Parse `[sandbox]` and `[profile.<name>]` from `loft.toml`, line by line.
+// Parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
 pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg = empty_sandbox_config();
   section = "";
-  for whole in content.split('\n') {
-    line = whole[0..lil_manifest::before_comment(whole)].trim();
-    if line == "" { continue; }
+  starts: vector<integer> = [];
+  for line in lil_manifest::statements_at(content, starts) {
     if line.size() >= 2 && line.starts_with("[") && line.ends_with("]") {
       section = line[1..line.size() - 1].trim();
       if section.starts_with("profile.") {
@@ -133,7 +131,7 @@ pub fn parse_sandbox_config(content: text) -> SandboxConfig {
     header = if line.starts_with("[") { line[1..line.size()].trim_start() } else { "" };
     policy = section == "sandbox" || section.starts_with("profile.");
     if cfg.unread == 0 && ((policy && !read_whole(k, v)) || header.starts_with("sandbox") || header.starts_with("profile.")) {
-      cfg.unread = whole#index + 1;
+      cfg.unread = starts[line#index] ?? 1;
     }
     if section == "sandbox" {
       for sel in lil_manifest::strings_of(v) {
@@ -162,34 +160,36 @@ pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg
 }
 
-// Climb up to 4 parent directories for an active `[sandbox]`.
-pub fn sandbox_policy_for(f: text, project_override: text) -> SandboxConfig {
-  if project_override != "" {
-    toml = "{project_override}/loft.toml";
-    if exists(toml) && !is_dir(toml) {
-      cfg = parse_sandbox_config(file(toml).content() ?? "");
-      if cfg.active {
-        return cfg;
-      }
-    }
-  }
+// `sandbox::policy_file`: the `loft.toml` whose policy judges the program `f`, named by its whole
+// path — the nearest one at or above its directory, the package its dependencies come from too.
+// That one alone: where it holds no policy there is none.  "" for a program without a package.
+pub fn policy_file(f: text) -> text {
   d = sb_parent_dir(f);
-  steps = 0;
-  while d != "" && steps < 4 {
+  #ends "each round takes one name off the path"
+  while d != "" {
     cand = if d == "/" { "/loft.toml" } else { "{d}/loft.toml" };
-    if exists(cand) && !is_dir(cand) {
-      cfg = parse_sandbox_config(file(cand).content() ?? "");
-      if cfg.active {
-        return cfg;
-      }
+    if exists(cand) {
+      return cand;
     }
-    if d == "/" {
-      break;
-    }
-    d = sb_parent_dir(d);
-    steps += 1;
+    d = if d == "/" { "" } else { sb_parent_dir(d) };
   }
-  empty_sandbox_config()
+  ""
+}
+
+// `sandbox::policy_of`: the policy that judges the program `f`.
+pub fn policy_of(f: text) -> SandboxConfig {
+  toml = policy_file(f);
+  if toml == "" { empty_sandbox_config() } else { parse_sandbox_config(file(toml).content() ?? "") }
+}
+
+// `sandbox::nothing_designated`: what `loft sandbox-check` says of a program in which no code is
+// designated.
+pub fn nothing_designated(f: text) -> text {
+  toml = policy_file(f);
+  looked = if toml == "" { "no loft.toml stands beside the program or above it" }
+    else if policy_of(f).active { "nothing in the program matches the [sandbox] policy of {toml}" }
+    else { "{toml} has no [sandbox] policy" };
+  "Admitted: no sandboxed code is designated ({looked})."
 }
 
 pub fn cap_prefix_match(allow: text, grp: text) -> boolean {

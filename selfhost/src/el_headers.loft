@@ -890,6 +890,9 @@ pub fn try_place_library(
       } else {
         ans = scope_placed_facts::renumber_defs(fl.answer, from_defs, to_defs);
         e.placed.facts_elsewhere += [per_file::PlacedFact { d: pd, name: fl.name, answer: ans, has_answer: true }];
+        if fl.name == scope_placed_facts::FACT_LATE_TEXT {
+          per_file::withhold_late_text(e.b, e.placed, pd, ans);
+        }
       }
     }
   }

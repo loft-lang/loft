@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Call — `len(o.h(2))` inside a text, with `o.h` a function in a field that answers a keyed
+// collection: the answer is held by a temporary beside the read of its length, and compiled code
+// refused the program (@C170: both backends answer it).
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_STRICT_STORES=1.
+
+struct K { id: integer, t: text }
+
+struct P { x: integer, y: integer }
+
+struct F {
+  h: fn(integer) -> hash<K[id]>,
+  i: fn(integer) -> index<K[id]>,
+  s: fn(integer) -> sorted<K[id]>,
+  t: fn(integer) -> trie<K[t]>,
+  p: fn(integer) -> spatial<P[x, y]>,
+  v: fn(integer) -> vector<integer>
+}
+
+fn hashed(n: integer) -> hash<K[id]> { [K { id: n, t: "k{n}" }] }
+
+fn indexed(n: integer) -> index<K[id]> { [K { id: n, t: "k{n}" }, K { id: n + 1, t: "m" }] }
+
+fn ordered(n: integer) -> sorted<K[id]> { [K { id: n, t: "k{n}" }] }
+
+fn spelled(n: integer) -> trie<K[t]> { [K { id: n, t: "k{n}" }, K { id: n, t: "l" }, K { id: n, t: "m" }] }
+
+fn placed(n: integer) -> spatial<P[x, y]> { [P { x: n, y: 2 }] }
+
+fn listed(n: integer) -> vector<integer> { [n, n, n, n] }
+
+#test
+fn test_lengths() {
+  o = F { h: hashed, i: indexed, s: ordered, t: spelled, p: placed, v: listed };
+  got = "{len(o.h(2))}{len(o.i(2))}{len(o.s(2))}{len(o.t(2))}{len(o.p(2))}{len(o.v(2))}";
+  assert(got == "121314", got);
+}
+
+#test
+fn test_sizes() {
+  o = F { h: hashed, i: indexed, s: ordered, t: spelled, p: placed, v: listed };
+  assert("{size(o.v(2))}" == "32", "{size(o.v(2))}");
+  assert("{size(o.i(2)) > 0}{size(o.t(2)) >= 0}{size(o.p(2)) >= 0}" == "truetruetrue", "a size of a keyed collection");
+}

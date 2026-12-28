@@ -132,7 +132,13 @@ fn run_on(a: Adapter, request: text) {
       }
       "terminated" => {
         forget(a);
-        event(a, "exited", "{{\"exitCode\":0}}");
+        what = v.field("error").as_text() ?? "";
+        if what != "" {
+          line = said(what + "\n");
+          event(a, "output", "{{\"category\":\"stderr\",\"output\":{line}}}");
+        }
+        code = if what != "" { 1 } else { 0 };
+        event(a, "exited", "{{\"exitCode\":{code}}}");
         event(a, "terminated", "{{}}");
       }
       _ => {}

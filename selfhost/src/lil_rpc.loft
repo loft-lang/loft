@@ -91,9 +91,9 @@ fn report(e: Engine, why: text, out: &vector<text>) {
   }
   for t in lil_debug::traced(e.ses!) { out += [output("trace", t)]; }
   if !stands(e) {
-    if e.ses!.s.fault != "" { out += [output("stderr", "Error: {e.ses!.s.fault} at {lil_debug::fault_place(e.ses!)}")]; }
+    error = if e.ses!.s.fault == "" { "" } else { "\"error\":{said("{e.ses!.s.fault} at {lil_debug::fault_place(e.ses!)}")}" };
     lil_debug::close(e.ses!);
-    out += [event("terminated", "")];
+    out += [event("terminated", error)];
     return;
   }
   hit = e.ses!.hit;

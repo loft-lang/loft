@@ -249,7 +249,8 @@ fn use_decl(e: el::El, it: integer) {
     module_name_clash(e, lib, root, use_at);
   }
   if !el::use_exists(e, lib) {
-    road = library_road(e, lib);
+    use_end = el::past_node(e, it) - 1;
+    road = library_road(e, lib, use_end: if use_end >= use_at { use_end } else { use_at });
     if road.entry == "" {
       // (The first pass walks a file twice, its headers and its bodies: told by the first of them.)
       missing = "library-not-found\t{e.source}\t{lib}";
@@ -840,7 +841,34 @@ fn lock_beside(prog: text) -> text { if prog == "" || prog.starts_with("<") { ""
 // `~/.loft/lib`, a module beside the file, the newest copy in the registry's cache its
 // declarations accept, and the directory above `tests/`.  A candidate inside the package is no
 // answer for a name its manifest declares (`shadowed`); a `--lib` copy always is one.
-pub fn library_road(e: el::El, id: text) -> Road {
+fn declared_path_dep_root(dir0: text, id: text) -> text {
+  root = package_root(if dir0 == "" { "." } else { "{dir0}/_" });
+  if root == "" {
+    return "";
+  }
+  rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
+  if rel == "" {
+    return "";
+  }
+  el::absolute("{root}/{rel}")
+}
+
+fn lib_flag_overrides(e: el::El, id: text, used: text, cur_dir: text, use_end: integer) {
+  if use_end < 0 || (env_variable("LOFT_NO_LIB_OVERRIDE") ?? "") != "" {
+    return;
+  }
+  pin = lock_pin_in_force(e, id);
+  declared = if pin == "" { declared_path_dep_root(cur_dir, id) } else { "" };
+  instead = if pin != "" { "the pinned {id} {pin}" } else if declared != "" { "the declared `{declared}`" } else { "" };
+  key = "lib-flag-override\t{id}";
+  if instead == "" || e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  el::advise_past(e, "lib-flag-override", use_end, "`use {id}` runs `{used}` from `--lib`, not {instead}");
+}
+
+pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
   cur_dir = script_dir(e.file);
   base_dir = tests_base_dir(cur_dir);
   root = package_root(e.file);
@@ -851,6 +879,7 @@ pub fn library_road(e: el::El, id: text) -> Road {
   if f == "" && !exists(beside) {
     f = flag_lib_entry(e, id);
     if f != "" {
+      lib_flag_overrides(e, id, f, cur_dir, use_end);
       return Road { entry: f };
     }
   }

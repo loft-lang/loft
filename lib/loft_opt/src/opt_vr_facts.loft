@@ -119,6 +119,7 @@ pub fn forward_sites(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer,
 }
 
 fn fw_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, locals: vector<integer>, n: ir::Node, num: integer, sz: vector<integer>, out: vector<integer>) {
+  match n { NdSpan { inner } => { fw_walk(b, vr, d, locals, inner, num, sz, out); return; }, _ => {} }
   match n {
     NdSet { var, inner } => {
       if opt_vr_sites::forward_site(b, d, var, inner, vr.fns, locals) >= 0 && (loop_shape::unspan(inner) is NdCall) {
@@ -128,9 +129,72 @@ fn fw_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, locals: v
     _ => {},
   }
   c = num + 1;
-  for k in kids(n) {
-    fw_walk(b, vr, d, locals, k, c, sz, out);
-    c += sz[c]!;
+  match n {
+    NdCall { args: kids } => for kid in kids {
+      fw_walk(b, vr, d, locals, kid, c, sz, out);
+      c += sz[c]!;
+    },
+    NdCallRef { args: kids } => for kid in kids {
+      fw_walk(b, vr, d, locals, kid, c, sz, out);
+      c += sz[c]!;
+    },
+    NdBlock { block: blk } => for kid in blk[0]!.operators {
+      fw_walk(b, vr, d, locals, kid, c, sz, out);
+      c += sz[c]!;
+    },
+    NdLoop { block: blk } => for kid in blk[0]!.operators {
+      fw_walk(b, vr, d, locals, kid, c, sz, out);
+      c += sz[c]!;
+    },
+    NdInsert { items: kids } => for kid in kids {
+      fw_walk(b, vr, d, locals, kid, c, sz, out);
+      c += sz[c]!;
+    },
+    NdTuple { items: kids } => for kid in kids {
+      fw_walk(b, vr, d, locals, kid, c, sz, out);
+      c += sz[c]!;
+    },
+    NdParallel { arms: kids } => for kid in kids {
+      fw_walk(b, vr, d, locals, kid, c, sz, out);
+      c += sz[c]!;
+    },
+    NdSet { inner: sub } => {
+      fw_walk(b, vr, d, locals, sub, c, sz, out);
+      c += sz[c]!;
+    },
+    NdReturn { inner: sub } => {
+      fw_walk(b, vr, d, locals, sub, c, sz, out);
+      c += sz[c]!;
+    },
+    NdDrop { inner: sub } => {
+      fw_walk(b, vr, d, locals, sub, c, sz, out);
+      c += sz[c]!;
+    },
+    NdYield { inner: sub } => {
+      fw_walk(b, vr, d, locals, sub, c, sz, out);
+      c += sz[c]!;
+    },
+    NdTuplePut { inner: sub } => {
+      fw_walk(b, vr, d, locals, sub, c, sz, out);
+      c += sz[c]!;
+    },
+    NdIf { cond: when, t: yes, f: no } => {
+      fw_walk(b, vr, d, locals, when, c, sz, out);
+      c += sz[c]!;
+      fw_walk(b, vr, d, locals, yes, c, sz, out);
+      c += sz[c]!;
+      fw_walk(b, vr, d, locals, no, c, sz, out);
+      c += sz[c]!;
+    },
+    NdIter { create: made, next: walked, init: start } => {
+      fw_walk(b, vr, d, locals, made, c, sz, out);
+      c += sz[c]!;
+      fw_walk(b, vr, d, locals, walked, c, sz, out);
+      c += sz[c]!;
+      fw_walk(b, vr, d, locals, start, c, sz, out);
+      c += sz[c]!;
+    },
+    _ => {}
   }
 }
 
@@ -193,6 +257,7 @@ fn drop1(w: integer, dropped: vector<integer>, seen: vector<boolean>) {
 }
 
 fn db_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, def: ir::Definition, locals: vector<integer>, forwards: vector<integer>, n: ir::Node, num: integer, sz: vector<integer>, minted: vector<boolean>, mentions: vector<integer>, dropped: vector<integer>, seen: vector<boolean>, assigned: vector<boolean>) {
+  match n { NdSpan { inner } => { db_walk(b, vr, def, locals, forwards, inner, num, sz, minted, mentions, dropped, seen, assigned); return; }, _ => {} }
   match n {
     NdVar { n: w } => mentions[w] += 1,
     NdSet { var, inner } => if !(loop_shape::unspan(inner) is NdNull) { assigned[var] = true; },
@@ -236,9 +301,72 @@ fn db_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, def: ir::Definition, 
     _ => {},
   }
   c = num + 1;
-  for k in kids(n) {
-    db_walk(b, vr, def, locals, forwards, k, c, sz, minted, mentions, dropped, seen, assigned);
-    c += sz[c]!;
+  match n {
+    NdCall { args: kids } => for kid in kids {
+      db_walk(b, vr, def, locals, forwards, kid, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdCallRef { args: kids } => for kid in kids {
+      db_walk(b, vr, def, locals, forwards, kid, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdBlock { block: blk } => for kid in blk[0]!.operators {
+      db_walk(b, vr, def, locals, forwards, kid, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdLoop { block: blk } => for kid in blk[0]!.operators {
+      db_walk(b, vr, def, locals, forwards, kid, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdInsert { items: kids } => for kid in kids {
+      db_walk(b, vr, def, locals, forwards, kid, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdTuple { items: kids } => for kid in kids {
+      db_walk(b, vr, def, locals, forwards, kid, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdParallel { arms: kids } => for kid in kids {
+      db_walk(b, vr, def, locals, forwards, kid, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdSet { inner: sub } => {
+      db_walk(b, vr, def, locals, forwards, sub, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdReturn { inner: sub } => {
+      db_walk(b, vr, def, locals, forwards, sub, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdDrop { inner: sub } => {
+      db_walk(b, vr, def, locals, forwards, sub, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdYield { inner: sub } => {
+      db_walk(b, vr, def, locals, forwards, sub, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdTuplePut { inner: sub } => {
+      db_walk(b, vr, def, locals, forwards, sub, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdIf { cond: when, t: yes, f: no } => {
+      db_walk(b, vr, def, locals, forwards, when, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+      db_walk(b, vr, def, locals, forwards, yes, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+      db_walk(b, vr, def, locals, forwards, no, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    NdIter { create: made, next: walked, init: start } => {
+      db_walk(b, vr, def, locals, forwards, made, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+      db_walk(b, vr, def, locals, forwards, walked, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+      db_walk(b, vr, def, locals, forwards, start, c, sz, minted, mentions, dropped, seen, assigned);
+      c += sz[c]!;
+    },
+    _ => {}
   }
 }
 

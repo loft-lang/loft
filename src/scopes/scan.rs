@@ -215,6 +215,36 @@ impl Scopes<'_> {
         (pos != u16::MAX).then_some(i32::from(pos))
     }
 
+    /// `@FR-L-CapOwn` — each closure record that captured the closure in record `w`, or the fn
+    /// local `name` (`u16::MAX` for none), and is not among `except`, lets go of it: that closure
+    /// leaves the frame or is released by itself.
+    pub(super) fn captors_let_go(
+        &self,
+        data: &Data,
+        function: &Function,
+        w: Option<u16>,
+        name: u16,
+        except: &[u16],
+    ) -> Vec<Value> {
+        super::capture_adoption::captors_of_record(
+            data,
+            function,
+            self.d_nr,
+            &self.capture_build_backing,
+            w,
+            name,
+        )
+        .into_iter()
+        .filter(|(r, _)| !except.contains(r))
+        .filter_map(|(r, c)| {
+            // A captured fn-ref lies in the record as its function's number and, four bytes on,
+            // the closure it carries.
+            let off = self.capture_release_slot(function, data, r, c)? + 4;
+            Some(super::capture_builds::record_lets_go(r, off, data))
+        })
+        .collect()
+    }
+
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
@@ -451,7 +481,7 @@ impl Scopes<'_> {
                 let delivered = crate::keys::delivered_first_adopt()
                     && super::backings::delivered_work_ref(value, function, data).is_some();
                 let mut bound = Vec::new();
-                Self::bound_ncc_temps(value, &mut bound);
+                Self::bound_ncc_temps(data, value, &mut bound);
                 // A first bind inside a nested block (an `if` arm, a loop body) owns its `??`'s
                 // stores there (loft#2743); at the function's own scope the head already is.
                 let owner =
@@ -1519,15 +1549,15 @@ impl Scopes<'_> {
     /// The temps of the `??` blocks `val` answers with: through `if` arms, a block's tail, and
     /// each `??`'s own arms (a chain's inner `??` is the outer's answer, even where the outer's
     /// subject is a borrowed local with no temp of its own).
-    fn bound_ncc_temps(val: &Value, out: &mut Vec<u16>) {
+    fn bound_ncc_temps(data: &Data, val: &Value, out: &mut Vec<u16>) {
         match val.unspan() {
             Value::If(_, t, f) => {
-                Self::bound_ncc_temps(t, out);
-                Self::bound_ncc_temps(f, out);
+                Self::bound_ncc_temps(data, t, out);
+                Self::bound_ncc_temps(data, f, out);
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last() {
-                    Self::bound_ncc_temps(last, out);
+                    Self::bound_ncc_temps(data, last, out);
                 }
             }
             Value::Block(b) => {
@@ -1537,7 +1567,16 @@ impl Scopes<'_> {
                     out.push(*t);
                 }
                 if let Some(last) = b.operators.last() {
-                    Self::bound_ncc_temps(last, out);
+                    Self::bound_ncc_temps(data, last, out);
+                }
+            }
+            // `@FR-B-Scope` — a field of a `??` (`o = (f() ?? d).r`) lies in the store its temp or
+            // its default's holder keeps, so the binding receives that `??` as a whole value's
+            // does.  Read off the local's borrows instead, a later bind of the same local took
+            // the holder from the list, and the holder died with its branch (loft#3276).
+            Value::Call(op, args) if crate::use_analysis::is_projection_op(data, *op) => {
+                if let Some(base) = args.first() {
+                    Self::bound_ncc_temps(data, base, out);
                 }
             }
             _ => {}

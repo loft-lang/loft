@@ -245,6 +245,9 @@ fn render_facts(ts: vector<ir::DbType>, nodes: vector<integer>, name_ids: vector
         if f.nullable {
           lines += ["{nm}.{f.name}\tnullable"];
         }
+        if f.elem_null != 0 {
+          lines += ["{nm}.{f.name}\telements={f.elem_null}"];
+        }
         if f.target != 65535 {
           tn = if scope_fn::has(name_ids, f.target) { tp_name(ts, f.target) } else { "" };
           lines += ["{nm}.{f.name}\ttarget={tn}"];
@@ -681,8 +684,8 @@ fn minted_roots(b: ir::Bundle, out: &vector<integer>) {
 // The root types the stores of `n` are persisted, loaded or verified as.  `open` is set where
 // one is named by an untyped `reference`, whose root type only the store knows.
 fn collect_store_roots(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<integer>, open: &boolean) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { collect_store_roots(b, f, inner, out, open); return; }, _ => {} }
+  match n {
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) && is_store_sidecar_native(b.data.definitions[def_nr]!.name) && len(args) > 0 {
         v = peel_get_field_var(b, args[0]!);
@@ -696,8 +699,22 @@ fn collect_store_roots(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector
     },
     _ => {}
   }
-  for ch in scope_fn::children(u) {
-    collect_store_roots(b, f, ch, out, open);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_store_roots(b, f, kid, out, open); },
+    NdCallRef { args: kids } => for kid in kids { collect_store_roots(b, f, kid, out, open); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_store_roots(b, f, kid, out, open); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_store_roots(b, f, kid, out, open); },
+    NdInsert { items: kids } => for kid in kids { collect_store_roots(b, f, kid, out, open); },
+    NdTuple { items: kids } => for kid in kids { collect_store_roots(b, f, kid, out, open); },
+    NdParallel { arms: kids } => for kid in kids { collect_store_roots(b, f, kid, out, open); },
+    NdSet { inner: sub } => { collect_store_roots(b, f, sub, out, open); },
+    NdReturn { inner: sub } => { collect_store_roots(b, f, sub, out, open); },
+    NdDrop { inner: sub } => { collect_store_roots(b, f, sub, out, open); },
+    NdYield { inner: sub } => { collect_store_roots(b, f, sub, out, open); },
+    NdTuplePut { inner: sub } => { collect_store_roots(b, f, sub, out, open); },
+    NdIf { cond: when, t: yes, f: no } => { collect_store_roots(b, f, when, out, open); collect_store_roots(b, f, yes, out, open); collect_store_roots(b, f, no, out, open); },
+    NdIter { create: made, next: walked, init: start } => { collect_store_roots(b, f, made, out, open); collect_store_roots(b, f, walked, out, open); collect_store_roots(b, f, start, out, open); },
+    _ => {}
   }
 }
 

@@ -104,8 +104,9 @@ pub fn rewrite_program(b: ir::Bundle) {
   if ops.eq < 0 || ops.ne < 0 || ops.lt < 0 || ops.le < 0 || ops.text_len < 0 || ops.text_size < 0 || ops.length_text < 0 || ops.size_text < 0 {
     return;
   }
+  counts = [ops.text_len, ops.length_text];
   for d in b.data.definitions {
-    if d.def_type != 1 || !binds::is_loft_defined(d) {
+    if d.def_type != 1 || !binds::is_loft_defined(d) || !scope_fn::calls_any(d.code[0]!, counts) {
       continue;
     }
     c = Count { n: 0 };

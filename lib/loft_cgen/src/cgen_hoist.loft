@@ -333,6 +333,9 @@ pub fn held_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: integ
   if w.gen_elem != "" || cgen_transient::lean(w) || cgen_apart::av_any(w) || (env_variable("LOFT_NO_HELD_PUSH_RUN") ?? "0") != "0" {
     return -1;
   }
+  if at < 0 || at >= end || !opt_push::may_push(x.b, ops[at]!) {
+    return -1;
+  }
   shown: vector<ir::Node> = ops[0..end];
   first = opt_push::push_at(x.b, shown, at);
   if first.size == 0 {

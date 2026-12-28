@@ -952,9 +952,12 @@ impl Run<'_> {
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
         // wrapper is freed bare after it.  An adoption is the same move, of a returned answer into
-        // the caller's buffer (`OpAdoptVector(__retbuf, __fwd)`, loft#2984).
-        if matches!(self.data.def(d).name(), "OpAppendVector" | "OpAdoptVector")
-            && let Some(src) = args.get(1)
+        // the caller's buffer (`OpAdoptVector(__retbuf, __fwd)`, loft#2984), and so is a whole
+        // write of a list a temporary carries (`OpReplaceVector(b.v, __p154_rhs_N)`).
+        if matches!(
+            self.data.def(d).name(),
+            "OpAppendVector" | "OpAdoptVector" | "OpReplaceVector"
+        ) && let Some(src) = args.get(1)
         {
             for k in Self::stores_of(&Self::copy_source_pts(&st, src)) {
                 st.dropped.insert(k);
@@ -993,6 +996,9 @@ impl Run<'_> {
                 .copied()
                 .filter(|k| !self.element_of_a_vector(&st, src, *k))
                 .collect();
+            for k in &whole {
+                st.owed.remove(k);
+            }
             st.dropped.extend(whole);
             // The destination holds new content, with a lease of its own — or the lease a
             // code-generator copy already took, carried on (a displacement of that copy's
@@ -1902,7 +1908,7 @@ impl Run<'_> {
         // …and so does a literal's, whose bare free after the append releases no element.  A
         // local that a branch inside the value chooses is no move: it still releases the
         // elements it named, which the destination now holds too (`k += r ?? []`, loft#3097).
-        if def.name() == "OpAppendVector"
+        if matches!(def.name(), "OpAppendVector" | "OpReplaceVector")
             && let Some(value) = args.get(1)
         {
             let into = self.holder_root(args.first());
@@ -2544,11 +2550,19 @@ impl Run<'_> {
                     .is_some_and(|a| matches!(a.typedef.base(), crate::data::Type::Text(_)))
             {
                 // …unless that argument holds no store to answer into: a parse
-                // (`OpCastVectorFromText(text, tp)`) builds its answer in a store of its own.
+                // (`OpCastVectorFromText(text, tp, checked)`) builds its answer in a store of its
+                // own.  A checked one answers null for a text that does not fit, its store freed
+                // by the parse (`Stores::record_from_text`); what it does answer is a value, its
+                // variant's tag set.
                 let site = self.site(node, Origin::Call(d));
                 let k = Self::fresh(&mut s, site);
+                let mut pts: Pts = [Pt::Store(k)].into();
+                if matches!(args.get(2).map(Value::unspan), Some(Value::Int(1))) {
+                    pts.insert(Pt::Null);
+                    s.tagged.insert(k);
+                }
                 Val {
-                    pts: [Pt::Store(k)].into(),
+                    pts,
                     corr: [k].into(),
                 }
             } else if def.name().starts_with("Op") {
@@ -2583,7 +2597,7 @@ impl Run<'_> {
         }
         let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
         self.buffer_handed(summary, args, &mut s);
-        let val = match summary {
+        let mut val = match summary {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
             Summary::Fresh => {
@@ -2810,6 +2824,17 @@ impl Run<'_> {
                 }
             }
         };
+        // A `-> T?` callee with a return that answers null does so whichever store it answers
+        // otherwise: its summary names the stores alone.  Read as never null, the default of a `??` over the call was
+        // an arm that cannot run, and what that arm released was followed by nothing (loft#3276).
+        // `LOFT_RECORDS_NO_NULL_ANSWER=1` adds the null to a store the callee made only.
+        if matches!(def.returned(), crate::data::Type::Optional(_))
+            && self.nulls.contains(&d)
+            && !val.pts.contains(&Pt::Unknown)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_NULL_ANSWER").is_some())
+        {
+            val.pts.insert(Pt::Null);
+        }
         self.held_by_answer(&mut s, node, d, &val);
         // A callee that fills a hidden buffer gives the store it answers new content, with a
         // lease of its own: a hook run on the value it held before settles nothing now.

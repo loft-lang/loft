@@ -209,9 +209,11 @@ pub struct Cx {
   // Does the unit bind a lazy store (`Cx::lazy`)?  -1 not asked yet, else 0 or 1.
   pub lazy: integer,
   // The bodies' declarations and the bodies (`Cx::gen_decls`, `Cx::gen_bodies`), in the order
-  // they were written: a `__wr` twin lands in them while its caller is being written.
-  pub gen_decls: text,
-  pub gen_bodies: text,
+  // they were written: a `__wr` twin lands in them while its caller is being written.  A list
+  // of parts, joined once at the end: a text this long that is a field takes a new record for
+  // every part added to it.
+  pub gen_decls: vector<text>,
+  pub gen_bodies: vector<text>,
   // The unit's type tables, as the bodies registered them (`Cx::copy_types` …).
   pub tables: cgen_tables::Tables,
   // The functions the unit uses as values (`Cx::fn_values`): each an arm of its signature's
@@ -315,8 +317,8 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     tuples: [],
     tuple_casts: [],
     lazy: -1,
-    gen_decls: "",
-    gen_bodies: "",
+    gen_decls: [],
+    gen_bodies: [],
     tables: cgen_tables::new_tables(b),
     fn_values: [for _ in 0..len(b.data.definitions) { false }],
     shows: [for _ in 0..len(b.types) { false }],

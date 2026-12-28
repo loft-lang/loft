@@ -34,8 +34,23 @@ fn is_var(v: ir::Node, x: integer) -> boolean {
 // `mentions`: the `Var(x)` nodes of `v` (`Value::walk` sees through spans).
 pub fn mentions(v: ir::Node, x: integer) -> integer {
   n = match v { NdVar { n: y } => if y == x { 1 } else { 0 }, _ => 0 };
-  for c in scope_fn::children(v) {
-    n += mentions(c, x);
+  match v {
+    NdSpan { inner: sub } => { n += mentions(sub, x); },
+    NdCall { args: kids } => for kid in kids { n += mentions(kid, x); },
+    NdCallRef { args: kids } => for kid in kids { n += mentions(kid, x); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { n += mentions(kid, x); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { n += mentions(kid, x); },
+    NdInsert { items: kids } => for kid in kids { n += mentions(kid, x); },
+    NdTuple { items: kids } => for kid in kids { n += mentions(kid, x); },
+    NdParallel { arms: kids } => for kid in kids { n += mentions(kid, x); },
+    NdSet { inner: sub } => { n += mentions(sub, x); },
+    NdReturn { inner: sub } => { n += mentions(sub, x); },
+    NdDrop { inner: sub } => { n += mentions(sub, x); },
+    NdYield { inner: sub } => { n += mentions(sub, x); },
+    NdTuplePut { inner: sub } => { n += mentions(sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { n += mentions(when, x); n += mentions(yes, x); n += mentions(no, x); },
+    NdIter { create: made, next: walked, init: start } => { n += mentions(made, x); n += mentions(walked, x); n += mentions(start, x); },
+    _ => {}
   }
   n
 }
@@ -49,11 +64,11 @@ fn pure_key(v: ir::Node) -> boolean {
 // The statement `stmt` of function `d_nr`, when it is a keyed
 // literal assignment the clause admits.
 pub fn site(b: ir::Bundle, stmt: ir::Node, d_nr: integer) -> Site {
-  u = scope_fn::unspan(stmt);
-  if ir_pass_tree::def_name(b, ir_pass_tree::call_def(u)) != "OpSetKeyed" {
+  match stmt { NdSpan { inner } => { return site(b, inner, d_nr); }, _ => {} }
+  if ir_pass_tree::def_name(b, ir_pass_tree::call_def(stmt)) != "OpSetKeyed" {
     return none();
   }
-  args = ir_pass_tree::args_of(u);
+  args = ir_pass_tree::args_of(stmt);
   if len(args) < 4 {
     return none();
   }
@@ -88,7 +103,7 @@ pub fn site(b: ir::Bundle, stmt: ir::Node, d_nr: integer) -> Site {
     ou = scope_fn::unspan(op);
     nm = ir_pass_tree::def_name(b, ir_pass_tree::call_def(ou));
     oa = ir_pass_tree::args_of(ou);
-    null_decl = match ou { NdSet { var, inner } => var == buf && scope_fn::unspan(inner) is NdNull, _ => false };
+    null_decl = match ou { NdSet { var, inner } => var == buf && scope_fn::is_null(inner), _ => false };
     if null_decl {
       continue;
     }

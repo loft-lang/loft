@@ -4,7 +4,7 @@
 // @I77 — what `loft build` and a project's `loft check` do, read from `loft.toml`: the targets to make
 // (`[build] default-targets`, `[build.target.<name>]` over the three that need no saying), the asset steps
 // that turn files into files (`[[build.asset]]`, run only when stale) and the declared tests
-// (`[[test]]`, a green run remembered).  The Rust's `build_phase.rs`; what a manifest may say is in
+// (`[[test]]`, a green run remembered).  What a manifest may say is in
 // `doc/claude/PACKAGES_BUILD.md`.
 //
 // Paths are read from the working directory, the project's own.

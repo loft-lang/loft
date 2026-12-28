@@ -462,6 +462,16 @@ pub struct DbField {
   // `default` and `nullable` it is carried, never rendered, so the layout identity (@PLN97) does
   // not see it.
   pub target: integer, // @C91 — u16 known_type a stored `reference<T>` names; 65535 otherwise
+  // The lowest and highest number of the declared type, or of a vector's elements, where the
+  // storage codes more (`@FR-L-Narrow-Spare`), and what such an element holds without a value;
+  // empty otherwise.  Carried like `target`.
+  pub range: vector<integer>,
+  // Which elements of a collection are declared nullable: bit `n` for those `n + 1` levels in
+  // (`@FR-L-Upgrade-Null`).  Carried like `target`.
+  pub elem_null: u8,
+  // The program computes the declared default (`integer = $.id * 10`), which no loader that reads
+  // page by page can write (`@FR-L-Upgrade-Null`).  Carried like `target`.
+  pub computed: boolean,
 }
 
 pub struct EnumPair {
@@ -515,6 +525,9 @@ pub struct DbType {
   pub size: integer,
   pub align: integer,
   pub field_groups: vector<LinkedFieldGroup>,
+  // For an enum, the tag of the variant it defaults to (`@FR-D-Enum`); 0 for one that has no
+  // default, and for any other type.
+  pub default_tag: u8,
 }
 
 // `types::declared_name` (`@FR-F-Order`): a type's name without the source qualifier a clash put

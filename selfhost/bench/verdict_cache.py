@@ -883,17 +883,20 @@ def lil_def_why(rec, want):
     return "self-host tool changed"
 
 
-def _of_a_failed_rust_run(rec):
-    """Says this kept record that Rust's own run failed?"""
-    said = str(rec.get("v") or rec.get("fr") or "") if isinstance(rec, dict) else ""
-    return "oracle exit" in said or said.startswith("oracle-fail")
+def _of_a_failed_run(rec):
+    """Says this kept record that a run broke off: Rust's own, a tool that ended by itself
+    (`fault exit 2`, a stage's bare `exit 2`), or a unit that did not build?"""
+    if not isinstance(rec, dict):
+        return False
+    said = str(rec.get("v") or rec.get("fr") or rec.get("co") or rec.get("stop") or "")
+    return "oracle exit" in said or said.startswith(("oracle-fail", "fault", "nobuild", "exit ", "refused (exit "))
 
 
 def _stage_records(root, cl, pk):
-    """A program's kept stage verdicts, without those of a failed Rust run: they are asked again,
-    since what that run lacked (time, a tool handed on) stands in no key."""
+    """A program's kept stage verdicts, without those of a run that broke off: they are asked
+    again, since what that run lacked (time, memory, a tool handed on) stands in no key."""
     recs = _read_vfile(_stage_verdict_file(root, cl, pk))
-    return {k: r for k, r in recs.items() if not _of_a_failed_rust_run(r)}
+    return {k: r for k, r in recs.items() if not _of_a_failed_run(r)}
 
 
 def get_lil_defined_verdict(root, loft, env, path, libs=(), osig=""):
@@ -956,17 +959,8 @@ HANDED = {}
 _FAILED_RUNS = {}
 
 
-def arg_libs(root, path):
-    """The `--lib` directories the file's `@ARGS` names: without them a downloaded package of the same
-    name as the module it uses is taken in its place."""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        found = re.findall(r"^// @ARGS:(.*)$", f.read(), re.M)
-    dirs = re.findall(r"--lib[ =](\S+)", " ".join(found))
-    return [x for d in dirs for x in ("--lib", os.path.join(root, d))]
-
-
-def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp="", native=False):
-    """Return `(rc, stdout, stderr)` of `loft --interpret` (script) or `loft --tests`, with `native`
+def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp="", native=False, user_args=()):
+    """Return `(rc, stdout, stderr)` of `loft --interpret` (script/plain) or `loft --tests`, with `native`
     of the program `loft` compiles, cached when deterministic."""
     cl = closures(root, loft, cenv)
     pk = prog_digest(path, libs)
@@ -978,14 +972,18 @@ def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=
         )
     )
     mode = ("script" if is_script else "tests") + ("-native" if native else "")
-    key = _sha256_bytes(f"{pk}|{mode}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
+    args_part = f"|{tuple(user_args)}" if (is_script and user_args) else ""
+    key = _sha256_bytes(f"{pk}|{mode}{args_part}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
     cpath = _oracle_path(root, cl["oracle"], "tests_oc", key)
     hit = _FAILED_RUNS.get(cpath) or _read_zlib_pickle(cpath)
     if hit is not None and (hit[0] == 0 or cpath in _FAILED_RUNS):
         return hit
-    flags = [*arg_libs(root, path), *(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
+    # A test file's own `@ARGS` give way to a published package of the module's name; the flags do not.
+    lib_flags = [a for d in libs for a in ("--lib", d)]
+    tail_args = list(user_args) if is_script else []
+    flags = [*lib_flags, *(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
     try:
-        p = subprocess.run([loft, *flags, path], capture_output=True, text=True, errors="replace",
+        p = subprocess.run([loft, *flags, path, *tail_args], capture_output=True, text=True, errors="replace",
                            env={**cenv, **HANDED}, timeout=timeout, cwd=cwd)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:

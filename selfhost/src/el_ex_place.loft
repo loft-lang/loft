@@ -58,6 +58,7 @@ use el_cell;
 use el_ex_frame_release;
 use el_ex_tail_view;
 use el_ex_text_return;
+use el_ex_format;
 use el_ex_substitute;
 use el_ex_place_write;
 use opt_vr_disturb;
@@ -124,6 +125,21 @@ pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
               break;
             }
             el_vars::make_independent(vars, w, dep);
+            if !e.first_pass && e.context >= 0 {
+              vname = el_vars::name_of(vars, w);
+              cname = el_vars::name_of(vars, dep);
+              if !vname.starts_with("_") && !cname.starts_with("_") {
+                fname = binds::original_name(el::def(e, e.context));
+                rpos = el::pos_at(e, e.at);
+                rkey = "{vname}\t{k}\t{cname}\t{fname}\t{rpos.line}";
+                if !e.rekey_notes.contains(rkey) {
+                  e.rekey_notes += [rkey];
+                  diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "view-copied", "in `{fname}`, `{vname}` was copied out of `{cname}` because `{k}` is one of `{cname}`'s keys — writing a key through an element would leave it reachable by no key at all. Writes through `{vname}` no longer reach `{cname}`; to change a key, re-insert with `{cname}[key] = value`.", rpos.file, rpos.line, 0);
+                  diagnostics::fix_last(e.diags, "finish with `{vname}` before line {rpos.line}", "writes through `{vname}` are meant to reach `{cname}`", "move · @F106");
+                  diagnostics::fix_last(e.diags, "bind `{vname}` again after line {rpos.line}", "`{vname}` should name the place as `{cname}` holds it after the change", "move · @F106");
+                }
+              }
+            }
             break;
           }
         }
@@ -550,7 +566,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     match el_types::base(p.tp) {
       TyVector { inner: fin } => {
         fnm = el_types::elem_name(e, fin);
-        if fnm != "" && el::def_nr(e, "main_vector<{fnm}>") < 0 {
+        if fnm != "" && el_schema::wrapper_def_of(e, fin, fnm) < 0 {
           vars.field_literal = rhs;
         }
       },
@@ -1199,6 +1215,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   place_lit = paren_value(e, rhs, inside: apart);
   if el_types::is_collection(el_types::base(p.tp)) && place_lit >= 0 {
     vars.expect_node = place_lit;
+    vars.expect = el_types::without_deps(p.tp);
+  } else if op == "=" && el_ex_format::interpolation_target(e, p.tp) >= 0 {
+    // (A template written to a place builds the place's type, `@FR-F-Target-Pos`.)
+    vars.expect_node = rhs;
     vars.expect = el_types::without_deps(p.tp);
   }
   prev_pa_wlo = vars.wide_lit_ok;
@@ -2380,7 +2400,10 @@ pub fn qualified_enum(e: el::El, name: text, member: text) -> integer {
 // Rewrite an enum-qualified variant literal node into its plain spelling, in place.
 pub fn unqualify_literal(e: el::El, n: integer) {
   match e.p.nodes[n] {
-    SStructLit { at, name, member, fields, base } => {
+    SStructLit { at, name, member, via, fields, base } => {
+      if ends_with(via, ".") {
+        return;
+      }
       v = qualified_variant(e, name, member);
       // (Only where the bare name is that variant: beside a `struct Pair`, `Node::Pair` stays
       // qualified, and `object_expr` reads it under its enum.)
@@ -4269,7 +4292,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       match declared! {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
-          if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm) {
+          if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm, inner) {
             el_schema::make_vector_def(e, inner, nm, el::pos_at(e, cat - 1), true);
           }
         },
@@ -4283,7 +4306,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       match declared! {
         TyVector { inner } => if el_types::base(inner) is TyFunction {
           nm = el_types::elem_name(e, inner);
-          if nm != "" && vat > 0 && el_schema::wants_vector_def(e, nm) {
+          if nm != "" && vat > 0 && el_schema::wants_vector_def(e, nm, inner) {
             el_schema::make_vector_def(e, inner, nm, el::pos_at(e, vat - 1), true, narrow_early: false);
           }
         } else if el_ex_base::has_nullable_vec_elem(inner) {
@@ -4300,7 +4323,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
           vs = el_ex_null::node_start(e, rhs!);
-          if nm != "" && vs > 0 && el_schema::wants_vector_def(e, nm) {
+          if nm != "" && vs > 0 && el_schema::wants_vector_def(e, nm, inner) {
             el_schema::make_vector_def(e, inner, nm, el::pos_at(e, vs - 1), true, narrow_early: false);
           }
         },
@@ -4402,7 +4425,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       TyVector { inner } => {
         nm = el_types::elem_name(e, inner);
         iat = match e.p.nodes[rhs!] { SIf { at } => at, SMatch { at } => at, _ => 0 };
-        if nm != "" && iat > 0 && el_schema::wants_vector_def(e, nm) {
+        if nm != "" && iat > 0 && el_schema::wants_vector_def(e, nm, inner) {
           el_schema::make_vector_def(e, inner, nm, el::pos_at(e, iat - 1), true);
         }
       },

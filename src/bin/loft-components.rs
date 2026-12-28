@@ -18,7 +18,7 @@
 fn main() {
     let mut out: Option<std::path::PathBuf> = None;
     let mut names: Vec<String> = Vec::new();
-    let mut args = std::env::args().skip(1);
+    let mut args = loft::file_access::command_line().into_iter().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--out" => out = args.next().map(std::path::PathBuf::from),

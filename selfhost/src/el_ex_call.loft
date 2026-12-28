@@ -454,7 +454,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     past = if vars.call_tok >= 0 { el::past_call(e, vars.call_tok) } else { -1 };
     if el_ex_generic::overfilled_call(e, vars, def, given) {
       p_ov = el_ex_generic::predict_template_return(e, d, types, at: past);
-      return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
+      return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
     }
     if e.first_pass {
       p = el_ex_generic::predict_template_return(e, d, types, at: past);
@@ -504,7 +504,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   }
   n = if len(def.attributes) - nwb < len(given) { len(given) } else { len(def.attributes) - nwb };
   if el_ex_generic::overfilled_call(e, vars, def, given) {
-    return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
+    return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
   }
   if e.first_pass && len(given) > 0 {
     el_head_cells::note_cursor_hand_on(e, vars, def.name, given);
@@ -879,7 +879,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // `@FR-N-Store` when the parameter is dense.
     if at is TyNull && (el_types::base(pt) is TyReference || el_types::base(pt) is TyText) {
       _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name), at: argument_at(e, vars, a#index, a.name));
-      conv += [el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, [])];
+      nul = el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, []);
+      // (A type variable's null waits for its binding: at a tuple it is the absent tuple.)
+      conv += [if el_types::type_var(e, el_types::base(pt)) >= 0 { el_ir::v_block([nul], el_types::without_deps(pt), "tvnull") } else { nul }];
       continue;
     }
     // `@FR-W-Call`, the argument's side: a 64-bit caller hands a regime callee its argument at
@@ -890,8 +892,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     ubtd = match el_types::base(el_types::peel_link(at)) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
-    if ubtd >= 0 && pt is TyTuple {
-      dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
+    if ubtd >= 0 && el_types::base(pt) is TyTuple {
+      dste = match el_types::base(pt) { TyTuple { elems: dte } => dte, _ => [] };
       if el_types::tuple_def_of(e, [for m in dste { el_types::without_deps(m) }]) == ubtd {
         ub = el_ex_tuple::unbox_tuple_dbref(e, vars, arg, ubtd, dste);
         if ub != null {
@@ -1210,6 +1212,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // (A nullable plain scalar carries no lifetime either: `(integer?, integer)` is a value.)
   // (…and nor does a fn member: `has_lifetime_concern`, the rule the declaration boxes by.)
   plain_tuple = match ret { TyTuple { elems } => len([for t in elems if el_ex_tuple::has_lifetime_concern(t) { t }]) == 0, _ => false };
+  // (A template's call of another generic answers the tuple of its own type variable as it stands:
+  // each instance unboxes the record its callee answers, `unbox_record_answers`.)
+  if match el_types::base(ret) { TyTuple { elems } => el_types::any_names_type_var(e, elems), _ => false } {
+    return ex(ir::NdCall { def_nr: d, args: list }, ret);
+  }
   // `boxed_tuple_return`: a tuple holding a heap member is answered in a `__tuple<…>` record
   // the caller hands in (a fresh `__ref_N`) — carried where a destructure takes it apart.
   if vars.boxed_tuple_at >= 0 && vars.boxed_tuple_at == vars.call_at && !plain_tuple && !retbuf {

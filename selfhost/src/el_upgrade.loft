@@ -11,6 +11,7 @@ use ir;
 use el;
 use el_dispatch;
 use el_ir;
+use el_schema;
 use el_vars;
 use el_expressions;
 use el_ex_base;
@@ -72,10 +73,23 @@ fn calls_unwrapped(n: ir::Node, loads: vector<integer>, drain: integer) -> boole
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    if calls_unwrapped(c, loads, drain) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if calls_unwrapped(sub, loads, drain) { return true; } },
+    NdCall { args: kids } => for kid in kids { if calls_unwrapped(kid, loads, drain) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls_unwrapped(kid, loads, drain) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls_unwrapped(kid, loads, drain) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls_unwrapped(kid, loads, drain) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls_unwrapped(kid, loads, drain) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls_unwrapped(kid, loads, drain) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls_unwrapped(kid, loads, drain) { return true; } },
+    NdSet { inner: sub } => { if calls_unwrapped(sub, loads, drain) { return true; } },
+    NdReturn { inner: sub } => { if calls_unwrapped(sub, loads, drain) { return true; } },
+    NdDrop { inner: sub } => { if calls_unwrapped(sub, loads, drain) { return true; } },
+    NdYield { inner: sub } => { if calls_unwrapped(sub, loads, drain) { return true; } },
+    NdTuplePut { inner: sub } => { if calls_unwrapped(sub, loads, drain) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls_unwrapped(when, loads, drain) { return true; } if calls_unwrapped(yes, loads, drain) { return true; } if calls_unwrapped(no, loads, drain) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls_unwrapped(made, loads, drain) { return true; } if calls_unwrapped(walked, loads, drain) { return true; } if calls_unwrapped(start, loads, drain) { return true; } },
+    _ => {}
   }
   false
 }
@@ -135,42 +149,12 @@ fn needs_fills(e: el::El) -> boolean {
       continue;
     }
     for a in d.attributes {
-      if !a.constant && !folds(e, a.value[0] ?? ir::NdNull) {
+      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
         return true;
       }
     }
   }
   false
-}
-
-// `fold_declared_default` answers a constant (an absent default counts as one here).
-fn folds(e: el::El, n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdNull => true,
-    NdInt { n: _ } => true,
-    NdLong { n: _ } => true,
-    NdEnum { ord } => ord > 0,
-    NdBoolean { b: _ } => true,
-    NdFloat { f: _ } => true,
-    NdSingle { f: _ } => true,
-    NdText { s: _ } => true,
-    // `= -1` is the negation of a numeric literal.
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      len(args) == 1 && (nm == "OpMinSingleInt" || nm == "OpMinSingleFloat" || nm == "OpMinSingleSingle") && numeric_literal(args[0])
-    },
-    _ => false
-  }
-}
-
-fn numeric_literal(n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdInt { n: _ } => true,
-    NdLong { n: _ } => true,
-    NdFloat { f: _ } => true,
-    NdSingle { f: _ } => true,
-    _ => false
-  }
 }
 
 // One `upgrade` routine: `fn upgrade(from: Release, old: O, item: T)`, its definition and its structs'.
@@ -304,7 +288,7 @@ fn synth_upgrade_fills(e: el::El) {
       continue;
     }
     for a in d.attributes {
-      if !a.constant && !folds(e, a.value[0] ?? ir::NdNull) {
+      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
         todo_d += [d#index];
         todo_a += [a#index];
       }

@@ -37,7 +37,7 @@ store_lifetime_1523.rs	displaced_free_asks_the_container_interpret	closed: tests
 store_lifetime_1523.rs	displaced_free_asks_the_container_native	closed: tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft (falsification owed)
 store_lifetime_1523.rs	displaced_free_asks_the_container_strict_interpret	closed: tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft (@ARMED: LOFT_STRICT_STORES=1)
 store_lifetime_1523.rs	displaced_free_asks_the_container_strict_native	closed: tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft (@ARMED: LOFT_STRICT_STORES=1)
-store_lifetime_1523.rs	the_container_witness_is_load_bearing	closed: tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft (@ARMED_FAIL: --interpret-only LOFT_NO_DISPLACED_WITNESS=1 LOFT_NO_BUFFER_DETACH=1 LOFT_STRICT_STORES=1 -- USE AFTER FREE)
+store_lifetime_1523.rs	the_default_of_a_coalesce_has_one_owner	closed: tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft (@ARMED: LOFT_NO_DISPLACED_WITNESS=1 LOFT_NO_BUFFER_DETACH=1 LOFT_STRICT_STORES=1)
 store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_interpret	closed: tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft (falsification owed)
 store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_native	closed: tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft (falsification owed)
 store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_strict_interpret	closed: tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft (@ARMED: LOFT_STRICT_STORES=1)

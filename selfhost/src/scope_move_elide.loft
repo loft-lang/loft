@@ -366,14 +366,27 @@ fn vars_of(n: ir::Node, out: vector<integer>) {
 }
 
 pub fn mentions_var(n: ir::Node, v: integer) -> boolean {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return mentions_var(inner, v); }, _ => {} }
+  match n {
     NdVar { n: x } => if x == v { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if mentions_var(c, v) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if mentions_var(kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if mentions_var(kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdSet { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdReturn { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdDrop { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdYield { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if mentions_var(when, v) { return true; } if mentions_var(yes, v) { return true; } if mentions_var(no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if mentions_var(made, v) { return true; } if mentions_var(walked, v) { return true; } if mentions_var(start, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -400,13 +413,28 @@ fn touches_var(n: ir::Node, v: integer) -> boolean {
 // names when it runs, not the one at the source's build (`@FR-E-Left`), so every variable the
 // destination reads (its container, each index) is asked.
 pub fn collect_move_disturbed(n: ir::Node, mo: MoveOps, copy_op: integer, src_arg: integer, dest: Dest, out: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { collect_move_disturbed(inner, mo, copy_op, src_arg, dest, out); return; }, _ => {} }
+  match n {
     NdBlock { block } => disturbed_scan(block[0]!.operators, mo, copy_op, src_arg, dest, out),
     NdInsert { items } => disturbed_scan(items, mo, copy_op, src_arg, dest, out),
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_move_disturbed(c, mo, copy_op, src_arg, dest, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdInsert { items: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdTuple { items: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdSet { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdReturn { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdDrop { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdYield { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdTuplePut { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_move_disturbed(when, mo, copy_op, src_arg, dest, out); collect_move_disturbed(yes, mo, copy_op, src_arg, dest, out); collect_move_disturbed(no, mo, copy_op, src_arg, dest, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_move_disturbed(made, mo, copy_op, src_arg, dest, out); collect_move_disturbed(walked, mo, copy_op, src_arg, dest, out); collect_move_disturbed(start, mo, copy_op, src_arg, dest, out); },
+    _ => {}
   }
 }
 
@@ -467,19 +495,35 @@ fn disturbed_scan(ops: vector<ir::Node>, mo: MoveOps, copy_op: integer, src_arg:
 
 // The `_elm_N = OpNewRecord(…)` slots.
 fn collect_element_vars(n: ir::Node, mo: MoveOps, out: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { collect_element_vars(inner, mo, out); return; }, _ => {} }
+  match n {
     NdSet { var: v, inner } => if ir_pass_tree::is_call(inner, mo.op_new_record) && !scope_fn::has(out, v) { out += [v]; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_element_vars(c, mo, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_element_vars(kid, mo, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_element_vars(kid, mo, out); },
+    NdInsert { items: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdTuple { items: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdSet { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdReturn { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdDrop { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdYield { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdTuplePut { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_element_vars(when, mo, out); collect_element_vars(yes, mo, out); collect_element_vars(no, mo, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_element_vars(made, mo, out); collect_element_vars(walked, mo, out); collect_element_vars(start, mo, out); },
+    _ => {}
   }
 }
 
 // Vars `OpDatabase`d more than once (a spanned
 // mint is met twice, as Rust's walk meets it).
 fn collect_multi_database(n: ir::Node, mo: MoveOps, seen: vector<integer>, multi: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { collect_multi_database(inner, mo, seen, multi); return; }, _ => {} }
+  match n {
     NdCall { def_nr: d, args } => if d == mo.op_database {
       v = first_var(args);
       if v >= 0 {
@@ -494,8 +538,22 @@ fn collect_multi_database(n: ir::Node, mo: MoveOps, seen: vector<integer>, multi
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_multi_database(c, mo, seen, multi);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdCallRef { args: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_multi_database(kid, mo, seen, multi); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_multi_database(kid, mo, seen, multi); },
+    NdInsert { items: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdTuple { items: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdParallel { arms: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdSet { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdReturn { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdDrop { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdYield { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdTuplePut { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdIf { cond: when, t: yes, f: no } => { collect_multi_database(when, mo, seen, multi); collect_multi_database(yes, mo, seen, multi); collect_multi_database(no, mo, seen, multi); },
+    NdIter { create: made, next: walked, init: start } => { collect_multi_database(made, mo, seen, multi); collect_multi_database(walked, mo, seen, multi); collect_multi_database(start, mo, seen, multi); },
+    _ => {}
   }
 }
 
@@ -512,8 +570,23 @@ fn collect_def_order(n: ir::Node, mo: MoveOps, idx: vector<integer>, order_v: ve
     order_i += [idx[0]];
   }
   idx[0] = idx[0] + 1;
-  for c in scope_fn::children(n) {
-    collect_def_order(c, mo, idx, order_v, order_i);
+  match n {
+    NdSpan { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdCall { args: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdCallRef { args: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdInsert { items: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdTuple { items: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdParallel { arms: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdSet { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdReturn { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdDrop { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdYield { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdTuplePut { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdIf { cond: when, t: yes, f: no } => { collect_def_order(when, mo, idx, order_v, order_i); collect_def_order(yes, mo, idx, order_v, order_i); collect_def_order(no, mo, idx, order_v, order_i); },
+    NdIter { create: made, next: walked, init: start } => { collect_def_order(made, mo, idx, order_v, order_i); collect_def_order(walked, mo, idx, order_v, order_i); collect_def_order(start, mo, idx, order_v, order_i); },
+    _ => {}
   }
 }
 

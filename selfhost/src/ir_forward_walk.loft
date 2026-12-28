@@ -62,7 +62,7 @@ fn break_test(v: ir::Node) -> ir::Node {
         },
         _ => false
       };
-      if brk && scope_fn::unspan(f) is NdNull { cond } else { ir::NdNull }
+      if brk && scope_fn::is_null(f) { cond } else { ir::NdNull }
     },
     _ => ir::NdNull
   }

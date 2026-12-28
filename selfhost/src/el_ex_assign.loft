@@ -40,6 +40,7 @@ use el_ex_null;
 use el_ex_if;
 use el_head_cells;
 use el_ex_return;
+use el_ex_deliver_exit;
 use el_ex_match;
 use el_ex_cast;
 use el_keyed_assign;
@@ -473,6 +474,15 @@ fn wants_semi(e: el::El, se: integer, x: Ex, result: ir::TypeT) -> boolean {
   }
 }
 
+// The value a body ends in, its statement taken off; -1 where a `;` drops it.
+fn tail_value(e: el::El, stmts: vector<integer>) -> integer {
+  last = stmts[-1] ?? -1;
+  if last < 0 {
+    return -1;
+  }
+  match e.p.nodes[last] { SStmt { e: value, semi } => if semi { -1 } else { value ?? -1 }, _ => last }
+}
+
 // The statement after the first one from `from` on that a `;` ends: where reading goes on once a
 // missing `;` is reported, so that one mistake is one report.
 fn after_next_semi(e: el::El, stmts: vector<integer>, from: integer) -> integer {
@@ -609,8 +619,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         // under a result that takes a template is built as that result.)
         keep_en = vars.expect_node;
         keep_ex = vars.expect;
-        // (…and so is the leaving `if` whose arms are templates: its arms read against it.)
-        seeded = (e.p.nodes[se!] is SString || (e.p.nodes[se!] is SIf && !semi && s#index == len(stmts) - 1)) && el_ex_format::interpolation_target(e, result) >= 0;
+        // (…and so is the leaving `if` or `match` whose arms are templates: its arms read against it.)
+        seeded = (e.p.nodes[se!] is SString || ((e.p.nodes[se!] is SIf || e.p.nodes[se!] is SMatch) && !semi && s#index == len(stmts) - 1)) && el_ex_format::interpolation_target(e, result) >= 0;
         if seeded {
           vars.expect = result;
           vars.expect_node = se!;
@@ -758,19 +768,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               diagnostics::fix_last_at(e.diags, "write `_ = ` before the call to drop the result on purpose", "", "functions · @F16", dr_at.line, dr_at.pos, 0, "_ = ");
             }
           }
-          // `@FR-H-Drop` (loft#2861) — a fresh value no structure owns dies at the end of the
-          // statement that discarded it: bound to a hidden local in a block of its own, marked
-          // as a name the user wrote, so the bind's own release runs there (`Parser::parse_block`).
-          if el_types::type_owns(e, t, []) && discards_a_fresh_value(e, x.code)
-              && (env_variable("LOFT_NO_DISCARD_SCOPE") ?? "") == "" {
-            // A construction's deps name only its own work ref, which the bind takes over.
-            construction = match el_ir::unspan(x.code) { NdBlock { block: cb } => len(cb) > 0 && cb[0].name == "Object", _ => false };
-            held = el_vars::create_unique(vars, "discard", if construction { el_types::without_deps(t) } else { t });
-            el_vars::mark_user_named(vars, held, "discard");
-            l += [el_ir::v_block([el_ir::v_set(held, x.code)], ir::TyVoid, "discard")];
-          } else {
-            l += [ir::NdDrop { inner: x.code }];
-          }
+          l += [held_discard(e, vars, x.code, t) ?? ir::NdDrop { inner: x.code }];
           // A function body whose tail was dropped — a `;`, or no declared result
           // (`@FR-F-Drop`) — answers nothing.
           if context == "return from block" {
@@ -903,6 +901,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   // A function body that ends in a jump is typed as its declared result, and so is a
   // generator's: what it answers is the iterator its `yield`s feed, not its last statement.
+  // A tail `[]` left no value behind: asked of the statement, a `;` after it dropping it.
+  if context == "return from block" && el_convert::refuse_empty_vector(e, tail_value(e, stmts), result) {
+    t = ir::TyNever;
+  }
   if context == "return from block" && t is TyNever && !(result is TyVoid) && !el_types::is_unknown(result) {
     t = result;
   }
@@ -995,7 +997,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `validate_convert` at a body's tail: a value no conversion brings to the declared result.
   if context == "return from block" && len(l) > 0 {
     // (A tuple is asked by `returned_tuple_misfit`, below.)
-    if el_convert::refuse_empty_vector(e, el_ex_literal::syntax_tail_lit(e, n), result) || !(el_types::base(t) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, t, result, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
+    if !(el_types::base(t) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, t, result, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
       t = result;
     }
   }
@@ -1059,6 +1061,13 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if ca != null {
           l = l[..-1] + [ca!];
           res_base = el_types::with_deps(el_types::base(result), el_types::deps(t));
+          res_base = match el_types::base(t) {
+            TyFunction { consts: own_fc } => match res_base {
+              TyFunction { args: rfa, result: rfr, dep: rfd } => ir::TyFunction { args: rfa, result: rfr, dep: rfd, consts: own_fc },
+              _ => res_base
+            },
+            _ => res_base
+          };
           t = if (t is TyOptional) || (result is TyOptional) { ir::TyOptional { inner: res_base } } else { res_base };
         } else {
           ctx_lbl = if context == "match_arm" { "a match arm" } else { context };
@@ -1130,16 +1139,20 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     td = heap_def(el_types::base(t));
     if defined && td >= 0 {
       rt = ir::TyReference { n: td, dep: [] };
+      // The copy is of a value that may be absent: `{ v = f(); v }` over an `S?` answers `S?`
+      // (`@FR-N-Join`).
+      absent = t is TyOptional;
       // The first pass types it as the owned copy the second lowers it to, so a bind takes no
       // borrow of the block's local (loft#2188).
       if e.first_pass {
-        t = rt;
+        t = if absent { ir::TyOptional { inner: rt } } else { rt };
       } else {
         w = el_vars::work_ref_p2(vars, rt);
         copy = if tv >= 0 { el_ex_return::copy_into_buffer(e, vars, l[-1] ?? ir::NdNull, tv, w, rt) } else { el_ex_copy::copy_arms(e, vars, l[-1] ?? ir::NdNull, w, td, ir::TyReference { n: td, dep: [w] }) };
         if copy != null {
           l[-1] = copy!;
-          t = el_vars::tp(vars, w);
+          wt = el_vars::tp(vars, w);
+          t = if absent { ir::TyOptional { inner: wt } } else { wt };
         } else {
           el::refuse(e, "a value block answering a record it builds from something other than a local");
         }
@@ -1500,7 +1513,9 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SBin { at, op, l, r } => el_ex_binary::binary(e, vars, at, op, l, r),
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
-    SStructLit { at: sla, name, member, via: slv, fields, base } => if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
+    SStructLit { at: sla, name, member, via: slv, fields, base } => if ends_with(slv, ".") {
+      el_ex_object::dot_variant_object(e, vars, sla, n, name, member, slv, fields, base)
+    } else if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else if el_ex_object::forward_literal(e, vars, name, member, sla) {
       el_ex_into::defer_forward_literal_fields(e, vars, name, fields);
@@ -1690,11 +1705,11 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         // (A narrow number's is the row its elements are stored by, which its alias has not.)
         vp_elem_kt = if vpt is TyInteger { el_schema::content_type(e, vpt) } else { el::def(e, vpd).known_type };
-        vp_vec_kt = el_schema::vector_type(e, vp_elem_kt);
+        vp_vec_kt = el_schema::text_list_type(e, vpt, el_types::elem_name(e, vpt), el_schema::vector_type(e, vp_elem_kt), el::pos_at(e, el::past_call(e, vpa)));
         vpcode = el::cl(e, "OpCastVectorFromText", [vptxt, ir::NdInt { n: vp_vec_kt }, ir::NdInt { n: 0 }]);
       }
       vpn = el_types::elem_name(e, vpt);
-      if vpn != "" && el_schema::wants_vector_def(e, vpn) {
+      if vpn != "" && el_schema::wants_vector_def(e, vpn, vpt) {
         el_schema::make_vector_def(e, vpt, vpn, el::pos_at(e, el::past_call(e, vpa)), true);
       }
       ex(vpcode, vpvec)
@@ -4147,7 +4162,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           kt_tv = el_schema::keyed_type(e, el_types::base(kcur));
           return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt_tv }])] }, ir::TyVoid);
         }
-        if match el_ir::unspan(x.code) { NdBlock { block: rnb } => rnb[0].name == "reduce" || rnb[0].name == "ncr", _ => false } {
+        // (…and a discharged call in a bare block, `x = { may(i)! }`.)
+        if match el_ex_deliver_exit::peel_tail_blocks(x.code) { NdBlock { block: rnb } => rnb[0].name == "reduce" || rnb[0].name == "ncr", _ => false } {
           el_vars::drop_use(vars, v);
           el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
           kt = el_schema::keyed_type(e, el_types::base(kcur));
@@ -4776,6 +4792,21 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
 // value on every path (`@FR-H-Move`'s first position): a call that is no projection, a
 // construction, a variable the value's own blocks set from a fresh value, an `if` whose arms
 // are.  Any other shape answers no and keeps the plain `drop` (loft#2861).
+// `@FR-H-Drop` (loft#2861) — a fresh value no structure owns dies at the end of the statement
+// that discarded it: `n`, of type `t`, bound to a hidden local in a block of its own, marked as a
+// name the user wrote, so the bind's own release runs there (`Parser::held_discard`).  Null where
+// it is not bound.
+pub fn held_discard(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::TypeT) -> ir::Node? {
+  if !el_types::type_owns(e, t, []) || !discards_a_fresh_value(e, n) || (env_variable("LOFT_NO_DISCARD_SCOPE") ?? "") != "" {
+    return null;
+  }
+  // A construction's deps name only its own work ref, which the bind takes over.
+  construction = match el_ir::unspan(n) { NdBlock { block: cb } => len(cb) > 0 && cb[0].name == "Object", _ => false };
+  held = el_vars::create_unique(vars, "discard", if construction { el_types::without_deps(t) } else { t });
+  el_vars::mark_user_named(vars, held, "discard");
+  el_ir::v_block([el_ir::v_set(held, n)], ir::TyVoid, "discard")
+}
+
 fn discards_a_fresh_value(e: el::El, n: ir::Node) -> boolean {
   set_fresh: vector<integer> = [];
   fresh_on_every_path(e, n, set_fresh)

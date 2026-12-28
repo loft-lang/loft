@@ -149,14 +149,13 @@ when elements are removed, inserted, or cleared through a helper or `&` link dur
 slice walk: the walk follows the element it gave last, while reordering (`sort`, `reverse`) under an
 active walk is refused ([formal/iteration.md](formal/iteration.md) `(I-Position)`).
 
-**Mutation guard:** Appending to a collection while iterating over it is a compile error:
+**Mutation guard:** Appending to a vector while iterating over it is a compile error:
 
 ```
 for e in v { v += [4]; }  // ERROR: Cannot add elements to 'v' while it is being iterated
 ```
 
-This protects a vector walk, which re-reads its length each step, against never ending, and
-a `hash`, `spatial` or `trie` walk, which would not see the record.
+This protects a vector walk, which re-reads its length each step, against never ending.
 
 Exceptions:
 - `e#remove` is safe and allowed — it adjusts the iterator position after removal, so every
@@ -165,6 +164,7 @@ Exceptions:
 - Field accesses are not blocked: `db.items += x` is allowed even if `db.items` is iterated via a local variable.
 - A `sorted` or an `index` may be added to: its walk resumes by key (below), so a record added
   past the walk's place is given in its turn and one added behind it is not.
+- A `hash`, a `spatial` or a `trie` may be added to: its walk does not give the new record.
 
 **A walk over a `sorted` or an `index` resumes by key.**  Its place is the key it gave last, so
 a write between two steps changes nothing it gives wrongly — whether the body makes it, a

@@ -132,6 +132,7 @@ fn install_declared(o: const lil_install::Options) -> integer {
       if r.problem != "" { failures += ["  {d.name}  {r.problem}"]; }
       all.installed += r.installed;
       all.there += r.there;
+      all.surface += r.surface;
     }
   }
   if len(all.installed) + len(all.there) > 0 { print(lil_install::report_text(all)); }

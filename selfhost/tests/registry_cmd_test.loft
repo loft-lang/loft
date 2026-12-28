@@ -301,3 +301,52 @@ fn test_an_address_that_names_a_text_list_is_not_read() {
   assert(lil_registry_cmd::run_install(["flat"], o) == 1 && !has(d, "flat-1.0.0"), "nothing installed");
   clear(d);
 }
+
+fn test_an_install_surfaces_a_missing_c_compiler_and_a_refused_native_library() {
+  d = room("native_surface");
+  // Package 1: `[c] shim` when no C compiler is available — install succeeds and reports why the shim did not build.
+  cdir = "{d}/made/cshim-0.1.0";
+  _ = mkdir_all("{cdir}/src");
+  _ = mkdir_all("{cdir}/c");
+  _ = file("{cdir}/loft.toml").write("[package]\nname = \"cshim\"\nversion = \"0.1.0\"\n\n[c]\nshim = \"c/add.c\"\n");
+  _ = file("{cdir}/src/cshim.loft").write("pub fn add(a: integer, b: integer) -> integer;\n#c \"c_add\"\n");
+  _ = file("{cdir}/c/add.c").write("long long c_add(long long a, long long b) {{ return a + b; }}\n");
+  cat = pack(d, "cshim-0.1.0");
+  cb = read_bytes(cat) ?? [];
+  cver = "\"0.1.0\": {{\"url\": \"file://{cat}\", \"sha256\": \"{lil_integrity::sha256_hex(cb)}\", \"size\": {len(cb)}, \"loft\": \"\", \"published\": \"2026-01-01\"}}";
+
+  // Package 2: `[library] native` — install succeeds and surfaces that a package's own native library cannot be used.
+  ndir = "{d}/made/oldnat-0.2.0";
+  _ = mkdir_all("{ndir}/src");
+  _ = file("{ndir}/loft.toml").write("[package]\nname = \"oldnat\"\nversion = \"0.2.0\"\n\n[library]\nnative = \"oldnat_ext\"\n");
+  _ = file("{ndir}/src/oldnat.loft").write("pub fn hi() -> integer {{ 1 }}\n");
+  nat = pack(d, "oldnat-0.2.0");
+  nb = read_bytes(nat) ?? [];
+  nver = "\"0.2.0\": {{\"url\": \"file://{nat}\", \"sha256\": \"{lil_integrity::sha256_hex(nb)}\", \"size\": {len(nb)}, \"loft\": \"\", \"published\": \"2026-01-01\"}}";
+
+  serve(d, "\"cshim\": {{\"versions\": {{{cver}}}}}, \"oldnat\": {{\"versions\": {{{nver}}}}}");
+  o = options(d);
+  o.cc = "";
+  src = lil_install::source(o);
+
+  rc = lil_install::install_one(src, "cshim", "", o);
+  tc = lil_install::report_text(rc);
+  assert(rc.problem == "" && has(d, "cshim-0.1.0"), "shim package still installs: {rc.problem}");
+  assert(tc.contains("Native:") && tc.contains("C shim NOT built") && tc.contains("needs a C compiler") && tc.contains("`use cshim` will report it again"), "missing C compiler surfaced: {tc}");
+
+  o2 = options(d);
+  o2.cc = "/no/such/compiler/cc";
+  _ = mkdir_all("{d}/home2");
+  o2.home = "{d}/home2";
+  o2.lock_path = "{d}/project/loft2.lock";
+  src2 = lil_install::source(o2);
+  rc2 = lil_install::install_one(src2, "cshim", "", o2);
+  tc2 = lil_install::report_text(rc2);
+  assert(rc2.problem == "" && tc2.contains("needs a C compiler") && tc2.contains("/no/such/compiler/cc"), "unrunnable CC surfaced: {tc2}");
+
+  rn = lil_install::install_one(src, "oldnat", "", o);
+  tn = lil_install::report_text(rn);
+  assert(rn.problem == "" && has(d, "oldnat-0.2.0"), "refused-native package installs: {rn.problem}");
+  assert(tn.contains("Native:") && tn.contains("oldnat 0.2.0: not usable — a package's own native library (`[library] native`, `[native] crate`) is no longer loaded"), "refused native library surfaced: {tn}");
+  clear(d);
+}

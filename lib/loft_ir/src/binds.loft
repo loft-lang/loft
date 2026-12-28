@@ -955,8 +955,8 @@ fn is_hidden_buf_arg(b: ir::Bundle, d: integer, f: ir::Function, v: integer, s1:
 // may be `v` exactly when the value reads `v`.  The answer orders the displaced store's release
 // after every read of it the value makes (`@FR-O-Detach`): a value that may name it is copied
 // into a fresh store, not into `v`'s own in place.
-fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
-  rhs_base = own::base_of(own::ownership_of(b, ops, d, value));
+fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  rhs_base = own::base_of(own::ownership_of_with(b, ops, d, value, defs));
   if rhs_base == null {
     false
   } else if rhs_base == own::MAX {
@@ -1076,7 +1076,7 @@ pub fn projects_from_choice(b: ir::Bundle, value: ir::Node) -> boolean {
 // checked and counts either way.
 pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> boolean {
   root = projected_source(b, value, nullable_reads);
-  root != null && is_value_choice(root!) && env_variable("LOFT_NO_CHOICE_PLACE") == null
+  root != null && is_value_choice(b, root!) && env_variable("LOFT_NO_CHOICE_PLACE") == null
 }
 
 // What the projections of `value` are read out of: the first node below them that is none.  Null
@@ -1133,14 +1133,27 @@ pub fn borrowing_unwrap(node: ir::Node) -> ir::Node? {
   }
 }
 
-// An `if`, or a value block that ends in one (a `??`, a `match`).
+// An `if`, or a value block that ends in one (a `??`, a `match`).  Statements spliced in front of
+// it are not the value: the scan writes the null of a literal arm's temporary there.  Nor is a
+// release after it, of a temporary the choice's own operands took (`f(mk()) ?? d`).
+// `LOFT_NO_SPLICED_CHOICE=1` reads the last statement whatever it is.
 #recursive "the tail of a block"
-fn is_value_choice(node: ir::Node) -> boolean {
+fn is_value_choice(b: ir::Bundle, node: ir::Node) -> boolean {
   match unspan_node(node) {
     NdIf { cond: _ } => true,
+    NdInsert { items } => {
+      len(items) > 0 && is_value_choice(b, items[len(items) - 1]!) && env_variable("LOFT_NO_SPLICED_CHOICE") == null
+    },
     NdBlock { block } => {
       ops = block[0]!.operators;
-      len(ops) > 0 && is_value_choice(ops[len(ops) - 1]!)
+      at = len(ops) - 1;
+      if env_variable("LOFT_NO_SPLICED_CHOICE") == null {
+        #decreases at + 1
+        while at >= 0 && own::is_release_statement(b, ops[at]!) {
+          at -= 1;
+        }
+      }
+      at >= 0 && is_value_choice(b, ops[at]!)
     },
     _ => false
   }
@@ -1616,7 +1629,7 @@ fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: 
   if skip_discharge && block_hands_over_its_own(b, ops, defs, d, f, value) {
     return null;
   }
-  own::named_join_base(own::ownership_of(b, ops, d, value))
+  own::named_join_base(own::ownership_of_with(b, ops, d, value, defs))
 }
 
 // A block hands over its own store (`@FR-O-Move`) when its value is a
@@ -1697,7 +1710,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if reference && (value is NdTupleGet) && no_deps && owner_witness(f, v) == null {
     return false;
   }
-  if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of(b, ops, d, value)) != null {
+  if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of_with(b, ops, d, value, defs)) != null {
     return true;
   }
   ret_ref_callref = match u {
@@ -2357,8 +2370,23 @@ fn walk_live_scan(b: ir::Bundle, n: ir::Node, buf: integer, mint: integer, st: L
       st.written = true;
     }
   }
-  for ch in children(n) {
-    walk_live_scan(b, ch, buf, mint, st);
+  match n {
+    NdSpan { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdCall { args: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdCallRef { args: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_live_scan(b, kid, buf, mint, st); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_live_scan(b, kid, buf, mint, st); },
+    NdInsert { items: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdTuple { items: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdParallel { arms: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdSet { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdReturn { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdDrop { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdYield { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdTuplePut { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdIf { cond: when, t: yes, f: no } => { walk_live_scan(b, when, buf, mint, st); walk_live_scan(b, yes, buf, mint, st); walk_live_scan(b, no, buf, mint, st); },
+    NdIter { create: made, next: walked, init: start } => { walk_live_scan(b, made, buf, mint, st); walk_live_scan(b, walked, buf, mint, st); walk_live_scan(b, start, buf, mint, st); },
+    _ => {}
   }
 }
 
@@ -2422,6 +2450,19 @@ fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
+// The buffer a call of `f` is handed for its ANSWER, or -1: the variable at `f`'s hidden return
+// buffer, where that is the call's last argument.  The work buffers a call is handed
+// (`@FR-R-WorkBuffer`) stand after the return buffer and never hold the answer, so of a call
+// given one this answers nothing: read as the answer's store, a work buffer lost the one
+// release its caller owes it (`@FR-O-Complete`, loft#3250).
+pub fn answer_buffer(b: ir::Bundle, f: integer, args: vector<ir::Node>) -> integer {
+  at = hidden_return_buffer_attr(def(b, f)) ?? -1;
+  if at < 0 || at + 1 != len(args) {
+    return -1;
+  }
+  match unspan_node(args[at]!) { NdVar { n } => n, _ => -1 }
+}
+
 // The exit walk of `answers_live_buffer`: does exit `v` answer `buf` (or null when `nullable`)?
 fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node, nullable: boolean = false) -> boolean {
   if is_null_ref(b, v) {
@@ -2456,7 +2497,7 @@ fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: v
         zero = match unspan_node(args[1] ?? ir::NdNull) { NdInt { n } => n == 0, _ => false };
         len(args) >= 2 && zero && exit_answers(b, buf, assigns, seen, active, args[0]!, nullable)
       } else if nm.starts_with("n_") {
-        if len(args) == 0 || !is_var_node(args[len(args) - 1]!, buf) {
+        if answer_buffer(b, f, args) != buf {
           return false;
         }
         for i in 0..len(args) - 1 {
@@ -2506,8 +2547,23 @@ fn assigned_heap_reading(n: ir::Node, names: vector<integer>, f: ir::Function) -
     },
     _ => {}
   }
-  for ch in children(n) {
-    out += assigned_heap_reading(ch, names, f);
+  match n {
+    NdSpan { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdCall { args: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdCallRef { args: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { out += assigned_heap_reading(kid, names, f); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { out += assigned_heap_reading(kid, names, f); },
+    NdInsert { items: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdTuple { items: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdParallel { arms: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdSet { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdReturn { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdDrop { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdYield { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdTuplePut { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdIf { cond: when, t: yes, f: no } => { out += assigned_heap_reading(when, names, f); out += assigned_heap_reading(yes, names, f); out += assigned_heap_reading(no, names, f); },
+    NdIter { create: made, next: walked, init: start } => { out += assigned_heap_reading(made, names, f); out += assigned_heap_reading(walked, names, f); out += assigned_heap_reading(start, names, f); },
+    _ => {}
   }
   out
 }
@@ -2553,10 +2609,23 @@ fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -
   if hit {
     return true;
   }
-  for ch in children(n) {
-    if hands_out(b, ch, buf, names) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdCall { args: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if hands_out(b, kid, buf, names) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if hands_out(b, kid, buf, names) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdSet { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdReturn { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdDrop { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdYield { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdTuplePut { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if hands_out(b, when, buf, names) { return true; } if hands_out(b, yes, buf, names) { return true; } if hands_out(b, no, buf, names) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if hands_out(b, made, buf, names) { return true; } if hands_out(b, walked, buf, names) { return true; } if hands_out(b, start, buf, names) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2836,8 +2905,23 @@ fn view_binds(b: ir::Bundle, n: ir::Node, ws: &vector<integer>, roots: &vector<i
     },
     _ => {}
   }
-  for c in children(n) {
-    view_binds(b, c, ws, roots);
+  match n {
+    NdSpan { inner } => { view_binds(b, inner, ws, roots); },
+    NdCall { args } => for kid in args { view_binds(b, kid, ws, roots); },
+    NdCallRef { args } => for kid in args { view_binds(b, kid, ws, roots); },
+    NdBlock { block } => for kid in block[0]!.operators { view_binds(b, kid, ws, roots); },
+    NdLoop { block } => for kid in block[0]!.operators { view_binds(b, kid, ws, roots); },
+    NdInsert { items } => for kid in items { view_binds(b, kid, ws, roots); },
+    NdTuple { items } => for kid in items { view_binds(b, kid, ws, roots); },
+    NdParallel { arms } => for kid in arms { view_binds(b, kid, ws, roots); },
+    NdSet { inner } => { view_binds(b, inner, ws, roots); },
+    NdReturn { inner } => { view_binds(b, inner, ws, roots); },
+    NdDrop { inner } => { view_binds(b, inner, ws, roots); },
+    NdYield { inner } => { view_binds(b, inner, ws, roots); },
+    NdTuplePut { inner } => { view_binds(b, inner, ws, roots); },
+    NdIf { cond: when, t: yes, f: no } => { view_binds(b, when, ws, roots); view_binds(b, yes, ws, roots); view_binds(b, no, ws, roots); },
+    NdIter { create, next, init } => { view_binds(b, create, ws, roots); view_binds(b, next, ws, roots); view_binds(b, init, ws, roots); },
+    _ => {}
   }
 }
 
@@ -2877,23 +2961,40 @@ pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
 // Is every value function `d` binds to `v` a
 // null or a borrow of another binding (`Own::Borrowed`)?  Then `v` never holds a store of its own.
 fn only_null_or_borrowed(b: ir::Bundle, ops: own::Ops, d: integer, v: integer) -> boolean {
-  !binds_an_owner(b, ops, d, v, b.data.definitions[d]!.code[0] ?? ir::NdNull)
+  def_d = &b.data.definitions[d]!;
+  if len(def_d.code) == 0 {
+    return true;
+  }
+  !binds_an_owner(b, ops, own::function_defs(b, d, ops), d, v, def_d.code[0]!)
 }
 
 // The walk of `only_null_or_borrowed`: a `Set(v, value)` whose value is neither null nor a borrow.
-fn binds_an_owner(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, n: ir::Node) -> boolean {
+fn binds_an_owner(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, v: integer, n: ir::Node) -> boolean {
   match n {
     NdSet { var, inner } => {
-      if var == v && !is_null_value(b, inner) && !own::is_borrowed(own::ownership_of(b, ops, d, inner)) {
+      if var == v && !is_null_value(b, inner) && !own::is_borrowed(own::ownership_of_with(b, ops, d, inner, defs)) {
         return true;
       }
     },
     _ => {}
   }
-  for c in children(n) {
-    if binds_an_owner(b, ops, d, v, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdSet { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdReturn { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdDrop { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdYield { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_an_owner(b, ops, defs, d, v, when) { return true; } if binds_an_owner(b, ops, defs, d, v, yes) { return true; } if binds_an_owner(b, ops, defs, d, v, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if binds_an_owner(b, ops, defs, d, v, made) { return true; } if binds_an_owner(b, ops, defs, d, v, walked) { return true; } if binds_an_owner(b, ops, defs, d, v, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -3061,16 +3162,36 @@ pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
       if block[0]!.name != "ncc" {
         return false;
       }
-      for op in block[0]!.operators {
-        t = match unspan_node(op) { NdSet { var } => var, _ => -1 };
-        if t >= 0 && in_range(f, t) && f.variables[t]!.join_moved {
-          return true;
-        }
-      }
-      false
+      t = coalesce_holder(block[0]!.operators);
+      t >= 0 && in_range(f, t) && f.variables[t]!.join_moved
     },
     _ => false
   }
+}
+
+// The temporary an "ncc" block holds its subject in: what the present arm of its closing `if`
+// answers.  Read there and not off the statement that binds it, which is one `Set`, or a branch
+// with a `Set` in each arm once the bind is written out (loft#3177).  A block whose close names no
+// variable is read by its first `Set`; -1 with neither, and the caller then treats the block as
+// one that holds nothing.
+pub fn coalesce_holder(ops: vector<ir::Node>) -> integer {
+  if len(ops) == 0 {
+    return -1;
+  }
+  match unspan_node(ops[len(ops) - 1]!) {
+    NdIf { t } => match unspan_node(t) {
+      NdVar { n } => return n,
+      _ => {}
+    },
+    _ => {}
+  }
+  for op in ops {
+    match unspan_node(op) {
+      NdSet { var } => return var,
+      _ => {}
+    }
+  }
+  -1
 }
 
 // The record a runtime JOIN bind copies into: a heap
@@ -3916,8 +4037,8 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   tp = var.type_def[0] ?? ir::TyVoid;
   s1 = s1_substituted(b, v, value);
   reads_v = reads_var(value, v);
-  rhs_base = own::base_of(own::ownership_of(b, own_ops, d, value));
-  alias_v = rhs_may_alias_v(b, own_ops, d, f, v, value);
+  rhs_base = own::base_of(own::ownership_of_with(b, own_ops, d, value, defs));
+  alias_v = rhs_may_alias_v(b, own_ops, defs, d, f, v, value);
   entry_w = entry_witness(f, v);
   owned_r = owned_ref(b, own_ops, d, f, v, value);
   // An argument frees what it displaces only with an entry witness: a renamed return buffer

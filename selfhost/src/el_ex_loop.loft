@@ -592,9 +592,10 @@ fn name_loop_source(e: el::El, vars: el_vars::Vars, id: text, x: Ex) -> ir::Node
       return null;
     }
   }
-  v = el_vars::add_variable(vars, "{id}#source", x.tp, el_vars::Written);
+  source_t = el_ex_vector::viewing_its_holder(e, x.code, x.tp);
+  v = el_vars::add_variable(vars, "{id}#source", source_t, el_vars::Written);
   if !e.first_pass {
-    el_vars::set_var_type(vars, v, x.tp);
+    el_vars::set_var_type(vars, v, source_t);
   }
   el_vars::set_defined(vars, v);
   el_ir::v_set(v, x.code)
@@ -1114,7 +1115,8 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
     el_yield_fn::refuse_yielded_closure_holder(e, vars, fv, step);
     return ex(ir::NdYield { inner: el_yield_fn::yield_owned_closure(e, vars, fv) }, ir::TyVoid);
   }
-  if step is TyReference || el_types::struct_enum_def(step) >= 0 || step is TyVector || step is TyTuple {
+  handed = el_types::base(step);
+  if handed is TyReference || el_types::struct_enum_def(handed) >= 0 || handed is TyVector || handed is TyTuple {
     owned = yield_owned_item(e, vars, v!, x.tp, step);
     if owned == null {
       return ex(ir::NdNull, ir::TyVoid);
@@ -1127,6 +1129,9 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
 // (`exists` — an instance settling a copy its template made: whether the value is fresh was decided
 // there, where its type still named the place it was read from.)
 pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT, exists: boolean = false) -> ir::Node? {
+  if step is TyOptional {
+    return yield_owned_item(e, vars, v, tp, el_types::base(step), exists);
+  }
   if step is TyReference || el_types::struct_enum_def(step) >= 0 {
     return yield_owned_record(e, vars, v, tp, step, exists);
   }
@@ -1149,8 +1154,15 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
     o = el_vars::create_unique(vars, "yieldcopy", el_types::without_deps(step));
     el_vars::set_defined(vars, o);
     ops = el_ex_literal::literal_store(e, vars, o, rows!);
+    own_vec = ir::TyVector { inner: elm, dep: [o] };
+    // (An absent vector stays absent: appended, it would become the empty one.  The replace
+    // carries the absence over and reads the source once, `@FR-L-Null`.)
+    if tp is TyOptional {
+      ops += [el::cl(e, "OpReplaceVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
+      return el_ir::v_block(ops, ir::TyOptional { inner: own_vec }, "yield_copy");
+    }
     ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
-    return el_ir::v_block(ops, ir::TyVector { inner: elm, dep: [o] }, "yield_copy");
+    return el_ir::v_block(ops, own_vec, "yield_copy");
   }
   if step is TyTuple {
     elems = match el_types::base(step) { TyTuple { elems: te } => te, _ => [] };
@@ -1385,7 +1397,7 @@ fn par_text(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, loo
   }
   int_t = el_ex_base::count_type(e);
   // (`vector_def` of the element, early and on both passes, where `par` was read.)
-  if el::def_nr(e, "main_vector<{nm}>") < 0 {
+  if el_schema::wrapper_def_of(e, ct, nm) < 0 {
     ptok = match e.p.nodes[par] { SPar { at: pat } => pat, _ => 0 };
     el_schema::make_vector_def(e, ct, nm, el::pos_at(e, ptok + 1), true);
   }
@@ -1487,7 +1499,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
   // `par` loop, `n_hash_unsorted` — minted ahead of the vector, on both passes.)
   scratch = if ct is TyHash { el_vars::create_unique(vars, "hash_scratch", elem) } else { -1 };
   el_vars::set_walk_scratch(vars, scratch);
-  if el_schema::wants_vector_def(e, nm) {
+  if el_schema::wants_vector_def(e, nm, ir::TyReference { n: el_d, dep: [] }) {
     ptok = match e.p.nodes[par] { SPar { at: pat } => pat, _ => 0 };
     el_schema::make_vector_def(e, ir::TyReference { n: el_d, dep: [] }, nm, el::pos_at(e, ptok + 1), true);
   }
@@ -1563,7 +1575,7 @@ pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir
   elem = ir::TyReference { n: if kd < 0 { 0 } else { kd }, dep: [] };
   cat = match e.p.nodes[n] { SComprehension { at } => at, _ => 0 };
   nm = if kd < 0 { "" } else { el_types::elem_name(e, elem) };
-  if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm) {
+  if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm, elem) {
     el_schema::make_vector_def(e, elem, nm, el::pos_at(e, cat - 1), true);
   }
   out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: elem, dep: [] });
@@ -2157,6 +2169,22 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   conv_body = b.code;
   // (A body whose value is converted is no constant fill: what is pushed is not what is written.)
   converted = false;
+  // `@FR-L-Null-Tag`: a body that answers `S?` — or, into a declared `vector<S?>`, an `S` or a
+  // null — is laid into the tagged slot, tag and payload.
+  tag_syn = -1;
+  if el_types::is_unknown(declared) || (declared is TyVoid) {
+    slot_t = el_types::inferred_element(e, in_t);
+    if is_nullable_wrapper(e, slot_t) && !is_nullable_wrapper(e, in_t) {
+      in_t = slot_t;
+      tag_syn = el_types::struct_enum_def(slot_t);
+    }
+  } else if is_nullable_wrapper(e, declared) && !is_nullable_wrapper(e, in_t) {
+    dsyn = el_types::struct_enum_def(declared);
+    if b.tp is TyNull || struct_ref(e, el_types::base(in_t)) == el_ex_into::nullable_payload(e, dsyn) {
+      in_t = declared;
+      tag_syn = dsyn;
+    }
+  }
   if !el_types::is_unknown(declared) && !(declared is TyVoid) {
     if el_types::base(declared) is TyInteger && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
@@ -2173,13 +2201,15 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   push = el_ex_literal::push_op(in_t);
   // A body that does not vary with the loop variable IS a fill (loft#884):
-  // `try_const_fill_comprehension`, carried for a local bound to `[for _ in lo..hi { K }]`:
-  // the constant pushed once and copied `till - from` times (`OpAppendCopy`).
+  // `try_const_fill_comprehension`, carried for a plain value or local bound to
+  // `[for _ in lo..hi { K }]` that does not read itself: the constant pushed once and copied
+  // `till - from` times (`OpAppendCopy`).
   fill_count = -1;
   fill_lo = -1;
   fill_incl = false;
   fill_zero = false;
-  if v >= 0 && !as_value && !starts_with(el_vars::label(vars, v), "_") && push != "" && ranged && filter == null && !converted && constant_body(e, b.code, b.tp) {
+  can_fill_dest = v >= 0 && !append && (as_value || (!starts_with(el_vars::label(vars, v), "_") && !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, v))));
+  if can_fill_dest && push != "" && ranged && filter == null && !converted && constant_body(e, b.code, b.tp) {
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
         if lo != null && hi != null {
@@ -2198,14 +2228,15 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // a record is, inside a `tuple_elem_set` block.)
   made_d = match in_t {
     TyReference { n: mdn, dep: _ } => if el::def(e, mdn).def_type == el::DT_STRUCT && (!el::def(e, mdn).name.starts_with("__") || el::def(e, mdn).name.starts_with("__tuple<")) { mdn } else { -1 },
-    TyEnum { n: men, is_ref: mer, dep: _ } => if mer && !is_nullable_wrapper(e, in_t) { men } else { -1 },
+    // (`@FR-L-Null-Tag`: an element read back is a slot already, copied tag and payload.)
+    TyEnum { n: men, is_ref: mer, dep: _ } => if mer && tag_syn < 0 { men } else { -1 },
     _ => -1
   };
   // (So is a vector element: its handle zeroed, the body's vector copied in, `OpCopyRecord` —
   // a `vector<τ>?` one too, the shape asked of its base, `@FR-N-Shape`.)
   made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
   made_narrow = push == "" && el_types::base(in_t) is TyInteger;
-  made = (in_t is TyText || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
+  made = tag_syn >= 0 || (in_t is TyText || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
   // (So is a TUPLE element: the body into `_comp_N`, each member written at its offset in the
   // element's `__tuple<…>` record, `tuple_elem_set`.)
   tup_elems = match in_t { TyTuple { elems: tues } => tues, _ => [] };
@@ -2298,7 +2329,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // (A fill runs no loop and mints no `_comp_N`; nor does a constant empty range, which
   // `try_const_unroll_comprehension` builds as the empty vector before the loop is made.)
-  comp_slot_tp = if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if in_t is TyText || made_vec { b.tp } else { rec_t };
+  comp_slot_tp = if tag_syn >= 0 {
+    ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, tag_syn), dep: el_types::deps(b.tp) } }
+  } else if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if in_t is TyText || made_vec { b.tp } else { rec_t };
   comp = if fill_count >= 0 || (ranged && rw != null && rw!.empty) { -1 } else { el_vars::create_unique(vars, "comp", comp_slot_tp) };
   r = rows!;
   had_store = v >= 0 && !append && len(el_types::deps(el_vars::tp(vars, v))) > 0;
@@ -2373,7 +2406,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), tfs_c!, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
     ek = ir::NdInt { n: el_ex_base::made_row(e, r) };
-    wr = if in_t is TyText {
+    wr = if tag_syn >= 0 {
+      ir::NdInsert { items: el_ex_into::nullable_slot_write(e, vars, tag_syn, ir::NdVar { n: celm }, ir::NdVar { n: comp }, fresh: true) }
+    } else if in_t is TyText {
       el::cl(e, "OpSetText", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdVar { n: comp }])
     } else if made_narrow {
       el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp })
@@ -2383,7 +2418,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       if el::def(e, made_d).name.starts_with("__tuple<") { el_ir::v_block([mcp], ir::TyVoid, "tuple_elem_set") } else { mcp }
     };
     // (A record body answers its record: the body's block is typed without the work ref.)
-    body_code = if made_narrow { cbody_code } else { b_code };
+    // (A body that is a null alone answers the null record: every slot is absent.)
+    body_code = if made_narrow { cbody_code } else if tag_syn >= 0 && b.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { b_code };
     if made_d >= 0 {
       match b_code {
         NdBlock { block } => {
@@ -3084,6 +3120,15 @@ fn combinator_self_snapshot(e: el::El, vars: el_vars::Vars, parts: &vector<ir::N
   snap
 }
 
+// Does an accumulator of this type live in a store of its own?  A record, a collection, and a tuple
+// one of whose members is a text or lives in a store: `(integer, text)` folds as its record does.
+fn folds_in_store(t: ir::TypeT) -> boolean {
+  match t {
+    TyTuple { elems } => len([for m in elems if el_types::base(m) is TyText || folds_in_store(el_types::base(m)) { 1 }]) > 0,
+    _ => el_types::is_heap_record(t) || el_types::is_collection(t)
+  }
+}
+
 // `Parser::reduce_is_special`: scalar and `text` accumulators fold in place; heap accumulators
 // (`struct`, `vector`, …) route to the stdlib's generic `reduce<T, U>` unless open on a type var.
 // The accumulator is the one the fold names: the init's type, or the callback's first parameter
@@ -3095,7 +3140,7 @@ pub fn reduce_is_special(e: el::El, types: vector<ir::TypeT>) -> boolean {
   init = types[1]!;
   if !el_types::is_unknown(init) {
     ab0 = el_types::base(init);
-    if !(el_types::is_heap_record(ab0) || el_types::is_collection(ab0)) || ab0 is TyText {
+    if !folds_in_store(ab0) {
       return true;
     }
     return el_types::type_var(e, ab0) >= 0;
@@ -3104,7 +3149,7 @@ pub fn reduce_is_special(e: el::El, types: vector<ir::TypeT>) -> boolean {
   match fbase {
     TyFunction { args } => if len(args) > 0 {
       ab1 = el_types::base(args[0]!);
-      if !(el_types::is_heap_record(ab1) || el_types::is_collection(ab1)) || ab1 is TyText {
+      if !folds_in_store(ab1) {
         return true;
       }
       return el_types::type_var(e, ab1) >= 0;
@@ -3279,7 +3324,18 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   // A text accumulator is a function-scope work buffer from the second pass's own sequence, so
   // the block that answers it never outlives it (loft#951); a keyed one a function-scope
   // `__kvb_N` work ref, a keyed collection having no wrapper record to hand out (loft#703).
-  acc = if (ab is TyText) { el_vars::work_text_p2(vars) } else if keyed_kind(ab) { el_vars::work_keyed(vars, acc_type) } else { el_vars::create_unique(vars, "reduce_acc", acc_type) };
+  boxed_td = if unboxes_stored_tuple(e, fn_ret, acc_type) {
+    match el_types::base(fn_ret) { TyReference { n: rtd } => rtd, _ => -1 }
+  } else {
+    -1
+  };
+  boxed_elems: vector<ir::TypeT> = if boxed_td >= 0 {
+    match ab { TyTuple { elems: bte } => bte, _ => [for ba in el::def(e, boxed_td).attributes { ba.typedef[0] ?? ir::TyVoid }] }
+  } else {
+    []
+  };
+  acc_store_tp = if boxed_td >= 0 { ir::TyReference { n: boxed_td, dep: [] } } else { acc_type };
+  acc = if (ab is TyText) { el_vars::work_text_p2(vars) } else if keyed_kind(ab) { el_vars::work_keyed(vars, acc_type) } else { el_vars::create_unique(vars, "reduce_acc", acc_store_tp) };
   el_vars::set_defined(vars, acc);
   int_t = count_type(e);
   in_type0 = match el_types::base(types[0]!) {
@@ -3397,23 +3453,28 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   is_tup_elem = (in_b is TyVector) && !(in_elem is TyOptional) && (in_elem is TyTuple);
   rtub: Ex? = if is_tup_elem { el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, el_types::tuple_def_of(e, match in_elem { TyTuple { elems: rte2 } => rte2, _ => [] }), match in_elem { TyTuple { elems: rte3 } => rte3, _ => [] }) } else { null };
   elem_arg = if rtub != null { rtub!.code } else { ir::NdVar { n: elm_v } };
+  acc_arg: ir::Node = if boxed_td >= 0 {
+    el_ex_tuple::read_stored_tuple_var(e, vars, acc, boxed_td, boxed_elems) ?? ir::NdVar { n: acc }
+  } else {
+    ir::NdVar { n: acc }
+  };
   fcall0 = if fv >= 0 {
-    ir::NdCallRef { var: fv, args: [ir::NdVar { n: acc }, elem_arg] }
+    ir::NdCallRef { var: fv, args: [acc_arg, elem_arg] }
   } else if len(el::def(e, d).attributes) == 2 && !text_acc && !(el::def(e, d).attributes[0]!.typedef[0] is TyRefVar) && !(el::def(e, d).attributes[1]!.typedef[0] is TyRefVar) {
-    ir::NdCall { def_nr: d, args: [ir::NdVar { n: acc }, elem_arg] }
+    ir::NdCall { def_nr: d, args: [acc_arg, elem_arg] }
   } else {
     // (The fold's per-step call of a named callback: a callee answering a heap value takes the
     // hidden buffers an ordinary call site fills, through `call_args` — loft#945.)
     vars.call_at = at;
     vars.call_tok = at;
-    fcr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: acc }, elem_arg], [acc_type, if rtub != null { rtub!.tp } else { elm_t }], callback: true);
+    fcr = el_ex_call::call_args(e, vars, d, [acc_arg, elem_arg], [acc_type, if rtub != null { rtub!.tp } else { elm_t }], callback: true);
     vars.call_at = -2;
     if fcr == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     fcr!.code
   };
-  fcall = if !el_types::is_equal(e, el_types::without_deps(fn_ret), acc_type) && !heap_acc {
+  fcall = if boxed_td < 0 && !el_types::is_equal(e, el_types::without_deps(fn_ret), acc_type) && !heap_acc {
     el_convert::convert(e, vars, fcall0, fn_ret, acc_type, false)
   } else {
     fcall0
@@ -3442,7 +3503,19 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   }
   steps: vector<ir::Node> = [for_next, break_if_null, ir::NdInsert { items: keep_red }, fstep];
   ops: vector<ir::Node> = [];
-  if (ab is TyVector) {
+  if boxed_td >= 0 {
+    db_tp_b = el::def(e, boxed_td).known_type;
+    ops = [el_ir::v_set(acc, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp_b }])];
+    tfs_b = el_ex_object::tuple_field_set(e, vars, boxed_elems, ir::NdVar { n: acc }, 0, init_code, types[1]!, "tuple_field_set");
+    if tfs_b == null {
+      el::refuse(e, "a `reduce` into an unsupported tuple accumulator");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    match tfs_b! {
+      NdBlock { block: tb0 } => { ops += tb0[0].operators; },
+      _ => { ops += [tfs_b!]; }
+    }
+  } else if (ab is TyVector) {
     velm = match ab { TyVector { inner: vei } => vei, _ => ir::TyVoid };
     vrows0 = el_ex_base::vector_rows(e, velm, 0, true);
     if vrows0 == null {
@@ -3498,6 +3571,15 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     ops += [el::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el::cl(e, "OpNullRefSentinel", []))];
   }
   ops += [ir::NdVar { n: acc }];
+  if boxed_td >= 0 {
+    reduce_block = el_ir::v_block(ops, acc_store_tp, "reduce");
+    ub_red = el_ex_tuple::unbox_tuple_dbref(e, vars, reduce_block, boxed_td, boxed_elems, pass2_only: true);
+    if ub_red == null {
+      el::refuse(e, "a `reduce` whose boxed tuple accumulator cannot be unboxed");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    return ub_red!;
+  }
   ex(el_ir::v_block(ops, acc_type, "reduce"), acc_type)
 }
 

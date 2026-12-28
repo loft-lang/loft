@@ -179,6 +179,28 @@ pub struct PlacedImport {
 
 // Transient per-file / placed metadata carried beside a `.store` bundle (`<path>.placed`)
 // between `lil_elab`, `lil_middle`, and `cgen` so `ir.loft`'s store schema stays unchanged.
+// When and how a function's text answer got a buffer of its caller's after the second pass
+// (`data::LateText`): the round of `el_tret::promote_text_returns` that gave it, from 1, the
+// buffer's place among the parameters, and the parameters the answer borrowed before.  A function
+// placed from its header waits without the buffer (`withheld`) until that round.
+pub struct LateText {
+  pub d: integer,
+  pub round: integer,
+  pub attr: integer,
+  pub borrows: vector<integer>,
+  pub withheld: boolean,
+  pub buffer: vector<ir::Attribute>,
+  pub full: vector<ir::TypeT>,
+}
+
+// A template's body before a call in it took a late text buffer: its instances were made from
+// that body, so its header holds it (`Data::templates_before_late_text`).
+pub struct TemplateBody {
+  pub d: integer,
+  pub code: vector<ir::Node>,
+  pub variables: ir::Function,
+}
+
 pub struct PlacedState {
   pub per_file: boolean,
   pub scoped: boolean,
@@ -203,6 +225,70 @@ pub struct PlacedState {
   // The functions a body other files' units copy names (`Data::copied_callees`): private or not,
   // another unit calls them.
   pub copied_callees: vector<integer>,
+  pub late_text: vector<LateText>,
+  // No stage file holds these: a header the middle tool writes has a template's body with the
+  // buffers in its calls, which answers the same and numbers an instance's variables otherwise.
+  pub templates_before: vector<TemplateBody>,
+}
+
+// `LateText::encode`: `<round> <place> <borrowed parameter>…`, "" for a function that has none.
+pub fn late_text_fact(st: PlacedState, d: integer) -> text {
+  for lt in st.late_text {
+    if lt.d == d {
+      return [for n in [lt.round, lt.attr] + lt.borrows { "{n}" }].join(" ");
+    }
+  }
+  ""
+}
+
+// `Data::withhold_late_text`: take the late buffer the header's answer `fact` names off the
+// declaration of `d`: the whole build's second pass read `d`'s callers before `d` had it.
+pub fn withhold_late_text(b: ir::Bundle, st: PlacedState, d: integer, fact: text) {
+  ns = parse_ints(fact);
+  def = b.data.definitions[d]!;
+  if len(ns) < 2 || ns[1]! >= len(def.attributes) || late_text_fact(st, d) != "" {
+    return;
+  }
+  k = ns[1]!;
+  borrows = [for n in ns if n#index > 1 { n }];
+  st.late_text += [LateText {
+    d: d,
+    round: ns[0]!,
+    attr: k,
+    borrows: borrows,
+    withheld: true,
+    buffer: [def.attributes[k]!],
+    full: def.returned
+  }];
+  plain = ir::TyText { dep: borrows };
+  b.data.definitions[d].returned = [if (def.returned[0] ?? ir::TyVoid) is TyOptional { ir::TyOptional { inner: plain } } else { plain }];
+  b.data.definitions[d].attributes = [for a in def.attributes if a#index != k { a }];
+}
+
+// `Data::give_late_text`: give each placed function that got its buffer in `round` that buffer
+// back, and answer them.
+pub fn give_late_text(b: ir::Bundle, st: PlacedState, round: integer) -> vector<integer> {
+  due: vector<integer> = [];
+  for lt in st.late_text {
+    if !lt.withheld || lt.round > round {
+      continue;
+    }
+    old = b.data.definitions[lt.d]!.attributes;
+    b.data.definitions[lt.d].attributes = old[0..lt.attr] + lt.buffer + old[lt.attr..];
+    b.data.definitions[lt.d].returned = lt.full;
+    st.late_text[lt#index].withheld = false;
+    due += [lt.d];
+  }
+  due
+}
+
+pub fn waits_for_late_text(st: PlacedState) -> boolean {
+  for lt in st.late_text {
+    if lt.withheld {
+      return true;
+    }
+  }
+  false
 }
 
 pub fn empty_placed_state() -> PlacedState {
@@ -226,6 +312,8 @@ pub fn empty_placed_state() -> PlacedState {
     link_homes: [],
     ref_targets: [],
     copied_callees: [],
+    late_text: [],
+    templates_before: [],
   }
 }
 
@@ -717,6 +805,9 @@ pub fn format_placed(st: PlacedState) -> text {
   for pfe in st.parsed_facts_elsewhere {
     lines += ["pfact\t{pfe.d}\t{pfe.name}\t{if pfe.has_answer { 1 } else { 0 }}\t{esc_field(pfe.answer)}"];
   }
+  for lt in st.late_text {
+    lines += ["late\t{lt.d}\t{late_text_fact(st, lt.d)}"];
+  }
   for bu in st.bare_uses {
     lines += ["buse\t{bu.into_source}\t{esc_field(bu.qual)}\t{bu.lib_source}"];
   }
@@ -800,6 +891,13 @@ pub fn parse_placed_text(raw: text) -> PlacedState {
           has_answer: (cols[3] ?? "0") == "1",
           answer: unesc_field(cols[4] ?? ""),
         }];
+      }
+    } else if tag == "late" {
+      d = ((cols[1] ?? "-1") as integer?) ?? -1;
+      ns = parse_ints(cols[2] ?? "");
+      if d >= 0 && len(ns) >= 2 {
+        // (Once the elaborator is done, no function waits for its buffer.)
+        st.late_text += [LateText { d: d, round: ns[0]!, attr: ns[1]!, borrows: [for n in ns if n#index > 1 { n }], withheld: false, buffer: [], full: [] }];
       }
     } else if tag == "buse" {
       into_s = ((cols[1] ?? "-1") as integer?) ?? -1;

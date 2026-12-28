@@ -97,12 +97,10 @@ fn db_struct_type_tag() {
     );
 }
 
-/// DATA PRESERVATION — an unknown enum tag (e.g. a variant removed by a schema
-/// edit) must degrade to the **null sentinel**, never silently to variant 1.
-/// This is the "keep as much data as possible alive across structure changes"
-/// guarantee: a stale value reads back as visibly-absent null, not as a
-/// plausible-but-wrong variant — and the parse says so, naming the field
-/// (`@FR-D-NoEnumF`: a variant the enum lacks is listed under `#errors`, @C148).
+/// An enum tag the type does not have (a variant removed by a schema edit) is a value that did
+/// not fit: the parse says so, naming the field (@C148), and the slot takes what its type gives
+/// a field without a value (`@FR-D-Enum`).  The row built here names no default variant, as an
+/// enum with no variant that ends does, so the slot reads null and no variant is made up.
 #[test]
 fn db_unknown_enum_degrades_to_null() {
     let (mut s, tp) = data_stores();

@@ -234,8 +234,13 @@ fn test_what_ended_a_run_that_failed() {
   for line in [2, 4] {
     out = wire("fn main() {{\n  n = 4;\n  assert(n > 5, \"too few\");\n  print(\"{{n}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":{line}}}"), RUN, GO]);
     assert(len(out.split_text("too few")) == 2, "line {line}: {out}");
-    holds(out, "\"category\":\"stderr\"");
+    holds(out, "\"event\":\"terminated\",\"error\":\"assertion failed: too few at ");
+    holds(out, ":3:1\"");
   }
+  // An editor shows it, and an exit code of 1.
+  all = editor("fn main() {{\n  assert(false, \"too few\")\n}}\n", [OPEN], []);
+  assert(events(all, "output", "category") == "stderr" && events(all, "output", "output").contains("too few"), "{all}");
+  holds(all.join("\n"), "\"exitCode\":1");
 }
 
 fn test_a_library_is_stopped_in_and_stepped_into() {

@@ -1166,31 +1166,6 @@ fn repl_file_debugger_end_to_end() {
     let _ = fa::remove_file(&path);
 }
 
-/// loft#3199 — a program that fails after a stop says what failed; it was told as "run finished".
-///
-/// @falsified-at: 441279c2a — `▶ resumed — run finished`, and no message
-#[test]
-fn a_program_that_fails_under_the_debugger_says_so() {
-    for (tag, line, said) in [
-        ("assert", "assert(n > 5, \"too few\");", "too few"),
-        ("panic", "panic(\"stop here\");", "stop here"),
-    ] {
-        let path = fa::with_extension(tmp_session(&format!("debug_fail_{tag}")), "loft");
-        fa::write(&path, format!("fn main() {{\n  n = 4;\n  {line}\n}}\n")).expect("write");
-        let input = std::io::Cursor::new(b":continue\n:quit\n".to_vec());
-        let mut out: Vec<u8> = Vec::new();
-        loft::repl::run_file_debug("default", &[], path.to_str().unwrap(), 2, input, &mut out)
-            .expect("debug run");
-        let text = String::from_utf8_lossy(&out);
-        assert!(
-            text.contains("runtime error in the paused run:") && text.contains(said),
-            "{tag}: {text}"
-        );
-        assert!(!text.contains("run finished"), "{tag}: {text}");
-        let _ = fa::remove_file(&path);
-    }
-}
-
 /// @PLN16 M3 (watchpoints) — set a watch on a struct field, resume, and the run pauses
 /// the moment a later write changes it (reporting old → new).  Proves the per-op poll
 /// in the resume loop catches an in-place heap mutation and stops one op past the write.
@@ -2114,6 +2089,14 @@ fn a_nullable_local_evaluates_at_a_paused_frame() {
     assert!(!s.debug_continue());
 }
 
+/// The generator of `random` is the process's, and the tests of one binary share it: a draw of another
+/// test between two draws moves the stream, so the tests that draw take turns.
+fn random_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// @C72 — a resumed session restores its VALUES and not the random generator's position.
 ///
 /// The generator is the `random` library's process state, so a resume in THIS process meets
@@ -2125,6 +2108,7 @@ fn a_nullable_local_evaluates_at_a_paused_frame() {
 /// verbatim: the recorded entry is its value, not its right-hand side.
 #[test]
 fn a_resumed_session_does_not_continue_the_random_stream() {
+    let _turn = random_turn();
     let path = tmp_session("c72");
     let _ = fa::remove_file(&path);
     let draw = "rand(0, 1000000000)";
@@ -2195,6 +2179,7 @@ fn a_resumed_session_does_not_continue_the_random_stream() {
 /// `println("{rand(0, 9)}")` — the statement path, which wired — worked one input earlier.
 #[test]
 fn a_binding_can_call_a_library_native() {
+    let _turn = random_turn();
     let mut s = session();
     assert!(matches!(s.eval("use random::*;"), Eval::Ran));
     let r = s.eval("x = rand(3, 3)");
@@ -2211,6 +2196,7 @@ fn a_binding_can_call_a_library_native() {
 /// — also for a different selector, `use random::(rand);` after `use random::*;`.
 #[test]
 fn a_library_used_twice_in_a_session_loads_once() {
+    let _turn = random_turn();
     let mut s = session();
     assert!(matches!(s.eval("use random::*;"), Eval::Ran));
     let again = s.eval("use random::*;");
@@ -2433,60 +2419,131 @@ fn a_session_compiles_a_library_user_again_after_rolling_it_back() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// loft#3221 — a null variable reads as `null`, whatever its type, at the prompt and in `:vars`.
-/// The value beside each says that the cure tells a null from the value next to it.
-/// @falsified-at: 4f46e552e7b2 — `-9223372036854775808`, `NaN` and `false`
+/// A program that fails after a breakpoint is not one that finished: the prompt names the fault and its
+/// place, and one that calls `exit` did finish (loft#3199).
 #[test]
-fn a_null_session_variable_reads_as_null() {
-    let mut s = session();
-    for (ty, value, shown) in [
-        ("integer", "-9223372036854775807", "-9223372036854775807"),
-        ("float", "1.5", "1.5"),
-        ("single", "2.5f", "2.5"),
-        ("boolean", "false", "false"),
-        ("character", "'z'", "z"),
+fn a_run_that_fails_after_a_breakpoint_says_what_ended_it() {
+    let debugged = |tag: &str, tail: &str| {
+        let path = fa::with_extension(tmp_session(tag), "loft");
+        let code = format!("fn main() {{\n  n = 4;\n  {tail}\n}}\n");
+        fa::write(&path, code).expect("write temp program");
+        let input = std::io::Cursor::new(b":continue\n:quit\n".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        loft::repl::run_file_debug("default", &[], path.to_str().unwrap(), 2, input, &mut out)
+            .expect("debug run");
+        let _ = fa::remove_file(&path);
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    for (tag, tail, said) in [
+        (
+            "fails_assert",
+            "assert(n > 5, \"too few\");",
+            "assertion failed: too few at ",
+        ),
+        ("fails_panic", "panic(\"boom {n}\");", "panic: boom 4 at "),
     ] {
-        assert!(matches!(s.eval(&format!("n{ty}: {ty}? = null")), Eval::Ran));
-        assert!(matches!(
-            s.eval(&format!("v{ty}: {ty}? = {value}")),
-            Eval::Ran
-        ));
-        assert_eq!(
-            s.env_display(&format!("n{ty}")).as_deref(),
-            Some("null"),
-            "{ty}"
+        let text = debugged(tag, tail);
+        assert!(
+            text.contains(&format!("runtime error in the paused run: {said}"))
+                && !text.contains("run finished"),
+            "{tag}: {text}"
         );
+    }
+    let text = debugged("leaves", "exit(3);");
+    assert!(
+        text.contains("run finished") && !text.contains("runtime error"),
+        "exit ends a run, it does not fail it: {text}"
+    );
+}
+
+/// `@FR-L-Null`, `@FR-F-Render`: a name whose value is null reads as null at the prompt, of every
+/// type, as an expression over it does, and not as the bytes its type keeps for it (loft#3221).
+#[test]
+fn a_null_binding_reads_as_null_whatever_its_type() {
+    let mut s = session();
+    assert!(matches!(s.eval("enum Col { Red, Blue }"), Eval::Ran));
+    for (name, ty, shown) in [
+        ("i", "integer?", "null"),
+        ("f", "float?", "null"),
+        ("g", "single?", "null"),
+        ("b", "boolean?", "null"),
+        ("c", "character?", ""), // a null character renders as nothing
+        ("e", "Col?", "null"),
+    ] {
+        let bind = format!("{name}: {ty} = null");
+        assert!(matches!(s.eval(&bind), Eval::Ran), "{bind}");
+        assert_eq!(s.value_of(name).as_deref(), Some("null"), "{bind}");
+        assert_eq!(s.env_display(name).as_deref(), Some(shown), "{bind}");
         assert_eq!(
-            s.env_value(&format!("n{ty}")).as_deref(),
-            Some("null"),
-            "{ty}"
+            s.value_of(&format!("{name} == null")).as_deref(),
+            Some("true"),
+            "{bind}"
         );
-        assert_eq!(
-            s.env_display(&format!("v{ty}")).as_deref(),
-            Some(shown),
-            "{ty}"
-        );
+    }
+    for (bind, name, shown) in [
+        ("k = 5", "k", "5"),
+        ("o: boolean? = false", "o", "false"),
+        ("p: boolean? = true", "p", "true"),
+        ("h: float? = 2.5", "h", "2.5"),
+    ] {
+        assert!(matches!(s.eval(bind), Eval::Ran), "{bind}");
+        assert_eq!(s.env_display(name).as_deref(), Some(shown), "{bind}");
     }
 }
 
-/// loft#3222 — at a stop a name is the stopped function's, also when the session has a variable of
-/// that name: read bare, as the value of an edit, and in a trace.  After the stop the session's own
-/// is there again.
-/// @falsified-at: 4f46e552e7b2 — `77` for the frame's 3
+/// A name that takes `null` later holds no older value, and one first bound to a read that finds
+/// nothing keeps the type of that read, so every later replay of the session has a type for it
+/// (loft#3221).
 #[test]
-fn a_name_at_a_stop_is_the_frames_and_not_the_sessions() {
+fn a_binding_that_becomes_null_keeps_its_type_and_not_its_old_value() {
     let mut s = session();
-    assert!(matches!(s.eval("n = 77"), Eval::Ran));
-    assert!(matches!(
-        s.eval("fn say(n: integer) -> integer {\n  m = n + 1;\n  m\n}"),
-        Eval::Ran
-    ));
+    for line in [
+        "a = [1]",
+        "x = a[4]",
+        "t = \"hi\"",
+        "z = 0.0 / 0.0",
+        "y = null",
+    ] {
+        assert!(matches!(s.eval(line), Eval::Ran), "{line}");
+    }
+    assert_eq!(s.value_of("x ?? 3").as_deref(), Some("3"));
+    assert!(
+        matches!(s.show_vars(), Ok(true)),
+        "every name can be listed"
+    );
+    assert!(matches!(s.eval("x = 7"), Eval::Ran));
+    assert_eq!(s.value_of("x").as_deref(), Some("7"));
+    assert!(matches!(s.eval("x = null"), Eval::Ran));
+    assert_eq!(s.value_of("x").as_deref(), Some("null"), "not the 7 before");
+    assert_eq!(s.value_of("x ?? 2").as_deref(), Some("2"));
+    assert!(matches!(s.eval("y"), Eval::Ran), "a name that is only null");
+    assert!(
+        matches!(s.show_vars(), Ok(true)),
+        "every name can be listed"
+    );
+}
+
+/// `@FR-B-Scope`: at a stop a name is the stopped function's, also where the session has one of the
+/// same name; a name only the session has still answers, and the session keeps its own (loft#3222).
+#[test]
+fn a_name_at_a_stop_is_the_stopped_functions() {
+    let mut s = session();
+    for line in [
+        "n = 77",
+        "w = 5",
+        "m = \"sess\"",
+        "fn say(n: integer, m: text) -> integer {\n  n + len(m)\n}",
+    ] {
+        assert!(matches!(s.eval(line), Eval::Ran), "{line}");
+    }
     s.debug_stepping(true);
-    s.add_breakpoint("say:3");
-    assert!(matches!(s.eval("say(3)"), Eval::Paused));
+    s.add_breakpoint("say");
+    assert!(matches!(s.eval("say(3, \"in\")"), Eval::Paused));
     assert_eq!(s.debug_eval("n").as_deref(), Some("3"));
-    assert!(s.debug_set("m", "n"));
-    assert_eq!(s.debug_eval("m").as_deref(), Some("3"));
+    assert_eq!(s.debug_eval("n + 100").as_deref(), Some("103"));
+    assert_eq!(s.debug_eval("m").as_deref(), Some("\"in\""));
+    assert_eq!(s.debug_eval("w").as_deref(), Some("5"), "the session's");
     assert!(!s.debug_continue());
     assert_eq!(s.value_of("n").as_deref(), Some("77"));
+    assert_eq!(s.value_of("m").as_deref(), Some("\"sess\""));
 }

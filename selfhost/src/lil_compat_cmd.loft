@@ -43,7 +43,7 @@ fn tests_pass(dir: text) -> boolean {
 }
 
 pub fn run_compat(std: ir::Bundle, args: vector<text>, running: text) -> integer {
-  tools = lil_compat::Tools { read: fn(path: text) -> lil_compat::Side { read_side(std, path) }, passes: tests_pass };
+  tools = lil_compat::tools_over(std, read_side, tests_pass);
   o = lil_install::default_options(running);
   lil_compat::run(args, o, tools)
 }
