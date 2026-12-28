@@ -4,8 +4,8 @@ The goal is the same C, byte for byte, from the Rust compiler and from loft in l
 whole program and for a file compiled alone, in every form ([README § The switch](README.md)).
 The order they are taken in is [PORT_WORK.md](PORT_WORK.md).  This page holds the causes still open.  Remove a cause in the commit that ends it.
 
-**State:** of 89 programs of the corpus 55 are the same, 31 differ and 3 are written by one side
-only; of 3550 functions 3428 are the same.  Form `emit-c`, sources 7cac6b8cb6.
+**State:** of 177 programs of the corpus 125 are the same, 50 differ and 2 are written by one side
+only; of 7187 functions 7084 are the same.  Form `emit-c`, sources 711e42591b.
 
 See one difference, with the step it comes from:
 

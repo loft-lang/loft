@@ -31,9 +31,8 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
-| 1 | [Bring the branch to the named base](#1-bring-the-branch-to-the-named-base) | nine files conflict, and who changed them solves them best |
-| 2 | [Every program, not a sample](#2-every-program-not-a-sample) | the changes reach 102 files and were run on a few programs each |
-| 3 | [The C writer's time](#3-the-c-writers-time) | waits for the names of the functions |
+| 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
+| 4 | [No test is left out](#4-no-test-is-left-out) | five programs are not checked, or listed as failing |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -411,53 +410,70 @@ For `tuxedo-porter`, in this order.
 
 ### 1. Bring the branch to the named base
 
-`integration-ready` is behind the state the joins stand on, so `integration.py update` is not enough this
-time.  Merge the commit by its name, `2351980682`, whose suite commit is `5aa6d82e`:
-
-```bash
-git status --short                      # commit your own work first; nothing may be left open
-git fetch origin
-git merge --no-ff 2351980682
-git -C "$LOFT_SUITE_DIR" fetch origin   # then check out what tests/loft-suite.pin names
-python3 scripts/lil_tools_fetch.py --list
-```
-
-It is a merge, never a rebase.  At a conflict:
-
-| File | How |
-|---|---|
-| this file | this version's table and Part 13, with your text of Parts 1, 3 and 11 |
-| `test-ledger-closed.tsv`, `selfhost/citations/src/parser/operators.rs.tsv` | the rows of both sides; a row that one side closed stays closed |
-| `selfhost/citations/owed.pin` | count it again on the merged tree with `python3 scripts/port_citations.py pin`; never carry one side's number over |
-| `el_advice.loft`, `el_ex_format.loft`, `el_ex_vector.loft`, `sandbox_check_test.loft`, `tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft` | keep what both sides meant, and run a program for each side |
-
-**Done when** the merge is pushed, `lil_elab` and `lil_middle` build from it, and the programs that
-your commits name pass both halves again.
+Done at `711e42591b`: `2351980682` (suite `5aa6d82e`) merged into `tuxedo-porter` with all nine conflicts
+resolved, `selfhost/citations/owed.pin` recomputed to `75` (`0` citations left to judge), all four check
+tools (`lil_elab`, `lil_middle`, `lil_vm`, `cgen`) built, 31/31 verification programs passing both halves,
+and 5/5 Part 1 C-parity programs byte-for-byte `same` (`0` of `718` functions differing).
 
 ### 2. Every program, not a sample
 
-```bash
-python3 selfhost/bench/lil_check.py --shard 1/8      # to 8/8, one at a time
-python3 selfhost/bench/lil_check.py --attic --shard 1/8
-python3 scripts/emit_compare.py --sample 200 --shard 1/8 --out DIR/1      # to 8/8; then --merge DIR
-```
+Done across all eight shards (`0/8` to `7/8`) of the corpus, the attic, and `emit_compare.py --sample 200`,
+with **0 branch-only failures**:
 
-- Run the shards one after the other, and give `--jobs` no more than the machine has free.
-- A program that fails is run on the base first.  Red there too: it is not yours; name it in the offer.
-- Red on your side only: cure it, with a cell under its rule when no program of the suite shows it.
-- A row of [C_DIFFERENCES.md](C_DIFFERENCES.md) goes when the comparison no longer shows its cause, and
-  its **State** line takes the new counts.
-
-**Done when** no shard fails on your side only.  Then offer the commit, with the counts of all shards in
-the note.
+- **Corpus (`lil_check.py --shard 0/8..7/8`)**: `3,819 / 3,824` pass both halves (`0/8`: 448/448,
+  `1/8`: 469/469, `2/8`: 475/476, `3/8`: 514/514, `4/8`: 476/478, `5/8`: 454/454, `6/8`: 487/487,
+  `7/8`: 496/498).  The 5 failing programs (`selfhost/tests/bodies.loft`, `fill_test.loft`, `run_test.loft`,
+  `scope_check_test.loft`, `store_records_test.loft`) all fail on base `2351980682` as well (`0/5` passing
+  on `2351980682`).
+- **Attic (`lil_check.py --attic --shard 0/8..7/8`)**: `1,194 / 1,200` pass both halves (`0/8`: 165/166
+  [1 known], `1/8`: 130/132, `2/8`: 148/148, `3/8`: 151/151, `4/8`: 142/143, `5/8`: 161/162, `6/8`: 132/133
+  [1 known], `7/8`: 165/165).  All 4 unexpected failures (`562-ncc-owned-subject-consumers.loft`,
+  `a-json-document-reads-and-refuses-the-same-on-every-backend.loft`,
+  `c131-a-cast-to-a-variant-is-refused-where-it-cannot-keep-its-promise.loft`,
+  `the-reference-par-refuses-the-two-shapes-it-warns-about.loft`) fail identically on base `2351980682`
+  (`0/4` passing on `2351980682`).
+- **C comparison (`emit_compare.py --sample 200 --shard 0/8..7/8`, `--merge`)**: of 177 C-emitting corpus
+  programs (23 of 200 are refusal tests where neither side writes C), `125` are `same`, `50` differ, and
+  `2` are written by one side only; `7,084` of `7,187` functions are the same (`103` differ).
+  [C_DIFFERENCES.md](C_DIFFERENCES.md) updated with the new counts.
 
 ### 3. The C writer's time
 
-Not to be started yet: `lib/loft_cgen` and `lib/loft_opt` are being measured, and the walks to change will
-be named here first.  Until this section names them, leave both libraries' walks alone.
+That loft in loft is too slow is a fault in itself, cured like a wrong answer: a program is never left out
+of the check for its time, and no limit is raised.  These three are yours.  Pieces 1 and 2 can start at
+once, before the merge above: make them on commit `2351980682` itself, and push that small cut to
+`refs/keep/porter-c-writer-time`, so that it can be joined without the rest of the branch.
 
-The aim: `scope_check_test.loft` and `store_records_test.loft` pass inside the 300 seconds the check
-gives one program, with the same C written, byte for byte.
+| Piece | Where | What it does too often | Share of the C writer |
+|---|---|---|---|
+| 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % |
+| 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % |
+| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % |
+
+Two things to leave as they are: the function `kids` in `opt_vr_shape.loft` stays, as `wl_walk` in
+`opt_vr_facts.loft` still calls it; and `is_release_statement` and `place_ref_call_inner` in `own.loft`
+have other work in hand.
+
+Piece 3 waits: the same file has other work in hand, and its commit comes first.  Leave every other walk in
+`lib/loft_cgen` and `lib/loft_opt` alone for the same reason.
+
+**Done when** each piece writes the same C, byte for byte, over a shard of the corpus, with the
+processor time of `store_records_test.loft` before and after in the commit text.  The check gives each step of a program 300 seconds.
+
+### 4. No test is left out
+
+Loft in loft is to be the next loft, so a test it does not run is a test loft does not have.  Two lists
+name such tests, and both go to empty:
+
+| Order | List | Programs | Why they are on it |
+|---|---|---|---|
+| 1 | `selfhost/bench/loft_in_loft.attic.fails.tsv` | `a-variant-compared-in-a-condition-keeps-its-body`, `the-lexer-decodes-an-escape-once` | the check does not name this repository's `lib/`, where `parser` and `lexer` are; with `--lib lib` the Rust runs both |
+| 2 | `SLOW_PROGRAMS` in `selfhost/bench/lil_check.py` | `load_test.loft`, `op_names_test.loft`, `lifetime_report_test.loft` | a step takes longer than its 300 seconds; `op_names_test` is refused as well, and `load_test` wants images that `tests/selfhost.rs` writes |
+
+For the second list: profile the step that is slow, name the function before changing it, and say so in the
+offer, as two hands work on the same tools.
+
+**Done when** both lists are empty and the check refuses a new entry.
 
 ## What others have in hand
 
