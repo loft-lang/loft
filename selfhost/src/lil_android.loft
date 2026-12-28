@@ -6,6 +6,7 @@
 // the entry `android/loft_android_main.c` and the NDK's app glue into one activity library; the SDK's and
 // the JDK's tools pack that and the files the program opens as an `.apk`, and sign it.  An output that ends
 // in `.so` is the library alone, which needs the NDK only.
+use c_args;
 use file_name;
 use process;
 use crt;
@@ -244,7 +245,7 @@ fn library(app: const App, n: const Ndk, work: text, wrong: &text) -> text {
   }
   sources: vector<text> = [];
   shims: vector<text> = [];
-  for l in lil_c_driver::linked(app.c) {
+  for l in c_args::linked(app.c) {
     if l.ends_with(".c") {
       sources += [l];
       shims += [l];

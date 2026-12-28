@@ -8,6 +8,7 @@
 // - `--native-esp [dir]` (an ESP-IDF app for the Tanmatsu: `lil_esp`)
 // - `--native-android [out.apk]` (Android NDK `aarch64-linux-android` cross-compile)
 
+use c_args;
 use file_name;
 use process;
 use ir;
@@ -82,7 +83,7 @@ pub fn build_native_wasm(std: ir::Bundle, q: Ask) -> integer {
     return rc;
   }
   if out.dir() != "" { _ = mkdir_all(out.dir()); }
-  shims = lil_c_driver::linked_sources(lil_c_driver::linked(file(c_file).content() ?? ""));
+  shims = c_args::linked_sources(c_args::linked(file(c_file).content() ?? ""));
   why = lil_wasm::build(lil_wasm::toolchain(), c_file, out, shims, q.rt_dir, lil_wasm::Asked { page: false, threads: "", ship: q.ship, names: q.names });
   if !kept_c() { _ = delete(c_file); }
   if why != "" { told(why) } else { 0 }
@@ -141,7 +142,7 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
   }
   asked = lil_wasm::Asked { page: true, threads: threads, ship: q.ship, names: q.names };
   made = "{c_file}.wasm";
-  why = lil_wasm::build(tc, c_file, made, lil_c_driver::linked_sources(lil_c_driver::linked(c)), q.rt_dir, asked);
+  why = lil_wasm::build(tc, c_file, made, c_args::linked_sources(c_args::linked(c)), q.rt_dir, asked);
   if why != "" {
     return told(why);
   }
@@ -182,7 +183,7 @@ pub fn build_native_esp(std: ir::Bundle, q: Ask) -> integer {
   _ = delete(c_file);
   dir = q.file_name.dir();
   app = lil_esp::App {
-    c: c, shims: lil_c_driver::linked_sources(lil_c_driver::linked(c)), dir: if dir == "" { "." } else { dir },
+    c: c, shims: c_args::linked_sources(c_args::linked(c)), dir: if dir == "" { "." } else { dir },
     assets: q.assets, ship: q.ship, rt_dir: q.rt_dir
   };
   why = "";

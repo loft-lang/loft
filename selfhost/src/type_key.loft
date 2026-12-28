@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I64 — what can be asked of a type without the definitions it names: whether it is resolved, and how the
+// parts of its key are spelled.  A key is the text a definition made of a type is found by, in a stored
+// program too, so one spelled otherwise is another type.
+#package
+
+use ir;
+
+// Not resolved yet itself: a vector of an unknown element, and the placeholder `Reference(0)`, too.
+pub fn is_unknown(t: ir::TypeT) -> boolean {
+  match t {
+    TyUnknown { n: _ } => true,
+    TyVector { inner } => is_unknown(inner),
+    TyReference { n } => n == 0,
+    _ => false
+  }
+}
+
+// A name not resolved yet anywhere in the type — under a `?`, a link, a tuple
+// member, a vector's element or a function's types — not the top alone as `is_unknown` asks.
+pub fn has_unknown(t: ir::TypeT) -> boolean {
+  if is_unknown(t) {
+    return true;
+  }
+  match t {
+    TyOptional { inner } => has_unknown(inner),
+    TyRefVar { inner } => has_unknown(inner),
+    TyVector { inner } => has_unknown(inner),
+    TyIterator { step, inner } => has_unknown(step) || has_unknown(inner),
+    TyTuple { elems } => len([for x in elems if has_unknown(x) { 1 }]) > 0,
+    TyFunction { args, result } => has_unknown(result) || len([for x in args if has_unknown(x) { 1 }]) > 0,
+    _ => false
+  }
+}
+
+// A type that names no definition and holds no other type, as its key spells it.
+pub fn plain(t: ir::TypeT) -> text {
+  match t {
+    TyUnknown { n: _ } => "unknown",
+    TyNull => "null",
+    TyVoid => "void",
+    TyNever => "never",
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText { dep: _ } => "text",
+    TyKeys => "keys",
+    TyInteger { spec } => integer_name(spec),
+    _ => ""
+  }
+}
+
+// A vector of `inner`, whose own key is `key`; one of an element not known yet has no brackets.
+pub fn vector_of(inner: ir::TypeT, key: text) -> text {
+  if inner is TyUnknown { "vector" } else { "vector<{key}>" }
+}
+
+fn integer_name(spec: ir::IntegerSpec) -> text {
+  if spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
+    "integer"
+  } else if spec.min == 0 && spec.max == 256 {
+    "byte"
+  } else {
+    "integer({spec.min}, {spec.max})"
+  }
+}
+
+// The keys a list is sorted or indexed by: `[("id", true)]`.
+pub fn sort_keys(keys: vector<ir::SortKey>) -> text {
+  "[{join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")}]"
+}
+
+// The keys a hash is found by: `["id"]`.
+pub fn names(names: vector<ir::NameRef>) -> text {
+  "[{join([for k in names { "\"{k.name}\"" }], ", ")}]"
+}

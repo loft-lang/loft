@@ -6,6 +6,7 @@
 // for the strict comparison (doc/claude/plans/91-self-host/1b-compare.md).  Each report is a
 // port of its Rust home, named beside it; the comparison tool sets the two texts side by side, so
 // any difference in what the image says, or in how this side reads it, is a named row.
+use type_key;
 use ir;
 use types;
 use frame;
@@ -322,10 +323,10 @@ fn type_debug(t: ir::TypeT) -> text {
     TyVector { inner, dep } => "Vector({type_debug(inner)}, {deps_debug(dep)})",
     TyRoutine { n } => "Routine({n})",
     TyIterator { step, inner, keeps } => "Iterator({type_debug(step)}, {type_debug(inner)}, CursorKeeps({keeps}))",
-    TySorted { n, keys, dep } => "Sorted({n}, {sort_keys_debug(keys)}, {deps_debug(dep)})",
-    TyIndex { n, keys, dep } => "Index({n}, {sort_keys_debug(keys)}, {deps_debug(dep)})",
-    TyRadix { n, names, dep } => "Radix({n}, {name_refs_debug(names)}, {deps_debug(dep)})",
-    TyHash { n, names, dep } => "Hash({n}, {name_refs_debug(names)}, {deps_debug(dep)})",
+    TySorted { n, keys, dep } => "Sorted({n}, {type_key::sort_keys(keys)}, {deps_debug(dep)})",
+    TyIndex { n, keys, dep } => "Index({n}, {type_key::sort_keys(keys)}, {deps_debug(dep)})",
+    TyRadix { n, names, dep } => "Radix({n}, {type_key::names(names)}, {deps_debug(dep)})",
+    TyHash { n, names, dep } => "Hash({n}, {type_key::names(names)}, {deps_debug(dep)})",
     TyFunction { args, result, dep, consts } => "Function({types_debug(args)}, {type_debug(result)}, {deps_debug(dep)}, ConstParams({consts}))",
     TyRewritten { inner } => "Rewritten({type_debug(inner)})",
     TyTuple { elems } => "Tuple({types_debug(elems)})",
@@ -355,11 +356,11 @@ fn type_show_one(b: ir::Bundle, f: ir::Function, t: ir::TypeT) -> text {
         _ => "vector<{type_show_one(b, f, inner)}>{dep_var(f, dep)}",
       }
     }
-    TySorted { n, keys, dep } => "sorted<{def_name(b, n)},{sort_keys_debug(keys)}>{dep_var(f, dep)}",
-    TyHash { n, names, dep } => "hash<{def_name(b, n)},{name_refs_debug(names)}>{dep_var(f, dep)}",
-    TyIndex { n, keys, dep } => "index<{def_name(b, n)},{sort_keys_debug(keys)}>{dep_var(f, dep)}",
+    TySorted { n, keys, dep } => "sorted<{def_name(b, n)},{type_key::sort_keys(keys)}>{dep_var(f, dep)}",
+    TyHash { n, names, dep } => "hash<{def_name(b, n)},{type_key::names(names)}>{dep_var(f, dep)}",
+    TyIndex { n, keys, dep } => "index<{def_name(b, n)},{type_key::sort_keys(keys)}>{dep_var(f, dep)}",
     TyTrie { n, key, dep } => "trie<{def_name(b, n)}[{key}]>{dep_var(f, dep)}",
-    TyRadix { n, names, dep } => "spatial<{def_name(b, n)},{name_refs_debug(names)}>{dep_var(f, dep)}",
+    TyRadix { n, names, dep } => "spatial<{def_name(b, n)},{type_key::names(names)}>{dep_var(f, dep)}",
     TyRoutine { n } => "fn {def_name(b, n)}[{n}]",
     TyText { dep } => if len(dep) == 0 { "text" } else { "text{dep_var(f, dep)}" },
     TyOptional { inner } => "{type_show_one(b, f, inner)}?",
@@ -375,28 +376,6 @@ fn type_show_one(b: ir::Bundle, f: ir::Function, t: ir::TypeT) -> text {
     }
     _ => type_display(t),
   }
-}
-
-fn sort_keys_debug(keys: vector<ir::SortKey>) -> text {
-  r = "[";
-  for k in keys {
-    if k#index > 0 {
-      r += ", ";
-    }
-    r += "(\"{k.name}\", {bool_text(k.asc)})";
-  }
-  r + "]"
-}
-
-fn name_refs_debug(names: vector<ir::NameRef>) -> text {
-  r = "[";
-  for k in names {
-    if k#index > 0 {
-      r += ", ";
-    }
-    r += "\"{k.name}\"";
-  }
-  r + "]"
 }
 
 // `Type::dep_att`: a dependency names an ATTRIBUTE of the definition, or `#n` past them.

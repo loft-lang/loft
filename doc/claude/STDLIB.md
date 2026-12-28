@@ -613,7 +613,7 @@ JSON support has two layers:
 pub enum JsonValue {
   JNull,
   JBool { value: boolean },
-  JNumber { value: f64 },
+  JNumber { value: f64, digits: text? },
   JString { value: text },
   JArray { pub items: vector<JsonValue> },
   JObject { pub fields: vector<JsonField> },
@@ -634,11 +634,14 @@ that fits `i64` parses to **`JInteger`** and preserves the exact integer — so
 `9007199254740993`, not the `f64`-rounded `…992` (fixes @PLN102 H5). A number with
 a `.` or an exponent (`1.5`, `1e3`), or one that overflows `i64`, is a **`JNumber`**
 (`f64`). `1e3` is a float (`1000.0`), matching mainstream JSON. `as_long()` reads
-a `JInteger` exactly and truncates a `JNumber`; a field of a whole-number type takes a `JNumber`
+a `JInteger` exactly and truncates a `JNumber`, null where no `integer` holds the result; a field of a whole-number type takes a `JNumber`
 within 0.000001 of a whole number as that number (`2e0` is 2, a rounding error in a `29` is gone), and
 any other does not fit, like one outside the type's range (`@FR-N-Json`); `as_number()`/a
 `float` field read a `JNumber` as-is and widen a `JInteger`. Serialisation is exact
-in both cases. `json_number(x)` always builds a `JNumber` (it takes a `float`).
+in both cases: a number that `value` would write back as another one, such as
+`12345678901234567890`, `1e400` or `-9223372036854775808`, keeps the document's own spelling in <!-- doc-lint: ok -->
+`digits`, and `to_json` and `{v:j}` write that. For any other number `digits` is null.
+`json_number(x)` always builds a `JNumber` (it takes a `float`).
 
 **A `JsonValue` given no value is `JNull` (`@FR-D-Json`).** A record field of type
 `JsonValue` holds whatever JSON stands at its key — copied into the record's own store —

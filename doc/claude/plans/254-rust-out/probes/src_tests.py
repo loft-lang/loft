@@ -97,6 +97,8 @@ def check(rows, judged, plan):
         _, verdict, _, _, by, note = (j + [""] * 6)[:6]
         if verdict == "leaves" and not note.strip():
             told.append(f"{f} {n}: `leaves` without a reason")
+        if verdict == "made" and not re.search(r"\bPart \d+", note):
+            told.append(f"{f} {n}: `made`, and its note names no Part that builds it")
         elif verdict == "covered":
             names = [t for t in TEST.findall(by)]
             found = [held(t, plan, files, where) for t in names]

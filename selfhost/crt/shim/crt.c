@@ -140,7 +140,7 @@ static int loft_is_main_vector(loft_cx *cx, uint16_t tp) {
 /* The JsonValue tree's layout (the emitter's `json_layout`): positions in the stdlib's own
  * JsonValue types, read from the loaded schema before the first `json_parse`
  * (`loft_crt_json_layout`). */
-static uint32_t loft_crt_jl[11];
+static uint32_t loft_crt_jl[12];
 #define LOFT_JV_SIZE loft_crt_jl[0]
 #define LOFT_JF_SIZE loft_crt_jl[1]
 #define LOFT_TEXT_SIZE loft_crt_jl[2]
@@ -152,6 +152,7 @@ static uint32_t loft_crt_jl[11];
 #define LOFT_JV_STRING_VALUE loft_crt_jl[8]
 #define LOFT_JV_ITEMS loft_crt_jl[9]
 #define LOFT_JV_FIELDS loft_crt_jl[10]
+#define LOFT_JV_DIGITS loft_crt_jl[11]
 #include "loft_json.h"
 #include "loft_parse.h"
 static uint32_t loft_crt_ntypes = 0;
@@ -3393,7 +3394,7 @@ void loft_crt_pfield_group(int64_t tp, int64_t i, const int64_t *m, int64_t nm, 
 /* The JsonValue layout, in `loft_crt_jl`'s order. */
 void loft_crt_json_layout(const int64_t *v, int64_t n) {
     loft_cx *cx = &loft_main_cx;
-    for (int64_t i = 0; i < n && i < 11; i++) loft_crt_jl[i] = (uint32_t) v[i];
+    for (int64_t i = 0; i < n && i < 12; i++) loft_crt_jl[i] = (uint32_t) v[i];
 }
 
 /* `json_parse(raw)`: the tree in a store of its own. */

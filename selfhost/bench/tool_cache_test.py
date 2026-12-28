@@ -84,6 +84,10 @@ while not os.path.isdir(os.path.join(up, "default")): up = os.path.dirname(up)
 std = os.path.join(up, "default", "a.loft")
 text += open(std, encoding="utf-8").read()
 time.sleep(float(os.environ.get("BUILD_SECONDS", "0")))
+# A test that asks holds the build until it has made the file named, at most half a minute.
+ends = time.monotonic() + 30
+while os.environ.get("BUILD_UNTIL") and not os.path.exists(os.environ["BUILD_UNTIL"]) and time.monotonic() < ends:
+    time.sleep(0.05)
 exe = os.path.join(out, name)
 # As a real tool, it opens a library beside itself before anything else.
 open(os.path.join(out, "libcrt_shim_1.so"), "w", encoding="utf-8").write("library")
@@ -1260,11 +1264,18 @@ class Cache(Case):
 
     def test_two_that_want_one_tool_at_once_build_it_once(self):
         b = self.checkout("b")
-        runs = [self.start(r, BUILD_SECONDS="4") for r in (self.a, b)]
-        out = [p.communicate(timeout=60) for p in runs]
-        self.assertEqual(out[0][0], out[1][0])
+        go = os.path.join(self.a, "go")
+        first = self.start(self.a, BUILD_UNTIL=go)
+        self.wait_for_build()
+        second = self.start(b, BUILD_UNTIL=go)
+        # The first build ends only after the second run has said that it waits for it.
+        said = next((line for line in second.stderr if "being built by " in line), "")
+        write(go, "")
+        out = [p.communicate(timeout=60)[0] for p in (first, second)]
+        self.assertTrue(said, "the second run waited for nothing")
+        self.assertEqual(out[0], out[1])
+        self.assertTrue(json.loads(out[0])["lil_elab"])
         self.assertEqual(len(self.logged("build")), 1)
-        self.assertIn("being built by ", out[0][1] + out[1][1])
 
     def test_the_next_builds_when_a_builder_is_killed(self):
         first = self.start(BUILD_SECONDS="5")

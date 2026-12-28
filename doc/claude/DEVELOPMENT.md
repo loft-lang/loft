@@ -230,6 +230,9 @@ must hold before opening is below.
 **A PR starts from `integration-ready`** (owner).  The merger joins and spot-tests what comes in on
 `tuxedo-merger` and pushes that to `integration`, pass after pass, until the PR's threshold is reached;
 then it cuts the PR branch and adds the fixes that are needed on top:
+- **The owner's standing order, for now:** once a PR has merged and the red steps that follow it are
+  cured, the merger starts the next one when 50 more issues have a cure, without a new ask.  Regressions
+  and old issues are cured first.
 - **First the branch has what the PR is for**: the cures of the open regressions, and the number of
   combined cures the owner named.  They get there by the ordinary passes.  No smaller PR goes out
   meanwhile, but for the exception in § Stay close to `main`, and no commit gathered by hand takes its place: nobody can see how that one stands.
