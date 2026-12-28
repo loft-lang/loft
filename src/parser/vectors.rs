@@ -2127,10 +2127,27 @@ or build a local and use that."
             if v_nr == u16::MAX {
                 continue;
             }
+            let at = *self.data.def(lambda).position();
+            // `@FR-L-CapLink` (loft#3279) — so is the name of a function.
+            if matches!(self.vars.tp(v_nr).base(), Type::Function(..)) {
+                let cure = if self.vars.is_argument(v_nr) {
+                    format!("give it a name of its own outside (`{name}2 = choose();`)")
+                } else {
+                    format!("write it outside (`{name} = choose();`)")
+                };
+                diagnostic_at!(
+                    self.lexer,
+                    &at,
+                    Level::Error,
+                    "Cannot give '{name}' another function from a closure — a closure captures a \
+function BY VALUE, so '{name}' would keep the one it holds. Let the closure answer the function and \
+{cure}, or keep the function in a field of a struct"
+                );
+                continue;
+            }
             let Type::RefVar(inner) = self.vars.tp(v_nr).base().clone() else {
                 continue;
             };
-            let at = *self.data.def(lambda).position();
             if matches!(inner.base(), Type::Function(..)) {
                 diagnostic_at!(
                     self.lexer,

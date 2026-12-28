@@ -242,6 +242,13 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  `twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`.  That closure
                  captures both, each under the name that owns it, so (L-CapOne) has a name for
                  every store.
+                 The mirror (loft#3274): a name whose closure another closure captured, ahead of
+                 the choice or behind it, is no arm of a choice.  REFUSED is that name, a second
+                 name of its closure, or a call handed it that answers a function, as an arm of an
+                 `if` or a `match`, and its closure given to a name that a condition gives another
+                 one.  The cure is the choice inside a closure, or a `return` for each.  A
+                 parameter's closure is its caller's and one without captures is nobody's: both
+                 may be chosen.
   (L-CapOne)     among records that adopt ONE store and can COEXIST, exactly one owns it — the
                  one that leaves the frame, or the first where none does — and the rest borrow.
                  Records that cannot coexist, each built in a different arm of one branch, EACH
@@ -334,6 +341,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  function it holds, and giving it another one from the closure is refused
                  alike (loft#3273).  The cure is a closure that answers the function, written
                  outside (`link = choose();`), or a named function that takes the link.
+                 The NAME of a function, a parameter included, is captured and refused alike
+                 (loft#3279): write `g = h();` outside, a new name where `g` is a parameter, or
+                 keep the function in a field of a struct.
   (L-CapRebind)  a WHOLE-VALUE rebind of a captured heap local is not a mutation-through: a
                  record built before it keeps the store it was built with and answers the
                  build-time value; the local names a store of its own from the rebind on.  So
