@@ -10706,21 +10706,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if let Type::Tuple(elems) = tp.base()
             && let Value::Tuple(items) = val.unspan_mut()
         {
-            let mut types = elems.clone();
-            let mut copied = false;
-            for (item, tp) in items.iter_mut().zip(types.iter_mut()) {
-                if let Some(owned) = self.tuple_member_owned_copy(item, tp) {
-                    *tp = owned;
-                    copied = true;
-                }
-            }
-            let owned = Type::Tuple(types);
-            return copied.then(|| {
-                if tp.is_optional() {
-                    Type::optional(owned)
-                } else {
-                    owned
-                }
+            let owned = self.tuple_members_copied(items, elems)?;
+            return Some(if tp.is_optional() {
+                Type::optional(owned)
+            } else {
+                owned
             });
         }
         // `LOFT_NO_TUPLE_FN_LOCAL=1` (STORE_RECORDS.md § The checks) keeps the member's read.
@@ -11080,6 +11070,20 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Value::Call(d, _) => crate::use_analysis::names_a_place(&self.data, *d),
             _ => false,
         })
+    }
+
+    /// Each of the member reads `items` a tuple literal's member would copy, copied; the type of
+    /// the tuple they are then, `None` where none was.
+    fn tuple_members_copied(&mut self, items: &mut [Value], elems: &[Type]) -> Option<Type> {
+        let mut types = elems.to_vec();
+        let mut copied = false;
+        for (item, tp) in items.iter_mut().zip(types.iter_mut()) {
+            if let Some(owned) = self.tuple_member_owned_copy(item, tp) {
+                *tp = owned;
+                copied = true;
+            }
+        }
+        copied.then_some(Type::Tuple(types))
     }
 
     /// The COPY half of [`Self::tuple_member_owned_copy`]: rewrite `val` into a block that

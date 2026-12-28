@@ -12541,9 +12541,12 @@ use a separate collection or add after the loop"
                     });
                 // A member that is itself a tuple has no view to take: its words would name the
                 // stores of the tuple it is read off, a parameter's too (loft#3129).
+                let named = match rhs.unspan() {
+                    Value::Var(s) => Some(*s),
+                    _ => None,
+                };
                 let named_tuple = owned_base
-                    || matches!(rhs.unspan(), Value::Var(s)
-                        if matches!(self.vars.tp(*s).base(), Type::Tuple(_)))
+                    || named.is_some_and(|s| matches!(self.vars.tp(s).base(), Type::Tuple(_)))
                     || Self::stored_tuple_dest(&rhs).is_some_and(|d| d.is_place_read(&self.data));
                 // Read off a field (`(m, z) = h.p`) it is the tuple of that member's reads.
                 if let Value::Tuple(items) = rhs.unspan_mut() {
@@ -15538,19 +15541,24 @@ use a separate collection or add after the loop"
                 ops.push(self.cl("OpAppendVector", &[Value::Var(v_nr), view, rec_tp]));
                 Value::Insert(ops)
             }
-            // A member that is itself a tuple is held once, and each of ITS heap members copied.
-            _ if !self.first_pass
-                && let Type::Tuple(elems) = elem.base()
-                && elems.iter().any(|e| !crate::data::is_scalar(e.base())) =>
-            {
-                let held = self.create_unique("_tup_link", &elem.depending(tmp));
-                self.vars.defined(held);
-                let (copy, owned) = self.tuple_whole_bind_copy(held, elems);
-                self.change_var_type(v_nr, &owned);
-                Value::Insert(vec![v_set(held, view), v_set(v_nr, copy)])
-            }
-            _ => Value::Set(v_nr, Box::new(view)),
+            _ => self.materialize_nested_tuple(v_nr, tmp, elem, view),
         }
+    }
+
+    /// Bind `v_nr` to a member that is itself a tuple: held once, and each of ITS heap members
+    /// copied.  Any other member is bound as it is read.
+    fn materialize_nested_tuple(&mut self, v_nr: u16, tmp: u16, elem: &Type, view: Value) -> Value {
+        let Type::Tuple(elems) = elem.base() else {
+            return v_set(v_nr, view);
+        };
+        if self.first_pass || elems.iter().all(|e| crate::data::is_scalar(e.base())) {
+            return v_set(v_nr, view);
+        }
+        let held = self.create_unique("_tup_link", &elem.depending(tmp));
+        self.vars.defined(held);
+        let (copy, owned) = self.tuple_whole_bind_copy(held, elems);
+        self.change_var_type(v_nr, &owned);
+        Value::Insert(vec![v_set(held, view), v_set(v_nr, copy)])
     }
 
     /// Handle `v += expr` and `v = expr` where `v: &vector<T>`; returns true if handled.

@@ -3109,7 +3109,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             &[held, Value::Int(pos as i32), Value::Int(kt)],
         );
         let holder = crate::data::Deps::frame1(holder);
-        *code.unspan_mut() = self.unbox_tuple(address, &elems, true, Some(holder.clone()));
+        *code.unspan_mut() = self.unbox_tuple(address, &elems, true, Some(&holder));
         t.with_deps(&holder)
     }
 
@@ -3126,7 +3126,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         let Some((base, pos, elems)) = self.tuple_read.take() else {
             return;
         };
-        let Some(Type::Tuple(inner)) = elems.get(idx).map(Type::base) else {
+        let Some(member) = elems.get(idx) else {
+            return;
+        };
+        let Type::Tuple(inner) = member.base() else {
             return;
         };
         let d_nr = self.data.tuple_def(&mut self.lexer, &elems);
@@ -3203,7 +3206,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             Value::Var(x) => self.vars.tp(*x).base().clone(),
             _ => return None,
         };
-        matches!(tp, Type::Reference(..) | Type::Enum(_, true, _)).then_some(tp)
+        matches!(tp.base(), Type::Reference(..) | Type::Enum(_, true, _)).then_some(tp)
     }
 
     pub(crate) fn unbox_tuple_from_dbref_p2(
@@ -3213,7 +3216,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         pass2_only: bool,
     ) -> Value {
         let borrows = self.vector_element_cursor_deps(&dbref);
-        self.unbox_tuple(dbref, elems, pass2_only, borrows)
+        self.unbox_tuple(dbref, elems, pass2_only, borrows.as_ref())
     }
 
     /// The tuple at `dbref`, its address held in a work-ref the members are read through: a cursor
@@ -3223,7 +3226,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         dbref: Value,
         elems: &[Type],
         pass2_only: bool,
-        borrows: Option<crate::data::Deps>,
+        borrows: Option<&crate::data::Deps>,
     ) -> Value {
         // A tuple of a type variable has no member offsets yet: the read is unboxed by each
         // monomorph at the tuple it closes to (`@FR-G-Type`).
@@ -3263,7 +3266,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // barely moved with arity (the allocate/free dominates, not the element loads).
         let ref_tp = Type::Reference(
             tuple_d_nr,
-            borrows.clone().unwrap_or_else(crate::data::Deps::none),
+            borrows.map_or_else(crate::data::Deps::none, Clone::clone),
         );
         let tmp = if pass2_only {
             self.vars.work_refs_p2(&ref_tp, &mut self.lexer)
