@@ -1736,6 +1736,17 @@ fn nested_constant_range(e: el::El, vars: el_vars::Vars, v: integer, source: int
   }
 }
 
+// Is `place` a record's field that holds a plain vector (`Stores::is_plain_vector`)?
+fn plain_vector_place(e: el::El, place: ir::Node) -> boolean {
+  match el_ir::unspan(place) {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) >= 3 && match el_ir::unspan(args[2]!) {
+      NdInt { n: k } => k >= 0 && k < len(e.b.types) && starts_with(e.b.types[k]!.name, "vector<"),
+      _ => false
+    },
+    _ => false
+  }
+}
+
 #long "inherited"
 pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false, field_deps: vector<integer>? = null) -> Ex {
   binds: vector<text> = [];
@@ -2221,7 +2232,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   fill_lo = -1;
   fill_incl = false;
   fill_zero = false;
-  can_fill_dest = v >= 0 && !append && (as_value || (!starts_with(el_vars::label(vars, v), "_") && !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, v))));
+  // (A field whose collection is a plain vector takes the fill too; one that keys or links its
+  // elements, or that the walk reads, stays on the loop.)
+  field_fill = v < 0 && plain_vector_place(e, dest) && env_variable("LOFT_NO_FIELD_FILL") == null
+    && match el_ex_base::place_root(e, dest) { -1 => false, fpr => !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, fpr)) };
+  can_fill_dest = field_fill || v >= 0 && !append && (as_value || (!starts_with(el_vars::label(vars, v), "_") && !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, v))));
   if can_fill_dest && push != "" && ranged && filter == null && constant_body(e, b.code, b.tp) {
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
