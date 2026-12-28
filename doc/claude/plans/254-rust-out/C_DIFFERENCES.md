@@ -36,6 +36,15 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
     of a generic record (`a-generic-walk-copies-at-the-replace-as-its-concrete-twin-does`).
     Belongs with the type numbers of @PLN253.
 
+## The words of a constant
+
+14. Every constant that is written as words (`loft_cwords_<NAME>`), which is no C text but the
+    image of its store.  Rust's main record is four words long (`Stores::database_defined`,
+    `src/const_literal.rs`), loft in loft's two (`crt::constant_database`), so each record behind
+    it has a number 2 lower and the free block a size 2 larger; and Rust leaves the first word 0,
+    where loft in loft has the store's signature.  The values are the same.  Smallest:
+    `NUMS = [3, 4];` read in a loop.
+
 ## Differences that cost speed
 
 9. **A constant vector answered by a function**: Rust keeps it as a constant store, loft in loft
