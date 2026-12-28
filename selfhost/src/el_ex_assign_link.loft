@@ -262,10 +262,8 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
     if e.first_pass {
       return app;
     }
+    // (The clear leaves an absent place empty and present.)
     items: vector<ir::Node> = [el::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
-    if el_vars::tp(vars, v) is TyOptional {
-      items += [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
-    }
     if is_refvar_vec && vars.vars[v].argument {
       items += [app.code];
     } else {
@@ -341,11 +339,9 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
       }
       rec = el_ex_vector::append_row(e, vinner);
       clear_ops: vector<ir::Node> = [el::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
-      if el_vars::tp(vars, v) is TyOptional {
-        clear_ops += [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
-      }
+      fill = el_ex_link::refill_op(el_vars::tp(vars, v));
       if src >= 0 && len(el_types::deps(el_vars::tp(vars, src))) == 0 {
-        return ex(ir::NdInsert { items: clear_ops + [el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: rec }])] }, ir::TyVoid);
+        return ex(ir::NdInsert { items: clear_ops + [el::cl(e, fill, [ir::NdVar { n: v }, x.code, ir::NdInt { n: rec }])] }, ir::TyVoid);
       }
       tmp = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner, dep: [] });
       el_vars::set_defined(vars, tmp);
@@ -355,7 +351,7 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
         return ex(ir::NdNull, ir::TyVoid);
       }
       ls = el_ex_literal::literal_store(e, vars, tmp, rows!);
-      ls += [el::cl(e, "OpAppendVector", [ir::NdVar { n: tmp }, x.code, ir::NdInt { n: rec }])] + clear_ops + [el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: tmp }, ir::NdInt { n: rec }])];
+      ls += [el::cl(e, fill, [ir::NdVar { n: tmp }, x.code, ir::NdInt { n: rec }])] + clear_ops + [el::cl(e, fill, [ir::NdVar { n: v }, ir::NdVar { n: tmp }, ir::NdInt { n: rec }])];
       return ex(ir::NdInsert { items: ls }, ir::TyVoid);
     }
   }

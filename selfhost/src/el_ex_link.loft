@@ -1039,6 +1039,21 @@ fn unbox_tuple_amp_reads(e: el::El, vars: el_vars::Vars, n: ir::Node, tvars: vec
   }
 }
 
+// The op that refills a cleared vector place of type `t` (`Parser::nullable_place`): a nullable
+// place may be given an absent value (`@FR-B-Ref-Write`), which the replace carries into the slot
+// where an append to the cleared place leaves an empty vector.
+pub fn refill_op(t: ir::TypeT) -> text {
+  if nullable_place(t) { "OpReplaceVector" } else { "OpAppendVector" }
+}
+
+fn nullable_place(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner: _ } => true,
+    TyRefVar { inner } => nullable_place(inner),
+    _ => false
+  }
+}
+
 fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: vector<integer>, tvars: vector<integer>, tdefs: vector<integer>, dropped: &vector<integer>) -> ir::Node {
   u = match n {
     NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: settle_amp_link_sets(e, vars, inner, amp_vars, tvars, tdefs, dropped) }; },
@@ -1105,7 +1120,7 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
         el_ir::v_set(tmp, ir::NdNull),
         el::cl(e, "OpReplaceVector", [ir::NdVar { n: tmp }, rhs, ir::NdInt { n: rec_tp }]),
         el::cl(e, "OpClearVector", [ir::NdVar { n: lhs }]),
-        el::cl(e, "OpAppendVector", [ir::NdVar { n: lhs }, ir::NdVar { n: tmp }, ir::NdInt { n: rec_tp }])
+        el::cl(e, refill_op(inner), [ir::NdVar { n: lhs }, ir::NdVar { n: tmp }, ir::NdInt { n: rec_tp }])
       ] };
       return write;
     },

@@ -15694,6 +15694,13 @@ use a separate collection or add after the loop"
             *code = Value::Insert(Vec::new());
             return true;
         }
+        // A nullable place may be given an absent value (`@FR-B-Ref-Write`): the replace carries
+        // the absence into the slot, where an append to the cleared place leaves an empty vector.
+        let fill = if Self::nullable_place(f_type) || Self::nullable_place(self.vars.tp(var_nr)) {
+            "OpReplaceVector"
+        } else {
+            "OpAppendVector"
+        };
         let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
         // The clear runs BEFORE the copy, so a right-hand side that reads `v` must be
         // materialised into its own store first.  Only a dep-free (owned) variable is
@@ -15708,7 +15715,7 @@ use a separate collection or add after the loop"
         );
         if owned_var_rhs {
             let append = self.cl(
-                "OpAppendVector",
+                fill,
                 &[Value::Var(var_nr), code.clone(), Value::Int(rec_tp)],
             );
             *code = Value::Insert(vec![clear, append]);
@@ -15719,17 +15726,23 @@ use a separate collection or add after the loop"
         let tmp = self.create_unique("_refvec_rhs", &dep_free_tp);
         self.vars.defined(tmp);
         let mut ls = self.vector_db(&dep_free_tp.content(), tmp);
-        ls.push(self.cl(
-            "OpAppendVector",
-            &[Value::Var(tmp), rhs_saved, Value::Int(rec_tp)],
-        ));
+        ls.push(self.cl(fill, &[Value::Var(tmp), rhs_saved, Value::Int(rec_tp)]));
         ls.push(clear);
         ls.push(self.cl(
-            "OpAppendVector",
+            fill,
             &[Value::Var(var_nr), Value::Var(tmp), Value::Int(rec_tp)],
         ));
         *code = Value::Insert(ls);
         true
+    }
+
+    /// Is the place `tp` names nullable — a `τ?`, or a `&` link to one?
+    pub(crate) fn nullable_place(tp: &Type) -> bool {
+        match tp {
+            Type::Optional(_) => true,
+            Type::RefVar(inner) => Self::nullable_place(inner),
+            _ => false,
+        }
     }
 
     /// loft#1540 — mark `view` value-const when `source` READS it out of a value-const place,

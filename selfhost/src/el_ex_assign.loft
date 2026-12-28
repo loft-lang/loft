@@ -2332,7 +2332,8 @@ fn buffer_arg_refill(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node)
   btmp = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: bvi, dep: [] });
   el_vars::set_defined(vars, btmp);
   bls = el_ex_literal::literal_store(e, vars, btmp, brows!);
-  bls += [el::cl(e, "OpAppendVector", [ir::NdVar { n: btmp }, code, ir::NdInt { n: brec }]), el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: btmp }, ir::NdInt { n: brec }])];
+  bfill = el_ex_link::refill_op(el_vars::tp(vars, v));
+  bls += [el::cl(e, bfill, [ir::NdVar { n: btmp }, code, ir::NdInt { n: brec }]), el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, bfill, [ir::NdVar { n: v }, ir::NdVar { n: btmp }, ir::NdInt { n: brec }])];
   bls
 }
 
@@ -3886,7 +3887,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), el_types::deps(x.tp)));
     }
     rls = el_ex_literal::literal_store(e, vars, rtmp, rrows!);
-    rls += [el::cl(e, "OpAppendVector", [ir::NdVar { n: rtmp }, x.code, ir::NdInt { n: rrec }]), el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: rtmp }, ir::NdInt { n: rrec }])];
+    rfill = el_ex_link::refill_op(el_vars::tp(vars, v));
+    rls += [el::cl(e, rfill, [ir::NdVar { n: rtmp }, x.code, ir::NdInt { n: rrec }]), el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, rfill, [ir::NdVar { n: v }, ir::NdVar { n: rtmp }, ir::NdInt { n: rrec }])];
     return ex(ir::NdInsert { items: rls }, ir::TyVoid);
   }
   vars.bind_rhs = outer_bind;

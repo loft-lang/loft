@@ -348,8 +348,6 @@ pub fn assign_amp_keyed_replace(e: el::El, vars: el_vars::Vars, v: integer, kcur
   }
   kbit = if frees { 32768 } else { 0 };
   held: vector<ir::Node> = [for gs in guarded { ir::NdVar { n: gs } }];
-  ops: vector<ir::Node> = if kcur is TyOptional { [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])] } else { [] };
   rep_args: vector<ir::Node> = [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt + kbit }] + held;
-  ops += [el::cl(e, "OpReplaceKeyed", rep_args)];
-  ex(ir::NdInsert { items: ops }, ir::TyVoid)
+  ex(ir::NdInsert { items: [el::cl(e, "OpReplaceKeyed", rep_args)] }, ir::TyVoid)
 }
