@@ -2897,7 +2897,10 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
   // a library's, laid out when that library's file ended — has its `vector<T>` store type made
   // here, ahead of the `main_vector<T>` wrapper the schema lays out after the pass.
   ek = match t { TyReference { n } => el::def(e, n).known_type, TyEnum { n } => el::def(e, n).known_type, TyOptional { inner } => match inner { TyEnum { n } => el::def(e, n).known_type, TyCharacter => el::def(e, el::source_nr(e, 0, "character")).known_type, _ => el_schema::NO_TYPE }, _ => el_schema::NO_TYPE };
-  if vk < 0 && ek != el_schema::NO_TYPE {
+  // (An enum's is made by the literal that writes an element: `[]` and a comprehension number
+  // nothing on the first pass, and its row follows the wrapper's or the first push.)
+  writes_enum = !(el_types::base(t) is TyEnum) || match e.p.nodes[lit] { SVecLit { items: wi } => len(wi) > 0, _ => false };
+  if vk < 0 && ek != el_schema::NO_TYPE && (writes_enum || !e.first_pass) {
     vk = el_schema::vector_type(e, ek);
   }
   if md < 0 || vk < 0 || el::def(e, md).known_type == el_schema::NO_TYPE {
