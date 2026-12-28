@@ -11557,7 +11557,7 @@ use a separate collection or add after the loop"
         let mut elem_tp = elem.clone();
         if let Some((syn, pointer)) = self.tagged_pointer_type(elem) {
             read = self.emit_nullable_slot_read(syn, read, elem);
-            elem_tp = pointer;
+            elem_tp = Self::slot_view_type(&read, pointer);
         }
         (read, elem_tp)
     }
