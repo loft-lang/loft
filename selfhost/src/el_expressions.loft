@@ -926,6 +926,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // borrows `o`.)
   ts = el_ex_deliver::tail_syntax(e, vars.body);
   coalesce_tail = ts >= 0 && match e.p.nodes[ts] { SBin { op: top } => top == "??", _ => false };
+  // (The parameters this tail alone makes the result borrow.)
+  tail_borrows: vector<integer> = [];
   if rb >= 0 && ((el_types::base(result) is TyReference) || el_convert::struct_enum(el_types::base(result))) {
     // (A tail handing up, on some arm, the record a stored reference names is copied whole into the
     // buffer, `MaterializeView`: the result borrows no parameter, loft#1977.)
@@ -949,6 +951,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         pa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, pv));
         if pa >= 0 && !ds.contains(pa) {
           ds += [pa];
+          tail_borrows += [pa];
         }
       }
       e.b.data.definitions[e.context].returned = [el_types::with_deps(r0, ds)];
@@ -1322,6 +1325,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     if mt != null {
       code = mt!;
       mat_tail = true;
+      // (Copied into the buffer, the answer borrows no parameter: `ref_return` is given the
+      // copy's work ref alone.)
+      if len(tail_borrows) > 0 {
+        r1 = el::def(e, e.context).returned[0];
+        e.b.data.definitions[e.context].returned = [el_types::with_deps(r1, [for bd in el_types::deps(r1) if !tail_borrows.contains(bd) { bd }])];
+      }
     }
   }
   el_trace::returned(e, "view");
