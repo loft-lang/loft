@@ -1958,20 +1958,34 @@ impl Stores {
         }
     }
 
-    pub fn vector(&mut self, content: u16) -> u16 {
+    /// The name a vector of `content` is registered under.
+    fn vector_name(&self, content: u16) -> String {
         // The content's CONSTRUCTOR spelling: `finish` renames a linked element's `vector<T>`
         // to `array<T>` (`promoted_lookup_key`), and a nested vector named after the renamed
         // content (`vector<array<T>>`) missed the `vector<vector<T>>` registered before it —
         // a second type for one collection, minted after `finish`, which the runtime table
         // did not carry: `vv[0] += [x]` on a `vector<vector<T>>` of a linked `T` indexed past
         // it and panicked, on both backends.
-        let name = if content == u16::MAX {
+        if content == u16::MAX {
             "vector".to_string()
         } else {
             let t = &self.types[content as usize];
             let inner = Self::promoted_lookup_key(t).unwrap_or_else(|| t.name.clone());
             format!("vector<{inner}>")
-        };
+        }
+    }
+
+    /// The registered type of a vector of `content`, or `u16::MAX` for one never registered.
+    #[must_use]
+    pub fn vector_row(&self, content: u16) -> u16 {
+        if content == u16::MAX {
+            return u16::MAX;
+        }
+        self.name(&self.vector_name(content))
+    }
+
+    pub fn vector(&mut self, content: u16) -> u16 {
+        let name = self.vector_name(content);
         mint_trace(
             "vector",
             &name,
