@@ -7206,6 +7206,8 @@ pub struct Data {
     /// `@PLN226` — every callee's return class and definitions walk inside a span in which no
     /// body changes (`use_analysis::ownership_memo_scope`).
     pub(crate) span_memo: ScopedCell,
+    /// The open span of [`Data::open_droppable_memo`].
+    droppable_memo: ScopedCell,
     /// `@PLN226` — the parameter-write summary (`parser::param_writes_summary`).
     pub(crate) param_writes: ScopedCell,
     /// `@PLN226` — the written-parameter summary (`use_analysis::written_params_summary`).
@@ -8165,6 +8167,7 @@ impl Data {
             fn_dups_memo: PassAny::default(),
             defs_memo: ScopedCell::default(),
             span_memo: ScopedCell::default(),
+            droppable_memo: ScopedCell::default(),
             param_writes: ScopedCell::default(),
             written_params: ScopedCell::default(),
             catching_up: PassCell::default(),
@@ -8429,6 +8432,12 @@ impl Data {
         for (name, src, d) in self.importer_types.clone() {
             self.def_names.insert_if_absent(&name, src, d);
         }
+    }
+
+    /// The kept lists of enums and of interface default bodies.
+    #[cfg(test)]
+    pub(crate) fn kept_kinds(&self) -> (Vec<u32>, Vec<u32>) {
+        (self.enum_defs.clone(), self.iface_default_defs.clone())
     }
 
     /// Cache-verify oracle: compare the DERIVED indices (rebuilt by
@@ -16011,9 +16020,22 @@ impl Data {
         else {
             return self.type_owns_droppable(inner, &mut HashSet::new());
         };
-        crate::use_analysis::span_droppable(self, *d, || {
-            self.owns_droppable_walk(*d, &mut HashSet::new())
-        })
+        let known = self
+            .droppable_memo
+            .with(|m: Option<&mut HashMap<u32, bool>>| m.as_ref()?.get(d).copied());
+        if let Some(owns) = known {
+            return owns;
+        }
+        let owns = self.owns_droppable_walk(*d, &mut HashSet::new());
+        self.droppable_memo
+            .with(|m: Option<&mut HashMap<u32, bool>>| m.map(|m| m.insert(*d, owns)));
+        owns
+    }
+
+    /// Keep what [`Self::type_owns_droppable_anywhere`] answers for a record until the span
+    /// drops: a fact of types alone, for a stretch in which no type changes.
+    pub(crate) fn open_droppable_memo(&self) -> ScopedSpan {
+        self.droppable_memo.open(HashMap::<u32, bool>::default())
     }
 
     /// Does a value of this TYPE hold a generator handle somewhere inside it — the part of
@@ -19161,43 +19183,6 @@ mod caller_graph_tests {
         assert!(d.caller_index.get().is_some());
         // Second call returns the same answer cheaply.
         assert_eq!(d.callers_of(1), vec![0]);
-    }
-
-    /// The kept lists of enums and interface default bodies hold what a scan of the whole
-    /// table finds: after a parse, where a name is used ahead of its enum, after the index
-    /// rebuild, and after a rollback.
-    #[test]
-    fn the_kept_kinds_are_what_a_scan_finds() {
-        fn scan(d: &Data) -> (Vec<u32>, Vec<u32>) {
-            let all = 0..d.definitions.len() as u32;
-            (
-                all.clone()
-                    .filter(|&n| d.def_type(n) == DefType::Enum)
-                    .collect(),
-                all.filter(|&n| d.def(n).name.starts_with(Data::IFACE_DEFAULT_PREFIX))
-                    .collect(),
-            )
-        }
-        let mut p = crate::parser::Parser::new();
-        p.parse_dir("default", true, false).expect("stdlib");
-        let keep = p.data.definitions();
-        p.parse_str(
-            "struct Shape { hue: Hue }\n\
-             enum Hue { Red, Green }\n\
-             interface Named { fn label(self: Self) -> text { \"none\" } }\n\
-             fn main() { s = Shape { hue: Green }; println(\"{s.hue}\"); }\n",
-            "<kinds>",
-            false,
-        );
-        let kept = |d: &Data| (d.enum_defs.clone(), d.iface_default_defs.clone());
-        let found = scan(&p.data);
-        assert!(found.0.iter().any(|&n| n >= keep), "the program's enum");
-        assert!(found.1.iter().any(|&n| n >= keep), "the program's default");
-        assert_eq!(kept(&p.data), found);
-        p.data.rebuild_indices();
-        assert_eq!(kept(&p.data), found);
-        p.data.rollback_to(keep);
-        assert_eq!(kept(&p.data), scan(&p.data));
     }
 
     /// A call reached only through a `Return` must still record its edge.

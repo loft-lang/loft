@@ -13,7 +13,7 @@ use scope_capture_builds;
 use scope_capture_adoption;
 use scope_const_fn;
 use scope_unnamed_vectors;
-use opt_vr_layout;
+use type_hooks;
 
 // Where a value goes, beside a local or closure record of this frame (its number).
 const NOWHERE = -1;
@@ -219,7 +219,7 @@ fn call_flows(b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, goes: intege
   rest = NOWHERE;
   d = &b.data.definitions[d_nr]!;
   answer = d.returned[0] ?? ir::TyVoid;
-  if is_release_name(d.name) || opt_vr_layout::is_drop_function(d) {
+  if is_release_name(d.name) || type_hooks::is_drop_function(d) {
     // A release keeps nothing.
   } else if scope_unnamed_vectors::answers_a_place(d.name) {
     first = goes;
