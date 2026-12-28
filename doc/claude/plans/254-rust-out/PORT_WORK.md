@@ -564,6 +564,10 @@ replaces the place through its link must be seen; the bind itself is taken by th
 An issue goes by age: take the oldest one you hold first, and file what you find on the way without
 claiming it, unless the same commit cures it.
 
+Before a cure, look at the set: which other programs or issues break the same rule, and at which one
+place in the port that rule should hold
+([ISSUE_TRACKING.md § Look at the set first](../../ISSUE_TRACKING.md#look-at-the-set-first)).
+
 ## What others have in hand
 
 Do not take these up: the type numbers and a file compiled alone (@PLN253) — with it the nine
