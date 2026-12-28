@@ -5717,6 +5717,13 @@ fn page_web_native(native: &str) -> Option<&'static str> {
 /// that keeps the runtime's uncalled helpers quiet.
 const RUNTIME_END: &str = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
 
+/// What a unit holds of the program itself: all of it behind the runtime's own text.
+#[must_use]
+pub fn written_for_program(unit: &str) -> &str {
+    unit.find(RUNTIME_END)
+        .map_or(unit, |at| &unit[at + RUNTIME_END.len()..])
+}
+
 /// The runtime function behind a native of an `in_binary` library — one whose natives live in
 /// loft's own binary (`[native] in_binary = true`, `native.rs`' table): the C runtime carries
 /// each one the C programs reach.

@@ -613,3 +613,64 @@ fn a_declaration_that_cannot_work_stops_the_build_before_the_wasm_on_the_c() {
         a_declaration_that_cannot_work_stops_the_build_before_the_wasm_body,
     );
 }
+
+/// A page with no `[[embed]]` carries the files its program names and no others (@C164): not the
+/// manifest and the source, which only the runtime names, and nothing the `[android]` table signs
+/// with, which neither `--assets` nor an `[[embed]]` may name.
+// @speed 60.0
+#[test]
+fn a_page_carries_only_the_files_its_program_names() {
+    BACKEND.with(|b| b.set("--native-c"));
+    let loft = PathBuf::from(env!("CARGO_BIN_EXE_loft"));
+    let dir = scratch("named");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("create package dir");
+    let manifest = "[package]\nname = \"named\"\n\n[android]\nkeystore = \"release.jks\"\n\
+                    key_alias = \"r\"\nks_pass = \"env:PASS\"\n";
+    fa::write(dir.join("release.jks"), "key").expect("write key");
+    let build = |manifest: &str, program: &str, flags: &[&str]| {
+        fa::write(dir.join("loft.toml"), manifest).expect("write manifest");
+        fa::write(dir.join("named.loft"), program).expect("write source");
+        let _ = fa::remove_file(dir.join("out.html"));
+        let out = loft::platform::process::harness_command(&loft)
+            .args([backend(), "--html", "out.html"])
+            .args(flags)
+            .arg("named.loft")
+            .current_dir(&dir)
+            .output()
+            .expect("invoke loft --html");
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        (fa::read_to_string(dir.join("out.html")).ok(), err)
+    };
+    let carries = |page: &str, name: &str| page.contains(&format!("\"/{name}\":Uint8Array"));
+    let (page, err) = build(
+        manifest,
+        "fn main() { log_info(\"up\"); assert(1 + 1 == 2, \"sum\"); }\n",
+        &[],
+    );
+    let Some(page) = page else {
+        skip_or_fail(&err);
+        return;
+    };
+    for name in ["loft.toml", "named.loft", "release.jks"] {
+        assert!(!carries(&page, name), "nothing names `{name}`");
+    }
+    let (page, err) = build(
+        manifest,
+        "fn main() { println(file(\"loft.toml\").content() ?? \"none\"); }\n",
+        &[],
+    );
+    let page = page.expect(&err);
+    assert!(carries(&page, "loft.toml"), "the program names it");
+    assert!(!carries(&page, "release.jks"), "it signs the app");
+    let quiet = "fn main() { println(\"hi\"); }\n";
+    let embed = format!("{manifest}\n[[embed]]\npath = \"release.jks\"\n");
+    for (manifest, flags) in [
+        (manifest, &["--assets", "release.jks"][..]),
+        (embed.as_str(), &[][..]),
+    ] {
+        let (page, err) = build(manifest, quiet, flags);
+        assert!(page.is_none(), "{flags:?} built a page");
+        assert!(err.contains("names it to sign the app"), "{flags:?}: {err}");
+    }
+}

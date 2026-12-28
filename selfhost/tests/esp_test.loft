@@ -141,3 +141,26 @@ fn test_what_stops_a_build() {
   has(r.stderr, "main/loft_app.c: no such luck");
   away(dir);
 }
+
+// An app of a device carries the files its program names too (@C164): not the manifest or the source the
+// runtime names, and nothing the `[android]` table signs with.
+fn test_only_what_the_program_names_is_packed() {
+  if !shell() {
+    return;
+  }
+  dir = project("named");
+  put("{dir}/app/loft.toml", "[package]\nname = \"app\"\n\n[android]\nkeystore = \"release.jks\"\nkey_alias = \"r\"\nks_pass = \"env:PASS\"\n");
+  put("{dir}/app/release.jks", "key");
+  put("{dir}/app/game.loft", "fn main() {{ log_info(\"up\"); assert(1 + 1 == 2, \"sum\"); }}\n");
+  r = build(dir, "{dir}/idf", "--width 64");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+  has(read("{dir}/out/loft-esp-report.txt"), "## Files packed (0 bytes)\n");
+  put("{dir}/app/game.loft", "fn main() {{ println(file(\"loft.toml\").content() ?? \"none\"); }}\n");
+  r2 = build(dir, "{dir}/idf", "--width 64");
+  assert(r2.ok, "{r2.code}: {r2.stdout}{r2.stderr}");
+  has(read("{dir}/out/main/loft_assets.c"), "\"loft.toml\"");
+  r3 = build(dir, "{dir}/idf", "--width 64 --assets release.jks");
+  assert(r3.code == 1, "{r3.code}");
+  has(r3.stderr, "`release.jks` cannot be packed: `[android]` in loft.toml names it to sign the app");
+  away(dir);
+}

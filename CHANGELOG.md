@@ -23,6 +23,13 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A built page carries only the files the program names.**  A page (`--html`), an Android app and an ESP
+app took `loft.toml` along with every program, and the program's source when it logged a line or held an
+`assert`; a file that `loft.toml` names could follow.  They now go in only when the program names them itself,
+as in `file("loft.toml")`.  A page that read such a file without naming it no longer has it: name it, or
+list it with `--assets`.  What the `[android]` table signs an app with is never packed, and `--assets` or an
+`[[embed]]` that names it is refused.  A file with a letter such as `é` in its name is now packed too.
+
 **A closure does not give a captured function name another function.**  After `g = nine;`, the closure in
 `h = fn() { g = eight; };` changed only its own copy: `g()` still called `nine` and nothing said so.  It is refused
 now.  Let the closure answer the function and write it outside, `g = h();`, or keep the function in a field of a
