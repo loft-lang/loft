@@ -3295,7 +3295,7 @@ that variable, field or element by its own name"
                 // `@FR-L-CapScalar` — a value struct held inline is a copy the record owns, not a
                 // store it shares: the variable stays its frame's own (`Parser::capture_storage`).
                 let attr_tp = self.data.attr_type(closure_rec_d, aid);
-                let inline_copy = self.inline_value_capture(&attr_tp);
+                let inline_copy = self.data.inline_value_capture(&attr_tp);
                 let inline_nullable = match attr_tp.base() {
                     Type::Enum(syn, true, _) if inline_copy => Some(*syn),
                     _ => None,
@@ -6100,9 +6100,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // round of an enclosing loop builds one per round.
         // A combinator's fill holds its callback beside the snapshot (`map`/`filter`, loft#2658).
         let snapshot = match fill.unspan() {
-            Value::Set(s, _) if self.vars.name(*s).contains("hash_scratch") => Some(*s),
+            Value::Set(s, _) if self.vars.label(*s).contains("hash_scratch") => Some(*s),
             Value::Insert(ops) => ops.iter().find_map(|op| match op.unspan() {
-                Value::Set(s, _) if self.vars.name(*s).contains("hash_scratch") => Some(*s),
+                Value::Set(s, _) if self.vars.label(*s).contains("hash_scratch") => Some(*s),
                 _ => None,
             }),
             _ => None,

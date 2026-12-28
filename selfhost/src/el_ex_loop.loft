@@ -595,7 +595,7 @@ fn name_loop_source(e: el::El, vars: el_vars::Vars, id: text, x: Ex) -> ir::Node
     }
   }
   source_t = el_ex_vector::viewing_its_holder(e, x.code, x.tp);
-  v = el_vars::add_variable(vars, "{id}#source", source_t, el_vars::Written);
+  v = el_vars::add_variable(vars, "{id}#source", source_t, el_vars::loop_kind(vars, id));
   if !e.first_pass {
     el_vars::set_var_type(vars, v, source_t);
   }
@@ -605,7 +605,7 @@ fn name_loop_source(e: el::El, vars: el_vars::Vars, id: text, x: Ex) -> ir::Node
 
 // The walk of the local `name_loop_source` bound.
 fn named_walk(vars: el_vars::Vars, id: text, x: Ex) -> Ex {
-  v = el_vars::program_var(vars, "{id}#source");
+  v = el_vars::var(vars, "{id}#source", el_vars::loop_kind(vars, id));
   ex(ir::NdVar { n: v }, el_types::with_deps(x.tp, [v]))
 }
 
@@ -1540,7 +1540,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
     el_vars::set_defined(vars, idx);
     me = el_vars::add_variable(vars, "_par_mat_e_l{loop_nr}", elem, el_vars::Made);
     el_vars::set_defined(vars, me);
-    state = el_vars::add_variable(vars, "{el_vars::name_of(vars, idx)}#iter_state", el_ex_base::count_type(e), el_vars::Written);
+    state = el_vars::add_variable(vars, "{el_vars::name_of(vars, idx)}#iter_state", el_ex_base::count_type(e), el_vars::Made);
     el_vars::set_defined(vars, state);
     known = el_schema::keyed_type(e, ct);
     on = 128;
@@ -1889,7 +1889,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   } else if texted {
     elem = ir::TyCharacter;
     // (A `_` walk's counters are the comprehension's own, `_next_N` / `_index_N`.)
-    tpos = if src_id == "_" { el_vars::create_unique(vars, "next", count_type(e)) } else { el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::Written) };
+    tpos = if src_id == "_" { el_vars::create_unique(vars, "next", count_type(e)) } else { el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::loop_kind(vars, id)) };
     el_vars::set_defined(vars, tpos);
   } else if gen {
     elem = match x.tp { TyIterator { step: gst } => gst, _ => ir::TyUnknown { n: 0 } };
@@ -2006,7 +2006,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // (A held call source's `x#iter_state` is a second-pass mint, as a keyed `for`'s is.)
   if keyed && kr!.whole && (!e.first_pass || len(kr!.pre) == 0) {
-    wst = el_vars::add_variable(vars, "{if src_id == "_" { el_vars::name_of(vars, idx) } else { id }}#iter_state", count_type(e), el_vars::Written);
+    wst = el_vars::add_variable(vars, "{if src_id == "_" { el_vars::name_of(vars, idx) } else { id }}#iter_state", count_type(e), if src_id == "_" { el_vars::var_kind(vars, idx) } else { el_vars::loop_kind(vars, id) });
     el_vars::set_defined(vars, wst);
     kr = el_ex_key_range::KeyRange { iter: wst, start: kr!.start, coll: kr!.coll, on: kr!.on, arg: kr!.arg, elem: kr!.elem, whole: true, idx: idx, pre: kr!.pre, ct: kr!.ct };
   }
@@ -2094,7 +2094,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   fc = el_ex_for::loop_filter(e, vars, filter);
   snap_state = -1;
   if snap && !e.first_pass {
-    snap_state = el_vars::add_variable(vars, "{if src_id == "_" { el_vars::name_of(vars, idx) } else { id }}#iter_state", count_type(e), el_vars::Written);
+    snap_state = el_vars::add_variable(vars, "{if src_id == "_" { el_vars::name_of(vars, idx) } else { id }}#iter_state", count_type(e), if src_id == "_" { el_vars::var_kind(vars, idx) } else { el_vars::loop_kind(vars, id) });
     el_vars::set_defined(vars, snap_state);
   }
   rs_kr = el_ex_walk::ResumedStep { step: ir::NdNull, setup: [], keep: [] };
@@ -2698,7 +2698,7 @@ fn text_step(e: el::El, tv: integer, pos: integer, idx: integer, res: integer) -
 pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   // (A `_` binding walks as any other: `_#next`, `_#index`, its character a `___N`.)
   int_t = count_type(e);
-  pos = el_vars::add_variable(vars, "{h.id}#next", int_t, el_vars::Written);
+  pos = el_vars::add_variable(vars, "{h.id}#next", int_t, el_vars::loop_kind(vars, h.id));
   el_vars::set_defined(vars, pos);
   idx = el_vars::index_variable(vars, h.id, int_t);
   el_vars::text_walk_counters(vars, idx, pos);
@@ -2915,7 +2915,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   // the walk's head — before its body, whose `x#remove` names it.)
   state = -1;
   if !e.first_pass {
-    state = el_vars::add_variable(vars, "{base}#iter_state", count_type(e), el_vars::Written);
+    state = el_vars::add_variable(vars, "{base}#iter_state", count_type(e), if h.id == "_" { el_vars::var_kind(vars, idx) } else { el_vars::loop_kind(vars, h.id) });
     el_vars::set_defined(vars, state);
   }
   el_vars::push_loop(vars, lv);
@@ -3420,7 +3420,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   elm_v = el_vars::create_unique(vars, "reduce_elm", elm_t);
   el_vars::set_defined(vars, elm_v);
   _ = el_ex_base::start_loop(e, vars);
-  state = if keyed_kind(in_b) { el_vars::add_variable(vars, "{el_vars::name_of(vars, idx)}#iter_state", int_t, el_vars::Written) } else { -1 };
+  state = if keyed_kind(in_b) { el_vars::add_variable(vars, "{el_vars::name_of(vars, idx)}#iter_state", int_t, el_vars::Made) } else { -1 };
   if state >= 0 {
     el_vars::set_defined(vars, state);
   }
@@ -3870,7 +3870,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
       has_text_sub = true;
       idx = el_vars::index_variable(vars, id, count_type(e));
       el_vars::set_defined(vars, idx);
-      pos = el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::Written);
+      pos = el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::loop_kind(vars, id));
       el_vars::text_walk_counters(vars, idx, pos);
       el_vars::set_defined(vars, pos);
       lt = ir::TyCharacter;
@@ -3950,7 +3950,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     // `_for_text_N` and the character read into `_for_result_N` after the loop variable.)
     idx = el_vars::index_variable(vars, id, count_type(e));
     el_vars::set_defined(vars, idx);
-    pos = el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::Written);
+    pos = el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::loop_kind(vars, id));
     el_vars::text_walk_counters(vars, idx, pos);
     el_vars::set_defined(vars, pos);
     _ = el_ex_base::start_loop(e, vars);
@@ -4048,7 +4048,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   ksrc_fmt: ir::Node = ir::NdNull;
   rs_fmt = el_ex_walk::ResumedStep { step: ir::NdNull, setup: [], keep: [] };
   if keyed && !e.first_pass {
-    state = el_vars::add_variable(vars, "{id}#iter_state", count_type(e), el_vars::Written);
+    state = el_vars::add_variable(vars, "{id}#iter_state", count_type(e), el_vars::loop_kind(vars, id));
     el_vars::set_defined(vars, state);
     known_fmt = el_schema::keyed_type(e, st);
     match st {
@@ -4086,9 +4086,9 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
       el_walk_replace::direct(idx, ir::NdVar { n: sv }, el_types::peel_link(st), lv, step_v)
     }
   );
-  cnt = el_vars::var(vars, "{id}#count");
+  cnt = el_vars::var(vars, "{id}#count", el_vars::loop_kind(vars, id));
   if cnt < 0 {
-    cnt = el_vars::add_variable(vars, "{id}#count", count_type(e), el_vars::Written);
+    cnt = el_vars::add_variable(vars, "{id}#count", count_type(e), el_vars::loop_kind(vars, id));
   }
   el_vars::set_defined(vars, cnt);
   keep_fmt: vector<ir::Node> = [];

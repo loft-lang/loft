@@ -3359,9 +3359,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   v = var_override;
   if v < 0 {
   match e.p.nodes[target] {
-    SName { name, member } => {
+    SName { name, member, made } => {
       if member == "" {
-        v = el_vars::var(vars, name);
+        v = el_vars::var(vars, name, el_vars::node_kind(made));
       }
     },
     SPostfix { at: qat, op: qop, e: qe } => if qop == "?" && qe != null {
@@ -4864,7 +4864,7 @@ fn assign_iter_dbref(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::Ty
 // The local a compound assignment's place is rooted in — `t` of `t.1`, `t.0.x`, `t.v[2]` — or -1.
 fn compound_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
   match e.p.nodes[n] {
-    SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 },
+    SName { name, member, made } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(made)) } else { -1 },
     STupleGet { e: tge } => if tge == null { -1 } else { compound_root(e, vars, tge!) },
     SMember { e: me, call } => if call || me == null { -1 } else { compound_root(e, vars, me!) },
     SIndex { e: ie } => if ie == null { -1 } else { compound_root(e, vars, ie!) },

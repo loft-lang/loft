@@ -1834,11 +1834,11 @@ pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target:
   if e.first_pass {
     return;
   }
+  named = match e.p.nodes[target] { SName { name: n, member: m, made } => if m == "" && n != "" { el_vars::var(vars, n, el_vars::node_kind(made)) } else { -1 }, _ => -1 };
   name = match e.p.nodes[target] { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
   if name == "" {
     return;
   }
-  named = el_vars::var(vars, name);
   binder = el_vp_census::binder(e, vars, named);
   // A written text parameter arrives as its shadow; the message names the parameter.
   v = el_vp_census::declared(vars, named);
@@ -1895,8 +1895,8 @@ pub fn refuse_bind_of_binder(e: el::El, vars: el_vars::Vars, rhs: integer) -> bo
     _ => {}
   }
   match e.p.nodes[n] {
-    SName { name: bn, member: bm } => if bm == "" {
-      bv = el_vars::var(vars, bn);
+    SName { name: bn, member: bm, made: bmade } => if bm == "" {
+      bv = el_vars::var(vars, bn, el_vars::node_kind(bmade));
       return bv >= 0 && refuse_binder_link(e, vars, bv, "bind", -1);
     },
     _ => {}
@@ -1982,7 +1982,7 @@ fn record_link_bind(e: el::El, vars: el_vars::Vars, op: text, target: integer, r
   if op != "=" {
     return;
   }
-  lv = match e.p.nodes[target] { SName { name: ln, member: lm } => if lm == "" { el_vars::var(vars, ln) } else { -1 }, _ => -1 };
+  lv = match e.p.nodes[target] { SName { name: ln, member: lm, made: lmade } => if lm == "" { el_vars::var(vars, ln, el_vars::node_kind(lmade)) } else { -1 }, _ => -1 };
   if lv < 0 {
     return;
   }
@@ -2103,7 +2103,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // `@FR-N-Guard` — the proof ends at a write to the name.  The value above was read WITH the
   // narrowing (so `if a != null { a = a + 1 }` reads `a` present), but any read after this
   // point widens back to `τ?`.  `x = &E!` reads `x` present past its halt check, from here on.
-  pw = match e.p.nodes[target] { SName { name: pwn, member: pwm } => if pwm == "" { el_vars::var(vars, pwn) } else { -1 }, _ => -1 };
+  pw = match e.p.nodes[target] { SName { name: pwn, member: pwm, made: pwmade } => if pwm == "" { el_vars::var(vars, pwn, el_vars::node_kind(pwmade)) } else { -1 }, _ => -1 };
   if pw >= 0 {
     el_ex_proof::end_proofs_of(e, vars, pw);
     if vars.amp_narrowed == pw {
@@ -2112,7 +2112,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   }
   vars.amp_narrowed = -1;
   if op == "=" {
-    ub = match e.p.nodes[target] { SName { name: ubn, member: ubm } => if ubm == "" { el_vars::var(vars, ubn) } else { -1 }, _ => -1 };
+    ub = match e.p.nodes[target] { SName { name: ubn, member: ubm, made: ubmade } => if ubm == "" { el_vars::var(vars, ubn, el_vars::node_kind(ubmade)) } else { -1 }, _ => -1 };
     if ub >= 0 {
       el::note_unresolved_bind(e, ub, unresolved_mark);
     }
@@ -2121,7 +2121,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // read-only too (`mark_const_view`), asked of the value the statement finally binds
   // (`bound_rhs`): a copy the bind lowered to (a whole vector, a bare variable) is no view.
   if op == "=" {
-    mv = match e.p.nodes[target] { SName { name: mvn, member: mvm } => if mvm == "" { el_vars::var(vars, mvn) } else { -1 }, _ => -1 };
+    mv = match e.p.nodes[target] { SName { name: mvn, member: mvm, made: mvmade } => if mvm == "" { el_vars::var(vars, mvn, el_vars::node_kind(mvmade)) } else { -1 }, _ => -1 };
     if mv >= 0 {
       brhs = bound_rhs(r.code, mv);
       is_amp_v = rhs != null && match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false };
@@ -2133,7 +2133,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // `@FR-Const-Foreign` (`bind_foreign_value`): a local whose FIRST binding is foreign data is
   // value-const, so every write through it is refused.
   if op == "=" && fb_known != -2 {
-    fv = match e.p.nodes[target] { SName { name: fvn, member: _ } => el_vars::var(vars, fvn), _ => -1 };
+    fv = match e.p.nodes[target] { SName { name: fvn, member: _, made: fvmade } => el_vars::var(vars, fvn, el_vars::node_kind(fvmade)), _ => -1 };
     if fv >= 0 && first_bind && binds_foreign_value(e, vars, r.code, fv) {
       el_vars::set_value_const(vars, fv, "bind_foreign_value");
       if !vars.foreign_bound.contains(fv) {
@@ -2143,7 +2143,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   }
   // (`set_closure_var_of`: a local assigned while a capturing lambda's record is pending holds
   // that record — what a void call through it writes its by-value captures back from.)
-  fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
+  fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm, made: fsmade } => if fsm == "" { el_vars::var(vars, fsn, el_vars::node_kind(fsmade)) } else { -1 }, _ => -1 };
   if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
     el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
     if op == "=" {
@@ -2157,7 +2157,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
     vars.closure_made = false;
   }
   if op == "=" && vars.last_closure_w >= 0 {
-    av = match e.p.nodes[target] { SName { name: an, member: am } => if am == "" { el_vars::var(vars, an) } else { -1 }, _ => -1 };
+    av = match e.p.nodes[target] { SName { name: an, member: am, made: amade } => if am == "" { el_vars::var(vars, an, el_vars::node_kind(amade)) } else { -1 }, _ => -1 };
     if av >= 0 {
       vars.clos_fn += [av];
       vars.clos_w += [vars.last_closure_w];
@@ -2202,8 +2202,8 @@ struct AppendPlace {
 
 fn append_place(e: el::El, vars: el_vars::Vars, n: integer) -> AppendPlace {
   match e.p.nodes[n] {
-    SName { name, member } => {
-      v = if member == "" { el_vars::var(vars, name) } else { -1 };
+    SName { name, member, made } => {
+      v = if member == "" { el_vars::var(vars, name, el_vars::node_kind(made)) } else { -1 };
       // (A bare link local keeps its link type: `+=` on a `&text` itself records nothing, as
       // Rust's `f_type.base()` does not see through the link; a member or an element reached
       // through it is its referent's place — below.)
@@ -2652,7 +2652,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // The literal a plain bind's value chain starts with is built as a receiver (`recv_literal`).
   if op == "=" && rhs != null && e.p.nodes[target] is SName {
-    bound = el_vars::var(vars, target_root_name(e, target));
+    bound = match e.p.nodes[target] { SName { name: trn0, member: trm0, made: trmade } => if trm0 == "" { el_vars::var(vars, trn0, el_vars::node_kind(trmade)) } else { -1 }, _ => el_vars::var(vars, target_root_name(e, target)) };
     receiver_literal(e, vars, rhs!, typed: bound >= 0 && !el_types::is_unknown(el_vars::tp(vars, bound)));
   }
   if rhs != null {
@@ -3038,7 +3038,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // value built as a record of the link's own type in a work ref (`synthetic_tuple_return`),
   // then copied over the linked record whole (`OpCopyRecord`), a `ref_tuple_write` block.
   if op == "=" && rhs != null {
-    wpv = match e.p.nodes[target] { SName { name: wpn, member: wpm } => if wpm == "" { el_vars::var(vars, wpn) } else { -1 }, _ => -1 };
+    wpv = match e.p.nodes[target] { SName { name: wpn, member: wpm, made: wpmade } => if wpm == "" { el_vars::var(vars, wpn, el_vars::node_kind(wpmade)) } else { -1 }, _ => -1 };
     wtd = if wpv < 0 { -1 } else { match el_vars::tp(vars, wpv) { TyRefVar { inner: wpi } => match el_types::base(wpi) { TyReference { n: wpd } => if starts_with(el::def(e, wpd).name, "__tuple<") { wpd } else { -1 }, _ => -1 }, _ => -1 } };
     if wtd >= 0 && e.p.nodes[rhs!] is STupleLit {
       return el_ex_tuple::write_tuple_link(e, vars, wpv, wtd, el_ex_tuple::eval_expected_tuple(e, vars, wtd, rhs!), rhs!);
@@ -3078,9 +3078,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return ex(ir::NdNull, ir::TyVoid);
   }
   match e.p.nodes[target] {
-    SName { name, member } => {
+    SName { name, member, made } => {
       if member == "" {
-        known = el_vars::var(vars, name);
+        known = el_vars::var(vars, name, el_vars::node_kind(made));
         declaring = known < 0 || (!el_vars::was_defined(vars, known) && !vars.vars[known].argument);
         // A body local bound again in ANOTHER loop is the per-loop split's (loft#1145), asked by
         // the loops both binds stand in; a loop's own variable is never that local.
@@ -3103,7 +3103,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             vars.loop_split_was = el_vars::first_binding_loop(vars, known);
           }
         }
-        v = el_ex_object::binding_var(e, vars, name);
+        v = el_ex_object::binding_var(e, vars, name, made);
         written = name;
         // `check_block_scope` at a binding name: a new binding, or one whose block ended, is
         // bound here.
@@ -3164,10 +3164,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // itself would free what it reads.  (A parameter whose type leases a copy keeps the rebind;
   // such types are refused at their declaration here.)
   match e.p.nodes[rhs!] {
-    SName { name: rn, member: rm } => {
+    SName { name: rn, member: rm, made: rmade } => {
       // (Not for a store-kind text link: its mention is the field it names, `OpGetText(OpVarRef(t),
       // 0)`, no bare variable, so `t = t` writes the text back through the link as Rust's does.)
-      if rm == "" && rn == written && el_vars::var(vars, rn) == v && el_vars::was_defined(vars, v) && !el_ex_vector::store_text_link(vars, v) {
+      if rm == "" && rn == written && el_vars::var(vars, rn, el_vars::node_kind(rmade)) == v && el_vars::was_defined(vars, v) && !el_ex_vector::store_text_link(vars, v) {
         return ex(ir::NdInsert { items: [] }, ir::TyVoid);
       }
     },
@@ -3307,7 +3307,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // onto itself where the caller offered `p`'s own record (`@FR-H-CopySelf`,
   // `Parser::copy_param_into_buffer`).
   if op == "=" && !e.first_pass && env_variable("LOFT_NO_PARAM_COPY_BUFFER") == null && v == el_ex_return::return_buffer(e, vars) && el_ex_base::hidden_param(e, vars, v) {
-    cp = match e.p.nodes[rhs!] { SName { name: pn, member } => if member == "" { el_vars::var(vars, pn) } else { -1 }, _ => -1 };
+    cp = match e.p.nodes[rhs!] { SName { name: pn, member, made: pmade } => if member == "" { el_vars::var(vars, pn, el_vars::node_kind(pmade)) } else { -1 }, _ => -1 };
     ctd = if cp >= 0 && vars.vars[cp].argument && !el_ex_base::hidden_param(e, vars, cp) { match el_vars::tp(vars, cp) { TyReference { n: d } => d, _ => -1 } } else { -1 };
     vtd = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: d } => d, _ => -2 };
     if ctd >= 0 && ctd == vtd && e.param_copy_binds.contains(e.context * 65536 + cp) {

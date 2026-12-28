@@ -475,7 +475,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
   params: vector<integer> = [];
   for a in el::def(e, e.context).attributes {
     if !a.hidden && heap_def(a.typedef[0]) == td {
-      p = el_vars::var(vars, a.name);
+      p = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
       // `@FR-F-ParamValue` — during the parse a value-struct parameter's name names its
       // shadow; the parameter is the one it stands for.
       for sh in vars.promoted_shadows {

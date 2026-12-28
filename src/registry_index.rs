@@ -1311,7 +1311,7 @@ pub fn read_signed_pair_settling(
 ) -> std::io::Result<SettledPair> {
     for attempt in 0..SETTLE_ATTEMPTS {
         let content = file_access::read(content_path)?;
-        if content_path.ends_with("index.json") {
+        if file_access::file_name(content_path).as_deref() == Some("index.json") {
             INDEX_DISK_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let signature = read_signatures(sig_path);

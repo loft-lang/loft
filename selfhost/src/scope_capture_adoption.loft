@@ -28,7 +28,6 @@ use scope_phase;
 use ir_pass_tree;
 use scope_backings;
 use scope_handles;
-use scope_view_walk;
 use scope_view_places;
 use scope_closure_keep;
 use scope_pass_handover;
@@ -359,7 +358,9 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
   d = &b.data.definitions[d_nr]!;
   f = d.variables;
   code = d.code[0]!;
-  mat = scope_view_walk::collect_views_to_materialise(b, code, f, ops.disturbed, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
+  // The views the scope pass copied, as it settled them: the walk over the settled body would count
+  // the releases it holds by now as disturbances too.
+  mat = [for v in f.variables { if v.materialised { v#index } else { -1 } }];
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
   builds.stays_beside_a_leaver = ops.stays_beside;
@@ -711,7 +712,7 @@ fn field_set_slots(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, borrow
       NdSet { var, inner } => match scope_fn::unspan(inner) { NdCall { } => var, _ => -1 },
       _ => -1
     };
-    if w < 0 || w >= scope_fn::count(f) || !starts_with(scope_fn::name(f, w), "___clos_") {
+    if w < 0 || w >= scope_fn::count(f) || !starts_with(scope_fn::fn_label(f, w), "___clos_") {
       continue;
     }
     match scope_fn::base(scope_fn::tp(f, w)) {
@@ -993,7 +994,7 @@ fn owed(b: ir::Bundle, rx: ReleaseOps, f: ir::Function, op: ir::Node) -> integer
 fn old_record(b: ir::Bundle, f: ir::Function, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdSet { var: t, inner } => {
-      if scope_fn::is_null(inner) || t >= scope_fn::count(f) || !scope_fn::strip_underscores(scope_fn::name(f, t)).starts_with("oldrec") {
+      if scope_fn::is_null(inner) || t >= scope_fn::count(f) || !scope_fn::strip_underscores(scope_fn::fn_label(f, t)).starts_with("oldrec") {
         return -1;
       }
       match scope_fn::base(scope_fn::tp(f, t)) {
@@ -1037,7 +1038,7 @@ fn handed_record_locals(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vecto
 fn handed_locals_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: integer, get_field: integer, copy_record: integer, hosts: vector<integer>, handed: vector<integer>, copies: vector<integer>) {
   match n { NdSpan { inner } => { handed_locals_walk(b, f, inner, child_rec, get_field, copy_record, hosts, handed, copies); return; }, _ => {} }
   match n {
-    NdSet { var: w, inner } => if scope_fn::name(f, w).starts_with("___clos_") {
+    NdSet { var: w, inner } => if scope_fn::fn_label(f, w).starts_with("___clos_") {
       match scope_fn::unspan(inner) {
         NdCall { def_nr: op, args } => if op == child_rec && len(args) > 1 && scope_fn::is_int(args[1]!) {
           match scope_fn::unspan(args[0]!) {
@@ -1214,7 +1215,7 @@ fn runs_cascade(op: ir::Node, v: integer, c: integer) -> boolean {
 // Does this ARM VALUE hand out closure
 // record `r`?  Only three shapes answer no: a bare def-number (a non-capturing lambda), a `FnRef`
 // naming a different record, and a fn-ref local whose own type deps do not mention `r`.
-pub fn arm_value_delivers_record(leaf: ir::Node, r: integer, f: ir::Function, code: ir::Node) -> boolean {
+pub fn arm_value_delivers_record(b: ir::Bundle, leaf: ir::Node, r: integer, f: ir::Function, code: ir::Node) -> boolean {
   match scope_fn::unspan(leaf) {
     NdInt => false,
     NdLong => false,
@@ -1222,11 +1223,29 @@ pub fn arm_value_delivers_record(leaf: ir::Node, r: integer, f: ir::Function, co
     NdVar { n: v } => if v < scope_fn::count(f) {
       match scope_fn::base(scope_fn::tp(f, v)) {
         TyFunction { dep } => scope_fn::has(dep, r) || (env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") == null && scope_fn::has(scope_arm_release::possible_records(f, code, v), r)),
-        _ => true
+        // A member of a tuple that is no function hands out no closure.
+        _ => !scope_free_vars::is_value_return_type(scope_fn::tp(f, v))
       }
     } else {
       true
     },
+    // A tuple hands out what its members do (loft#3260).
+    NdTuple { items } => {
+      if env_variable("LOFT_NO_TUPLE_ARM_DELIVERY") != null {
+        return true;
+      }
+      for m in items {
+        if arm_value_delivers_record(b, m, r, f, code) {
+          return true;
+        }
+      }
+      false
+    },
+    NdFloat => false,
+    NdSingle => false,
+    NdBoolean => false,
+    NdEnum => false,
+    NdCall { def_nr } => !scope_free_vars::is_value_return_type(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid),
     _ => true
   }
 }
@@ -1235,26 +1254,26 @@ pub fn arm_value_delivers_record(leaf: ir::Node, r: integer, f: ir::Function, co
 // each arm of `op` that does NOT hand it out (`@FR-L-CapOwn`, loft#1476): the arm is the path.
 // A block or an insert takes the release as statements before its value; a leaf is widened
 // (`widen_bare_fn_ref`) and wrapped.
-pub fn free_record_in_omitting_arms(op: ir::Node, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> ir::Node {
+pub fn free_record_in_omitting_arms(b: ir::Bundle, op: ir::Node, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> ir::Node {
   match op {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
-    NdReturn { inner } => ir::NdReturn { inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
-    NdDrop { inner } => ir::NdDrop { inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
-    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: free_record_in_omitting_arms(t, r, f, tp, release), f: free_record_in_omitting_arms(e, r, f, tp, release) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
+    NdReturn { inner } => ir::NdReturn { inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
+    NdDrop { inner } => ir::NdDrop { inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
+    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: free_record_in_omitting_arms(b, t, r, f, tp, release), f: free_record_in_omitting_arms(b, e, r, f, tp, release) },
     NdBlock { block } => {
       if len(block[0]!.operators) == 0 {
         return op;
       }
-      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, omitting_ops(block[0]!.operators, r, f, tp, release))] }
+      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, omitting_ops(b, block[0]!.operators, r, f, tp, release))] }
     },
     NdInsert { items } => {
       if len(items) == 0 {
         return op;
       }
-      ir::NdInsert { items: omitting_ops(items, r, f, tp, release) }
+      ir::NdInsert { items: omitting_ops(b, items, r, f, tp, release) }
     },
     _ => {
-      out = scope_arm_release::arm_ops(release, op, f);
+      out = scope_arm_release::arm_ops(b, release, op, f);
       if len(out) == 0 {
         return op;
       }
@@ -1268,14 +1287,14 @@ pub fn free_record_in_omitting_arms(op: ir::Node, r: integer, f: ir::Function, t
 
 // The statements of a block or an insert with the release placed before the last one, or the
 // last one rewritten where it hands the record out.
-fn omitting_ops(ops: vector<ir::Node>, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> vector<ir::Node> {
+fn omitting_ops(b: ir::Bundle, ops: vector<ir::Node>, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> vector<ir::Node> {
   k = len(ops);
   last = ops[k - 1]!;
   out: vector<ir::Node> = [for o in ops[0..k - 1] { o }];
-  if arm_value_delivers_record(last, r, f, release.code) && scope_arm_release::chosen_closure(last, f, release.code) < 0 {
-    out += [free_record_in_omitting_arms(last, r, f, tp, release)];
+  if arm_value_delivers_record(b, last, r, f, release.code) && scope_arm_release::chosen_closure(last, f, release.code) < 0 {
+    out += [free_record_in_omitting_arms(b, last, r, f, tp, release)];
   } else {
-    out += scope_arm_release::arm_ops(release, last, f);
+    out += scope_arm_release::arm_ops(b, release, last, f);
     out += [last];
   }
   out
@@ -1464,6 +1483,40 @@ pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
   for e in bound {
     if len(e.items) > 1 && (returned || len(leaving_captors(s, b, f, e.v)) > 0) {
       return true;
+    }
+  }
+  env_variable("LOFT_NO_CAPTOR_LEAVER") == null && a_name_decides_the_leaver(s, b, f, g.locals)
+}
+
+// Do the exits hand out two or more of `locals` between them, and does one of them name a fn local
+// that holds such a record on some runs only (`s2 = if p { s1 } else { outer }; s2`)?
+// Not for a build in a loop: its records coexist, and the capture's owner slot carries the store
+// from one to the next (`scope_closure_keep::kept_captures`).
+fn a_name_decides_the_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, locals: vector<integer>) -> boolean {
+  handed: vector<integer> = [];
+  for arm in returned_records_by_arm(s, b, f) {
+    for r in arm.items {
+      if scope_fn::has(locals, r) {
+        scope_scan::set_add(handed, r);
+      }
+    }
+  }
+  if len(handed) < 2 || scope_arm_release::built_in_a_loop(b, s.def_code, locals, false) {
+    return false;
+  }
+  names: vector<integer> = [];
+  sources: vector<integer> = [];
+  unused: vector<integer> = [];
+  for leaf in returned_leaves(b, s, f, sources, unused) {
+    scope_free_vars::collect_return_sources(b, s, leaf, names);
+  }
+  for v in names {
+    if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !scope_fn::fn_label(f, v).starts_with("__ret_") && scope_arm_release::captured_record(f, s.def_code, v) < 0 {
+      for r in scope_arm_release::possible_records(f, s.def_code, v) {
+        if scope_fn::has(locals, r) {
+          return true;
+        }
+      }
     }
   }
   false
@@ -2595,7 +2648,7 @@ fn handed_walk(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, n: ir::Node, 
       }
       views_a_struct(f, inner, to, ho, reached);
     },
-    NdSet { var: w, inner } => if !scope_fn::name(f, w).starts_with("___clos_") {
+    NdSet { var: w, inner } => if !scope_fn::fn_label(f, w).starts_with("___clos_") {
       if holds_a_store(scope_fn::tp(f, w)) {
         reaches(o, b, inner, w, reached);
       }

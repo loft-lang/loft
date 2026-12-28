@@ -95,27 +95,19 @@ fn rebind_keeps_the_buffers_store_strict_native() {
 /// guard whose subject is fixed.  `LOFT_NO_BUFFER_VETO=1` is also the file's own falsification
 /// receipt, which is why it is re-runnable rather than a recorded sha.
 ///
-/// Since 473ea172d a second cure covers this shape (the first bind of a multiply-assigned local
-/// from a branch of whole variables is written out), so the control switches it off too
-/// (`LOFT_NO_MULTI_FIRST_WRITES_OUT=1`): with only that one off the guard passes, with both
-/// off it fails — the veto stays load-bearing.  A third covers it as well: the nullable local
-/// stashed for its null alone is handed as the call's buffer (`LOFT_NO_REBIND_NULLABLE_AS_BUFFER`),
-/// so the shape never reaches the veto unless that rewrite is off too.
+/// The shape that fails is the rebind that may be a part of a record: every other local in the
+/// file takes its literal out of the buffer (`literal_moves_in`), so nothing is left for the veto
+/// to keep there.
 #[test]
 fn the_pairing_is_load_bearing() {
     for backend in ["--interpret", "--native"] {
         let (ok, stdout, stderr) = run(
             backend,
-            &[
-                ("LOFT_NO_BUFFER_VETO", "1"),
-                ("LOFT_NO_MULTI_FIRST_WRITES_OUT", "1"),
-                ("LOFT_NO_REBIND_NULLABLE_AS_BUFFER", "1"),
-                ("LOFT_STRICT_STORES", "1"),
-            ],
+            &[("LOFT_NO_BUFFER_VETO", "1"), ("LOFT_STRICT_STORES", "1")],
         );
         assert!(
-            !ok && stderr.contains("USE AFTER FREE"),
-            "[{backend}] LOFT_NO_BUFFER_VETO=1 must reproduce the use-after-free — if it no \
+            !ok && stderr.contains("a store was freed twice"),
+            "[{backend}] LOFT_NO_BUFFER_VETO=1 must reproduce the second free — if it no \
              longer does, this guard has stopped measuring loft#1522\nstdout:\n{stdout}\n\
              stderr:\n{stderr}"
         );

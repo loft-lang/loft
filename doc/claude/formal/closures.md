@@ -61,8 +61,8 @@ pair `⟨code, env⟩`: the lambda body plus a captured environment (the outer v
              the body of a sibling `fn` included, reaches it, and a name that already names a
              variable there is refused.  A generic `fn name<T>` and an `operator` stay
              definitions of the file scope (@C63).
-  (L-FnAbsent)  a fn-ref read where nothing is — an element of a `vector<fn(…)>` out of range —
-             is the ABSENT function.  A function type has no null (types.md `(N-Opt)`), so the
+  (L-FnAbsent)  a fn-ref read where nothing is — an element of a `vector<fn(…)>` out of range,
+             or a function field that the text of a parse left out — is the ABSENT function.  A function type has no null (types.md `(N-Opt)`), so the
              absence is not a value a program can test: `f != null` and `f ?? g` are both
              refused, alike.  Calling the absent function is a fault in the sense of @C80: the
              call answers its return type's null (nothing for `void`) and the program goes on.

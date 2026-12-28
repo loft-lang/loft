@@ -63,7 +63,7 @@ pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> in
   if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || td < 0 || td != heap_def(def.returned[0] ?? ir::TyVoid) || !fully_written_by_literal(e, td) {
     return -1;
   }
-  w = el_vars::var(vars, a.name);
+  w = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
   if w < 0 || !vars.vars[w].argument {
     return -1;
   }
