@@ -635,8 +635,8 @@ statement above re-minted it in place.  Gated on the container being free to rep
 (`Parser::is_repeatable_place`, the same shared predicate the nullable-slot read uses), since it
 is pushed a second time as the witness.  `--native` has asked this exact question all along
 (`if _old.store_nr != new.store_nr`), so the defect was an @FR-O-NoDiverge gap rather than a
-missing mechanism.  Bisect step: `LOFT_NO_DISPLACED_WITNESS=1`.  The default list of a `??`, which
-this free released early, has one owner since loft#3133, so that case no longer reaches the witness.
+missing mechanism.  Bisect step: `LOFT_NO_DISPLACED_WITNESS=1`.  The default list of a `??` has
+one owner, so it does not reach the witness (guard: `tests/store_lifetime_1523.rs`).
 
 Measured: the residual repro 2 → 0; `1194` and `1184` and the rest of the sensitive family green;
 the five count oracles green; and a four-channel corpus A/B on one binary — 1370 files scored on

@@ -225,8 +225,9 @@ pub struct PlacedState {
   // The functions a body other files' units copy names (`Data::copied_callees`): private or not,
   // another unit calls them.
   pub copied_callees: vector<integer>,
-  // Read in the run that made them alone: a header is written there, so no stage file holds them.
   pub late_text: vector<LateText>,
+  // No stage file holds these: a header the middle tool writes has a template's body with the
+  // buffers in its calls, which answers the same and numbers an instance's variables otherwise.
   pub templates_before: vector<TemplateBody>,
 }
 
@@ -804,6 +805,9 @@ pub fn format_placed(st: PlacedState) -> text {
   for pfe in st.parsed_facts_elsewhere {
     lines += ["pfact\t{pfe.d}\t{pfe.name}\t{if pfe.has_answer { 1 } else { 0 }}\t{esc_field(pfe.answer)}"];
   }
+  for lt in st.late_text {
+    lines += ["late\t{lt.d}\t{late_text_fact(st, lt.d)}"];
+  }
   for bu in st.bare_uses {
     lines += ["buse\t{bu.into_source}\t{esc_field(bu.qual)}\t{bu.lib_source}"];
   }
@@ -887,6 +891,13 @@ pub fn parse_placed_text(raw: text) -> PlacedState {
           has_answer: (cols[3] ?? "0") == "1",
           answer: unesc_field(cols[4] ?? ""),
         }];
+      }
+    } else if tag == "late" {
+      d = ((cols[1] ?? "-1") as integer?) ?? -1;
+      ns = parse_ints(cols[2] ?? "");
+      if d >= 0 && len(ns) >= 2 {
+        // (Once the elaborator is done, no function waits for its buffer.)
+        st.late_text += [LateText { d: d, round: ns[0]!, attr: ns[1]!, borrows: [for n in ns if n#index > 1 { n }], withheld: false, buffer: [], full: [] }];
       }
     } else if tag == "buse" {
       into_s = ((cols[1] ?? "-1") as integer?) ?? -1;

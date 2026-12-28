@@ -61,7 +61,7 @@ typedef struct {
     /* `Field::range`: the declared bounds of its number, or of its vector's elements, where
      * `ranged` says the storage codes more (`@FR-L-Narrow-Spare`). */
     uint8_t ranged;
-    int64_t low, high, absent; /* `absent`: `NumberRange::absent`, INT64_MIN for none */
+    loft_word low, high, absent; /* `absent`: `NumberRange::absent`, INT64_MIN for none */
 } loft_pfield;
 
 typedef struct {
@@ -222,7 +222,7 @@ static int loft_pw_declared(loft_cx *cx, loft_pw *w, uint16_t rec_tp, uint16_t f
 }
 
 /* The distance from `min` to 0, or to the value nearest to it of a slot that codes `span` more. */
-static int64_t loft_pw_zero_code(int64_t min, int64_t span) { return min >= 0 ? 0 : -min < span ? -min : span; }
+static loft_word loft_pw_zero_code(loft_word min, loft_word span) { return min >= 0 ? 0 : -min < span ? -min : span; }
 
 /* `set_default_value_nullable`: the absent value of `tp` at `rec`, the prefill's when `final`
  * is 0, the value a parse hands out (`Absent::Final`) otherwise. */
@@ -573,7 +573,7 @@ static void loft_pw_narrow(loft_cx *cx, const loft_ptype *t, int64_t n, loft_ref
 }
 
 /* `Stores::number_fits`: whether the type of the slot `n` is read into has that number. */
-static int loft_pw_number_fits(loft_cx *cx, const loft_pw *w, const loft_ptype *t, int64_t n) {
+static int loft_pw_number_fits(loft_cx *cx, const loft_pw *w, const loft_ptype *t, loft_word n) {
     const loft_pfield *f = w->ranged;
     if (n != INT64_MIN && f && f->ranged && (n < f->low || n > f->high)) return 0;
     return t->kind == LOFT_P_INT || t->kind == LOFT_P_LONG || loft_pw_fits(cx, t, n);

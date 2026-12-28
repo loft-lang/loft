@@ -8,7 +8,7 @@
 // Part of the scope and lifetime tracker (`@I60`).
 use ir;
 use binds;
-use scope_free_vars;
+use scope_fn;
 use store_records_types;
 
 pub struct TextEnd {
@@ -86,7 +86,7 @@ fn walk(w: Walk, n: ir::Node, freed: vector<integer>) -> vector<integer> {
     NdCallRef { var: _, args } => all_of(w, args, freed),
     NdReturn { inner } => {
       now = walk(w, inner, freed);
-      v = scope_free_vars::returned_var_null_unified(inner, w.null_nr);
+      v = scope_fn::returned_var_null_unified(inner, w.null_nr);
       if store_records_types::iset_has(now, v) && !any_of(w.found, v) {
         w.found += [TextEnd { d_nr: w.d_nr, var_nr: v, line: w.line }];
       }

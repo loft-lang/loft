@@ -33,20 +33,6 @@ fn env_set(nm: text) -> boolean {
   env_variable(nm) != null
 }
 
-// `Type::optional` — `Optional`, `Never` and `Null` stay as they are; `Rewritten` stays outermost.
-pub fn optional(t: ir::TypeT) -> ir::TypeT {
-  if t is TyOptional || t is TyNever || t is TyNull {
-    return t;
-  }
-  match t {
-    TyRewritten { inner } => {
-      w = optional(inner);
-      ir::TyRewritten { inner: w }
-    },
-    _ => ir::TyOptional { inner: t }
-  }
-}
-
 // The shape question is asked of the base type, `τ?` being a
 // compile-time wrapper over `τ`'s own layout (@PLN25), and the wrapper is put back on the lifted
 // temp's type, as the bound form has it (loft#879).
@@ -54,20 +40,15 @@ pub fn reopt(opt: boolean, t: ir::TypeT) -> ir::TypeT {
   if !opt {
     return t;
   }
-  optional(t)
-}
-
-// `peel_optional().0`
-pub fn peeled(t: ir::TypeT) -> ir::TypeT {
-  match t { TyOptional { inner } => inner, _ => t }
+  scope_fn::optional(t)
 }
 
 // The type with its dep list replaced (shallow; through
 // `Optional`, `RefVar` and each `Tuple` element).
 pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
   if t is TyOptional {
-    w = with_deps(peeled(t), deps);
-    return optional(w);
+    w = with_deps(scope_fn::peeled(t), deps);
+    return scope_fn::optional(w);
   }
   d: vector<integer> = [for x in deps { x }];
   match t {
@@ -504,7 +485,7 @@ pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     // copying, and the temp owns on both arms (`@FR-O-Owner`).
     r = match scope_fn::base(scope_fn::tp(f, v_nr)) { TyFunction { result } => result, _ => return null };
     s.pending_join_witness = MAX;
-    returned = peeled(r);
+    returned = scope_fn::peeled(r);
     opt = r is TyOptional;
     // A KEYED answer has no run-time bind to decide adopt or copy, so the lift's free is guarded
     // by witnesses, as the keyed `??` lift's is: it declines where the answer is an argument's
@@ -538,7 +519,7 @@ pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     return null;
   }
   rt = returned_of(def);
-  returned = peeled(rt);
+  returned = scope_fn::peeled(rt);
   opt = rt is TyOptional;
   record_return = is_record_type(returned);
   // Only a record or a collection is lifted: any other return answers `None` whatever the
@@ -938,7 +919,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   // over as a record is.
   given = held::step_hands_over(b, f, val);
   if given != null && !env_set("LOFT_NO_ADVANCE_LIFT") {
-    return reopt(given! is TyOptional, with_deps(peeled(given!), []));
+    return reopt(given! is TyOptional, with_deps(scope_fn::peeled(given!), []));
   }
   // loft#721 — a closure call is lifted only when its target is known and returns no borrowed view.
   cr = callref_owned_return(s, b, val, f, outer_call);
@@ -983,7 +964,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       }
     }
   }
-  bpeel = peeled(bres);
+  bpeel = scope_fn::peeled(bres);
   bopt = bres is TyOptional;
   // loft#879 — a `??` lowers to an `ncc` block whose temp is the subject: a reference result is
   // lifted (a text one is freed by the @PLN85 skip-free orphan pass); a `CallRef` subject skips the
@@ -1074,7 +1055,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   }
   def = b.data.definitions[fn_nr]!;
   rt = returned_of(def);
-  returned = peeled(rt);
+  returned = scope_fn::peeled(rt);
   opt = rt is TyOptional;
   // Every arm below answers a heap type or a fn-ref: a scalar or text result answers `None`
   // whatever the callee's body holds, so no body is read for one.
