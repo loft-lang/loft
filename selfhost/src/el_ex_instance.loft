@@ -1057,7 +1057,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   code = resolve_pending_formats(e, pfv, code, h, bound);
   code = resolve_pending_absent(e, code, h, bound);
   before_pf_ref = len(pfv.work_refs);
-  code = el_ex_for::resolve_pending_fields(e, pfv, code, h, bound);
+  // (Every variable is bound by then: a walk inside another may be over a later variable's type.)
+  if closing {
+    walk_bs: vector<el_types::TypeBinding> = if len(all_hs) > 0 { [for wah in all_hs { el_types::TypeBinding { holder: wah, bound: all_bounds[wah#index] ?? ir::TyVoid } }] } else { [el_types::TypeBinding { holder: h, bound: bound }] };
+    code = el_ex_for::resolve_pending_fields(e, pfv, code, walk_bs);
+  }
   walk_refs = [for wfr in pfv.work_refs[before_pf_ref..len(pfv.work_refs)] { wfr }];
   code = el_ex_name::resolve_pending_reflection(e, code, h, bound);
   code = stage_text_self_reads(e, pfv, code, tmpl.variables);
