@@ -1689,7 +1689,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     // The items that read it are staged as an append's are (`literal_reads_dest` asks the
     // literal, appended or bound); what that staging does not carry stays refused.
-    if reads {
+    // (Beside a record literal every item is snapshotted once the elements are built, `rec_reads_dest`.)
+    if reads && len(recs) == 0 {
       if el_ex_return::build_vals_carry(e, vars, v, in_t, xs) {
         carried: vector<Ex> = [];
         for x in xs {
@@ -1703,10 +1704,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
         xs = carried;
       } else {
-        // `snapshot_read_destination` (`@FR-I-Comp`, `@FR-O-Detach`): a non-scalar element whose
-        // items are hoistable and unlinked snapshots `v` into `_build_src_N` ahead of the re-mint.
+        // `snapshot_read_destination` (`@FR-I-Comp`, `@FR-O-Detach`): items that hand an unlinked `v`
+        // to no call that may write it read a snapshot of it, `_build_src_N`, taken ahead of the
+        // re-mint.  A call given nothing of `v` (the panic of a `v[0]!`) is no such writer.
         linked_any = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
-        all_hoist = len(recs) == 0 && len(nested) == 0 && (!(in_t is TyTuple) || el_ex_vector::append_row(e, in_t) >= 0) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) && (!record_elem || sets_var(hx.code, v) || hands_to_writer(e, hx.code, v)) { 1 }]) == 0;
+        all_hoist = len(recs) == 0 && len(nested) == 0 && (!(in_t is TyTuple) || el_ex_vector::append_row(e, in_t) >= 0) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) && (sets_var(hx.code, v) || hands_to_writer(e, hx.code, v)) { 1 }]) == 0;
         srow = el_ex_vector::append_row(e, in_t);
         if linked_any || !all_hoist || srow < 0 || rows == null {
           el::refuse(e, "a vector literal rebinding a local it reads");
