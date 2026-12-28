@@ -10,6 +10,7 @@ use ir;
 use own;
 use scope_fn;
 use scope_scan;
+use scope_scan_set;
 use scope_handoff;
 use opt_names;
 use opt_lease;
@@ -194,26 +195,6 @@ fn collect_assignments(b: ir::Bundle, f: ir::Function, create_stack: integer, n:
   }
 }
 
-fn projection_root(b: ir::Bundle, n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
-    NdTupleGet { var } => var,
-    NdCall { def_nr, args } => {
-      if len(args) == 0 || !b.data.definitions[def_nr]!.name.starts_with("OpGet") {
-        return -1;
-      }
-      place_root(b, args[0]!)
-    },
-    _ => -1
-  }
-}
-
-fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
-    NdVar { n: v } => v,
-    _ => projection_root(b, n)
-  }
-}
-
 fn source_leaves(src: ir::Node, out: vector<ir::Node>) {
   u = scope_fn::unspan(src);
   match u {
@@ -241,7 +222,7 @@ fn leaves(b: ir::Bundle, f: ir::Function, create_stack: integer, src: ir::Node) 
   source_leaves(src, raw);
   out: vector<Leaf> = [];
   for l in raw {
-    root = projection_root(b, l);
+    root = scope_scan_set::projection_root_var(b, l);
     if root < 0 {
       root = opt_lease::lent_root(b, f, l);
     }
@@ -533,7 +514,7 @@ fn copy_source_roots(b: ir::Bundle, src: ir::Node, f: ir::Function, out: vector<
       }
     },
     _ => {
-      root = place_root(b, u);
+      root = scope_scan_set::place_root_var(b, u);
       if root >= 0 {
         seen: vector<integer> = [];
         push_copy_root(root, f, out, seen);

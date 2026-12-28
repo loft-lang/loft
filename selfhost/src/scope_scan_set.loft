@@ -2224,20 +2224,27 @@ fn all_witnessed(s: scope_scan::Scopes, pairs: vector<integer>) -> boolean {
   true
 }
 
-// The root variable of a projection; -1 for none.
-fn projection_root_var(b: ir::Bundle, n: ir::Node) -> integer {
+// `use_analysis::projection_root`: the root variable of a field, element or tuple-member read at
+// any depth; -1 for a bare variable or anything else.
+pub fn projection_root_var(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdTupleGet { var } => var,
+    // A field of an open instance: the read an instance lowers (`TV_FIELD`).
+    NdBlock { block } => if block[0].name == "tvfield" && len(block[0].operators) > 0 { place_root_var(b, block[0].operators[-1]!) } else { -1 },
     NdCall { def_nr, args } => {
-      if !scope_args::def_name(b, def_nr).starts_with("OpGet") || len(args) == 0 {
-        return -1;
-      }
-      match scope_fn::unspan(args[0]!) {
-        NdVar { n: x } => x,
-        _ => projection_root_var(b, args[0]!)
-      }
+      nm = scope_args::def_name(b, def_nr);
+      at = if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 0 } else if nm == "OpStep" || nm == "OpStepKey" { 1 } else { -1 };
+      if at < 0 || at >= len(args) { -1 } else { place_root_var(b, args[at]!) }
     },
     _ => -1
+  }
+}
+
+// `use_analysis::place_root`: the variable itself, or a projection's root.
+pub fn place_root_var(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => x,
+    _ => projection_root_var(b, n)
   }
 }
 
