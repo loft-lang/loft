@@ -34,6 +34,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 1 | [Bring the branch to the named base](#1-bring-the-branch-to-the-named-base) | nine files conflict, and who changed them solves them best |
 | 2 | [Every program, not a sample](#2-every-program-not-a-sample) | the changes reach 102 files and were run on a few programs each |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
+| 4 | [No test is left out](#4-no-test-is-left-out) | five programs are not checked, or listed as failing |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -441,14 +442,23 @@ have other work in hand.
 Piece 3 waits: the same file has other work in hand, and its commit comes first.  Leave every other walk in
 `lib/loft_cgen` and `lib/loft_opt` alone for the same reason.
 
-After those, the programs that `SLOW_PROGRAMS` in `selfhost/bench/lil_check.py` leaves out, one at a time:
-`load_test.loft`, `op_names_test.loft` and `lifetime_report_test.loft`.  Profile the step that is slow, name
-the function before changing it, and say so in the offer, as two hands work on the same tools.  The entry
-goes when the program passes.
-
 **Done when** each piece writes the same C, byte for byte, over a shard of the corpus, with the
-processor time of `store_records_test.loft` before and after in the commit text, and `SLOW_PROGRAMS` is
-empty.  The check gives each step of a program 300 seconds.
+processor time of `store_records_test.loft` before and after in the commit text.  The check gives each step of a program 300 seconds.
+
+### 4. No test is left out
+
+Loft in loft is to be the next loft, so a test it does not run is a test loft does not have.  Two lists
+name such tests, and both go to empty:
+
+| Order | List | Programs | Why they are on it |
+|---|---|---|---|
+| 1 | `selfhost/bench/loft_in_loft.attic.fails.tsv` | `a-variant-compared-in-a-condition-keeps-its-body`, `the-lexer-decodes-an-escape-once` | the check does not name this repository's `lib/`, where `parser` and `lexer` are; with `--lib lib` the Rust runs both |
+| 2 | `SLOW_PROGRAMS` in `selfhost/bench/lil_check.py` | `load_test.loft`, `op_names_test.loft`, `lifetime_report_test.loft` | a step takes longer than its 300 seconds; `op_names_test` is refused as well, and `load_test` wants images that `tests/selfhost.rs` writes |
+
+For the second list: profile the step that is slow, name the function before changing it, and say so in the
+offer, as two hands work on the same tools.
+
+**Done when** both lists are empty and the check refuses a new entry.
 
 ## What others have in hand
 
