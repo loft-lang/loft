@@ -5701,18 +5701,21 @@ impl State {
             0
         };
         let total_arg_size = declared_size + extra;
-        // `@FR-L-FnAbsent` — an ABSENT fn-ref (an element read out of range: its `d_nr` is the
-        // null sentinel) is callable, and the call answers the return type's null instead of
-        // dispatching; the program continues (@C80).  The arguments are evaluated first on
-        // both paths, as `--native` binds them before its dispatch; the absent path drops them.
+        // `@FR-L-FnAbsent` — an ABSENT fn-ref is callable, and the call answers the return type's
+        // null instead of dispatching; the program continues (@C80).  Its `d_nr` is the null
+        // sentinel (an element read out of range) or 0 (a field a text left out).  The arguments
+        // are evaluated first on both paths, as `--native` binds them before its dispatch; the
+        // absent path drops them.
         let guard = std::env::var_os("LOFT_NO_ABSENT_FNREF").is_none();
         let mut absent_jump: Option<(u32, u16)> = None;
         if guard {
             let args_top = stack.position;
+            stack.add_op("OpConstInt", self);
+            self.code_add(0i64);
             let d = stack.var_pos(v_nr);
             stack.add_op("OpVarInt", self);
             self.code_add(d);
-            stack.add_op("OpConvBoolFromInt", self);
+            stack.add_op("OpLtInt", self);
             stack.add_op("OpGotoFalseWord", self);
             let step = self.code_pos;
             self.code_add(0i32);
