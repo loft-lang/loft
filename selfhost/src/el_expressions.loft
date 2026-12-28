@@ -1789,7 +1789,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
       // (A join no leg above answers, its arms viewing parameters alone.)
       if built == null && !was_null_tail {
-        built = merge_join_params(e, vars, code, []);
+        built = if join_copied(body_tail(code)) { code } else { merge_join_params(e, vars, code, []) };
         if_copied = built != null;
       }
       // (`RetPromotion::Bind` with `substitute`: where no arm took the buffer — an earlier exit
@@ -2649,6 +2649,16 @@ fn generic_promote_ok(e: el::El) -> boolean {
   }
 }
 
+// Is `n` a join with an arm copied into the return buffer (`materialized_view_return`)?  What it
+// answers is the buffer's own record then, and the result borrows no parameter.
+fn join_copied(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => block[0].name == "materialized_view_return" || (len(block[0].operators) > 0 && join_copied(el_ir::last(block[0].operators))),
+    NdIf { cond: _, t, f } => join_copied(t) || join_copied(f),
+    _ => false
+  }
+}
+
 // `RetPromotion::MergeAttr` for a join at the tail — an `if` or a `match`, a `return` inside an
 // arm included — whose value borrows visible parameters and no local: the result borrows those
 // parameters beside `own` (the buffer an earlier exit answers in), and the arms stand as they are;
@@ -2668,7 +2678,7 @@ fn merge_join_params(e: el::El, vars: el_vars::Vars, code: ir::Node, own: vector
   };
   lent = el_types::deps(vars.tail_tp[0] ?? ir::TyVoid);
   ret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
-  if !join || len(lent) == 0 || heap_def(el_types::base(ret)) < 0 || !visible_params_only(e, vars, lent) {
+  if !join || join_copied(el_ir::last(bl.operators)) || len(lent) == 0 || heap_def(el_types::base(ret)) < 0 || !visible_params_only(e, vars, lent) {
     return null;
   }
   dep = el_types::deps(ret);
