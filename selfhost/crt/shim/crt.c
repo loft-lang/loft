@@ -5620,11 +5620,15 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
 /* Is what this program writes to its error stream shown by a terminal? */
 int64_t loft_crt_error_is_terminal(void) {
 #if defined(_WIN32)
-    return _isatty(2) != 0;
+    HANDLE h_err = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    return h_err && h_err != INVALID_HANDLE_VALUE && GetConsoleMode(h_err, &mode) != 0;
 #else
     return isatty(2) != 0;
 #endif
 }
+
+#include "crt_win_console.h"
 
 #if !defined(_WIN32)
 #include <sys/ioctl.h>
@@ -5633,10 +5637,10 @@ int64_t loft_crt_error_is_terminal(void) {
 
 /* The next byte of this program's input, waited for; -1 at its end. */
 int64_t loft_crt_input_byte(void) {
-    unsigned char c;
 #if defined(_WIN32)
-    return _read(0, &c, 1) == 1 ? c : -1;
+    return loft_win_input_byte();
 #else
+    unsigned char c;
     ssize_t n;
     do n = read(0, &c, 1);
     while (n < 0 && errno == EINTR);
@@ -5651,15 +5655,58 @@ int64_t loft_crt_input_byte(void) {
 /* Is there input to be read, or its end, without a wait? */
 int64_t loft_crt_input_waiting(void) {
 #if defined(_WIN32)
-    DWORD there = 0;
-    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
-    if (GetFileType(in) != FILE_TYPE_PIPE) return 0;
-    return !PeekNamedPipe(in, 0, 0, 0, &there, 0) || there > 0;
+    return loft_win_input_waiting();
 #elif defined(__wasi__) || defined(__EMSCRIPTEN__)
     return 0;
 #else
     struct pollfd in = { 0, POLLIN, 0 };
     return poll(&in, 1, 0) > 0;
+#endif
+}
+
+#if !defined(_WIN32) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+static volatile sig_atomic_t loft_crt_sigint_seen = 0;
+static int loft_crt_sigint_armed = 0;
+static void (*loft_crt_prev_sigint)(int) = SIG_DFL;
+
+static void loft_crt_on_sigint(int sig) {
+    (void) sig;
+    loft_crt_sigint_seen = 1;
+}
+#endif
+
+/* Catch Ctrl-C at an interactive console so a running debugged program pauses instead of dying. */
+void loft_crt_watch_interrupt(int64_t on) {
+#if defined(_WIN32)
+    loft_win_watch_interrupt(on);
+#elif !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    if (on) {
+        if (!loft_crt_sigint_armed) {
+            loft_crt_sigint_seen = 0;
+            loft_crt_prev_sigint = signal(SIGINT, loft_crt_on_sigint);
+            loft_crt_sigint_armed = 1;
+        }
+    } else if (loft_crt_sigint_armed) {
+        signal(SIGINT, loft_crt_prev_sigint);
+        loft_crt_sigint_armed = 0;
+        loft_crt_sigint_seen = 0;
+    }
+#else
+    (void) on;
+#endif
+}
+
+int64_t loft_crt_take_interrupt(void) {
+#if defined(_WIN32)
+    return loft_win_take_interrupt();
+#elif !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    if (loft_crt_sigint_seen) {
+        loft_crt_sigint_seen = 0;
+        return 1;
+    }
+    return 0;
+#else
+    return 0;
 #endif
 }
 
@@ -5755,7 +5802,7 @@ void loft_crt_tell_past(const char *t, int64_t n) {
 /* The columns of the terminal this program is typed at, 80 for one that does not say; 0 for no terminal. */
 int64_t loft_crt_input_columns(void) {
 #if defined(_WIN32)
-    return 0;
+    return loft_win_input_columns();
 #else
     struct winsize w;
     if (!isatty(0) || !isatty(2)) return 0;
@@ -5767,8 +5814,7 @@ int64_t loft_crt_input_columns(void) {
 /* Take each key as it is pressed (`on`), or give the terminal back as it was.  1 when that is so. */
 int64_t loft_crt_input_keys(int64_t on) {
 #if defined(_WIN32)
-    (void) on;
-    return 0;
+    return loft_win_input_keys(on);
 #else
     static struct termios was;
     static int held = 0;
