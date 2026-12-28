@@ -1139,6 +1139,12 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
             _ => {}
           }
         }
+        // (`return boxed(i)!.w;` bound its member and copied it into the buffer where it stood:
+        // the tail is delivered already.)
+        if was_return && held_member_delivered(vars, el_ir::unspan(ob.operators[-1]!)) {
+          ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
+          return ir::NdBlock { block: [ob] };
+        }
         if keep_param_ret {
           kps: vector<integer> = [];
           for kra in el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid) {
@@ -1989,6 +1995,18 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
   ret = el::def(e, e.context).returned[0] ?? result;
   e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, [ba])];
   ir::NdBlock { block: [bl] }
+}
+
+// Is this what `return boxed(i)!.w` becomes: the member bound to a `__vtail`, then copied into the
+// buffer where it is present?
+fn held_member_delivered(vars: el_vars::Vars, tail: ir::Node) -> boolean {
+  match tail {
+    NdInsert { items } => len(items) == 2 && el_ir::unspan(items[1]!) is NdIf && match el_ir::unspan(items[0]!) {
+      NdSet { var } => starts_with(el_vars::label(vars, var), "___vtail_"),
+      _ => false
+    },
+    _ => false
+  }
 }
 
 // Is `x` what the last statement of this body returns (`return [7, 8];` at a lambda's end)?  Such a
