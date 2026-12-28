@@ -278,6 +278,9 @@ jobs:
       - name: What counts as the same C, and to which cause a difference is put
         if: always()
         run: python3 scripts/emit_compare_test.py
+      - name: What the comparison of the shipped tools with Rust says
+        if: always()
+        run: python3 scripts/ship_compare_test.py
       - name: Links and references resolve
         run: make index && python3 scripts/pr_checks.py doc-drift
       - name: The programs of the user documentation work

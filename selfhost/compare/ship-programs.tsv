@@ -1,0 +1,14 @@
+# What `scripts/ship_compare.py` runs: how, the program, what it is for.
+# run: the program's `main`, interpreted.  c: the C of a shipped build, written and not compiled.
+# tests: the tests of a file, interpreted.
+work	program	why
+run	bench/01_fibonacci/bench.loft	small: calls
+run	bench/03_sieve/bench.loft	small: a loop over a vector
+run	bench/08_word_count/bench.loft	small: text and a hash
+run	bench/21_tree/bench.loft	middle: records and links
+run	bench/18_consumer_crawler/bench.loft	middle: a game's own shapes
+c	bench/01_fibonacci/bench.loft	small
+c	bench/17_consumer_moros_dryopea/bench.loft	middle: the most lines in bench/
+c	bench/12_drawing/bench.loft	middle: floats and nested calls
+tests	selfhost/tests/registry_cache_test.loft	small to compile, long to run
+tests	selfhost/tests/scope_check_test.loft	large: most of the loft-written compiler, compiled

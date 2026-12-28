@@ -228,6 +228,39 @@ make lil-diff P=prog.loft
 How to read its table and go on from there:
 [DEBUG_LOFT_IN_LOFT.md § The tool](DEBUG_LOFT_IN_LOFT.md#the-tool).
 
+## Is loft in loft a lot slower than Rust
+
+The bar: with both optimised in full, loft in loft does not have to be quicker than the Rust loft,
+and it must not be a lot slower.  Your own tools cannot say, since they are compiled file by file at
+a light level.  `ship-compare.yml` builds the four tools with `--ship` on a PR that changes them,
+and puts a table on the page of its run.  To have one for a branch:
+
+```bash
+gh workflow run ship-compare.yml --ref <branch>
+gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship.tsv, report.md
+```
+
+| In the table | Meaning |
+|---|---|
+| `work` | `run`: a program is compiled and interpreted; `c`: the C of a shipped build is written; `tests`: a file of tests is interpreted |
+| `ratio` | loft in loft over Rust, all steps together: Rust's front end is one step, so there is no ratio per step |
+| `was` | the ratio in the newest table of the PR's base branch |
+| `peak MB` | the largest single process: the steps run one after another |
+| a dash for the instructions | the machine does not count them; the ratio is then of the processor time, which moves some percent from run to run |
+| `not finished` | a step failed; the line under **Wrong** has the step and its message, and the run is red |
+| `not compared` | a tool this program needs was not built; the reason is under the tables |
+
+The second table has the steps, so a high ratio is looked for there first.  A program that only
+compiles (`c`) shows the compiler; one that runs long (`run`) shows `lil_vm`.
+
+Here it needs room for whole builds, which take many minutes and gigabytes each:
+
+```bash
+python3 scripts/ship_compare.py --loft target/release/loft --only fibonacci
+```
+
+The programs are listed in `selfhost/compare/ship-programs.tsv`.
+
 ## How long does each of my files take to build
 
 ```bash
