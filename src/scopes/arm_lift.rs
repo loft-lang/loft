@@ -693,6 +693,42 @@ impl Scopes<'_> {
         }
     }
 
+    /// Each `__lift_N = a` is a whole-value copy the collector never saw when it first ran
+    /// (the lift is built after it), so the drop moves here by the same rule — and PER PATH
+    /// by construction, since these temps are one per arm.  Recording the temps is what lets
+    /// the collector reach the same answer when it meets these copies later, from inside the
+    /// arm.
+    ///
+    /// `@FR-H-Move` / `@FR-H-Drop` (loft#1617) — the lift holds the STRUCTURE on the path
+    /// that copied, so the lift is what releases it and the source is what stops.  The
+    /// copy is a move of a value this frame owns, and the hook belongs to the record the
+    /// new owner holds; stopping the LIFT instead left the hook on the source's record,
+    /// which the binding that views the lift has since written (`x.id = 7` read back as the
+    /// source's old value in the hook).  The count was right either way, which is why only
+    /// a cell that separates the two records sees it.  Per path, because the arm may not
+    /// run: the flag is `false` where it did not, and there the source still owes its
+    /// release.  Off a PARAMETER the copy stops itself, as before — the caller owns that
+    /// record, so neither the lift nor a flag may release it (`@FR-H-Drop`'s closing
+    /// clause).
+    fn move_lifted_drops(&mut self, copied: &[(u16, u16)], function: &mut Function, data: &Data) {
+        for &(src, tmp) in copied {
+            self.arm_lift_temps.insert(tmp);
+            let Some(stopped) = copy_moves_drop_from(function, data, tmp, src, true) else {
+                continue;
+            };
+            // A source that OUTLIVES the loop keeps its release: the lift is per ITERATION, so
+            // running the hook there releases one record once a pass — `(H-Spent)`, the same
+            // reason the per-arm write-out declines such a branch
+            // ([`Self::source_outlives_loop`]).
+            if stopped == src && !self.source_outlives_loop(src, function) {
+                self.per_path_pairs.insert((tmp, src));
+                self.mint_handoff_flag(function, src);
+            } else {
+                self.drop_transferred.insert(tmp);
+            }
+        }
+    }
+
     /// `@FR-O-Complete` — give each path of a value branch its own binding.  Every arm tail
     /// [`Self::arm_bind`] answers for is rewritten into the BOUND spelling on a `__lift_N`
     /// temp — `{ __lift_N = <tail>; __lift_N }`, or a refill of a vector buffer — declared at
@@ -740,39 +776,7 @@ impl Scopes<'_> {
                 viewed.clear();
             }
         }
-        // Each `__lift_N = a` is a whole-value copy the collector never saw when it first ran
-        // (the lift is built after it), so the drop moves here by the same rule — and PER PATH
-        // by construction, since these temps are one per arm.  Recording the temps is what lets
-        // the collector reach the same answer when it meets these copies later, from inside the
-        // arm.
-        //
-        // `@FR-H-Move` / `@FR-H-Drop` (loft#1617) — the lift holds the STRUCTURE on the path
-        // that copied, so the lift is what releases it and the source is what stops.  The
-        // copy is a move of a value this frame owns, and the hook belongs to the record the
-        // new owner holds; stopping the LIFT instead left the hook on the source's record,
-        // which the binding that views the lift has since written (`x.id = 7` read back as the
-        // source's old value in the hook).  The count was right either way, which is why only
-        // a cell that separates the two records sees it.  Per path, because the arm may not
-        // run: the flag is `false` where it did not, and there the source still owes its
-        // release.  Off a PARAMETER the copy stops itself, as before — the caller owns that
-        // record, so neither the lift nor a flag may release it (`@FR-H-Drop`'s closing
-        // clause).
-        for &(src, tmp) in &copied {
-            self.arm_lift_temps.insert(tmp);
-            let Some(stopped) = copy_moves_drop_from(function, data, tmp, src, true) else {
-                continue;
-            };
-            // A source that OUTLIVES the loop keeps its release: the lift is per ITERATION, so
-            // running the hook there releases one record once a pass — `(H-Spent)`, the same
-            // reason the per-arm write-out declines such a branch
-            // ([`Self::source_outlives_loop`]).
-            if stopped == src && !self.source_outlives_loop(src, function) {
-                self.per_path_pairs.insert((tmp, src));
-                self.mint_handoff_flag(function, src);
-            } else {
-                self.drop_transferred.insert(tmp);
-            }
-        }
+        self.move_lifted_drops(&copied, function, data);
         if bound == u16::MAX || (copied.is_empty() && viewed.is_empty() && called.is_empty()) {
             return materialised;
         }
