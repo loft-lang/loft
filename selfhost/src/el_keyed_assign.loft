@@ -191,6 +191,29 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
     kt = el_schema::keyed_type(e, el_types::base(kcur));
     return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt }])] }, ir::TyVoid);
   }
+  // (`@FR-B-Copy`: a member of a call's answer, bound once, views the lifted answer, as a vector member does.
+  // A name bound again was copied above: `name_rebound_record`.)
+  // (Held by a block — a discharge `may(k)!.h`, a choice `(a ?? b).h`, a member of a member — the answer has a
+  // name there, and the local borrows from what the block's type names.)
+  answered = false;
+  holders: vector<integer> = [];
+  match el_ir::unspan(x.code) {
+    NdCall { args: ga } => if len(ga) > 0 {
+      match el_ir::unspan(ga[0]) {
+        NdCall { def_nr: gd } => { answered = !starts_with(el::def(e, gd).name, "Op") && !el::def(e, gd).returned_ref; },
+        NdBlock { block: gb } => { holders = el_types::deps(gb[0].result[0] ?? ir::TyVoid); },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  if el::def(e, cd).name == "OpGetField" && (answered || len(holders) > 0) {
+    if len(holders) > 0 {
+      el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), holders));
+    }
+    el_vars::drop_use(vars, v);
+    return ex(el_ir::v_set(v, x.code), ir::TyVoid);
+  }
   el::refuse(e, "a keyed local bound from something other than a local");
   return ex(ir::NdNull, ir::TyVoid);
 }
