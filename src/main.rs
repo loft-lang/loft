@@ -9621,8 +9621,11 @@ fn main() {
     } else {
         // A live-reload session (the install below, `LOFT_LIVE_RELOAD`) is an OPEN program:
         // its code changes under it, so it takes no whole-program rewrite — and the reload's
-        // parse-only shadow must see the definitions the running program has.
-        std::env::var_os("LOFT_LIVE_RELOAD").is_some()
+        // shadow must see the definitions the running program has.  The scope pass is such a
+        // rewrite's first reader, so the program is open from here on.
+        let live = std::env::var_os("LOFT_LIVE_RELOAD").is_some();
+        p.data.open_world |= live;
+        live
     };
     // `@FR-R-InlineLeaf`'s lambda clause: the native live tier is open for live reload, not
     // for a debugger, so its lambda literals still inline (`--html --debug` is a debugger).

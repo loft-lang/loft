@@ -15,7 +15,9 @@
 //!    pipeline at startup — parity-checked, so the def-number space is
 //!    identical to the running program's) parses the changed function under
 //!    a versioned temp name (`__reload_v3_handle_seed`) — no redefinition
-//!    machinery, no in-place IR surgery;
+//!    machinery, no in-place IR surgery.
+//!    The new functions then take the scope pass, which gives their locals slots and places
+//!    their releases, and the record types they brought join the running schema;
 //! 2. `State::def_code` appends the new body's bytecode at the END of the
 //!    stream (append-only is the invariant: live frames — `run()`'s loop —
 //!    keep executing old positions);
@@ -36,6 +38,10 @@
 //! - the signature must be unchanged (call sites embed arg frame sizes);
 //! - generator fns (iterator returns) are not swapped (their call sites
 //!   emit `OpCoroutineCreate`, a different shape);
+//! - a function the running program also calls as a VARIANT of itself (`variants`) is not
+//!   swapped: the variant would keep the old body;
+//! - types, constants and `use` lines are not replaced: a change to one is named, and the
+//!   program goes on with what it started with;
 //! - a parse error keeps the old body (stale meaning beats a dead loop).
 
 use std::time::{Duration, Instant};
@@ -126,6 +132,11 @@ pub fn install(
         }
         return None;
     }
+    // The scope pass adds definitions of its own (a variant of a function), and settles every
+    // body once: the shadow takes it here as the running program did, under the same openness,
+    // so a reload later settles the functions it brings and no other.
+    parser.data.open_world = true;
+    crate::scopes::check(&mut parser.data, &mut parser.database);
     // Parity: the patch writes MAIN-space def numbers into the running
     // state; the shadow's bytecode embeds SHADOW-space numbers.  They must
     // be the same space — same count, same names, same order.
@@ -236,17 +247,26 @@ fn poll_host(host: &mut ReloadHost, state: &mut State) -> bool {
             }
             let old_fns = fn_blocks(&host.files[i].last_content);
             let new_fns = fn_blocks(&content);
+            let changed_outside = changed_declaration(&host.files[i].last_content, &content);
             host.files[i].last_content = content;
             let source = host.files[i].source;
             // A head that is gone is a removal or a re-signature; neither half-applies
             // (`@FR-Disp-World`: the world only ever GROWS, and a signature is a call site's frame).
             // The names it touches are refused whole; every other head is judged on its own.
+            if let Some(line) = &changed_outside {
+                eprintln!(
+                    "live-reload: '{line}' changed outside a function; the running program keeps its types, constants and `use` lines — restart to apply"
+                );
+            }
             let mut refused: Vec<&str> = Vec::new();
             for (head, (name, _)) in &old_fns {
                 if new_fns.contains_key(head) {
                     continue;
                 }
-                if new_fns.values().any(|(n, _)| n == name) {
+                if new_fns
+                    .iter()
+                    .any(|(h, (n, _))| n == name && !old_fns.contains_key(h))
+                {
                     eprintln!("live-reload: '{name}' changed its signature; restart to apply");
                 } else {
                     eprintln!(
@@ -288,14 +308,20 @@ fn fn_blocks(src: &str) -> std::collections::HashMap<String, (String, String)> {
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '_')
                 .collect();
-            let head = decl
+            let one_line = on_one_line(decl);
+            let head = if one_line {
+                &decl[..decl.find('{').unwrap_or(decl.len())]
+            } else {
+                decl
+            };
+            let head = head
                 .trim_end()
                 .trim_end_matches('{')
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
             let start = i;
-            while i < lines.len() && lines[i] != "}" {
+            while !one_line && i < lines.len() && lines[i] != "}" {
                 i += 1;
             }
             if i < lines.len() && !name.is_empty() {
@@ -384,6 +410,7 @@ fn reload_fn(
         eprintln!("live-reload: '{name}' kept its old body (fix the error and save again)");
         return false;
     }
+    crate::scopes::check(&mut parser.data, &mut parser.database);
     let temp = parser.data.def_nr(&format!("n_{temp_name}"));
     if temp == u32::MAX {
         parser.data.rollback_to(pre_defs);
@@ -412,15 +439,25 @@ fn reload_fn(
     // Signature guard: same arity + arg types + return type.
     if !same_signature(&parser.data, orig, temp) {
         parser.data.rollback_to(pre_defs);
-        eprintln!("live-reload: '{name}' changed its signature; restart to apply");
+        eprintln!(
+            "live-reload: '{name}' kept its old body — the running calls expect of it what the old body takes and hands back; restart to apply"
+        );
         return false;
     }
 
-    let sites = commit(parser, state, pre_defs, &[(orig, temp)]);
-    eprintln!(
-        "live-reload: '{name}' v{v} live ({sites} call site(s) patched, fn-refs via dispatch)"
-    );
-    true
+    match commit(parser, state, pre_defs, &[(orig, temp)]) {
+        Ok(sites) => {
+            eprintln!(
+                "live-reload: '{name}' v{v} live ({sites} call site(s) patched, fn-refs via dispatch)"
+            );
+            true
+        }
+        Err(why) => {
+            parser.data.rollback_to(pre_defs);
+            eprintln!("live-reload: '{name}' kept its old body — {why}; restart to apply");
+            false
+        }
+    }
 }
 
 /// The `Dynamic` dispatcher of `name`'s overload set in `source` (`Disp-Key`, @PLN162), or
@@ -585,23 +622,112 @@ fn add_fn_block(
         );
         return false;
     }
-    let sites = commit(parser, state, pre_defs, &swaps);
-    eprintln!(
-        "live-reload: '{head}' added — world {world}: {} specialisation(s) of '{name}' rebuilt, {sites} call site(s) patched",
-        swaps.len()
-    );
-    true
+    crate::scopes::check(&mut parser.data, &mut parser.database);
+    match commit(parser, state, pre_defs, &swaps) {
+        Ok(sites) => {
+            eprintln!(
+                "live-reload: '{head}' added — world {world}: {} specialisation(s) of '{name}' rebuilt, {sites} call site(s) patched",
+                swaps.len()
+            );
+            true
+        }
+        Err(why) => {
+            parser.data.rollback_to(pre_defs);
+            eprintln!("live-reload: adding '{head}' is refused — {why}; restart to apply");
+            false
+        }
+    }
+}
+
+/// Do the calls the running program was compiled with, against its `orig`, push the frame `new`
+/// reads: the same parameters, the hidden buffers among them, and the same answer?
+fn same_frame(
+    running: &crate::data::Data,
+    orig: u32,
+    shadow: &crate::data::Data,
+    new: u32,
+) -> bool {
+    let same = |x: &crate::data::Type, y: &crate::data::Type| {
+        std::mem::discriminant(x) == std::mem::discriminant(y)
+            && running.key_identity(x) == shadow.key_identity(y)
+    };
+    let (a, b) = (running.def(orig), shadow.def(new));
+    a.attributes.len() == b.attributes.len()
+        && a.attributes
+            .iter()
+            .zip(b.attributes.iter())
+            .all(|(x, y)| x.hidden == y.hidden && same(&x.typedef, &y.typedef))
+        && same(a.returned(), b.returned())
+        && a.returned_ref == b.returned_ref
+}
+
+/// Why the running program cannot take `swaps`, or `None` where it can.
+fn cannot_take(
+    state: &State,
+    shadow: &crate::data::Data,
+    pre_defs: u32,
+    swaps: &[(u32, u32)],
+) -> Option<&'static str> {
+    let running = state.data_ptr.get().unwrap_or(shadow);
+    for &(orig, new) in swaps {
+        if !same_frame(running, orig, shadow, new) {
+            return Some("the running calls hand it other parameters than it takes now");
+        }
+        let mut variants = shadow.twins.ir_origins();
+        if variants.any(|(v, of)| of == orig && v < pre_defs) {
+            return Some("the running program also calls a variant made from the old body");
+        }
+    }
+    // A new body calls the old functions by the frames the shadow knows.
+    (0..pre_defs.min(running.definitions()))
+        .any(|d| {
+            running.def_type(d) == crate::data::DefType::Function
+                && running.def(d).attributes.len() != shadow.def(d).attributes.len()
+        })
+        .then_some("it changes how a function of the running program is called")
+}
+
+/// The run reads a callee's shape (its buffers, its captured record, the texts its frame drops)
+/// and its name from a table of its own: give that table the functions the shadow has beyond it.
+fn share_new_defs(state: &mut State, shadow: &crate::data::Data) {
+    let Some(running) = state.data_ptr.shared() else {
+        return;
+    };
+    let mut table = (**running).clone();
+    for d in table.definitions()..shadow.definitions() {
+        table.definitions.push(shadow.def(d).clone());
+    }
+    state.data_ptr = crate::data_ref::DataRef::new(std::sync::Arc::new(table));
+    if let Some(ctx) = crate::parallel::ParallelCtx::of(&state.database) {
+        let ctx = crate::parallel::ParallelCtx {
+            data: state.data_ptr.clone(),
+            frame_headroom: std::sync::Arc::clone(&state.frame_headroom),
+            const_refs: std::sync::Arc::new(state.const_refs.clone()),
+            ..ctx.clone()
+        };
+        state.database.parallel_ctx = Some(std::sync::Arc::new(ctx));
+    }
 }
 
 /// Generate every def the shadow session added since `pre_defs` into the running state and
 /// swap each `(old, new)` pair in: `fn_positions[old]` and every recorded call site of `old`
-/// now reach `new`'s body.  Returns the number of sites patched.
+/// now reach `new`'s body.  Returns the number of sites patched, or why the running program
+/// cannot take the change; nothing of the state is changed then.
 fn commit(
     parser: &mut crate::parser::Parser,
     state: &mut State,
     pre_defs: u32,
     swaps: &[(u32, u32)],
-) -> usize {
+) -> Result<usize, String> {
+    if let Some(why) = cannot_take(state, &parser.data, pre_defs, swaps) {
+        return Err(why.to_string());
+    }
+    // A record type a new body brought (a closure's captures, a vector's element) is in the
+    // shadow's schema alone.
+    if !state.database.adopt_new_types(&parser.database) {
+        return Err("it brings a type the running program cannot take on".to_string());
+    }
+    crate::typedef::sync_capture_ownership(&parser.data, &mut state.database);
     // The shadow session only PARSES — it never generates bytecode, so its
     // defs carry no code positions.  A call emitted from the new body embeds
     // the callee's `code_position` (codegen's OpCall `to` operand), so sync
@@ -644,6 +770,7 @@ fn commit(
         }
         state.fn_positions.extend(ext);
     }
+    share_new_defs(state, &parser.data);
     if std::env::var_os("LOFT_RELOAD_DEBUG").is_some() {
         for &(orig, new) in swaps {
             eprintln!(
@@ -691,7 +818,48 @@ fn commit(
         }
         patched += sites.len();
     }
-    patched
+    Ok(patched)
+}
+
+/// The first line outside every function block that one of the two texts has and the other has
+/// not, comments and blank lines aside: a type, a constant or a `use` that changed.
+fn changed_declaration(old: &str, new: &str) -> Option<String> {
+    fn outside(src: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut lines = src.lines();
+        while let Some(line) = lines.next() {
+            if is_fn_head(line) {
+                if !on_one_line(line) {
+                    lines.by_ref().find(|l| *l == "}");
+                }
+            } else if !line.trim().is_empty() && !line.trim_start().starts_with("//") {
+                out.push(line.trim());
+            }
+        }
+        out
+    }
+    let (mut old, mut new) = (outside(old), outside(new));
+    old.sort_unstable();
+    new.sort_unstable();
+    if old == new {
+        return None;
+    }
+    new.iter()
+        .find(|l| !old.contains(l))
+        .or_else(|| old.iter().find(|l| !new.contains(l)))
+        .or(new.first())
+        .map(|l| l.split('{').next().unwrap_or(l).trim().to_string())
+}
+
+/// Does a function's declaration start on `line`?
+fn is_fn_head(line: &str) -> bool {
+    line.strip_prefix("pub ").unwrap_or(line).starts_with("fn ")
+}
+
+/// Is the function that starts on `line` whole on it (`fn eight() -> integer { 8 }`)?
+fn on_one_line(line: &str) -> bool {
+    let line = line.trim_end();
+    line.ends_with('}') && line.matches('{').count() == line.matches('}').count()
 }
 
 /// First-occurrence textual rewrite; `None` when the needle is absent.

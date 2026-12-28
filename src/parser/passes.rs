@@ -1599,6 +1599,9 @@ impl Parser {
                 || def.is_operator()
                 || !def.rust().is_empty()
                 || !def.native().is_empty()
+                // A session that parses on (a live reload, the REPL): the calls of a function
+                // the scope pass settled push the frame it has.
+                || def.variables.done
             {
                 continue;
             }

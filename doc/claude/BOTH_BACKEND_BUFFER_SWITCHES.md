@@ -341,7 +341,8 @@ stood; a callee handed the null sentinel takes the rebound-parameter road at tha
 own store, released against the entry witness), so an entry the runtime builds by hand owes
 it nothing (the probe 81 → 33 ns a call).  It is the first bisect step for a wrong, stale or
 leaked vector inside a function that declares one, or for a frame-shape fault at a hand-built
-entry.  `LOFT_TRACE_WORK_BUFFER=1` names each local promoted and each candidate declined with
+entry.  Under `LOFT_LIVE_RELOAD=1` it is off as well: an edited body would gain or lose a
+parameter the running calls do not push.  `LOFT_TRACE_WORK_BUFFER=1` names each local promoted and each candidate declined with
 the reason; `LOFT_WORK_BUFFER_NULL=1` is the positive control for the null road (every
 caller-side buffer left null, both backends).  A hand-off to a `&` parameter or to a callee
 answering a view, a local copied whole into any other place (a record's field, where the

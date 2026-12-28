@@ -15,7 +15,12 @@
 //! (d) an add that ties a served pair is refused and the world is unchanged;
 //! (e) a body edit of the FIRST overload of the name reaches that overload;
 //! (f) a re-signatured overload is refused, the last good body serves;
-//! (g) a brand-new name is skipped, as tier 0 always did.
+//! (g) a brand-new name is skipped, as tier 0 always did;
+//! (h) an added overload is taken whatever its set answers — a literal text, a record, a
+//!     list — and so is an edit of a caller of the set after it;
+//! (i) a body that brings a closure or a list of its own is taken, and a closure that was
+//!     made before the edit keeps the body it was made with;
+//! (j) a type that changed is named, and the program goes on with the one it has.
 use loft::file_access as fa;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -443,4 +448,124 @@ fn an_add_to_a_set_holding_a_generic_is_refused() {
         assert_eq!(cell(&l, "B"), "gen 5", "the world is unchanged: {l}");
         assert_eq!(cell(&l, "D"), "fire-wall 32", "{l}");
     }
+}
+
+/// A program that says `R <shown>` once a round, for the cells below; `setup` runs once.
+fn says(defs: &str, setup: &str, shown: &str) -> String {
+    format!(
+        "{ENUM}\nstruct Pair {{\n  x: integer,\n  t: text\n}}\n\n{defs}\nfn spin() -> integer {{\n  s = 0;\n  for i in 0..300000 {{ s += i % 3; }}\n  s\n}}\n\nfn main() {{\n  es: Entity = Slime {{ n: 4 }};\n  ew: Entity = IceWall {{ n: 5 }};\n{setup}  round = 0;\n  while round < 400 {{\n    z = spin();\n    if z < 0 {{ print(\"no\"); }}\n    print(\"R {shown}\\n\");\n    round += 1;\n  }}\n}}\n"
+    )
+}
+
+/// The rounds reach `want`, and stay there.
+fn settles(s: &Session, want: &str) {
+    let _ = s.round_where(|l| l == want, |_| {});
+    for l in s.rounds(3) {
+        assert_eq!(l, want);
+    }
+}
+
+/// (h), loft#3284: a call of the set pushes the buffers its definitions had when the program was
+/// parsed.  A definition that answers a literal text has none then and one afterwards, and a
+/// record or a list has one from the start; the rebuilt specialisation takes what the running
+/// calls push in each case.  The caller is edited after the add: its new body calls the set
+/// through the specialisation the program started with.
+#[test]
+fn an_overload_is_added_whatever_its_set_answers() {
+    for (name, answers, slime, any, wall, before, after) in [
+        (
+            "literal",
+            "text",
+            "\"slime\"",
+            "\"any\"",
+            "\"wall\"",
+            "slime any",
+            "slime wall",
+        ),
+        (
+            "record",
+            "Pair",
+            "Pair { x: 1, t: \"s\" }",
+            "Pair { x: 2, t: \"a\" }",
+            "Pair { x: w.n, t: \"w\" }",
+            "{x:1,t:\"s\"} {x:2,t:\"a\"}",
+            "{x:1,t:\"s\"} {x:5,t:\"w\"}",
+        ),
+        (
+            "list",
+            "vector<integer>",
+            "[1]",
+            "[2, 2]",
+            "[w.n, 7, 7]",
+            "[1] [2,2]",
+            "[1] [5,7,7]",
+        ),
+    ] {
+        let set = format!(
+            "fn what(s: Slime) -> {answers} {{\n  {slime}\n}}\n\nfn what(e: Entity) -> {answers} {{\n  {any}\n}}\n"
+        );
+        let added = format!("\nfn what(w: IceWall) -> {answers} {{\n  {wall}\n}}\n");
+        let caller = |mark: &str| {
+            format!(
+                "\nfn both(a: Entity, b: Entity) -> text {{\n  \"{mark}{{what(a)}} {{what(b)}}\"\n}}\n"
+            )
+        };
+        let prog = |defs: &str| says(defs, "", "{both(es, ew)}");
+        let mut s = Session::start(name, &prog(&format!("{set}{}", caller("<"))));
+        settles(&s, &format!("R <{before}"));
+        s.edit(&prog(&format!("{set}{added}{}", caller("<"))));
+        let _ = s.report("added — world 1");
+        settles(&s, &format!("R <{after}"));
+        s.edit(&prog(&format!("{set}{added}{}", caller(">"))));
+        let _ = s.report("'both' v2 live");
+        settles(&s, &format!("R >{after}"));
+    }
+}
+
+/// (i): the new body's closure has a record type and a function the running program did not
+/// start with, and its list is a local of its own.  `held` was made by the first body.
+#[test]
+fn a_new_body_brings_a_closure_and_a_list() {
+    let prog = |add: &str, body: &str| {
+        says(
+            &format!(
+                "fn mk(n: integer) -> fn() -> integer {{\n  fn() -> integer {{ n + {add} }}\n}}\n\nfn calc(n: integer) -> integer {{\n{body}}}\n"
+            ),
+            "  held = mk(4);\n",
+            "{held()} {mk(4)()} {calc(4)}",
+        )
+    };
+    let s = Session::start("closure", &prog("1", "  n\n"));
+    settles(&s, "R 5 5 4");
+    s.edit(&prog(
+        "2",
+        "  k = n * 3;\n  h = fn() -> integer { k + 1 };\n  h()\n",
+    ));
+    settles(&s, "R 5 6 13");
+    s.edit(&prog(
+        "2",
+        "  xs = [n, 20];\n  xs += [300];\n  t = 0;\n  for x in xs { t += x; }\n  t\n",
+    ));
+    settles(&s, "R 5 6 324");
+}
+
+/// (j): the variant that is new to the program is named; the function beside it is taken.
+#[test]
+fn a_changed_type_is_named_and_the_functions_go_on() {
+    let calc = |body: &str| {
+        says(
+            &format!("fn calc() -> integer {{ {body} }}\n"),
+            "",
+            "{calc()}",
+        )
+    };
+    let mut s = Session::start("type", &calc("1"));
+    settles(&s, "R 1");
+    s.edit(&calc("2").replace(
+        "  Slime { n: integer },\n",
+        "  Slime { n: integer },\n  Bat { n: integer },\n",
+    ));
+    let report = s.report("changed outside a function");
+    assert!(report.contains("'Bat'"), "it says what changed: {report}");
+    settles(&s, "R 2");
 }

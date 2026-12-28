@@ -859,6 +859,12 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**Live reload takes more edits, and says which it cannot take.**  Under `LOFT_LIVE_RELOAD=1`, saving a
+new overload whose set answers a literal text, a record or a list ended the running program in a
+crash, and so did a new body with a closure in it (#3284).  Both are taken now, and so are a body that
+gains a list of its own and a function written on one line.  A closure made before the edit keeps its old body.
+A changed type, constant or `use` line is named: it needs a restart.
+
 **A closure handed out beside one that stays reads its own values.**  Where two closures of one
 function capture the same local and one of them is handed out by a choice or under a second name,
 the closure that stayed took the value along, so the other read freed data or the value leaked

@@ -1105,7 +1105,7 @@ impl Parser {
         if existing != u32::MAX {
             return Some(existing);
         }
-        self.build_specialisation(source, name, routed, &positions, &dyn_name, fallback)
+        self.build_specialisation(source, name, routed, &positions, &dyn_name, fallback, true)
     }
 
     /// Can a static call of the set `main` take the open profile's per-spelling stub?  Only a
@@ -1134,8 +1134,14 @@ impl Parser {
     /// tuple over `positions`, each the definition `Disp-Select` picks for that tuple, under
     /// the discriminant tests that reach it — or, with no dynamic position (the open profile's
     /// static stub), the one leaf as the whole body.  Registered as `dyn_name`.  `fallback` is
-    /// the static selection, the leaf a null at a nullable dynamic position reaches.
+    /// the static selection, the leaf a null at a nullable dynamic position reaches.  `forward`:
+    /// the leaves' hidden buffers are parameters of this function too, which its callers fill;
+    /// without it each leaf call brings its own, as a call written in the program does.
     #[expect(clippy::too_many_lines, reason = "inherited")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one builder for a first and a rebuilt one"
+    )]
     fn build_specialisation(
         &mut self,
         source: u16,
@@ -1144,6 +1150,7 @@ impl Parser {
         positions: &[(usize, u32)],
         dyn_name: &str,
         fallback: Option<u32>,
+        forward: bool,
     ) -> Option<u32> {
         // Every variant tuple over the dynamic positions, each with the definition
         // `Disp-Select` picks for it — computed before anything is built, so a refused leaf
@@ -1345,6 +1352,7 @@ impl Parser {
             .iter()
             .map(|(_, d, _)| *d)
             .chain(null_leaf)
+            .filter(|_| forward)
             .map(|d| {
                 self.data
                     .def(d)
@@ -1621,6 +1629,10 @@ impl Parser {
             .filter(|a| !a.hidden && !a.label().starts_with("__"))
             .map(|a| a.typedef.clone())
             .collect();
+        // The running calls push the frame `old` has.  A leaf that answers a literal gets its
+        // buffer after the specialisations are built, so `old` may forward none where the leaf
+        // has one by now.
+        let forward = def.attributes.iter().any(|a| a.name.starts_with("__fwd_"));
         let bare = full.strip_prefix("n_")?;
         let (name, spelling) = bare
             .split_once("__dyn_")
@@ -1646,7 +1658,9 @@ impl Parser {
         };
         let positions = self.dynamic_positions(main, &routed, fallback.is_some());
         let dyn_name = format!("{bare}__w{world}");
-        self.build_specialisation(source, &name, &routed, &positions, &dyn_name, fallback)
+        self.build_specialisation(
+            source, &name, &routed, &positions, &dyn_name, fallback, forward,
+        )
     }
 }
 

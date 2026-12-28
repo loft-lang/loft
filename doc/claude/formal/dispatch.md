@@ -112,7 +112,9 @@ pairs of `Disp-Specific` and `D-Rank`, `Disp-Exhaustive` and `Disp-Hint` are thi
                     in an earlier world runs again.  An add that would leave a served tuple
                     ambiguous or uncovered, a removed or re-signatured member, a second definition
                     of a name that was one function, and an add to a set holding a generic member
-                    are refused whole.
+                    are refused whole.  A rebuilt function takes the frame the running calls push,
+                    hidden buffers among it; where it cannot, the change is refused, with a line
+                    that says so, and the program goes on with the old body.
 
   (Disp-Trigger)    a method, type or builder named with no library in reach — no `use`, no
                     qualifier — loads the package whose `pub` surface (F-Surface) derives that

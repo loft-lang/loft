@@ -810,6 +810,38 @@ rewrites do a lot of work, and lower is wanted; a unit over it is a defect, what
   depends on where the question entered the cycle cannot be kept: each question walks the
   whole cycle again, and the cost grows with the square of its size.
 
+### Open: one long function costs the square of its length
+
+Many functions cost in proportion; one long function does not.  Instructions of `loft --check`
+above the 0.85 G the standard library costs, by groups of statements:
+
+| Program | Instructions |
+|---|---|
+| one function of 25, 50, 75, 100, 148 groups | 0.21, 0.63, 1.26, 2.12, 4.44 G |
+| 100, 200, 400 functions of 10 groups each | 0.64, 1.2, 2.3 G |
+
+A `match` that grows from 100 to 200 arms costs 2.9×; the same arms in functions of their own
+2.0×.  About a third of the longest run lies above the linear part, and it has one shape: a walk
+over the whole body for each local, or for each arm.
+
+| Routine | Share of the longest run | Growth, where the code grew 5.5× |
+|---|---|---|
+| `value_records`, `PresenceWalk::binds` | 1.8 % | 130× the calls |
+| `value_records`, `converted_build_ref` | 1.4 % | 5,700× the calls |
+| `value_records`, `local_uses_ok` | 0.5 % | 277× the calls |
+| `slots_v2::assign_slots_v2` | 1.3 % | 44× the cost in 1.7× the calls |
+| `branches::ArmFacts`, its walk | 1.5 % | 271×: it is kept for one `if`, so an else-if chain walks its tail again per level |
+| `Scopes::variables` | 1.0 % | 40× the cost in 6× the calls |
+| copies of `Value` trees | 1.0 % | 11× |
+| `bind_lowering::rhs_reads_a_view_of` | 0.9 % | 68× the cost in 7× the calls |
+| `type_holds_stored_ref` | 0.7 % | 177× |
+| `Type::depend` | 0.7 % | 28× |
+| `only_bind_in_arms` | 0.5 % | 33× |
+| `scopes::buffers`, three walks | 1.1 % | 106× to 148× |
+
+The cure for each group is one walk of the body that answers for every local at once; the
+`value_records` group, about 4 % together, is the largest.
+
 ## Open performance work
 
 Each row was checked against the tree: the evidence column says what is absent.  The full
