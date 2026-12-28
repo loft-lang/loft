@@ -3066,3 +3066,125 @@ fn a_registry_url_that_names_a_text_list_is_refused() {
     }
     let _ = fa::remove_dir_all(&tmp);
 }
+
+/// loft#3321: a run with many unresolved `use` statements reads the cached `index.json`
+/// once and refreshes from the registry at most once, answering every remaining `use`,
+/// manifest check, and unknown-name hint from the verified index already in memory.
+#[test]
+fn unresolved_uses_read_and_ask_the_registry_index_once_per_run() {
+    let tmp = tmpdir("index_once_3321");
+    let home = tmp.join("home");
+    let entries = publish_versions(&tmp, "ax", &["0.1.0"], "");
+    let served = format!(
+        r#"{{"schema_version":1,"updated":"2026-06-01T00:00:00Z","packages":{{"ax":{{"categories":[],"yanked":[],"versions":{{{}}}}}}}}}"#,
+        entries[0]
+    );
+    let mut files = HashMap::new();
+    files.insert("/index.json".to_string(), served.clone().into_bytes());
+    let server = FixtureServer::new(files);
+    let url = server.url_for("/index.json");
+
+    // 1. CLI `loft --check` on a package with 12 unresolved `use`s against an unsigned
+    //    registry: before #3321 each `use` across both passes fetched `/index.json` (24 GETs);
+    //    now the run asks once and prints all 12 diagnostics unchanged.
+    let app = tmp.join("app");
+    write_file(
+        &app.join("loft.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    );
+    let mut src = String::new();
+    for i in 1..=12 {
+        src.push_str(&format!("use zzmissing{i};\n"));
+    }
+    src.push_str("fn main() { println(\"a\"); }\n");
+    let x12 = app.join("x12.loft");
+    write_file(&x12, &src);
+
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .args(["--check", &x12.to_string_lossy()])
+        .current_dir(&tmp)
+        .env("HOME", &home)
+        .env("LOFT_HOME", &home)
+        .env("LOFT_REGISTRY_URL", &url)
+        .env("LOFT_REGISTRY_SEED", tmp.join("no-seed"))
+        .env_remove("LOFT_OFFLINE")
+        .env_remove("LOFT_NO_AUTO_INSTALL")
+        .output()
+        .expect("run loft --check x12.loft");
+    assert!(!out.status.success(), "unresolved uses must fail --check");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for i in 1..=12 {
+        assert!(
+            stderr.contains(&format!("Library 'zzmissing{i}' not found")),
+            "missing diagnostic for zzmissing{i}: {stderr}"
+        );
+    }
+    let cli_gets = server
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| p.as_str() == "/index.json")
+        .count();
+    assert_eq!(
+        cli_gets, 1,
+        "loft --check with 12 missing uses must ask /index.json once, got {cli_gets}"
+    );
+
+    // 2. Cached index + live refresh across 12 missing `use`s and hint/manifest queries:
+    //    pre-populate a fresh cached `index.json` on disk (without touching `INDEX_MEMO`),
+    //    then run 12 missing `auto_install_for_run` probes + hint/manifest lookups and verify
+    //    `index_disk_reads()` advances by 1 and `/index.json` is fetched once.
+    server.asked.lock().unwrap().clear();
+    let home2 = tmp.join("home2");
+    let reg_dir2 = home2.join(".loft/registry");
+    write_file(
+        &reg_dir2.join("index.json"),
+        r#"{"schema_version":1,"updated":"2026-05-01T00:00:00Z","packages":{}}"#,
+    );
+    loft::registry_cache::stamp(&reg_dir2.join("index.json"), loft::registry_cache::now_secs());
+
+    let _home = HomeGuard::set(&home2);
+    let _reg = RegUrlGuard::set(&url);
+    let _seed = SeedGuard::set(Some(&tmp.join("no-seed")));
+    let opts = loft::install::InstallOptions {
+        allow_unsigned: true,
+        skip_lockfile: true,
+        ..Default::default()
+    };
+    let reads_before = loft::registry_index::index_disk_reads();
+    let mut run = loft::install::AutoInstallRun::default();
+    for i in 1..=12 {
+        let ans =
+            loft::install::auto_install_for_run(&format!("zzmissing{i}"), None, &opts, None, &mut run)
+                .expect("unlisted package is Ok(None)");
+        assert!(ans.is_none(), "zzmissing{i} is not in catalog");
+    }
+    let _ = loft::registry_index::packages_exporting_fn("no_such_fn");
+    let _ = loft::registry_index::packages_exporting_type("NoSuchType");
+    let _ = loft::registry_index::package_names();
+    let _ = loft::install::newest_cached_releases();
+    let disk_reads = loft::registry_index::index_disk_reads() - reads_before;
+    let refresh_gets = server
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| p.as_str() == "/index.json")
+        .count();
+
+    drop(_seed);
+    drop(_reg);
+    drop(_home);
+    drop(server);
+    let _ = fa::remove_dir_all(&tmp);
+
+    assert_eq!(
+        disk_reads, 1,
+        "12 missing uses + hint/release queries must read index.json from disk once, got {disk_reads}"
+    );
+    assert_eq!(
+        refresh_gets, 1,
+        "12 missing uses must refresh /index.json once, got {refresh_gets}"
+    );
+}

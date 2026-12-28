@@ -105,3 +105,33 @@ fn test_a_name_is_asked_once_in_a_run() {
   _ = el_ask_registry::said(r, "base", "9.9.9");
   assert(len(r.kept.said) == 1, "once");
 }
+
+// loft#3321: across twelve unresolved `use`s in one run, the cached `index.json` is read once
+// and the registry is asked to refresh at most once; every later lookup and hint query answers
+// from what was already read even if the file on disk is gone.
+#test
+fn test_unresolved_libraries_read_and_ask_the_index_once_in_a_run() {
+  o = home_with("auto_once_3321", ["base-2.0.0"]);
+  o.offline = false;
+  kept = el_ask_registry::nothing_kept();
+  cache = lil_registry_cache::cache_in(o.home);
+  idx_path = "{cache}/index.json";
+
+  first = lil_auto_install::installed(asked("zzmissing1", ""), kept, o);
+  assert(first.version == "" && !first.refused, "first missing: {first}");
+  assert(kept.index_reads == 1, "index read once on first miss, got {kept.index_reads}");
+  assert(kept.refresh_asks == 1, "refresh attempted once on first miss, got {kept.refresh_asks}");
+
+  // Remove the on-disk index after the first lookup: every later question must answer from `kept`.
+  assert(delete(idx_path).ok(), "delete cached index after first read");
+  for i in 2..=12 {
+    ans = lil_auto_install::installed(asked("zzmissing{i}", ""), kept, o);
+    assert(ans.version == "" && !ans.refused, "missing {i}: {ans}");
+  }
+  hit = lil_auto_install::installed(asked("base", ""), kept, o);
+  assert(hit.version == "2.0.0", "installed package still resolves from kept index: {hit}");
+  raw = el_ask_registry::index_text(kept, idx_path);
+  assert(raw.contains("\"base\""), "hint/manifest raw index shared from first read");
+  assert(kept.index_reads == 1, "still 1 index read after 12 misses + hit + raw query, got {kept.index_reads}");
+  assert(kept.refresh_asks == 1, "still 1 refresh attempt after 12 misses, got {kept.refresh_asks}");
+}

@@ -35,7 +35,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
-| 7 | [A library that is not found](#7-a-library-that-is-not-found-is-looked-up-once) | loft#3321: every unresolved `use` reads the registry index again |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -518,13 +517,19 @@ and `&text` items (all `65` user functions identical; `3` `@PLN253` type-table i
 
 ### 7. A library that is not found is looked up once
 
-loft#3321: every `use` that no folder answers reads the registry's index again, about 0.65 s each, so a
-check of `lil_elab.loft` spends minutes on it.  Claim it first.  Read the index once per run, in the Rust
-and in the port, and answer every later question from what was read; what is printed stays the same.
+Done (`loft#3321`): `AutoInstallRun` in `src/install.rs` / `Parser` and `Kept` in
+`selfhost/src/el_ask_registry.loft` / `selfhost/src/lil_auto_install.loft` read and verify `index.json`
+once per run, refresh from the registry at most once on an unresolved `use`, share the verified index with
+hint and manifest lookups (`seed_cached_index` in `src/registry_index.rs`, `el_ask_registry::index_text` in
+`el_registry_hint.loft` and `el_manifest.loft`), and keep all printed diagnostics byte-for-byte identical:
 
-**Done when** `loft --check` of `selfhost/bench/lil_elab.loft` with its library folders reads the index
-once (`strace -c` or a count in the commit text), with the time before and after, and a test holds the
-number of reads.
+- `loft --check --lib selfhost/src --lib lib selfhost/bench/lil_elab.loft`: `index.json` `O_RDONLY` opens
+  `95` -> `1` (network refresh rewrites `46` -> `1`), wall time `84.47 s` -> `25.39 s` (`user 34.48 s` ->
+  `22.22 s`, `sys 24.77 s` -> `2.13 s`), `0` diagnostic lines differing across `13,120` lines.
+- Issue `#3321` 12-missing-`use` `x12.loft`: `index.json` `O_RDONLY` opens `24` -> `1` (fetches `12` ->
+  `1`), wall time `8.76 s` -> `0.94 s`.
+- Guarded by `tests/registry_e2e.rs::unresolved_uses_read_and_ask_the_registry_index_once_per_run` and
+  `selfhost/tests/auto_install_test.loft::test_unresolved_libraries_read_and_ask_the_index_once_in_a_run`.
 
 An issue goes by age: take the oldest one you hold first, and file what you find on the way without
 claiming it, unless the same commit cures it.

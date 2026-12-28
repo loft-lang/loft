@@ -469,14 +469,17 @@ pub fn seconds_of(t: text) -> integer {
 }
 
 // The document's own `updated`, "" when it has none; it orders as text.
-pub fn updated(content: const vector<u8>) -> text {
-  t = text_from_bytes(content);
+pub fn updated_text(t: text) -> text {
   at = t.find("\"updated\"") ?? -1;
   if at < 0 {
     return "";
   }
   parts = t[at + 9..min(size(t), at + 80)].split('"');
   if len(parts) < 3 || parts[0]!.trim() != ":" { "" } else { parts[1]! }
+}
+
+pub fn updated(content: const vector<u8>) -> text {
+  updated_text(text_from_bytes(content))
 }
 
 pub fn now_seconds() -> integer {
@@ -582,14 +585,17 @@ fn write_copy(dir: text, doc: const Document, content: const vector<u8>, raw: co
 
 // Why `content` may not take the place of `here`: a signature says who wrote it, not when, and an
 // old signed document served again would take marks and advisories away.
-pub fn going_back(what: text, content: const vector<u8>, here: const vector<u8>) -> text {
+pub fn going_back_from(what: text, content: const vector<u8>, old: text) -> text {
   new = updated(content);
-  old = updated(here);
   if new != "" && old != "" && new < old {
     "the registry served a {what} older than the one already verified here (served {new}, cached {old}); it is refused and the cache is unchanged"
   } else {
     ""
   }
+}
+
+pub fn going_back(what: text, content: const vector<u8>, here: const vector<u8>) -> text {
+  going_back_from(what, content, updated(here))
 }
 
 // The copy this loft was shipped with for the registry at `url`: `registry/` beside `bin/`, or where
@@ -673,7 +679,7 @@ fn from_copy(c: const Copy) -> Loaded {
 // takes the copy's place only once it is verified and no older.  (Checking a signature reads the whole
 // document, millions of bytes: the copy is checked only where it decides something; offline too,
 // loft#1048.)
-pub fn load(dir: text, doc: const Document, trust: const Trust, asked: const Asked) -> Loaded {
+pub fn load(dir: text, doc: const Document, trust: const Trust, asked: const Asked, known_updated: text = "") -> Loaded {
   path = "{dir}/{doc.file}";
   if older_than(path, doc.fresh_for) { take_seed(dir, doc, trust); }
   if asked.offline || !(asked.refresh || older_than(path, doc.fresh_for)) {
@@ -708,7 +714,9 @@ pub fn load(dir: text, doc: const Document, trust: const Trust, asked: const Ask
       "registry index signature INVALID — the index and the signature read from {doc.url} do not belong together.  They are two separate downloads, and for a few minutes after the registry is updated one can be newer than the other: run the command again shortly.  If it keeps failing, the registry is wrongly signed; this is a hard failure even with --allow-unsigned"
     };
   }
-  back = if why == "" { going_back(doc.what, f.content, read_or_empty(path)) } else { "" };
+  back = if why == "" {
+    if known_updated != "" { going_back_from(doc.what, f.content, known_updated) } else { going_back(doc.what, f.content, read_or_empty(path)) }
+  } else { "" };
   if why != "" || back != "" {
     here = read_copy(dir, doc, trust);
     usable = here.there && here.problem == "";

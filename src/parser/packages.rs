@@ -1381,8 +1381,13 @@ impl Parser {
             Some(exact) => (Some(exact), None),
             None => (pin, line),
         };
-        match crate::install::auto_install_if_in_catalog(id, pin.as_deref(), &opts, line.as_deref())
-        {
+        match crate::install::auto_install_for_run(
+            id,
+            pin.as_deref(),
+            &opts,
+            line.as_deref(),
+            &mut self.auto_install_run,
+        ) {
             Ok(Some(report)) => {
                 // Resolve `f` straight from the install report's version — no
                 // lockfile round-trip (#634): a cache-internal install writes no

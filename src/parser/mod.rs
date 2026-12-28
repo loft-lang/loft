@@ -1067,6 +1067,9 @@ pub struct Parser {
     /// must resolve the same file, and re-deciding gives them two chances not to.
     #[cfg(feature = "registry")]
     auto_installed: std::collections::HashMap<String, Option<String>>,
+    /// Per-run registry refresh and load state shared across `probe_auto_install` calls (loft#3321).
+    #[cfg(feature = "registry")]
+    auto_install_run: crate::install::AutoInstallRun,
     /// Per published library (`name@version`), the versions its declared ranges resolve to
     /// together (`install::declared_set`), or `None` where they did not: every `use` inside
     /// the library lands on that one set (@C166, loft#2866).
@@ -3044,6 +3047,8 @@ impl Parser {
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
             auto_installed: std::collections::HashMap::new(),
+            #[cfg(feature = "registry")]
+            auto_install_run: crate::install::AutoInstallRun::default(),
             #[cfg(feature = "registry")]
             declared_sets: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]

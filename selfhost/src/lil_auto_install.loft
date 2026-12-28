@@ -29,30 +29,59 @@ fn install(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept) -> el_ask_reg
   installed(ask, kept, lil_install::default_options(lil_install::running_version(LOFT_VERSION)))
 }
 
-// `kept.index`, read again from the registry with `refresh`; why it cannot be.
+// `kept.index`, read at most once from disk and refreshed at most once from the registry in this
+// run (loft#3321); why it cannot be.
 fn read_index(kept: el_ask_registry::Kept, refresh: boolean, o: const lil_install::Options) -> text {
   dir = lil_registry_cache::cache_in(o.home);
   path = "{dir}/{lil_registry_cache::index_document(o.url).file}";
-  if !refresh && kept.have_index {
-    return "";
-  }
-  if !refresh && !lil_registry_cache::older_than(path, 3600) {
-    // (Read as it lies: it only chooses among what is installed, and whatever is still to be
-    // fetched is chosen again from the verified index.)
-    kept.index = json_parse(text_from_bytes(lil_registry_cache::read_or_empty(path)));
-    kept.have_index = lil_release::index_problem(kept.index) == "";
+  if !refresh {
     if kept.have_index {
       return "";
     }
+    if kept.tried_index {
+      return kept.index_why;
+    }
   }
-  got = lil_install::load_index(asking(o, refresh), false);
+  was_stale = lil_registry_cache::older_than(path, 3600);
+  if !refresh && !was_stale {
+    // (Read as it lies: it only chooses among what is installed, and whatever is still to be
+    // fetched is chosen again from the verified index.)
+    raw = el_ask_registry::index_text(kept, path);
+    kept.index = json_parse(raw);
+    kept.have_index = lil_release::index_problem(kept.index) == "";
+    if kept.have_index {
+      kept.index_updated = lil_registry_cache::updated_text(raw);
+      kept.tried_index = true;
+      return "";
+    }
+  }
+  if refresh {
+    kept.asked = true;
+    kept.refresh_asks += 1;
+  } else {
+    kept.tried_index = true;
+    if exists(path) && !kept.raw_loaded {
+      kept.index_reads += 1;
+    }
+  }
+  got = lil_install::load_index(asking(o, refresh), false, known_updated: if refresh { kept.index_updated } else { "" });
   why = if got.problem != "" { got.problem } else { got.too_old };
   if why != "" {
+    if !refresh {
+      kept.index_why = why;
+    }
     return why;
   }
   kept.index = got.index;
+  kept.index_raw = got.raw;
+  kept.raw_loaded = true;
+  kept.index_updated = lil_registry_cache::updated_text(got.raw);
   kept.have_index = true;
-  kept.asked = true;
+  kept.index_why = "";
+  if refresh || (!o.offline && was_stale) {
+    kept.asked = true;
+    kept.answered = true;
+  }
   ""
 }
 
@@ -129,7 +158,7 @@ pub fn installed(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept, o: lil_
   }
   // (What follows may still find a copy, so this is a notice and no error.)
   eprintln("[registry] auto-install failed for {ask.name}: {why}");
-  el_ask_registry::Answer { refused: kept.asked }
+  el_ask_registry::Answer { refused: kept.answered }
 }
 
 fn all_there(p: const lil_release::Plan, o: const lil_install::Options) -> boolean {
