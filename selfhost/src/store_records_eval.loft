@@ -1957,6 +1957,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     summaries: r.summaries,
     has_summary: r.has_summary,
     holds: r.holds,
+    nulls: r.nulls,
     yields: r.yields,
     yields_out: [for y in r.yields_out { y }],
     d_nr: r.d_nr,
@@ -1997,6 +1998,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     fields_took: [for x in r.fields_took { x }],
     answer: r.answer,
     answer_holds: r.answer_holds,
+    answer_null: r.answer_null,
     imprecise: r.imprecise,
     traced: false,
     facts_enabled: r.facts_enabled,
@@ -2602,7 +2604,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       s = cond_ev!.st;
       has_arms = store_records_shapes::shapes_active(s.shapes);
       arms = if has_arms {
-        store_records_shapes::shapes_split(r, cond, s.shapes)
+        store_records_shapes::shapes_split(r, cond, s)
       } else {
         store_records_shapes::SplitArms {
           t_all: Shapes { mode: SHAPES_OFF, gs: [] },
@@ -2683,6 +2685,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       };
       r.answer = summary_join(r.answer, summary_of(r, value.pts));
       r.answer_holds = r.answer_holds || holds_own(s, value.pts);
+      r.answer_null = r.answer_null || pts_has(value.pts, pt_null());
       capture_answer(r, value.pts);
       value_answer(r, value.pts);
       buffer_answer(r);

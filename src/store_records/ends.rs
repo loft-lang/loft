@@ -1020,6 +1020,7 @@ impl Run<'_> {
     pub(super) fn answer_with(&mut self, s: &State, pts: &Pts) {
         self.answer.summary = self.answer.summary.join(self.summary_of(pts));
         self.answer.holds |= Self::holds_own(s, pts);
+        self.answer.null |= pts.contains(&Pt::Null);
         self.capture_answer(pts);
         self.value_answer(pts);
         self.buffer_answer();
