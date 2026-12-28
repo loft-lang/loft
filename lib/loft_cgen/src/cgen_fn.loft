@@ -278,7 +278,7 @@ fn trimmed_name(name: text) -> text {
 
 // The variables of a function in the order C declares them (`Cx::c_order`): by number, or by rank
 // under `LOFT_RENUMBER_VARS`, those without one last.
-fn c_order(ranks: vector<integer>) -> vector<integer> {
+pub fn c_order(ranks: vector<integer>) -> vector<integer> {
   if !el_ir::renumbers_vars() {
     return [for r in ranks { r#index }];
   }

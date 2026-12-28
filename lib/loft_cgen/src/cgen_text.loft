@@ -651,18 +651,19 @@ fn borrowed_assign(x: Cx, w: W, var: integer, value: ir::Node, view: text, ind: 
 }
 
 // `held_texts`: the texts the function holds, each freed by its epilogue — its text locals,
-// then its text temporaries.
+// then its text temporaries.  The locals stand in the order C declares them, so no variable
+// number shows through.
 fn held_texts(w: W) -> vector<text> {
   texts: vector<text> = [];
-  for s in w.shapes {
-    v = s#index;
-    if s == "text" && !w.params[v]! && !w.links[v]! && !w.borrowed[v]! && !w.undeclared[v]! {
+  order = cgen_fn::c_order(w.ranks);
+  for v in order {
+    if w.shapes[v] == "text" && !w.params[v]! && !w.links[v]! && !w.borrowed[v]! && !w.undeclared[v]! {
       texts += [w.names[v]!];
     }
   }
   // The text members of the tuple locals, then of the tuple temporaries after the texts.
-  for s in w.shapes {
-    v = s#index;
+  for v in order {
+    s = w.shapes[v]!;
     if is_tuple(s) && !w.params[v]! && !w.links[v]! {
       tuple_text_leaves(w.names[v]!, s, texts);
     }
@@ -673,8 +674,10 @@ fn held_texts(w: W) -> vector<text> {
     }
   }
   // A tested borrow's own text, which its copying path fills.
-  for t in sorted_tested(w) {
-    texts += ["loft_own{t}"];
+  for t in order {
+    if tested_roots(w, t) != null {
+      texts += ["loft_own{t}"];
+    }
   }
   for t in w.temps {
     if is_tuple(t.shape) {

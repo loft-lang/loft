@@ -2119,7 +2119,11 @@ impl FnWriter<'_> {
     /// unit that runs tests (`LOFT_HOLD`, loft#2198): its text locals, the texts its tuple
     /// locals own, its text temporaries and the texts its tuple temporaries hold.
     fn held_texts(&self) -> Vec<String> {
-        let mut texts: Vec<String> = (0..self.shapes.len())
+        // In the order C declares them, so no variable number shows through.
+        let order = self.cx.c_order(self.d, self.shapes.len());
+        let mut texts: Vec<String> = order
+            .iter()
+            .copied()
             .filter(|&v| {
                 !self.params[v]
                     && !self.links[v]
@@ -2130,7 +2134,10 @@ impl FnWriter<'_> {
             .map(|v| self.var(v as u16))
             .collect();
         // The texts a tuple local owns.
-        for v in (0..self.shapes.len()).filter(|&v| !self.params[v] && !self.links[v]) {
+        for &v in order
+            .iter()
+            .filter(|&&v| !self.params[v] && !self.links[v])
+        {
             if let CType::Tuple(id) = self.shapes[v] {
                 self.tuple_text_leaves(&self.var(v as u16), id, &mut texts);
             }
@@ -2142,9 +2149,12 @@ impl FnWriter<'_> {
                 .map(|(t, _)| t.clone()),
         );
         // A tested borrow's own text, which its copying path fills.
-        let mut owns: Vec<u16> = self.tested.keys().copied().collect();
-        owns.sort_unstable();
-        texts.extend(owns.into_iter().map(|v| format!("loft_own{v}")));
+        texts.extend(
+            order
+                .iter()
+                .filter(|&&v| self.tested.contains_key(&(v as u16)))
+                .map(|v| format!("loft_own{v}")),
+        );
         // And the texts a tuple temporary holds.
         let tuple_temps: Vec<(String, u32)> = self
             .temps
