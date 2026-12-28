@@ -249,7 +249,7 @@ impl Scopes<'_> {
                             .iter()
                             .chain([&v])
                             .copied()
-                            .filter(|&h| arm_value_delivers_record(arm, h, function, body))
+                            .filter(|&h| arm_value_delivers_record(data, arm, h, function, body))
                             .collect();
                         if !taking.is_empty() && chosen.is_none() {
                             return Vec::new();
@@ -259,7 +259,7 @@ impl Scopes<'_> {
                             let answer = own_slots
                                 .iter()
                                 .find(|&&(_, at)| at == off)
-                                .and_then(|&(a, _)| lets_go.releases(a, arm, function, body));
+                                .and_then(|&(a, _)| lets_go.releases(data, a, arm, function, body));
                             let empty_slot = Value::Call(
                                 set_dbref,
                                 vec![
@@ -295,7 +295,7 @@ impl Scopes<'_> {
                         });
                         all
                     };
-                    free_record_in_omitting_arms(&mut copy, v, function, body, tp, &release);
+                    free_record_in_omitting_arms(data, &mut copy, v, function, body, tp, &release);
                     self.arm_released_records.insert(v);
                     touched = true;
                 }
@@ -1594,7 +1594,7 @@ impl Scopes<'_> {
                     // caller read `internal error: invalid fn-ref`.  The interpreter answered
                     // correctly by accident, off eval-stack top, which is the same accident
                     // loft#957 names one carve-out earlier in this list.
-                    || matches!(tp.base(), Type::Function(..)))
+                    || super::returns::answers_a_function(tp))
                     && !matches!(tp.base(), Type::Iterator(..))
                 {
                     // loft#957 — the same eval-stack reliance P236 names above, for

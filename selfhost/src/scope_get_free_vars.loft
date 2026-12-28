@@ -639,7 +639,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   // the arm says which closure leaves (`answer_settles_records`), the arm released the others.
   if keep_holder && ret_var >= 0 && !scope_arm_release::answer_settles_records(f, s.def_code, ret_var) && ret_var != v && scope_fn::has(s.closure_keep.holders, ret_var) && env_variable("LOFT_NO_HAND_BACK_NAME") == null {
     for r in local_records {
-      if scope_capture_adoption::arm_value_delivers_record(ir::NdVar { n: ret_var }, r, f, s.def_code) {
+      if scope_capture_adoption::arm_value_delivers_record(b, ir::NdVar { n: ret_var }, r, f, s.def_code) {
         arm_released = false;
       }
     }

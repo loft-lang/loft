@@ -992,6 +992,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A function may answer a tuple with a closure in it.**  `(fn() -> integer { low.n }, 1)` as the answer read
+`low` after the function had released it: the closure gave null or another value, or left records behind, and an
+early `return` of such a tuple was refused by `--native`.  It answers what a struct with the closure does (#3260).
+
 **A library's own type may have a name the standard library uses, wherever it is named.**  In a library,
 `fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
 Euler's number.  The same text as a program was accepted, and now the library is too.
