@@ -3060,7 +3060,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     TyRefVar { inner } => { a = ex(a.code, if el_convert::plain_scalar(el_types::base(inner)) { el_types::base(inner) } else { inner }); },
     _ => {}
   }
-  if el_types::base(a.tp) is TyText && !(a.tp is TyOptional) {
+  if el_types::base(a.tp) is TyText {
     parts: vector<Ex> = [];
     for n in rights {
       parts += [el_ex_assign::expression(e, vars, n)];
@@ -3078,17 +3078,6 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
       parts += [if by_first && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
     }
     return vector_concat(e, vars, dest, a, parts, lit_first: lit_first, appending0: appending);
-  }
-  // A nullable text on the left PROPAGATES (`text? + …`, @PLN25): the append carries a null text
-  // on (`@FR-E-NullArg`), so the answer is `text?`.  It is one more operand: every other one is
-  // still evaluated, left to right (`@FR-E-Left`).
-  if a.tp is TyOptional && el_types::base(a.tp) is TyText {
-    parts: vector<Ex> = [];
-    for n in rights {
-      parts += [el_ex_assign::expression(e, vars, n)];
-    }
-    cat = append_text(e, vars, a, parts);
-    return ex(cat.code, ir::TyOptional { inner: cat.tp });
   }
   // A character on the left JOINS a text or a character (`'a' + "bc"` is "abc", `'a' + 'b'` "ab"):
   // the text is built from an empty start, the character its first operand (`OpAppendText(w, "")`,
@@ -3509,8 +3498,8 @@ pub fn field_view_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer) 
 // it.  The work text is made once every operand is read, as the Rust makes it at the run's end.
 pub fn append_text(e: el::El, vars: el_vars::Vars, first: Ex, parts: vector<Ex>) -> Ex {
   // `@FR-E-NullArg` — a null operand makes the whole null, so the text built from one that may be
-  // null may itself be absent: typed so, no later operand is written over the null
-  // (`@FR-R-FormatAppend`).
+  // null may itself be absent (`@FR-N-Prop`, either operand): typed so, no later operand is
+  // written over the null (`@FR-R-FormatAppend`).
   absent = el_types::link_nullable(first.tp);
   for y in parts {
     absent = absent || el_types::link_nullable(y.tp);
@@ -3525,7 +3514,7 @@ pub fn append_text(e: el::El, vars: el_vars::Vars, first: Ex, parts: vector<Ex>)
   }
   ops += [ir::NdVar { n: w }];
   tp = ir::TyText { dep: [w] };
-  ex(el_ir::v_block(ops, tp, "Add text"), tp)
+  ex(el_ir::v_block(ops, tp, "Add text"), if absent { ir::TyOptional { inner: tp } } else { tp })
 }
 
 // `Parser::append_concat_operand`: a text appends as it is; any other value renders through its

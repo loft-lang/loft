@@ -3396,16 +3396,6 @@ impl Parser {
                         } else {
                             orig_var
                         };
-                        // @PLN25 slice (c): a nullable LEFT operand (`text? + …`) PROPAGATES —
-                        // the append carries a null text on (`@FR-E-NullArg`), so the answer is
-                        // `text?`.  It is one more operand: every other one is still evaluated,
-                        // left to right (`@FR-E-Left`).  The accumulator is a FRESH work text,
-                        // whose dep the type carries: a text return finds its buffer by it.
-                        if matches!(&current_type, Type::Optional(inner) if matches!(**inner, Type::Text(_)))
-                        {
-                            let ct = self.parse_append_text(code, &current_type, &ls, u16::MAX);
-                            return Type::optional(ct);
-                        }
                         return self.parse_append_text(code, &current_type, &ls, effective_orig);
                     } else if matches!(current_type, Type::Vector(_, _)) {
                         return self.parse_append_vector(

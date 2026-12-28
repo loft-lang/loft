@@ -1,0 +1,48 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3367: A TEXT SUM IS ABSENT WHEN ANY OF ITS OPERANDS IS (`@FR-N-Prop`, `@FR-E-NullArg`), and
+// its type says so wherever the nullable operand stands: after a text, after a character, as an
+// integer, last of four, and in a branch.  Six stores into a plain `text` are reported, one for each of
+// the first six functions; the stores in `silent` give a default or have no nullable operand.
+//
+// @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0 (the control reports the
+//   first of the six only, and calls the default in `silent` redundant).
+// CHANNEL: the @EXPECT_WARNING lines, and the values.
+// ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: the values on both builds — the sum was null already, its type did not say it.
+// @EXPECT_WARNING: a nullable `text?` is stored into the return value of the non-null type `text`
+// @EXPECT_WARNING: a nullable `text?` is stored into the return value of the non-null type `text`
+// @EXPECT_WARNING: a nullable `text?` is stored into the return value of the non-null type `text`
+// @EXPECT_WARNING: a nullable `text?` is stored into the return value of the non-null type `text`
+// @EXPECT_WARNING: a nullable `text?` is stored into the return value of the non-null type `text`
+// @EXPECT_WARNING: a nullable `text?` is stored into the return value of the non-null type `text`
+
+fn t(b: boolean) -> text? { if b { "t" } else { null } }
+fn i(b: boolean) -> integer? { if b { 5 } else { null } }
+
+fn first(b: boolean) -> text { t(b) + "a" }
+fn second(b: boolean) -> text { "a" + t(b) }
+fn returned(b: boolean) -> text { return "a" + t(b); }
+fn number(b: boolean) -> text { "a" + i(b) }
+fn letter(b: boolean) -> text { 'x' + t(b) }
+fn last(b: boolean) -> text { "a" + 1 + 'c' + t(b) }
+
+fn kept(b: boolean) -> text? { "a" + t(b) + "c" }
+
+fn silent(s: text, b: boolean) -> text {
+  d = ("a" + t(b)) ?? "none";
+  r = s;
+  r = r + "k" + 2;
+  u: text? = r + t(b);
+  "{d} {r} {u ?? "nul"} {if b { "z" + t(b) } else { t(b) } ?? "-"}"
+}
+
+fn main() {
+  a = "{first(true)} {second(true)} {returned(true)} {number(true)} {letter(true)} {last(true)} {kept(true)}";
+  assert(a == "ta at at a5 xt a1ct atc", "present: {a}");
+  n = "{first(false)} {second(false)} {returned(false)} {number(false)} {letter(false)} {last(false)} {kept(false)}";
+  assert(n == "null null null null null null null", "absent: {n}");
+  s = silent("s", true) + "|" + silent("s", false);
+  assert(s == "at sk2 sk2t zt|none sk2 nul -", "defaults: {s}");
+}

@@ -577,13 +577,15 @@ impl Parser {
         orig_var: u16,
     ) -> Type {
         let mut ls = Vec::new();
+        // `@FR-E-NullArg` — a null operand makes the whole null, so the text built from one that
+        // may be null may itself be absent (`@FR-N-Prop`, either operand).  It is built in a work
+        // text of its own, typed so: no later operand is written over the null
+        // (`@FR-R-FormatAppend`), and a text return finds its buffer by the dep.
+        let absent = std::iter::once(tp)
+            .chain(parts.iter().map(|(_, t)| t))
+            .find(|t| t.link_nullable());
+        let orig_var = if absent.is_some() { u16::MAX } else { orig_var };
         let var_nr = if orig_var == u16::MAX {
-            // `@FR-E-NullArg` — a null operand makes the whole null, so the text built from one
-            // that may be null may itself be absent: typed so, no later operand is written
-            // over the null (`@FR-R-FormatAppend`).
-            let absent = std::iter::once(tp)
-                .chain(parts.iter().map(|(_, t)| t))
-                .find(|t| t.link_nullable());
             let v = self
                 .vars
                 .work_text_of(absent.unwrap_or(&Type::Boolean), &mut self.lexer);
@@ -611,7 +613,11 @@ impl Parser {
             // Character variable) — wrap in a Block so the work text appears on the stack.
             ls.push(Value::Var(var_nr));
             *code = v_block(ls, tp.clone(), "Add text");
-            return tp;
+            return if absent.is_some() {
+                Type::optional(tp)
+            } else {
+                tp
+            };
         }
         *code = Value::Insert(ls);
         Type::Rewritten(Box::new(tp))
