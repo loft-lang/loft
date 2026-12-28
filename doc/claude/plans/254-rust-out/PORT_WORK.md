@@ -601,7 +601,7 @@ replaces the place through its link must be seen; the bind itself is taken by th
 
 ### 11. Every debugging feature on every platform
 
-The owner keeps every debugging feature, on Linux, macOS and Windows alike; none is dropped with the Rust.
+The owner keeps every debugging feature, on Linux, macOS and Windows alike: the port has all the Rust has (R20).
 Stepping back is to store what a step changed, never the whole memory again.
 
 **a. Stepping back.**  `loft_crt_keep_moment` keeps a copy of the process (`fork`), which Windows cannot do.

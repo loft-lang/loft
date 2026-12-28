@@ -486,7 +486,7 @@ For the owner:
 2. ~~Does the port's store-records checker stand for the three checks of
    `use_analysis.rs`?~~  Ruled: R21, yes, on two conditions.
 3. ~~What is a backslash in a path the compiler is given?~~  Ruled: R18, an error.
-4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, every one.
+4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, everything the Rust has.
 
 ## What the scripts need first
 
@@ -624,16 +624,18 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   suite's cell pins; an existing name costs them one question to the file system.  In the C runtime a path that exists goes from
   1,361 ns to 827, a missing one in a directory of 300 files from 47,579 to 735.  macOS and
   Windows fold case and keep the full check.
-- **R20 — loft in loft is the same language and the same tool as the Rust, or better (owner).**
-  What the Rust version does, loft in loft does before the cut, on every platform the Rust does
-  it on; a difference is accepted only where it is an enhancement.  No feature is dropped, and
-  none is offered to the owner as one to drop.  The debugger, REPL completion, `api_diff`, the
-  profiler, Android packaging, `--html` embeds and fonts, the ESP image gate, the build phase,
-  the crash report, `LOFT_NET_PROFILE` and `gendoc` keep their rows as `made`.  Time does not
-  weigh against keeping one, and nothing that works stops working for a while either: what
-  replaces it comes in the same change.  R16 stands, as a file format that the signed index
-  replaced.  A `leaves` row is for what only the Rust's own insides need, never for something a
-  user can see.
+- **R20 — loft in loft is the whole of the Rust version, or better (owner).**  Everything the
+  Rust version does, loft in loft does before the cut, on every platform the Rust does it on; a
+  difference is accepted only where it is an enhancement.  The debugger, REPL completion,
+  `api_diff`, the profiler, Android packaging, `--html` embeds and fonts, the ESP image gate,
+  the build phase, the crash report, `LOFT_NET_PROFILE` and `gendoc` keep their rows as `made`.
+  That the port lacks a feature, or that it is hard to build there, is never a reason to drop
+  it, and time does not weigh against keeping one.  A feature goes only when the owner finds it
+  unstable in the Rust version too: one ruling each, and it is taken out of the Rust FIRST,
+  which shows its effect on every test, document, script and library while the code is still at
+  hand.  The port then builds all of the Rust that is there.  Its rows turn to `leaves` when the
+  Rust no longer has it; any other `leaves` row is for what only the Rust's own insides need,
+  never for something a user can see.
 - **R21 — the lifetime report takes the place of the three ownership checks of
   `use_analysis.rs` (owner, 2026-12-25).**  A use after free and a double free are found during
   development and testing, and the tool that explains a lifetime stays.  `introspect
