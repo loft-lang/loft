@@ -4280,6 +4280,9 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     SBlock { stmts } => if len(stmts) == 1 { match e.p.nodes[stmts[0]] { SStmt { e: se, semi, orelse } => if se != null && !semi && orelse == null && e.p.nodes[se!] is SIf { se! } else { -1 }, _ => -1 } } else { -1 },
     _ => -1
   };
+  if branch < 0 {
+    branch = chain_literal(e, n, ir::TyVector { inner: inner, dep: [] });
+  }
   if branch >= 0 {
     vars.expect_node = branch;
     vars.expect = ir::TyVector { inner: inner, dep: [] };

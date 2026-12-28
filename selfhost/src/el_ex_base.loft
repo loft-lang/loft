@@ -1413,6 +1413,12 @@ pub fn paren_value(e: el::El, n: integer, inside: boolean = false) -> integer {
   }
 }
 
+// The vector literal a chain or a parenthesised value that is read for a vector of type `t` starts
+// with (`z: vector<float> = [7] + f`): the type awaited is that literal's.  -1 for any other value.
+pub fn chain_literal(e: el::El, n: integer, t: ir::TypeT) -> integer {
+  if n >= 0 && el_types::base(t) is TyVector && (e.p.nodes[n] is SBin || e.p.nodes[n] is SParen) { paren_value(e, n, inside: true) } else { -1 }
+}
+
 // The local a step reads a part of: `x` of `x.f`, and of `x?.f` and `x!.f`, where the discharge
 // only stands before the step (`Parser::at_projection_step`).
 fn stepped_name(e: el::El, n0: integer) -> boolean {

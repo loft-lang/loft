@@ -1034,7 +1034,7 @@ fn place(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, aro
   // The struct ends, and with it what the frame keeps for its closures.
   ends = called_with(n0, o.free, 0);
   if ends >= 0 {
-    kept = [for g in m.given if g.host == ends { ir::NdCall { def_nr: o.free, args: [ir::NdVar { n: g.kept }] } }];
+    kept: vector<ir::Node> = [for g in m.given if g.host == ends { ir::NdCall { def_nr: o.free, args: [ir::NdVar { n: g.kept }] } }];
     return if len(kept) == 0 { n0 } else { ir::NdInsert { items: [n0] + kept } };
   }
   head: vector<ir::Node> = [];

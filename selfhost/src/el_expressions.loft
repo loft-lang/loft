@@ -551,6 +551,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       vars.expect = el_types::without_deps(result);
     }
   }
+  tail_chain = chain_literal(e, ttail, result);
+  if tail_chain >= 0 {
+    vars.expect_node = tail_chain;
+    vars.expect = el_types::without_deps(result);
+  }
   b = el_ex_assign::parse_block(e, vars, body, "return from block", result);
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;

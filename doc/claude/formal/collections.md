@@ -130,6 +130,11 @@ owns their *operations + order*).
                 tuple member, the operand of a postfix (`(a + b).len()`, `(a + b)[i]`) — and
                 neither operand is changed.  An operand literal written in a field's
                 destination (`S { v: [1] + b }`) is that destination's first part.
+                τ is ONE type: operands of unlike elements are refused, as `a += b` refuses
+                them, since the elements are copied as bytes.  An operand literal on the right
+                is a `vector<τ>` of the left operand (`f + [7]` is a list of floats).  A
+                `vector<τ?>` on the left takes a `vector<τ>` where the two store an element
+                alike (every τ but a record); a `vector<τ>` takes no `vector<τ?>`.
   (Col-Len)     c.len()                        element count; O(1) (verified O(1) for spatial).
                 An ABSENT collection counts 0 at every kind — a `<kind>?` handed to `len` is
                 `(N-Store)`'s store (a warning), and 0 is the one value @C80 leaves it.

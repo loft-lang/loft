@@ -3583,12 +3583,18 @@ impl Parser {
                 let of_left = matches!(&left_tp, Type::Vector(elem, _)
                     if !elem.any_node(&mut |t| t.is_unknown()));
                 let operand_tp = if of_left { &left_tp } else { var_tp };
+                // …also inside parentheses and in the arms of an `if` or a `match`, which read
+                // the expected type as a bound local's do.
+                let outer = of_left.then(|| std::mem::replace(&mut self.expected, left_tp.clone()));
                 let mut tp = self.parse_operators(
                     operand_tp,
                     &mut second_code,
                     operand_parent,
                     precedence + 1,
                 );
+                if let Some(outer) = outer {
+                    self.expected = outer;
+                }
                 // …and so is a slice joined onto a vector (`[x] + v[1..]`).
                 if let Type::Vector(want, _) = &eff_type_for_plus
                     && matches!(tp.base(), Type::Iterator(..))

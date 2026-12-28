@@ -23,6 +23,14 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**`a + b` over two lists asks for one element type.**  `vector<integer> + vector<float>` was accepted, and
+the floats came out as numbers like 4609434218613702656; records of two types, and `vector<S?>` with
+`vector<S>`, went the same way.  It is refused now, as `a += b` was.  So is a list whose elements may be `null`
+joined onto one whose elements may not (`vector<integer> + vector<integer?>`), which did run and left a `null`
+in the first list's type.  Append one by one, with the conversion or the default you mean:
+`for x in b { a += [x ?? 0]; }`.  A literal on the right takes the left list's type wherever it stands:
+`"{f + [7]}"` over floats printed garbage and prints `7` (#3296).
+
 **An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
 value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
 ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep

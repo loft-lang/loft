@@ -193,6 +193,14 @@ impl Parser {
             if !dest_c.base().is_equal(src_c.base())
                 || (may_be_absent(src_c) && !may_be_absent(dest_c))
             {
+                // A named list of one variant beside a list of its enum is copied as it stands.
+                if !may_be_absent(src_c)
+                    && self
+                        .variant_parent_enum(src_c)
+                        .is_some_and(|whole| whole.is_equal(dest_c.base()))
+                {
+                    return;
+                }
                 self.refuse_unlike_elements(dest_tp, part_tp);
             }
             return;
@@ -227,6 +235,11 @@ impl Parser {
     }
 
     fn refuse_unlike_elements(&mut self, dest_tp: &Type, part_tp: &Type) {
+        // A slice stands for the list it reads.
+        let part_tp = match part_tp.base() {
+            Type::Iterator(elem, ..) => Type::Vector(elem.clone(), crate::data::Deps::none()),
+            _ => part_tp.clone(),
+        };
         diagnostic!(
             self.lexer,
             Level::Error,
