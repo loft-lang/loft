@@ -146,6 +146,10 @@ for a loop over the whole collection: put the answer in a variable first (#3281)
 **A loop over a `sorted` or an `index` in what a `!` holds no longer ends the program.**
 `for c in maybe(1)!.a { … }` stopped with "a store was freed twice" (#3283).
 
+**A record literal reads the old value of the place it replaces.**  `q = Arm { t: q.f, f: q.t }` gave two
+empty fields, and nothing said so, where a field is typed `R?` or as an enum whose variants carry fields;
+an element (`v[0] = Arm { t: v[0]!.f, … }`) lost them alike (#3278).
+
 **A slice of a call's list runs the drop hooks of the whole list.**  `for x in made()[0..2] { … }` ran the hook
 of no element.  Each element's hook now runs once, those outside the slice too, where the loop ends, as it
 does for `v = made(); for x in v[0..2] { … }`.  A slice of what a function in a variable answers,

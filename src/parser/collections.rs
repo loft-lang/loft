@@ -11422,9 +11422,12 @@ impl Parser {
             held_tp = held_tp.depending(*container);
         }
         let held = self.create_unique("vector", &held_tp);
+        // A view is written before its one read, an owner keeps its store ([`Self::hold_loop_source`]).
+        if !held_tp.depend().is_empty() {
+            self.vars.mark_inline_ref(held);
+        }
         self.vars.set_type(held, held_tp);
         self.vars.set_iteration_source(held);
-        self.vars.mark_inline_ref(held);
         self.vars.defined(held);
         self.vars.hold_loop_value(code, held);
         *tp = tp.without_deps().depending(held);

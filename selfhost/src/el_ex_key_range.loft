@@ -112,12 +112,12 @@ fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRa
 // A comprehension's source that is a local sorted or index (or a local's field), walked whole.
 pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRange? {
   cv = match e.p.nodes[n] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
-  if cv < 0 && (e.p.nodes[n] is SMember) {
+  if cv < 0 && (e.p.nodes[n] is SMember) && !keyed_call_source(e, n) {
     return key_whole_field(e, vars, n);
   }
   pre: vector<ir::Node> = [];
-  // (A call of a program function answering a sorted or an index is evaluated once, its answer
-  // held in `_vector_N` — `hold_loop_source`, loft#2579 — and walked there.)
+  // (A call of a program function answering a sorted or an index, or a field of its answer that is
+  // one (loft#3283), is evaluated once, its answer held in `_vector_N` — `hold_loop_source`, loft#2579 — and walked there.)
   if cv < 0 && keyed_call_source(e, n) {
     cx = el_ex_assign::expression(e, vars, n);
     if el_types::unlink(cx.tp) is TyOptional {
@@ -127,8 +127,13 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRang
     if !(cb is TySorted || cb is TyIndex) {
       return null;
     }
-    cv = el_vars::create_unique(vars, "vector", cb);
+    ch = el_ex_vector::viewing_its_holder(e, cx.code, cb);
+    cv = el_vars::create_unique(vars, "vector", ch);
     el_vars::set_iteration_source(vars, cv);
+    // (A view is written before its one read, an owner keeps its store, as in `hold_loop_source`.)
+    if len(el_types::deps(ch)) > 0 {
+      el_vars::mark_inline(vars, cv, "hold_loop_source");
+    }
     el_vars::set_defined(vars, cv);
     pre = [el_ir::v_set(cv, cx.code)];
   }
@@ -161,18 +166,44 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRang
   el_vars::KeyRange { iter: -1, start: start, coll: ir::NdVar { n: cv }, on: on, arg: arg, elem: elem, whole: true, pre: pre, ct: ct }
 }
 
-// A call of a program function declared to answer a sorted or an index (`mk_sorted(a)`).
+// A call of a program function declared to answer a sorted or an index (`mk_sorted(a)`), or a field
+// of what one answers that is declared as one (`shelf(1).items`, `maybe(1)!.items`).
 fn keyed_call_source(e: el::El, n: integer) -> boolean {
-  match e.p.nodes[n] {
-    SCall { f: cf } => {
-      cn = match e.p.nodes[cf ?? 0] { SName { name: fnm, member: fm } => if fm == "" && cf != null { fnm } else { "" }, _ => "" };
-      d = if cn == "" { -1 } else { el::def_nr(e, "n_{cn}") };
-      raw_rt = if d >= 0 { el_types::unlink(el::def(e, d).returned[0] ?? ir::TyVoid) } else { ir::TyVoid };
-      rt = if raw_rt is TyOptional { ir::TyVoid } else { el_types::base(raw_rt) };
-      d >= 0 && el::def(e, d).def_type == el::DT_FUNCTION && (rt is TySorted || rt is TyIndex)
+  tp = declared_answer(e, n);
+  tp is TySorted || tp is TyIndex
+}
+
+// The type the declarations give a program function's call, a `!` over one, or a field of one,
+// `void` for any other form.
+fn declared_answer(e: el::El, n: integer) -> ir::TypeT {
+  raw = match e.p.nodes[n] {
+    SCall { f: cf } => called_answer(e, cf),
+    SPostfix { op, e: pe } => {
+      if op != "!" || pe == null {
+        return ir::TyVoid;
+      }
+      checked = match e.p.nodes[pe!] { SCall { f: cf } => called_answer(e, cf), _ => ir::TyVoid };
+      return el_types::base(el_types::unlink(checked));
     },
-    _ => false
-  }
+    SMember { e: be, name, call } => {
+      if call || be == null {
+        return ir::TyVoid;
+      }
+      sd = struct_ref(e, declared_answer(e, be!));
+      fa = if sd < 0 { -1 } else { attr_nr(el::def(e, sd), name) };
+      if fa < 0 { ir::TyVoid } else { el::def(e, sd).attributes[fa]!.typedef[0] ?? ir::TyVoid }
+    },
+    _ => ir::TyVoid
+  };
+  open = el_types::unlink(raw);
+  if open is TyOptional { ir::TyVoid } else { el_types::base(open) }
+}
+
+// The answer the called program function `f` declares, `void` where `f` names none.
+fn called_answer(e: el::El, f: integer?) -> ir::TypeT {
+  cn = match e.p.nodes[f ?? 0] { SName { name: fnm, member: fm } => if fm == "" && f != null { fnm } else { "" }, _ => "" };
+  d = if cn == "" { -1 } else { el::def_nr(e, "n_{cn}") };
+  if d >= 0 && el::def(e, d).def_type == el::DT_FUNCTION { el::def(e, d).returned[0] ?? ir::TyVoid } else { ir::TyVoid }
 }
 
 // Is `n` a range index of a local that is a sorted or an index, by its syntax and the local's type?
@@ -364,7 +395,10 @@ pub fn range_source(e: el::El, vars: el_vars::Vars, n: integer, x: Ex) -> Ex {
   held = el_vars::create_unique(vars, "vector", tp);
   el_vars::set_var_type(vars, held, tp);
   el_vars::set_iteration_source(vars, held);
-  el_vars::mark_inline(vars, held, "hold_range_source");
+  // (A view is written before its one read, an owner keeps its store, as in `hold_loop_source`.)
+  if len(el_types::deps(tp)) > 0 {
+    el_vars::mark_inline(vars, held, "hold_range_source");
+  }
   el_vars::set_defined(vars, held);
   kr = key_range_over(e, vars, n, ex(ir::NdVar { n: held }, ct), [held], rev: vars.range_rev);
   if kr == null {

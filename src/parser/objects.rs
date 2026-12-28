@@ -7661,7 +7661,18 @@ impl Parser {
                 // — is written through its field after the re-init, so the #330 hoist below
                 // cannot reach it: watch for the author naming the local, or a view of it,
                 // inside it (see `Parser::rebuild_watch`).
+                //
+                // A field of an enum with field-carrying variants, `T?` of a record among them, is
+                // written through its field too, its variant zeroed first: `q = Arm { t: q.t }`
+                // read the zeroed variant (loft#3278).  In a place that is no whole local
+                // (`v[0] = Arm { t: v[0]!.t }`) the literal is built apart as well.
+                let variant_field = matches!(td_base, Type::Enum(_, true, _));
                 let watch = match self_read_root {
+                    Some((xv, off))
+                        if primed && variant_field && off == crate::use_analysis::ANY_FIELD =>
+                    {
+                        Some(xv)
+                    }
                     Some((xv, off))
                         if primed
                             && off == crate::use_analysis::ANY_FIELD
@@ -7684,6 +7695,10 @@ impl Parser {
                     if self.rebuild_watch_hit {
                         sinks.build_apart = true;
                         sinks.apart_reason = "rebuild_watch";
+                        if variant_field {
+                            sinks.decline_place = true;
+                            sinks.decline_reason = "rebuild_watch";
+                        }
                     }
                     self.rebuild_watch = w;
                     self.rebuild_watch_hit = hit;
@@ -8884,7 +8899,7 @@ impl Parser {
                 || declined_place
                 || !Self::reads_only_value(&self.data, code))
             && (!self.is_captured_dbref(code) || self.reads_a_pointer_field(code))
-            && !self.builds_into_element(code, td_nr)
+            && (declined_place || !self.builds_into_element(code, td_nr))
         {
             new_object = true;
             self.data.set_referenced(td_nr, self.context, Value::Null);
