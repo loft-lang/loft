@@ -195,13 +195,20 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       if !e.first_pass && !el_ex_call::scalar(el_types::base(result)) {
         _ = el_convert::n_store_violation(e, v.tp, result, "the return value", el_ex_null::node_start(e, x!));
       }
-      // (Read where it lies — the record or the sentinel — it is answered as it is: a view
-      // of what the slot's record is a field of.)
-      if !e.first_pass && el_ir::unspan(v.code) is NdIf {
+      // (Read where it lies in what a PARAMETER holds, it is answered as it is: the result borrows
+      // that parameter.  One read through a local is copied into the caller's buffer below,
+      // `@FR-F-Ret`: the local's release follows, and it may be the record's only owner.)
+      if !e.first_pass && el_ir::unspan(v.code) is NdIf && !picks_from_local(e, vars, v.code) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-    } else if (v.tp is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
-      v = ex(el_ex_into::enum_slot_read(e, v.code, v.tp, vars), v.tp);
+    } else if (v.tp is TyOptional) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
+      // (An `E?` member under an `E?` result too: absent where its slot is empty, `@FR-L-Null-Which`.)
+      slot_read = el_ex_into::enum_slot_read(e, v.code, v.tp, vars);
+      whole = slot_read == v.code;
+      v = ex(slot_read, v.tp);
+      if !whole && (result is TyOptional) && !el::def(e, e.context).returned_ref && el_ir::unspan(slot_read) is NdIf && !picks_from_local(e, vars, slot_read) {
+        return ex(ir::NdReturn { inner: slot_read }, ir::TyNever);
+      }
     }
     // `@FR-N-Store` — a returned record, collection or tuple is a store no conversion reports.
     if !el_ex_call::scalar(el_types::base(result)) && !el::def(e, e.context).returned_ref {
@@ -1621,6 +1628,67 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   ex(ir::NdNull, ir::TyNever)
 }
 
+// Does `n` read a member out of a parameter the source names?  Its attribute joins `out`.
+fn param_member(e: el::El, vars: el_vars::Vars, n: ir::Node, out: vector<integer>) -> boolean {
+  root = if match n { NdCall { def_nr } => projection_op(el::def(e, def_nr).name), _ => false } { place_root(e, n) } else { -1 };
+  if root < 0 || !vars.vars[root].argument || hidden_param(e, vars, root) {
+    return false;
+  }
+  pa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, root));
+  if pa >= 0 && !out.contains(pa) {
+    out += [pa];
+  }
+  pa >= 0
+}
+
+// `@FR-F-Ret` — how many arms of the join `n` read a member out of a local of this body, where
+// every other arm is one that can be copied beside it: such a join is copied into the caller's
+// buffer, as the local's release follows the `return`.  -1 where an arm is neither.
+fn member_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => member_leaves(e, vars, inner),
+    NdIf { cond: _, t, f } => {
+      a = member_leaves(e, vars, t);
+      b = member_leaves(e, vars, f);
+      if a < 0 || b < 0 { -1 } else { a + b }
+    },
+    NdNull => 0,
+    NdVar => 0,
+    NdBlock { block } => {
+      name = block[0].name;
+      if name == "Object" || name == "EnumUnitLit" || name == "join-arm-owner" {
+        0
+      } else if len(block[0].operators) == 0 || (name != "block" && name != "scalar_match" && name != "nullable_slot_read" && name != "enum_slot_read_named") {
+        -1
+      } else {
+        member_leaves(e, vars, el_ir::last(block[0].operators))
+      }
+    },
+    NdCall { def_nr } => {
+      if !projection_op(el::def(e, def_nr).name) {
+        // (A sentinel, or a call's own answer: copied from the buffer it was given.)
+        0
+      } else if el_ex_tail_view::projects_into_local(e, vars, n, false, false) {
+        1
+      } else if param_member(e, vars, n, []) { 0 } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+// Does an arm of the pick `n` (`read_through_tag`) read its record out of a local of this body?
+fn picks_from_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => picks_from_local(e, vars, inner),
+    NdIf { cond: _, t, f } => picks_from_local(e, vars, t) || picks_from_local(e, vars, f),
+    NdBlock { block } => len(block[0].operators) > 0 && picks_from_local(e, vars, el_ir::last(block[0].operators)),
+    _ => {
+      root = place_root(e, el_ir::unspan(n));
+      root >= 0 && (!vars.vars[root].argument || hidden_param(e, vars, root))
+    }
+  }
+}
+
 // An `if`, or a `match` (a block whose tail is its `if` chain).
 pub fn branch_value(x: ir::Node) -> boolean {
   match x {
@@ -1676,7 +1744,8 @@ pub fn param_or_literal_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, td: in
       true
     },
     NdNull => true,
-    NdCall { def_nr, args } => (len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel") || (calls && own_ref_arg(vars, args)),
+    // (So does an arm that reads a member out of a parameter, `if c { p.out } else { null }`.)
+    NdCall { def_nr, args } => (calls && param_member(e, vars, n, out)) || (len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel") || (calls && own_ref_arg(vars, args)),
     _ => false
   }
 }
@@ -2005,8 +2074,9 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // (`return if c { src.h } else { JH { … } }`): the work ref is minted on both passes and the
   // buffer renamed onto it (a struct enum's is bound instead), each arm copied on the second.
   // (A `τ?` struct enum's join too, its buffer bound: `return if c { g[0] } else { null }`.)
-  jbranch = x is NdIf || (branch_value(x) && !(match x { NdBlock { block: jvmb } => jvmb[0].name == "vector_match", _ => false }));
-  if jbranch && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC && (el_ex_tail_view::bind_leaves(e, vars, x) > 0 || (len(el_types::deps(v.tp)) > 0 && el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)))) {
+  // (So is a slot read off a source held first, `return v[0]!.out`: its block ends in the pick.)
+  jbranch = x is NdIf || match x { NdBlock { block: jsb } => jsb[0].name == "nullable_slot_read" || jsb[0].name == "enum_slot_read_named", _ => false } || (branch_value(x) && !(match x { NdBlock { block: jvmb } => jvmb[0].name == "vector_match", _ => false }));
+  if jbranch && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC && (el_ex_tail_view::bind_leaves(e, vars, x) > 0 || member_leaves(e, vars, x) > 0 || (len(el_types::deps(v.tp)) > 0 && el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)))) {
     jenum = el_convert::struct_enum(el_types::base(result));
     jtd = heap_def(el_types::base(result));
     // (`return_views_local`: the work ref is minted only where an arm views a store of the

@@ -30,6 +30,7 @@
 //   node's address: `scope_by_index` retargets by that number, on the body the walk read.
 
 use ir;
+use type_hooks;
 use scope_fn;
 use own;
 use opt_vr_disturb;
@@ -306,7 +307,7 @@ fn callee_answers(b: ir::Bundle, d: integer, param: integer, field: integer, dep
   }
   returns_in(code, answers);
   for a in answers {
-    if scope_fn::unspan(a) is NdNull {
+    if scope_fn::is_null(a) {
       continue;
     }
     // A call answered as it is: what it answers is traced as a bound call's is, one callee
@@ -400,7 +401,7 @@ fn arg_references_element_in_at(b: ir::Bundle, arg: ir::Node, pv: integer, pf: i
     tr.queue = [for q in tr.queue[0..len(tr.queue) - 1] { q }];
     for s in all.vars {
       rhs = all.rhs[s#index]!;
-      if s != cur || (scope_fn::unspan(rhs) is NdNull) {
+      if s != cur || (scope_fn::is_null(rhs)) {
         continue;
       }
       tr.resolved = true;
@@ -1129,7 +1130,7 @@ pub fn def_reshape_hazards_on(walker: scope_view_walk::VWCache, b: ir::Bundle, d
     return mine;
   }
   def = &b.data.definitions[d_nr]!;
-  if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+  if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
     return mine;
   }
   code = def.code[0]!;
@@ -1184,6 +1185,6 @@ fn owns_droppable_settled(b: ir::Bundle, t: ir::TypeT) -> boolean {
   if env_variable("LOFT_NO_SETTLED_REFUSAL") != null {
     opt_vr_leaves::owns_droppable_unsettled(b, t)
   } else {
-    opt_vr_leaves::owns_droppable(b, t)
+    type_hooks::owns_droppable(b, t)
   }
 }

@@ -11,6 +11,7 @@
 // of the scope and lifetime tracker (@I60).
 
 use ir;
+use type_hooks;
 use el_ir;
 use types;
 use own;
@@ -28,15 +29,15 @@ use scope_closure_keep;
 // runs over that binding.
 pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> ir::Node? {
   t = scope_fn::base(scope_fn::tp(f, v));
-  nr = opt_names::NONE;
+  nr = type_hooks::NONE;
   match t {
-    TyReference { n } => { nr = opt_names::drop_cascade_nr(b, n); },
-    TyEnum { n, is_ref } => if is_ref { nr = opt_names::drop_cascade_nr(b, n); },
+    TyReference { n } => { nr = type_hooks::drop_cascade_nr(b, n); },
+    TyEnum { n, is_ref } => if is_ref { nr = type_hooks::drop_cascade_nr(b, n); },
     // `@FR-H-Drop` / D-heap-13 — a collection's own cascade (`collection_def_nr`), run over the
     // binding a return buffer delivered to, and only where there is one.
     TyVector { inner } => {
       cnr = collection_cascade_nr(s, b, inner);
-      if cnr == opt_names::NONE {
+      if cnr == type_hooks::NONE {
         return null;
       }
       // The holder a function value's answer is lifted into, for an element read out of it: no
@@ -60,7 +61,7 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       }
     }
   }
-  if nr == opt_names::NONE || nr < 0 {
+  if nr == type_hooks::NONE || nr < 0 {
     return null;
   }
   live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
@@ -72,11 +73,11 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
 pub fn release_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT) -> integer {
   d = own::heap_def_nr(t);
   if d != null {
-    return opt_names::drop_cascade_nr(b, d!);
+    return type_hooks::drop_cascade_nr(b, d!);
   }
   match scope_fn::base(t) {
     TyVector { inner } => collection_cascade_nr(s, b, inner),
-    _ => opt_names::NONE
+    _ => type_hooks::NONE
   }
 }
 
@@ -181,7 +182,7 @@ pub fn scope_hook_var(s: scope_scan::Scopes, b: ir::Bundle, op: ir::Node) -> int
 pub fn hook_var(ops: scope_scan::Ops, b: ir::Bundle, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdIf { cond, t, f } => {
-      if !(scope_fn::unspan(f) is NdNull) {
+      if !(scope_fn::is_null(f)) {
         return -1;
       }
       w = match scope_fn::unspan(cond) {
@@ -396,8 +397,8 @@ pub fn promoted_ret_buffer(b: ir::Bundle, d_nr: integer, f: ir::Function, v: int
 // Does the drop cascade of closure record `d`
 // do more than release (a call outside the release ops, or a loop)?
 fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
-  cascade = opt_names::drop_cascade_nr(b, d);
-  if cascade == opt_names::NONE {
+  cascade = type_hooks::drop_cascade_nr(b, d);
+  if cascade == type_hooks::NONE {
     return false;
   }
   release_only: vector<integer> = [];
@@ -413,7 +414,7 @@ fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
 // release (`@FR-L-CapRebind`), so it snapshots only where its cascade has hooks to run.
 pub fn rebuild_releases_displaced(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   d = own::heap_def_nr(scope_fn::tp(f, v));
-  if d == null || opt_names::drop_cascade_nr(b, d!) == opt_names::NONE {
+  if d == null || type_hooks::drop_cascade_nr(b, d!) == type_hooks::NONE {
     return false;
   }
   !scope_fn::fn_label(f, v).starts_with("___clos_") || closure_cascade_has_hooks(b, d!)
@@ -453,7 +454,7 @@ pub fn displaced_drop(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs_owne
     return no_pre_post();
   }
   d = own::heap_def_nr(scope_fn::tp(f, v));
-  if d == null || opt_names::drop_cascade_nr(b, d!) == opt_names::NONE {
+  if d == null || type_hooks::drop_cascade_nr(b, d!) == type_hooks::NONE {
     return no_pre_post();
   }
   // `rebuild_releases_displaced`: a closure record's displaced store is released only where its
@@ -479,9 +480,9 @@ pub fn is_droppable_link(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, 
   }
   lt = linked_type(f, q);
   match lt {
-    TyVector { inner } => collection_cascade_nr(s, b, inner) != opt_names::NONE,
-    TyReference { n } => opt_names::drop_cascade_nr(b, n) != opt_names::NONE,
-    TyEnum { n, is_ref } => is_ref && opt_names::drop_cascade_nr(b, n) != opt_names::NONE,
+    TyVector { inner } => collection_cascade_nr(s, b, inner) != type_hooks::NONE,
+    TyReference { n } => type_hooks::drop_cascade_nr(b, n) != type_hooks::NONE,
+    TyEnum { n, is_ref } => is_ref && type_hooks::drop_cascade_nr(b, n) != type_hooks::NONE,
     _ => false
   }
 }
@@ -551,7 +552,7 @@ pub fn link_install_snapshot(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
   }
   next = -1;
   for i in from..len(ops) {
-    if !(scope_fn::unspan(ops[i]!) is NdLine) {
+    if !(scope_fn::is_line(ops[i]!)) {
       next = i;
       break;
     }
@@ -570,15 +571,27 @@ pub fn link_install_snapshot(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
 }
 
 fn holds_install(n: ir::Node) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { return holds_install(inner); }, _ => {} }
+  match n {
     NdBlock { block } => if len(block) > 0 && block[0]!.name == "param_install" { return true; },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if holds_install(c) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if holds_install(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if holds_install(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if holds_install(kid) { return true; } },
+    NdSet { inner: sub } => { if holds_install(sub) { return true; } },
+    NdReturn { inner: sub } => { if holds_install(sub) { return true; } },
+    NdDrop { inner: sub } => { if holds_install(sub) { return true; } },
+    NdYield { inner: sub } => { if holds_install(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if holds_install(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if holds_install(when) { return true; } if holds_install(yes) { return true; } if holds_install(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if holds_install(made) { return true; } if holds_install(walked) { return true; } if holds_install(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -632,7 +645,7 @@ fn snapshot_end(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, disp: int
 pub fn in_place_rebuild(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> PrePost {
   st = scope_fn::unspan(stmt);
   match st {
-    NdIf { t, f: rebuilt } => if scope_fn::unspan(t) is NdNull { st = scope_fn::unspan(rebuilt); },
+    NdIf { t, f: rebuilt } => if scope_fn::is_null(t) { st = scope_fn::unspan(rebuilt); },
     _ => {}
   }
   ov = -1;
@@ -699,19 +712,19 @@ pub fn vector_cascade_of(b: ir::Bundle, cascades: vector<integer>, elem: ir::Typ
   for d in cascades {
     match b.data.definitions[d]!.returned[0] ?? ir::TyVoid {
       TyVector { inner } => if scope_fn::without_deps(inner) == want {
-        return opt_names::drop_cascade_nr(b, d);
+        return type_hooks::drop_cascade_nr(b, d);
       },
       _ => {}
     }
   }
-  opt_names::NONE
+  type_hooks::NONE
 }
 
 // The collection cascade of vector-typed `v`'s element, `NONE` for none or a non-vector.
 fn vector_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> integer {
   match scope_fn::base(scope_fn::tp(f, v)) {
     TyVector { inner } => collection_cascade_nr(s, b, inner),
-    _ => opt_names::NONE
+    _ => type_hooks::NONE
   }
 }
 
@@ -767,7 +780,7 @@ pub fn vector_rebind_release(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
   }
   new_backing = scope_backings::literal_backing_of(rhs, f, s.ops.get_field);
   nr_p = vector_cascade_nr(s, b, f, v);
-  if new_backing >= 0 && nr_p != opt_names::NONE && scope_scan::list_has_key(s.producer_owned, ov) {
+  if new_backing >= 0 && nr_p != type_hooks::NONE && scope_scan::list_has_key(s.producer_owned, ov) {
     for pb in scope_scan::list_of(s.producer_owned, ov) {
       mb = scope_scan::mapped(s, pb);
       if !scope_scan::in_scope(s, mb) {
@@ -810,7 +823,7 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
     return no_pre_post();
   }
   nr = vector_cascade_nr(s, b, f, v);
-  if nr == opt_names::NONE || scope_fn::is_captured(f, v) || scope_fn::is_compiler_generated(f, v) {
+  if nr == type_hooks::NONE || scope_fn::is_captured(f, v) || scope_fn::is_compiler_generated(f, v) {
     return no_pre_post();
   }
   if scope_fn::is_argument(f, v) || !scope_scan::in_scope(s, v) {
@@ -978,7 +991,7 @@ fn producer_owned_rebind(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs: 
   }
   cb = scope_scan::mapped(s, cb0);
   nr = vector_cascade_nr(s, b, f, v);
-  if nr == opt_names::NONE {
+  if nr == type_hooks::NONE {
     return no_pre_post();
   }
   put_ref = opt_names::image_def_nr(b, "OpPutRef");
@@ -1058,7 +1071,7 @@ pub fn producer_owned_vectors(s: scope_scan::Scopes, b: ir::Bundle, code: ir::No
     v = entry.v;
     bufs = entry.items;
     inner = match scope_fn::base(scope_fn::tp(f, v)) { TyVector { inner: elem } => elem, _ => ir::TyVoid };
-    if inner is TyVoid || collection_cascade_nr(s, b, inner) == opt_names::NONE
+    if inner is TyVoid || collection_cascade_nr(s, b, inner) == type_hooks::NONE
       || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || scope_fn::is_compiler_generated(f, v) {
       continue;
     }
@@ -1132,8 +1145,8 @@ pub fn promoted_vector_refill(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::No
   if link < 0 && (!scope_fn::is_argument(f, v) || !is_promoted_ret_buffer(s, b, f, v)) {
     return no_pre_post();
   }
-  nr = match held { TyVector { inner } => collection_cascade_nr(s, b, inner), _ => opt_names::NONE };
-  if nr == opt_names::NONE {
+  nr = match held { TyVector { inner } => collection_cascade_nr(s, b, inner), _ => type_hooks::NONE };
+  if nr == type_hooks::NONE {
     return no_pre_post();
   }
   if link < 0 && !scope_fn::has(s.promoted_filled, v) {
@@ -1175,7 +1188,7 @@ pub fn displaced_capture(b: ir::Bundle, write: ir::Node, f: ir::Function) -> ir:
       wn = scope_args::def_name(b, def_nr);
       if wn == "OpClearKeyed" && len(args) == 2 {
         args[0]!
-      } else if wn == "OpCopyRecord" && len(args) == 3 && scope_fn::unspan(args[0]!) is NdVar {
+      } else if wn == "OpCopyRecord" && len(args) == 3 && scope_fn::is_var(args[0]!) {
         args[1]!
       } else {
         ir::NdNull
@@ -1197,8 +1210,8 @@ pub fn displaced_capture(b: ir::Bundle, write: ir::Node, f: ir::Function) -> ir:
   if vd < 0 || !b.data.definitions[vd]!.name.starts_with("__nullable<") {
     return null;
   }
-  release = opt_names::drop_cascade_nr(b, vd);
-  if release == opt_names::NONE {
+  release = type_hooks::drop_cascade_nr(b, vd);
+  if release == type_hooks::NONE {
     return null;
   }
   ir::NdIf {

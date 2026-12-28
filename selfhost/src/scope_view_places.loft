@@ -435,10 +435,10 @@ fn collect_callee_param_vplaces(b: ir::Bundle, code: ir::Node, param_var: intege
       }
       k = len(ops) - 1;
       #decreases k
-      while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+      while k >= 0 && (scope_fn::is_line(ops[k]!)) {
         k -= 1;
       }
-      if k >= 0 && !(scope_fn::unspan(ops[k]!) is NdReturn) {
+      if k >= 0 && !(scope_fn::is_return(ops[k]!)) {
         collect_leaf_param_vplace(b, ops[k]!, param_var, env, call_depth, 0, out);
       }
     },
@@ -494,7 +494,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
       }
       k = len(ops) - 1;
       #decreases k
-      while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+      while k >= 0 && (scope_fn::is_line(ops[k]!)) {
         k -= 1;
       }
       if k >= 0 {
@@ -511,7 +511,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
       }
       k = len(items) - 1;
       #decreases k
-      while k >= 0 && (scope_fn::unspan(items[k]!) is NdLine) {
+      while k >= 0 && (scope_fn::is_line(items[k]!)) {
         k -= 1;
       }
       if k >= 0 {
@@ -603,7 +603,7 @@ fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out
 // The value a held loop source `_vector_N` is first bound to: the loop's source expression
 // (`src_exprs`), which the parser hands `register_loop_step_view` beside the step's own reads.
 fn first_set_of(n: ir::Node, v: integer, found: vector<ir::Node>) -> boolean {
-  match scope_fn::unspan(n) {
+  match n {
     NdSet { var, inner } => if var == v {
       if inner is NdNull { return false; }
       found += [inner];
@@ -828,7 +828,7 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
       }
     },
     NdCall { def_nr: d_nr, args } => {
-      if d_nr >= 0 && d_nr < len(b.data.definitions) && b.data.definitions[d_nr]!.name == "OpVarRef" && len(args) == 1 && (scope_fn::unspan(args[0]!) is NdVar) {
+      if d_nr >= 0 && d_nr < len(b.data.definitions) && b.data.definitions[d_nr]!.name == "OpVarRef" && len(args) == 1 && (scope_fn::is_var(args[0]!)) {
         view_place_in(b, args[0]!, f, env, depth + 1, out);
         return;
       }
@@ -1076,7 +1076,7 @@ fn env_with(ops: vector<ir::Node>, env: Env) -> Env {
 fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
   #decreases k
-  while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+  while k >= 0 && (scope_fn::is_line(ops[k]!)) {
     k -= 1;
   }
   if k < 0 {

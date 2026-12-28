@@ -8,6 +8,7 @@
 // the two and a jump between them are silent, and so is one hand-off in a body that runs twice.
 
 use ir;
+use type_hooks;
 use el;
 use el_ir;
 use own;
@@ -16,9 +17,7 @@ use diagnostics;
 use scope_fn;
 use scope_handoff;
 use scope_join_rewrite;
-use opt_names;
 use opt_lease;
-use opt_vr_layout;
 
 // The type number an `OpCopyRecord` names beside its two flag bits (`keys::COPY_TP_MASK`), and
 // the bit that says the source is given away.
@@ -113,7 +112,7 @@ fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
 // Every variable whose record the function releases somewhere.
 fn drop_targets(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
   match n {
-    NdCall { def_nr, args } => if len(args) > 0 && opt_vr_layout::is_drop_function(b.data.definitions[def_nr]!) {
+    NdCall { def_nr, args } => if len(args) > 0 && type_hooks::is_drop_function(b.data.definitions[def_nr]!) {
       r = place_root(b, args[0]!);
       if r >= 0 && !out.contains(r) {
         out += [r];
@@ -134,7 +133,7 @@ fn copied_record_releases(b: ir::Bundle, tp: ir::Node) -> boolean {
     return false;
   }
   for d in b.data.definitions {
-    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || opt_lease::copy_cascade_nr(b, d#index) != opt_names::NONE) {
+    if d.known_type == known && (type_hooks::drop_cascade_nr(b, d#index) != type_hooks::NONE || type_hooks::copy_cascade_nr(b, d#index) != type_hooks::NONE) {
       return true;
     }
   }
@@ -446,7 +445,7 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
       proj: [],
       proj_found: [],
       ret_found: [],
-      ret_cascades: rt != null && opt_names::drop_cascade_nr(b, rt!) != opt_names::NONE,
+      ret_cascades: rt != null && type_hooks::drop_cascade_nr(b, rt!) != type_hooks::NONE,
       released: released,
       ret_bufs: [for v in f.variables if v.argument && len([for a in def.attributes if a.hidden && a.name == v.name { 1 }]) > 0 { v#index }],
       caller_records: scope_handoff::caller_record_locals(b, body, f)

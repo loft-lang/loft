@@ -36,7 +36,7 @@ struct Ctx {
 fn let_go_of(cx: Ctx, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdIf { cond, t, f } => {
-      if !(scope_fn::unspan(t) is NdNull) {
+      if !(scope_fn::is_null(t)) {
         return -1;
       }
       v = -1;
@@ -50,7 +50,7 @@ fn let_go_of(cx: Ctx, op: ir::Node) -> integer {
         return -1;
       }
       match scope_fn::unspan(f) {
-        NdSet { var: x, inner } => if x == v && scope_fn::unspan(inner) is NdNull { return v; },
+        NdSet { var: x, inner } => if x == v && scope_fn::is_null(inner) { return v; },
         _ => {}
       }
       -1

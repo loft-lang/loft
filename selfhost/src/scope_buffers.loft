@@ -8,6 +8,7 @@
 // lifetime tracker (@I60).
 
 use ir;
+use type_hooks;
 use own;
 use binds;
 use scope_fn;
@@ -15,7 +16,6 @@ use scope_scan;
 use scope_args;
 use param_walk;
 use ir_pass_tree;
-use opt_names;
 
 // The calls at the VALUE positions of a branch, whose buffers
 // the binding adopts (`@FR-O-Buffer`).
@@ -207,7 +207,7 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     if buffer_call_uses(b, ops, av) != 1 {
       continue;
     }
-    if buffer_feeds_optional_answer(b, ops, av) && opt_names::drop_cascade_nr(b, td!) != opt_names::NONE && len(env_variable("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED")) == 0 {
+    if buffer_feeds_optional_answer(b, ops, av) && type_hooks::drop_cascade_nr(b, td!) != type_hooks::NONE && len(env_variable("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED")) == 0 {
       continue;
     }
     fed: vector<integer> = [];
@@ -271,7 +271,7 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     lazy_guard += [ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpRefIsNull"), args: [ir::NdVar { n: av }] }, t: ir::NdInsert { items: [mint] }, f: release }];
   }
   for g in lazy_guard {
-    ops = insert_before_uses(ops, lazy_av[g#index]!, g, frees);
+    insert_before_uses(ops, lazy_av[g#index]!, g, frees);
   }
   match code {
     NdBlock { block } => {
@@ -630,114 +630,59 @@ fn names_outside_free(v: ir::Node, av: integer, frees: vector<integer>) -> boole
   false
 }
 
-struct Placed {
-  before: boolean,
-  node: ir::Node
-}
-
-fn with_ops(bl: ir::Block, ops: vector<ir::Node>) -> ir::Block {
-  ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }
-}
-
-// Re-wrap `n` in the spans `orig` had.
-fn respan(orig: ir::Node, n: ir::Node) -> ir::Node {
-  match orig {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: respan(inner, n) },
-    _ => n
-  }
-}
-
-// `guard` in front of every statement that uses `av`,
-// on the innermost statement list that holds the use.
-fn insert_before_uses(ops: vector<ir::Node>, av: integer, guard: ir::Node, frees: vector<integer>) -> vector<ir::Node> {
-  out: vector<ir::Node> = [];
-  for op in ops {
-    p = place_stmt(op, av, guard, frees);
-    if p.before {
-      out += [guard];
+// `guard` in front of every statement of `ops` that uses `av`, on the innermost statement list that
+// holds the use.  The lists change in place: a statement that does not name `av` is not touched.
+fn insert_before_uses(ops: vector<ir::Node>, av: integer, guard: ir::Node, frees: vector<integer>) {
+  at = 0;
+  #decreases len(ops) - at
+  while at < len(ops) {
+    if place_stmt(ops[at]!, av, guard, frees) {
+      ops.insert(at, guard);
+      at += 1;
     }
-    out += [p.node];
+    at += 1;
   }
-  out
 }
 
-fn place_stmt(op: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) -> Placed {
+// Places the guard inside `op` where a list of it holds the use; answers whether it goes in front
+// of the whole statement.
+fn place_stmt(op: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) -> boolean {
   match op {
-    NdSpan { pos, inner } => {
-      p = place_stmt(inner, av, guard, frees);
-      return Placed { before: p.before, node: ir::NdSpan { pos: pos, inner: p.node } };
-    },
-    _ => {}
+    NdSpan { inner } => place_stmt(inner, av, guard, frees),
+    NdLoop { block } => { insert_before_uses(block[0].operators, av, guard, frees); false },
+    NdInsert { items } => { insert_before_uses(items, av, guard, frees); false },
+    NdSet { var, inner } => if var != av { place_value(inner, av, guard, frees) } else { names_outside_free(op, av, frees) },
+    NdReturn { inner } => place_value(inner, av, guard, frees),
+    _ => place_value(op, av, guard, frees)
   }
-  match op {
-    NdBlock { block } => { return Placed { before: false, node: respan(op, ir::NdBlock { block: [with_ops(block[0], insert_before_uses(block[0].operators, av, guard, frees))] }) }; },
-    NdLoop { block } => { return Placed { before: false, node: respan(op, ir::NdLoop { block: [with_ops(block[0], insert_before_uses(block[0].operators, av, guard, frees))] }) }; },
-    NdInsert { items } => { return Placed { before: false, node: respan(op, ir::NdInsert { items: insert_before_uses(items, av, guard, frees) }) }; },
-    NdIf { cond, t, f } => {
-      p = place_in_if(cond, t, f, av, guard, frees);
-      return Placed { before: p.before, node: respan(op, p.node) };
-    },
-    NdSet { var, inner } => if var != av {
-      iu = scope_fn::unspan(inner);
-      match iu {
-        NdIf { cond, t, f } => {
-          p = place_in_if(cond, t, f, av, guard, frees);
-          return Placed { before: p.before, node: respan(op, ir::NdSet { var: var, inner: respan(inner, p.node) }) };
-        },
-        NdBlock { block } => {
-          nb = ir::NdBlock { block: [with_ops(block[0], insert_before_uses(block[0].operators, av, guard, frees))] };
-          return Placed { before: false, node: respan(op, ir::NdSet { var: var, inner: respan(inner, nb) }) };
-        },
-        _ => { return Placed { before: names_outside_free(iu, av, frees), node: op }; }
-      }
-    },
-    NdReturn { inner } => {
-      iu = scope_fn::unspan(inner);
-      match iu {
-        NdIf { cond, t, f } => {
-          p = place_in_if(cond, t, f, av, guard, frees);
-          return Placed { before: p.before, node: respan(op, ir::NdReturn { inner: respan(inner, p.node) }) };
-        },
-        NdBlock { block } => {
-          nb = ir::NdBlock { block: [with_ops(block[0], insert_before_uses(block[0].operators, av, guard, frees))] };
-          return Placed { before: false, node: respan(op, ir::NdReturn { inner: respan(inner, nb) }) };
-        },
-        _ => { return Placed { before: names_outside_free(iu, av, frees), node: op }; }
-      }
-    },
-    _ => {}
+}
+
+// The value a statement sets or returns: only a block and an `if` hold a list for the guard.
+fn place_value(n: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) -> boolean {
+  match n {
+    NdSpan { inner } => place_value(inner, av, guard, frees),
+    NdBlock { block } => { insert_before_uses(block[0].operators, av, guard, frees); false },
+    NdIf { cond, t, f } => place_in_if(cond, t, f, av, guard, frees),
+    _ => names_outside_free(n, av, frees)
   }
-  Placed { before: names_outside_free(op, av, frees), node: op }
 }
 
 // Answers whether the guard goes in front of the whole `if`.
-fn place_in_if(cond: ir::Node, t: ir::Node, f: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) -> Placed {
+fn place_in_if(cond: ir::Node, t: ir::Node, f: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) -> boolean {
   if names_outside_free(cond, av, frees) {
-    return Placed { before: true, node: ir::NdIf { cond: cond, t: t, f: f } };
+    return true;
   }
-  bare = false;
-  arms: vector<ir::Node> = [];
-  for arm in [t, f] {
-    au = scope_fn::unspan(arm);
-    match au {
-      NdBlock { block } => { arms += [respan(arm, ir::NdBlock { block: [with_ops(block[0], insert_before_uses(block[0].operators, av, guard, frees))] })]; },
-      NdInsert { items } => { arms += [respan(arm, ir::NdInsert { items: insert_before_uses(items, av, guard, frees) })]; },
-      NdIf { cond: ic, t: it, f: ie } => {
-        p = place_in_if(ic, it, ie, av, guard, frees);
-        if p.before {
-          bare = true;
-        }
-        arms += [respan(arm, p.node)];
-      },
-      _ => {
-        if names_outside_free(au, av, frees) {
-          bare = true;
-        }
-        arms += [arm];
-      }
-    }
+  in_t = place_arm(t, av, guard, frees);
+  in_f = place_arm(f, av, guard, frees);
+  in_t || in_f
+}
+
+fn place_arm(n: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) -> boolean {
+  match n {
+    NdSpan { inner } => place_arm(inner, av, guard, frees),
+    NdInsert { items } => { insert_before_uses(items, av, guard, frees); false },
+    _ => place_value(n, av, guard, frees)
   }
-  Placed { before: bare, node: ir::NdIf { cond: cond, t: arms[0]!, f: arms[1]! } }
 }
 
 // @PLN164 A0 (`@FR-O-LazyBuffer`): a hidden VECTOR
@@ -778,7 +723,7 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
     top_inits = 0;
     for op in ops {
       match scope_fn::unspan(op) {
-        NdSet { var, inner } => if var == av && scope_fn::unspan(inner) is NdNull { top_inits += 1; },
+        NdSet { var, inner } => if var == av && scope_fn::is_null(inner) { top_inits += 1; },
         _ => {}
       }
     }
@@ -795,7 +740,7 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
       t: ir::NdInsert { items: [scope_fn::v_set(av, ir::NdNull)] },
       f: ir::NdNull
     };
-    ops = insert_before_uses(ops, av, guard, frees);
+    insert_before_uses(ops, av, guard, frees);
   }
   match code {
     NdBlock { block } => {
@@ -843,7 +788,7 @@ fn suspends_or_forks(n: ir::Node) -> boolean {
 // The `Set(av, _)` nodes in `n` (`Value::walk`, which steps through a span).
 fn sets_of(n: ir::Node, av: integer) -> integer {
   // (Where a closure takes the store the buffer lets go of it, and the guard mints the next one.)
-  k = match n { NdSet { var, inner } => if var == av && (scope_fn::unspan(inner) is NdNull || !names_no_store(inner)) { 1 } else { 0 }, _ => 0 };
+  k = match n { NdSet { var, inner } => if var == av && (scope_fn::is_null(inner) || !names_no_store(inner)) { 1 } else { 0 }, _ => 0 };
   match n {
     NdSpan { inner: sub } => { k += sets_of(sub, av); },
     NdCall { args: kids } => for kid in kids { k += sets_of(kid, av); },

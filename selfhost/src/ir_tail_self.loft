@@ -6,8 +6,8 @@
 // becomes a jump to the function's entry.  The body is wrapped in a loop; every self-call in
 // tail position binds its arguments to fresh temporaries, runs the frame's releases, binds the
 // parameters from the temporaries and continues the loop.  The predicate is `ir_tail_frame`'s.
-// A function whose lowered body shows no shape to jump from — an internal compiler error in
-// Rust — is refused by name, and so is one whose tail self-call the parser admitted
+// A function whose lowered body shows no shape to jump from keeps its call and is warned about
+// (`warn_kept`), and so does one whose tail self-call the parser admitted
 // (`Data::tail_self_admitted`) and the lowered body hides.  `LOFT_NO_TAIL_SELF=1` keeps the calls.
 
 use ir;
@@ -76,7 +76,7 @@ fn is_var_node(n: ir::Node, v: integer) -> boolean {
 // guarded fill?
 fn is_seed(b: ir::Bundle, op: ir::Node, param: integer, copy: integer) -> boolean {
   match scope_fn::unspan(op) {
-    NdSet { var: x, inner } => x == copy && (scope_fn::unspan(inner) is NdNull || is_var_node(inner, param)),
+    NdSet { var: x, inner } => x == copy && (scope_fn::is_null(inner) || is_var_node(inner, param)),
     NdCall { def_nr, args } => {
       name = ir_pass_tree::def_name(b, def_nr);
       if name == "OpDatabase" {
@@ -86,7 +86,7 @@ fn is_seed(b: ir::Bundle, op: ir::Node, param: integer, copy: integer) -> boolea
     },
     NdIf { cond, t, f } => {
       tested = match scope_fn::unspan(cond) { NdCall { args } => len(args) == 1 && is_var_node(args[0]!, param), _ => false };
-      if !tested || !(scope_fn::unspan(f) is NdNull) {
+      if !tested || !(scope_fn::is_null(f)) {
         return false;
       }
       fill: vector<ir::Node> = match scope_fn::unspan(t) {
@@ -268,7 +268,7 @@ fn releases_return_buffer(b: ir::Bundle, f: ir::Function, op: ir::Node) -> boole
     },
     NdCall { def_nr, args } => {
       bv = first_var(args);
-      ir_pass_tree::def_name(b, def_nr).starts_with("OpFreeRef") && bv >= 0 && scope_fn::unspan(args[0]!) is NdVar && entry_witness(f, bv) >= 0
+      ir_pass_tree::def_name(b, def_nr).starts_with("OpFreeRef") && bv >= 0 && scope_fn::is_var(args[0]!) && entry_witness(f, bv) >= 0
     },
     _ => false
   }
@@ -280,7 +280,7 @@ fn for_jump(b: ir::Bundle, op: ir::Node, x: integer, cx: Cx) -> ir::Node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: for_jump(b, inner, x, cx) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: for_jump(b, t, x, cx), f: for_jump(b, f, x, cx) },
     NdCall { def_nr, args } => {
-      if len(args) >= 2 && (ir_pass_tree::var_of(args[1]!) ?? -1) == x && scope_fn::unspan(args[1]!) is NdVar {
+      if len(args) >= 2 && (ir_pass_tree::var_of(args[1]!) ?? -1) == x && scope_fn::is_var(args[1]!) {
         name = ir_pass_tree::def_name(b, def_nr);
         if name == "OpFreeRefIfDistinct" {
           return ir::NdCall { def_nr: cx.free_ref_if_distinct, args: [args[0]!, ir::NdCall { def_nr: cx.null_ref, args: [] }] };
@@ -383,7 +383,7 @@ fn block(b: ir::Bundle, ops: vector<ir::Node>, pos: integer, epi: vector<ir::Nod
     if len(deliver) == 3 && i == deliver[0]! {
       n = deliver_in(b, op, deliver[2]!, frees, depth, cx);
     } else if len(deliver) == 3 && i == deliver[1]! {
-      if pos == P_RETURN && !(scope_fn::unspan(op) is NdReturn) {
+      if pos == P_RETURN && !(scope_fn::is_return(op)) {
         n = ir::NdReturn { inner: op };
       }
     } else if len(pat) == 2 && i == pat[0]! {
@@ -440,7 +440,7 @@ fn deliver_in(b: ir::Bundle, v: ir::Node, x: integer, epi: vector<ir::Node>, dep
       bl = block[0]!;
       ops = bl.operators;
       fv = b.data.definitions[cx.dv]!.variables;
-      steps: vector<boolean> = [for k in 0..len(ops) { ir_tail_frame::two_step(ops, k, x, fv) >= 0 }];
+      steps: vector<boolean> = [for k in 0..len(ops) { ir_tail_frame::two_step(b, ops, k, x, fv) >= 0 }];
       out: vector<ir::Node> = [];
       for op in ops {
         n = op;
@@ -478,7 +478,7 @@ fn deliver_in(b: ir::Bundle, v: ir::Node, x: integer, epi: vector<ir::Node>, dep
 // `value`: a value in a value position.
 fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth: integer, cx: Cx) -> ir::Node {
   if pos == P_RETURN && !calls(v, cx.d) {
-    return if (scope_fn::unspan(v) is NdReturn) { v } else { ir::NdReturn { inner: v } };
+    return if (scope_fn::is_return(v)) { v } else { ir::NdReturn { inner: v } };
   }
   match v {
     NdSpan { pos: p, inner } => {
@@ -561,7 +561,7 @@ fn jump(b: ir::Bundle, args: vector<ir::Node>, epi: vector<ir::Node>, depth: int
       break;
     }
     av = ir_pass_tree::var_of(a!) ?? -1;
-    if scope_fn::unspan(a!) is NdVar && (av == p || is_held(cx, p, av)) {
+    if scope_fn::is_var(a!) && (av == p || is_held(cx, p, av)) {
       continue;
     }
     if ir_tail_frame::is_dbref_slot(cgen_types::base(vtype(b, cx, p))) {
@@ -637,13 +637,49 @@ fn rewrite_body(b: ir::Bundle, code: ir::Node, voids: boolean, cx: Cx) -> ir::No
   }
 }
 
-// Every admitted function rewritten; answers the
-// functions refused by name, so a tail self-call that is no jump is never silently a call
+// `splice_to_find`: a `return` of a buffer the parser made late comes out of the scope pass as
+// one spliced list (`x = f(…); Insert([releases, return x])`), which stands in its block as its
+// items do: where that hides every tail self-call of `d`, the lists are spliced into their blocks.
+fn splice_to_find(b: ir::Bundle, code: ir::Node, d: integer, f: ir::Function) -> ir::Node {
+  if !calls(code, d) || len(ir_tail_frame::tail_calls(b, code, d, f)) > 0 {
+    return code;
+  }
+  spliced = splice_lists(code);
+  if len(ir_tail_frame::tail_calls(b, spliced, d, f)) == 0 {
+    return code;
+  }
+  b.data.definitions[d].code = [spliced];
+  spliced
+}
+
+// `splice_lists`: every list in statement position of a block or a loop under `n`, spliced into it.
+fn splice_lists(n: ir::Node) -> ir::Node {
+  statements = n is NdBlock || n is NdLoop;
+  kids: vector<ir::Node> = [];
+  for c in scope_fn::children(n) {
+    k = splice_lists(c);
+    if statements && k is NdInsert {
+      kids += scope_fn::children(k);
+    } else {
+      kids += [k];
+    }
+  }
+  ir_pass_tree::with_children(n, kids)
+}
+
+// `Parser` admitted the frame and warned nothing: the call that stays is told here (@C155).
+fn warn_kept(def: ir::Definition) {
+  if ir_tail_frame::warn_off() {
+    return;
+  }
+  eprintln("warning[tail-call-not-jumped]: `{ir::source_name_of_key(def.name)}` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the compiler does not recognise the call in the code it made of this body.  Write the recursion as a loop (`while`)\n  --> {def.position.file}:{def.position.line}:{def.position.pos}");
+}
+
+// Every admitted function rewritten; a tail self-call that is no jump is never silently a call
 // (@C155).
-pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
-  refused: vector<text> = [];
+pub fn rewrite_program(b: ir::Bundle) {
   if ir_tail_frame::off() {
-    return refused;
+    return;
   }
   put_ref = lower::find(b, "OpPutRef") ?? -1;
   fid = lower::find(b, "OpFreeRefIfDistinct") ?? -1;
@@ -653,14 +689,11 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
       continue;
     }
     d = def#index;
-    code = def.code[0]!;
+    code = splice_to_find(b, def.code[0]!, d, def.variables);
     calls = ir_tail_frame::tail_calls(b, code, d, def.variables);
     if len(calls) == 0 {
-      // The parser admitted a tail self-call on the source shape, so it warned nothing: a
-      // lowered body that hides the call would leave a call that stops at the call depth
-      // limit silently, which the rule forbids (@C155).
       if scope_fn::has(b.tail_self_admitted, d) {
-        refused += ["{def.name}: tail_self: a self-call in tail position the parser admitted and the lowered body hides"];
+        warn_kept(def);
       }
       continue;
     }
@@ -688,16 +721,11 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     held = ir_tail_frame::held_copies(def.variables, params, calls);
     cx = Cx { d: d, dv: d, params: params, temps: temps, put_ref: put_ref, free_ref_if_distinct: fid, null_ref: null_ref, jumps: 0, held: held };
     code = rewrite_body(b, code, voids, cx);
-    if cx.jumps < 0 {
-      refused += ["{def.name}: tail_self: no entry seed for the frame's copy of a parameter it hands on"];
-      continue;
-    }
-    if cx.jumps == 0 {
-      refused += ["{def.name}: tail_self: a self-call in tail position the lowered body shows no shape for"];
+    if cx.jumps <= 0 {
+      warn_kept(def);
       continue;
     }
     b.data.definitions[d].code = [code];
     ir_pass_tree::relayout(b, d);
   }
-  refused
 }

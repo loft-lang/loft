@@ -2677,7 +2677,7 @@ fn copy_source_in(e: el::El, ops: vector<ir::Node>) -> ir::Node? {
     match op {
       NdCall { def_nr: cd, args: ca } => {
         nm = el::def(e, cd).name;
-        if nm == "OpAppendVector" && len(ca) >= 2 {
+        if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(ca) >= 2 {
           return ca[1]!;
         }
         if (nm == "OpReplaceKeyed" || nm == "OpCopyRecord") && len(ca) >= 1 {

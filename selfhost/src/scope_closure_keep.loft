@@ -1411,7 +1411,7 @@ fn own_literal_backing(x: integer, f: ir::Function, get_field: integer, database
   if scope_fn::base(scope_fn::tp(f, x)) is TyReference {
     values: vector<ir::Node> = [];
     values_of(code, x, values);
-    bound = len([for v in values if !(scope_fn::unspan(v) is NdNull) { 1 }]);
+    bound = len([for v in values if !(scope_fn::is_null(v)) { 1 }]);
     return if bound == 0 && !scope_fn::is_argument(f, x) && times_minted(code, x, database) == 1 { x } else { -1 };
   }
   own: vector<integer> = [];
@@ -1908,7 +1908,7 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
 fn sets_int(n: ir::Node, h: integer) -> boolean {
   u = scope_fn::unspan(n);
   match u {
-    NdSet { var: x, inner } => if x == h && scope_fn::unspan(inner) is NdInt {
+    NdSet { var: x, inner } => if x == h && scope_fn::is_int(inner) {
       return true;
     },
     _ => {}

@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
+value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
+ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep
+the value longer, give it a name outside the block: `t = may(k) ?? mk(7);` (#3276).
+
 **An `operator drop` runs earlier for a call's answer that no name holds.**  In `if c { r = shelf(1).v[0]!; … }`
 nothing names the shelf itself, and its hooks ran when the function ended.  They now run at the block's `}`,
 in a loop at the end of each pass, and for `for x in shelf(1).v[0]!.l { … }` once the walk is done.  Each hook
@@ -863,6 +868,20 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
+mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was
+made next (#3276).
+
+**A field of a `??` is copied where the call in it took a value made in place.**  `o = (f(mk(1)) ?? d).r`, for an
+`o` that another branch binds too, stopped with "a store was freed twice" (#3300).
+
+**A function that hands on an absent list element answers `null` alone.**  Called through a function
+value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller release the list (#3299).
+
+**A generic generator over a list whose elements may be absent hands over copies.**  `for x in l { yield x; }`
+in an `each<T>`, over a `vector<vector<integer>?>`, handed over the list's own element, and the program
+stopped with "a store was freed twice".  An absent element arrives as `null` (#3298).
 
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).

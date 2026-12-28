@@ -10,10 +10,10 @@
 // tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_confinement;
 use ir_pass_tree;
-use opt_names;
 use own;
 
 // Which store each local holds, and each store's
@@ -91,7 +91,7 @@ fn live_walk(l: Liveness, node: ir::Node) {
       }
     },
     NdSet { var, inner } => {
-      if scope_fn::unspan(inner) is NdNull {
+      if scope_fn::is_null(inner) {
         return;
       }
       live_walk(l, inner);
@@ -109,7 +109,7 @@ fn live_walk(l: Liveness, node: ir::Node) {
       put(l.holds, var, new_store);
     },
     NdCall { def_nr, args } => {
-      if def_nr == l.fr && len(args) == 1 && scope_fn::unspan(args[0]!) is NdVar {
+      if def_nr == l.fr && len(args) == 1 && scope_fn::is_var(args[0]!) {
         return;
       }
       if def_nr == l.db {
@@ -452,7 +452,7 @@ pub fn drop_bearing_stores(b: ir::Bundle, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
     d = own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
-    if d != null && opt_names::drop_cascade_nr(b, d!) != opt_names::NONE {
+    if d != null && type_hooks::drop_cascade_nr(b, d!) != type_hooks::NONE {
       out += [v];
     }
   }
@@ -587,13 +587,13 @@ fn strip_frees_of(node: ir::Node, vars: vector<integer>, fr: integer, if_distinc
     NdBlock { block } => {
       ops = block[0].operators;
       k = len(ops);
-      if k > 0 && scope_fn::unspan(ops[k - 1]!) is NdReturn {
+      if k > 0 && scope_fn::is_return(ops[k - 1]!) {
         n = ir_pass_tree::with_children(node, [for op in ops if !is_free_of(op, vars, fr, if_distinct) { op }]);
       }
     },
     NdInsert { items } => {
       k = len(items);
-      if k > 0 && scope_fn::unspan(items[k - 1]!) is NdReturn {
+      if k > 0 && scope_fn::is_return(items[k - 1]!) {
         n = ir::NdInsert { items: [for op in items if !is_free_of(op, vars, fr, if_distinct) { op }] };
       }
     },

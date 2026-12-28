@@ -10,6 +10,7 @@
 // phase refuses here, by the fact's name.
 
 use ir;
+use type_hooks;
 use scope_copy_events;
 use scope_fn;
 use scope_call_writes;
@@ -30,7 +31,6 @@ use scope_closure_keep;
 use scope_view_walk;
 use scope_const_fn;
 use scope_store_flow;
-use opt_names;
 use ir_pass_tree;
 use scope_steps;
 
@@ -576,11 +576,11 @@ fn starts_unbuilt(b: ir::Bundle, f: ir::Function, buf: integer, code: ir::Node) 
     return false;
   }
   cascade = match scope_fn::base(scope_fn::tp(f, buf)) {
-    TyReference { n } => opt_names::drop_cascade_nr(b, n),
-    TyEnum { n, is_ref } => if is_ref { opt_names::drop_cascade_nr(b, n) } else { opt_names::NONE },
-    _ => opt_names::NONE
+    TyReference { n } => type_hooks::drop_cascade_nr(b, n),
+    TyEnum { n, is_ref } => if is_ref { type_hooks::drop_cascade_nr(b, n) } else { type_hooks::NONE },
+    _ => type_hooks::NONE
   };
-  if cascade == opt_names::NONE {
+  if cascade == type_hooks::NONE {
     return false;
   }
   found = first_unbuilt(code, buf, scope_fn::def_nr(b, "OpDatabase"));
@@ -590,7 +590,7 @@ fn starts_unbuilt(b: ir::Bundle, f: ir::Function, buf: integer, code: ir::Node) 
 // Does `n` build `buf`: a bind of it to a value, or a mint into it?
 fn builds_local(n: ir::Node, buf: integer, mint: integer) -> boolean {
   match n {
-    NdSet { var, inner } => var == buf && !(scope_fn::unspan(inner) is NdNull),
+    NdSet { var, inner } => var == buf && !(scope_fn::is_null(inner)),
     NdCall { def_nr, args } => def_nr == mint && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == buf,
     _ => binds::buffer_mint_if_absent(n, buf, mint)
   }
@@ -736,7 +736,7 @@ fn hooked_par_rows(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fun
   match n { NdSpan { inner } => { hooked_par_rows(s, b, inner, f, row); return; }, _ => {} }
   match n {
     NdSet { var: v, inner } => {
-      if scope_fn::owns_par_row(f, v, inner, row) && scope_drops::release_cascade_nr(s, b, scope_fn::tp(f, v)) != opt_names::NONE {
+      if scope_fn::owns_par_row(f, v, inner, row) && scope_drops::release_cascade_nr(s, b, scope_fn::tp(f, v)) != type_hooks::NONE {
         scope_scan::set_add(s.par_hooked, v);
       }
     },
@@ -1017,7 +1017,7 @@ fn arm_proj_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, temps: vector<inte
     }
   } else {
     match n {
-      NdSet { var: sv, inner: rhs } => if scope_fn::has(temps, sv) && !(scope_fn::unspan(rhs) is NdNull) && !is_proj_rhs(b, rhs) {
+      NdSet { var: sv, inner: rhs } => if scope_fn::has(temps, sv) && !(scope_fn::is_null(rhs)) && !is_proj_rhs(b, rhs) {
         scope_scan::set_remove(temps, sv);
       },
       _ => {}

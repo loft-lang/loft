@@ -333,7 +333,7 @@ fn walk(b: ir::Bundle, f: ir::Function, cx: Cx, n0: ir::Node, at: text, w: Found
       }
     },
     NdSet { var, inner } => {
-      add_bind(w, var, at, scope_fn::unspan(inner) is NdNull);
+      add_bind(w, var, at, scope_fn::is_null(inner));
       if generator_call(b, f, inner) {
         w.at += 1;
         add_sites(b, f, inner, "{at}0.", var, at, [], w);
@@ -349,7 +349,7 @@ fn walk(b: ir::Bundle, f: ir::Function, cx: Cx, n0: ir::Node, at: text, w: Found
       name = b.data.definitions[def_nr]!.name;
       if name.starts_with("OpCoroutineNext") || name == "OpCoroutineExhausted" || name.starts_with("OpCursor") {
         for a in args {
-          if !(scope_fn::unspan(a) is NdVar) {
+          if !(scope_fn::is_var(a)) {
             walk(b, f, cx, a, "{at}{a#index}.", w);
           }
         }

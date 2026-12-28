@@ -67,6 +67,17 @@ fn other_return(n: ir::Node, returned: integer) -> boolean {
   false
 }
 
+// The function the last operator of `n` calls, through blocks and inserts; -1 for any other tail.
+fn tail_call(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => tail_call(inner),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { tail_call(block[0].operators[len(block[0].operators) - 1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { tail_call(items[len(items) - 1]!) },
+    NdCall { def_nr } => def_nr,
+    _ => -1
+  }
+}
+
 // The work-ref whose record `rhs` delivers: a
 // construction bound directly, or one handed to a callee that hands that parameter back whole
 // (`s = me(Bx { … })`), so the binding and the work-ref name one record (loft#1575); -1 for none.
@@ -74,6 +85,11 @@ pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> inte
   c = construction_work_ref(rhs, f);
   if c >= 0 {
     return c;
+  }
+  // Asked first: the steps below read copies of the value and of the callee's body.
+  callee = tail_call(rhs);
+  if callee < 0 || callee >= len(b.data.definitions) || b.data.definitions[callee]!.def_type != 1 || b.data.definitions[callee]!.name.starts_with("Op") {
+    return -1;
   }
   tail = scope_fn::unspan(rhs);
   #ends "tail steps into the last operator of its block or insert each round; the IR is a finite tree"
@@ -274,7 +290,7 @@ pub fn construction_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> 
     },
     NdBlock { block } => {
       k = len(block[0].operators);
-      if k > 0 && scope_fn::unspan(block[0].operators[k - 1]!) is NdIf {
+      if k > 0 && scope_fn::is_if(block[0].operators[k - 1]!) {
         return construction_work_refs(b, block[0].operators[k - 1]!, f);
       }
     },
@@ -379,7 +395,7 @@ pub fn delivered_literal_of(rhs: ir::Node, f: ir::Function, get_field: integer) 
 // The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
 pub fn materialised_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   match scope_fn::unspan(rhs) {
-    NdInsert { items } => if len(items) == 2 && (scope_fn::unspan(items[0]!) is NdCall) {
+    NdInsert { items } => if len(items) == 2 && (scope_fn::is_call(items[0]!)) {
       match scope_fn::unspan(items[1]!) {
         NdVar { n: tmp } => if tmp >= 0 && tmp < scope_fn::count(f) && scope_fn::fn_label(f, tmp).starts_with("__lift_") { tmp } else { -1 },
         _ => -1

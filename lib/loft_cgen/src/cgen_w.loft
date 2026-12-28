@@ -975,9 +975,15 @@ pub fn name_tuples(x: Cx, given: text) -> text {
     return code;
   }
   codes: vector<text> = [for t in x.tuples { tuple_code(x, t) }];
+  [for l in code.split('\n') { if l.find("loft_tup") == null { l } else { name_tuples_line(l, codes) } }].join("\n")
+}
+
+// `name_tuples`, over one line: a name never spans two.
+fn name_tuples_line(line: text, codes: vector<text>) -> text {
+  n = len(codes);
   out = "";
-  rest = code;
-  for _ in 0..code.size() {
+  rest = line;
+  for _ in 0..line.size() {
     at = rest.find("loft_tup") ?? break;
     out += rest[0..at + 8];
     rest = rest[at + 8..rest.size()];

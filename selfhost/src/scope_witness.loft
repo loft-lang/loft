@@ -402,7 +402,7 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
         }
       } else if is_view_of_storage(s, b, inner, f) {
         scope_scan::set_add(viewed, t);
-        if scope_fn::unspan(inner) is NdCall && binds::projection_container_var(b, scope_fn::unspan(inner)) == null {
+        if scope_fn::is_call(inner) && binds::projection_container_var(b, scope_fn::unspan(inner)) == null {
           scope_scan::set_add(viewed_uncopied, t);
         }
       }
@@ -503,8 +503,8 @@ fn collect_view_bases(b: ir::Bundle, code: ir::Node, v: integer, f: ir::Function
 }
 
 fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projections: vector<integer>, block_views: boolean, temps: vector<integer>, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { bases_walk(b, inner, v, f, projections, block_views, temps, out); return; }, _ => {} }
+  match n {
     NdSet { var: t, inner } => if t == v {
       tails: vector<ir::Node> = [];
       iu = scope_fn::unspan(inner);
@@ -540,8 +540,22 @@ fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projectio
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    bases_walk(b, c, v, f, projections, block_views, temps, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdCallRef { args: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdInsert { items: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdTuple { items: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdParallel { arms: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdSet { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdReturn { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdDrop { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdYield { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdTuplePut { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdIf { cond: when, t: yes, f: no } => { bases_walk(b, when, v, f, projections, block_views, temps, out); bases_walk(b, yes, v, f, projections, block_views, temps, out); bases_walk(b, no, v, f, projections, block_views, temps, out); },
+    NdIter { create: made, next: walked, init: start } => { bases_walk(b, made, v, f, projections, block_views, temps, out); bases_walk(b, walked, v, f, projections, block_views, temps, out); bases_walk(b, start, v, f, projections, block_views, temps, out); },
+    _ => {}
   }
 }
 

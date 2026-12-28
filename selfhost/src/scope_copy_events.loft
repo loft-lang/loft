@@ -208,7 +208,7 @@ fn bind_names(b: ir::Bundle, facts: Facts, f: ir::Function, nd: ir::Node, names:
   match nd {
     NdSpan { inner } => { bind_names(b, facts, f, inner, names, sets, handed, steps); return; },
     NdSet { var, inner } => {
-      if !(scope_fn::unspan(inner) is NdNull) {
+      if !(scope_fn::is_null(inner)) {
         bind_name(b, f, var, inner, names, sets, steps);
       }
       bind_names(b, facts, f, inner, names, sets, handed, steps);
@@ -1033,7 +1033,7 @@ pub fn call_runs_foreign(b: ir::Bundle, facts: Facts, names: Names, n: ir::Node)
 // reach a plain bind, and the names of the body are not read.
 pub fn binds_plainly(f: ir::Function, n: ir::Node) -> boolean {
   match n {
-    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) && names_a_heap(scope_fn::tp(f, var)) && scope_fn::is_plain_bind(f, var, inner) {
+    NdSet { var, inner } => if !(scope_fn::is_null(inner)) && names_a_heap(scope_fn::tp(f, var)) && scope_fn::is_plain_bind(f, var, inner) {
       return true;
     },
     _ => {}

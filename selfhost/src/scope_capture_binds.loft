@@ -24,10 +24,10 @@
 // scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use walk_view;
 use ir_pass_tree;
 use own;
-use opt_vr_leaves;
 use scope_args;
 use scope_arm_binds;
 use scope_backings;
@@ -79,7 +79,7 @@ pub fn bind_apart(b: ir::Bundle, from: integer) {
 }
 
 fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
-  scope_fn::is_captured(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v))
+  scope_fn::is_captured(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
 }
 
 // `n` with `q`'s life cut in the innermost statement list every mention of `q` is in: an arm's,
@@ -446,7 +446,7 @@ fn holders_within(b: ir::Bundle, n: ir::Node, q: integer, c: Cut, looped: boolea
 // Is `op` the `null` that declares `x`?
 fn declares(op: ir::Node, x: integer) -> boolean {
   match scope_fn::unspan(op) {
-    NdSet { var: v, inner } => v == x && scope_fn::unspan(inner) is NdNull,
+    NdSet { var: v, inner } => v == x && scope_fn::is_null(inner),
     _ => false
   }
 }
@@ -623,7 +623,7 @@ fn bound_once(ops: vector<ir::Node>, q: integer) -> boolean {
 fn count_binds(n: ir::Node, q: integer, before: integer) -> integer {
   k = before;
   match n {
-    NdSet { var: v, inner } => { if v == q && (k > 0 || !(scope_fn::unspan(inner) is NdNull)) { k += 1; } },
+    NdSet { var: v, inner } => { if v == q && (k > 0 || !(scope_fn::is_null(inner))) { k += 1; } },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -635,7 +635,7 @@ fn count_binds(n: ir::Node, q: integer, before: integer) -> integer {
 // Does `op`, a statement of its own or one of an inserted group, bind `q` to one value?
 fn plain_bind(op: ir::Node, q: integer) -> boolean {
   match scope_fn::unspan(op) {
-    NdSet { var: v, inner } => v == q && !(scope_fn::unspan(inner) is NdNull) && !scope_arm_binds::is_value_branch(inner),
+    NdSet { var: v, inner } => v == q && !(scope_fn::is_null(inner)) && !scope_arm_binds::is_value_branch(inner),
     NdInsert { items } => len([for o in items if plain_bind(o, q) { 1 }]) > 0,
     _ => false
   }
@@ -659,7 +659,7 @@ fn behind_last_bind(ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut) 
     return last + 1;
   }
   for i in last + 1..len(ops) {
-    if scope_fn::unspan(ops[i]!) is NdLine {
+    if scope_fn::is_line(ops[i]!) {
       return i + 1;
     }
   }

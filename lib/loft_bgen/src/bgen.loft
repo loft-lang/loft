@@ -10,6 +10,7 @@
 // this writer does not write — never as bytes that differ.
 
 use ir;
+use type_names;
 use frame;
 use own;
 use binds;
@@ -321,12 +322,17 @@ fn put_i64(o: Out, v: integer?) {
   put_i32(o, (v! >> 32) & 4294967295);
 }
 
-// `Type::base`: the type under any `?`.
+// `Type::base`: the type under any `?`, a view of `t` (as `unspan`).
 fn base(t: ir::TypeT) -> ir::TypeT {
-  match t {
-    TyOptional { inner } => base(inner),
-    _ => t,
+  at = t;
+  #ends "each round steps one `?` down a finite type"
+  while at is TyOptional {
+    match at {
+      TyOptional { inner } => { at = inner; },
+      _ => {}
+    }
   }
+  at
 }
 
 // A value's bytes on the evaluation stack: its argument size, stepped.
@@ -334,12 +340,11 @@ fn pushed(t: ir::TypeT) -> integer {
   frame::stepped(frame::width(t, true))
 }
 
-fn def_of(g: Gen, d: integer) -> &ir::Definition {
-  g.b.data.definitions[d]!
-}
-
-fn var_of(g: Gen, v: integer) -> ir::Variable {
-  def_of(g, g.d).variables.variables[v]!
+// Variable `v` of the function being written.  A definition is read in place everywhere
+// (`g.b.data.definitions[d]!`), never through a function that answers it: a part read out of a
+// call's answer copies the whole definition first, its code and its variables with it.
+fn var_of(g: Gen, v: integer) -> &ir::Variable {
+  g.b.data.definitions[g.d]!.variables.variables[v]!
 }
 
 // `Stack::var_pos`: how far under the evaluation position variable `v` lies.
@@ -365,7 +370,7 @@ fn add_op(g: Gen, name: text) {
 }
 
 fn stack_effect(g: Gen, op: integer) {
-  def = def_of(g, op);
+  def = g.b.data.definitions[op]!;
   popped = 0;
   for a in def.attributes {
     if a.mutable {
@@ -388,12 +393,18 @@ fn fn_link(g: Gen, v: integer) -> boolean {
   }
 }
 
-// The node under any source span.
+// The node under any source span: one cursor walked down the parameter, so the answer is a view
+// of `n` and nothing is copied (`@FR-O-Move`).  The writer asks it at every `if` and every call.
 fn unspan(n: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { pos: _, inner } => unspan(inner),
-    _ => n,
+  at = n;
+  #ends "each round steps one span down a finite tree"
+  while at is NdSpan {
+    match at {
+      NdSpan { pos: _, inner } => { at = inner; },
+      _ => {}
+    }
   }
+  at
 }
 
 // An integer literal's value; null for any other node (`fusable_int`'s `literal`).  The second
@@ -449,7 +460,7 @@ fn fusable(g: Gen, op: integer, args: vector<ir::Node>) -> Fused {
   if len(args) != 2 {
     return no_fuse();
   }
-  name = def_of(g, op).name;
+  name = g.b.data.definitions[op]!.name;
   kind = match name {
     "OpAddInt" => 0,
     "OpMinInt" => 1,
@@ -603,7 +614,7 @@ fn any_divergent(ops: vector<ir::Node>) -> boolean {
 // The name of the operator a node calls, "" for any other node.
 fn called(g: Gen, n: ir::Node) -> text {
   match unspan(n) {
-    NdCall { def_nr, args: _ } => def_of(g, def_nr).name,
+    NdCall { def_nr, args: _ } => g.b.data.definitions[def_nr]!.name,
     _ => "",
   }
 }
@@ -640,7 +651,7 @@ fn fused_pure_int(g: Gen, n: ir::Node) -> boolean {
     NdLong { n: _ } => true,
     NdVar { n: _ } => int_local(g, n) >= 0,
     NdCall { def_nr, args } => {
-      name = def_of(g, def_nr).name;
+      name = g.b.data.definitions[def_nr]!.name;
       if name != "OpAddInt" && name != "OpMinInt" && name != "OpMulInt" && name != "OpLandInt" && name != "OpLorInt" && name != "OpEorInt" {
         return false;
       }
@@ -783,7 +794,7 @@ fn if_test(g: Gen, test: ir::Node) -> integer {
         local = n;
       }
       NdCall { def_nr, args: ga } => {
-        if def_of(g, def_nr).name == "OpGetEnum" && len(ga) == 2 {
+        if g.b.data.definitions[def_nr]!.name == "OpGetEnum" && len(ga) == 2 {
           zero = match unspan(ga[1]!) {
             NdInt { n } => n == 0,
             _ => false,
@@ -894,7 +905,7 @@ fn branch(g: Gen, test: ir::Node, t_val: ir::Node, f_val: ir::Node) -> ir::TypeT
     // arm's height; the taller arm frees its excess and keeps the value on top.  The value's
     // width is the FUNCTION's return width, as the Rust writer reads it.
     target = if true_stack < false_stack { true_stack } else { false_stack };
-    ret_size = frame::width(def_of(g, g.d).returned[0] ?? ir::TyVoid, true);
+    ret_size = frame::width(g.b.data.definitions[g.d]!.returned[0] ?? ir::TyVoid, true);
     keep = frame::stepped(ret_size);
     if false_stack > target {
       // The false arm is taller and its end is here: shrink it in place, then the join.
@@ -1044,7 +1055,7 @@ fn put_str(o: Out, s: text) {
 // `emit_fused_vec` (`@FR-R-Fuse`): an integer element of a vector local at an index local is
 // read by one operator (`OpVecGetInt`, `OpVecGetIntNullable`).  True when it was written.
 fn fused_vec(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
-  name = def_of(g, op).name;
+  name = g.b.data.definitions[op]!.name;
   if (name != "OpGetInt" && name != "OpSetInt") || len(args) < 2 {
     return false;
   }
@@ -1129,7 +1140,7 @@ fn stack_variant(g: Gen, op: integer, args: vector<ir::Node>) -> integer {
   if !link {
     return op;
   }
-  name = def_of(g, op).name;
+  name = g.b.data.definitions[op]!.name;
   twin = if name == "OpAppendText" { "OpAppendStackText" }
     else if name == "OpClearText" { "OpClearStackText" }
     else if name == "OpAppendCharacter" { "OpAppendStackCharacter" }
@@ -1149,11 +1160,11 @@ fn stack_variant(g: Gen, op: integer, args: vector<ir::Node>) -> integer {
 // `no_prefill_twin` (`@FR-R-CompleteWrite`): the mint whose literal writes every field runs
 // as its no-prefill twin; any other call as itself.
 fn no_prefill_twin(g: Gen, op: integer, args: vector<ir::Node>) -> integer {
-  fact = def_of(g, g.d).no_prefill;
+  fact = g.b.data.definitions[g.d]!.no_prefill;
   if fact == "" {
     return op;
   }
-  name = def_of(g, op).name;
+  name = g.b.data.definitions[op]!.name;
   twin = "";
   if name == "OpDatabase" && len(args) > 0 {
     v = match unspan(args[0]!) {
@@ -1205,7 +1216,7 @@ fn push_create_stack(g: Gen, dep_offset: integer) {
 // was written (or needs nothing written); a form not ported yet stops the function.
 #long "inherited"
 fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
-  name = def_of(g, op).name;
+  name = g.b.data.definitions[op]!.name;
   first = if len(args) > 0 { plain_var(args[0]!) } else { -1 };
   if name == "OpReplaceKeyed" && len(args) > 3 {
     raw = int_of(args[2]!);
@@ -1411,7 +1422,7 @@ fn gather_key(g: Gen, args: vector<ir::Node>, from: integer) {
 // definition, its arguments' size and its code position (`OpCall`).
 #long "inherited"
 fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
-  def = def_of(g, op);
+  def = g.b.data.definitions[op]!;
   ret = def.returned[0] ?? ir::TyVoid;
   fused = fusable(g, op, args);
   if fused.ok {
@@ -1634,7 +1645,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
         _ => {}
       }
     } else if g.dbg_on {
-      anm = def_of(g, actual).name;
+      anm = g.b.data.definitions[actual]!.name;
       if (anm == "OpDatabase" || anm == "OpDatabaseNP") && len(args) >= 2 {
         db_tp = match unspan(args[1]!) { NdInt { n } => n, _ => -1 };
         note_type(g, db_tp);
@@ -1891,7 +1902,7 @@ fn owned_vector_store(g: Gen, v: integer) {
 // overwrites with its projection allocates nothing to orphan (loft#1155).  A reassignment
 // (`s = []`) emits `OpDatabase` alone, which empties the store the slot already holds (@P302).
 fn keyed_null(g: Gen, v: integer, first: boolean) {
-  f = def_of(g, g.d).variables;
+  f = g.b.data.definitions[g.d]!.variables;
   if first {
     reserve_ref_slot(g, v);
   }
@@ -1935,7 +1946,7 @@ fn var_copy(g: Gen, v: integer, src: integer, rec: integer) {
   }
   add_op(g, "OpBindOrCopy");
   put_u16(g.o, var_pos(g, v));
-  put_u16(g.o, def_of(g, rec).known_type);
+  put_u16(g.o, g.b.data.definitions[rec]!.known_type);
 }
 
 // A definition's number by its name; -1 where the image holds none.
@@ -2030,7 +2041,7 @@ fn caller_hidden_args(g: Gen, v: integer, value: ir::Node) -> vector<integer> {
 // it is its entry's store, so a forwarded caller's buffer is left to the caller (loft#1706) —
 // and its slot reset.
 fn release_hidden(g: Gen, av: integer) {
-  f = def_of(g, g.d).variables;
+  f = g.b.data.definitions[g.d]!.variables;
   if var_of(g, av).argument {
     witness = binds::entry_witness(f, av);
     if witness == null {
@@ -2049,7 +2060,7 @@ fn release_hidden(g: Gen, av: integer) {
 // `gen_set_first_ref_call_copy`: a call's record copied into `v`'s own (`OpCopyRefOrNull`),
 // comparing the answer's store against every reference argument before giving it up.
 fn call_copy(g: Gen, v: integer, value: ir::Node, rec: integer) {
-  known = def_of(g, rec).known_type;
+  known = g.b.data.definitions[rec]!.known_type;
   reserve_ref_slot(g, v);
   at = var_pos(g, v);
   add_op(g, "OpInitRef");
@@ -2071,7 +2082,7 @@ fn call_copy(g: Gen, v: integer, value: ir::Node, rec: integer) {
 // record (`OpCopyRefOrNull`, which binds the null where the element is absent, loft#823); the
 // value first where evaluating it may leave.
 fn elem_copy(g: Gen, v: integer, value: ir::Node, rec: integer, value_first: boolean) {
-  known = def_of(g, rec).known_type;
+  known = g.b.data.definitions[rec]!.known_type;
   reserve_ref_slot(g, v);
   if value_first {
     _ = generate(g, value, false);
@@ -2099,7 +2110,7 @@ fn fnref_bind(g: Gen, v: integer, value: ir::Node, rec: integer) {
   init_slot(g, v, "OpInitRefSentinel");
   add_op(g, "OpBindFnRefResult");
   put_u16(g.o, var_pos(g, v));
-  put_u16(g.o, def_of(g, rec).known_type);
+  put_u16(g.o, g.b.data.definitions[rec]!.known_type);
 }
 
 // `join_witness_members`: the members of a tuple join base that hold a record of their own;
@@ -2133,7 +2144,7 @@ fn join_witness_members(g: Gen, base_var: integer) -> vector<integer> {
 // frees nothing: the displaced store went in the witnessed free before it, and a second,
 // unwitnessed free released the caller's pooled buffer the callee then wrote into (loft#1884).
 fn join_bind(g: Gen, v: integer, value: ir::Node, rec: integer, base_var: integer, sentinel: boolean) {
-  known = def_of(g, rec).known_type;
+  known = g.b.data.definitions[rec]!.known_type;
   _ = generate(g, value, false);
   members = join_witness_members(g, base_var);
   if len(members) > 0 {
@@ -2167,7 +2178,7 @@ fn join_bind(g: Gen, v: integer, value: ir::Node, rec: integer, base_var: intege
 // under its name.
 #long "inherited"
 fn first_bind(g: Gen, v: integer, value: ir::Node) {
-  f = def_of(g, g.d).variables;
+  f = g.b.data.definitions[g.d]!.variables;
   var = var_of(g, v);
   tp = var.type_def[0] ?? ir::TyVoid;
   bs = base(tp);
@@ -2203,7 +2214,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     _ => false,
   };
   copy_call = match u {
-    NdCall { def_nr, args: _ } => def_of(g, def_nr).name == "OpCopyRecord",
+    NdCall { def_nr, args: _ } => g.b.data.definitions[def_nr]!.name == "OpCopyRecord",
     _ => false,
   };
   if reference && copy_call {
@@ -2240,7 +2251,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
   };
   if reference && tuple_get && unwitnessed {
     // `gen_set_first_ref_tuple_copy`: a tuple member copied into a record of `v`'s own.
-    known = def_of(g, hd ?? 0).known_type;
+    known = g.b.data.definitions[hd ?? 0]!.known_type;
     reserve_ref_slot(g, v);
     at = var_pos(g, v);
     add_op(g, "OpInitRef");
@@ -2258,7 +2269,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
   if call_ref && record_like(bs) {
     // `callref_join_first_bind`: a call through a function value that may answer one of
     // its arguments' stores.
-    jb = own::named_join_base(own::ownership_of(g.b, g.ops, g.d, value));
+    jb = own::named_join_base(own::ownership_of_with(g.b, g.ops, g.d, value, g.defs));
     rec = match bs {
       TyReference { n, dep: _ } => n,
       TyEnum { n, is_ref: _, dep: _ } => n,
@@ -2285,14 +2296,14 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
   shape = binds::first_bind_shape(tp);
   callee = binds::callee_of(g.b, g.defs, value);
   if record_like(shape) && callee != null && binds::loft_defined(g.b, callee!) {
-    jb = own::named_join_base(own::ownership_of(g.b, g.ops, g.d, value));
+    jb = own::named_join_base(own::ownership_of_with(g.b, g.ops, g.d, value, g.defs));
     if binds::join_record(shape) != null && !var.view_elided && jb != null {
       reserve_ref_slot(g, v);
       join_bind(g, v, value, binds::join_record(shape)!, jb!, true);
       return;
     }
     // @FR-B-RefType-Return — a `-> &Record` call binds as a view (`OpPutRef`).
-    if def_of(g, callee!).returned_ref || binds::return_adopts_fresh_store(def_of(g, callee!)) || var.view_elided || binds::adopts_minted_at_bind(g.b, g.ops, f, v, value) {
+    if g.b.data.definitions[callee!]!.returned_ref || binds::return_adopts_fresh_store(g.b.data.definitions[callee!]!) || var.view_elided || binds::adopts_minted_at_bind(g.b, g.ops, f, v, value) {
       _ = generate(g, value, false);
       init_slot(g, v, "OpPutRef");
       return;
@@ -2566,7 +2577,7 @@ fn has_default(g: Gen, t: ir::TypeT) -> boolean {
     TyOptional { inner: _ } => true,
     TyNull => true,
     TyFunction { args: _, result: _, dep: _, consts: _ } => true,
-    TyEnum { n, is_ref: _, dep: _ } => def_of(g, n).name.starts_with("__") || default_tag(g, n) != 0,
+    TyEnum { n, is_ref: _, dep: _ } => g.b.data.definitions[n]!.name.starts_with("__") || default_tag(g, n) != 0,
     TyTuple { elems } => {
       for e in elems {
         if !has_default(g, e) {
@@ -2579,7 +2590,7 @@ fn has_default(g: Gen, t: ir::TypeT) -> boolean {
       if pointer_marker(dep) {
         return false;
       }
-      rec = def_of(g, d);
+      rec = g.b.data.definitions[d]!;
       if rec.def_type != 5 && rec.def_type != 4 {
         return true;
       }
@@ -2598,7 +2609,7 @@ fn has_default(g: Gen, t: ir::TypeT) -> boolean {
         }
         match ftp {
           TyEnum { n: e, is_ref: _, dep: _ } => {
-            if !def_of(g, e).name.starts_with("__") {
+            if !g.b.data.definitions[e]!.name.starts_with("__") {
               if default_tag(g, e) == 0 {
                 return false;
               }
@@ -2630,7 +2641,7 @@ fn has_default(g: Gen, t: ir::TypeT) -> boolean {
 
 // The tag of the variant enum `n` defaults to (`Data::default_variant`), 0 for none.
 fn default_tag(g: Gen, n: integer) -> integer {
-  g.b.types[def_of(g, n).known_type]?.default_tag ?? 0
+  g.b.types[g.b.data.definitions[n]!.known_type]?.default_tag ?? 0
 }
 
 // `Deps::is_pointer_marker`: a shared pointer's dep list holds the `u16::MAX` marker.
@@ -2824,7 +2835,7 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
 fn returned_value(g: Gen, inner: ir::Node) {
   before = g.position;
   _ = generate(g, inner, false);
-  function = match def_of(g, g.d).returned[0] ?? ir::TyVoid {
+  function = match g.b.data.definitions[g.d]!.returned[0] ?? ir::TyVoid {
     TyFunction { args: _, result: _, dep: _, consts: _ } => true,
     _ => false,
   };
@@ -2897,7 +2908,7 @@ fn return_known_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match base(tp) {
     TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
     TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]?.known_type ?? 65535 } else {
-      nm = lower::type_key(b, tp) ?? "";
+      nm = type_names::type_key(b, tp) ?? "";
       if nm == "" { 65535 } else { types::named(b.types, nm) ?? 65535 }
     },
     _ => known_type_of(b, tp),
@@ -2907,7 +2918,7 @@ fn return_known_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
 // `State::add_return(stack, code)`: the return, with the arguments' bytes, the answer's and the
 // evaluation position (`code < 0` suppresses recording `types`, matching `return_expr == 0`).
 fn add_return_at(g: Gen, code_at: integer, by_type_def: boolean) {
-  ret = def_of(g, g.d).returned[0] ?? ir::TyVoid;
+  ret = g.b.data.definitions[g.d]!.returned[0] ?? ir::TyVoid;
   match ret {
     TyIterator { step, inner: _ } => {
       // A generator ends: `coroutine_layout::next_operands`' packed size of what it yields.
@@ -2950,7 +2961,7 @@ fn block_clear_before_mint(g: Gen, ops: vector<ir::Node>, k: integer) -> boolean
     return false;
   }
   cleared = match unspan(ops[k]!) {
-    NdCall { def_nr, args } => if def_of(g, def_nr).name == "OpClearVector" && len(args) == 1 {
+    NdCall { def_nr, args } => if g.b.data.definitions[def_nr]!.name == "OpClearVector" && len(args) == 1 {
       match unspan(args[0]!) { NdVar { n: cv } => cv, _ => -1 }
     } else { -1 },
     _ => -1,
@@ -2962,7 +2973,7 @@ fn block_clear_before_mint(g: Gen, ops: vector<ir::Node>, k: integer) -> boolean
     match unspan(ops[j]!) {
       NdLine { n: _ } => {}
       NdCall { def_nr: md, args: ma } => {
-        if def_of(g, md).name != "OpDatabase" || len(ma) != 2 {
+        if g.b.data.definitions[md]!.name != "OpDatabase" || len(ma) != 2 {
           return false;
         }
         mv = match unspan(ma[0]!) { NdVar { n: x } => x, _ => -1 };
@@ -2986,7 +2997,7 @@ fn keep_room_step(g: Gen, n: ir::Node, room_vars: &vector<integer>, room_tps: &v
   match u {
     NdLine { n: _ } => return false,
     NdCall { def_nr, args } => {
-      nm = def_of(g, def_nr).name;
+      nm = g.b.data.definitions[def_nr]!.name;
       if (nm == "OpDatabase" || nm == "OpDatabaseNP") && len(args) == 2 {
         xv = match unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
         tp = match unspan(args[1]!) { NdInt { n: t } => t, _ => -1 };
@@ -3028,7 +3039,7 @@ fn keep_room_step(g: Gen, n: ir::Node, room_vars: &vector<integer>, room_tps: &v
     },
     NdSet { var: _, inner: rhs } => if len(room_vars) > 0 {
       match unspan(rhs) {
-        NdCall { def_nr: gd, args: ga } => if def_of(g, gd).name == "OpGetField" && len(ga) > 0 {
+        NdCall { def_nr: gd, args: ga } => if g.b.data.definitions[gd]!.name == "OpGetField" && len(ga) > 0 {
           bv = match unspan(ga[0]!) { NdVar { n: x } => x, _ => -1 };
           if bv >= 0 && own::has(room_vars, bv) {
             return false;
@@ -3081,7 +3092,7 @@ fn block(g: Gen, bl: ir::Block, top: boolean) -> ir::TypeT {
         // A release after a return leaves the block returned (`OpSets::frees`).
         cleanup = match n {
           NdCall { def_nr, args: _ } => {
-            nm = def_of(g, def_nr).name;
+            nm = g.b.data.definitions[def_nr]!.name;
             nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeText"
           }
           _ => false,
@@ -3243,7 +3254,7 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     NdYield { inner } => {
       // A scalar or text handed out; a record's or function's temporaries are handed over
       // with it (`yield_handed_temps`).
-      step = match def_of(g, g.d).returned[0] ?? ir::TyVoid {
+      step = match g.b.data.definitions[g.d]!.returned[0] ?? ir::TyVoid {
         TyIterator { step: st, inner: _ } => st,
         _ => ir::TyVoid,
       };
@@ -3361,7 +3372,7 @@ fn store_text_mask(g: Gen, params: vector<ir::TypeT>, args: vector<ir::Node>) ->
 fn is_store_text_arg(g: Gen, arg: ir::Node) -> boolean {
   match unspan(arg) {
     NdCall { def_nr, args: _ } => {
-      d = def_of(g, def_nr);
+      d = g.b.data.definitions[def_nr]!;
       d.name != "OpCreateStack" && match base(d.returned[0] ?? ir::TyVoid) {
         TyReference { n: _, dep: _ } => true,
         _ => false,
@@ -3483,7 +3494,7 @@ fn size_code(g: Gen, n: ir::Node) -> integer {
       if len(ops) == 0 { 0 } else { size_code(g, ops[len(ops) - 1]!) }
     }
     NdInsert { items } => if len(items) == 0 { 0 } else { size_code(g, items[len(items) - 1]!) },
-    NdCall { def_nr, args: _ } => frame::width(def_of(g, def_nr).returned[0] ?? ir::TyVoid, true),
+    NdCall { def_nr, args: _ } => frame::width(g.b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid, true),
     NdIf { cond: _, t, f } => {
       st = size_code(g, t);
       if st > 0 { st } else { size_code(g, f) }
@@ -3524,7 +3535,7 @@ fn adopt_bound(g: Gen, n: ir::Node, a: ret_adopt::RetAdopt) -> boolean {
         ints = len(args) == 3 && match args[1]! { NdInt { n: _ } => true, _ => false }
           && match args[2]! { NdInt { n: _ } => true, _ => false };
         witness = len(args) == 3 && match unspan(args[0]!) { NdVar { n: w } => w == a.vdb, _ => false };
-        def_of(g, def_nr).name == "OpGetField" && ints && witness
+        g.b.data.definitions[def_nr]!.name == "OpGetField" && ints && witness
       }
       _ => false,
     },

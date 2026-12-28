@@ -991,6 +991,9 @@ pub struct Run {
   // `@FR-L-CapOwn` — the functions whose answer holds, in a record's slot, a store the function
   // made: the caller's cascade of the answer releases it.
   pub holds: vector<boolean>,
+  // The functions some return of which answers null: what a `-> T?` allows and the body never
+  // does is no path of the caller's.
+  pub nulls: vector<boolean>,
   // `@FR-G-Own` — per generator of fn values, the argument positions whose stores a yield hands
   // the consumer (`yield p`): the closure record its CALLER built (loft#2909).
   pub yields: vector<vector<integer>>,
@@ -1040,6 +1043,8 @@ pub struct Run {
   pub fields_took: vector<FieldTook>,
   pub answer: Summary,
   pub answer_holds: boolean,
+  // Some return answers null.
+  pub answer_null: boolean,
   pub imprecise: boolean,
   pub traced: boolean,
   pub facts_enabled: boolean,

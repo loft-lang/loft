@@ -410,10 +410,11 @@ For `tuxedo-porter`, in this order.
 
 ### 1. Bring the branch to the named base
 
-Done at `711e42591b`: `2351980682` (suite `5aa6d82e`) merged into `tuxedo-porter` with all nine conflicts
-resolved, `selfhost/citations/owed.pin` recomputed to `75` (`0` citations left to judge), all four check
-tools (`lil_elab`, `lil_middle`, `lil_vm`, `cgen`) built, 31/31 verification programs passing both halves,
-and 5/5 Part 1 C-parity programs byte-for-byte `same` (`0` of `718` functions differing).
+Done at `711e42591b` (and updated onto `a0f4d97ce1`): `2351980682` (suite `5aa6d82e`) merged into
+`tuxedo-porter` with all nine conflicts resolved, `selfhost/citations/owed.pin` recomputed to `75` (`0`
+citations left to judge), all four check tools (`lil_elab`, `lil_middle`, `lil_vm`, `cgen`) built, 31/31
+verification programs passing both halves, and 5/5 Part 1 C-parity programs byte-for-byte `same` (`0` of
+`718` functions differing).
 
 ### 2. Every program, not a sample
 

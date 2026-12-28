@@ -517,7 +517,9 @@ impl Parser {
                     "OpCopyRecord" => {
                         fits |= matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _));
                     }
-                    "OpAppendVector" => fits |= matches!(tp.base(), Type::Vector(_, _)),
+                    "OpAppendVector" | "OpReplaceVector" => {
+                        fits |= matches!(tp.base(), Type::Vector(_, _))
+                    }
                     "OpReplaceKeyed" => {
                         fits |= matches!(
                             tp.base(),

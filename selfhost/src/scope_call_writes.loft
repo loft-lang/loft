@@ -10,7 +10,7 @@
 // views.
 
 use ir;
-use opt_vr_leaves;
+use type_hooks;
 use own;
 use scope_args;
 use scope_fn;
@@ -96,7 +96,7 @@ fn names_reach_their_places(b: ir::Bundle, f: ir::Function, code: ir::Node, writ
 // The links of `n` with the variables each is bound into, pairwise; one written whole is `written`.
 fn bound_links(b: ir::Bundle, f: ir::Function, n: ir::Node, link: vector<integer>, root: vector<integer>, written: vector<integer>) {
   match n {
-    NdSet { var, inner } => if scope_fn::is_place_link(f, var) && !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var, inner } => if scope_fn::is_place_link(f, var) && !(scope_fn::is_null(inner)) {
       if scope_fn::link_set_repoints(b, f, var, inner) {
         for r in arg_roots(b, inner) {
           link += [var];
@@ -1005,7 +1005,7 @@ pub fn kept_plain_captures(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ve
     }
   }
   links_reach_their_places(f, kept);
-  [for v in kept if v >= 0 && v < scope_fn::count(f) && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) && !views_a_parameter(f, v) { v }]
+  [for v in kept if v >= 0 && v < scope_fn::count(f) && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) && !views_a_parameter(f, v) { v }]
 }
 
 fn captured_view(f: ir::Function, v: integer) -> boolean {

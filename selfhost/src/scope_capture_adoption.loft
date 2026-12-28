@@ -16,6 +16,7 @@
 
 use scope_arm_release;
 use ir;
+use type_hooks;
 use scope_fn;
 use opt_names;
 use own;
@@ -32,7 +33,6 @@ use scope_view_places;
 use scope_closure_keep;
 use scope_pass_handover;
 use binds;
-use opt_vr_leaves;
 
 pub fn capture_attr_is_cascade_relevant(b: ir::Bundle, record: integer, a: integer) -> boolean {
   at = b.data.definitions[record]!.attributes[a];
@@ -60,8 +60,8 @@ pub fn frame_decided_cascades(b: ir::Bundle, records: vector<integer>) -> vector
         relevant = true;
       }
     }
-    c = opt_names::drop_cascade_nr(b, d#index);
-    if relevant && c != opt_names::NONE {
+    c = type_hooks::drop_cascade_nr(b, d#index);
+    if relevant && c != type_hooks::NONE {
       out[c] = true;
     }
   }
@@ -535,15 +535,15 @@ fn strip_borrowed_capture_walk(b: ir::Bundle, ops: scope_scan::Ops, record: inte
   }
   own_off = if own != "" { scope_handles::position(b, kt, own) } else { 65535 };
   conv_bool = scope_fn::def_nr(b, "OpConvBoolFromRef");
-  cascade = opt_names::drop_cascade_nr(b, record);
-  if own_off != 65535 && conv_bool != opt_names::NONE {
-    if cascade != opt_names::NONE && len(b.data.definitions[cascade]!.code) > 0 {
+  cascade = type_hooks::drop_cascade_nr(b, record);
+  if own_off != 65535 && conv_bool != type_hooks::NONE {
+    if cascade != type_hooks::NONE && len(b.data.definitions[cascade]!.code) > 0 {
       nc = guard_on_owner(b.data.definitions[cascade]!.code[0]!, ops.get_dbref, conv_bool, off, own_off);
       b.data.definitions[cascade].code = [nc];
     }
     return;
   }
-  if cascade != opt_names::NONE && len(b.data.definitions[cascade]!.code) > 0 {
+  if cascade != type_hooks::NONE && len(b.data.definitions[cascade]!.code) > 0 {
     nc = scrub_slot(b.data.definitions[cascade]!.code[0]!, ops.get_dbref, off);
     b.data.definitions[cascade].code = [nc];
   }
@@ -830,7 +830,7 @@ struct ReleaseOps {
 pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled: vector<boolean>, unsettled: vector<integer>) -> vector<integer> {
   refuse: vector<integer> = [];
   live = scope_fn::def_nr(b, "OpStoreLive");
-  if ops.free_ref == opt_names::NONE || live == opt_names::NONE || !ops.any_closure_drop {
+  if ops.free_ref == type_hooks::NONE || live == type_hooks::NONE || !ops.any_closure_drop {
     return refuse;
   }
   // A cascade without a body here was placed from a header: its own file settled it.
@@ -868,7 +868,7 @@ fn holds_a_record(b: ir::Bundle, f: ir::Function) -> boolean {
 // before it, at every plain free of it (`cascade_before_record_frees`).
 pub fn cascades_on_release(b: ir::Bundle, t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
-    TyReference { n: r } => ir::def_label(b.data.definitions[r]!).starts_with("__closure_") && opt_names::drop_cascade_nr(b, r) != opt_names::NONE,
+    TyReference { n: r } => ir::def_label(b.data.definitions[r]!).starts_with("__closure_") && type_hooks::drop_cascade_nr(b, r) != type_hooks::NONE,
     _ => false
   }
 }
@@ -968,8 +968,8 @@ fn owed(b: ir::Bundle, rx: ReleaseOps, f: ir::Function, op: ir::Node) -> integer
       }
       match scope_fn::base(scope_fn::tp(f, v!)) {
         TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__closure_") {
-          c = opt_names::drop_cascade_nr(b, r);
-          if c != opt_names::NONE {
+          c = type_hooks::drop_cascade_nr(b, r);
+          if c != type_hooks::NONE {
             return v! * 4294967296 + c;
           }
         },
@@ -987,13 +987,13 @@ fn owed(b: ir::Bundle, rx: ReleaseOps, f: ir::Function, op: ir::Node) -> integer
 fn old_record(b: ir::Bundle, f: ir::Function, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdSet { var: t, inner } => {
-      if scope_fn::unspan(inner) is NdNull || t >= scope_fn::count(f) || !scope_fn::strip_underscores(scope_fn::name(f, t)).starts_with("oldrec") {
+      if scope_fn::is_null(inner) || t >= scope_fn::count(f) || !scope_fn::strip_underscores(scope_fn::name(f, t)).starts_with("oldrec") {
         return -1;
       }
       match scope_fn::base(scope_fn::tp(f, t)) {
         TyReference { n: r } => {
-          c = opt_names::drop_cascade_nr(b, r);
-          if c != opt_names::NONE {
+          c = type_hooks::drop_cascade_nr(b, r);
+          if c != type_hooks::NONE {
             return t * 4294967296 + c;
           }
         },
@@ -1033,7 +1033,7 @@ fn handed_locals_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: in
   match n {
     NdSet { var: w, inner } => if scope_fn::name(f, w).starts_with("___clos_") {
       match scope_fn::unspan(inner) {
-        NdCall { def_nr: op, args } => if op == child_rec && len(args) > 1 && scope_fn::unspan(args[1]!) is NdInt {
+        NdCall { def_nr: op, args } => if op == child_rec && len(args) > 1 && scope_fn::is_int(args[1]!) {
           match scope_fn::unspan(args[0]!) {
             NdCall { def_nr: g, args: gargs } => if g == get_field && len(gargs) > 0 {
               h = base_var(gargs[0]!);
@@ -1091,7 +1091,7 @@ fn handed_locals_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: in
 // record this frame itself built (a `___clos_N` of its type, by identity) is left behind: that
 // local is emptied and no cascade runs.
 fn unless_own_build(b: ir::Bundle, rx: ReleaseOps, t: integer, cascade: ir::Node, f: ir::Function) -> ir::Node {
-  if rx.eq_ref == opt_names::NONE || rx.ops.null_ref_sentinel == opt_names::NONE {
+  if rx.eq_ref == type_hooks::NONE || rx.ops.null_ref_sentinel == type_hooks::NONE {
     return cascade;
   }
   r = match scope_fn::base(scope_fn::tp(f, t)) {
@@ -1818,7 +1818,7 @@ fn keep_one_slot(b: ir::Bundle, f: ir::Function, g: Adopters, never: vector<inte
   if len(g.locals) < 2 || g.capture >= scope_fn::count(f) {
     return;
   }
-  hooks = opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, g.capture));
+  hooks = type_hooks::owns_droppable(b, scope_fn::tp(f, g.capture));
   locals: vector<integer> = [];
   records: vector<integer> = [];
   attrs: vector<integer> = [];
@@ -2179,7 +2179,7 @@ fn read_lifetimes(o: scope_scan::Ops, b: ir::Bundle, n: ir::Node, database: inte
   l.at += 1;
   inner_path = path;
   match u {
-    NdSet { var: v, inner } => if !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var: v, inner } => if !(scope_fn::is_null(inner)) {
       note_moment(l, v, -1, path);
     },
     NdCall { def_nr: d, args } => {
@@ -2875,7 +2875,10 @@ pub fn closure_records_of_source(b: ir::Bundle, f: ir::Function, v: integer, out
 
 // A `&fn(…)` link: `RefVar(Function)`, both bare.
 fn is_fn_link(f: ir::Function, v: integer) -> boolean {
-  match scope_fn::tp(f, v) {
+  if v < 0 || v >= len(f.variables) || len(f.variables[v]!.type_def) == 0 {
+    return false;
+  }
+  match f.variables[v]!.type_def[0]! {
     TyRefVar { inner } => inner is TyFunction,
     _ => false
   }
@@ -3024,7 +3027,7 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
     // Every value has to be a capture of this record, so where none that `v` can come by is one,
     // which of them own a droppable decides nothing.
     captured = len([for x in f.variables if x#index != v && reach[x#index]! && scope_capture_builds::attr(b, record, x.name) >= 0 { 1 }]) > 0;
-    droppable = [for x in f.variables { captured && reach[x#index]! && opt_vr_leaves::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }];
+    droppable = [for x in f.variables { captured && reach[x#index]! && type_hooks::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }];
     values = if captured { own::viewed_values(f.variables, v, droppable) } else { [] };
     if len(values) > 0 && len([for o in values if scope_capture_builds::attr(b, record, f.variables[o]!.name) < 0 { 1 }]) == 0
       && len([for o in values if build_leaves_out(f, builds, record, o) { 1 }]) == 0 {
@@ -3200,5 +3203,5 @@ pub fn viewed_temp_holders(b: ir::Bundle, f: ir::Function, c: integer, lifts: ve
       out += [t];
     }
   }
-  [for t in out if !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, t)) { t }]
+  [for t in out if !type_hooks::owns_droppable(b, scope_fn::tp(f, t)) { t }]
 }

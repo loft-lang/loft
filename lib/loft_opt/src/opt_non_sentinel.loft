@@ -57,35 +57,41 @@ pub fn new_ir_proof(b: ir::Bundle) -> Proof {
 }
 
 // `Value::walk`: `f` on every node of `node`, a node before its children, a source span
-// passed through.
+// passed through.  `f` is called before a child is taken out of `node`, and each child of an
+// `if` or an iteration is taken when its turn comes: a child held over a call the compiler
+// cannot see into is kept as a copy of its whole subtree.
 pub fn walk(node: ir::Node, f: fn(ir::Node)) {
   match node {
-    NdSpan { pos: _, inner } => walk(inner, f),
-    NdCall { def_nr: _, args } => { f(node); for a in args { walk(a, f); } },
-    NdCallRef { var: _, args } => { f(node); for a in args { walk(a, f); } },
-    NdInsert { items } => { f(node); for a in items { walk(a, f); } },
-    NdTuple { items } => { f(node); for a in items { walk(a, f); } },
-    NdParallel { arms } => { f(node); for a in arms { walk(a, f); } },
-    NdBlock { block } => { f(node); for a in block[0].operators { walk(a, f); } },
-    NdLoop { block } => { f(node); for a in block[0].operators { walk(a, f); } },
-    NdSet { var: _, inner } => { f(node); walk(inner, f); },
-    NdReturn { inner } => { f(node); walk(inner, f); },
-    NdDrop { inner } => { f(node); walk(inner, f); },
-    NdYield { inner } => { f(node); walk(inner, f); },
-    NdTuplePut { var: _, idx: _, inner } => { f(node); walk(inner, f); },
-    NdIf { cond, t, f: other } => {
-      f(node);
-      walk(cond, f);
-      walk(t, f);
-      walk(other, f);
-    },
-    NdIter { var: _, create, next, init } => {
-      f(node);
-      walk(create, f);
-      walk(next, f);
-      walk(init, f);
-    },
-    _ => f(node),
+    NdSpan { pos: _, inner } => { walk(inner, f); return; },
+    _ => {},
+  }
+  f(node);
+  match node {
+    NdCall { def_nr: _, args } => for a in args { walk(a, f); },
+    NdCallRef { var: _, args } => for a in args { walk(a, f); },
+    NdInsert { items } => for a in items { walk(a, f); },
+    NdTuple { items } => for a in items { walk(a, f); },
+    NdParallel { arms } => for a in arms { walk(a, f); },
+    NdBlock { block } => for a in block[0].operators { walk(a, f); },
+    NdLoop { block } => for a in block[0].operators { walk(a, f); },
+    NdSet { var: _, inner } => walk(inner, f),
+    NdReturn { inner } => walk(inner, f),
+    NdDrop { inner } => walk(inner, f),
+    NdYield { inner } => walk(inner, f),
+    NdTuplePut { var: _, idx: _, inner } => walk(inner, f),
+    NdIf { cond, t: _, f: _ } => walk(cond, f),
+    NdIter { var: _, create, next: _, init: _ } => walk(create, f),
+    _ => {},
+  }
+  match node {
+    NdIf { cond: _, t, f: _ } => walk(t, f),
+    NdIter { var: _, create: _, next, init: _ } => walk(next, f),
+    _ => {},
+  }
+  match node {
+    NdIf { cond: _, t: _, f: other } => walk(other, f),
+    NdIter { var: _, create: _, next: _, init } => walk(init, f),
+    _ => {},
   }
 }
 

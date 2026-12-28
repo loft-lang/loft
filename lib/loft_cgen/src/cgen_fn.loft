@@ -2175,8 +2175,8 @@ fn work_twin(x: Cx, d: integer) -> text {
   walks = written.inner.find("loft_walk_begin(") != null;
   mark = (if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" }) + (if walks { "    uint32_t wm = ++cx->walk_depth;\n" } else { "" });
   back = (if walks { "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n" } else { "" }) + (if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" });
-  x.gen_decls += "{inner_sig};\n{sig};\n";
-  x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{mark}{enter}    {inner}({calls.join(", ")});\n{leave}{back}    loft_frame_pop(cx);\n}}\n";
+  x.gen_decls += ["{inner_sig};\n{sig};\n"];
+  x.gen_bodies += ["\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{mark}{enter}    {inner}({calls.join(", ")});\n{leave}{back}    loft_frame_pop(cx);\n}}\n"];
   name
 }
 
@@ -3992,6 +3992,17 @@ fn dropped(x: Cx, w: W, v: ir::Node, ind: integer) {
   flush(w, ind);
 }
 
+// Is a function of this name among the declarations written so far?
+fn declared(decls: vector<text>, name: text) -> boolean {
+  called = " {name}(";
+  for d in decls {
+    if d.contains(called) {
+      return true;
+    }
+  }
+  false
+}
+
 // `statement_count`: the body's own lines, without the blank ones and the bare braces.
 fn statement_count(body: text) -> integer {
   count = 0;
@@ -4834,15 +4845,15 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // written again, and its arms with it.
   if len(armed) == 2 {
     arm_decls = resolve_tuples(x, armed[0]!);
-    x.gen_decls += arm_decls;
+    x.gen_decls += [arm_decls];
     arm_bodies = resolve_tuples(x, armed[1]!);
-    x.gen_bodies += arm_bodies;
+    x.gen_bodies += [arm_bodies];
   }
   if len(closed) == 2 {
     decls = resolve_tuples(x, closed[0]!);
-    x.gen_decls += decls;
+    x.gen_decls += [decls];
     bodies = resolve_tuples(x, closed[1]!);
-    x.gen_bodies += bodies;
+    x.gen_bodies += [bodies];
   }
   if len(w.cold) > 0 {
     if cgen_cold::cold_escaped(w, out) {
@@ -4853,10 +4864,10 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
       if part.refused != "" {
         return Written { text: "", refused: part.refused };
       }
-      if !x.gen_decls.contains(" {a.name}(") {
+      if !declared(x.gen_decls, a.name) {
         sig = "static LOFT_NOINLINE LOFT_COLD void {a.name}({part.list})";
-        x.gen_decls += "{sig};\n";
-        x.gen_bodies += "\n{sig} {{\n{part.inner}}}\n";
+        x.gen_decls += ["{sig};\n"];
+        x.gen_bodies += ["\n{sig} {{\n{part.inner}}}\n"];
       }
     }
   }

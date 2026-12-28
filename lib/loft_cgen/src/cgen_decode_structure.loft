@@ -1254,8 +1254,8 @@ fn function(x: Cx, d: integer, mode: integer, off: integer, vtp: integer, protos
   if wr.refused != "" {
     return "{wr.name}: {wr.refused}";
   }
-  x.gen_decls += "static {wr.ret} {wr.name}__fr({wr.list});\n";
-  x.gen_bodies += "\n{wr.text}";
+  x.gen_decls += ["static {wr.ret} {wr.name}__fr({wr.list});\n"];
+  x.gen_bodies += ["\n{wr.text}"];
   protos += "static {wr.ret} {wr.name}({wr.list});\n";
   bodies += "\nstatic {wr.ret} {wr.name}({wr.list}) {{\n{cgen_unit::wrapper(x, d, wr, "")}}}\n";
   ""
