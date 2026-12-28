@@ -1219,7 +1219,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         e.b.data.definitions[e.context].returned = [el_types::with_deps(lcret, el_types::deps(lcret) + [lcqa])];
       }
     }
-  } else if !place_ret && rb < 0 && e.first_pass && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) && !(result is TyOptional) {
+  } else if !place_ret && rb < 0 && e.first_pass && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) {
     el_ex_deliver::lambda_ref_pass1(e, vars, code, result);
   } else if !place_ret && rb < 0 && !e.first_pass && el_types::base(result) is TyVector && !(result is TyOptional) && e.declared_lambdas.contains(el::def(e, e.context).name) {
     code = el_ex_deliver::grown_tail(e, vars, code);

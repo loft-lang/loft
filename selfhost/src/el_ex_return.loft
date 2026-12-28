@@ -1213,7 +1213,8 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     if v.tp is TyNull {
       return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
     }
-    return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    lam_ret = el_ex_deliver::lambda_return(e, vars, v.code, result);
+    return ex(ir::NdReturn { inner: lam_ret ?? v.code }, ir::TyNever);
   }
   // (`parse_return` delivers a Reference or struct-enum value only: one the first pass cannot type
   // — a call of a function declared below — takes no delivery there, `@FR-O-Buffer`.)
