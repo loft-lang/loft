@@ -261,11 +261,6 @@ pub fn gives_away_its_store(e: el::El, code: ir::Node, vars: el_vars::Vars? = nu
   match el_ir::unspan(code) {
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
-      // (A call of the function being read, which hands a parameter back: the borrow Rust's
-      // first pass gave its result, which this port's delivery names only at the tail.)
-      if def_nr == e.context && e.self_view_tail {
-        return false;
-      }
       // @FR-B-RefType-Return — a place-returning call never hands over a fresh store.
       starts_with(cd.name, "n_") && !binds::native_callee(e.b, def_nr) && !cd.returned_ref && !returns_argument_view(cd) && !answers_caller_buffer(e, vars, def_nr, args)
     },

@@ -655,10 +655,6 @@ pub struct El {
   // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
   // that binds the variable to a second type, or a short lambda that waits for the field's type.
   pub lit_why: text,
-  // The function the second pass is reading hands one of its parameters back from a tail (a
-  // bare name in a tail or an arm): Rust's first pass gave its result that borrow, so a call of
-  // it inside its own body gives no store away (`call_gives_away_its_store`).
-  pub self_view_tail: boolean,
   // `Data::fn_fields_settled`: set as the drop cascades are made (the parse unit is finished),
   // to the number of definitions then.  A definition below it answers for what its fn fields'
   // closure records hold (`owns_droppable`'s `fn_field_record` arm); 0 before.

@@ -1766,7 +1766,6 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       seeds = el_cell::flip(e, vars);
     }
     vars.start_ret_deps = el_types::deps(e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid);
-    e.self_view_tail = !e.first_pass && body != null && el_def_types::tail_names_one_of(e, body!, [for ta in arguments { ta.name }]);
     // (The return buffer the first pass held back from the result is named before the body.)
     if !e.first_pass && e.owed_buffer.contains(e.context) {
       oba = el_ex_base::attr_nr(el::def(e, e.context), "__retbuf");

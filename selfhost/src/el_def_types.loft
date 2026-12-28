@@ -753,19 +753,6 @@ fn enum_attribute(e: el::El, d: integer, name: text, tp: ir::TypeT, nr: integer)
 }
 
 
-// Does a body hand one of `names` back as it stands — a bare name ending the body, a branch or a
-// `match` arm there, or a `return` of one?
-pub fn tail_names_one_of(e: el::El, n: integer, names: vector<text>) -> boolean {
-  match e.p.nodes[n] {
-    SName { name: tn, member: tm } => tm == "" && names.contains(tn),
-    SBlock { stmts } => len(stmts) > 0 && tail_names_one_of(e, stmts[-1]!, names),
-    SStmt { e: se, semi } => !semi && se != null && tail_names_one_of(e, se!, names),
-    SIf { then: it, other: io } => tail_names_one_of(e, it, names) || (io != null && tail_names_one_of(e, io!, names)),
-    SMatch { arms } => len([for a in arms if match e.p.nodes[a] { SArm { body: ab } => ab != null && tail_names_one_of(e, ab!, names), _ => false } { 1 }]) > 0,
-    _ => false
-  }
-}
-
 // A type in an interface member's signature: `Self.<Name>` is the interface's associated type
 // (`<Interface>.<Name>`, registered above); anything else as any type is read.
 fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
@@ -1159,7 +1146,6 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     seeds = el_cell::flip(e, vars);
   }
   vars.start_ret_deps = el_types::deps(el::def(e, tmpl_nr).returned[0] ?? ir::TyVoid);
-  e.self_view_tail = !e.first_pass && tail_names_one_of(e, body, [for ta in arguments { ta.name }]);
   vars.start_attr_names = [for sa in el::def(e, tmpl_nr).attributes { sa.name }];
   code = el_cell::seed_cells(el_expressions::parse_code(e, vars, body), seeds);
   if e.first_pass {
