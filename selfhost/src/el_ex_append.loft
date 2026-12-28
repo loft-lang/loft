@@ -1647,7 +1647,7 @@ pub fn nullable_vec_senum_elem_set(e: el::El, vars: el_vars::Vars, rd_place: ir:
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    return ex(el::cl(e, "OpSetInt4", [dsp, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), ir::TyVoid);
+    return ex(el_ex_into::enum_slot_clear(e, rd_place), ir::TyVoid);
   }
   fxbase = el_types::base(x.tp);
   f_is_enum = el_types::struct_enum_def(fxbase) == sed;
@@ -1670,8 +1670,8 @@ pub fn nullable_vec_senum_elem_set(e: el::El, vars: el_vars::Vars, rd_place: ir:
       fpre = [el_ir::v_set(fnw, x.code)];
       fxc = ir::NdVar { n: fnw };
     }
-    fabsent = if f_is_var { el::cl(e, "OpRefIsNull", [fxc]) } else { el_ir::v_if(el::cl(e, "OpRefIsNull", [fxc]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [fxc, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }])) };
-    fwrite = el_ir::v_if(fabsent, el::cl(e, "OpSetInt4", [dsp, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [fxc, rd_place, ir::NdInt { n: el::def(e, sed).known_type }]));
+    fabsent = el_ex_null::enum_null_test(e, vars, fxc, fxbase) ?? el::cl(e, "OpRefIsNull", [fxc]);
+    fwrite = el_ir::v_if(fabsent, el_ex_into::enum_slot_clear(e, rd_place), el::cl(e, "OpCopyRecord", [fxc, rd_place, ir::NdInt { n: el::def(e, sed).known_type }]));
     return ex(if len(fpre) == 0 { fwrite } else { ir::NdInsert { items: fpre + [fwrite] } }, ir::TyVoid);
   }
   xc = el_ir::unspan(x.code);

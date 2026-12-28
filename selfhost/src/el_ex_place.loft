@@ -946,8 +946,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         es_pre += [el_ir::v_set(es_sw, ex_s.code)];
         es_src = ir::NdVar { n: es_sw };
       }
-      es_var_rec = match es_xb { TyReference { n: fvn } => fvn >= 0 && el::def(e, fvn).def_type == el::DT_ENUM_VALUE && el::def(e, fvn).parent == esed, _ => false };
-      es_abs = if es_var_rec { el::cl(e, "OpRefIsNull", [es_src]) } else { el_ir::v_if(el::cl(e, "OpRefIsNull", [es_src]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [es_src, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }])) };
+      es_abs = el_ex_null::enum_null_test(e, vars, es_src, es_xb) ?? el::cl(e, "OpRefIsNull", [es_src]);
       es_step = el_ir::v_if(es_abs, el::cl(e, "OpSetInt4", [ir::NdVar { n: es_pl }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [es_src, ir::NdVar { n: es_pl }, ir::NdInt { n: es_kt }]));
       return ex(ir::NdInsert { items: es_pre + [es_step] }, ir::TyVoid);
     }
@@ -1478,7 +1477,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
             fpre = [el_ir::v_set(fnw, x.code)];
             fxc = ir::NdVar { n: fnw };
           }
-          fabsent = if f_is_var { el::cl(e, "OpRefIsNull", [fxc]) } else { el_ir::v_if(el::cl(e, "OpRefIsNull", [fxc]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [fxc, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }])) };
+          fabsent = el_ex_null::enum_null_test(e, vars, fxc, fxbase) ?? el::cl(e, "OpRefIsNull", [fxc]);
           fwrite = el_ir::v_if(fabsent, el::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [fxc, rd_place, ir::NdInt { n: el::def(e, fsed).known_type }]));
           return ex(if len(fpre) == 0 { fwrite } else { ir::NdInsert { items: fpre + [fwrite] } }, ir::TyVoid);
         }

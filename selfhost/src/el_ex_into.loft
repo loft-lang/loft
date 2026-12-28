@@ -3243,6 +3243,20 @@ pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: b
   }
 }
 
+// A struct enum's `E?` slot made absent (`@FR-L-Null`): its word cleared, at the slot's own
+// position in the record it is a field of.
+pub fn enum_slot_clear(e: el::El, slot: ir::Node) -> ir::Node {
+  match el_ir::unspan(slot) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
+        return el::cl(e, "OpSetInt4", [args[0]!, args[1]!, ir::NdInt { n: 0 }]);
+      }
+    },
+    _ => {}
+  }
+  el::cl(e, "OpSetInt4", [slot, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+}
+
 // `read_through_enum_slot` (`@FR-L-Null-Which`, loft#1529): a struct enum's `E?` FIELD read
 // leaving its slot for a position that is no slot (a field read's base, a local) is the pointer —
 // the null sentinel where the slot's first word is zero: `if OpGetInt4(r, pos) == 0 nullref else

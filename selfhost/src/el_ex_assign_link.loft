@@ -21,6 +21,7 @@ use el_ex_object;
 use el_ex_null;
 use el_keyed_assign;
 use el_ex_link;
+use el_ex_name;
 use el_ex_tuple;
 use el_ex_loop;
 use el_ex_literal;
@@ -226,19 +227,20 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     return ex(el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), ir::TyVoid);
   }
   xbase = el_types::base(x.tp);
-  is_var_rec = match xbase { TyReference { n: fvn } => fvn >= 0 && el::def(e, fvn).def_type == el::DT_ENUM_VALUE && el::def(e, fvn).parent == sed, _ => false };
   if x.tp is TyOptional && ((el_types::unlink(vt) is TyOptional) || vars.amp_places.contains(v)) {
     src = x.code;
     pre: vector<ir::Node> = [];
-    if !(el_ir::unspan(x.code) is NdVar) {
+    // (`name_maybe_absent_source`: a source not free to be read twice is named, at the statement.)
+    if !(el_ir::unspan(x.code) is NdVar) && !el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
       sw = el_vars::work_ref(vars, el_types::without_deps(xbase));
-      if !el_ex_link::gives_away_its_store(e, x.code) {
+      if !(el_ir::unspan(x.code) is NdCall && el_ex_link::gives_away_its_store(e, x.code)) {
         el_vars::set_skip_free(vars, sw, "assign_struct_enum_link_var");
       }
+      el_vars::mark_inline(vars, sw, "assign_struct_enum_link_var");
       pre += [el_ir::v_set(sw, x.code)];
       src = ir::NdVar { n: sw };
     }
-    absent = if is_var_rec { el::cl(e, "OpRefIsNull", [src]) } else { el_ir::v_if(el::cl(e, "OpRefIsNull", [src]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [src, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }])) };
+    absent = el_ex_null::enum_null_test(e, vars, src, xbase) ?? el::cl(e, "OpRefIsNull", [src]);
     step = el_ir::v_if(absent, el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [src, ir::NdVar { n: v }, ir::NdInt { n: sed_kt }]));
     return ex(if len(pre) == 0 { step } else { ir::NdInsert { items: pre + [step] } }, ir::TyVoid);
   }
