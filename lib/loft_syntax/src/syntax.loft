@@ -2008,12 +2008,10 @@ fn coalesce_expr(p: Syntax) -> integer? {
   match p {
     [l: or_expr, (r: coalesce_tail)?] => {
       if r == null { return l; }
-      built = built_here(p, l);
-      if built >= 0 { return built; }
       // A chain in brackets with a default after it is read without the brackets, so
       // `(x ?? y) ?? d` is `x ?? (y ?? d)` as well: the same operand answers.
       chain = in_brackets(p, l);
-      if goes_on(p, chain) { chain_with(p, chain, at + 1, r) } else { add(p, SBin { at: at, op: "??", l: l, r: r }) }
+      if goes_on(p, chain) { chain_with(p, chain, at + 1, r) } else { with_default(p, l, at, r) }
     },
     _ => null
   }
@@ -2071,7 +2069,13 @@ fn chain_with(p: Syntax, n: integer, at: integer, d: integer) -> integer {
     },
     _ => {}
   }
-  add(p, SBin { at: at, op: "??", l: n, r: d })
+  with_default(p, n, at, d)
+}
+
+// `n ?? d`, starting at token `at`; `n` alone where it is a list built on the spot.
+fn with_default(p: Syntax, n: integer, at: integer, d: integer) -> integer {
+  built = built_here(p, n);
+  if built >= 0 { built } else { add(p, SBin { at: at, op: "??", l: n, r: d }) }
 }
 
 fn coalesce_tail(p: Syntax) -> integer? {

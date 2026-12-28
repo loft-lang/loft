@@ -31,6 +31,8 @@ fn asserted(a: integer) -> integer { x = [a, a]!; total(x) }
 fn one(n: integer) -> hash<K[k]> { h: hash<K[k]> = [K { k: n }]; h }
 fn keyed(a: integer) -> integer { h: hash<K[k]> = [K { k: a }] ?? one(2); c: hash<K[k]> = [for i in 0..a { K { k: i } }] ?? one(2); len(h) * 10 + len(c) }
 
+fn in_brackets(a: integer) -> integer { x = (f(0) ?? [a, a]) ?? f(2)!; total(x) }
+
 fn main() {
   assert(new_name(1) == 103 && new_name(3) == 143, "a new name");
   assert(typed(3) == 143, "a typed name");
@@ -40,7 +42,7 @@ fn main() {
   assert(built(3) == 33, "a comprehension");
   assert(none(3) == 31, "an empty literal");
   assert(before_null(3) == 62, "null as the default");
-  assert(last_of_two(3) == 62, "in a chain");
+  assert(last_of_two(3) == 62 && in_brackets(3) == 62, "in a chain");
   assert(total([3, 3] ?? f(2)!) == 62 && total(answered(3)) == 62, "an argument and a return");
   assert(or_leave(3) == 143 && or_stop(3) == 62 && asserted(3) == 62, "an exit that never runs");
   assert(keyed(3) == 13, "a keyed collection");
