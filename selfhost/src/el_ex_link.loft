@@ -482,7 +482,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       el_ir::v_if(present, ir::NdInsert { items: [el::cl(e, "OpDatabase", [ir::NdVar { n: tmp }, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: view }, ir::NdVar { n: tmp }, kt])] }, ir::NdNull)
     ];
     vars.arg_posts += [
-      el_ex_into::nullable_slot_write_from(e, ns_enum, arg, tmp),
+      el_ex_into::nullable_slot_write_from(e, vars, ns_enum, arg, tmp),
       el::cl(e, "OpFreeRef", [ir::NdVar { n: tmp }]),
       el_ir::v_set(tmp, sentinel)
     ];

@@ -948,14 +948,6 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "=" && is_nullable_wrapper(e, p.tp) {
     syn = el_types::struct_enum_def(p.tp);
     place = el_ir::unspan(p.code);
-    ns_pre: vector<ir::Node> = [];
-    if !e.first_pass && el_ex_link::is_place_return_call(e, vars, place) {
-      nsw = el_vars::work_ref_p2(vars, el_types::without_deps(p.tp));
-      el_vars::set_skip_free(vars, nsw, "nullable_slot_call_write");
-      el_vars::mark_inline(vars, nsw, "nullable_slot_call_write");
-      ns_pre += [el_ir::v_set(nsw, place)];
-      place = ir::NdVar { n: nsw };
-    }
     pay_sd = el_ex_into::nullable_payload(e, syn);
     // (Built as the holder's `Some` and copied in: no place hint, so Rust's trace reports no
     // `literal_into_place` for it.)
@@ -973,7 +965,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         if rx_h == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
-        hw = el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
+        hw = el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
         return ex(if gl == null { hw } else { group_elem_end(e, gl!, [hw], true) }, ir::TyVoid);
       }
       kt_n = el::def(e, syn).known_type;
@@ -981,7 +973,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       if gl != null {
         return ex(group_elem_end(e, gl!, [ncopy], true), ir::TyVoid);
       }
-      return ex(if len(ns_pre) == 0 { ncopy } else { ir::NdInsert { items: ns_pre + [ncopy] } }, ir::TyVoid);
+      return ex(ncopy, ir::TyVoid);
     }
     x = el_ex_assign::expression(e, vars, rhs);
     if e.first_pass {
@@ -991,17 +983,16 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       // (A null leaves the group's keyed siblings and joins none: unlinked, not relinked.)
       gn = group_elem_begin(e, vars, place, p.tp);
       if gn != null {
-        return ex(group_elem_end(e, gn!, [el_ex_into::nullable_set_null(e, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
+        return ex(group_elem_end(e, gn!, [el_ex_into::nullable_set_null(e, vars, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
       }
-      ns_null = el_ex_into::nullable_set_null(e, syn, place);
-      return ex(if len(ns_pre) == 0 { ns_null } else { ir::NdInsert { items: ns_pre + [ns_null] } }, ir::TyVoid);
+      return ex(el_ex_into::nullable_set_null(e, vars, syn, place), ir::TyVoid);
     }
     if struct_ref(e, el_types::base(x.tp)) == pay_sd {
       gx = group_elem_begin(e, vars, place, p.tp);
       if gx != null {
         return ex(group_elem_end(e, gx!, [el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);
       }
-      return ex(el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
+      return ex(el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
     }
     if el_types::struct_enum_def(el_types::base(x.tp)) == syn {
       if e.first_pass {
@@ -1010,7 +1001,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       kt_syn = el::def(e, syn).known_type;
       src_syn = staged_place_source(e, vars, place, x.code, syn, kt_syn);
       cp_syn = el::cl(e, "OpCopyRecord", [src_syn, place, ir::NdInt { n: kt_syn }]);
-      return ex(if len(ns_pre) == 0 { cp_syn } else { ir::NdInsert { items: ns_pre + [cp_syn] } }, ir::TyVoid);
+      return ex(cp_syn, ir::TyVoid);
     }
     refuse_known(e, x.tp, "a nullable record slot assigned {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
