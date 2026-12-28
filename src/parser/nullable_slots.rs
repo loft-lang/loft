@@ -736,6 +736,15 @@ impl Parser {
         })
     }
 
+    /// Do the members of a tuple literal other than `idx` only read, so that `(a, b).1` may be `b`
+    /// alone?  One that calls, writes or mints a record is made before the member is read.
+    pub(super) fn other_members_only_read(&self, members: &[Value], idx: usize) -> bool {
+        members
+            .iter()
+            .enumerate()
+            .all(|(i, m)| i == idx || Self::reads_only_value(&self.data, m))
+    }
+
     /// Is `v` a projection chain rooted in a bare-variable discharge — `x!.f`, `(x ?? return).f`?
     ///
     /// Free to repeat: the discharge reads `x` and tests it, minting nothing, and a second

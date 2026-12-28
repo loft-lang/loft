@@ -3899,7 +3899,9 @@ impl Parser {
                             let unspanned = code.unspan().clone();
                             if let Value::Var(var_nr) = unspanned {
                                 *code = Value::TupleGet(var_nr, idx as u16);
-                            } else if let Value::Tuple(elems_v) = unspanned {
+                            } else if let Value::Tuple(elems_v) = &unspanned
+                                && self.other_members_only_read(elems_v, idx)
+                            {
                                 // P197: code is already a literal tuple of
                                 // per-element reads (e.g. produced by
                                 // `get_val::Type::Tuple` for a tuple struct
@@ -3909,7 +3911,9 @@ impl Parser {
                                 // because the owned-`String` tuple temp
                                 // dies before the returned `&str` is
                                 // consumed.  Short-circuit: take the
-                                // already-built element read directly.
+                                // already-built element read directly.  A member that runs code
+                                // is not dropped: `(f(), 5).1` makes the tuple, then reads it
+                                // (`@FR-E-Tuple`, loft#3317).
                                 if idx < elems_v.len() {
                                     *code = elems_v[idx].clone();
                                 } else {
