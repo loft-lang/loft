@@ -76,7 +76,7 @@ fn is_var_node(n: ir::Node, v: integer) -> boolean {
 // guarded fill?
 fn is_seed(b: ir::Bundle, op: ir::Node, param: integer, copy: integer) -> boolean {
   match scope_fn::unspan(op) {
-    NdSet { var: x, inner } => x == copy && (scope_fn::unspan(inner) is NdNull || is_var_node(inner, param)),
+    NdSet { var: x, inner } => x == copy && (scope_fn::is_null(inner) || is_var_node(inner, param)),
     NdCall { def_nr, args } => {
       name = ir_pass_tree::def_name(b, def_nr);
       if name == "OpDatabase" {
@@ -86,7 +86,7 @@ fn is_seed(b: ir::Bundle, op: ir::Node, param: integer, copy: integer) -> boolea
     },
     NdIf { cond, t, f } => {
       tested = match scope_fn::unspan(cond) { NdCall { args } => len(args) == 1 && is_var_node(args[0]!, param), _ => false };
-      if !tested || !(scope_fn::unspan(f) is NdNull) {
+      if !tested || !(scope_fn::is_null(f)) {
         return false;
       }
       fill: vector<ir::Node> = match scope_fn::unspan(t) {
@@ -268,7 +268,7 @@ fn releases_return_buffer(b: ir::Bundle, f: ir::Function, op: ir::Node) -> boole
     },
     NdCall { def_nr, args } => {
       bv = first_var(args);
-      ir_pass_tree::def_name(b, def_nr).starts_with("OpFreeRef") && bv >= 0 && scope_fn::unspan(args[0]!) is NdVar && entry_witness(f, bv) >= 0
+      ir_pass_tree::def_name(b, def_nr).starts_with("OpFreeRef") && bv >= 0 && scope_fn::is_var(args[0]!) && entry_witness(f, bv) >= 0
     },
     _ => false
   }
@@ -280,7 +280,7 @@ fn for_jump(b: ir::Bundle, op: ir::Node, x: integer, cx: Cx) -> ir::Node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: for_jump(b, inner, x, cx) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: for_jump(b, t, x, cx), f: for_jump(b, f, x, cx) },
     NdCall { def_nr, args } => {
-      if len(args) >= 2 && (ir_pass_tree::var_of(args[1]!) ?? -1) == x && scope_fn::unspan(args[1]!) is NdVar {
+      if len(args) >= 2 && (ir_pass_tree::var_of(args[1]!) ?? -1) == x && scope_fn::is_var(args[1]!) {
         name = ir_pass_tree::def_name(b, def_nr);
         if name == "OpFreeRefIfDistinct" {
           return ir::NdCall { def_nr: cx.free_ref_if_distinct, args: [args[0]!, ir::NdCall { def_nr: cx.null_ref, args: [] }] };
@@ -383,7 +383,7 @@ fn block(b: ir::Bundle, ops: vector<ir::Node>, pos: integer, epi: vector<ir::Nod
     if len(deliver) == 3 && i == deliver[0]! {
       n = deliver_in(b, op, deliver[2]!, frees, depth, cx);
     } else if len(deliver) == 3 && i == deliver[1]! {
-      if pos == P_RETURN && !(scope_fn::unspan(op) is NdReturn) {
+      if pos == P_RETURN && !(scope_fn::is_return(op)) {
         n = ir::NdReturn { inner: op };
       }
     } else if len(pat) == 2 && i == pat[0]! {
@@ -478,7 +478,7 @@ fn deliver_in(b: ir::Bundle, v: ir::Node, x: integer, epi: vector<ir::Node>, dep
 // `value`: a value in a value position.
 fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth: integer, cx: Cx) -> ir::Node {
   if pos == P_RETURN && !calls(v, cx.d) {
-    return if (scope_fn::unspan(v) is NdReturn) { v } else { ir::NdReturn { inner: v } };
+    return if (scope_fn::is_return(v)) { v } else { ir::NdReturn { inner: v } };
   }
   match v {
     NdSpan { pos: p, inner } => {
@@ -561,7 +561,7 @@ fn jump(b: ir::Bundle, args: vector<ir::Node>, epi: vector<ir::Node>, depth: int
       break;
     }
     av = ir_pass_tree::var_of(a!) ?? -1;
-    if scope_fn::unspan(a!) is NdVar && (av == p || is_held(cx, p, av)) {
+    if scope_fn::is_var(a!) && (av == p || is_held(cx, p, av)) {
       continue;
     }
     if ir_tail_frame::is_dbref_slot(cgen_types::base(vtype(b, cx, p))) {

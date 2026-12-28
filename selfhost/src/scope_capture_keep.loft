@@ -115,7 +115,7 @@ fn bound_after(n: ir::Node, v: integer, bound: boolean, seen: Seen) -> Bound {
     NdBoolean { b } => Bound { yes: bound || !b, no: bound || b },
     NdSet { var, inner } => {
       after = bound_in_order([inner], v, bound, seen);
-      if var == v && !(scope_fn::unspan(inner) is NdNull) {
+      if var == v && !(scope_fn::is_null(inner)) {
         seen.binds = true;
         after = true;
       }

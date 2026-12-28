@@ -204,7 +204,7 @@ fn names(n: ir::Node, dst: integer) -> integer {
 // The null inits and the frees of `wit` in `n`.
 fn allowed_mentions(n: ir::Node, wit: integer, o: Ops) -> integer {
   count = match n {
-    NdSet { var, inner } => if var == wit && scope_fn::unspan(inner) is NdNull { 1 } else { 0 },
+    NdSet { var, inner } => if var == wit && scope_fn::is_null(inner) { 1 } else { 0 },
     NdCall { def_nr, args } => if (def_nr == o.free_ref || def_nr == o.free_if_distinct) && len(args) > 0 && is_var(args[0]!, wit) { 1 } else { 0 },
     _ => 0
   };
@@ -277,7 +277,7 @@ fn admit(stmts: vector<ir::Node>, at: integer, whole: ir::Node, f: ir::Function,
 
 fn null_sets(n: ir::Node, src: integer) -> integer {
   count = match n {
-    NdSet { var, inner } => if var == src && scope_fn::unspan(inner) is NdNull { 1 } else { 0 },
+    NdSet { var, inner } => if var == src && scope_fn::is_null(inner) { 1 } else { 0 },
     _ => 0
   };
   for c in scope_fn::children(n) {

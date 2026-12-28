@@ -101,7 +101,7 @@ fn is_break(v: ir::Node) -> boolean {
 }
 
 fn is_null(v: ir::Node) -> boolean {
-  scope_fn::unspan(v) is NdNull
+  scope_fn::is_null(v)
 }
 
 // A counted loop: its index, bounds and body.
@@ -502,10 +502,10 @@ fn vec_tp_of(tps: vector<VecTp>, buf: integer, src: integer) -> integer {
 // the loop as written as the other arm.
 fn guarded(c: Copy, original: ir::Node, tp: integer, o: Ops) -> ir::Node {
   tests: vector<ir::Node> = [];
-  if scope_fn::unspan(c.lo) is NdVar {
+  if scope_fn::is_var(c.lo) {
     tests += [ir::NdCall { def_nr: o.conv_bool_from_int, args: [c.lo] }];
   }
-  if scope_fn::unspan(c.hi) is NdVar {
+  if scope_fn::is_var(c.hi) {
     tests += [ir::NdCall { def_nr: o.conv_bool_from_int, args: [c.hi] }];
   }
   append = ir::NdNull;
@@ -521,7 +521,7 @@ fn guarded(c: Copy, original: ir::Node, tp: integer, o: Ops) -> ir::Node {
     shi = c.hi;
     if len(c.off) > 0 {
       off = c.off[0]!;
-      if scope_fn::unspan(off) is NdVar {
+      if scope_fn::is_var(off) {
         tests += [ir::NdCall { def_nr: o.conv_bool_from_int, args: [off] }];
       }
       tests += [ir::NdCall { def_nr: o.le_int, args: [ir::NdInt { n: 0 }, off] }];

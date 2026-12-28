@@ -450,7 +450,7 @@ fn bind_first(n: ir::Node, at: Binding) -> ir::Node {
     return n;
   }
   match n {
-    NdSet { var, inner } => if var == at.v && !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var, inner } => if var == at.v && !(scope_fn::is_null(inner)) {
       at.done = true;
       named = [scope_fn::v_set(at.name, inner), ir::NdVar { n: at.name }];
       return scope_fn::v_set(var, ir::NdBlock { block: [ir_pass_tree::block("arm closure", named, at.tp, scope_fn::NONE)] });
@@ -568,14 +568,29 @@ fn mentions(n: ir::Node, v: integer) -> integer {
     _ => -1
   };
   count = if named == v { 1 } else { 0 };
-  for c in scope_fn::children(n) {
-    count += mentions(c, v);
+  match n {
+    NdSpan { inner: sub } => { count += mentions(sub, v); },
+    NdCall { args: kids } => for kid in kids { count += mentions(kid, v); },
+    NdCallRef { args: kids } => for kid in kids { count += mentions(kid, v); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count += mentions(kid, v); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count += mentions(kid, v); },
+    NdInsert { items: kids } => for kid in kids { count += mentions(kid, v); },
+    NdTuple { items: kids } => for kid in kids { count += mentions(kid, v); },
+    NdParallel { arms: kids } => for kid in kids { count += mentions(kid, v); },
+    NdSet { inner: sub } => { count += mentions(sub, v); },
+    NdReturn { inner: sub } => { count += mentions(sub, v); },
+    NdDrop { inner: sub } => { count += mentions(sub, v); },
+    NdYield { inner: sub } => { count += mentions(sub, v); },
+    NdTuplePut { inner: sub } => { count += mentions(sub, v); },
+    NdIf { cond: when, t: yes, f: no } => { count += mentions(when, v); count += mentions(yes, v); count += mentions(no, v); },
+    NdIter { create: made, next: walked, init: start } => { count += mentions(made, v); count += mentions(walked, v); count += mentions(start, v); },
+    _ => {}
   }
   count
 }
 
 fn is_line(n: ir::Node) -> boolean {
-  scope_fn::unspan(n) is NdLine
+  scope_fn::is_line(n)
 }
 
 // The next statement of `ops` after `i`, past the line marks; -1 for none.

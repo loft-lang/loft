@@ -44,7 +44,7 @@ fn ops_of(b: ir::Bundle) -> Ops {
 // A statement list without its line markers,
 // unwrapped.
 fn statements(list: vector<ir::Node>) -> vector<ir::Node> {
-  [for o in list if !(scope_fn::unspan(o) is NdLine) { scope_fn::unspan(o) }]
+  [for o in list if !(scope_fn::is_line(o)) { scope_fn::unspan(o) }]
 }
 
 fn is_var(n: ir::Node, v: integer) -> boolean {
@@ -73,7 +73,7 @@ fn is_counting_step(iter: ir::Node, idx: integer, end: integer, o: Ops) -> boole
     NdIf { cond, t: th, f: other } => match scope_fn::unspan(cond) {
       NdCall { def_nr, args } => def_nr == o.le_int && len(args) == 2 && is_var(args[0]!, end) && is_var(args[1]!, idx),
       _ => false
-    } && match scope_fn::unspan(th) { NdBreak { n } => n == 0, _ => false } && scope_fn::unspan(other) is NdNull,
+    } && match scope_fn::unspan(th) { NdBreak { n } => n == 0, _ => false } && scope_fn::is_null(other),
     _ => false
   };
   inc_ok && test_ok && is_var(steps[2]!, idx)
@@ -261,7 +261,7 @@ fn break_condition(v: ir::Node) -> ir::Node {
         },
         _ => false
       };
-      if breaks && (scope_fn::unspan(f) is NdNull) { cond } else { ir::NdNull }
+      if breaks && (scope_fn::is_null(f)) { cond } else { ir::NdNull }
     },
     _ => ir::NdNull
   }

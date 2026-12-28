@@ -91,7 +91,7 @@ fn live_walk(l: Liveness, node: ir::Node) {
       }
     },
     NdSet { var, inner } => {
-      if scope_fn::unspan(inner) is NdNull {
+      if scope_fn::is_null(inner) {
         return;
       }
       live_walk(l, inner);
@@ -109,7 +109,7 @@ fn live_walk(l: Liveness, node: ir::Node) {
       put(l.holds, var, new_store);
     },
     NdCall { def_nr, args } => {
-      if def_nr == l.fr && len(args) == 1 && scope_fn::unspan(args[0]!) is NdVar {
+      if def_nr == l.fr && len(args) == 1 && scope_fn::is_var(args[0]!) {
         return;
       }
       if def_nr == l.db {
@@ -587,13 +587,13 @@ fn strip_frees_of(node: ir::Node, vars: vector<integer>, fr: integer, if_distinc
     NdBlock { block } => {
       ops = block[0].operators;
       k = len(ops);
-      if k > 0 && scope_fn::unspan(ops[k - 1]!) is NdReturn {
+      if k > 0 && scope_fn::is_return(ops[k - 1]!) {
         n = ir_pass_tree::with_children(node, [for op in ops if !is_free_of(op, vars, fr, if_distinct) { op }]);
       }
     },
     NdInsert { items } => {
       k = len(items);
-      if k > 0 && scope_fn::unspan(items[k - 1]!) is NdReturn {
+      if k > 0 && scope_fn::is_return(items[k - 1]!) {
         n = ir::NdInsert { items: [for op in items if !is_free_of(op, vars, fr, if_distinct) { op }] };
       }
     },

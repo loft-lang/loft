@@ -237,7 +237,7 @@ fn census(c: Census, n: ir::Node, local: integer, rb: integer, tp: integer, ops:
         c.mints += 1;
       }
     },
-    NdSet { var, inner } => if var == local && !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var, inner } => if var == local && !(scope_fn::is_null(inner)) {
       c.rebinds += 1;
     },
     _ => {}
@@ -534,7 +534,7 @@ fn receivers(b: ir::Bundle, c: Receivers, n: ir::Node, local: integer, ops: Ops,
 
 // `val.unspan()` is a call (the shapes `receivers_only` matches name the call unspanned).
 fn is_call(n: ir::Node) -> boolean {
-  scope_fn::unspan(n) is NdCall
+  scope_fn::is_call(n)
 }
 
 // Every `Var(v)` is the first argument of a native op,

@@ -148,7 +148,7 @@ pub fn collect_guard_captures(f: ir::Function, node: ir::Node, out: &vector<ir::
   match node { NdSpan { inner } => { collect_guard_captures(f, inner, out); return; }, _ => {} }
   match node {
     NdSet { var: p, inner: rhs } => {
-      if scope_fn::is_pattern_capture(f, p) && !(scope_fn::unspan(rhs) is NdNull) {
+      if scope_fn::is_pattern_capture(f, p) && !(scope_fn::is_null(rhs)) {
         out += [node];
       }
     },

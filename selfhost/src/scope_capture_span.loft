@@ -185,7 +185,7 @@ fn declared_at(ops: vector<ir::Node>, q: integer) -> integer {
   for op in ops {
     if names(op, q) {
       return match scope_fn::unspan(op) {
-        NdSet { var: v, inner } => if v == q && scope_fn::unspan(inner) is NdNull { op#index } else { -1 },
+        NdSet { var: v, inner } => if v == q && scope_fn::is_null(inner) { op#index } else { -1 },
         _ => -1
       };
     }

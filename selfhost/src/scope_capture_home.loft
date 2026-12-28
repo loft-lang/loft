@@ -95,15 +95,15 @@ fn rename_backing(n: ir::Node, from: integer, to: integer) -> ir::Node {
 }
 
 fn find(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, depth: integer, found: Found) {
+  match n { NdSpan { inner } => { find(inner, f, ops, depth, found); return; }, _ => {} }
   found.at += 1;
-  u = scope_fn::unspan(n);
-  inner_depth = if u is NdLoop { depth + 1 } else { depth };
-  match u {
+  inner_depth = if n is NdLoop { depth + 1 } else { depth };
+  match n {
     NdSet { var: x, inner } => {
       k = scope_backings::literal_backing_of(inner, f, ops.get_field);
       if k >= 0 {
         found.binds += [Bind { x: x, backing: k, at: found.at, depth: depth }];
-      } else if !(scope_fn::unspan(inner) is NdNull) {
+      } else if !(scope_fn::is_null(inner)) {
         found.otherwise += [x];
       }
     },
@@ -116,8 +116,22 @@ fn find(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, depth: integer, foun
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    find(c, f, ops, inner_depth, found);
+  match n {
+    NdCall { args: kids } => for kid in kids { find(kid, f, ops, inner_depth, found); },
+    NdCallRef { args: kids } => for kid in kids { find(kid, f, ops, inner_depth, found); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(kid, f, ops, inner_depth, found); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(kid, f, ops, inner_depth, found); },
+    NdInsert { items: kids } => for kid in kids { find(kid, f, ops, inner_depth, found); },
+    NdTuple { items: kids } => for kid in kids { find(kid, f, ops, inner_depth, found); },
+    NdParallel { arms: kids } => for kid in kids { find(kid, f, ops, inner_depth, found); },
+    NdSet { inner: sub } => { find(sub, f, ops, inner_depth, found); },
+    NdReturn { inner: sub } => { find(sub, f, ops, inner_depth, found); },
+    NdDrop { inner: sub } => { find(sub, f, ops, inner_depth, found); },
+    NdYield { inner: sub } => { find(sub, f, ops, inner_depth, found); },
+    NdTuplePut { inner: sub } => { find(sub, f, ops, inner_depth, found); },
+    NdIf { cond: when, t: yes, f: no } => { find(when, f, ops, inner_depth, found); find(yes, f, ops, inner_depth, found); find(no, f, ops, inner_depth, found); },
+    NdIter { create: made, next: walked, init: start } => { find(made, f, ops, inner_depth, found); find(walked, f, ops, inner_depth, found); find(start, f, ops, inner_depth, found); },
+    _ => {}
   }
 }
 

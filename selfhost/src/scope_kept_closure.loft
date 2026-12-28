@@ -139,7 +139,7 @@ fn spelled(f: ir::Function, v: integer) -> text {
 fn binds_of(body: Body, x: integer) -> vector<integer> {
   out: vector<integer> = [];
   for s in body.sets {
-    if s.var == x && !(scope_fn::unspan(s.rhs) is NdNull) {
+    if s.var == x && !(scope_fn::is_null(s.rhs)) {
       out += [s#index];
     }
   }
@@ -392,7 +392,7 @@ fn list(ops: vector<ir::Node>, loops: vector<integer>, line: integer, body: Body
 fn captured_by(n: ir::Node, set_op: integer, closure_op: integer) -> integer {
   match n {
     NdCall { def_nr: d, args } => {
-      if d != set_op || len(args) < 3 || !(scope_fn::unspan(args[0]!) is NdVar) {
+      if d != set_op || len(args) < 3 || !(scope_fn::is_var(args[0]!)) {
         return -1;
       }
       match scope_fn::unspan(args[2]!) {
@@ -527,7 +527,7 @@ fn replaced(body: Body, names: vector<integer>, c: Capture, f: ir::Function) -> 
     given = if scope_fn::is_argument(f, n) { 1 } else { 0 };
     looped = false;
     for s in body.sets {
-      if s.var != n || (scope_fn::unspan(s.rhs) is NdNull) {
+      if s.var != n || (scope_fn::is_null(s.rhs)) {
         continue;
       }
       if len(s.loops) == 0 {

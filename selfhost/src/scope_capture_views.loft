@@ -102,7 +102,7 @@ fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, c: Copies) -> ir::Node {
 // very store the bind builds anew, in a loop, so it is read out first.
 fn copied(b: ir::Bundle, v: integer, rhs: ir::Node, f: ir::Function, c: Copies) -> ir::Node? {
   container = binds::projection_container_var(b, rhs);
-  if container == null || scope_fn::unspan(rhs) is NdVar {
+  if container == null || scope_fn::is_var(rhs) {
     return null;
   }
   t = scope_fn::tp(f, v);

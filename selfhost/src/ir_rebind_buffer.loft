@@ -47,7 +47,7 @@ fn buffer_at(b: ir::Bundle, value: ir::Node) -> integer {
       if at < 0 || at >= len(args) {
         return -1;
       }
-      if (scope_fn::unspan(args[at]!) is NdVar) { at } else { -1 }
+      if (scope_fn::is_var(args[at]!)) { at } else { -1 }
     },
     _ => -1
   }
@@ -80,7 +80,7 @@ fn count_uses(n: ir::Node, frees: vector<integer>, uses: vector<integer>) {
   match n { NdSpan { inner } => { count_uses(inner, frees, uses); return; }, _ => {} }
   match n {
     NdCall { def_nr, args: _ } => if frees.contains(def_nr) { return; },
-    NdSet { var: _, inner } => if scope_fn::unspan(inner) is NdNull { return; },
+    NdSet { var: _, inner } => if scope_fn::is_null(inner) { return; },
     _ => {}
   }
   x = binds::var_named_here(n) ?? -1;
