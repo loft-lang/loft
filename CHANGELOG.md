@@ -865,6 +865,9 @@ crash, and so did a new body with a closure in it (#3284).  Both are taken now, 
 gains a list of its own and a function written on one line.  A closure made before the edit keeps its old body.
 A changed type, constant or `use` line is named: it needs a restart.
 
+**A fault in a reloaded function names the file.**  It was placed in `<live-reload>`, at a line counted
+inside the function; it says `p.loft:12` now, and so does an error in an edit that does not compile (#3285).
+
 **A closure handed out beside one that stays reads its own values.**  Where two closures of one
 function capture the same local and one of them is handed out by a choice or under a second name,
 the closure that stayed took the value along, so the other read freed data or the value leaked

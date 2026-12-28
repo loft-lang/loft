@@ -679,7 +679,7 @@ pub struct State {
     /// travels the same path — cost **4.7 µs, of which 4.4 µs was this clone**.
     /// Cleared by the one place that writes `source_spans`, so a stale snapshot
     /// cannot be published.
-    published_spans: Option<Arc<BTreeMap<u32, (Position, u32)>>>,
+    pub(crate) published_spans: Option<Arc<BTreeMap<u32, (Position, u32)>>>,
     /// The store instruments' function and variable names per pc (`store_trace`), published
     /// with the spans; `None` unless one of them is on.
     pub(crate) pc_names: Option<Arc<crate::store_trace::PcNames>>,

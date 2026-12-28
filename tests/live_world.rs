@@ -20,7 +20,9 @@
 //!     list — and so is an edit of a caller of the set after it;
 //! (i) a body that brings a closure or a list of its own is taken, and a closure that was
 //!     made before the edit keeps the body it was made with;
-//! (j) a type that changed is named, and the program goes on with the one it has.
+//! (j) a type that changed is named, and the program goes on with the one it has;
+//! (k) a fault in a replaced function or an added overload is placed in the file as it is after
+//!     the edit.
 use loft::file_access as fa;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -568,4 +570,35 @@ fn a_changed_type_is_named_and_the_functions_go_on() {
     let report = s.report("changed outside a function");
     assert!(report.contains("'Bat'"), "it says what changed: {report}");
     settles(&s, "R 2");
+}
+
+/// (k), loft#3285: each program faults at `<<`, and says so with the file and that line.  The
+/// edit puts a comment and a function above everything, so no line stays where it was.
+#[test]
+fn a_fault_after_an_edit_is_placed_in_the_file() {
+    const TOP: &str = "// one line more\nfn first() -> integer {\n  1\n}\n\n";
+    let fault = "  assert(round < 0, \"too far\"); // <<\n";
+    for (name, before, after) in [
+        (
+            "replaced",
+            "fn say(e: Entity, round: integer) -> text {\n  \"a\"\n}\n".to_string(),
+            format!("fn say(e: Entity, round: integer) -> text {{\n{fault}  \"b\"\n}}\n"),
+        ),
+        (
+            "added",
+            "fn say(s: Slime, round: integer) -> text {\n  \"s\"\n}\n\nfn say(e: Entity, round: integer) -> text {\n  \"a\"\n}\n".to_string(),
+            format!("fn say(s: Slime, round: integer) -> text {{\n  \"s\"\n}}\n\nfn say(e: Entity, round: integer) -> text {{\n  \"a\"\n}}\n\nfn say(w: IceWall, round: integer) -> text {{\n{fault}  \"b\"\n}}\n"),
+        ),
+    ] {
+        let mut s = Session::start(name, &says(&before, "", "{say(ew, round)}"));
+        settles(&s, "R a");
+        let edited = format!("{TOP}{}", says(&after, "", "{say(ew, round)}"));
+        s.edit(&edited);
+        let at = s.report("-->");
+        let line = edited.lines().position(|l| l.contains("<<")).unwrap() + 1;
+        assert!(
+            at.contains(&format!("world.loft:{line}:")),
+            "{name}: the fault stands at line {line}: {at}"
+        );
+    }
 }

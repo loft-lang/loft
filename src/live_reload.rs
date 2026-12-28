@@ -220,6 +220,9 @@ pub fn poll(state: &mut State) -> bool {
         return false;
     };
     let grew = poll_host(&mut host, state);
+    if state.published_spans.is_none() {
+        state.publish_source_spans();
+    }
     state.reload = Some(host);
     grew
 }
@@ -250,6 +253,7 @@ fn poll_host(host: &mut ReloadHost, state: &mut State) -> bool {
             let changed_outside = changed_declaration(&host.files[i].last_content, &content);
             host.files[i].last_content = content;
             let source = host.files[i].source;
+            let path = host.files[i].path.clone();
             // A head that is gone is a removal or a re-signature; neither half-applies
             // (`@FR-Disp-World`: the world only ever GROWS, and a signature is a call site's frame).
             // The names it touches are refused whole; every other head is judged on its own.
@@ -259,13 +263,13 @@ fn poll_host(host: &mut ReloadHost, state: &mut State) -> bool {
                 );
             }
             let mut refused: Vec<&str> = Vec::new();
-            for (head, (name, _)) in &old_fns {
+            for (head, Block { name, .. }) in &old_fns {
                 if new_fns.contains_key(head) {
                     continue;
                 }
                 if new_fns
                     .iter()
-                    .any(|(h, (n, _))| n == name && !old_fns.contains_key(h))
+                    .any(|(h, b)| b.name == *name && !old_fns.contains_key(h))
                 {
                     eprintln!("live-reload: '{name}' changed its signature; restart to apply");
                 } else {
@@ -275,14 +279,14 @@ fn poll_host(host: &mut ReloadHost, state: &mut State) -> bool {
                 }
                 refused.push(name);
             }
-            for (head, (name, new_src)) in &new_fns {
-                if refused.iter().any(|r| r == name) {
+            for (head, block) in &new_fns {
+                if refused.contains(&block.name.as_str()) {
                     continue;
                 }
                 match old_fns.get(head) {
-                    Some((_, old_src)) if old_src == new_src => {}
-                    Some(_) => grew |= reload_fn(host, state, name, head, new_src, source),
-                    None => grew |= add_fn_block(host, state, name, head, new_src, source),
+                    Some(old) if old.text == block.text => {}
+                    Some(_) => grew |= reload_fn(host, state, head, block, &path, source),
+                    None => grew |= add_fn_block(host, state, head, block, &path, source),
                 }
             }
         }
@@ -290,14 +294,28 @@ fn poll_host(host: &mut ReloadHost, state: &mut State) -> bool {
     }
 }
 
+/// One function of a watched file: its name, its text, and the lines ahead of it.
+struct Block {
+    name: String,
+    text: String,
+    start: usize,
+}
+
+impl Block {
+    /// The text on the lines it has in its file, so a fault in it is placed where it stands.
+    fn placed(&self, text: &str) -> String {
+        "\n".repeat(self.start) + text
+    }
+}
+
 /// Extract every column-0 `fn`/`pub fn` block, keyed by its declaration HEAD — the first
 /// line with `pub ` stripped, whitespace collapsed and the opening `{` dropped — to
-/// `(name, full text)`.  The head, not the name, is the key: an overload set spells one name
+/// its [`Block`].  The head, not the name, is the key: an overload set spells one name
 /// several times (`Disp-Key`, @PLN162), and keyed by name the map held only the last block,
 /// so an edit to the first overload was skipped in silence and an added overload read as an
 /// edit of the last (measured, IMPL.md step 14).  Repo style: the body's closing `}` sits at
 /// column 0 (the same shape the extraction-hygiene scanner relies on).
-fn fn_blocks(src: &str) -> std::collections::HashMap<String, (String, String)> {
+fn fn_blocks(src: &str) -> std::collections::HashMap<String, Block> {
     let mut out = std::collections::HashMap::new();
     let lines: Vec<&str> = src.lines().collect();
     let mut i = 0;
@@ -325,7 +343,8 @@ fn fn_blocks(src: &str) -> std::collections::HashMap<String, (String, String)> {
                 i += 1;
             }
             if i < lines.len() && !name.is_empty() {
-                out.insert(head, (name, lines[start..=i].join("\n")));
+                let text = lines[start..=i].join("\n");
+                out.insert(head, Block { name, text, start });
             }
         }
         i += 1;
@@ -339,11 +358,12 @@ fn fn_blocks(src: &str) -> std::collections::HashMap<String, (String, String)> {
 fn reload_fn(
     host: &mut ReloadHost,
     state: &mut State,
-    name: &str,
     head: &str,
-    new_src: &str,
+    block: &Block,
+    file: &str,
     source: u16,
 ) -> bool {
+    let name = block.name.as_str();
     host.version += 1;
     let v = host.version;
     let data = &host.parser.data;
@@ -380,7 +400,7 @@ fn reload_fn(
     // the parse, comparing typed attributes — text comparison is too weak).
     let temp_name = format!("__reload_v{v}_{name}");
     let decl = format!("fn {name}");
-    let Some(rewritten) = rewrite_once(new_src, &decl, &format!("fn {temp_name}")) else {
+    let Some(rewritten) = rewrite_once(&block.text, &decl, &format!("fn {temp_name}")) else {
         eprintln!("live-reload: cannot rewrite '{name}'; skipped");
         return false;
     };
@@ -397,14 +417,14 @@ fn reload_fn(
     let parser = &mut host.parser;
     let pre_defs = parser.data.definitions();
     let pre_diag = parser.diagnostics.entries().len();
-    parser.parse_snippet(&rewritten, "<live-reload>", orig_source);
+    parser.parse_snippet(&block.placed(&rewritten), file, orig_source);
     let produced = &parser.diagnostics.entries()[pre_diag..];
     if produced
         .iter()
         .any(|e| e.level >= crate::diagnostics::Level::Error)
     {
         for e in produced {
-            eprintln!("live-reload: {name}: {}", e.message);
+            eprintln!("live-reload: {name}: {}", e.message_at());
         }
         parser.data.rollback_to(pre_defs);
         eprintln!("live-reload: '{name}' kept its old body (fix the error and save again)");
@@ -518,11 +538,12 @@ fn same_signature(data: &crate::data::Data, a: u32, b: u32) -> bool {
 fn add_fn_block(
     host: &mut ReloadHost,
     state: &mut State,
-    name: &str,
     head: &str,
-    src: &str,
+    block: &Block,
+    file: &str,
     source: u16,
 ) -> bool {
+    let name = block.name.as_str();
     let data = &host.parser.data;
     let set = overload_set(data, source, name);
     if set == u32::MAX {
@@ -542,14 +563,14 @@ fn add_fn_block(
     let parser = &mut host.parser;
     let pre_defs = parser.data.definitions();
     let pre_diag = parser.diagnostics.entries().len();
-    parser.parse_snippet(src, "<live-reload>", set_source);
+    parser.parse_snippet(&block.placed(&block.text), file, set_source);
     let produced = &parser.diagnostics.entries()[pre_diag..];
     if produced
         .iter()
         .any(|e| e.level >= crate::diagnostics::Level::Error)
     {
         for e in produced {
-            eprintln!("live-reload: {name}: {}", e.message);
+            eprintln!("live-reload: {name}: {}", e.message_at());
         }
         parser.data.rollback_to(pre_defs);
         eprintln!("live-reload: '{head}' is refused; the running world is unchanged");
