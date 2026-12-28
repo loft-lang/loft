@@ -4096,6 +4096,14 @@ pub fn captured_vector_one_backing() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ONE_CAPTURED_BACKING"))
 }
 
+/// `LOFT_NO_CAPTURE_OUTLIVES_BLOCK=1` — a value the closures of two structs share ends with the
+/// block that made it, whatever the structs outlive (`capture_home`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn shared_capture_outlives_block() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_OUTLIVES_BLOCK"))
+}
+
 /// `LOFT_NO_CAPTURED_COPY_BACKING=1` — a captured vector copied out of a container the body then
 /// changes is copied into a buffer the local does not name, not into a backing of its own
 /// (`capture_views`, `@FR-L-CapOwn`).

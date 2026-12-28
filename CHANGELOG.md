@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
+the last closure that reads the value, and which one that is differs from run to run; today the closures
+read a value that was already released.  It is an error now: read what the closures need into a variable
+of the loop first (`s = x.n;`), or make them after the loop (loft#3002).
+
 **Two vectors of different kinds can no longer be added.**  `a + b` copies the elements of `b` as
 they are, so a `vector<integer>` and a `vector<float>` gave numbers that meant nothing, and nothing
 said so.  It is an error now.  Append one by one (`for x in b { a += [x]; }`), which converts each
@@ -876,6 +881,11 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A value that two structs' closures share lives as long as those structs.**  `if c { x = Q { … };
+h = H { f: fn() { … x … } }; j = H { f: fn() { … x … } }; }` with `h` and `j` from outside the `if`
+released `x` at the end of the block.  The closures then read whatever took its place, and one that
+writes `x` changed that instead, with nothing said (loft#3002).
 
 **A program changed while it runs takes more of your edits.**  With `LOFT_LIVE_RELOAD=1` a function
 that got a local variable, a list or a lambda ended the running program in a panic, and so did an

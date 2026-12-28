@@ -1,0 +1,86 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @catches: LOFT_NO_CAPTURE_OUTLIVES_BLOCK — none of the refusals is given.
+//
+// loft#3002, `@FR-H-Drop`, `@FR-L-CapOwn` — A VALUE WITH A `drop` THAT TWO CLOSURES OF A LOOP PASS KEEP PAST
+// THE PASS IS REFUSED.
+//
+// The hook has to wait for the last closure that reads the value, and which one that is is a fact
+// of the run.  A copy for each closure would run the hook once per copy.
+//
+// `main` comes first so each expectation belongs to its function.  `kept_by_one`, `in_the_pass` and
+// `reads_first` are right and carry no refusal.
+//
+// @falsified-at: 4f46e552e — interpret exit 1 -> 0, interpret expectations FAIL/4 -> 4/4, native exit 1 -> 0, native expectations FAIL/4 -> 4/4
+// CHANNEL: the refusal message.
+// WITNESS: main reports none of the four refusals, and the closures read a released store.
+// HOLDS: nothing runs (a refusal file).
+fn main() { println("{writes(3)} {only_reads(3)} {in_one_struct(3)} {in_a_block(3)} {kept_by_one(3)} {in_the_pass(3)} {reads_first(3)}"); }
+
+struct D { n: integer }
+operator drop(self: D) { }
+struct H { f: fn(integer) -> integer }
+
+// @EXPECT_ERROR: closures made in this loop share `x_writes` and are kept after its pass, and releasing `x_writes` runs a `drop`
+fn writes(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x_writes = D { n: i };
+    h = H { f: fn(q: integer) -> integer { x_writes.n += q; x_writes.n } }; j = H { f: fn(q: integer) -> integer { q + x_writes.n } };
+  }
+  h.f(90) + j.f(1)
+}
+
+// @EXPECT_ERROR: closures made in this loop share `x_only_reads` and are kept after its pass, and releasing `x_only_reads` runs a `drop`
+fn only_reads(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x_only_reads = D { n: i };
+    h = H { f: fn(q: integer) -> integer { q + x_only_reads.n } }; j = H { f: fn(q: integer) -> integer { q - x_only_reads.n } };
+  }
+  h.f(90) + j.f(1)
+}
+
+// @EXPECT_ERROR: closures made in this loop share `x_in_one_struct` and are kept after its pass, and releasing `x_in_one_struct` runs a `drop`
+fn in_one_struct(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x_in_one_struct = D { n: i };
+    if i == 2 { h = H { f: fn(q: integer) -> integer { q + x_in_one_struct.n } }; } else { h = H { f: fn(q: integer) -> integer { q - x_in_one_struct.n } }; }
+  }
+  h.f(90) + j.f(1)
+}
+
+// @EXPECT_ERROR: closures made in this loop share `x_in_a_block` and are kept after its pass, and releasing `x_in_a_block` runs a `drop`
+fn in_a_block(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x_in_a_block = D { n: i };
+    if i == 1 { h = H { f: fn(q: integer) -> integer { q + x_in_a_block.n } }; j = H { f: fn(q: integer) -> integer { q - x_in_a_block.n } }; }
+  }
+  h.f(90) + j.f(1)
+}
+
+fn kept_by_one(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n { x = D { n: i }; h = H { f: fn(q: integer) -> integer { q + x.n } }; }
+  h.f(90)
+}
+
+fn in_the_pass(n: integer) -> integer {
+  sum = 0;
+  for i in 0..n { x = D { n: i }; h = H { f: fn(q: integer) -> integer { q + x.n } }; j = H { f: fn(q: integer) -> integer { q - x.n } }; sum += h.f(1) + j.f(1); }
+  sum
+}
+
+// The cure the refusal names.
+fn reads_first(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n { x = D { n: i }; s = x.n; h = H { f: fn(q: integer) -> integer { q + s } }; j = H { f: fn(q: integer) -> integer { q - s } }; }
+  h.f(90) + j.f(1)
+}

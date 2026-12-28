@@ -734,6 +734,10 @@ fn give(m: Moves, w: Found, b: ir::Bundle, f: ir::Function, made: vector<integer
   // from the frame, which would release it under them.  No name releases it (D-clo-54).
   shares = len(settle) > 0 && settle[0]!.shares;
   if len(settle) > 0 && (is_struct || !shares) {
+    // Every struct ends with the pass, and after them the value (`scope_capture_home`).
+    if shares && len(settle[0]!.holders) == 0 {
+      return;
+    }
     m.given += [Given { at: at, owner: owner_of(made), is_struct: is_struct, takers: [for c in takers { Taker { record: c.record, local: c.local, slot: -1 } }], hand_of: -1, hand: ir::NdNull, kept: -1, host: -1, settle: if shares { [] } else { settle } }];
     return;
   }

@@ -239,7 +239,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       backed = scope_capture_views::own_backing_per_copy(b, vw, d_nr, apart, vars, ops);
       // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.
       homed = scope_capture_home::one_backing_per_capture(backed, vars, ops);
-      jr = scope_join_rewrite::write_out_joined_copies(b, homed, vars);
+      // …and a struct the closures of two structs share lives as long as those structs.
+      lasting = scope_capture_home::live_as_long_as_the_holders(homed, vars, ops);
+      jr = scope_join_rewrite::write_out_joined_copies(b, lasting, vars);
       // `@FR-H-Drop` — a vector a call answers, read where it stands, has a name to be released by.
       named_reads = scope_unnamed_vectors::name_read_answers(b, ops, jr, vars);
       orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, named_reads, vars);

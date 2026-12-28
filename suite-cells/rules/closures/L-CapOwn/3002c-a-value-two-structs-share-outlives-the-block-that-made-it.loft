@@ -1,0 +1,194 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @catches: LOFT_NO_CAPTURE_OUTLIVES_BLOCK — the closures of the two structs read a released store.
+//
+// loft#3002, `@FR-L-CapOwn` — A VALUE THE CLOSURES OF TWO STRUCTS SHARE LIVES AS LONG AS THOSE STRUCTS,
+// NOT AS LONG AS THE BLOCK THAT MADE IT.
+//
+// `if c { x = Q {…}; h = H { f: … x … }; j = H { f: … x … }; }` with `h` and `j` from outside the
+// block: every program answers what it answers without the `if`.
+//
+// Axes this file MOVES: the block (`if`, `else`, a `match` arm, two deep, inside a loop pass); how
+// the value is made (a literal, a call, an enum's variant, a struct with a keyed list, a type with a `drop`); whether
+// a closure writes it; a third struct the first moves to.
+// Axes it HOLDS FIXED: two closures over one struct value; both structs end in this frame.
+//
+// `y` is made after the block, so a store released too early is the one it takes: a write by `h`
+// would then change `y`.
+//
+// @falsified-at: 4f46e552e — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 1 assertion failures -> 0
+// CHANNEL: the asserts.
+// WITNESS: main and the switch above answer 350995 for `by_if(3)` on the interpreter: `h` writes into `y`.
+// HOLDS: `by_if(0)`, where no block runs.
+struct Q { a: integer, b: integer, t: text }
+struct R { k: integer, b: integer }
+struct K { s: sorted<R[k]> }
+enum E { Small, Big { n: integer, t: text } }
+struct D { n: integer }
+operator drop(self: D) { }
+struct H { f: fn(integer) -> integer }
+
+fn made(i: integer) -> Q { Q { a: i, b: 30 + i, t: "text" } }
+
+fn by_if(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = Q { a: 2, b: 32, t: "t" };
+    h = H { f: fn(q: integer) -> integer { x.a = q; x.b } };
+    j = H { f: fn(q: integer) -> integer { q + x.a } };
+  }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+fn by_else(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n < 0 { println("no"); } else {
+    x = Q { a: 2, b: 32, t: "t" };
+    h = H { f: fn(q: integer) -> integer { x.a = q; x.b } };
+    j = H { f: fn(q: integer) -> integer { q + x.a } };
+  }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+fn by_match(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  match n { 3 => {
+    x = Q { a: 2, b: 32, t: "t" };
+    h = H { f: fn(q: integer) -> integer { x.a = q; x.b } };
+    j = H { f: fn(q: integer) -> integer { q + x.a } };
+  }, _ => {} }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+fn two_deep(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 { if n > 1 {
+    x = made(2);
+    h = H { f: fn(q: integer) -> integer { x.b += q; x.b } };
+    j = H { f: fn(q: integer) -> integer { q + x.b } };
+  } }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+fn only_read(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = made(2);
+    h = H { f: fn(q: integer) -> integer { q + x.a } };
+    j = H { f: fn(q: integer) -> integer { q + x.b } };
+  }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+fn texts(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = made(2);
+    h = H { f: fn(q: integer) -> integer { x.t += "abc"; q + len(x.t) } };
+    j = H { f: fn(q: integer) -> integer { q + len(x.t) } };
+  }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+fn keyed(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = K { s: [R { k: 1, b: 2 }] };
+    h = H { f: fn(q: integer) -> integer { x.s += [R { k: q, b: 2 }]; len(x.s) } };
+    j = H { f: fn(q: integer) -> integer { q + len(x.s) } };
+  }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+fn variant(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = Big { n: 7, t: "big" };
+    h = H { f: fn(q: integer) -> integer { q + x.n } };
+    j = H { f: fn(q: integer) -> integer { q - x.n } };
+  }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+fn hooked(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = D { n: 5 };
+    h = H { f: fn(q: integer) -> integer { x.n += q; x.n } };
+    j = H { f: fn(q: integer) -> integer { q + x.n } };
+  }
+  y = made(5);
+  a = h.f(90);
+  (a * 1000 + j.f(1)) * 10 + (y.a - 5) + (y.b - 35)
+}
+
+// Both structs are of the pass: the value is made in a block of it.  The passes add 1000, 3111 and 3212.
+fn in_a_pass(n: integer) -> integer {
+  sum = 0;
+  for i in 0..n {
+    h = H { f: fn(q: integer) -> integer { q } };
+    j = H { f: fn(q: integer) -> integer { q } };
+    if i > 0 {
+      x = made(i);
+      h = H { f: fn(q: integer) -> integer { x.a += q; x.b } };
+      j = H { f: fn(q: integer) -> integer { q + x.a } };
+    }
+    y = made(5);
+    a = h.f(10);
+    sum += a * 100 + j.f(0) + (y.a - 5);
+  }
+  sum
+}
+
+// The struct that reads the value last has it from another.
+fn moved(n: integer) -> integer {
+  k = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = made(2);
+    h = H { f: fn(q: integer) -> integer { x.a = q; x.b } };
+    j = H { f: fn(q: integer) -> integer { q + x.a } };
+    if j.f(1) == 3 { k = h; }
+  }
+  y = made(5);
+  k.f(90) * 10 + (y.a - 5)
+}
+
+fn main() {
+  assert(by_if(3) == 320910, "by_if {by_if(3)}");
+  assert(by_else(3) == 320910, "by_else {by_else(3)}");
+  assert(by_match(3) == 320910, "by_match {by_match(3)}");
+  assert(two_deep(3) == 1221230, "two_deep {two_deep(3)}");
+  assert(only_read(3) == 920330, "only_read {only_read(3)}");
+  assert(texts(3) == 970080, "texts {texts(3)}");
+  assert(keyed(3) == 20030, "keyed {keyed(3)}");
+  assert(variant(3) == 969940, "variant {variant(3)}");
+  assert(hooked(3) == 950960, "hooked {hooked(3)}");
+  assert(by_if(0) == 900010, "by_if, not taken {by_if(0)}");
+  assert(in_a_pass(3) == 7323, "in_a_pass {in_a_pass(3)}");
+  assert(moved(3) == 320, "moved {moved(3)}");
+}
