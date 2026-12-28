@@ -283,7 +283,7 @@ impl Program {
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
             let kt = def.known_type();
-            if self.data.def_type(d_nr) != crate::data::DefType::Struct || kt == u16::MAX {
+            if !parser::Parser::has_upgrade_fills(&self.data, d_nr) || kt == u16::MAX {
                 continue;
             }
             for (a_nr, a) in def.attributes().iter().enumerate() {

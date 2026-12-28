@@ -112,7 +112,9 @@ use sha2::{Digest, Sha256};
 /// 27 — `DbField` carries which elements of a collection are nullable (`elem_null` at byte 41).
 ///
 /// 28 — a program manifest names the places its `use`s looked at (`seen`).
-const CACHE_FORMAT_VERSION: u8 = 28;
+///
+/// 29 — a field's row says whether the program computes its default (`computed` at byte 42).
+const CACHE_FORMAT_VERSION: u8 = 29;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

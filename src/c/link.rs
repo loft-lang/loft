@@ -466,9 +466,21 @@ pub fn adopt_seed_types(data: &Data, stores: &mut Stores) {
 }
 
 /// Where a field's declaration allows null, as its recipe's third word: the field itself in the
-/// lowest bit, its elements above it.
+/// lowest bit, its elements in the eight above it.  The bit after those says that the program
+/// computes its default.
 fn nulls(f: &crate::database::Field) -> u16 {
-    u16::from(f.nullable) | u16::from(f.elem_null) << 1
+    u16::from(f.nullable) | u16::from(f.elem_null) << 1 | u16::from(f.computed) << 9
+}
+
+/// What [`nulls`] wrote, back onto the field.
+fn read_nulls(stores: &mut Stores, structure: u16, field: &str, nulls: u16) {
+    if nulls & 1 != 0 {
+        stores.set_field_nullable(structure, field, true);
+    }
+    stores.set_field_elem_null(structure, field, (nulls >> 1) as u8);
+    if nulls & 512 != 0 {
+        stores.set_field_computed(structure, field);
+    }
 }
 
 /// Write a field's declared range onto its recipe: `:low:high`, and `:absent` where an element
@@ -580,10 +592,7 @@ fn make_type(
                 if let Some(range) = range {
                     stores.set_field_range(s, fname, *range);
                 }
-                if nulls & 1 != 0 {
-                    stores.set_field_nullable(s, fname, true);
-                }
-                stores.set_field_elem_null(s, fname, (nulls >> 1) as u8);
+                read_nulls(stores, s, fname, *nulls);
             }
             if let Some((alignment, size)) = group {
                 stores.types[usize::from(s)]

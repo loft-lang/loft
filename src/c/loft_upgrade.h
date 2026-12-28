@@ -2044,7 +2044,7 @@ static int loft_uc_has_default(loft_cx *cx, const loft_urun *r, uint16_t tp) {
     if (t->kind == LOFT_P_CHILD) return t->elem != 0xFFFF && (r->P[t->elem].kind != LOFT_P_ENUM || r->P[t->elem].dflt);
     if (t->kind != LOFT_P_RECORD || t->variant) return 1;
     for (uint16_t f = 0; f < t->n; f++)
-        if (!t->fields[f].nullable && t->fields[f].dkind == LOFT_PD_NONE && !loft_uc_has_default(cx, r, t->fields[f].content)) return 0;
+        if (!t->fields[f].nullable && LOFT_PD_KIND(t->fields[f].dkind) == LOFT_PD_NONE && !loft_uc_has_default(cx, r, t->fields[f].content)) return 0;
     return 1;
 }
 
@@ -2367,7 +2367,7 @@ static int loft_uc_convert_at(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref
                 at.pos += of->pos;
                 how = loft_uc_null(cx, &r->od->n[of->content], at) ? LOFT_FF_DEFAULT : LOFT_FF_OLD;
                 /* (`Stores::no_value`) */
-                if (how == LOFT_FF_DEFAULT && !r->projecting && r->P[new_tp].fields[i].dkind == LOFT_PD_NONE &&
+                if (how == LOFT_FF_DEFAULT && !r->projecting && LOFT_PD_KIND(r->P[new_tp].fields[i].dkind) == LOFT_PD_NONE &&
                     !loft_um_projected(cx, r->m, p->nw) && !loft_uc_has_default(cx, r, loft_uc_prog(cx, r, nf->content))) {
                     loft_uc_needs_routine(cx, r, nn->name, nf->name, 0);
                     return 0;
@@ -2866,12 +2866,15 @@ static uint16_t loft_up_rebuild(loft_cx *cx, uint16_t slot, const loft_sidecar *
 /* ── `@FR-L-Upgrade-Null` for the loaders that read page by page (`paged_nulls.rs`) ──────────
  * A field, or the elements of one, that had a `?` when the store was written and has none now.
  * The two layouts are equal otherwise, so an entry is copied as it stands and a null found in the
- * copy becomes the default, before the entry is filed. */
+ * copy becomes the default, before the entry is filed.  No expression runs here, so a default the
+ * program computes (`Field::computed`) cannot be given: where a store can hold such a null, the
+ * entries asked for are tried in a store of their own first (`loft_pg_nulls_fill`). */
 struct loft_lost_s {
     loft_ld nd;      /* this program's description */
     uint32_t **bits; /* per node its fields' lost `?`s: bit 0 the field's own, bit n that of its
                       * elements n levels down; 0 for a node that lost none */
     uint8_t *reach;  /* the nodes a value of which can hold such a field */
+    int refusable;   /* one of those nulls has no default a page loader can give it */
 };
 
 static void loft_lost_free(loft_cx *cx, loft_lost *l) {
@@ -2889,6 +2892,73 @@ static int loft_lost_holds(const loft_lost *l, const loft_ln *n) {
     for (uint16_t v = 0; v < n->nv; v++)
         if (n->vt && n->vt[v] < l->nd.count && l->reach[n->vt[v]]) return 1;
     return n->kind == LOFT_LN_VECTOR && n->elem < l->nd.count && l->reach[n->elem];
+}
+
+/* `Stores::computes_default`: does the default of type `tp`, which has one, hold a field the
+ * program computes? */
+static int loft_lost_computes(const loft_ptype *P, uint16_t tp) {
+    if (tp == 0xFFFF) return 0;
+    const loft_ptype *t = &P[tp];
+    if (t->kind == LOFT_P_CHILD) return loft_lost_computes(P, t->elem);
+    if (t->kind == LOFT_P_ENUM) return t->dflt && t->dflt <= t->n && loft_lost_computes(P, t->vtypes[t->dflt - 1]);
+    if (t->kind != LOFT_P_RECORD) return 0;
+    for (uint16_t f = 0; f < t->n; f++)
+        if ((t->fields[f].dkind & LOFT_PD_COMPUTED) ||
+            (!t->fields[f].nullable && LOFT_PD_KIND(t->fields[f].dkind) == LOFT_PD_NONE && loft_lost_computes(P, t->fields[f].content)))
+            return 1;
+    return 0;
+}
+
+/* `Stores::lost_has_no_default` of one type: no default, or one a page loader cannot write. */
+static int loft_lost_none(loft_cx *cx, const loft_urun *r, uint16_t tp) {
+    return !loft_uc_has_default(cx, r, tp) || loft_lost_computes(r->P, tp);
+}
+
+static void loft_lost_run(loft_cx *cx, const loft_lost *l, loft_urun *run) {
+    memset(run, 0, sizeof *run);
+    run->nd = &l->nd;
+    run->P = loft_up_ptypes(cx);
+    run->T = loft_parse_types(cx);
+    run->w.P = run->P;
+}
+
+/* `Stores::lost_has_no_default`, over every field of `l`. */
+static int loft_lost_no_default(loft_cx *cx, const loft_lost *l) {
+    loft_urun r;
+    loft_lost_run(cx, l, &r);
+    for (uint16_t i = 0; i < l->nd.count; i++) {
+        const loft_ln *n = &l->nd.n[i];
+        for (uint16_t f = 0; l->bits[i] && f < n->nf; f++) {
+            const loft_pfield *pf = &r.P[n->prog].fields[f];
+            uint16_t c = n->f[f].content;
+            uint32_t bits = l->bits[i][f];
+            if ((bits & 1) && ((pf->dkind & LOFT_PD_COMPUTED) ||
+                               (LOFT_PD_KIND(pf->dkind) == LOFT_PD_NONE && loft_lost_none(cx, &r, l->nd.n[c].prog))))
+                return 1;
+            for (bits >>= 1; bits && l->nd.n[c].kind == LOFT_LN_VECTOR; bits >>= 1) {
+                c = l->nd.n[c].elem;
+                if ((bits & 1) && loft_lost_none(cx, &r, l->nd.n[c].prog)) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int loft_lost_refusable(const loft_lost *l) { return l->refusable; }
+
+/* `Stores::needs_whole_load`: the stored null at field `field` of `rec`, an element of it for
+ * `elems`, has a default only the program computes. */
+static void loft_lost_whole_load(loft_cx *cx, loft_urun *r, const char *path, const char *rec, const char *field, int elems) {
+    loft_ub why = { 0, 0, 0 };
+    loft_ub_printf(cx, &why, "`%s%s%s%s` holds no null, the store holds a null there, and its default is computed, "
+                             "which a loader that reads page by page does not do: %s",
+                   rec, field ? "." : "", field ? field : "", elems ? "[]" : "",
+                   strncmp(path, "http://", 7) == 0 || strncmp(path, "https://", 8) == 0
+                       ? "whoever makes that store loads it whole once with `store_load`, saves it again with "
+                         "`store_persist_copy` and serves the saved one"
+                       : "load the store whole once with `store_load` and save it again with `store_persist_copy`");
+    loft_uc_fail(cx, r, loft_ub_str(cx, &why));
+    loft_ub_free(cx, &why);
 }
 
 /* `Stores::lost_nulls`: what the store whose `.dschema` text is `sidecar` holds nullable where the
@@ -2934,7 +3004,10 @@ static loft_lost *loft_lost_nulls(loft_cx *cx, const loft_sidecar *sc, const cha
     }
     loft_ub_free(cx, &why);
     loft_ld_free(cx, &od);
-    if (any) return l;
+    if (any) {
+        l->refusable = loft_lost_no_default(cx, l);
+        return l;
+    }
     loft_lost_free(cx, l);
     return 0;
 }
@@ -2942,7 +3015,7 @@ static loft_lost *loft_lost_nulls(loft_cx *cx, const loft_sidecar *sc, const cha
 /* `Stores::fill_lost`: the nulls of the value of node `id` at `at` given their defaults;
  * `elements` says which levels of its elements lost their `?`, and `rec`/`field` the field it
  * is.  0 with the reason in `r->err` where a type has none. */
-static int loft_lost_fill_at(loft_cx *cx, const loft_lost *l, loft_urun *r, loft_ref at, uint16_t id, uint32_t elements,
+static int loft_lost_fill_at(loft_cx *cx, const loft_lost *l, loft_urun *r, const char *path, loft_ref at, uint16_t id, uint32_t elements,
                              const loft_ptype *rec, uint16_t field) {
     if (id >= l->nd.count || (elements == 0 && !l->reach[id])) return 1;
     const loft_ln *n = &l->nd.n[id];
@@ -2955,20 +3028,25 @@ static int loft_lost_fill_at(loft_cx *cx, const loft_lost *l, loft_urun *r, loft
             uint32_t bits = l->bits[id] ? l->bits[id][f] : 0;
             if ((bits & 1) && loft_uc_null(cx, &l->nd.n[content], slot)) {
                 uint16_t ptp = l->nd.n[content].prog;
-                if (t->fields[f].dkind == LOFT_PD_NONE && !loft_uc_has_default(cx, r, ptp)) {
+                if ((t->fields[f].dkind & LOFT_PD_COMPUTED) ||
+                    (LOFT_PD_KIND(t->fields[f].dkind) == LOFT_PD_NONE && loft_uc_has_default(cx, r, ptp) && loft_lost_computes(r->P, ptp))) {
+                    loft_lost_whole_load(cx, r, path, n->name, n->f[f].name, 0);
+                    return 0;
+                }
+                if (LOFT_PD_KIND(t->fields[f].dkind) == LOFT_PD_NONE && !loft_uc_has_default(cx, r, ptp)) {
                     loft_uc_needs_routine(cx, r, n->name, n->f[f].name, 0);
                     return 0;
                 }
                 memset(loft_at(cx, loft_store_of(cx, slot), slot.rec, slot.pos), 0, l->nd.n[content].size);
                 loft_pw_absent(cx, &r->w, ptp, n->prog, f, slot);
-            } else if (!loft_lost_fill_at(cx, l, r, slot, content, bits >> 1, t, f)) {
+            } else if (!loft_lost_fill_at(cx, l, r, path, slot, content, bits >> 1, t, f)) {
                 return 0;
             }
         }
     } else if (n->nv && n->vt) {
         uint8_t tag = *loft_at(cx, loft_store_of(cx, at), at.rec, at.pos);
         if (tag != 0 && tag <= n->nv && n->vt[tag - 1] != LOFT_LD_NONE)
-            return loft_lost_fill_at(cx, l, r, at, n->vt[tag - 1], 0, rec, field);
+            return loft_lost_fill_at(cx, l, r, path, at, n->vt[tag - 1], 0, rec, field);
     } else if (n->kind == LOFT_LN_VECTOR) {
         loft_store_t *s = loft_store_of(cx, at);
         uint32_t v = loft_u32(cx, s, at.rec, at.pos);
@@ -2981,9 +3059,13 @@ static int loft_lost_fill_at(loft_cx *cx, const loft_lost *l, loft_urun *r, loft
                     loft_uc_needs_routine(cx, r, rec ? rec->name : "", rec ? rec->fields[field].name : 0, 1);
                     return 0;
                 }
+                if (loft_lost_computes(r->P, e->prog)) {
+                    loft_lost_whole_load(cx, r, path, rec ? rec->name : "", rec ? rec->fields[field].name : 0, 1);
+                    return 0;
+                }
                 memset(loft_at(cx, loft_store_of(cx, slot), slot.rec, slot.pos), 0, e->size);
                 loft_pw_element(cx, &r->w, e->prog, 0, rec ? &rec->fields[field] : 0, slot);
-            } else if (!loft_lost_fill_at(cx, l, r, slot, n->elem, elements >> 1, rec, field)) {
+            } else if (!loft_lost_fill_at(cx, l, r, path, slot, n->elem, elements >> 1, rec, field)) {
                 return 0;
             }
         }
@@ -2992,18 +3074,14 @@ static int loft_lost_fill_at(loft_cx *cx, const loft_lost *l, loft_urun *r, loft
 }
 
 /* `Stores::fill_lost_nulls`: the entry of type `tp` at `at`, just copied out of the store at
- * `path`; 0, refused by the field's name, where a type has no default. */
-static int loft_lost_fill(loft_cx *cx, const loft_lost *l, const char *path, loft_ref at, uint16_t tp) {
+ * `path`; 0, with the reason in `why`, where a field cannot be given what it needs. */
+static int loft_lost_fill(loft_cx *cx, const loft_lost *l, const char *path, loft_ref at, uint16_t tp, loft_ub *why) {
     uint16_t id = 0;
     while (id < l->nd.count && l->nd.n[id].prog != tp) id++;
     loft_urun run;
-    memset(&run, 0, sizeof run);
-    run.nd = &l->nd;
-    run.P = loft_up_ptypes(cx);
-    run.T = loft_parse_types(cx);
-    run.w.P = run.P;
-    int ok = loft_lost_fill_at(cx, l, &run, at, id, 0, 0, 0);
-    if (!ok) loft_pg_refuse(cx, path, loft_ub_str(cx, &run.err));
+    loft_lost_run(cx, l, &run);
+    int ok = loft_lost_fill_at(cx, l, &run, path, at, id, 0, 0, 0);
+    if (!ok) loft_ub_puts(cx, why, loft_ub_str(cx, &run.err));
     loft_ub_free(cx, &run.err);
     return ok;
 }

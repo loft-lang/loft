@@ -210,9 +210,10 @@ fn recipe_name(b: ir::Bundle, tn: lib_ids::TypeNames, name: text, fields: vector
   name
 }
 
-// Where a field's declaration allows null: the field itself in the lowest bit, its elements above it.
+// Where a field's declaration allows null: the field itself in the lowest bit, its elements in
+// the eight above it.  The bit after those says that the program computes its default.
 fn nulls(f: const ir::DbField) -> integer {
-  (if f.nullable { 1 } else { 0 }) + (f.elem_null as integer) * 2
+  (if f.nullable { 1 } else { 0 }) + (f.elem_null as integer) * 2 + (if f.computed { 512 } else { 0 })
 }
 
 fn build_recipe(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames, tp: integer, out: &vector<text>, depth: integer) -> boolean {

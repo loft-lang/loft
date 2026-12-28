@@ -7254,6 +7254,10 @@ impl Stores {
         if count == 0 {
             return 0;
         }
+        let entries: Vec<(u32, u32)> = positions.iter().map(|&p| (src_rec, p)).collect();
+        if !self.paged_nulls_fill(&mut reader, &entries, content_tp) {
+            return 0;
+        }
         let store_nr = local.store_nr;
         // Build the local sorted vector: header (8 bytes) + count elements.
         let words = (8 + count * esize).div_ceil(8).max(2);
@@ -7282,8 +7286,6 @@ impl Stores {
                 store_nr,
             );
         }
-        // Once every element owns its graph, so that a range with one that cannot be given a
-        // value can be released whole.
         if let Some(lost) = reader.lost_nulls.clone() {
             for i in 0..count {
                 let elem = DbRef {
@@ -7291,11 +7293,7 @@ impl Stores {
                     rec: vec_rec,
                     pos: 8 + i * esize,
                 };
-                if !self.fill_lost_nulls(&lost, &elem, content_tp) {
-                    self.remove_claims(local, tp);
-                    self.allocations[store_nr as usize].set_u32_raw(local.rec, local.pos, 0);
-                    return 0;
-                }
+                self.fill_lost_nulls(&lost, &elem, content_tp);
             }
         }
 
@@ -7947,7 +7945,10 @@ impl Stores {
         }
         let keys = self.keys(tp).to_vec();
         let key_content = [crate::keys::Content::Str(crate::keys::Str::new(key))];
-        let found = self.load_one(&mut reader, local, content_tp, &keys, &key_content, kind);
+        let entry = Self::locate_one(&mut reader, local, &keys, &key_content, kind);
+        let found = entry.0 != 0
+            && self.paged_nulls_fill(&mut reader, &[entry], content_tp)
+            && self.copy_entry(&mut reader, local, content_tp, &keys, entry, kind);
         // The same meter the batch forms carry, so the two are comparable — which is
         // the whole question a caller weighing this against
         // [`load_keys_text`](Stores::load_keys_text) is asking (loft#1064). Off unless
@@ -8015,6 +8016,13 @@ impl Stores {
             &keys,
             cap,
         );
+        let entries: Vec<(u32, u32)> = found
+            .iter()
+            .map(|&rec| (rec, crate::store::RECORD_PAYLOAD))
+            .collect();
+        if !self.paged_nulls_fill(&mut reader, &entries, content_tp) {
+            return 0;
+        }
         let mut loaded = 0i64;
         for rec in found {
             if self.copy_entry(
@@ -8117,6 +8125,13 @@ impl Stores {
             &keys,
             cap,
         );
+        let entries: Vec<(u32, u32)> = found
+            .iter()
+            .map(|&rec| (rec, crate::store::RECORD_PAYLOAD))
+            .collect();
+        if !self.paged_nulls_fill(&mut reader, &entries, content_tp) {
+            return 0;
+        }
         let mut loaded = 0i64;
         for rec in found {
             if self.copy_entry(
@@ -8316,11 +8331,18 @@ impl Stores {
             reader.warm(&bodies);
         }
 
-        // Pass 2 — materialise. `load_one` re-locates the entry; for a hash that is
+        // Pass 2 — materialise. `locate_one` finds the entry again; for a hash that is
         // now a warm-page read, and for a trie it is the descent itself.
+        let entries: Vec<(u32, u32)> = key_sets
+            .iter()
+            .map(|k| Self::locate_one(&mut reader, local, &keys, k, kind))
+            .collect();
+        if !self.paged_nulls_fill(&mut reader, &entries, content_tp) {
+            return 0;
+        }
         let mut loaded = 0i64;
-        for k in key_sets {
-            if self.load_one(&mut reader, local, content_tp, &keys, k, kind) {
+        for entry in entries {
+            if entry.0 != 0 && self.copy_entry(&mut reader, local, content_tp, &keys, entry, kind) {
                 loaded += 1;
             }
         }
@@ -8342,24 +8364,19 @@ impl Stores {
         loaded
     }
 
-    /// Find one key in the paged image and, if present, FLAT-copy its entry record
-    /// into `local` and link it via the verified `hash::add` / `trie_db::add`. The
-    /// entry's field words (fld 8 .. size·8) hold only scalars, so a straight
-    /// word copy into a fresh claim is correct — no internal `rec` pointers to
-    /// relocate. Returns whether the key was found.
+    /// Find one key in the paged image: the record and the place in it of its entry, a record of 0
+    /// where the key is absent.
     #[cfg(paged_store)]
-    fn load_one(
-        &mut self,
+    fn locate_one(
         reader: &mut crate::paged_reader::PagedReader<crate::paged_reader::PageSource>,
         local: &DbRef,
-        content_tp: u16,
         keys: &[crate::keys::Key],
         key_content: &[crate::keys::Content],
         kind: PagedKind,
-    ) -> bool {
+    ) -> (u32, u32) {
         // `(record, offset)`: a trie entry is a record whose payload starts at
         // byte 8; a hash entry is a slot inside an arena chunk.
-        let matched = match kind {
+        match kind {
             PagedKind::Hash => crate::paged_reader::find_hash_entry(
                 reader,
                 local.rec,
@@ -8380,17 +8397,13 @@ impl Stores {
             // is its entry point and locates its own records, so nothing routes a
             // single-key lookup here. Locating nothing is the honest answer.
             PagedKind::Radix => (0, 0),
-        };
-        if matched.0 == 0 {
-            return false;
         }
-        self.copy_entry(reader, local, content_tp, keys, matched, kind)
     }
 
     /// Copy the ALREADY-LOCATED entry record `matched` out of the paged image into
     /// `local`, relocate its heap graph, and link it into the local collection.
     ///
-    /// Split from [`load_one`](Stores::load_one) because a prefix walk locates many
+    /// Split from [`locate_one`](Stores::locate_one) because a prefix walk locates many
     /// records in one pass and must not re-descend per record — locating and copying
     /// are separate costs, and only the first depends on the query shape.
     #[cfg(paged_store)]
@@ -8504,7 +8517,7 @@ impl Stores {
     /// list names no record: its slot stays as it was copied.
     #[cfg(paged_store)]
     #[allow(clippy::too_many_arguments)] // dst/src (rec,base) + reader + tp + store — all essential
-    fn relocate_ptr_fields<P: crate::paged_reader::PageProvider>(
+    pub(super) fn relocate_ptr_fields<P: crate::paged_reader::PageProvider>(
         &mut self,
         reader: &mut crate::paged_reader::PagedReader<P>,
         dst_rec: u32,

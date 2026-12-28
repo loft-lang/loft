@@ -10676,9 +10676,23 @@ impl Parser {
             .clone()
     }
 
-    /// @PLN196 — the name of the function that fills field `a_nr` of struct `d_nr` with its
-    /// default, for a store upgrade: `__fill_<Struct>__<field>`, called by name through the
-    /// host API (`n_` is the key every plain function is registered under).
+    /// Is `d_nr` a record whose computed defaults a store upgrade runs: a struct, or a variant with
+    /// fields of an enum the program declares?
+    #[must_use]
+    pub fn has_upgrade_fills(data: &crate::data::Data, d_nr: u32) -> bool {
+        let def = data.def(d_nr);
+        match def.def_type() {
+            DefType::Struct => !def.name().starts_with("__"),
+            DefType::EnumValue => {
+                def.parent != u32::MAX && !data.def(def.parent).name().starts_with("__")
+            }
+            _ => false,
+        }
+    }
+
+    /// @PLN196 — the name of the function that fills field `a_nr` of `d_nr` with its default, for a
+    /// store upgrade: `__fill_<Struct>__<field>`, `__fill_<Enum>_<Variant>__<field>`, called by name
+    /// through the host API (`n_` is the key every plain function is registered under).
     #[must_use]
     pub fn upgrade_fill_name(data: &crate::data::Data, d_nr: u32, a_nr: usize) -> String {
         let clean = |s: &str| -> String {
@@ -10686,10 +10700,16 @@ impl Parser {
                 .map(|c| if c.is_alphanumeric() { c } else { '_' })
                 .collect()
         };
+        let def = data.def(d_nr);
+        let owner = if def.def_type() == DefType::EnumValue {
+            format!("{}_", clean(data.def(def.parent).name()))
+        } else {
+            String::new()
+        };
         format!(
-            "__fill_{}__{}",
-            clean(data.def(d_nr).name()),
-            clean(&data.def(d_nr).attributes()[a_nr].name)
+            "__fill_{owner}{}__{}",
+            clean(def.name()),
+            clean(&def.attributes()[a_nr].name)
         )
     }
 
@@ -10701,7 +10721,7 @@ impl Parser {
     pub fn upgrade_fill_defs(data: &crate::data::Data) -> Vec<u32> {
         let mut out = Vec::new();
         for d_nr in 0..data.definitions() {
-            if data.def_type(d_nr) != DefType::Struct {
+            if !Self::has_upgrade_fills(data, d_nr) {
                 continue;
             }
             for a_nr in 0..data.def(d_nr).attributes().len() {
@@ -10732,9 +10752,8 @@ impl Parser {
         for d_nr in 0..self.data.definitions() {
             // An instance whose arguments still name a type variable is never a record a store
             // holds: a per-file build is handed one by a library's header.
-            if self.data.def_type(d_nr) != DefType::Struct
+            if !Self::has_upgrade_fills(&self.data, d_nr)
                 || self.data.def(d_nr).known_type() == u16::MAX
-                || self.data.def(d_nr).name().starts_with("__")
                 || self.data.is_open_instance(d_nr)
             {
                 continue;
@@ -11136,15 +11155,17 @@ impl Parser {
     }
 
     /// Each fill function [`Self::synth_upgrade_fills`] made, with the key the converter owes
-    /// its field under: the struct's type and the field's position in it.
+    /// its field under: the record's type and the field's position in it.
     fn upgrade_fill_keys(&self) -> Vec<(i64, u32)> {
         let mut keys = Vec::new();
         for d_nr in 0..self.data.definitions() {
             let kt = self.data.def(d_nr).known_type();
-            if self.data.def_type(d_nr) != DefType::Struct || kt == u16::MAX {
+            if !Self::has_upgrade_fills(&self.data, d_nr) || kt == u16::MAX {
                 continue;
             }
-            let crate::database::Parts::Struct(fields) = &self.database.types[kt as usize].parts
+            let (crate::database::Parts::Struct(fields)
+            | crate::database::Parts::EnumValue(_, fields)) =
+                &self.database.types[kt as usize].parts
             else {
                 continue;
             };

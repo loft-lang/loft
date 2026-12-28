@@ -1789,6 +1789,14 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
             // DECLARED default.  It lives here as an IR node and the store layer has no
             // evaluator, so a cast could not consult it and wrote the type's zero.
             let declared = fold_declared_default(data, &data.def(d_nr).attributes[a_nr].value);
+            // `synth_upgrade_fills` makes the function that computes it.
+            if declared.is_none()
+                && crate::parser::Parser::has_upgrade_fills(data, d_nr)
+                && !data.def(d_nr).attributes[a_nr].constant
+                && !matches!(data.def(d_nr).attributes[a_nr].value.unspan(), Value::Null)
+            {
+                database.set_field_computed(s_type, &data.attr_name(d_nr, a_nr));
+            }
             let of_range = || {
                 (!nullable)
                     .then(|| range_default(&data.attr_type(d_nr, a_nr), database, tp))
