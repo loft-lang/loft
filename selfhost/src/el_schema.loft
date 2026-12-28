@@ -411,9 +411,12 @@ fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, ou
       dnm = el::def(e, d).name;
       earlier = false;
       for fd in 0..d {
-        fdef = el::def(e, fd);
-        ft = fdef.def_type;
-        if fdef.name == dnm && !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
+        // (The name first, and through a link: a copy of each definition is a copy of its body.)
+        if el::def(e, fd).name != dnm {
+          continue;
+        }
+        ft = el::def(e, fd).def_type;
+        if !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
           earlier = true;
           break;
         }
@@ -891,8 +894,8 @@ pub fn lay_out_late_enum(e: el::El, d: integer) {
   register_enum(e, d);
   is_ref_en = e.b.data.definitions[d]!.returned[0] == ir::TyEnum { n: d, is_ref: true, dep: [] };
   for v in 0..len(e.b.data.definitions) {
-    vdef = el::def(e, v);
-    if vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == d {
+    if el::def(e, v).def_type == el::DT_ENUM_VALUE && el::def(e, v).parent == d {
+      vdef = el::def(e, v);
       if is_ref_en && len(vdef.attributes) == 0 {
         ord = 0;
         for ea in el::def(e, d).attributes {

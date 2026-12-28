@@ -751,8 +751,11 @@ fn lay_out_deferred(e: el::El) {
   el_headers::settle_rows(e);
   el_head_cells::close_cursor_breaks(e);
   for ed in 0..len(e.b.data.definitions) {
+    if el::def(e, ed).synthetic != "enum_dispatcher" {
+      continue;
+    }
     edef = el::def(e, ed);
-    if edef.synthetic == "enum_dispatcher" && edef.returned_ref {
+    if edef.returned_ref {
       eret = edef.returned[0] ?? ir::TyVoid;
       erb = el_types::base(eret);
       if !(erb is TyTuple) && !(erb is TyRefVar) {

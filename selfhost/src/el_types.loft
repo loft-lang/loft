@@ -1795,7 +1795,7 @@ pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return false;
   }
-  df = el::def(e, d);
+  df = &e.b.data.definitions[d]!;
   df.def_type == el::DT_STRUCT && len(df.attributes) == 0 && match df.returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
 }
 
@@ -1804,7 +1804,7 @@ pub fn is_open_instance(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return false;
   }
-  df = el::def(e, d);
+  df = &e.b.data.definitions[d]!;
   if df.def_type == el::DT_ENUM_VALUE && df.instance_of < 0 {
     return df.parent >= 0 && el::def(e, df.parent).def_type == el::DT_ENUM && is_open_instance(e, df.parent);
   }

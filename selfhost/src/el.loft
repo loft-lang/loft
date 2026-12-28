@@ -2525,13 +2525,12 @@ pub fn op_family_member(name: text, op: text) -> boolean {
 // `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
 pub fn possible(el: El, prefix: text) -> vector<integer> {
   r: vector<integer> = [];
+  if !OP_PREFIXES.contains(prefix) {
+    return r;
+  }
   for d in el.b.data.definitions {
-    if is_operator(d) && op_family_member(d.name, prefix) {
-      for op in OP_PREFIXES {
-        if op_family_member(d.name, op) && op == prefix {
-          r += [d#index];
-        }
-      }
+    if op_family_member(d.name, prefix) && is_operator(d) {
+      r += [d#index];
     }
   }
   r
