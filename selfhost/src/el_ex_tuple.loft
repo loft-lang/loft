@@ -142,7 +142,18 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       el_ex_assign::expression(e, vars, n)
     };
     vars.enum_hint = saved_mhint;
+    // (A slot is copied as it lies, tag and payload, and the copy read through its tag: the member
+    // is a value of its own, `@FR-B-Copy`, whatever the slot is read off.)
+    slot_copied = false;
     if !(n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!)) && is_nullable_wrapper(e, x.tp) {
+      if !in_boxed_tail && !e.first_pass {
+        sc = tuple_member_copy(e, vars, x);
+        if sc == null {
+          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        }
+        x = sc!;
+        slot_copied = true;
+      }
       kept_tdeps = el_types::deps(x.tp);
       trx = el_ex_into::read_through_tag(e, vars, x);
       if trx != null {
@@ -172,6 +183,11 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     if el_types::is_unknown(x.tp) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    if slot_copied {
+      items += [x.code];
+      tps += [x.tp];
+      continue;
     }
     // `tuple_member_copy` of a record or vector local: the tuple holds a copy in a store of its
     // own, so it borrows nothing of the local.
