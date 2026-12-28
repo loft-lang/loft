@@ -1927,6 +1927,22 @@ pub fn wrap_place_call(e: el::El, vars: el_vars::Vars, d: integer, call: ir::Nod
   ex(call, ret_tp)
 }
 
+// The call `call` of definition `d` as a dispatcher's `return` answers it (`@FR-B-RefType-Return`):
+// a returned place is held in `_plink_N` first, as any function returning such a call holds it.
+pub fn dispatched_place(e: el::El, vars: el_vars::Vars, d: integer, call: ir::Node) -> ir::Node {
+  ret = el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid);
+  slot = slot_place_return_param(e, d) >= 0;
+  if !el::def(e, d).returned_ref || e.returned_ref_ool.contains(d) || !(slot || el_types::base(ret) is TyRefVar) {
+    return call;
+  }
+  w = wrap_place_call(e, vars, d, call, ret, match call { NdCall { args } => args, _ => [] });
+  if slot {
+    return lower_slot_return_leaf(e, vars, w.code, ret);
+  }
+  r = prepare_place_return_expr(e, vars, w.code, w.tp, ret);
+  if r == null { w.code } else { r!.code }
+}
+
 pub fn wrap_predicted_place_call(e: el::El, vars: el_vars::Vars, d: integer, code: ir::Node, ret_tp: ir::TypeT, arg_tps: vector<ir::TypeT> = []) -> Ex {
   if !el::def(e, d).returned_ref {
     return ex(code, ret_tp);

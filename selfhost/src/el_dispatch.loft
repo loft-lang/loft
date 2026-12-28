@@ -23,6 +23,7 @@ use el_expressions;
 use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
+use el_ex_link;
 use el_ex_base;
 use el_definitions;
 use diagnostics;
@@ -3408,7 +3409,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     visible = [for a in el::def(e, leaves[k]!).attributes if !a.hidden { a }];
     omitted = [for a in visible[len(dv)..] { a.value[0] ?? ir::NdNull }];
     call = ir::NdCall { def_nr: leaves[k]!, args: [for v in dv { ir::NdVar { n: v } }] + omitted + if has_hidden { [for v in fwd { ir::NdVar { n: v } }] } else { [] } };
-    ls += [el_ir::v_if(cond, el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
+    ls += [el_ir::v_if(cond, el_ir::v_block([ir::NdReturn { inner: el_ex_link::dispatched_place(e, vars, leaves[k]!, call) }], ir::TyVoid, "ret"), ir::NdNull)];
   }
   if null_leaf >= 0 {
     has_hidden = len([for a in el::def(e, null_leaf).attributes if a.hidden { a }]) > 0;
@@ -3695,7 +3696,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       has_hidden = len([for a in el::def(e, nr).attributes if a#index > 0 && a.hidden { a }]) > 0;
       passed = if has_hidden { av } else { av[..common + 1] };
       call = ir::NdCall { def_nr: nr, args: [for v in passed { ir::NdVar { n: v } }] };
-      ls += [el_ir::v_if(el::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
+      ls += [el_ir::v_if(el::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: el_ex_link::dispatched_place(e, vars, nr, call) }], ir::TyVoid, "ret"), ir::NdNull)];
     }
   }
   // `null_value`: a collection's and a struct enum's null is the reference sentinel.
