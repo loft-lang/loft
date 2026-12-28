@@ -2962,6 +2962,27 @@ pub fn hands_place_to_writer(e: el::El, n: ir::Node, place: ir::Node) -> boolean
   }
 }
 
+// `gives_holder_to_a_call`: does `n` hand a record that holds `place` to a call, which can read the
+// place through it?
+pub fn hands_holder_to_call(e: el::El, n: ir::Node, place: ir::Node) -> boolean {
+  given = match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "Op") { [] } else { args },
+    NdCallRef { args } => args,
+    _ => []
+  };
+  for a in given {
+    if place_prefix(e, a, place) {
+      return true;
+    }
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if hands_holder_to_call(e, c, place) {
+      return true;
+    }
+  }
+  false
+}
+
 // Does `n` hold a call through a function value?
 pub fn calls_function_value(n: ir::Node) -> boolean {
   if el_ir::unspan(n) is NdCallRef {
@@ -2981,7 +3002,9 @@ pub fn place_or_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
 }
 
 // Is `a` a strict prefix of the projection chain `place` (`b` or `b.h` for `b.h.v`)?
-pub fn place_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
+// (`&a`, what a `&` parameter is given, is asked as `a`: `is_holder_of`.)
+pub fn place_prefix(e: el::El, given: ir::Node, place: ir::Node) -> boolean {
+  a = match el_ir::unspan(given) { NdCall { def_nr, args } => if len(args) == 1 && el::def(e, def_nr).name == "OpCreateStack" { args[0]! } else { given }, _ => given };
   p = el_ir::unspan(place);
   for _depth in 0..64 {
     p = match p {

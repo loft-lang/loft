@@ -88,6 +88,44 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   res
 }
 
+// What a field's list of scalars or texts leaves declared where the literal it stands in is built
+// apart after all (`parse_vector`, `snapshot_read_destination`), `place` being the field:
+// - an item may write the place: the list was built in a buffer of its own;
+// - an item reads it by another name, or hands a holder of it to a call: each item that is no
+//   constant was staged in a `__ref_N`;
+// - an item reads the place itself: the place was copied to `_build_src_N`.
+// A read of another field of the record leaves nothing.
+fn left_by_the_attempt(e: el::El, vars: el_vars::Vars, items: vector<integer>, xs: vector<Ex>, place: ir::Node, root: integer, inner: ir::TypeT, elm: integer) {
+  writes = false;
+  holder = false;
+  reads = false;
+  for x in xs {
+    writes = writes || el_ex_literal::hands_place_to_writer(e, x.code, place);
+    holder = holder || el_ex_literal::hands_holder_to_call(e, x.code, place);
+    reads = reads || el_ex_place::contains_place_node(e, x.code, place);
+  }
+  if !writes && (holder || (root >= 0 && el_ex_place::alias_reads(e, vars, root, inner, items))) {
+    for x in xs {
+      c = el_ir::unspan(x.code);
+      if !(c is NdInt || c is NdLong || c is NdFloat || c is NdSingle || c is NdBoolean || c is NdText || c is NdNull) {
+        _ = el_vars::work_ref(vars, inner);
+      }
+    }
+    return;
+  }
+  wrapper = el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner));
+  if !(writes || reads) || wrapper < 0 {
+    return;
+  }
+  own = el_vars::create_unique(vars, if writes { "vec" } else { "build_src" }, ir::TyVector { inner: inner, dep: [] });
+  el_vars::set_defined(vars, own);
+  if writes && elm >= 0 {
+    el_vars::depend(vars, elm, own);
+  }
+  db = el_vars::work_vec_db(vars, ir::TyReference { n: wrapper, dep: [] });
+  el_vars::set_type(vars, own, ir::TyVector { inner: inner, dep: [db] });
+}
+
 #long "inherited"
 fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -459,7 +497,10 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     xs = [];
   }
   froot = if !(r is NdVar) && !e.first_pass { place_root(e, r) } else { -1 };
-  if froot >= 0 && !el_vars::is_compiler_generated(vars, froot) && (el_convert::plain_scalar(el_types::base(inner)) || el_types::base(inner) is TyText) {
+  plain_items = el_convert::plain_scalar(el_types::base(inner)) || el_types::base(inner) is TyText;
+  if !e.first_pass && !keyed && plain_items && len(items) > 0 && el_ex_into::attempt_is_dropped(e, vars) {
+    left_by_the_attempt(e, vars, items, xs, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), if r is NdVar { v } else { froot }, inner, elm);
+  } else if froot >= 0 && !el_vars::is_compiler_generated(vars, froot) && plain_items {
     froute4 = false;
     for fx in xs {
       if el_ir::reads_var(fx.code, froot) && el_ex_literal::hands_to_writer(e, fx.code, froot) {

@@ -846,7 +846,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           if wa >= 0 && wfe != null && e.p.nodes[wfe!] is SVecLit && indexes_name(e, wfe!, el_vars::name_of(vars, v)) {
             match el_types::base(el::def(e, d).attributes[wa]!.typedef[0]) {
               TyVector { inner: wvi } => {
-                wmd = el_schema::wrapper_def_of(e, ir::TyVector { inner: wvi, dep: [] }, el_types::elem_name(e, wvi));
+                // (A list of scalars or texts made its copy where it was read: `left_by_the_attempt`.)
+                wmd = if el_convert::plain_scalar(el_types::base(wvi)) || el_types::base(wvi) is TyText { -1 } else { el_schema::wrapper_def_of(e, ir::TyVector { inner: wvi, dep: [] }, el_types::elem_name(e, wvi)) };
                 if wmd >= 0 {
                   // `snapshot_read_destination`'s copy, as Rust makes it before the build takes
                   // another route: `_build_src_N` and then the store it is built in, the copy
@@ -2526,6 +2527,13 @@ fn primed_place_check(e: el::El, vars: el_vars::Vars, fname: text, v: integer, v
       vars.lit_declined = "primed_reads_place";
     }
   }
+}
+
+// Is the record literal being read an attempt that is dropped when a field's value reads the place it
+// writes: the rebuild of a local that a field reads, or a literal for a FIELD of a local?  (One
+// for an element is kept, its reads staged.)
+pub fn attempt_is_dropped(e: el::El, vars: el_vars::Vars) -> boolean {
+  vars.rebuild_attempt || (len(vars.lit_place) == 1 && vars.lit_root >= 0 && nearest_root_field_off(e, vars.lit_place[0]!, vars.lit_root) >= 0)
 }
 
 fn nearest_root_field_off(e: el::El, place: ir::Node, root: integer) -> integer {
