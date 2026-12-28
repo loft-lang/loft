@@ -22,8 +22,12 @@ use opt_vr_disturb;
 
 const ANY = 4294967295;
 
-fn kids(n: ir::Node) -> vector<ir::Node> {
-  opt_vr_shape::kids(n)
+fn var_nr(n: ir::Node) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => var_nr(inner),
+    NdVar { n: v } => v,
+    _ => -1,
+  }
 }
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
@@ -31,11 +35,18 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 }
 
 fn int_of(n: ir::Node) -> integer? {
-  match loop_shape::unspan(n) { NdInt { n: i } => i, _ => null }
+  match n {
+    NdSpan { pos: _, inner } => int_of(inner),
+    NdInt { n: i } => i,
+    _ => null,
+  }
 }
 
 fn names_here(n: ir::Node, v: integer) -> boolean {
-  (binds::var_named_here(loop_shape::unspan(n)) ?? -1) == v
+  match n {
+    NdSpan { pos: _, inner } => names_here(inner, v),
+    _ => (binds::var_named_here(n) ?? -1) == v,
+  }
 }
 
 fn reads(n: ir::Node, v: integer) -> boolean {
@@ -67,19 +78,46 @@ fn field_position(b: ir::Bundle, tp: integer, fld: integer) -> integer {
   if fld < 0 || fld >= len(fields) { -1 } else { fields[fld]!.position }
 }
 
+fn is_null_expr(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => is_null_expr(inner),
+    NdNull => true,
+    _ => false,
+  }
+}
+
 // Every non-null assignment of variable `v` in `n`, appended to `out`.
 fn assignments(n: ir::Node, v: integer, out: vector<ir::Node>) {
-  u = loop_shape::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos: _, inner } => assignments(inner, v, out),
     NdSet { var, inner } => {
-      if var == v && !(loop_shape::unspan(inner) is NdNull) {
+      if var == v && !is_null_expr(inner) {
         out += [inner];
       }
+      assignments(inner, v, out);
+    },
+    NdCall { def_nr: _, args } => for k in args { assignments(k, v, out); },
+    NdCallRef { var: _, args } => for k in args { assignments(k, v, out); },
+    NdBlock { block } => for k in block[0]!.operators { assignments(k, v, out); },
+    NdLoop { block } => for k in block[0]!.operators { assignments(k, v, out); },
+    NdInsert { items } => for k in items { assignments(k, v, out); },
+    NdTuple { items } => for k in items { assignments(k, v, out); },
+    NdParallel { arms } => for k in arms { assignments(k, v, out); },
+    NdReturn { inner } => assignments(inner, v, out),
+    NdDrop { inner } => assignments(inner, v, out),
+    NdYield { inner } => assignments(inner, v, out),
+    NdTuplePut { var: _, idx: _, inner } => assignments(inner, v, out),
+    NdIf { cond, t, f } => {
+      assignments(cond, v, out);
+      assignments(t, v, out);
+      assignments(f, v, out);
+    },
+    NdIter { create, next, init } => {
+      assignments(create, v, out);
+      assignments(next, v, out);
+      assignments(init, v, out);
     },
     _ => {},
-  }
-  for k in kids(u) {
-    assignments(k, v, out);
   }
 }
 
@@ -330,20 +368,89 @@ fn is_local(fw: FW, w: integer) -> boolean {
 }
 
 fn names_local_here(fw: FW, n: ir::Node) -> boolean {
-  v = binds::var_named_here(loop_shape::unspan(n));
-  v != null && is_local(fw, v!)
+  match n {
+    NdSpan { pos: _, inner } => names_local_here(fw, inner),
+    _ => {
+      v = binds::var_named_here(n);
+      v != null && is_local(fw, v!)
+    },
+  }
 }
 
 fn names_local(fw: FW, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => return names_local(fw, inner),
+    _ => {},
+  }
   if names_local_here(fw, n) {
     return true;
   }
-  for k in kids(n) {
-    if names_local(fw, k) {
-      return true;
-    }
+  match n {
+    NdCall { def_nr: _, args } => {
+      for k in args {
+        if names_local(fw, k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdCallRef { var: _, args } => {
+      for k in args {
+        if names_local(fw, k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdBlock { block } => {
+      for k in block[0]!.operators {
+        if names_local(fw, k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdLoop { block } => {
+      for k in block[0]!.operators {
+        if names_local(fw, k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdInsert { items } => {
+      for k in items {
+        if names_local(fw, k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdTuple { items } => {
+      for k in items {
+        if names_local(fw, k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdParallel { arms } => {
+      for k in arms {
+        if names_local(fw, k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdSet { var: _, inner } => names_local(fw, inner),
+    NdReturn { inner } => names_local(fw, inner),
+    NdDrop { inner } => names_local(fw, inner),
+    NdYield { inner } => names_local(fw, inner),
+    NdTuplePut { var: _, idx: _, inner } => names_local(fw, inner),
+    NdIf { cond, t, f } => names_local(fw, cond) || names_local(fw, t) || names_local(fw, f),
+    NdIter { create, next, init } => names_local(fw, create) || names_local(fw, next) || names_local(fw, init),
+    _ => false,
   }
-  false
 }
 
 fn read_position(fw: FW, d: integer, i: integer, args: vector<ir::Node>) -> boolean {
@@ -365,14 +472,82 @@ fn read_position(fw: FW, d: integer, i: integer, args: vector<ir::Node>) -> bool
   opt_vr_fnref::is_scalar(rt) || (match cgen_types::base(rt) { TyVoid => true, TyText { dep: _ } => true, _ => false })
 }
 
+fn only_reads_kids(fw: FW, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr: _, args } => {
+      for k in args {
+        if !only_reads(fw, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdCallRef { var: _, args } => {
+      for k in args {
+        if !only_reads(fw, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdBlock { block } => {
+      for k in block[0]!.operators {
+        if !only_reads(fw, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdLoop { block } => {
+      for k in block[0]!.operators {
+        if !only_reads(fw, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdInsert { items } => {
+      for k in items {
+        if !only_reads(fw, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdTuple { items } => {
+      for k in items {
+        if !only_reads(fw, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdParallel { arms } => {
+      for k in arms {
+        if !only_reads(fw, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdSet { var: _, inner } => only_reads(fw, inner),
+    NdReturn { inner } => only_reads(fw, inner),
+    NdDrop { inner } => only_reads(fw, inner),
+    NdYield { inner } => only_reads(fw, inner),
+    NdTuplePut { var: _, idx: _, inner } => only_reads(fw, inner),
+    NdIf { cond, t, f } => only_reads(fw, cond) && only_reads(fw, t) && only_reads(fw, f),
+    NdIter { create, next, init } => only_reads(fw, create) && only_reads(fw, next) && only_reads(fw, init),
+    _ => true,
+  }
+}
+
 fn only_reads(fw: FW, n: ir::Node) -> boolean {
-  u = loop_shape::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos: _, inner } => only_reads(fw, inner),
     NdCall { def_nr, args } => {
       for a in args {
-        au = loop_shape::unspan(a);
-        lv = opt_vr_shape::var_of(au);
-        if opt_vr_shape::is_var(au) && is_local(fw, lv) {
+        lv = var_nr(a);
+        if lv >= 0 && is_local(fw, lv) {
           if !read_position(fw, def_nr, a#index, args) {
             return false;
           }
@@ -383,15 +558,10 @@ fn only_reads(fw: FW, n: ir::Node) -> boolean {
       true
     },
     _ => {
-      if names_local_here(fw, u) {
+      if names_local_here(fw, n) {
         return false;
       }
-      for k in kids(u) {
-        if !only_reads(fw, k) {
-          return false;
-        }
-      }
-      true
+      only_reads_kids(fw, n)
     },
   }
 }
@@ -400,12 +570,81 @@ fn in_place_or_getter(nm: text) -> boolean {
   nm == "OpSetBoolean" || nm == "OpSetInt" || nm == "OpSetInt4" || nm == "OpSetInt4Raw" || nm == "OpSetCharacter" || nm == "OpSetSingle" || nm == "OpSetFloat" || nm == "OpSetByte" || nm == "OpSetByteNullable" || nm == "OpSetShort" || nm == "OpSetShortRaw" || nm == "OpSetEnum" || nm == "OpGetInt" || nm == "OpGetInt4" || nm == "OpGetInt4Raw" || nm == "OpGetInt4Full" || nm == "OpGetShort" || nm == "OpGetShortRaw" || nm == "OpGetShortFull" || nm == "OpGetByte" || nm == "OpGetByteNullable" || nm == "OpGetSingle" || nm == "OpGetFloat" || nm == "OpGetBoolean" || nm == "OpGetCharacter" || nm == "OpGetEnum"
 }
 
+fn elem_use_elsewhere_kids(fw: FW, n: ir::Node, e: integer) -> boolean {
+  match n {
+    NdCall { def_nr: _, args } => {
+      for k in args {
+        if !elem_use_elsewhere(fw, k, e) {
+          return false;
+        }
+      }
+      true
+    },
+    NdCallRef { var: _, args } => {
+      for k in args {
+        if !elem_use_elsewhere(fw, k, e) {
+          return false;
+        }
+      }
+      true
+    },
+    NdBlock { block } => {
+      for k in block[0]!.operators {
+        if !elem_use_elsewhere(fw, k, e) {
+          return false;
+        }
+      }
+      true
+    },
+    NdLoop { block } => {
+      for k in block[0]!.operators {
+        if !elem_use_elsewhere(fw, k, e) {
+          return false;
+        }
+      }
+      true
+    },
+    NdInsert { items } => {
+      for k in items {
+        if !elem_use_elsewhere(fw, k, e) {
+          return false;
+        }
+      }
+      true
+    },
+    NdTuple { items } => {
+      for k in items {
+        if !elem_use_elsewhere(fw, k, e) {
+          return false;
+        }
+      }
+      true
+    },
+    NdParallel { arms } => {
+      for k in arms {
+        if !elem_use_elsewhere(fw, k, e) {
+          return false;
+        }
+      }
+      true
+    },
+    NdSet { var: _, inner } => elem_use_elsewhere(fw, inner, e),
+    NdReturn { inner } => elem_use_elsewhere(fw, inner, e),
+    NdDrop { inner } => elem_use_elsewhere(fw, inner, e),
+    NdYield { inner } => elem_use_elsewhere(fw, inner, e),
+    NdTuplePut { var: _, idx: _, inner } => elem_use_elsewhere(fw, inner, e),
+    NdIf { cond, t, f } => elem_use_elsewhere(fw, cond, e) && elem_use_elsewhere(fw, t, e) && elem_use_elsewhere(fw, f, e),
+    NdIter { create, next, init } => elem_use_elsewhere(fw, create, e) && elem_use_elsewhere(fw, next, e) && elem_use_elsewhere(fw, init, e),
+    _ => true,
+  }
+}
+
 // `elem_use_elsewhere`: does `n` touch element `e` only through fields other than the viewed one?
 fn elem_use_elsewhere(fw: FW, n: ir::Node, e: integer) -> boolean {
-  u = loop_shape::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos: _, inner } => return elem_use_elsewhere(fw, inner, e),
     NdCall { def_nr, args } => {
-      if len(args) > 0 && opt_vr_shape::is_var(args[0]!) && opt_vr_shape::var_of(args[0]!) == e {
+      if len(args) > 0 && var_nr(args[0]!) == e {
         nm = def_name(fw.b, def_nr);
         field_op = nm == "OpGetField" || in_place_or_getter(nm);
         o = if len(args) > 1 { int_of(args[1]!) } else { null };
@@ -421,17 +660,12 @@ fn elem_use_elsewhere(fw: FW, n: ir::Node, e: integer) -> boolean {
       }
     },
     _ => {
-      if names_here(u, e) {
+      if names_here(n, e) {
         return false;
       }
     },
   }
-  for k in kids(u) {
-    if !elem_use_elsewhere(fw, k, e) {
-      return false;
-    }
-  }
-  true
+  elem_use_elsewhere_kids(fw, n, e)
 }
 
 // `finish_of`: `OpFinishRecord(<root>, Var(e), _, fld)` into the viewed container — `e`, or -1.
@@ -512,23 +746,72 @@ fn structured(fw: FW, n: ir::Node, num: integer) -> boolean {
   if fw.exit >= num && fw.exit < num + fw.sz[num]! {
     return true;
   }
-  has_jump(loop_shape::unspan(n))
+  has_jump(n)
 }
 
 fn has_jump(n: ir::Node) -> boolean {
   match n {
-    NdReturn { inner: _ } => return true,
-    NdBreak { n: _ } => return true,
-    NdContinue { n: _ } => return true,
-    NdLoop { block: _ } => return true,
-    _ => {},
+    NdSpan { pos: _, inner } => has_jump(inner),
+    NdReturn { inner: _ } => true,
+    NdBreak { n: _ } => true,
+    NdContinue { n: _ } => true,
+    NdLoop { block: _ } => true,
+    NdCall { def_nr: _, args } => {
+      for k in args {
+        if has_jump(k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdCallRef { var: _, args } => {
+      for k in args {
+        if has_jump(k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdBlock { block } => {
+      for k in block[0]!.operators {
+        if has_jump(k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdInsert { items } => {
+      for k in items {
+        if has_jump(k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdTuple { items } => {
+      for k in items {
+        if has_jump(k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdParallel { arms } => {
+      for k in arms {
+        if has_jump(k) {
+          return true;
+        }
+      }
+      false
+    },
+    NdSet { var: _, inner } => has_jump(inner),
+    NdDrop { inner } => has_jump(inner),
+    NdYield { inner } => has_jump(inner),
+    NdTuplePut { var: _, idx: _, inner } => has_jump(inner),
+    NdIf { cond, t, f } => has_jump(cond) || has_jump(t) || has_jump(f),
+    NdIter { create, next, init } => has_jump(create) || has_jump(next) || has_jump(init),
+    _ => false,
   }
-  for k in kids(n) {
-    if has_jump(k) {
-      return true;
-    }
-  }
-  false
 }
 
 fn watches(fw: FW, n: ir::Node) -> boolean {
@@ -574,12 +857,57 @@ fn kill_var(fw: FW, s: Fresh, w: integer) -> Fresh {
   r
 }
 
+fn is_branch_or_block(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => is_branch_or_block(inner),
+    NdIf { cond: _, t: _, f: _ } => true,
+    NdBlock { block: _ } => true,
+    NdInsert { items: _ } => true,
+    _ => false,
+  }
+}
+
+fn walk_kids(fw: FW, u: ir::Node, first: integer, st: Fresh) -> Fresh {
+  s = copy(st);
+  c = first;
+  match u {
+    NdCall { def_nr: _, args } => for k in args { s = walk(fw, k, c, s); c += fw.sz[c]!; },
+    NdCallRef { var: _, args } => for k in args { s = walk(fw, k, c, s); c += fw.sz[c]!; },
+    NdBlock { block } => for k in block[0]!.operators { s = walk(fw, k, c, s); c += fw.sz[c]!; },
+    NdLoop { block } => for k in block[0]!.operators { s = walk(fw, k, c, s); c += fw.sz[c]!; },
+    NdInsert { items } => for k in items { s = walk(fw, k, c, s); c += fw.sz[c]!; },
+    NdTuple { items } => for k in items { s = walk(fw, k, c, s); c += fw.sz[c]!; },
+    NdParallel { arms } => for k in arms { s = walk(fw, k, c, s); c += fw.sz[c]!; },
+    NdSet { var: _, inner } => { s = walk(fw, inner, c, s); },
+    NdReturn { inner } => { s = walk(fw, inner, c, s); },
+    NdDrop { inner } => { s = walk(fw, inner, c, s); },
+    NdYield { inner } => { s = walk(fw, inner, c, s); },
+    NdTuplePut { var: _, idx: _, inner } => { s = walk(fw, inner, c, s); },
+    NdIf { cond, t, f } => {
+      s = walk(fw, cond, c, s);
+      c += fw.sz[c]!;
+      s = walk(fw, t, c, s);
+      c += fw.sz[c]!;
+      s = walk(fw, f, c, s);
+    },
+    NdIter { create, next, init } => {
+      s = walk(fw, create, c, s);
+      c += fw.sz[c]!;
+      s = walk(fw, next, c, s);
+      c += fw.sz[c]!;
+      s = walk(fw, init, c, s);
+    },
+    _ => {},
+  }
+  s
+}
+
 fn walk(fw: FW, v: ir::Node, num: integer, st: Fresh) -> Fresh {
   if !st.live || !fw.ok {
     return copy(st);
   }
-  u = loop_shape::unspan(v);
-  match u {
+  match v {
+    NdSpan { pos: _, inner } => return walk(fw, inner, num, st),
     NdBlock { block } => {
       if num == fw.exit {
         prev = if fw.has_exit { copy(fw.at_exit) } else { dead() };
@@ -627,28 +955,21 @@ fn walk(fw: FW, v: ir::Node, num: integer, st: Fresh) -> Fresh {
     NdContinue { n: depth } => return jump(fw, depth, false, st),
     NdDrop { inner } => return walk(fw, inner, num + 1, st),
     NdSet { var, inner } => {
-      iu = loop_shape::unspan(inner);
-      if structured(fw, iu, num + 1) || (iu is NdIf) || (iu is NdBlock) || (iu is NdInsert) {
-        s = walk(fw, iu, num + 1, st);
+      if structured(fw, inner, num + 1) || is_branch_or_block(inner) {
+        s = walk(fw, inner, num + 1, st);
         return kill_var(fw, s, var);
       }
     },
     _ => {},
   }
-  if structured(fw, u, num) {
-    if watches(fw, u) {
+  if structured(fw, v, num) {
+    if watches(fw, v) {
       fw.ok = false;
       return dead();
     }
-    s = copy(st);
-    c = num + 1;
-    for k in kids(u) {
-      s = walk(fw, k, c, s);
-      c += fw.sz[c]!;
-    }
-    return s;
+    return walk_kids(fw, v, num + 1, st);
   }
-  event(fw, u, num, st)
+  event(fw, v, num, st)
 }
 
 fn jump(fw: FW, depth: integer, brk: boolean, st: Fresh) -> Fresh {
@@ -683,62 +1004,139 @@ struct Cands {
   copies: vector<integer>,
 }
 
+fn cand_dst_get_field(b: ir::Bundle, dst: ir::Node, e_out: &integer, o_out: &integer, t_out: &integer) -> boolean {
+  match dst {
+    NdSpan { pos: _, inner } => cand_dst_get_field(b, inner, e_out, o_out, t_out),
+    NdCall { def_nr: g, args: gargs } => {
+      if def_name(b, g) == "OpGetField" && len(gargs) >= 3 {
+        ev = var_nr(gargs[0]!);
+        o = int_of(gargs[1]!);
+        t = int_of(gargs[2]!);
+        if ev >= 0 && o != null && t != null {
+          e_out = ev;
+          o_out = o!;
+          t_out = t!;
+          return true;
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
 fn cand_walk(b: ir::Bundle, ops: own::Ops, d: integer, n: ir::Node, num: integer, sz: vector<integer>, local: integer, exit_copy: integer, exit_bufs: vector<integer>, c: Cands) {
   if !c.ok {
     return;
   }
-  u = loop_shape::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos: _, inner } => cand_walk(b, ops, d, inner, num, sz, local, exit_copy, exit_bufs, c),
     NdCall { def_nr, args } => {
-      if def_name(b, def_nr) == "OpAppendVector" && num != exit_copy && len(args) >= 2 && opt_vr_shape::is_var(args[1]!) && opt_vr_shape::var_of(args[1]!) == local {
-        dst = loop_shape::unspan(args[0]!);
+      if def_name(b, def_nr) == "OpAppendVector" && num != exit_copy && len(args) >= 2 && var_nr(args[1]!) == local {
+        dst = args[0]!;
         handled = false;
-        match dst {
-          NdCall { def_nr: g, args: gargs } => {
-            if def_name(b, g) == "OpGetField" && len(gargs) >= 3 && opt_vr_shape::is_var(gargs[0]!) {
-              e = opt_vr_shape::var_of(gargs[0]!);
-              o = int_of(gargs[1]!);
-              t = int_of(gargs[2]!);
-              if o != null && t != null {
-                if exit_bufs.contains(e) {
-                  handled = true;
-                } else {
-                  m = elem_mint(b, ops, d, e);
-                  if m.root.v >= 0 {
-                    if c.has_shape && !(c.root.v == m.root.v && c.root.f == m.root.f && c.ptp == m.ptp && c.fld == m.fld && c.off == o && c.tp == t) {
-                      c.ok = false;
-                      return;
-                    }
-                    c.has_shape = true;
-                    c.root = m.root;
-                    c.ptp = m.ptp;
-                    c.fld = m.fld;
-                    c.off = o;
-                    c.tp = t;
-                    if !c.cands.contains(e) {
-                      c.cands += [e];
-                    }
-                    c.copies += [num];
-                    handled = true;
-                  }
-                }
+        e = -1;
+        o = 0;
+        t = 0;
+        if cand_dst_get_field(b, dst, e, o, t) {
+          if exit_bufs.contains(e) {
+            handled = true;
+          } else {
+            m = elem_mint(b, ops, d, e);
+            if m.root.v >= 0 {
+              if c.has_shape && !(c.root.v == m.root.v && c.root.f == m.root.f && c.ptp == m.ptp && c.fld == m.fld && c.off == o && c.tp == t) {
+                c.ok = false;
+                return;
               }
+              c.has_shape = true;
+              c.root = m.root;
+              c.ptp = m.ptp;
+              c.fld = m.fld;
+              c.off = o;
+              c.tp = t;
+              if !c.cands.contains(e) {
+                c.cands += [e];
+              }
+              c.copies += [num];
+              handled = true;
             }
-          },
-          _ => {},
+          }
         }
         if !handled && leaf_root(b, ops, d, dst, 0).v >= 0 {
           c.ok = false;
           return;
         }
       }
+      k_num = num + 1;
+      for k in args {
+        cand_walk(b, ops, d, k, k_num, sz, local, exit_copy, exit_bufs, c);
+        k_num += sz[k_num]!;
+      }
+    },
+    NdCallRef { var: _, args } => {
+      k_num = num + 1;
+      for k in args {
+        cand_walk(b, ops, d, k, k_num, sz, local, exit_copy, exit_bufs, c);
+        k_num += sz[k_num]!;
+      }
+    },
+    NdBlock { block } => {
+      k_num = num + 1;
+      for k in block[0]!.operators {
+        cand_walk(b, ops, d, k, k_num, sz, local, exit_copy, exit_bufs, c);
+        k_num += sz[k_num]!;
+      }
+    },
+    NdLoop { block } => {
+      k_num = num + 1;
+      for k in block[0]!.operators {
+        cand_walk(b, ops, d, k, k_num, sz, local, exit_copy, exit_bufs, c);
+        k_num += sz[k_num]!;
+      }
+    },
+    NdInsert { items } => {
+      k_num = num + 1;
+      for k in items {
+        cand_walk(b, ops, d, k, k_num, sz, local, exit_copy, exit_bufs, c);
+        k_num += sz[k_num]!;
+      }
+    },
+    NdTuple { items } => {
+      k_num = num + 1;
+      for k in items {
+        cand_walk(b, ops, d, k, k_num, sz, local, exit_copy, exit_bufs, c);
+        k_num += sz[k_num]!;
+      }
+    },
+    NdParallel { arms } => {
+      k_num = num + 1;
+      for k in arms {
+        cand_walk(b, ops, d, k, k_num, sz, local, exit_copy, exit_bufs, c);
+        k_num += sz[k_num]!;
+      }
+    },
+    NdSet { var: _, inner } => cand_walk(b, ops, d, inner, num + 1, sz, local, exit_copy, exit_bufs, c),
+    NdReturn { inner } => cand_walk(b, ops, d, inner, num + 1, sz, local, exit_copy, exit_bufs, c),
+    NdDrop { inner } => cand_walk(b, ops, d, inner, num + 1, sz, local, exit_copy, exit_bufs, c),
+    NdYield { inner } => cand_walk(b, ops, d, inner, num + 1, sz, local, exit_copy, exit_bufs, c),
+    NdTuplePut { var: _, idx: _, inner } => cand_walk(b, ops, d, inner, num + 1, sz, local, exit_copy, exit_bufs, c),
+    NdIf { cond, t, f } => {
+      k_num = num + 1;
+      cand_walk(b, ops, d, cond, k_num, sz, local, exit_copy, exit_bufs, c);
+      k_num += sz[k_num]!;
+      cand_walk(b, ops, d, t, k_num, sz, local, exit_copy, exit_bufs, c);
+      k_num += sz[k_num]!;
+      cand_walk(b, ops, d, f, k_num, sz, local, exit_copy, exit_bufs, c);
+    },
+    NdIter { create, next, init } => {
+      k_num = num + 1;
+      cand_walk(b, ops, d, create, k_num, sz, local, exit_copy, exit_bufs, c);
+      k_num += sz[k_num]!;
+      cand_walk(b, ops, d, next, k_num, sz, local, exit_copy, exit_bufs, c);
+      k_num += sz[k_num]!;
+      cand_walk(b, ops, d, init, k_num, sz, local, exit_copy, exit_bufs, c);
     },
     _ => {},
-  }
-  k_num = num + 1;
-  for k in kids(u) {
-    cand_walk(b, ops, d, k, k_num, sz, local, exit_copy, exit_bufs, c);
-    k_num += sz[k_num]!;
   }
 }
 
