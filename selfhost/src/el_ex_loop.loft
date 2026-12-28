@@ -2213,6 +2213,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if !el_types::is_unknown(declared) && !(declared is TyVoid) {
     if el_types::base(declared) is TyInteger && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
+      // (`@FR-I-Narrow-Opt`: a nullable narrow element is checked against its range, null outside it.)
+      if declared is TyOptional {
+        conv_body = stored(e, vars, b, in_t) ?? b.code;
+      }
     } else if el_types::base(declared) is TyFloat && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
       conv_body = stored(e, vars, b, in_t) ?? b.code;
