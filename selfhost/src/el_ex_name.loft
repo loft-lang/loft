@@ -1595,7 +1595,12 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     return el_cell::read(e, ir::NdVar { n: v }, bc);
   }
   if el_ex_vector::store_text_link(vars, v) {
-    return ex(el_ex_vector::store_link_read(e, v), ir::TyText { dep: [v] });
+    // What the place holds may be absent (`@FR-N-Shape`), unless a guard proved it.
+    link_t: ir::TypeT = ir::TyText { dep: [v] };
+    if el_vars::may_be_absent(vars, v) && !vars.present.contains(v) {
+      link_t = ir::TyOptional { inner: ir::TyText { dep: [v] } };
+    }
+    return ex(el_ex_vector::store_link_read(e, v), link_t);
   }
   match t {
     TyRefVar { inner } => {

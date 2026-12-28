@@ -4544,6 +4544,18 @@ impl Function {
         }
     }
 
+    /// The mark read back from an image, where the buffer's type is already the promoted one.
+    pub(crate) fn restore_nullable_text_buffer(&mut self, var_nr: u16) {
+        self.nullable_text_buffers.insert(var_nr);
+    }
+
+    /// Can `var_nr` hold an absent value: a `τ?`, a link to one, or the return buffer a `text?`
+    /// local is held in, whose own type is a plain `text` (`Function::mark_nullable_text_buffer`)?
+    #[must_use]
+    pub fn may_be_absent(&self, var_nr: u16) -> bool {
+        self.tp(var_nr).link_nullable() || self.is_nullable_text_buffer(var_nr)
+    }
+
     /// Record that `??` temp `tmp` may instead deliver the stores `owners` hold — its DEFAULT
     /// arm's (loft#1721, see the field).
     pub fn add_join_owners(&mut self, tmp: u16, owners: &[u16]) {
@@ -6630,6 +6642,18 @@ impl Function {
         v
     }
 
+    /// [`Function::work_text`] for a text built from what a PLACE of type `place` holds: absent
+    /// where the place may be, and typed so.  A write that is allowed only into a present text
+    /// (`@FR-R-FormatAppend`) reads the type, so a buffer typed plain hid the absent text.
+    #[track_caller]
+    pub fn work_text_of(&mut self, place: &Type, lexer: &mut Lexer) -> u16 {
+        let v = self.work_text(lexer);
+        if place.link_nullable() {
+            self.set_type(v, Type::Optional(Box::new(Type::Text(Deps::none()))));
+        }
+        v
+    }
+
     /// The pass-2-only twin of [`Function::work_text`] — same buffer, own sequence.
     ///
     /// Use it at any mint site that cannot fire on pass 1 (typically one gated
@@ -7724,6 +7748,24 @@ impl Function {
     #[must_use]
     pub fn is_place_temp(&self, v: u16) -> bool {
         self.is_compiler_generated(v) && self.label(v).starts_with("__place_")
+    }
+
+    /// `@FR-B-Ref-Write` — is `v` bound to a PLACE, which a write through `v` must reach: a `&`
+    /// link the author wrote, the temp that carries a place to a `&` parameter, or a hoisted
+    /// write place?  What it is bound to is then never read out of a copy.
+    #[must_use]
+    pub fn names_a_place(&self, v: u16) -> bool {
+        self.is_place_temp(v)
+            || self.is_amp_link(v)
+            || self.is_amp_container_link(v)
+            || self.is_place_argument_link(v)
+            || (!self.is_argument(v) && matches!(self.tp(v).base(), Type::RefVar(_)))
+    }
+
+    /// The temp the parser holds a body's tail value in while the body's releases run.
+    #[must_use]
+    pub fn is_return_tail(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && self.label(v).starts_with("__ret_tail_")
     }
 
     /// `@FR-T-Record` — does tuple variable `v`'s frame slot OWN its `text` members — each the

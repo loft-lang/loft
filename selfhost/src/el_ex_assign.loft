@@ -2861,14 +2861,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         // appended — then stored (each `+=` takes its own `__work_N`).
         // (Minted on the second pass alone: the first pass's work texts are numbered without it,
         // and a text tail's buffer promoted there keeps its name.)
-        if op == "+=" && el_types::base(mt) is TyText && (el_types::base(tx.tp) is TyText || e.first_pass) {
+        if op == "+=" && el_types::base(mt) is TyText {
           if e.first_pass {
             return ex(ir::NdNull, ir::TyVoid);
           }
-          tw = el_vars::work_text(vars);
+          tw = el_vars::work_text_of(vars, mt is TyOptional);
           el_vars::in_use(vars, tvar, true);
           tat = ir::NdVar { n: tw };
-          return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [tat]), el::cl(e, "OpAppendText", [tat, ir::NdTupleGet { var: tvar, idx: tix }]), el::cl(e, "OpAppendText", [tat, tx.code]), ir::NdTuplePut { var: tvar, idx: tix, inner: tat }] }, ir::TyVoid);
+          return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [tat]), el::cl(e, "OpAppendText", [tat, ir::NdTupleGet { var: tvar, idx: tix }])] + el_ex_vector::text_append_ops(e, vars, tw, tx) + [ir::NdTuplePut { var: tvar, idx: tix, inner: tat }] }, ir::TyVoid);
         }
         if op == "=" {
           el_ex_tuple::widen_written_member(e, vars, tvar, tix, tx.tp);
@@ -4480,7 +4480,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
   }
   // `bind_text_link_kind`: a local bound to a text link records its kind — the store kind for
-  // a text field or element, the variable kind for a text local's slot.
+  // (A link to a nullable text, `&text?`, is a text link too, however its type is spelled: loft#3311.)
   // (A link to a nullable text local, `&text?`, is a text link of the variable kind too.)
   if x.tp is TyRefVar && match x.tp { TyRefVar { inner } => el_types::base(inner) is TyText, _ => false } {
     // A copy of a store-kind link (`OpVarRef(t)`) is the store kind too.

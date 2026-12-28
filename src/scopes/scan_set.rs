@@ -1992,8 +1992,10 @@ impl Scopes<'_> {
         let outer_hoists = std::mem::take(&mut self.value_hoists);
         // The `_place` temp a compound write binds its place to once (`@FR-E-Asgn-Compound`,
         // `vi[f(1)] += 3`) reads and writes through that place: the element call it binds
-        // addresses the live vector, as the write's own place does.
-        self.place_operand = function.is_place_temp(v) && matches!(value.unspan(), Value::Call(..));
+        // addresses the live vector, as the write's own place does.  So does a `&` link
+        // (`@FR-B-Ref-Write`), and the temp a `-> &T` body holds its answer in.
+        self.place_operand = function.names_a_place(v)
+            || data.def(self.d_nr).returned_ref && function.is_return_tail(v);
         let scanned = self.scan(value, function, data);
         self.place_operand = false;
         // `@FR-H-FreeTwice` — an arm of the value that reads a projection out of a lifted call

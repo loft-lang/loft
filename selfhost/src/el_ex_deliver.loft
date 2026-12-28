@@ -1842,6 +1842,62 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
   ir::NdBlock { block: [bl] }
 }
 
+// A lambda's branch tail delivered arm by arm into its late buffer, which its signature then
+// answers; null where `arm_delivery` does not take the branch.
+fn lambda_arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  ba = attr_nr(el::def(e, e.context), "__retbuf");
+  if ba < 0 {
+    return null;
+  }
+  done = arm_delivery(e, vars, code, rb, result, ba);
+  if done != null {
+    ret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+    if !el_types::deps(ret).contains(ba) {
+      e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
+    }
+  }
+  done
+}
+
+// Is `tail` a list the lambda's own frame holds: a local that is not its buffer, or a place in
+// one (`b.v`)?  It is copied into the buffer as a literal is, and released with the frame.
+fn local_view_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> boolean {
+  root = match tail {
+    NdVar { n } => n,
+    NdCall { def_nr } => if el_ex_base::projection_op(el::def(e, def_nr).name) { place_root(e, tail) } else { -1 },
+    _ => -1
+  };
+  root >= 0 && !vars.vars[root].argument && !el_types::deps(el_vars::tp(vars, root)).contains(e.closure_var)
+}
+
+// Is `tail` a list a closure captured, or a place in one?
+fn closure_view(e: el::El, tail: ir::Node) -> boolean {
+  e.closure_var >= 0 && el_ex_deliver_exit::closure_rooted(e, tail)
+}
+
+// `deliver_mid_vector_returns` for a lambda (`@FR-F-Ret`): a `return` of a local list before the
+// body's end answers the buffer, as every other exit does.
+pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node {
+  bl = match code { NdBlock { block } => block[0], _ => return code };
+  // (A closing `return x` is the body's value, delivered as a tail without the word is.)
+  match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
+    NdReturn { inner } => if local_view_tail(e, vars, el_ir::unspan(inner)) || closure_view(e, el_ir::unspan(inner)) {
+      bl.operators[-1] = inner;
+    },
+    _ => {}
+  }
+  buf = el_ex_return::vector_buffer(e, vars);
+  row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  last = len(bl.operators) - 1;
+  if buf < 0 || row < 0 || last < 1 || el_ex_copy::local_vector_returns(vars, bl.operators[0..last]) == 0 {
+    return ir::NdBlock { block: [bl] };
+  }
+  for at in 0..last {
+    bl.operators[at] = el_ex_base::mid_deliver(e, vars, bl.operators[at]!, buf, row);
+  }
+  ir::NdBlock { block: [bl] }
+}
+
 // A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
 // first and answering it; the result borrows the buffer.  Any other tail is left as it is.
 #long "inherited"
@@ -1883,8 +1939,29 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       }
       return ir::NdBlock { block: [bl] };
     }
+    // (Any other branch is delivered arm by arm, as a dense result's is below.)
     if otail is NdIf {
+      oad = lambda_arm_delivery(e, vars, code, rb, result);
+      if oad != null {
+        return oad!;
+      }
       el::refuse(e, "a function returning a nullable vector from this tail: if");
+    }
+    // (A list of this frame's own, a capture's, or no list: the buffer takes what it is, the null
+    // included, as `mid_deliver` has an early `return` give it.)
+    ono = otail is NdNull || calls(e, otail, "OpNullRefSentinel");
+    if !e.first_pass && orec >= 0 && (ono || local_view_tail(e, vars, otail) || closure_view(e, otail)) {
+      nb = ir::NdVar { n: rb };
+      nown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+      nsrc = if ono { el::cl(e, "OpNullRefSentinel", []) } else { bl.operators[-1]! };
+      bl.operators[-1] = el_ir::v_block([el::cl(e, "OpReplaceVector", [nb, nsrc, ir::NdInt { n: orec }]), nb], ir::TyOptional { inner: nown }, "one_buffer_vec_copy");
+      bl.result = [ir::TyOptional { inner: el_types::without_deps(el_types::base(result)) }];
+      nba = attr_nr(el::def(e, e.context), "__retbuf");
+      nret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+      if nba >= 0 && !el_types::deps(nret).contains(nba) {
+        e.b.data.definitions[e.context].returned = [el_types::with_deps(nret, el_types::deps(nret) + [nba])];
+      }
+      return ir::NdBlock { block: [bl] };
     }
     troot = match otail { NdVar { n: tn } => if vars.vars[tn].argument { tn } else { -1 }, _ => -1 };
     if troot >= 0 && orec >= 0 && !e.first_pass {
@@ -1928,7 +2005,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       return ir::NdBlock { block: [bl] };
     }
   }
-  if !lit {
+  if !lit && !local_view_tail(e, vars, el_ir::unspan(bl.operators[-1])) {
     // A branch tail or a whole vector handed back is delivered into the lambda's buffer too
     // (`materialize_vector_arms_into`, `borrow_tail_copy`), the buffer's own type borrowing it:
     // not carried for a lambda, refused by name.
@@ -1939,13 +2016,8 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     // (A branch, `ncc` coalesce, or `match` tail is delivered arm by arm into the late buffer, as
     // a function's is — `arm_delivery` — where that road takes it; otherwise refused by name.)
     if (ltail is NdIf || lmatch) && (env_variable("LOFT_ELAB_REFUSE_LAMBDA_ARMS") ?? "") == "" {
-      lba = attr_nr(el::def(e, e.context), "__retbuf");
-      lad = if lba >= 0 { arm_delivery(e, vars, code, rb, result, lba) } else { null };
+      lad = lambda_arm_delivery(e, vars, code, rb, result);
       if lad != null {
-        lret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
-        if !el_types::deps(lret).contains(lba) {
-          e.b.data.definitions[e.context].returned = [el_types::with_deps(lret, el_types::deps(lret) + [lba])];
-        }
         return lad!;
       }
     }

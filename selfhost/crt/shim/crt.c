@@ -2322,6 +2322,17 @@ void loft_crt_refill_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, 
     LOFT_CRT_END(cx);
 }
 
+/* OpSetTextAppend: `val` written behind the text the field holds. */
+void loft_crt_append_field_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, const char *val,
+                                int64_t bytes, int64_t release) {
+    loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_text_field_ok(cx, store, rec, pos, (uint32_t) fld)) { LOFT_CRT_END(cx); return; }
+    loft_str v = loft_crt_str(cx, val, bytes);
+    loft_append_text(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, v, release != 0);
+    LOFT_CRT_END(cx);
+}
+
 /* The other field widths, by the operator's `which` (the loft side's `crt::W_*`), each calling
  * that operator's own runtime routine as the C generator emits it: 0 OpGetInt4/OpSetInt4,
  * 1 OpGetByte/OpSetByte, 2 the Nullable byte, 3 OpGetShort/OpSetShort, 4 the Raw short,

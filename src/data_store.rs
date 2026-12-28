@@ -347,6 +347,10 @@ pub(crate) const VAR_JOIN_MOVED: u32 = 87;
 /// `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
 /// the loft port's link re-aim follows a `&` vector-field link by it (@C191).
 pub(crate) const VAR_AMP_CONTAINER_LINK: u32 = 88;
+/// `@FR-N-Shape` — a `text?` local promoted to the return buffer
+/// (`Function::is_nullable_text_buffer`): it may be absent though its type is a plain `text`.
+/// Both C writers read it (loft#3310).
+pub(crate) const VAR_NULLABLE_BUFFER: u32 = 89;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -1900,6 +1904,7 @@ mod tests {
             pos(ids.variable, "amp_container_link"),
             VAR_AMP_CONTAINER_LINK
         );
+        assert_eq!(pos(ids.variable, "nullable_buffer"), VAR_NULLABLE_BUFFER);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
         assert_eq!(pos(ids.variable, "place_literals"), VAR_PLACE_LITERALS);

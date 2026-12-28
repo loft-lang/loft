@@ -103,7 +103,7 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
 // binds at this `if`'s own scope is split and pre-inited here, so both arms name one variable
 // declared before the `if` (loft#1691).
 #long "inherited"
-pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> ir::Node {
+pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::Node, f_val: ir::Node, f: ir::Function, is_place: boolean) -> ir::Node {
   pre_inits: vector<integer> = [];
   find_first_ref_vars(s, t_val, f, pre_inits);
   find_first_ref_vars(s, f_val, f, pre_inits);
@@ -178,6 +178,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   now_before = scope_scan::tmap_copy(s.tuple_member_now);
   cond_before = s.cond_in_scope;
   s.cond_in_scope = true;
+  s.place_operand = is_place;
   scanned_true = scope_scan::scan(s, b, t_val, f);
   owned_after_true = scope_scan::copy_ints(s.owned_refs);
   backing_after_true = scope_scan::vlist_copy(s.construction_backing);
@@ -193,6 +194,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   s.tuple_call_mint += mints_before;
   s.tuple_member_now.clear();
   s.tuple_member_now += now_before;
+  s.place_operand = is_place;
   scanned_false = scope_scan::scan(s, b, f_val, f);
   s.cond_in_scope = cond_before;
   scope_scan::retain_same(s.owned_refs, owned_after_true);

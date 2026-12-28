@@ -27,7 +27,7 @@ use binds;
 // `is_return` is true for the body block of a non-void function: its frees happen before the tail
 // expression returns.
 #long "inherited"
-pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_return: boolean) -> vector<ir::Node> {
+pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_return: boolean, is_place: boolean) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   at_end: vector<ir::Node> = [];
   s.fnref_depth += 1;
@@ -148,6 +148,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
         _ => {}
       }
     }
+    s.place_operand = is_place && i + 1 == len(ops);
     sv = scope_scan::scan(s, b, v, f);
     s.pending_fkeep = outer_fkeep;
     s.keep_build_target = outer_target;

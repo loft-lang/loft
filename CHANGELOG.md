@@ -990,6 +990,43 @@ release refuses it and says so, rather than reading it wrong.
 **A library's own type may have a name the standard library uses, wherever it is named.**  In a library,
 `fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
 Euler's number.  The same text as a program was accepted, and now the library is too.
+
+**Adding to a text field costs what is added.**  `doc.out += "line"` read the whole text, added to a
+copy of it and wrote it back, so a text built from many small additions took longer for each one.  It
+now writes the addition behind the text that is there, on every way of running (#3297).
+
+**A `+=` writes the place you named.**  In `rows[i].name += f(i)`, where `f` moves `i`, the text went
+to the row `i` named afterwards; a list of records added or assigned that way was lost.  The place
+is settled before the right side runs, for every kind of place and every such operator (#3307).
+
+**An append keeps what its own values append.**  In `b.recs += [Item { n: f() }]`, where `f` is a
+closure that adds to `b.recs` as well, or a function handed a second name of the list, the elements
+were written over each other or lost.  Every value is made before the list grows, so both additions
+are there (#3001).  An append whose values call a function value no longer copies the whole list
+each time.
+
+**A number, a character or a record added to a text is not dropped.**  `row.note += 5` did nothing
+where `note` is a `text?`, `pair.0 += 5` left the text of a tuple empty, and a number added to a
+text that a closure writes crashed (#3308).
+
+**A formatted value added to an absent text leaves it absent.**  `t: text? = null; t += "{n}"` gave
+the number alone, where `t += "x"` and `t = t + "{n}"` gave null (#3310).
+
+**A `&` link reaches the list it names, whatever its index does.**  `p = &rows[f(0)]` was a link
+into a copy where `f` is a function value, or a function that writes `rows`: what you wrote through
+`p` was lost.  The same held for an argument taken by `&` and for a function that answers `-> &T`
+(#3305).  With a statement or a record literal inside the index, `p` was a plain copy, and a copy
+made in there was a link that changed the list it came from (#3315).
+
+**A lambda that answers a list from a branch answers the arm that ran.**  `if c { x } else { y }`
+as the last value of a `fn(c: boolean) -> vector<integer> { … }` gave a wrong or an empty list with
+`--native`, and `if c { [7] } else { b.v }`, with `b` a record of the lambda, an empty one on every
+way of running (#3312).
+
+**A link to a text field can be written with its type.**  `l: &text = &row.name` was refused with
+`Expect token ;`.  A link to a `text?` keeps its `?`, so a null stored through it no longer warns
+(#3311).
+
 **A generic with `vector<T?>` keeps an absent element apart from a present one.**  `v[i] = null` and
 `v += [null]` in it wrote a zero, a record of zeros or bytes of another element, and a compiled program
 could refuse to build.  Each instance now stores and reads what `vector<integer?>`, `vector<R?>` or
@@ -1193,6 +1230,11 @@ function says (#3259).
 **A free function chosen by variant can be called beside a nullable argument.**  With
 `fn put(a: A, p: P?)` and `fn put(b: B, p: P?)`, `put(w, p)` with `p: P?`, and `put(w, null)`, were
 refused, where `w.put(p)` was accepted; all three now choose by the variant of `w`.
+
+**A list literal before `??` is the value.**  `x = [a, a] ?? d` stopped the interpreter and was
+refused by `--native`, `x = [x[0], 5] ?? d` kept only the old items, and `[a, a] ?? null` was an
+empty list.  A `?? return`, a `?? panic(…)` or a `!` after a literal stopped the interpreter, and
+so did a literal for a keyed collection (#3253).
 
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the

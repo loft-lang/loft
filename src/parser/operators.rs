@@ -483,15 +483,13 @@ impl Parser {
     }
 
     /// The appends a text compound `place += code` makes on its work text `var_nr` — the
-    /// one spelling the getter place and the deferred field place share.
-    fn text_append_ops(&mut self, code: &Value, tp: &Type, var_nr: u16) -> Vec<Value> {
+    /// one spelling the getter place, the deferred field place, a tuple's text and a closure's
+    /// text share.
+    pub(super) fn text_append_ops(&mut self, code: &Value, tp: &Type, var_nr: u16) -> Vec<Value> {
         if let Value::Insert(cd) = code {
             cd.clone()
         } else if Self::appends_rendering(tp) {
-            match self.append_rendering(var_nr, tp, code) {
-                Value::Insert(parts) => parts,
-                _ => Vec::new(),
-            }
+            self.append_rendering(var_nr, tp, code)
         } else if *tp == Type::Character {
             vec![self.cl("OpAppendCharacter", &[Value::Var(var_nr), code.clone()])]
         } else {
@@ -623,7 +621,7 @@ impl Parser {
         } else if self.format_append_in_place(var_nr, code, false) {
             // `@FR-R-FormatAppend` — the format's parts are written into the destination.
         } else if Self::appends_rendering(tp) {
-            *code = self.append_rendering(var_nr, tp, code);
+            *code = Value::Insert(self.append_rendering(var_nr, tp, code));
         } else if *tp == Type::Character {
             *code = self.cl("OpAppendCharacter", &[Value::Var(var_nr), code.clone()]);
         } else {
@@ -5393,6 +5391,13 @@ impl Parser {
         exit: Value,
     ) {
         let ret_stmt = exit;
+        // `@FR-N-Coal` (loft#3253): a collection literal is present, so the exit never runs.
+        if Self::is_collection_literal(code, lhs_type) {
+            let unused = self.create_unique("ncr", lhs_type.peel_rewritten());
+            self.vars.set_skip_free(unused);
+            *ctp = lhs_type.clone();
+            return;
+        }
         // { tmp = lhs; if (tmp == null) { <exit>; }; tmp }
         //
         // loft#2298 — a plain VARIABLE is tested and answered as itself: reading it twice has
@@ -6019,15 +6024,18 @@ impl Parser {
             // `OpFreeText(_ncc_N)` at block-scope exit (interpret side, see
             // `src/scopes.rs::get_free_vars`), so the present-path Str's
             // backing String outlives the block.
-            let tmp = self.create_unique("_ncc", lhs_type);
-            // `@FR-N-Coal` (loft#3248): a record that is present by its form is the value, and
-            // its default is never run.  Held in the temporary beside its own buffer, it had two
-            // owners, and the bind released it twice.  A keyed collection is the same.
-            if (matches!(
-                lhs_type.base(),
+            let tmp = self.create_unique("_ncc", lhs_type.peel_rewritten());
+            // `@FR-N-Coal` (loft#3248): a record, a keyed collection or a vector that is present by
+            // its form is the value, and its default is never run.  Held in the temporary beside
+            // its own buffer, a record had two owners, and the bind released it twice; a vector
+            // literal built straight into the name it is bound to left the temporary no value
+            // (loft#3253).
+            if ((matches!(
+                lhs_type.peel_rewritten().base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
-            ) || crate::data::is_keyed(lhs_type))
-                && Self::is_never_absent(code)
+            ) || crate::data::is_keyed(lhs_type.peel_rewritten()))
+                && Self::is_never_absent(code))
+                || Self::is_collection_literal(code, lhs_type)
             {
                 self.vars.set_skip_free(tmp);
                 self.convert(code, lhs_type, &result_type);
@@ -6323,8 +6331,28 @@ impl Parser {
     /// `?? return`, a `?? break` or a `?? panic(…)` has already asked about (the "ncr" block)?
     /// Anything else answers no, which keeps the test and the default.
     fn is_never_absent(code: &Value) -> bool {
-        matches!(code.unspan(), Value::Block(bl)
-            if matches!(bl.name, "ncr" | "Object" | "EnumUnitLit"))
+        match code.unspan() {
+            Value::Block(bl) => matches!(bl.name, "ncr" | "Object" | "EnumUnitLit"),
+            _ => false,
+        }
+    }
+
+    /// `@FR-N-Coal` (loft#3253) — is this `??` or `!` subject a vector or a keyed collection
+    /// that is present by its form: a literal, a comprehension, or one a discharge has already
+    /// asked about?  A literal bound to a name is built straight into that name (an `Insert`)
+    /// and answers no value a temporary could hold.  Any other form keeps the test.
+    fn is_collection_literal(code: &Value, tp: &Type) -> bool {
+        let tp = tp.peel_rewritten().base();
+        if !crate::data::is_collection(tp) {
+            return false;
+        }
+        match code.unspan() {
+            // A keyed discharge has an owner of its own, which the `??` must still name.
+            Value::Block(bl) if bl.name == "ncr" => matches!(tp, Type::Vector(_, _)),
+            Value::Block(bl) => matches!(bl.name, "Vector" | "Vector comprehension"),
+            Value::Insert(_) => true,
+            _ => false,
+        }
     }
 
     /// Does this `??` subject deliver a RECORD store the frame must own?

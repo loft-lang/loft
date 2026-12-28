@@ -14,6 +14,8 @@ use ir;
 use scope_fn;
 use scope_args;
 use scope_scan_set;
+use scope_text_append;
+use ir_vr_shape;
 
 struct CallRec {
   callee: integer,
@@ -72,6 +74,10 @@ pub fn admit(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<i
   }
   lo = safe_params(b, fresh, settled, replace, escaped, calls, false);
   hi = safe_params(b, fresh, settled, replace, escaped, calls, true);
+  // `@FR-H-TextAppend`: the operator, and what a `+=`'s right side may do.
+  append = if (env_variable("LOFT_NO_TEXT_APPEND") ?? "0") == "0" { scope_fn::def_nr(b, "OpSetTextAppend") } else { -1 };
+  read = scope_fn::def_nr(b, "OpGetText");
+  quiet: vector<boolean> = [];
   for g in fresh {
     if !(settled[g] ?? false) {
       continue;
@@ -80,7 +86,8 @@ pub fn admit(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<i
     if !any_call(d.code[0]!, replace) {
       continue;
     }
-    at = Site { fn_nr: g, lo: lo, hi: hi, replace: replace, set: set, undecided: false };
+    tails: vector<integer> = if append < 0 || read < 0 { [] } else { scope_text_append::accepted(b, g, read, replace, set, quiet) };
+    at = Site { fn_nr: g, lo: lo, hi: hi, replace: replace, set: set, append: append, tails: tails, undecided: false };
     code = visit(b, d.code[0]!, false, at, d.variables);
     if at.undecided {
       unsettled += [g];
@@ -97,6 +104,9 @@ struct Site {
   hi: vector<integer>,
   replace: integer,
   set: integer,
+  append: integer,
+  // The work texts that hold only what a `+=` adds (`scope_text_append::accepted`).
+  tails: vector<integer>,
   undecided: boolean
 }
 
@@ -169,7 +179,11 @@ fn visit(b: ir::Bundle, n: ir::Node, u: boolean, at: Site, f: ir::Function) -> i
         out += [visit(b, a, held, at, f)];
         held = held || borrows_text(b, a, f);
       }
-      ir::NdCall { def_nr: d, args: out }
+      if (def_nr == at.replace || def_nr == at.set) && len(args) == 3 && at.tails.contains(ir_vr_shape::var_of(args[2]!)) {
+        ir::NdCall { def_nr: at.append, args: out + [ir::NdBoolean { b: d == at.replace }] }
+      } else {
+        ir::NdCall { def_nr: d, args: out }
+      }
     },
     NdBlock { block } => {
       bl = block[0];
@@ -181,7 +195,7 @@ fn visit(b: ir::Bundle, n: ir::Node, u: boolean, at: Site, f: ir::Function) -> i
       bl.operators = [for x in bl.operators { visit(b, x, u, at, f) }];
       ir::NdLoop { block: [bl] }
     },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: visit(b, inner, u, at, f) },
+    NdSet { var, inner } => if at.tails.contains(var) { ir::NdSet { var: var, inner: ir::NdText { s: "" } } } else { ir::NdSet { var: var, inner: visit(b, inner, u, at, f) } },
     NdReturn { inner } => ir::NdReturn { inner: visit(b, inner, u, at, f) },
     NdDrop { inner } => ir::NdDrop { inner: visit(b, inner, u, at, f) },
     NdYield { inner } => ir::NdYield { inner: visit(b, inner, u, at, f) },
@@ -233,7 +247,7 @@ fn borrows_text(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
 }
 
 // The variable a place is rooted at; -1 for none.
-fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
+pub fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdVar { n: v } => v,
     _ => scope_scan_set::projection_root_var(b, n)
@@ -244,7 +258,7 @@ fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
 // cycles.  A text
 // variable is no borrow on this walk: a local `text` is an owned copy, and the native slices
 // that borrow a store's text (`@FR-R-TextBorrow`) are declined where a release can run.
-fn owner_of(f: ir::Function, v: integer) -> integer {
+pub fn owner_of(f: ir::Function, v: integer) -> integer {
   at = v;
   n = scope_fn::count(f);
   for i in 0..n + 1 {

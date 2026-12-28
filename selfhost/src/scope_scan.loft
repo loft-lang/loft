@@ -316,7 +316,8 @@ pub struct Scopes {
   // The closure records a statement's prefix releases, which the rebuild's own snapshot skips:
   // one release per displaced record (`@FR-L-CapRebind`).  And the `_place` operand flag: the
   // call `scan_args` enters next addresses the live vector of a write, so its operand is not
-  // copied (loft#2578).
+  // copied (loft#2578).  Set over a branch, a block or a `return` it goes to the value that node
+  // answers (`scan_inner`), and to nothing else in it.
   pub prefix_released: vector<integer>,
   pub place_operand: boolean,
   // The fn-ref locals bound in each open `convert` (`fnref_bound`, a stack of sets): entries
@@ -1324,6 +1325,12 @@ fn respelled_group_write(s: Scopes, b: ir::Bundle, elm_in: integer, value: ir::N
 }
 
 pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ir::Node {
+  // `@FR-B-Ref-Write` — a place is the place of whatever answers it: the mark goes on to the
+  // arms of a branch, the tail of a block and the operand of a `return`.
+  is_place = !(val is NdCall) && s.place_operand;
+  if is_place {
+    s.place_operand = false;
+  }
   // @PLN239 P4 S5 — a bound move's let-go (`scope_fn::LET_GO`): the local handed its store
   // to the callee and lets it go with a bare null, which releases nothing.  No re-init and no
   // rebind; the local is in scope, so each null is spelled as this pass now names the local.
@@ -1476,7 +1483,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       scope_scan_set::pre_arm_loop_literal_buffers(s, b, lp, f);
       scope_args::pre_make_loop_arm_lifts(s, b, lp, f);
       pre_home_loop_text_tails(s, lp, f);
-      ls = scope_convert::convert(s, b, lp, f, false);
+      ls = scope_convert::convert(s, b, lp, f, false, false);
       owned_after_body = copy_ints(s.owned_refs);
       s.owned_refs.clear();
       s.owned_refs += owned_before;
@@ -1499,7 +1506,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       exit_scope(s);
       ir::NdLoop { block: [ir::Block { name: lp.name, operators: ls, result: [ir::TyVoid], scope: scope, var_size: 0 }] }
     },
-    NdIf { cond, t, f: fv } => scope_branches::scan_if(s, b, cond, t, fv, f),
+    NdIf { cond, t, f: fv } => scope_branches::scan_if(s, b, cond, t, fv, f, is_place),
     NdBreak { n: lv } => {
       ls = scope_get_free_vars::get_free_vars(s, b, f, s.loops[len(s.loops) - lv - 1] ?? 0, ir::TyVoid, scope_fn::NONE, scope_free_vars::no_delivery());
       if len(ls) == 0 {
@@ -1521,6 +1528,8 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     NdReturn { inner } => {
       here = scope_store_flow::at_return(s.flow_edges, s.flow_ats, s.flow_rets, s.flow_ret_values, s.flow_count, s.returns_seen, inner);
       s.returns_seen += 1;
+      // `@FR-B-RefType-Return` — a `-> &T` function answers the place itself.
+      s.place_operand = b.data.definitions[s.d_nr]!.returned_ref;
       expr = scan(s, b, inner, f);
       ret = b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid;
       outer = s.flow_here;
@@ -1529,7 +1538,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       s.flow_here = outer;
       ir::NdInsert { items: ls }
     },
-    NdBlock { block } => scan_block(s, b, block[0], f),
+    NdBlock { block } => scan_block(s, b, block[0], f, is_place),
     NdCall { def_nr, args } => {
       rwc = respelled_group_write(s, b, -1, val, f);
       if rwc != null {
@@ -1550,7 +1559,14 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       ops += [call];
       ir::NdInsert { items: ops }
     },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { scan(s, b, x, f) }] },
+    NdInsert { items } => {
+      out: vector<ir::Node> = [];
+      for x in items {
+        s.place_operand = is_place && x#last;
+        out += [scan(s, b, x, f)];
+      }
+      ir::NdInsert { items: out }
+    },
     NdDrop { inner } => {
       // `@FR-O-Complete` — a discarded branch: the arm that ran made the value, so each arm's
       // answer gets its owner here, as a branch in an argument's place does.
@@ -1612,6 +1628,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     NdFnRef { def_nr, var: clos, t } => ir::NdFnRef { def_nr: def_nr, var: if clos == scope_fn::NONE { clos } else { mapped(s, clos) }, t: t },
     NdYield { inner } => ir::NdYield { inner: scan(s, b, inner, f) },
     NdSpan { pos, inner } => {
+      s.place_operand = is_place;
       scanned = scan(s, b, inner, f);
       lift_preamble = match scanned {
         NdInsert { items } => {
@@ -1635,7 +1652,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
 
 // The `Value::Block` arm of `scan_inner`.
 #long "inherited"
-fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::Node {
+fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_place: boolean) -> ir::Node {
   // (Where the captures keep what they matched, `scope_capture_keep` dropped the write backs past
   // the new value, and these stay.)
   if bl.name == "text_mirror" && len(bl.operators) == 1 && !scope_capture_keep::enabled() {
@@ -1765,7 +1782,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   if hoisted_ref >= 0 {
     set_scope_of(s, hoisted_ref, scope);
   }
-  ls = scope_convert::convert(s, b, bl, f, is_body_return);
+  ls = scope_convert::convert(s, b, bl, f, is_body_return, is_place || (is_body_return && b.data.definitions[s.d_nr]!.returned_ref));
   if is_read {
     s.read_blocks = s.read_blocks[..len(s.read_blocks) - 1];
   }
