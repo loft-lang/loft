@@ -10760,7 +10760,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && self.vars.is_argument(*x),
             Value::Call(d, _) => {
-                crate::use_analysis::names_a_place(&self.data, *d)
+                (crate::use_analysis::names_a_place(&self.data, *d) && !self.reads_built_store(e))
                     || (matches!(self.data.def(*d).def_type, DefType::Function)
                         && crate::use_analysis::may_return_a_borrow(&self.data, *d))
             }
@@ -10819,8 +10819,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && !self.vars.label(*x).starts_with('_'),
             Value::TupleGet(b, _) => *b < self.vars.count(),
-            Value::Call(d, _) => crate::use_analysis::names_a_place(&self.data, *d),
+            Value::Call(d, _) => {
+                crate::use_analysis::names_a_place(&self.data, *d) && !self.reads_built_store(e)
+            }
             _ => false,
+        })
+    }
+
+    /// Does the projection `v` read out of the store a list literal, or a copy, built for
+    /// itself (`_vec_1 = OpGetField(__vdb_1, 0, …)`)?  What it answers is the value just made,
+    /// no place something else names, so a tuple member takes it as it is (`@FR-T-Cons`).
+    fn reads_built_store(&self, v: &Value) -> bool {
+        crate::use_analysis::view_source_place(&self.data, v).is_some_and(|(root, _)| {
+            root < self.vars.count() && self.vars.label(root).starts_with("__vdb_")
         })
     }
 
