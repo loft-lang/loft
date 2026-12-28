@@ -871,6 +871,14 @@ fn slice_through_temp(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::
   ir::NdInsert { items: items }
 }
 
+// A slice bound to `v`, a local that shares another vector's store (`b = &a; b = a[1..3]`): cut in
+// place where it is a slice of `v` itself, else made apart (`@FR-B-Ref-Write`).
+pub fn slice_into_linked(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? {
+  elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+  subj = match x.code { NdIter { create } => create, _ => ir::NdNull };
+  if keeps_range(e, vars, v, subj, elem) { slice_copy(e, vars, v, x) } else { slice_through_temp(e, vars, v, x) }
+}
+
 // `slice_null_flag`: the `_slice_null_N` a slice's prelude sets where a nullable bound is null,
 // or -1.
 pub fn slice_null_flag(vars: el_vars::Vars, x: Ex) -> integer {
