@@ -1864,6 +1864,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       early_store = literal_store(e, vars, v, r);
     }
     rec_reads_dest = false;
+    rec_may_write = false;
     rec_write_idxs: vector<integer> = [];
     for it in order {
       // An item that is no literal (`build_vector_list`'s record arm): copied into its element.
@@ -1874,6 +1875,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           mx = xs[it#index]!;
           if el_ir::reads_var(mx.code, v) {
             rec_reads_dest = true;
+            rec_may_write = rec_may_write || hands_to_writer(e, mx.code, v);
           }
           // (A `null` item of a `vector<E?>` copies the null sentinel into its element.)
           mxn = mx.tp is TyNull || el_ir::unspan(mx.code) is NdNull || match el_ir::unspan(mx.code) { NdCall { def_nr: mnd, args: mna } => len(mna) == 0 && el::def(e, mnd).name == "OpNullRefSentinel", _ => false };
@@ -1899,6 +1901,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
         if el_ir::reads_var(xs[it#index]!.code, v) {
           rec_reads_dest = true;
+          rec_may_write = rec_may_write || hands_to_writer(e, xs[it#index]!.code, v);
         }
         copy = el_ex_link::record_item_copy(e, vars, elm, rd, xs[it#index]!);
         if copy == null {
@@ -1952,12 +1955,21 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         if op#index >= 2 {
           if el_ir::reads_var(op, v) {
             rec_reads_dest = true;
+            rec_may_write = rec_may_write || hands_to_writer(e, op, v);
           }
           rec_write_idxs += [len(ls)];
           ls += [op];
         }
       }
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+    }
+    // `literal_part_may_write_destination` (`@FR-E-Asgn-Compound`): an item that may WRITE the vector the
+    // literal replaces or grows is no read a snapshot carries, so the literal is built apart.
+    binds_anew = !append && has_store && !value && !vars.vars[v].argument;
+    grows = append && v >= 0 && own_out < 0 && !append_init_store;
+    if (binds_anew || grows) && !e.first_pass && rec_reads_dest
+      && (rec_may_write || (binds_anew && len([for wi in rec_write_idxs if sets_var(ls[wi]!, v) { 1 }]) > 0)) {
+      return whole_apart(e, vars, v, in_t, r, ls, rec_write_idxs, old_staged_len, elm, append, dest);
     }
     if append && v >= 0 && own_out < 0 && !e.first_pass && rec_reads_dest {
       srow_app = el_ex_vector::append_row(e, in_t);
@@ -1972,34 +1984,6 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
       asnap2 = literal_store(e, vars, asrc2, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: asrc2 }, w, ir::NdInt { n: srow_app }])];
       ls = ls[..old_staged_len] + asnap2 + ls[old_staged_len..];
-    }
-    // `literal_part_may_write_destination` (`@FR-E-Asgn-Compound`): an item that may WRITE the vector the
-    // literal replaces is no read a snapshot carries, so the literal is built apart and bound whole.
-    writes_dest = !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest
-      && len([for wi in rec_write_idxs if sets_var(ls[wi]!, v) || hands_to_writer(e, ls[wi]!, v) { 1 }]) > 0;
-    if writes_dest {
-      // `@FR-O-Detach` — in a loop the buffer built in here is the store `v` was left naming by
-      // the pass before, and the build's mint empties it: the items read a copy taken first.
-      reading = [for wi in rec_write_idxs { ls[wi]! }];
-      outer_replaced = vars.assign_target;
-      outer_replaces = vars.bind_rhs;
-      vars.assign_target = v;
-      vars.bind_rhs = true;
-      before = el_ex_loop::loop_build_snapshot(e, vars, reading);
-      vars.assign_target = outer_replaced;
-      vars.bind_rhs = outer_replaces;
-      for wi in rec_write_idxs {
-        ls[wi] = reading[wi#index]!;
-      }
-      apart = el_vars::create_unique(vars, "vec", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
-      el_vars::set_defined(vars, apart);
-      store = literal_store(e, vars, apart, r);
-      built = [for op in ls if op#index >= old_staged_len { if rec_write_idxs.contains(op#index) { op } else { rename_reads(op, v, apart) } }];
-      el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), [apart]));
-      apart_t = el_vars::tp(vars, apart);
-      whole = el_ir::v_block(staged + before + store + built + [ir::NdVar { n: apart }], apart_t, "Vector");
-      el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), el_types::deps(apart_t)));
-      return Built { x: ex(el_ir::v_set(v, whole), ir::TyVoid), items: [], elem: in_t };
     }
     if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest {
       rsnap = rebind_snapshot(e, vars, v, in_t, r, ls, rec_write_idxs);
@@ -2018,6 +2002,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     at = ir::NdVar { n: elm };
     // The ops that fill an element, apart from the ones that make and finish it in `w`.
     fills: vector<integer> = [];
+    // …and whether one may write the vector: a copied item is judged by what it copies.
+    nested_may_write = false;
+    copied_items: vector<integer> = [];
     for it in items {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
@@ -2058,11 +2045,21 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           return refused_build();
         }
         fills += [len(ls)];
+        copied_items += [len(ls)];
+        nested_may_write = nested_may_write || (el_ir::reads_var(nx.code, v) && hands_to_writer(e, nx.code, v));
         ngive = el_ex_link::gives_away_its_store(e, nx.code, vars: vars);
         ncopy = el::cl(e, "OpCopyRecord", [nx.code, at, ir::NdInt { n: ivt + 16384 + (if ngive { 32768 } else { 0 }) }]);
         ls += [if in_t is TyOptional && nx.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [nx.code]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), ncopy) } else { ncopy }];
       }
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+    }
+    for fi in fills {
+      if !copied_items.contains(fi) && el_ir::reads_var(ls[fi]!, v) && hands_to_writer(e, ls[fi]!, v) {
+        nested_may_write = true;
+      }
+    }
+    if nested_may_write && !e.first_pass && ((!append && has_store && !value && !vars.vars[v].argument) || (append && v >= 0 && own_out < 0 && !append_init_store)) {
+      return whole_apart(e, vars, v, in_t, r, ls, fills, old_staged_len, elm, append, dest);
     }
     // `@FR-I-Comp`, `@FR-O-Detach`: a literal replacing the local it reads reads what the local
     // held when the statement began.
@@ -2478,6 +2475,46 @@ fn link_value(e: el::El, set: ir::Node) -> ir::Node {
     NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpSetChildRec" && len(args) == 3 && el_ir::unspan(args[1]!) is NdCall { args[1]! } else { ir::NdNull },
     _ => ir::NdNull
   }
+}
+
+// A literal whose items may write the vector `v` it replaces or grows, built in a buffer of its own
+// (`@FR-E-Asgn-Compound`): `ops` fill it, those at `item_ops` as the items were written and every
+// other one, from `lead` on, aimed at the buffer; `v` is then bound to it, or takes its elements.
+fn whole_apart(e: el::El, vars: el_vars::Vars, v: integer, in_t: ir::TypeT, r: VecRows, ops: vector<ir::Node>, item_ops: vector<integer>, lead: integer, elm: integer, append: boolean, dest: ir::Node) -> Built {
+  reading = [for wi in item_ops { ops[wi]! }];
+  before: vector<ir::Node> = [];
+  if !append {
+    // `@FR-O-Detach` — in a loop the buffer built in here is the store `v` was left naming by
+    // the pass before, and the build's mint empties it: the items read a copy taken first.
+    outer_replaced = vars.assign_target;
+    outer_replaces = vars.bind_rhs;
+    vars.assign_target = v;
+    vars.bind_rhs = true;
+    before = el_ex_loop::loop_build_snapshot(e, vars, reading);
+    vars.assign_target = outer_replaced;
+    vars.bind_rhs = outer_replaces;
+  }
+  apart = el_vars::create_unique(vars, "vec", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+  el_vars::set_defined(vars, apart);
+  whole = ops[..lead] + before + literal_store(e, vars, apart, r);
+  next_item = 0;
+  for op in ops[lead..] {
+    if next_item < len(item_ops) && item_ops[next_item]! == op#index + lead {
+      whole += [reading[next_item]!];
+      next_item += 1;
+    } else {
+      whole += [rename_reads(op, v, apart)];
+    }
+  }
+  el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), [apart]));
+  apart_t = el_vars::tp(vars, apart);
+  block = el_ir::v_block(whole + [ir::NdVar { n: apart }], apart_t, "Vector");
+  if append {
+    target = if dest is NdNull { ir::NdVar { n: v } } else { dest };
+    return Built { x: ex(el::cl(e, "OpAppendVector", [target, block, ir::NdInt { n: el_ex_vector::append_row(e, in_t) }]), ir::TyVoid), items: [], elem: in_t };
+  }
+  el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), el_types::deps(apart_t)));
+  Built { x: ex(el_ir::v_set(v, block), ir::TyVoid), items: [], elem: in_t }
 }
 
 // `snapshot_read_destination` for a literal that replaces the local `v` it reads: the ops that copy
@@ -2937,7 +2974,7 @@ pub fn hands_place_to_writer(e: el::El, n: ir::Node, place: ir::Node) -> boolean
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
       body = d.code[0] ?? ir::NdNull;
-      if !((body is NdNull && (d.rust != "" || starts_with(d.name, "Op"))) || d.purity == 1) {
+      if !((body is NdNull && (d.rust != "" || d.name == "OpGetRecord")) || d.purity == 1) {
         for a in args {
           if (el_ex_place::contains_place_node(e, a, place) || place_prefix(e, a, place)) && (a#index >= len(d.attributes) || !d.attributes[a#index].value_const) {
             return true;
@@ -3020,7 +3057,9 @@ pub fn place_prefix(e: el::El, given: ir::Node, place: ir::Node) -> boolean {
 
 // `snapshot_read_destination`'s `writes`: does `n` hand the vector `v` to a call that is
 // neither primitive nor `#pure`, in an argument at a parameter that is not `const`
-// (`value_const`, @C124), or to a call through a function value?
+// (`value_const`, @C124), or to a call through a function value?  (An operator whose body only the
+// generators write may write what it is given, `OpAppendText` among them; of those a keyed lookup
+// alone is known to read.)
 pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(n) {
     NdCallRef { args: cra } => {
@@ -3034,7 +3073,7 @@ pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
       body = d.code[0] ?? ir::NdNull;
-      if !((body is NdNull && (d.rust != "" || starts_with(d.name, "Op"))) || d.purity == 1) {
+      if !((body is NdNull && (d.rust != "" || d.name == "OpGetRecord")) || d.purity == 1) {
         for a in args {
           if el_ir::reads_var(a, v) && (a#index >= len(d.attributes) || !d.attributes[a#index].value_const) {
             return true;
