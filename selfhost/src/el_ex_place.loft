@@ -1086,7 +1086,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       SStructLit { name: ln, fields: lf } => { lfs = lf; lvd = el::def_nr(e, ln); },
       _ => {}
     }
-    lroot = place_root(e, el_ir::unspan(p.code));
+    // (A captured `E?`'s cell is reached through the closure, which a place's root does not name.)
+    lroot = if closure_field(e, lit_recv) { e.closure_var } else { place_root(e, el_ir::unspan(p.code)) };
     // (`variant_reads_place`: an out-of-line field whose value views the place — a match binding
     // of the element being rewritten — takes the copy road below, built apart.)
     lreads = false;

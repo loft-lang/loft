@@ -1351,14 +1351,14 @@ pub fn in_claim_order(v: Vars, refs: vector<integer>) -> vector<integer> {
 // refs that open a body in the order this pass claimed each, where a number can follow which callees
 // the first pass had read.  A buffer's place in the release sweep is its init's.  Each init is put
 // at the front, so they stand in reverse claim order; a ref never claimed stands by where the body
-// first uses it.
+// first uses it.  A value the body stages first stays where it was written (`@FR-F-Order`).
 pub fn order_head_inits(v: Vars, ops: vector<ir::Node>) -> vector<ir::Node> {
   if !el_ir::renumbers_vars() {
     return ops;
   }
   heads: vector<integer> = [];
   for op in ops {
-    r = match op { NdSet { var, inner: _ } => var, _ => -1 };
+    r = match op { NdSet { var, inner } => if inner is NdNull { var } else { -1 }, _ => -1 };
     if r < 0 || !v.work_refs.contains(r) {
       break;
     }

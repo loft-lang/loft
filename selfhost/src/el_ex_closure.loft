@@ -3022,7 +3022,7 @@ pub fn box_nested_capture_attrs(e: el::El, vars: el_vars::Vars, parent: integer)
     if v >= 0 && (el_vars::tp(vars, v) is TyRefVar) {
       continue;
     }
-    held_rec = if v >= 0 && el_cell::nullable_record(e, el_vars::tp(vars, v)) { el_cell::cell_name(e, el_vars::tp(vars, v)) } else { "" };
+    held_rec = record_cell_name(e, vars, v);
     if held_rec != "" {
       share_record_cell(e, direct_lambdas(e, vars) + nested, nm, el::made_nr(e, held_rec));
     }
@@ -3038,6 +3038,23 @@ pub fn box_nested_capture_attrs(e: el::El, vars: el_vars::Vars, parent: integer)
       if cd >= 0 {
         e.b.data.definitions[nr].attributes[na].typedef = [ir::TyReference { n: cd, dep: if el_ex_proof::writes_capture(e, nl, nm) { [el_types::MARKER] } else { [] } }];
       }
+    }
+  }
+}
+
+// The cell a captured nullable record `v` of the body being elaborated takes, "" where it takes none.
+fn record_cell_name(e: el::El, vars: el_vars::Vars, v: integer) -> text {
+  if v >= 0 && el_cell::nullable_record(e, el_vars::tp(vars, v)) { el_cell::cell_name(e, el_vars::tp(vars, v)) } else { "" }
+}
+
+// The closures `parent` builds itself share its record cells before their owner slots are given
+// (`el_definitions::add_capture_owner_slots`): a cell is no record the closure could own.
+pub fn share_record_cells(e: el::El, vars: el_vars::Vars, parent: integer) {
+  for sb in el::def(e, parent).scalars_to_box {
+    v = el_vars::program_var(vars, sb.name);
+    held_rec = record_cell_name(e, vars, v);
+    if held_rec != "" {
+      share_record_cell(e, direct_lambdas(e, vars), sb.name, el::made_nr(e, held_rec));
     }
   }
 }
