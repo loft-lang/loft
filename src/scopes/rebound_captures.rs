@@ -15,8 +15,8 @@
 
 use crate::data::{Data, DefType, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
-use std::collections::BTreeMap;
 use crate::variables::Function;
+use std::collections::BTreeMap;
 
 /// One capture of a rebound local: the record local that holds it and the slot's offset.
 #[derive(Clone, Copy, PartialEq, Eq)]

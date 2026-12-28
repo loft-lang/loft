@@ -2134,10 +2134,7 @@ impl FnWriter<'_> {
             .map(|v| self.var(v as u16))
             .collect();
         // The texts a tuple local owns.
-        for &v in order
-            .iter()
-            .filter(|&&v| !self.params[v] && !self.links[v])
-        {
+        for &v in order.iter().filter(|&&v| !self.params[v] && !self.links[v]) {
             if let CType::Tuple(id) = self.shapes[v] {
                 self.tuple_text_leaves(&self.var(v as u16), id, &mut texts);
             }
