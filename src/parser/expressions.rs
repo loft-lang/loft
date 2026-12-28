@@ -11035,16 +11035,16 @@ use a separate collection or add after the loop"
             return (!self.addressing_has_effects(target)).then(Vec::new);
         };
         let d = *d;
-        if !crate::use_analysis::is_projection_op(&self.data, d) {
+        if !crate::use_analysis::names_a_place(&self.data, d) {
             return (!self.addressing_has_effects(target)).then(Vec::new);
         }
-        let name = self.data.def(d).name().to_string();
+        let index_at = super::vectors::element_index_arg(self.data.def(d).name());
         let mut sets = self.lift_index_temps_where(args.first_mut()?, lifts)?;
         for (k, arg) in args.iter_mut().enumerate().skip(1) {
             if !lifts(self, arg) {
                 continue;
             }
-            if !(name == "OpGetVector" && k == 2) {
+            if Some(k) != index_at {
                 return None;
             }
             let tmp = self.create_unique("_index", &crate::data::I32);
