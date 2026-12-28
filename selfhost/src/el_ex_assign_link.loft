@@ -256,7 +256,9 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
       }
     }
   }
-  if e.p.nodes[rhs] is SVecLit && !reads_vec_place && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
+  // (The first pass builds a literal that reads the place through it as well: its own buffer is
+  // the second pass's.)
+  if e.p.nodes[rhs] is SVecLit && (!reads_vec_place || (e.first_pass && is_refvar_vec)) && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
     el_vars::drop_use(vars, v);
     app = el_ex_literal::vector_append(e, vars, v, rhs);
     if e.first_pass {
@@ -280,8 +282,12 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
       vinner_c = match vt0 { TyVector { inner: vic } => vic, _ => ir::TyVoid };
       if e.first_pass {
         _ = el_ex_loop::comprehension_into(e, vars, v, rhs, declared: vinner_c, append: true);
-        _ = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner_c, dep: [] });
         return ex(ir::NdNull, ir::TyVoid);
+      }
+      // One that does not read the place is built through it, the place cleared first.
+      if !reads_vec_place {
+        capp = el_ex_loop::comprehension_into(e, vars, v, rhs, declared: vinner_c, append: true);
+        return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), capp.code] }, ir::TyVoid);
       }
       _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
     }
@@ -329,9 +335,6 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
         el_vars::set_var_type(vars, v, if el_vars::tp(vars, v) is TyOptional { ir::TyOptional { inner: snt } } else { snt });
       }
       if e.first_pass {
-        if src != v && (src < 0 || len(el_types::deps(el_vars::tp(vars, src))) > 0) {
-          _ = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner, dep: [] });
-        }
         return ex(ir::NdNull, ir::TyVoid);
       }
       if src == v {

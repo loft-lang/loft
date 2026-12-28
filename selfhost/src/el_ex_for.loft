@@ -54,6 +54,10 @@ pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> E
   }
   idx = loop_index(e, vars, h.id);
   prelude += [el_ir::v_set(idx, ir::NdInt { n: -1 })];
+  // (The vector walk's counter is declared too, `_#index`: a named loop's is the same variable.)
+  if h.id == "_" {
+    _ = el_vars::index_variable(vars, h.id, count_type(e));
+  }
   lv = loop_var(vars, h.src_id, h.id, lit.elem);
   el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
