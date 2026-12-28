@@ -177,7 +177,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
 pub fn fill_all(e: el::El, d: integer, g: integer, hs: vector<integer>, bounds: vector<ir::TypeT>) -> boolean {
   for hv in hs {
     src = if hv#index == 0 { g } else { d };
-    if !fill_instance(e, d, src, hv, bounds[hv#index] ?? ir::TyVoid, closing: hv#index == len(hs) - 1, all_hs: hs, all_bounds: bounds) {
+    if !fill_instance(e, d, src, hv, bounds[hv#index] ?? ir::TyVoid, closing: hv#index == len(hs) - 1, all_hs: hs, all_bounds: bounds, origin: g) {
       return false;
     }
   }
@@ -736,12 +736,45 @@ fn binding_rows(e: el::El, g: integer, hs: vector<integer>, bounds: vector<ir::T
   }
 }
 
-pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true, all_hs: vector<integer> = [], all_bounds: vector<ir::TypeT> = []) -> boolean {
+// `retarget_parametric_type_rows`, the template's variable table: the row of each variable built
+// over a type variable is asked, the template's own first and then the instance's, in variable
+// order.  Asking makes a `vector<…>` row, and a function value's `int<0,false>`.
+fn variable_rows(e: el::El, vars: vector<ir::Variable>, hs: vector<integer>, bounds: vector<ir::TypeT>) {
+  for v in vars {
+    t = el_types::base(v.type_def[0] ?? ir::TyVoid);
+    over = false;
+    for hv in hs {
+      if el_types::type_mentions(e, t, hv) {
+        over = true;
+      }
+    }
+    if over {
+      asked_row(e, t);
+      asked_row(e, el_types::base(el_ex_generic::substitute_many(e, t, hs, bounds)));
+    }
+  }
+}
+
+// `Parser::get_type` for the two kinds whose row it makes where it is asked.  A vector of tuples
+// takes its row with the tuple's record.
+fn asked_row(e: el::El, t: ir::TypeT) {
+  match t {
+    TyFunction { args: _ } => { _ = el_schema::int_store(e, 0, false); },
+    TyVector { inner } => if !(el_types::base(inner) is TyTuple) {
+      c = el_schema::content_type(e, el_types::without_deps(inner));
+      if c >= 0 && c != el::NO_TYPE {
+        _ = el_schema::vector_type(e, c);
+      }
+    },
+    _ => {}
+  }
+}
+
+pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true, all_hs: vector<integer> = [], all_bounds: vector<ir::TypeT> = [], origin: integer = -1) -> boolean {
   tmpl = el::def(e, g);
   is_tv = el_types::type_var(e, el_types::base(bound)) >= 0;
   textual = el_types::base(bound) is TyText;
   record = bound is TyReference && !is_tv;
-  has_fn_var = false;
   for v in tmpl.variables.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     // A vector backing's wrapper over the variable (`main_vector<T>`) is re-derived per
@@ -750,9 +783,6 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     wrapper = match el_types::base(t) { TyReference { n } => el::def(e, n).name.starts_with("main_vector<") && el_ex_substitute::type_mentions(el::def(e, n).attributes[0]!.typedef[0] ?? ir::TyVoid, h), _ => false };
     // A parameter of function type (`f: fn(T) -> T`) is substituted as any other; a local of one
     // is not carried.
-    if t is TyFunction && el_ex_substitute::type_mentions(t, h) {
-      has_fn_var = true;
-    }
     if !el_ex_substitute::bare_over(t, h, tuples: true) || (wrapper && !el_ex_instance_rewrite::writes_carried(e, bound)) {
       why_local = if wrapper { "a vector store at {type_kind(el_types::base(bound))}" } else { "{type_kind(t)}" };
       mint_nested_of_refused(e, g, h, bound, closing);
@@ -1038,8 +1068,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   f = el_vars::stored(pv);
   // (`retarget_parametric_type_rows` asks the row of each variable built over the type variable,
   // a function value's among them: after the body's lambdas have their closure records.)
-  if has_fn_var && closing && !e.first_pass {
-    _ = el_schema::int_store(e, 0, false);
+  if closing && !e.first_pass {
+    variable_rows(e, el::def(e, if origin >= 0 { origin } else { g }).variables.variables, if len(all_hs) > 0 { all_hs } else { [h] }, if len(all_hs) > 0 { all_bounds } else { [bound] });
   }
   if rows_known && stale_row != fresh_row {
     code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row);
