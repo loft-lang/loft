@@ -1050,6 +1050,12 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**Two blocks may each declare one name and capture it.**  With a `drop` on the value,
+`if c { q = Res { id: 1 }; k = fn() -> integer { q.id }; } else { q = Res { id: 2 }; k = fn() -> integer { q.id }; }`
+stopped with "a store was freed twice", or a `drop` never ran.  Each closure now holds the value of its own
+block.  In a loop, the `drop`s of a list that only one arm holds run at the end of that arm; they ran one
+pass later (#3140).
+
 **A call of a function that a text left out goes on.**  After `b = "{{\"n\":3}}" as Button;`, where `Button`
 also has a function field, `b.click()` stopped the interpreter with a memory fault or ran another function.
 It answers null now, as the compiled program does (#3334).
