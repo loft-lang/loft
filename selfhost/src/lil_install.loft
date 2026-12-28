@@ -53,6 +53,9 @@ pub fn running_version(own: text) -> text {
   if own.ends_with(".0") { "{own[0..size(own) - 2]}.99999999" } else { own }
 }
 
+// Is the day of `running` (as `running_version` gives it) not known?
+pub fn day_unknown(running: text) -> boolean { running.ends_with(".99999999") }
+
 // `LOFT_OFFLINE` keeps every command from the network.
 pub fn default_options(running: text) -> Options {
   Options { home: lil_registry_cache::home(), url: lil_registry_cache::registry_url(), project: ".", allow_unsigned: false, refresh: false, offline: (env_variable("LOFT_OFFLINE") ?? "-") != "-", prereleases: false, allow_stale: false, lock_path: "loft.lock", running: running, keys: lil_integrity::trusted_keys() }

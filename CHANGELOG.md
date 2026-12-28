@@ -21,6 +21,10 @@ which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` tha
 file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
 For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delete the old file.
 
+**`loft self-update` refuses a word it does not know.**  `--dryrun` for `--dry-run` replaced the
+installation, and so did `--help`; the first is an error now and the second prints the usage, and
+neither changes anything (loft#3353).
+
 ### May need a change in your code
 
 **A built page carries only the files the program names.**  A page (`--html`), an Android app and an ESP
@@ -45,6 +49,12 @@ the last closure that reads the value, and which one that is differs from run to
 a value that was already released, and for a list of such values the hooks ran twice, or never.  It is an
 error now: read what the closures need into a variable of the loop first (`s = x.n;`), or make them
 after the loop (loft#3002, loft#3325).
+
+**Two structs cannot keep closures of one loop pass that share a value one of them writes.**  In
+`h = H { f: fn(q) { x.b = q; x.a } }; j = H { f: fn(q) { q + x.b } };`, with `x` made in the loop and `h` and
+`j` before it, a store was left behind in each pass.  It is an error now.  Give one of them a value of its own
+(`y = Q { a: x.a, b: x.b };`), or make `x` before the loop when the two are meant to share it.  Closures that
+only read `x`, and sharing outside a loop, are as they were (loft#3002).
 
 **A closure over a plain bind of a parameter's part keeps its own copy.**  In
 `fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the

@@ -357,12 +357,11 @@ The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.
 - **Nothing was covered** when this was read; what Part 5 built since is.  No test that needed no Rust asserted a
   property of the registry,
   the installer, a manifest or a lock file; 141 of the 213 that owe a test guard against a silent fault.
-- **The port's command-line tool has the verbs and not the safeguards**: 770 lines of
-  `lil_registry.loft` stand where about 10,000 of Rust do.  It checks no signature, resolves
-  no version range, reads no advisory, and `self-update` and `audit` answer success without
-  doing the work.  So this tranche is the list of what P2 and P4 have to build, each row a
-  property with the Rust test that states it; [PORT_WORK.md](PORT_WORK.md) Part 5 has the
-  faults that are the port's own and what was checked in its source.
+- **The port's command-line tool had the verbs and not the safeguards**: it checked no signature,
+  resolved no version range, read no advisory, and `self-update` and `audit` answered success
+  without doing the work.  So this tranche is the list of what P2 and P4 build, each row a
+  property with the Rust test that states it; [PORT_WORK.md](PORT_WORK.md) Part 5 has what is
+  there by now and what is left.
 - **The one rule the port carries as the Rust does** is the range match of a lock pin
   (`satisfies`, `semver_cmp` in `el_def_package.loft`), private and untested.
 - **The flat `registry.txt` format goes (R16)**: its six tests leave.

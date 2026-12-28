@@ -11374,7 +11374,7 @@ pub(crate) fn closure_written_captures(body: &Value, data: &Data) -> HashSet<u16
     let mut memo: HashMap<u32, HashSet<i32>> = HashMap::default();
     body.any_node(&mut |n| {
         if let Some((d_nr, fills)) = closure_build(n, data) {
-            let fields = lambda_written_fields(data, d_nr, &mut memo, &mut Vec::new());
+            let fields = lambda_written_fields(data, d_nr, true, &mut memo, &mut Vec::new());
             for (off, fill) in fills {
                 if fields.contains(&off) {
                     written.extend(arg_roots(data, fill));
@@ -11489,7 +11489,8 @@ pub(crate) fn only_reads_captures(data: &Data, d_nr: u32) -> bool {
     let Some(cp) = (0..vars.count()).find(|v| vars.label(*v) == "__closure") else {
         return false;
     };
-    if !lambda_written_fields(data, d_nr, &mut HashMap::default(), &mut Vec::new()).is_empty() {
+    if !lambda_written_fields(data, d_nr, true, &mut HashMap::default(), &mut Vec::new()).is_empty()
+    {
         return false;
     }
     let written = written_through_locals(def.code(), data);
@@ -11497,6 +11498,13 @@ pub(crate) fn only_reads_captures(data: &Data, d_nr: u32) -> bool {
         .iter()
         .any(|&v| v != cp && vars.tp(v).depend().contains(&cp))
         && reads_only(data, def.code(), cp, &written)
+}
+
+/// Does lambda `d_nr` write through the capture in the slot at `offset`?  Answering it whole is no
+/// write: the caller gets a value of its own, unless the lambda answers a link.
+pub(crate) fn writes_captured(data: &Data, d_nr: u32, offset: i32) -> bool {
+    lambda_written_fields(data, d_nr, false, &mut HashMap::default(), &mut Vec::new())
+        .contains(&offset)
 }
 
 fn reads_only(data: &Data, n: &Value, cp: u16, written: &HashSet<u16>) -> bool {
@@ -11527,14 +11535,15 @@ fn reads_only(data: &Data, n: &Value, cp: u16, written: &HashSet<u16>) -> bool {
 /// The capture fields (record offsets) lambda `d_nr`'s body WRITES THROUGH — the closure-field
 /// form of [`written_through_locals`], by the same rules: a field or element write rooted at
 /// the capture, the capture handed to a callee that writes that parameter, to a `&` parameter,
-/// a native or a call through a function value, the capture returned bare, and a nested
-/// closure built over the capture that writes it.  The body reads a capture as
+/// a native or a call through a function value, the capture returned bare (with `answered`, or
+/// where the lambda answers a link), and a nested closure built over the capture that writes it.  The body reads a capture as
 /// `OpGetDbRef(__closure, offset)`.  A capture rebound in the lambda (`x = …`, an
 /// `OpSetDbRef` INTO the record) is not a write through it (`@FR-L-CapRebind`).  `visiting`
 /// breaks a recursion: a cycle adds nothing a body on it does not already write.
 fn lambda_written_fields(
     data: &Data,
     d_nr: u32,
+    answered: bool,
     memo: &mut HashMap<u32, HashSet<i32>>,
     visiting: &mut Vec<u32>,
 ) -> HashSet<i32> {
@@ -11586,7 +11595,7 @@ fn lambda_written_fields(
             Value::CallRef(_, args) => {
                 written.extend(args.iter().flat_map(|a| field_roots(data, a, cp)));
             }
-            Value::Return(inner) => {
+            Value::Return(inner) if answered || def.returned_ref => {
                 written.extend(field_roots(data, inner, cp));
             }
             Value::Block(_) => {
@@ -11623,7 +11632,7 @@ fn lambda_written_fields(
         }
     }
     for (inner, fills) in nested {
-        let inner_fields = lambda_written_fields(data, inner, memo, visiting);
+        let inner_fields = lambda_written_fields(data, inner, answered, memo, visiting);
         for (off2, fill) in fills {
             if inner_fields.contains(&off2) {
                 written.extend(field_roots(data, &fill, cp));
@@ -11637,7 +11646,7 @@ fn lambda_written_fields(
 
 /// Does lambda `d_nr` write through the capture at record offset `at`, or hand it to code that may?
 pub(crate) fn lambda_writes_capture(data: &Data, d_nr: u32, at: i32) -> bool {
-    lambda_written_fields(data, d_nr, &mut HashMap::default(), &mut Vec::new()).contains(&at)
+    lambda_written_fields(data, d_nr, true, &mut HashMap::default(), &mut Vec::new()).contains(&at)
 }
 
 /// Does lambda `d_nr` read the capture at record offset `at`?  A body that hands its closure
