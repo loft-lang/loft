@@ -938,6 +938,10 @@ longer left behind.
 with an error about a parameter `d1` that is not in the program; it now changes `p` as the chosen
 function says (#3259).
 
+**A free function chosen by variant can be called beside a nullable argument.**  With
+`fn put(a: A, p: P?)` and `fn put(b: B, p: P?)`, `put(w, p)` with `p: P?`, and `put(w, null)`, were
+refused, where `w.put(p)` was accepted; all three now choose by the variant of `w`.
+
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
 wrong answer (#3229).

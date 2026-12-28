@@ -95,7 +95,9 @@ pairs of `Disp-Specific` and `D-Rank`, `Disp-Exhaustive` and `Disp-Hint` are thi
                     one synthesised function per (name, spelling) whose body is the canonical
                     `match`; each leaf is what (Disp-Select) picks for that variant tuple.  An
                     argument that any of them takes as `&T` is the caller's own place in all of
-                    them, as a direct call hands it.  A null reaches the static selection.  The enum-level definition is the `_` arm, so a
+                    them, as a direct call hands it.  A nullable argument beside a dense enum
+                    leaves that enum dense.  A null reaches the static selection.  The
+                    enum-level definition is the `_` arm, so a
                     `self` set over an enum with an enum-level member covers every variant; a
                     set without one that misses a variant is refused at the call, in
                     `M-Exhaust`'s shape.

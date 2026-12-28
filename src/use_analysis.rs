@@ -2997,6 +2997,14 @@ impl<'a> Ownership<'a> {
         if returns_one_of_several_args(self.data, callee_d) {
             return Own::Join { base: u16::MAX };
         }
+        // An argument that holds no store lends none: the join's other side, what the callee
+        // makes, is then the whole of the answer.
+        if matches!(callee_own, Own::Join { .. })
+            && let Some(arg) = lent_arg(self.data, callee_d, callee_base, caller_args)
+            && view_root_slots(self.data, arg).is_some_and(|roots| roots.is_empty())
+        {
+            return Own::Owned;
+        }
         let base = self.caller_arg_base(callee_d, callee_base, caller_args, func, defs);
         match callee_own {
             Own::Join { .. } => Own::Join { base },
@@ -3365,19 +3373,7 @@ pub(crate) fn structural_arg_base<'a>(
     callee_base: u16,
     caller_args: &'a [Value],
 ) -> Result<u16, &'a Value> {
-    let attrs = data.def(callee_d).attributes();
-    if callee_base == u16::MAX || (callee_base as usize) >= attrs.len() {
-        return Ok(u16::MAX);
-    }
-    if attrs[callee_base as usize].hidden && !is_synth_buffer(attrs[callee_base as usize].label()) {
-        return Ok(u16::MAX);
-    }
-    // The caller's args align with the callee's VISIBLE params, in order.
-    let arg_index = attrs[..callee_base as usize]
-        .iter()
-        .filter(|a| !a.hidden)
-        .count();
-    let Some(arg) = caller_args.get(arg_index) else {
+    let Some(arg) = lent_arg(data, callee_d, callee_base, caller_args) else {
         return Ok(u16::MAX);
     };
     match view_root_slots(data, arg).as_deref() {
@@ -3385,6 +3381,27 @@ pub(crate) fn structural_arg_base<'a>(
         Some(_) => Ok(u16::MAX),
         None => Err(arg),
     }
+}
+
+/// The argument a call gives the callee's parameter `callee_base`; `None` where the caller
+/// passes none a witness could name.
+fn lent_arg<'a>(
+    data: &Data,
+    callee_d: u32,
+    callee_base: u16,
+    caller_args: &'a [Value],
+) -> Option<&'a Value> {
+    let attrs = data.def(callee_d).attributes();
+    let base = attrs.get(usize::from(callee_base))?;
+    if base.hidden && !is_synth_buffer(base.label()) {
+        return None;
+    }
+    // The caller's args align with the callee's VISIBLE params, in order.
+    let arg_index = attrs[..usize::from(callee_base)]
+        .iter()
+        .filter(|a| !a.hidden)
+        .count();
+    caller_args.get(arg_index)
 }
 
 /// `own` as a header carries it (`headers::Header::returns`): a kind and a base, a parameter

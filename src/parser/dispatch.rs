@@ -1303,6 +1303,11 @@ impl Parser {
                 {
                     return link;
                 }
+                // A `null` literal has no type of its own: the parameter takes a leaf's, and each
+                // leaf is handed the literal itself (`specialisation_call`).
+                if *t == Type::Null {
+                    return self.null_leaf_type(&leaves, i);
+                }
                 match null_leaf {
                     Some(fb) if matches!(t, Type::Optional(_)) => {
                         let base = dynamic.unwrap_or_else(|| t.base().clone());
@@ -1321,6 +1326,18 @@ impl Parser {
                         }
                     }
                     _ => dynamic.unwrap_or_else(|| t.clone()),
+                }
+            })
+            .collect();
+        // What a leaf's call is given: the parameters, a `null` literal as itself.
+        let handed: Vec<Type> = declared
+            .iter()
+            .zip(routed)
+            .map(|(d, t)| {
+                if *t == Type::Null {
+                    Type::Null
+                } else {
+                    d.clone()
                 }
             })
             .collect();
@@ -1483,7 +1500,7 @@ impl Parser {
                 }
                 // The leaf's static types: the variant at each dynamic position, which is what
                 // the tag test just established, so the argument check sees no conversion.
-                let mut call_types = declared.clone();
+                let mut call_types = handed.clone();
                 for ((pos, _), v) in positions.iter().zip(tuple) {
                     call_types[*pos] = Type::Reference(*v, Deps::none());
                 }
@@ -1501,7 +1518,7 @@ impl Parser {
             if let Some(fb) = null_leaf {
                 // Every tag test failed, which only a null can make happen: the static
                 // selection's definition, called with the dispatcher's own parameter types.
-                let code = self.specialisation_call(fb, declared.clone(), &visible, &hidden_vars);
+                let code = self.specialisation_call(fb, handed.clone(), &visible, &hidden_vars);
                 ls.push(Value::Return(Box::new(code)));
             } else if !positions.is_empty() {
                 // Every tuple has a leaf (the refusals above guarantee it), so only an ABSENT
@@ -1558,6 +1575,31 @@ impl Parser {
             })
     }
 
+    /// The type a dispatcher declares at visible position `i` where the call holds a `null`
+    /// literal: a leaf's own there, a nullable one first.
+    fn null_leaf_type(&self, leaves: &[(Vec<u32>, u32, Vec<Type>)], i: usize) -> Type {
+        let mut found = Type::Null;
+        for (_, d, _) in leaves {
+            let Some(a) = self
+                .data
+                .def(*d)
+                .attributes
+                .iter()
+                .filter(|a| !a.hidden)
+                .nth(i)
+            else {
+                continue;
+            };
+            if matches!(a.typedef, Type::Optional(_)) {
+                return a.typedef.without_deps();
+            }
+            if found == Type::Null {
+                found = a.typedef.without_deps();
+            }
+        }
+        found
+    }
+
     /// One leaf of a specialisation: a call of `d` with the dispatcher's own visible
     /// parameters under `call_types`.  An omitted defaulted parameter takes its default here,
     /// exactly as at a direct call, BEFORE the dispatcher's buffers follow: the call is built
@@ -1573,7 +1615,17 @@ impl Parser {
         hidden_vars: &[(Value, Type)],
     ) -> Value {
         let supplied = call_types.len();
-        let mut call_args: Vec<Value> = visible.iter().map(|v| Value::Var(*v)).collect();
+        let mut call_args: Vec<Value> = visible
+            .iter()
+            .zip(&call_types)
+            .map(|(v, t)| {
+                if *t == Type::Null {
+                    Value::Null
+                } else {
+                    Value::Var(*v)
+                }
+            })
+            .collect();
         let omitted: Vec<(Value, Type)> = self
             .data
             .def(d)
