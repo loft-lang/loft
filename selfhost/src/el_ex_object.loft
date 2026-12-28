@@ -2490,7 +2490,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
 // `Parser::parse_var` for the name a binding writes: on the first pass a name that is not a
 // local yet becomes one, untyped (`create_var`); a known local counts a use; on the second
 // pass the assignment marks it defined.
-pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
+pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text, made: boolean = false) -> integer {
   // `_` is a slot of its own at each assignment (`_discard_N`), so one discard takes any type
   // and no `_` is ever read back (loft#795).  Any other binding name makes a local whatever
   // function, the standard library's or a library's, shares the word: values and functions
@@ -2501,19 +2501,22 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
     el_vars::in_use(vars, d, true);
     return d;
   }
-  v = el_vars::var(vars, name);
+  kind = el_vars::node_kind(made);
+  v = el_vars::var(vars, name, kind);
   if v < 0 {
     if !e.first_pass {
       el::refuse(e, "a binding the first pass did not see");
       return -1;
     }
-    v = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 }, el_vars::Written);
-    el_vars::mark_user_named(vars, v, "parse_var_inner");
+    v = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 }, kind);
+    if !made {
+      el_vars::mark_user_named(vars, v, "parse_var_inner");
+    }
     return v;
   }
   // (Only where the variable IS the name written — a match binding's `_mv_n_1`, a rebound
   // capture's `n#1` stay the compiler's.)
-  if el_vars::name_of(vars, v) == name {
+  if !made && el_vars::name_of(vars, v) == name {
     el_vars::mark_user_named(vars, v, "parse_var_inner");
   }
   el_vars::in_use(vars, v, true);

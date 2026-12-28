@@ -290,7 +290,8 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
   if name == "" {
     return null;
   }
-  v = el_vars::var(vars, name);
+  made = match e.p.nodes[peeled] { SName { made: m } => m, _ => false };
+  v = el_vars::var(vars, name, el_vars::node_kind(made));
   if v >= 0 {
     cd = cell_of(e, el_vars::tp(vars, v));
     return if cd < 0 { null } else { Place { place: ir::NdVar { n: v }, cd: cd, v: v } };

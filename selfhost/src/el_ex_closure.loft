@@ -2360,7 +2360,7 @@ pub fn rebind_split_unforced(e: el::El, vars: el_vars::Vars, old: integer, t: ir
   if e.first_pass {
     return el_types::is_unknown(el_vars::tp(vars, old));
   }
-  el_vars::var(vars, rebind_own(e, vars, old, tok)) >= 0
+  el_vars::var(vars, rebind_own(e, vars, old, tok), el_vars::var_kind(vars, old)) >= 0
 }
 
 // `Parser::rebind_after_block`: the new binding `name#<line * 100000 + column>` of the ended
@@ -2369,9 +2369,10 @@ pub fn rebind_split_unforced(e: el::El, vars: el_vars::Vars, old: integer, t: ir
 // as its value, its spelling taken over until the enclosing block ends.
 pub fn rebind_after_block(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer) -> integer {
   name = rebind_spelling(vars, old);
-  nv = el_vars::add_variable(vars, rebind_own(e, vars, old, tok), el_types::unrewritten(t), el_vars::var_kind(vars, old));
+  kind = el_vars::var_kind(vars, old);
+  nv = el_vars::add_variable(vars, rebind_own(e, vars, old, tok), el_types::unrewritten(t), kind);
   el_vars::set_defined(vars, nv);
-  el_vars::set_name(vars, name, nv);
+  el_vars::set_name(vars, name, nv, kind);
   if len(vars.rebind_frames) > 0 {
     vars.rebind_frames[-1].names += [el_vars::VarName { name: name, nr: old }];
   }

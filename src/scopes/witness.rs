@@ -1010,7 +1010,7 @@ pub(super) fn held_by_compiler_temp(value: &Value, function: &Function, data: &D
                 && function.is_compiler_generated(*r)
                 && (["__ref_", "__rref_", "__vdb_", "__ncc_"]
                     .iter()
-                    .any(|p| function.name(*r).starts_with(p))
+                    .any(|p| function.label(*r).starts_with(p))
                     // The `!` unwrap's lift (`{ __lift_N = t; __lift_N }`) holds the store it
                     // took and frees it at its own scope exit, unless it is marked never-free.
                     // `LOFT_NO_LIFT_TEMP_VIEW=1` reads a bind of it as a mint again.

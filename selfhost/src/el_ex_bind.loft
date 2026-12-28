@@ -1528,8 +1528,7 @@ fn writes_through(vars: el_vars::Vars, v: integer) -> boolean {
 // A `⊕=` that grows a text, a vector or a keyed collection where it stands, and any write through
 // a link, reads the local it names; a scalar's step does not (`towards_set` takes it back).
 pub fn note_place_read(e: el::El, vars: el_vars::Vars, op: text, target: integer) {
-  tn = match e.p.nodes[target] { SName { name: nm, member: tm } => if tm == "" { nm } else { "" }, _ => "" };
-  v = if tn == "" { -1 } else { el_vars::var(vars, tn) };
+  v = match e.p.nodes[target] { SName { name: nm, member: tm, made } => if tm == "" && nm != "" { el_vars::var(vars, nm, el_vars::node_kind(made)) } else { -1 }, _ => -1 };
   if v < 0 || v >= len(vars.vars) {
     return;
   }
@@ -1567,7 +1566,7 @@ fn track_write(e: el::El, vars: el_vars::Vars, v: integer, past: integer) {
 pub fn target_mention_open(e: el::El, vars: el_vars::Vars, op: text, target: integer) -> TargetMark {
   outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
   tn = if op != "=" { "" } else { match e.p.nodes[target] { SName { name: nm, member: tm } => if tm == "" { nm } else { "" }, _ => "" } };
-  tv = if tn == "" { -1 } else { el_vars::var(vars, tn) };
+  tv = if tn == "" { -1 } else { match e.p.nodes[target] { SName { made } => el_vars::var(vars, tn, el_vars::node_kind(made)), _ => el_vars::var(vars, tn) } };
   if tv >= 0 && (writes_through(vars, tv) || vars.vars[tv].argument) {
     tn = "";
   }

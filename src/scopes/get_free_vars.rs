@@ -496,7 +496,7 @@ impl Scopes<'_> {
             // read-only source's dedicated store) and rec==0-guarded; the epilogue nulls
             // the var on the complete/break paths, so the two never double-free.
             // (expose-iteration-scratch.md Open question A.)
-            if function.name(v).contains("hash_scratch") {
+            if function.label(v).contains("hash_scratch") {
                 if scratch_first {
                     scratches.push(call("OpFreeScratch", v, data));
                 } else {

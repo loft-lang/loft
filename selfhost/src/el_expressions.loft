@@ -598,7 +598,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         for ra in el_types::deps(el::def(e, e.context).returned[0] ?? ir::TyVoid) {
           rat = el::def(e, e.context).attributes[ra];
           if rat != null && (!rat!.hidden || rbase is TyText) {
-            pv = el_vars::var(vars, rat!.name);
+            pv = el_vars::var(vars, rat!.name, el_vars::kind_of(rat!.name_made));
             if pv >= 0 {
               pd += [pv];
             }
@@ -2096,7 +2096,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     for era in el_types::deps(el::def(e, e.context).returned[0] ?? ir::TyVoid) {
       erat = el::def(e, e.context).attributes[era];
       if erat != null && !erat!.hidden {
-        epv = el_vars::var(vars, erat!.name);
+        epv = el_vars::var(vars, erat!.name, el_vars::kind_of(erat!.name_made));
         if epv >= 0 {
           epd += [epv];
         }

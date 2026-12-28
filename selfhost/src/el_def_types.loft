@@ -1090,8 +1090,8 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     }
   }
   for so in e.step_over {
-    if so.d == tmpl_nr && el_vars::var(vars, so.name) >= 0 {
-      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
+    if so.d == tmpl_nr && el_vars::var(vars, so.name, el_vars::Made) >= 0 {
+      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name, el_vars::Made), site: so.site }];
     }
   }
   if e.first_pass {

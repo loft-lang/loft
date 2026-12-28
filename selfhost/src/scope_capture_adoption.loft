@@ -711,7 +711,7 @@ fn field_set_slots(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, borrow
       NdSet { var, inner } => match scope_fn::unspan(inner) { NdCall { } => var, _ => -1 },
       _ => -1
     };
-    if w < 0 || w >= scope_fn::count(f) || !starts_with(scope_fn::name(f, w), "___clos_") {
+    if w < 0 || w >= scope_fn::count(f) || !starts_with(scope_fn::fn_label(f, w), "___clos_") {
       continue;
     }
     match scope_fn::base(scope_fn::tp(f, w)) {
@@ -993,7 +993,7 @@ fn owed(b: ir::Bundle, rx: ReleaseOps, f: ir::Function, op: ir::Node) -> integer
 fn old_record(b: ir::Bundle, f: ir::Function, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdSet { var: t, inner } => {
-      if scope_fn::is_null(inner) || t >= scope_fn::count(f) || !scope_fn::strip_underscores(scope_fn::name(f, t)).starts_with("oldrec") {
+      if scope_fn::is_null(inner) || t >= scope_fn::count(f) || !scope_fn::strip_underscores(scope_fn::fn_label(f, t)).starts_with("oldrec") {
         return -1;
       }
       match scope_fn::base(scope_fn::tp(f, t)) {
@@ -1037,7 +1037,7 @@ fn handed_record_locals(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vecto
 fn handed_locals_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: integer, get_field: integer, copy_record: integer, hosts: vector<integer>, handed: vector<integer>, copies: vector<integer>) {
   match n { NdSpan { inner } => { handed_locals_walk(b, f, inner, child_rec, get_field, copy_record, hosts, handed, copies); return; }, _ => {} }
   match n {
-    NdSet { var: w, inner } => if scope_fn::name(f, w).starts_with("___clos_") {
+    NdSet { var: w, inner } => if scope_fn::fn_label(f, w).starts_with("___clos_") {
       match scope_fn::unspan(inner) {
         NdCall { def_nr: op, args } => if op == child_rec && len(args) > 1 && scope_fn::is_int(args[1]!) {
           match scope_fn::unspan(args[0]!) {
@@ -2613,7 +2613,7 @@ fn handed_walk(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, n: ir::Node, 
       }
       views_a_struct(f, inner, to, ho, reached);
     },
-    NdSet { var: w, inner } => if !scope_fn::name(f, w).starts_with("___clos_") {
+    NdSet { var: w, inner } => if !scope_fn::fn_label(f, w).starts_with("___clos_") {
       if holds_a_store(scope_fn::tp(f, w)) {
         reaches(o, b, inner, w, reached);
       }

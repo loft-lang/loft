@@ -174,7 +174,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       ls += [scope_witness::release_witness(s, w, scope_free_vars::unless_moved(s, b, delivered, w, scope_drops::witness_hook(s, b, f, v, w)))];
       continue;
     }
-    if scope_fn::name(f, v).contains("hash_scratch") {
+    if scope_fn::fn_label(f, v).contains("hash_scratch") {
       if scratch_first {
         scratches += [ir::NdCall { def_nr: scope_fn::def_nr(b, "OpFreeScratch"), args: [ir::NdVar { n: v }] }];
       } else {

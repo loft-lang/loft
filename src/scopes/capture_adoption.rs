@@ -737,7 +737,7 @@ fn strip_borrowed_displaced_releases(
             && let Some(slots) = bl.operators.iter().find_map(|op| match op.unspan() {
                 Value::Set(w, rhs) if matches!(rhs.unspan(), Value::Call(..)) => {
                     match vars.tp(*w).base() {
-                        Type::Reference(r, _) if vars.name(*w).starts_with("___clos_") => {
+                        Type::Reference(r, _) if vars.label(*w).starts_with("___clos_") => {
                             offs.get(r)
                         }
                         _ => None,
