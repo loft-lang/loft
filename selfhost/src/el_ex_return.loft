@@ -465,7 +465,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           ofroot = place_root(e, el_ir::unspan(v.code));
           of_field = ofn == "OpGetField" && len(ofa) > 0 && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVector") && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVectorNullable") && ofroot >= 0 && vars.vars[ofroot].argument && !hidden_param(e, vars, ofroot);
           // (So is a member of a record held in a work ref, `return boxed(i)!.w`.)
-          of_held = el_ex_base::held_record_root(e, v.code) >= 0 && !(v.tp is TyOptional);
+          of_root = el_ex_base::held_record_root(e, v.code);
+          of_held = of_root >= 0 && !(v.tp is TyOptional);
+          // (That member is bound first, `__vtail = boxed(i)!.w`, as the tail's is: minted on
+          // both passes, so the temps after it keep their numbers.)
+          of_tmp = if of_held { el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: ofi } => ofi, _ => ir::TyVoid }, dep: [of_root] }) } else { -1 };
           if of_field || of_held || ofn == "OpConstRef" {
             if e.first_pass {
               if of_held && !e.owed_buffer.contains(e.context) {
@@ -493,6 +497,16 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
                 e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: ofdel }];
               }
               ofb = ir::NdVar { n: ofbuf };
+              if of_tmp >= 0 {
+                // (The work ref may name a call's buffer: the scope pass releases the two, once,
+                // `@FR-H-FreeTwice`.)
+                el_vars::set_defined(vars, of_tmp);
+                el_vars::set_skip_free(vars, of_tmp, "vtail_held");
+                ofv = ir::NdVar { n: of_tmp };
+                of_copy = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ofb]), el::cl(e, "OpAppendVector", [ofb, ofv, ir::NdInt { n: ofrow }]), ofb] };
+                of_arms = el_ir::v_if(el::cl(e, "OpVectorIsNull", [ofv]), el::cl(e, "OpNullRefSentinel", []), of_copy);
+                return ex(ir::NdReturn { inner: ir::NdInsert { items: [el_ir::v_set(of_tmp, v.code), of_arms] } }, ir::TyNever);
+              }
               return ex(ir::NdInsert { items: copy_view_into(e, ofb, v.code, ofrow) + [ir::NdReturn { inner: ofb }] }, ir::TyNever);
             }
           }
