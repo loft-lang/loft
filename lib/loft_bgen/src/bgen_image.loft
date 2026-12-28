@@ -112,7 +112,7 @@ fn mentions_type_var(b: ir::Bundle, t: ir::TypeT) -> boolean {
 // no generic's placeholder instance (`Data::is_placeholder_instance`: an instance one of
 // whose parameters still names a type variable): a placeholder stands for its template and is
 // never code, on this backend as on the C one (`@FR-G-Mono`).
-fn coded(b: ir::Bundle, d: integer) -> boolean {
+pub fn coded(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   if def.def_type != 1 || is_operator(def) {
     return false;
@@ -179,6 +179,39 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
   out.vars = t2.vars;
   out.scopes = t2.scopes;
   out.stores = t2.stores;
+  out
+}
+
+// The functions `which` of `b` written behind a stream that ends before `from`, for an image that numbers
+// `b`'s definitions as `numbers` says: `starts` is where each function of `b` stands in that stream, those
+// of `which` set here, and `const_texts` the texts the image has, given back with what these add.
+pub fn stream_behind(b: ir::Bundle, natives: vector<text>, which: vector<integer>, numbers: vector<integer>, from: integer, starts: &vector<u32>, const_texts: vector<u8>) -> Stream {
+  ops = bgen::oracle(b);
+  out = Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
+  why: vector<text> = [""];
+  first = max(101, (len(const_texts) + 7) / 8);
+  t1 = bgen::ConstTexts { mode: 1, next_rec: first, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [], numbers: numbers };
+  t2 = bgen::ConstTexts { mode: 2, next_rec: first, bytes: const_texts, lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [], numbers: numbers };
+  at = from;
+  for writing in [false, true] {
+    for d in which {
+      if !coded(b, d) { continue; }
+      bytes = bgen::function_texts(b, ops, d, starts, natives, why, if writing { t2 } else { t1 });
+      if bytes == null {
+        out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
+        return out;
+      }
+      if writing {
+        out.code += bytes!;
+      } else {
+        starts[d] = at & 4294967295;
+        at += len(bytes!);
+      }
+    }
+  }
+  out.starts = starts;
+  out.const_texts = t2.bytes;
+  out.lines = t2.lines;
   out
 }
 
@@ -687,7 +720,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
   // The most text buffers any text-answering function of a given visible arity takes.
   widest: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && returns_text(d) {
+    if d.def_type == 1 && returns_text(d) && !binds::called_by_name(d) {
       p = visible_params(d);
       #decreases p - len(widest)
       while len(widest) <= p {
@@ -767,28 +800,11 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
 
 // ── `par` workers (`ir_store::run_image_workers`) ──
 
-fn par_worker_arg_at(name: text) -> integer {
-  if name == "n_parallel_queue"
-    || name == "n_parallel_queue_text"
-    || name == "n_parallel_queue_ref"
-    || name == "n_parallel_queue_narrow"
-    || name == "n_parallel_queue_fn"
-    || name == "n_parallel_for"
-    || name == "n_parallel_for_light"
-    || name == "n_parallel_discard" {
-    return 4;
-  }
-  if name == "n_parallel_fold" {
-    return 2;
-  }
-  -1
-}
-
 fn walk_workers(b: ir::Bundle, node: ir::Node, defs: &vector<integer>) {
   match lower::unspan(node) {
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
-        at = par_worker_arg_at(b.data.definitions[def_nr]!.name);
+        at = bgen::par_worker_arg_at(b.data.definitions[def_nr]!.name);
         if at >= 0 && at < len(args) {
           match lower::unspan(args[at]!) {
             NdInt { n: w } => {

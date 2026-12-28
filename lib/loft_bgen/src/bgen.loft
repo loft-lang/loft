@@ -45,6 +45,9 @@ pub struct ConstTexts {
   pub vars: vector<u32>,
   pub scopes: vector<u32>,
   pub stores: vector<u32>,
+  // Per definition its number in the image the code goes into (`bgen_image::stream_behind`); empty
+  // where that is its own.
+  pub numbers: vector<integer> = [],
 }
 
 // `State::code_add::<u8>` and its wider forms: little-endian, as the runner reads them.
@@ -164,6 +167,8 @@ pub struct Gen {
   scopes: vector<u32>,
   stores: vector<u32>,
   why: text,
+  // `ConstTexts.numbers`.
+  pub numbers: vector<integer> = [],
 }
 
 fn note_pair(tbl: &vector<u32>, pos: integer, val: integer) {
@@ -362,6 +367,35 @@ fn pushed(t: ir::TypeT) -> integer {
 
 fn def_of(g: Gen, d: integer) -> &ir::Definition {
   g.b.data.definitions[d]!
+}
+
+// Definition `d` as the image the code goes into numbers it (`ConstTexts.numbers`).
+pub fn number_of(g: Gen, d: integer) -> integer { if len(g.numbers) == 0 { d } else { g.numbers[d] ?? d } }
+
+// Which argument of a `par` call names its worker by number; -1 for a call of anything else.
+pub fn par_worker_arg_at(name: text) -> integer {
+  if name == "n_parallel_queue"
+    || name == "n_parallel_queue_text"
+    || name == "n_parallel_queue_ref"
+    || name == "n_parallel_queue_narrow"
+    || name == "n_parallel_queue_fn"
+    || name == "n_parallel_for"
+    || name == "n_parallel_for_light"
+    || name == "n_parallel_discard" {
+    return 4;
+  }
+  if name == "n_parallel_fold" {
+    return 2;
+  }
+  -1
+}
+
+// Argument `at` of a call of `name`, a worker's or a constant's number as the image has it.
+fn numbered(g: Gen, name: text, at: integer, arg: ir::Node) -> ir::Node {
+  if len(g.numbers) == 0 || !(name == "OpConstRef" || par_worker_arg_at(name) == at) {
+    return arg;
+  }
+  match unspan(arg) { NdInt { n } => ir::NdInt { n: number_of(g, n) }, _ => arg }
 }
 
 fn var_of(g: Gen, v: integer) -> ir::Variable {
@@ -1484,7 +1518,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
       } else if (def.name == "OpSetInt4" || def.name == "OpConvBoolFromInt") && bgen_tuple::fn_dnr(g, arg) {
         // A function id stored into its field: the id alone (`bgen_tuple::fn_dnr`).
       } else {
-        gen_tp = generate(g, arg, false);
+        gen_tp = generate(g, numbered(g, def.name, a#index, arg), false);
         if a#index == 0 {
           arg0_tp = gen_tp;
         }
@@ -1664,7 +1698,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
     stack_effect(g, actual);
     for a in def.attributes {
       if !a.mutable {
-        add_const(g, a.typedef[0] ?? ir::TyVoid, args[a#index]!, before);
+        add_const(g, a.typedef[0] ?? ir::TyVoid, numbered(g, def.name, a#index, args[a#index]!), before);
       }
     }
     return if has_vec_ret { vec_ret } else { ret };
@@ -1693,7 +1727,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
     size += extra_stack;
   } else {
     add_op(g, if generator { "OpCoroutineCreate" } else { "OpCall" });
-    put_i64(g.o, op);
+    put_i64(g.o, number_of(g, op));
     put_u16(g.o, size);
     put_i64(g.o, g.starts[op] ?? 0);
   }
@@ -3243,7 +3277,7 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     NdCallRef { var, args } => call_ref(g, var, args),
     NdFnRef { def_nr, var, t } => {
       add_op(g, "OpConstInt");
-      put_i64(g.o, def_nr);
+      put_i64(g.o, number_of(g, def_nr));
       // A non-capturing closure has no closure variable: the null handle goes in its place
       // (@P328).
       if var == 65535 {
@@ -3610,7 +3644,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
   ret = def.returned[0] ?? ir::TyVoid;
   fn_start = (starts[d] ?? 0) as integer;
   tviews = mark_text_views(b, d);
-  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
+  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, numbers: texts.numbers, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
   if !body_null(def) {
     // The ownership oracle's whole-function walk, done once for the body rather than once per
     // question the writer asks (loft#1697).

@@ -80,6 +80,8 @@ fn test_who_is_answered() {
   holds(parts[1]!, "println(\"&lt;/textarea&gt; &amp; __FILE_JS__\");");
   holds(parts[1]!, "const FILE = \"p.loft\";");
   lacks(parts[1]!, "__SOURCE__");
+  // What the page steers a running game by.
+  for part in ["id=\"gdbg\"", "id=\"gbp\"", "id=\"gresume\"", "id=\"grebuild\"", "id=\"gswap\"", "D!:bp ", "D!:swap auto", "D!:apply", "D!:quit", "listening on ws:"] { holds(parts[1]!, part); }
   for k in [2, 3, 5, 6] { assert(parts[k]!.starts_with("403 Forbidden"), "{k}: {parts[k]}"); }
   assert(parts[4]!.starts_with("404 Not Found") && parts[7]!.starts_with("200 OK"), got);
   // The answer to a key is the one RFC 6455 works out.

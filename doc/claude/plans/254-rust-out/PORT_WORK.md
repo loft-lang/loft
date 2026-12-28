@@ -160,6 +160,17 @@ The reading found more of the same, cured with them:
   one held in a variable was refused by another message:
   `loft-suite/rules/closures/L-Escape/a-closure-that-reaches-a-field-by-a-call-or-a-variable-is-refused.loft`.
 
+- A narrow element (`i32`, `u8`, …) was made or copied at eight bytes, or refused, in a constant
+  comprehension, the rest of a `match`, a generator of tuples, a user's `next`, `filter` and `map` to
+  tuples, a nested literal, a parse and a lookup by a nullable key; a bound of a `float` key was read as
+  an integer.  What an element is made by now comes from one place (`el_ex_base::made_row`):
+  `tests/scripts/a-narrow-element-is-made-copied-and-read-at-its-own-width.loft`.
+- Two vectors of different kinds were added by their bytes on both sides, and an arm that is no number
+  passed beside an `i32`: loft-lang/loft#3296, loft-lang/loft#3290.
+
+A key range over an element (`v[i].a[1..9]`) or over a call stays refused by name: the Rust evaluates
+its source once per step (loft-lang/loft#3281), and the port takes up what that issue decides.
+
 Left: `lil_middle` copies a node's children at each level of such a chain
 ([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through
 `place!` (`r.n! += 1`) is refused, its meaning not ruled.
@@ -378,7 +389,7 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 14 | A store kept by a program of another version: no version was written, no floor asked, no `upgrade` routine called | **written**; to run on the port: `lil_layout_base.loft`, `el_upgrade.loft`, the runtime's `crt.c` |
 | 15 | `loft debug --serve`, the debugger in a browser (`serve.rs`) | **done**: `lil_serve.loft` over the runtime's sockets, the page in `doc/loft-debug.html.in` (one file for both), and the requests `writeFile`, `runSuite`, `launchGame`, `gameStatus`, `stopGame` in `lil_rpc.loft`; `selfhost/tests/serve_test.loft` |
 | 16 | `loft fmt` cut the spaces at a line's end and called that formatted; `--check` passed what the Rust refuses | **done**: the port takes the package `tools/fmt`, the one the Rust runs, so there is one formatter (@PLN247 works on it); `selfhost/tests/fmt_test.loft` |
-| 17 | An interpreted program that takes over an edit while it runs (`LOFT_LIVE_RELOAD`: `1` at once, `hold` when the editor says so), and the interpreter parked in a compiled one for a break point (`LOFT_LIVE_FLIP`; `live_dispatch.rs`). The owner decided that live editing is the interpreter's ([C_BACKEND_PARITY.md](../../C_BACKEND_PARITY.md)), and the port's has none: the page of row 15 starts a program there that keeps running what it began with.  The way in: a changed function is compiled by itself on top of the running program, as the test runner compiles a file on its base (`el::clone_base`), so every definition and type keeps its number and the new ones come behind; its bytecode is written behind the program's, and the old function's calls are led to it.  A frame already in the old body ends there | open; `tests/engine_host_reload.rs` holds what it owes |
+| 17 | An interpreted program that takes over an edit while it runs (`LOFT_LIVE_RELOAD`: `1` at once, `hold` when the editor says so), and what an editor asks of it over the program's own socket: a break point, a step, a value, the held edits put in (`LOFT_DEBUG_CONTROL`, the messages that begin with `D!:`) | **done**: `lil_reload.loft`, `selfhost/tests/live_reload_test.loft`, `selfhost/tests/debug_channel_test.loft`. A changed function is compiled by itself on top of the running program, as the test runner compiles a file on its base (`el::clone_base`): every definition and type keeps its number and the new ones come behind. A frame already in the old body ends there. Not carried: a break point inside a COMPILED program (`LOFT_LIVE_FLIP`, `live_dispatch.rs`); the owner decided that live editing is the interpreter's ([C_BACKEND_PARITY.md](../../C_BACKEND_PARITY.md)) |
 
 **Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
 Rust first.

@@ -266,7 +266,7 @@ fn editor(source: text, start: vector<text>, then: vector<text>) -> vector<text>
   loft = beside("loft");
   runs = if own != "" { own } else if loft != "" { "{loft} dap" } else { "loft dap" };
   script = "cd \"$1\"; export LC_ALL=C; : > out; seen() {{ grep -o '\"event\":\"\\(stopped\\|terminated\\)\"' out | wc -l; }}; n=0; ";
-  script += "while read -r how body; do n=$((n+1)); wait=1; run=; case $how in !*) run=1; how=${{how#!}};; ~*) wait=; how=${{how#?}};; pause) sleep 0.3;; esac; ";
+  script += "while read -r how body; do n=$((n+1)); wait=1; run=; case $how in !*) run=1; how=${{how#!}}; [ \"$how\" = pause ] && sleep 0.3;; ~*) wait=; how=${{how#?}};; esac; ";
   script += "while [[ $body =~ @([^@]*)@ ]]; do k=${{BASH_REMATCH[1]}}; nr=$(grep -o \"\\\"name\\\":\\\"$k\\\".*\" out | tail -1 | grep -o 'variablesReference\":[0-9]*' | head -1); body=${{body/@$k@/${{nr##*:}}}}; done; ";
   script += "was=$(seen); m=\"{{\\\"seq\\\":$n,\\\"type\\\":\\\"request\\\",\\\"command\\\":\\\"$how\\\",\\\"arguments\\\":$body}}\"; printf 'Content-Length: %s\\r\\n\\r\\n%s' ${{#m}} \"$m\"; ";
   script += "if [ -n \"$wait\" ]; then for k in $(seq 600); do grep -q \"\\\"request_seq\\\":$n[,}}]\" out && break; sleep 0.05; done; fi; ";
@@ -444,17 +444,17 @@ fn test_an_editor_steps_back() {
 
 fn test_an_editor_pauses_a_program_that_runs() {
   if !shell() { return; }
-  source = "fn main() {{\n  n = 0;\n  for i in 0..20000000 {{ n += i % 7; }}\n  println(\"done {{n}}\");\n}}\n";
+  source = "fn main() {{\n  n = 0;\n  for i in 0..4000000 {{ n += i % 7; }}\n  println(\"done {{n}}\");\n}}\n";
   d = editor_paused(source);
   said = [for m in d if m.contains("\"command\":\"pause\"") || m.contains("\"event\":\"stopped\"") { if m.contains("\"event\"") { "stopped" } else { "answered" } }];
   // Answered before what it did, and once.
   assert(said.join(" ") == "answered stopped", "{d}");
   assert(events(d, "stopped", "reason") == "pause", "{d}");
-  // sum(i % 7 for i in 0..20_000_000), computed outside loft.
-  assert(events(d, "output", "output") == "done 59999997", "{d}");
+  // sum(i % 7 for i in 0..4_000_000), computed outside loft.
+  assert(events(d, "output", "output") == "done 11999994", "{d}");
 }
 
 // `configurationDone` starts the program, so the pause is what waits for its stop.
 fn editor_paused(source: text) -> vector<text> {
-  editor(source, [OPEN, "~configurationDone {{}}", "pause {{\"threadId\":1}}", "!continue {{\"threadId\":1}}"], [])
+  editor(source, [OPEN, "~configurationDone {{}}", "!pause {{\"threadId\":1}}", "!continue {{\"threadId\":1}}"], [])
 }

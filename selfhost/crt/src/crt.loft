@@ -2921,6 +2921,36 @@ pub fn kernel_text(buf: vector<u8>, which: integer) -> text? {
   text_from_byte_range(buf, 0, n)
 }
 
+// ── The debug channel of a program that is run here (`LOFT_DEBUG_CONTROL=1`) ──
+
+// Commands only the interpreter can answer wait from now on, or no more.
+pub fn live_arm(on: boolean);
+#c "loft_crt_live_arm" "void(int64_t)"
+fn c_live_waits() -> integer;
+#c "loft_crt_live_waits" "int64_t(void)"
+fn c_live_next(out: vector<u8>, cap: integer) -> integer;
+#c "loft_crt_live_next" "int64_t(char*, int64_t)"
+fn c_live_send(cid: integer, t: text, n: integer);
+#c "loft_crt_live_send" "void(int64_t, const char*, int64_t)"
+// The sockets of the program served for a moment, while it stands still.
+pub fn live_pump();
+#c "loft_crt_live_pump" "void(void)"
+
+pub fn live_waits() -> boolean { c_live_waits() != 0 }
+
+// The oldest command that waits, as `<who asked> <command>`, taken; null for none.
+pub fn live_next(buf: vector<u8>) -> text? {
+  n = c_live_next(buf, len(buf));
+  if n > len(buf) {
+    buf += room(n - len(buf));
+    n = c_live_next(buf, len(buf));
+  }
+  if n < 0 { null } else { text_from_byte_range(buf, 0, n) }
+}
+
+// `t` to who asked.
+pub fn live_send(cid: integer, t: text) { c_live_send(cid, t, t.size()); }
+
 fn c_kernel_fetch(m: text, ml: integer, u: text, ul: integer, b: text, bl: integer, h: text, hl: integer) -> integer;
 #c "loft_crt_kernel_fetch" "int64_t(const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
 

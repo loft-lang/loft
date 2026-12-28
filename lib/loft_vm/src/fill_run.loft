@@ -104,6 +104,12 @@ pub fn new_step_ctx(img: ir::RunImage) -> StepCtx {
   }
 }
 
+// `ctx` for `img` with the natives and types that were added to it.
+pub fn extended(ctx: StepCtx, img: ir::RunImage) {
+  ctx.ptab = natives::par_natives(img);
+  ctx.sidecar_ix.clear();
+}
+
 // Handle any unknown-opcode fault or pending `s.native` / `par` dispatch after one operator or
 // `fill::run` batch.  Returns `true` when `PAR_ARM_DONE` ends the current `par` arm.
 pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trace: boolean) -> boolean {
@@ -219,10 +225,19 @@ pub fn exec_fetched_op(img: ir::RunImage, s: state::State, op: integer, ctx: Ste
 // operator run, a native `static_call` named called from the natives' table, until the code
 // reaches `end` or the run stops.
 fn run_to(img: ir::RunImage, s: state::State, end: integer) {
+  // (A run within a run is not handed back: who started it waits for its end.)
+  look_at = s.look_at;
+  s.look_at = state::NEVER;
+  run_on(img, s, end, new_step_ctx(img));
+  s.look_at = look_at;
+}
+
+// The same until it is time to look for replaced functions (`State.look_at`), when it comes back between
+// two operators; run on, it goes on from there.
+pub fn run_on(img: ir::RunImage, s: state::State, end: integer, ctx: StepCtx) {
   trace = env_variable("LOFT_FILL_TRACE") == "1";
   hv = env_variable("LOFT_HEADROOM_VERIFY");
   verify_room = hv != null && hv != "" && hv != "0";
-  ctx = new_step_ctx(img);
   #ends "the interpreted code reaches end when its entry frame returns, or a stop sets s.stopped"
   while s.code_pos != end && !s.stopped {
     if trace || verify_room || s.watch {
@@ -250,7 +265,11 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
       fill::run(s, end);
       s.check_crt_fault();
     }
-    if post_step_dispatch(img, s, ctx, trace) {
+    if s.native == state::LOOK {
+      s.native = -1;
+      return;
+    }
+    if post_step_dispatch(img, s, ctx, trace) || s.look_due() {
       return;
     }
   }

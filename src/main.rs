@@ -9598,7 +9598,7 @@ fn main() {
         // A live-reload session (the install below, `LOFT_LIVE_RELOAD`) is an OPEN program:
         // its code changes under it, so it takes no whole-program rewrite — and the reload's
         // parse-only shadow must see the definitions the running program has.
-        std::env::var_os("LOFT_LIVE_RELOAD").is_some()
+        loft::interp::live_reload::asked()
     };
     // `@FR-R-InlineLeaf`'s lambda clause: the native live tier is open for live reload, not
     // for a debugger, so its lambda literals still inline (`--html --debug` is a debugger).
@@ -12086,9 +12086,14 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         // edited fns into the running `State`.  The shadow session inherits the
         // RESOLVED stdlib dir — a relative `"default"` only exists when the cwd
         // happens to be a loft checkout (#346).
-        if std::env::var_os("LOFT_LIVE_RELOAD").is_some() {
-            state.reload =
-                loft::interp::live_reload::install(&abs_file, &default_str, &p.lib_dirs, &data);
+        if loft::interp::live_reload::asked() {
+            state.reload = loft::interp::live_reload::install(
+                &abs_file,
+                &default_str,
+                &p.lib_dirs,
+                &data,
+                &state.database,
+            );
         }
         // `@C170` — the `D!:` control channel's breakpoints and flips, answered by this
         // interpreter (`LOFT_DEBUG_CONTROL=1`).

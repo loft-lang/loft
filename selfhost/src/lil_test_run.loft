@@ -69,6 +69,7 @@ use lil_test_ann;
 use lil_test_diag;
 use debug_log;
 use lil_profile;
+use lil_reload;
 use lil_auto_install;
 use lil_layout;
 use lil_layout_base;
@@ -113,6 +114,9 @@ pub struct FileReport {
   // Why its sandboxed code is not admitted, and what that code may cost.
   pub refusals: vector<text> = [],
   pub complexity: text = "",
+  // The program runs open to changes (`lil_reload`), and the text of files that are not read from disk.
+  pub open_calls: boolean = false,
+  pub overlays: vector<el::Overlay> = [],
 }
 
 pub struct TestBaseSlot {
@@ -504,7 +508,7 @@ pub fn compile_bundle_with_diags(
   rep: FileReport
 ) -> ir::Bundle? {
   discard_placed = per_file::empty_placed_state();
-  compile_bundle_with_placed(base, std, raw_f, raw_src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, discard_placed, false)
+  compile_bundle_with_placed(base, std, raw_f, raw_src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, discard_placed, rep.open_calls)
 }
 
 fn sandbox_told(rep: FileReport, r: const sandbox::SandboxCheckResult) {
@@ -627,6 +631,8 @@ pub fn compile_bundle_with_placed(
     };
     if sb_cfg.unread > 0 { diagnostics::add_at(e.diags, diagnostics::DG_ERROR, sandbox_policy::UNREAD, "loft.toml", sb_cfg.unread, 1); }
     e.registry = lil_auto_install::registry();
+    e.open_dispatch = rep.open_calls;
+    e.overlays = rep.overlays;
     for ln in active_src.split('\n') {
       e.lines += [ln];
     }
@@ -1199,7 +1205,13 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   rep = program_report(prog_path);
   img = ir::empty_run_image();
   bases: vector<TestBaseSlot> = [];
-  compiled = compile_into(img, std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
+  // (A program that is changed while it runs is compiled again after it entered its own directory.)
+  live = lil_reload::asked() || lil_reload::controlled();
+  at = canonical_path(prog_path);
+  rep.open_calls = live;
+  libs = if live { [for l in cli_libs { canonical_path(l) }] } else { cli_libs };
+  project = if live && cli_project != "" { canonical_path(cli_project) } else { cli_project };
+  compiled = compile_into(img, std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), libs, project, no_warn, deny_warn, bases, rep);
   rc = told(rep, no_warn);
   if rc != 0 || compiled == null {
     return if rc != 0 { rc } else { 3 };
@@ -1250,6 +1262,14 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   } else if lil_profile::armed() {
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
     lil_profile::run(b, img, dbg_st, s, img.main, lil_profile::totals(), false)
+  } else if live {
+    host = lil_reload::watch(b, lil_reload::Made { std: std, path: at, libs: libs, project: project }, src, compiled_again);
+    ran = lil_reload::run(host, b, img, s);
+    // (A frame of a function that was replaced holds what the new one does not say.)
+    if s.fault != "" && host.taken == 0 {
+      fill_run::release_halted_frames(b, s);
+    }
+    ran
   } else {
     ran = fill_run::run_main(img, s);
     if !ran || s.fault != "" {
@@ -1296,6 +1316,22 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   }
   // (`@C66`: what a production run went on past is in its log.)
   if went_on { 1 } else { 0 }
+}
+
+// A program compiled from `texts`, which hold its own file first, to go on running open (`lil_reload`).
+fn compiled_again(made: lil_reload::Made, texts: vector<el::Overlay>, wrong: &vector<text>) -> ir::Bundle? {
+  src = texts[0]!.text_of;
+  at = made.path;
+  rep = program_report(at);
+  rep.open_calls = true;
+  rep.overlays = texts;
+  bases: vector<TestBaseSlot> = [];
+  placed = per_file::empty_placed_state();
+  b = compile_bundle_with_placed(made.std, made.std, at, src, lil_test_ann::parse_annotations(src), lil_test_ann::parse_selector(at), made.libs, made.project, true, false, bases, rep, placed, true);
+  for e in rep.found { if e.level >= diagnostics::DG_ERROR { wrong += [e.message]; } }
+  wrong += rep.refusals;
+  if b == null && len(wrong) == 0 { wrong += [if rep.stop_reason != "" { rep.stop_reason } else { "it does not compile" }]; }
+  b
 }
 
 // Run a standalone program or `@SCRIPT` file (`n_main`) purely from `std_path` + `prog_path`,

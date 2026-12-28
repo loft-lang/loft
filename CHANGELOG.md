@@ -770,6 +770,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A program changed while it runs takes more of your edits.**  With `LOFT_LIVE_RELOAD=1` a function
+that got a local variable, a list or a lambda ended the running program in a panic, and so did an
+overload added for a variant.  A fault in a changed function now names its line in your file, and
+`LOFT_LIVE_RELOAD=0` watches nothing, as it said (loft#3284, loft#3285, loft#3306).
+
 **`loft debug` says what made a program fail.**  An `assert`, a `panic` or an index past the end after
 a stop was told as "run finished", and over `--rpc` as a bare `terminated`.  The message and its
 place are shown now (loft#3199).

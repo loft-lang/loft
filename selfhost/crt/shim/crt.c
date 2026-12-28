@@ -5177,6 +5177,27 @@ int64_t loft_crt_kernel_text(char *out, int64_t cap, int64_t which) {
     return n;
 }
 
+/* The debug channel of a program this interpreter runs (`loft_eh_live`): armed, whether a command waits,
+ * the oldest one into `out` (as `loft_crt_kernel_text`; taken once it fits), an answer, and the sockets
+ * served while the program stands still. */
+void loft_crt_live_arm(int64_t on) {
+    loft_eh_live = on != 0;
+    loft_eh_live_asked.len = 0;
+}
+int64_t loft_crt_live_waits(void) { return loft_eh_live_asked.len > 0; }
+int64_t loft_crt_live_next(char *out, int64_t cap) {
+    loft_text *t = &loft_eh_live_asked;
+    if (t->len == 0) return -1;
+    size_t n = (size_t) ((const char *) memchr(t->p, '\n', t->len) - t->p);
+    if ((int64_t) n > cap) return (int64_t) n;
+    memcpy(out, t->p, n);
+    memmove(t->p, t->p + n + 1, t->len - n - 1);
+    t->len -= n + 1;
+    return (int64_t) n;
+}
+void loft_crt_live_send(int64_t cid, const char *s, int64_t n) { loft_eh_live_send(&loft_main_cx, cid, s, (size_t) n); }
+void loft_crt_live_pump(void) { loft_eh_live_pump(&loft_main_cx); }
+
 /* `http_fetch(method, url, body, headers)`: the request's id, its completion a kind-3 event. */
 int64_t loft_crt_kernel_fetch(const char *m, int64_t ml, const char *u, int64_t ul, const char *b, int64_t bl,
                               const char *h, int64_t hl) {
@@ -5578,10 +5599,14 @@ static int loft_crt_true_out = -1;
 #define loft_crt_dup _dup
 #define loft_crt_dup2 _dup2
 #define loft_crt_fileno _fileno
+#define loft_crt_lseek _lseek
+#define loft_crt_read _read
 #elif !defined(__wasi__)
 #define loft_crt_dup dup
 #define loft_crt_dup2 dup2
 #define loft_crt_fileno fileno
+#define loft_crt_lseek lseek
+#define loft_crt_read read
 #endif
 
 /* From here on what is written is held back, for `loft_crt_held_take`; whether it is. */
@@ -5612,19 +5637,24 @@ int64_t loft_crt_held_take(char *out, int64_t cap) {
 #else
     if (!loft_crt_held_out) return 0;
     fflush(stdout);
-    fseek(loft_crt_held_out, 0, SEEK_END);
-    int64_t n = (int64_t) ftell(loft_crt_held_out);
+    /* (Descriptor 1 shares its place in the file with the one behind `loft_crt_held_out`, so the file is
+     * read by descriptor: the stream would put the place back to where its own buffer ends.) */
+    int64_t n = (int64_t) loft_crt_lseek(1, 0, SEEK_END);
     if (n <= 0 || cap < n) return n > 0 ? n : 0;
-    rewind(loft_crt_held_out);
-    int64_t got = (int64_t) fread(out, 1, (size_t) n, loft_crt_held_out);
-    rewind(loft_crt_held_out);
+    if (loft_crt_lseek(1, 0, SEEK_SET) != 0) return 0;
+    int64_t got = 0;
+    int from = loft_crt_fileno(loft_crt_held_out);
+    while (got < n) {
+        int64_t part = (int64_t) loft_crt_read(from, out + got, (unsigned) (n - got));
+        if (part <= 0) break;
+        got += part;
+    }
 #if defined(_WIN32)
     if (_chsize(1, 0) != 0) return got;
-    _lseek(1, 0, SEEK_SET);
 #else
     if (ftruncate(1, 0) != 0) return got;
-    lseek(1, 0, SEEK_SET);
 #endif
+    loft_crt_lseek(1, 0, SEEK_SET);
     return got;
 #endif
 }

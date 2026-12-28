@@ -78,6 +78,9 @@ N_JV = 60;
 // routine, the operands (0 none, 1 an integer, 2 two, 3 a text, 4 an integer and a text, 5 a
 // text and two integers) then the answer (0 an integer, 1 a boolean, 2 none).
 pub N_KERNEL = 400;
+// The two that serve the sockets, a server's and a client's.
+pub N_KERNEL_PUMP = 401;
+pub N_KERNEL_CLIENT_PUMP = 424;
 pub N_KERNEL_TEXT = 450;
 pub N_KERNEL_FETCH = 460;
 KERNEL_COUNT = 40;
