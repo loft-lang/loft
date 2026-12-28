@@ -226,27 +226,36 @@ pub fn c_ident(name: text) -> text {
   out
 }
 
+struct NameCount {
+  name: text,
+  count: integer
+}
+
+// `names`, each one that occurs more than once with its position beside it; an empty one stays.
+fn numbered(names: vector<text>) -> vector<text> {
+  seen: hash<NameCount[name]> = [];
+  for n in names {
+    if seen[n] == null {
+      seen += [NameCount { name: n, count: 0 }];
+    }
+    seen[n]!.count += 1;
+  }
+  [for n in names { if n != "" && (seen[n]?.count ?? 0) > 1 { "{n}_{n#index}" } else { n } }]
+}
+
 // The part of a C name that stands for each type (`Cx::type_ident`: `loft_keys_<ident>`,
 // `loft_fields_<ident>`, `loft_dflt_<ident>`, `lt_<ident>`): the type's own name made an
 // identifier, never its number, which moves whenever a type is added before it.  Two types that
 // share a name keep their number beside it, so no two C names collide.
 pub fn type_idents_for(b: ir::Bundle, st: per_file::PlacedState) -> vector<text> {
+  names: vector<text> = [];
   if st.per_file || per_file::c_units_asked() {
     tn = lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0);
-    return [for t in b.types { c_ident(lib_ids::ident(tn, b, t#index)) }];
+    names = [for t in b.types { c_ident(lib_ids::ident(tn, b, t#index)) }];
+  } else {
+    names = [for t in b.types { c_ident(t.name) }];
   }
-  names: vector<text> = [for t in b.types { c_ident(t.name) }];
-  out: vector<text> = [];
-  for n in names {
-    shared = 0;
-    for m in names {
-      if m == n {
-        shared += 1;
-      }
-    }
-    out += [if shared > 1 { "{n}_{n#index}" } else { n }];
-  }
-  out
+  numbered(names)
 }
 
 pub fn type_idents(b: ir::Bundle) -> vector<text> {
@@ -271,20 +280,6 @@ pub fn const_idents(b: ir::Bundle, st: per_file::PlacedState) -> vector<text> {
       c_ident(d.name)
     }
   }];
-  out: vector<text> = [];
-  for n in names {
-    if n == "" {
-      out += [""];
-      continue;
-    }
-    shared = 0;
-    for m in names {
-      if m == n {
-        shared += 1;
-      }
-    }
-    out += [if shared > 1 { "{n}_{n#index}" } else { n }];
-  }
-  out
+  numbered(names)
 }
 
