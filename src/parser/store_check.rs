@@ -578,7 +578,8 @@ impl Parser {
         at: Option<&Position>,
         never_error: bool,
     ) -> bool {
-        if self.first_pass {
+        // The element of a template's `vector<T?>` holds absence by its declaration.
+        if self.first_pass || self.element_type(target_tp.clone()) != *target_tp {
             return false;
         }
         // Tuples store ELEMENT-WISE, so `(N-Store)` applies per position: an Optional (DN3)

@@ -2348,6 +2348,10 @@ pub fn mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
     if el_ex_substitute::type_mentions(t, tv.holder) {
       return true;
     }
+    eh = el_types::element_holder_of(e, tv.holder);
+    if eh >= 0 && el_ex_substitute::type_mentions(t, eh) {
+      return true;
+    }
   }
   type_mentions_assoc(e, t)
 }

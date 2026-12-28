@@ -1166,6 +1166,17 @@ impl Parser {
         ))
     }
 
+    /// The variable [`Self::materialise_owned_call`] bound the call to.
+    fn home_of(owned: &Value) -> Option<u16> {
+        let Value::Block(bl) = owned.unspan() else {
+            return None;
+        };
+        let Value::Var(w) = bl.operators.last()?.unspan() else {
+            return None;
+        };
+        Some(*w)
+    }
+
     /// The name of the block [`Self::materialise_owned_call`] builds, `{ buf = call; buf }`.
     /// `scopes::sink_set_into_arms` recognises the block by it, so the two must not drift.
     pub(crate) const JOIN_ARM_OWNER: &'static str = "join-arm-owner";
@@ -1181,41 +1192,57 @@ impl Parser {
     /// Gated on the MERGED type being a view: when every arm is owned the join is
     /// owned too, the consumer's own free claims the store, and a buffer here would
     /// free it a second time.
-    pub(crate) fn own_joined_call_arms(&mut self, code: &mut Value, result_tp: &Type) {
+    ///
+    /// A joined VECTOR borrows from each home as it does from a sibling literal's store, and its
+    /// type says so: a local bound to it and returned keeps the store of the arm that ran.
+    pub(crate) fn own_joined_call_arms(&mut self, code: &mut Value, result_tp: &mut Type) {
         // A struct-`Enum` is the same heap record as a struct (`Type::heap_def_nr`): asked of
         // `Reference` alone, a join of an enum-returning call and a view of an enum field left
         // the call's minted store with no owner (loft#2467's family).
         if self.first_pass || !Self::joined_heap_value(result_tp) || result_tp.depend().is_empty() {
             return;
         }
-        self.own_join_arm(code, result_tp);
+        let mut homes = Vec::new();
+        self.own_join_arm(code, result_tp, &mut homes);
+        if matches!(result_tp.base(), Type::Vector(_, _)) && !homes.is_empty() {
+            *result_tp =
+                result_tp.joined_deps(&result_tp.rewrap_deps(&crate::data::Deps::frame(homes)));
+            if let Value::Block(bl) = code.unspan_mut() {
+                bl.result = result_tp.clone();
+            }
+        }
     }
 
     /// The join results whose owning call arm answers a store of its own, which this frame
-    /// must hold when the join is a view (`@FR-O-Complete`): a record, a struct-`Enum`, and a
-    /// keyed collection.  A `vector` is not one: its call arm already delivers into the
-    /// caller's `__ref_N` buffer.
+    /// must hold when the join is a view (`@FR-O-Complete`): a record, a struct-`Enum` and a
+    /// collection.  A call that delivers into the caller's `__ref_N` buffer has its home there
+    /// ([`Self::answers_caller_buffer`]); an instance of a generic takes no buffer and answers a
+    /// vector in a store of its own.
     fn joined_heap_value(tp: &Type) -> bool {
-        matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
-            || crate::data::is_keyed(tp)
+        matches!(
+            tp.base(),
+            Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
+        ) || crate::data::is_keyed(tp)
     }
 
     /// One arm of [`Self::own_joined_call_arms`]: descend to the value the arm
     /// actually yields — through nested `if`s and to a block's TAIL — and rewrite it
     /// when it is an owning call.
-    fn own_join_arm(&mut self, arm: &mut Value, tp: &Type) {
+    /// `homes` collects the variables that hold the answers.
+    fn own_join_arm(&mut self, arm: &mut Value, tp: &Type, homes: &mut Vec<u16>) {
         match arm.unspan_mut() {
             Value::If(_, t, e) => {
-                self.own_join_arm(t, tp);
-                self.own_join_arm(e, tp);
+                self.own_join_arm(t, tp, homes);
+                self.own_join_arm(e, tp, homes);
             }
             Value::Block(bl) => {
                 if let Some(last) = bl.operators.last_mut() {
-                    self.own_join_arm(last, tp);
+                    self.own_join_arm(last, tp, homes);
                 }
             }
             other => {
                 if let Some(owned) = self.materialise_owned_call(other, tp) {
+                    homes.extend(Self::home_of(&owned));
                     *other = owned;
                 }
             }
@@ -1315,7 +1342,48 @@ impl Parser {
                 ))
     }
 
+    /// Whether the collection `operand` answers is absent.
+    fn collection_null_test(&mut self, operand: Value, tp: &Type) -> Value {
+        // A heap-owning collection TEMP (a call result) consumed by the null test
+        // would be orphaned — `OpVectorIsNull` reads the sentinel and discards the
+        // store — so capture it in a work-ref for scopes.rs to free.  A `Var` already
+        // owns its store, and an operand whose type declares a BORROW (a field read,
+        // `optional(vector(…, deps { items: [0] }))`) is not ours to free at all:
+        // freeing it took the holder's storage with it and the next read of the same
+        // field dereferenced poison (loft#920).
+        let borrows = !tp.depend().is_empty();
+        let w = if matches!(operand.unspan(), Value::Var(_))
+            || borrows
+            || self.views_a_holder(&operand)
+        {
+            u16::MAX
+        } else {
+            self.vars.work_refs(tp, &mut self.lexer)
+        };
+        if w == u16::MAX {
+            self.collection_is_null(&operand)
+        } else {
+            self.vars.mark_inline_ref(w);
+            let test = self.collection_is_null(&Value::Var(w));
+            crate::data::v_block(
+                vec![crate::data::v_set(w, operand), test],
+                Type::Boolean,
+                "vec-null-workref",
+            )
+        }
+    }
+
     pub(crate) fn null_test(&mut self, operand: Value, tp: &Type, negate: bool) -> Option<Value> {
+        if self.is_type_var_operand(tp) {
+            // `@FR-G-Mono` — a type variable has no null of its own: each instance asks this
+            // question again at its type (`rewrite_generic_type_defaults`).
+            let marker = if negate {
+                Self::TV_NULLTEST_NE
+            } else {
+                Self::TV_NULLTEST_EQ
+            };
+            return Some(v_block(vec![operand], tp.clone(), marker));
+        }
         // @FR-B-Ref-Uniform — a `&τ?` asks the null question its `τ?` asks: the link is the
         // route, never the shape, and every arm below reads the shape.  Unpeeled, a `&S?`
         // missed the struct arm and fell to a compare of a truthiness bit against the boolean
@@ -1326,33 +1394,7 @@ impl Parser {
             tp = inner;
         }
         let is_null = if Self::is_collection_type(tp.base()) {
-            // A heap-owning collection TEMP (a call result) consumed by the null test
-            // would be orphaned — `OpVectorIsNull` reads the sentinel and discards the
-            // store — so capture it in a work-ref for scopes.rs to free.  A `Var` already
-            // owns its store, and an operand whose type declares a BORROW (a field read,
-            // `optional(vector(…, deps { items: [0] }))`) is not ours to free at all:
-            // freeing it took the holder's storage with it and the next read of the same
-            // field dereferenced poison (loft#920).
-            let borrows = !tp.depend().is_empty();
-            let w = if matches!(operand.unspan(), Value::Var(_))
-                || borrows
-                || self.views_a_holder(&operand)
-            {
-                u16::MAX
-            } else {
-                self.vars.work_refs(tp, &mut self.lexer)
-            };
-            if w == u16::MAX {
-                self.collection_is_null(&operand)
-            } else {
-                self.vars.mark_inline_ref(w);
-                let test = self.collection_is_null(&Value::Var(w));
-                crate::data::v_block(
-                    vec![crate::data::v_set(w, operand), test],
-                    Type::Boolean,
-                    "vec-null-workref",
-                )
-            }
+            self.collection_null_test(operand, tp)
         } else if matches!(tp.base(), Type::Float | Type::Single) {
             // `valid` is is-NON-null, so the two answers are the other way round here.
             let mut valid = operand;
@@ -1616,6 +1658,27 @@ impl Parser {
     }
 
     pub(crate) fn copy_ref(&mut self, to: &Value, code: &Value, f_type: &Type) -> Value {
+        // `v[i] = x` on a template's `vector<T?>`: the row is the element's own, which each
+        // instance binds to what it stores (`rewrite_indexed_element_write`).
+        if let Some(element) = Self::element_place(to).cloned()
+            && let Type::Reference(tv, _) = element.base()
+            && let Some(holder) = self.data.element_holder_of(*tv)
+        {
+            let mut value = code.clone();
+            if self.is_null_source(&value) {
+                self.convert(&mut value, &Type::Null, &element);
+            }
+            let row = i32::from(self.data.def(holder).known_type());
+            #[cfg(not(feature = "wasm"))]
+            let row = if matches!(code.unspan(), Value::Call(_, _))
+                && self.call_gives_away_its_store(code)
+            {
+                row | 0x8000
+            } else {
+                row
+            };
+            return self.cl("OpCopyRecord", &[value, to.clone(), Value::Int(row)]);
+        }
         // @FR-N-Store's fifth position.  `(N-Store)` names *"a field, a collection
         // element"* among the slots a bare `null` may not enter, and the four other
         // positions all ask — the ASSIGNMENT TARGET asked only for a SCALAR target, so
@@ -6035,6 +6098,13 @@ impl Parser {
             self.convert(&mut true_branch, lhs_type, &result_type);
             self.wrap_dense_default_as_some(&result_type, &rhs_type, &mut rhs);
             self.record_coalesce_default(&rhs, &rhs_type);
+            // `@FR-O-Complete` — the join below views the subject's temp, so a default that
+            // answers a list of its own (a generic's call, which takes no buffer) has a home too.
+            let mut default_stores = rhs_type.depend();
+            if owned_vector && let Some(owned) = self.materialise_owned_call(&rhs, &result_type) {
+                default_stores.extend(Self::home_of(&owned));
+                rhs = owned;
+            }
             // Read before the default is folded into the join (`default_is_owned`).
             let owned_default = owned_record && self.default_is_owned(&rhs);
             let if_expr = v_if(null_check, true_branch, rhs);
@@ -6058,7 +6128,7 @@ impl Parser {
                 // confinement free it at its own block's exit while a plain bind still held it.
                 let view = Type::Vector(elm.clone(), crate::data::Deps::frame(vec![tmp]));
                 if !self.first_pass {
-                    self.vars.add_join_owners(tmp, &rhs_type.depend());
+                    self.vars.add_join_owners(tmp, &default_stores);
                 }
                 *code = v_block(vec![set_tmp, if_expr], view.clone(), "ncc");
                 *ctp = Self::wrap_if_fallback_nullable(view, fallback_nullable);

@@ -980,7 +980,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       e.nstore_what = prev_what1;
       if tc == null {
         if !e.first_pass {
-          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
+          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
         }
         t = result;
       } else {
@@ -1004,7 +1004,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `@FR-Op-EnumNum` (`validate_convert` at a body's tail): a plain enum is no integer — a
   // `Kind` tail of `-> integer` is refused with the cure, and the body typed as its result.
   if !e.first_pass && context == "return from block" && len(l) > 0 && !(t is TyOptional) && el_convert::plain_enum(el_types::base(t)) && el_types::base(result) is TyInteger {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
     t = result;
   }
   if context == "return from block" && len(l) > 0 && !keep_ref_ret && el_ex_tuple::returned_tuple_misfit(e, vars, t, result, context, stmts[-1] ?? n) {
@@ -1014,13 +1014,13 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     t = result;
   }
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_types::base(t) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(t), el_types::base(result)) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block");
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::present_list_cure(e, t, result)}");
     t = result;
   }
   // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
   // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) && !el_convert::asks_flag(t, result) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
     if result_not_null(e) {
@@ -1074,7 +1074,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           at_tok = el_ex_null::node_start(e, stmts[-1] ?? n);
           // loft#1094: tell two same-named definitions apart on an arm or block mismatch.
           if !el_ex_call::report_same_named_pair(e, result, t, ctx_lbl, at_tok) {
-            el::diag_error(e, at_tok, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {ctx_lbl}{el_convert::enum_number_cure(e, t, result)}");
+            el::diag_error(e, at_tok, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {ctx_lbl}{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
           }
           t = result;
         }
@@ -1532,7 +1532,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // (A tuple element only: a record tail keeps its element temp bare, as Rust's does —
       // try f39279d66.)
       if el_types::is_unknown(tail_elem) && el_ex_deliver::tail_syntax(e, vars.body) == n {
-        tail_elem = match el_types::base(kres) { TyVector { inner } => if (el_types::base(inner) is TyTuple) || (el_types::base(inner) is TyVector) { inner } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
+        tail_elem = match el_types::base(kres) { TyVector { inner } => if (el_types::base(inner) is TyTuple) || (el_types::base(inner) is TyVector) || el_types::stores_nullable(e, inner) { inner } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
       }
       // `parse_vector`'s `vector_def`: an empty `[]` whose element the position expects registers
       // that element's `vector<…>` and `main_vector<…>` where it stands, on the first pass, as a
@@ -4226,7 +4226,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         if !is_ref {
           if !e.first_pass {
             dt = el_vars::tp(vars, v);
-            el::diag_error(e, -1, "expected {el_convert::source_type_name(e, el_types::base(dt))}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{vars.vars[v].name}`, declared `{el_convert::source_type_name(e, el_types::base(dt))}`{el_convert::enum_number_cure(e, x.tp, dt)}");
+            el::diag_error(e, -1, "expected {el_convert::source_type_name(e, el_types::base(dt))}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{vars.vars[v].name}`, declared `{el_convert::source_type_name(e, el_types::base(dt))}`{el_convert::enum_number_cure(e, x.tp, dt)}{el_convert::present_list_cure(e, el_types::base(x.tp), el_types::base(dt))}");
           }
           x.tp = ir::TyInteger { spec: wide_spec() };
         }

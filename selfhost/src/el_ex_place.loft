@@ -1391,6 +1391,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if pt is TyOptional && !calls(e, el_ir::unspan(p.code), "OpGetDbRef") {
     pb = el_types::base(pt);
     rd_place = el_ir::unspan(p.code);
+    tew = if op == "=" { template_element_write(e, vars, rd_place, pt, x) } else { null };
+    if tew != null {
+      return tew!;
+    }
     field_place = match rd_place {
       NdCall { args } => len(args) > 0 && !(el_ir::unspan(args[0]) is NdCall && calls(e, el_ir::unspan(args[0]), "OpGetVector")) && !calls(e, rd_place, "OpGetVector") && !calls(e, rd_place, "OpVectorRef"),
       _ => false
@@ -2171,6 +2175,25 @@ pub fn nullable_narrow_read(e: el::El, place: ir::Node) -> boolean {
     NdCall { def_nr } => el::def(e, def_nr).name == "OpGetByteNullable" || el::def(e, def_nr).name == "OpGetShort",
     _ => false
   }
+}
+
+// `@FR-G-Mono`, `@FR-L-Null-Tag` — `v[i] = x` over a template's `vector<T?>`: `x` is stored as the
+// `T?` it is, at the row of the element's holder, and each instance says how the slot holds it
+// (`el_ex_instance_rewrite::nullable_element_write`).  Null for any other place.
+fn template_element_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex? {
+  slot = match place {
+    NdBlock { block } => if block[0].name == "tvelemread" && len(block[0].operators) == 1 { el_ir::unspan(block[0].operators[0]!) } else { return null },
+    _ => return null
+  };
+  tv = el_types::type_var(e, el_types::base(pt));
+  if tv < 0 {
+    return null;
+  }
+  v = stored(e, vars, x, el_types::without_deps(pt));
+  if v == null {
+    return null;
+  }
+  ex(el::cl(e, "OpCopyRecord", [v!, slot, ir::NdInt { n: el::def(e, el_types::element_holder(e, tv)).known_type }]), ir::TyVoid)
 }
 
 pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {

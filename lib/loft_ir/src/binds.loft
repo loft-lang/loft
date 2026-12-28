@@ -1041,16 +1041,20 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
 }
 
 // `@FR-B-Copy`, `@FR-O-Complete` — a projection out of a CALL's answer, held in a temporary of the
-// frame's (`def(e, 0).list[0]`).  A local with this bind alone views the temporary; one that owns,
-// because another bind of it is a copy, takes a copy here too, or it and the temporary release one
-// store.  `LOFT_NO_CALL_PART_COPY=1` answers false.
+// frame's (`def(e, 0).list[0]`; `(if c { mk(1) } else { mk(2) }).r`, whose record is held).  A local
+// with this bind alone views the temporary; one that owns, because another bind of it is a copy,
+// takes a copy here too, or it and the temporary release one store.  `LOFT_NO_CALL_PART_COPY=1`
+// answers false.
 pub fn projects_from_call(b: ir::Bundle, value: ir::Node) -> boolean {
   root = projected_source(b, value, false);
   if root == null {
     return false;
   }
   match root! {
-    NdBlock { block } => block[0]!.name == "inline_container" && env_variable("LOFT_NO_CALL_PART_COPY") == null,
+    NdBlock { block } => {
+      nm = block[0]!.name;
+      (nm == "inline_container" || nm == "inline ref" || nm == "inline ref copy") && env_variable("LOFT_NO_CALL_PART_COPY") == null
+    },
     _ => false
   }
 }

@@ -894,6 +894,15 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
         only_ret_backs = false;
       }
     }
+    // A returned vector local bound to a `??` views the subject's temp, and holds the default's
+    // store on the path that took it (`join_owners`).
+    if !scope_fn::is_argument(f, src) && scope_fn::base(scope_fn::tp(f, src)) is TyVector {
+      for held in scope_fn::deps(f, src) {
+        if scope_fn::has(scope_fn::join_owners(f, held), v) {
+          backs_return_source = true;
+        }
+      }
+    }
   }
   promoted_holds_v = ret_var != scope_fn::NONE && scope_fn::has(scope_fn::deps(f, ret_var), v) && !owns_text_copy(f, ret_var);
   promoted_by_identity = env_variable("LOFT_NO_PROMOTED_RETURN_IDENTITY_FREE") == null

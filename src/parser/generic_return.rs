@@ -888,26 +888,42 @@ impl Parser {
             minted: bool,
             view: bool,
         }
+        fn hoisted(node: &Value, x: u16) -> Option<&Value> {
+            match node.unspan() {
+                Value::Set(v, subject) if *v == x => Some(subject),
+                Value::Block(bl) => bl.operators.iter().find_map(|op| hoisted(op, x)),
+                Value::Insert(ops) => ops.iter().find_map(|op| hoisted(op, x)),
+                Value::If(_, t, f) => hoisted(t, x).or_else(|| hoisted(f, x)),
+                _ => None,
+            }
+        }
         fn walk(
             node: &Value,
+            tail: &Value,
             data: &crate::data::Data,
             vars: &crate::variables::Function,
             seen: &mut Leaves,
         ) {
             match node.unspan() {
                 Value::If(_, then, els) => {
-                    walk(then, data, vars, seen);
-                    walk(els, data, vars, seen);
+                    walk(then, tail, data, vars, seen);
+                    walk(els, tail, data, vars, seen);
                 }
                 Value::Block(bl) => {
                     if let Some(last) = bl.operators.last() {
-                        walk(last, data, vars, seen);
+                        walk(last, tail, data, vars, seen);
                     }
                 }
                 Value::Var(x) if vars.is_argument(*x) => seen.borrowed = true,
                 // A local in a leaf owns what it holds: the join's arm owner
-                // (`{ __ref = call; __ref }`) holds a call's result.
-                Value::Var(_) => seen.minted = true,
+                // (`{ __ref = call; __ref }`) holds a call's result.  A temp the branch itself
+                // hoists its subject into (`v[0] ?? d`, `v[0]!`) is that subject.
+                Value::Var(x) => match hoisted(tail, *x) {
+                    Some(subject) if !matches!(subject.unspan(), Value::Var(y) if y == x) => {
+                        walk(subject, tail, data, vars, seen);
+                    }
+                    _ => seen.minted = true,
+                },
                 // A VIEW into a parameter (`v[0]`) is neither: binding it into the owned local
                 // aliases it on native, where only a return buffer's copy would make it fresh
                 // (loft#1880).
@@ -926,7 +942,7 @@ impl Parser {
             return false;
         }
         let mut seen = Leaves::default();
-        walk(tail, &self.data, &self.vars, &mut seen);
+        walk(tail, tail, &self.data, &self.vars, &mut seen);
         seen.borrowed && seen.minted && !seen.view
     }
 
@@ -1415,8 +1431,38 @@ impl Parser {
     /// store the call minted.  Any other bare variable is the copies' above to take.
     fn is_view_leaf(&self, v: &Value) -> bool {
         self.views_kept_store(v)
+            || self.views_argument(v)
             || (!matches!(v.unspan(), Value::Var(_))
                 && crate::use_analysis::projection_container_var(&self.data, v).is_some())
+    }
+
+    /// `@FR-F-Ret`, `@FR-B-View` — is `v` a local that views a store of the caller's: the element
+    /// of a loop over a parameter (`for e in v { return e; }`)?  A `T?` parameter is read whole.
+    fn views_argument(&self, v: &Value) -> bool {
+        let Value::Var(x) = v.unspan() else {
+            return false;
+        };
+        if *x >= self.vars.count() || self.vars.is_argument(*x) {
+            return false;
+        }
+        let mut seen = vec![*x];
+        let mut at = 0;
+        while let Some(&y) = seen.get(at) {
+            at += 1;
+            for d in self.vars.tp(y).depend() {
+                if d >= self.vars.count() || seen.contains(&d) {
+                    continue;
+                }
+                if self.vars.is_argument(d) {
+                    if !self.vars.label(d).starts_with("__") {
+                        return true;
+                    }
+                } else {
+                    seen.push(d);
+                }
+            }
+        }
+        false
     }
 
     /// The visible parameters `node` answers as they are, each once: the leaves

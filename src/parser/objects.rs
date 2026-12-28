@@ -785,6 +785,13 @@ impl Parser {
         {
             self.alias_spelled.push((*v, name.to_string()));
         }
+        // An element of a template's `vector<T?>` a callback was handed reads as its `T?`.
+        if let Value::Var(v) = code
+            && let Some((read, tp)) = self.element_value(Value::Var(*v), &t)
+        {
+            *code = read;
+            return tp;
+        }
         // C18 step 3 — a linked local of a type on a size cycle lives in a head node.
         if !self.first_pass
             && let Value::Var(v) = code

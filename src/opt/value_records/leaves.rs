@@ -903,7 +903,7 @@ pub(crate) fn served_reads(
     data: &Data,
 ) -> HashSet<usize> {
     let mut served = collect_leaves(body, locals, own, data).reads;
-    served.extend(dropped_reads(body));
+    served.extend(dropped_reads(body, data));
     served
 }
 
@@ -911,10 +911,17 @@ pub(crate) fn served_reads(
 /// loop body, of a `Drop` — by both addresses.  Such a read of a tuple is served by doing
 /// nothing, which is what the emitter's plain read of the local does.  The parser's
 /// `return f(…)` chain ends in one when the scope pass leaves its `return` outside the
-/// block.  Positional, so a read under a node this walk does not know counts as USED —
-/// the conservative side, which only ever costs the optimisation.
-pub(crate) fn dropped_reads(body: &Value) -> HashSet<usize> {
-    fn walk(v: &Value, used: bool, out: &mut HashSet<usize>) {
+/// block.  A block's value is its last statement before its releases.  Positional, so a
+/// read under a node this walk does not know counts as USED — the conservative side, which
+/// only ever costs the optimisation.
+pub(crate) fn dropped_reads(body: &Value, data: &Data) -> HashSet<usize> {
+    fn value_position(ops: &[Value], data: &Data) -> Option<usize> {
+        ops.iter().rposition(|op| {
+            !matches!(op.unspan(), Value::Line(_))
+                && !crate::op_sets::is_release_statement(data, op)
+        })
+    }
+    fn walk(v: &Value, used: bool, out: &mut HashSet<usize>, data: &Data) {
         match v.unspan() {
             Value::Var(_) => {
                 if !used {
@@ -923,34 +930,34 @@ pub(crate) fn dropped_reads(body: &Value) -> HashSet<usize> {
                 }
             }
             Value::Block(bl) => {
-                let n = bl.operators.len();
+                let at = value_position(&bl.operators, data);
                 let tail_used = used && !matches!(bl.result.base(), Type::Void);
                 for (i, op) in bl.operators.iter().enumerate() {
-                    walk(op, tail_used && i + 1 == n, out);
+                    walk(op, tail_used && Some(i) == at, out, data);
                 }
             }
             Value::Loop(bl) => {
                 for op in &bl.operators {
-                    walk(op, false, out);
+                    walk(op, false, out, data);
                 }
             }
             Value::If(c, a, b) => {
-                walk(c, true, out);
-                walk(a, used, out);
-                walk(b, used, out);
+                walk(c, true, out, data);
+                walk(a, used, out, data);
+                walk(b, used, out, data);
             }
             Value::Insert(ops) => {
-                let n = ops.len();
+                let at = value_position(ops, data);
                 for (i, op) in ops.iter().enumerate() {
-                    walk(op, used && i + 1 == n, out);
+                    walk(op, used && Some(i) == at, out, data);
                 }
             }
-            Value::Drop(x) => walk(x, false, out),
-            other => other.for_each_child(&mut |ch| walk(ch, true, out)),
+            Value::Drop(x) => walk(x, false, out, data),
+            other => other.for_each_child(&mut |ch| walk(ch, true, out, data)),
         }
     }
     let mut out = HashSet::new();
-    walk(body, true, &mut out);
+    walk(body, true, &mut out, data);
     out
 }
 

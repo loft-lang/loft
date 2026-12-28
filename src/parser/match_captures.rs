@@ -753,7 +753,10 @@ impl Parser {
         // binds it: the read stays bare at the variable's stride marker, and the monomorph
         // gives it both, as it does `v[i]`'s (P7-D3).
         if self.type_var_elem_stride(elm_tp).is_some() {
-            return get;
+            return match self.element_value(get.clone(), elm_tp) {
+                Some((read, _)) => read,
+                None => get,
+            };
         }
         // @FR-H-Stride — the WIDTH of the read is the declared TYPE's.  The general path below
         // reaches `get_val` through `get_field(_, usize::MAX, _)`, which re-derives the type from

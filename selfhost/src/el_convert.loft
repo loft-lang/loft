@@ -689,6 +689,11 @@ pub fn variable_widening(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir
 // conversion (`convert_value`), then the range guard of a store into a
 // slot that declares one — a `??` in the value is guarded inside instead.
 pub fn convert(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, explicit: boolean) -> ir::Node? {
+  // `@FR-G-Mono` — a value is stored into the element of a template's `vector<T?>` as the `T?` it
+  // is: how the slot holds it is the instance's to say (`nullable_element_write`).
+  if el_types::stores_nullable(e, should) && !el_types::stores_nullable(e, src) {
+    return convert(e, vars, code, src, el_types::element_type(e, should), explicit);
+  }
   if !explicit && !e.first_pass {
     g = guard_discharge(e, vars, code, should);
     if g != null {
@@ -1273,11 +1278,14 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
       dnm = el::def(e, n).name;
       if dnm.starts_with("__tuple<") {
         "({[for a in el::def(e, n).attributes { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ")})"
+      } else if dnm.starts_with("__nullable<") {
+        "{el_ex_base::instance_display(e, el_ex_into::nullable_payload(e, n))}?"
       } else {
         el_ex_base::instance_display(e, n)
       }
     } else { "reference" },
-    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { el_ex_base::instance_display(e, n) } else { "enum" },
+    // (`__nullable<R>` is how a list or a field stores the `R?` the author wrote.)
+    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { if starts_with(el::def(e, n).name, "__nullable<") { "{el_ex_base::instance_display(e, el_ex_into::nullable_payload(e, n))}?" } else { el_ex_base::instance_display(e, n) } } else { "enum" },
     TyHash { n, names } => {
       nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
       ks = [for nr in names { nr.name }];
@@ -1484,8 +1492,19 @@ pub fn refuse_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, what: text, at:
   if el_ex_call::report_same_named_pair(e, want, have, what, at) {
     return true;
   }
-  el::diag_error(e, at, "expected {source_type_name(e, want)}, got {source_type_name(e, have)} on {what}{enum_number_cure(e, have, want)}");
+  el::diag_error(e, at, "expected {source_type_name(e, want)}, got {source_type_name(e, have)} on {what}{enum_number_cure(e, have, want)}{present_list_cure(e, have, want)}");
   true
+}
+
+// `Parser::present_list_cure` (`@FR-T-Chk-Vec`): the cure where a list whose elements are always
+// there is given for one whose elements may be absent.
+pub fn present_list_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  have = match el_types::base(from) { TyVector { inner } => inner, _ => return "" };
+  want = match el_types::base(to) { TyVector { inner } => inner, _ => return "" };
+  if el_types::is_unknown(have) || have is TyOptional || el_ex_base::is_nullable_wrapper(e, have) || !(want is TyOptional || el_ex_base::is_nullable_wrapper(e, want)) {
+    return "";
+  }
+  " — a `null` stored through the one would stand in the other: declare the list `{source_type_name(e, el_types::base(to))}`, or fill such a list with `[for x in list {{ x }}]`"
 }
 
 // A local given a value of another type (`change_var_type` said no): the program's error where the two
@@ -1612,7 +1631,8 @@ fn tuple_members(e: el::El, tp: ir::TypeT) -> vector<ir::TypeT> {
 // `convert_store`: a tuple member by member, a `τ?` value, a bare `null`.  Answers whether the
 // store was refused.
 pub fn n_store_violation(e: el::El, value_tp: ir::TypeT, target_tp: ir::TypeT, what: text, at: integer) -> boolean {
-  if e.first_pass {
+  // (The element of a template's `vector<T?>` holds absence by its declaration.)
+  if e.first_pass || el_types::stores_nullable(e, target_tp) {
     return false;
   }
   vm = tuple_members(e, value_tp);
@@ -2110,6 +2130,9 @@ pub fn asks_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
 // as it is.
 #long "inherited"
 pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, quiet: boolean = false) -> ir::Node? {
+  if el_types::stores_nullable(e, should) && !el_types::stores_nullable(e, src) {
+    return convert_store(e, vars, code, src, el_types::element_type(e, should), quiet);
+  }
   if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
     sb = el_types::base(should);
     lnl = if sb is TyVector || struct_enum(sb) { null_of(e, ir::TyReference { n: 0, dep: [] }) } else { null_of(e, el_types::without_deps(sb)) };
