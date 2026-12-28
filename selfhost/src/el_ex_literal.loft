@@ -1582,7 +1582,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // …and so does a rebind whose items may write the local (`v = [f(v), 1]`): the literal is built in a
   // buffer of its own and bound whole.  A record item or a nested list is judged below, once written.
   own_out = -1;
-  apart_bind = !append && !value && !e.first_pass && v >= 0 && !vars.vars[v].argument && len(recs) == 0 && len(nested) == 0 && (scalar_elem || record_elem) && !(el_vars::tp(vars, v) is TyRefVar) && !vars.amp_vectors.contains(v) && !vars.vec_links.contains(v) && len([for x in xs if hands_to_writer(e, x.code, v) { 1 }]) > 0;
+  item_writes = !append && !value && !e.first_pass && v >= 0 && !vars.vars[v].argument && len(nested) == 0 && (scalar_elem || record_elem) && !(el_vars::tp(vars, v) is TyRefVar) && !vars.amp_vectors.contains(v) && !vars.vec_links.contains(v) && len([for x in xs if hands_to_writer(e, x.code, v) { 1 }]) > 0;
+  apart_bind = item_writes && len(recs) == 0;
+  // (…a record literal beside such an item: `whole_apart` builds it once its fields are written.)
+  mixed_apart = item_writes && len(recs) > 0;
   if apart_bind {
     own_out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
     el_vars::set_defined(vars, own_out);
@@ -1594,6 +1597,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     route4 = el_ex_loop::loop_build_reads(e, vars, [for x in xs { x.code }]);
     vars.assign_target = outer_target;
     vars.bind_rhs = outer_rhs;
+  }
+  if mixed_apart {
+    // (Outside a loop the site runs once, so the item reads the local itself, unstaged.)
+    route4 = route4 && len(vars.active_loops) + vars.whiles > 0;
   }
   if route4 {
     s4: vector<Ex> = [];
@@ -2012,8 +2019,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // literal replaces or grows is no read a snapshot carries, so the literal is built apart.
     binds_anew = !append && has_store && !value && !vars.vars[v].argument;
     grows = append && v >= 0 && own_out < 0 && !append_init_store;
-    if (binds_anew || grows) && !e.first_pass && rec_reads_dest
-      && (rec_may_write || (binds_anew && len([for wi in rec_write_idxs if sets_var(ls[wi]!, v) { 1 }]) > 0)) {
+    if (binds_anew || grows) && !e.first_pass && (rec_reads_dest || mixed_apart)
+      && (rec_may_write || mixed_apart || (binds_anew && len([for wi in rec_write_idxs if sets_var(ls[wi]!, v) { 1 }]) > 0)) {
       return whole_apart(e, vars, v, in_t, r, ls, rec_write_idxs, old_staged_len, elm, append, dest);
     }
     if append && v >= 0 && own_out < 0 && !e.first_pass && rec_reads_dest {
