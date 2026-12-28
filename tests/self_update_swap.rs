@@ -158,6 +158,48 @@ fn a_dry_run_leaves_the_running_binary_alone() {
     );
 }
 
+/// What the command does not know is no update: a misspelled `--dry-run` replaced the
+/// installation, and so did `--help` (loft#3353).
+// @falsified-at: 48dcc12e9 — both runs replace the binary, with exit code 0
+#[test]
+fn a_word_it_does_not_know_replaces_nothing() {
+    let base = scratch("unknown");
+    let install = base.join("install");
+    let staged = base.join("staged");
+    let running = install.join("bin").join(exe_name());
+    fa::create_dir_all(running.parent().unwrap()).unwrap();
+    fa::copy(env!("CARGO_BIN_EXE_loft"), &running).unwrap();
+    write(&install.join("default").join("a.loft"), b"old\n");
+    write_manifest(&install);
+    write(&staged.join("bin").join(exe_name()), b"WOULD-REPLACE\n");
+    write(&staged.join("default").join("a.loft"), b"new\n");
+    write_manifest(&staged);
+
+    for (word, code, says) in [
+        (
+            "--dryrun",
+            1,
+            "unknown option `--dryrun`, nothing was changed",
+        ),
+        ("--help", 0, "usage: loft self-update"),
+    ] {
+        let out = loft::platform::process::harness_command(&running)
+            .args(["self-update", word, "--from"])
+            .arg(&staged)
+            .output()
+            .expect("run the installed loft");
+        let said = [out.stdout, out.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        assert_eq!(out.status.code(), Some(code), "{word}: {said}");
+        assert!(said.contains(says), "{word}: {said}");
+        assert_eq!(
+            fa::read(install.join("default").join("a.loft")).unwrap(),
+            b"old\n",
+            "{word}"
+        );
+    }
+}
+
 /// A bundle that contradicts its own manifest is refused, and nothing moves — the
 /// truncated-copy case, which is the failure that actually happens.
 #[test]

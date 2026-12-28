@@ -145,9 +145,9 @@ fn is_version(t: text) -> boolean {
 
 // May a loft of version `running` load a package that asks for `floor`?  Stricter than a range of
 // packages (`manifest::check_version`): `>=`, `<=`, `>`, `<`, `=`, or a version alone for "from
-// there on"; anything else is no floor a loft can meet.
+// there on"; anything else is no floor a loft can meet.  "" for `running` asks for no judgement.
 pub fn floor_admits(floor: text, running: text) -> boolean {
-  if floor.trim() == "" {
+  if floor.trim() == "" || running == "" {
     return true;
   }
   for part in floor.split(',') {

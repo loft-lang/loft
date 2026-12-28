@@ -6,8 +6,6 @@
 // `package`, `publish`, `build-native`, `verify-self` and `self-update` here; those that ask
 // the registry are in `lil_registry_cmd`.
 
-use crt;
-use process;
 use lil_test_run;
 use lil_c_driver;
 use lil_shim;
@@ -19,35 +17,18 @@ use lil_yank;
 use lil_maintain;
 use lil_publish;
 use lil_verify_self;
+use lil_self_update;
+use lil_host;
 use lil_install;
 use loft_version;
 
-
-pub fn host_triple() -> text {
-  if crt::windows() {
-    return "x86_64-pc-windows-msvc";
-  }
-  u_cmd: process::Command = "uname -s -m";
-  r = u_cmd.run(timeout: 3000);
-  if r.ok {
-    parts = [for w in r.stdout.trim().split(' ') if w != "" { w }];
-    os_nm = parts[0] ?? "Linux";
-    arch_nm = parts[1] ?? "x86_64";
-    arch = if arch_nm == "arm64" || arch_nm == "aarch64" { "aarch64" } else { "x86_64" };
-    if os_nm == "Darwin" {
-      return "{arch}-apple-darwin";
-    }
-    return "{arch}-unknown-linux-gnu";
-  }
-  "x86_64-unknown-linux-gnu"
-}
 
 pub fn loft_exe_identity() -> text {
   pdir = program_directory();
   exe = if pdir != "" && exists("{pdir}/loft") { "{pdir}/loft" } else { "" };
   sz = if exe != "" { "{len(read_bytes(exe) ?? [])}" } else { "0" };
   mt = if exe != "" { "{mtime(exe)}" } else { "0" };
-  lil_c_driver::fnv_hex([loft_version::LOFT_VERSION, host_triple(), sz, mt])
+  lil_c_driver::fnv_hex([loft_version::LOFT_VERSION, lil_host::host_triple(), sz, mt])
 }
 
 // `loft build-native [--identity | path]`
@@ -55,7 +36,7 @@ pub fn run_build_native(args: vector<text>, rt_dir: text) -> integer {
   for a in args {
     if a == "--identity" {
       println("loft_exe_id: {loft_exe_identity()}");
-      println("triple: {host_triple()}");
+      println("triple: {lil_host::host_triple()}");
       return 0;
     }
   }
@@ -92,7 +73,7 @@ pub fn run_build_native(args: vector<text>, rt_dir: text) -> integer {
     return 1;
   }
   println("cdylib: {cdylib}");
-  println("triple: {host_triple()}");
+  println("triple: {lil_host::host_triple()}");
   println("loft_exe_id: {loft_exe_identity()}");
   0
 }
@@ -105,7 +86,17 @@ fn run_verify_self(stdlib: text, o: const lil_install::Options) -> integer {
     eprintln("loft verify-self: cannot locate the running binary");
     return 1;
   }
-  lil_verify_self::run(lil_test_run::parent_dir(here), stdlib, host_triple(), o)
+  lil_verify_self::run(lil_test_run::parent_dir(here), stdlib, lil_host::host_triple(), o)
+}
+
+// `loft self-update`: it replaces the installation that `verify-self` checks.
+fn run_self_update(args: const vector<text>, running: text, stdlib: text, o: const lil_install::Options) -> integer {
+  here = program_directory();
+  if here == "" {
+    eprintln("loft self-update: cannot locate the running binary");
+    return 1;
+  }
+  lil_self_update::run(args, running, lil_test_run::parent_dir(here), stdlib, lil_host::host_triple(), o)
 }
 
 // Every other command of the package tool, by its name.
@@ -123,6 +114,7 @@ pub fn run_command(verb: text, args: vector<text>, running: text, stdlib: text, 
     "registry" => lil_registry_cmd::run_registry(args, o),
     "bundle" => lil_registry_cmd::run_bundle(args, o),
     "verify-self" => run_verify_self(stdlib, o),
+    "self-update" => run_self_update(args, running, stdlib, o),
     "publish" => lil_publish::run(args, o),
     "yank" => lil_yank::run(args),
     "maintain-registry" => lil_maintain::run(args, o.home),

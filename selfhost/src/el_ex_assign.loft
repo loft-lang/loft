@@ -98,26 +98,31 @@ pub fn inline_container(e: el::El, vars: el_vars::Vars, x: Ex) -> integer {
       if !((starts_with(d.name, "n_") || starts_with(d.name, "t_")) && el::bodied(e, def_nr)) {
         return -1;
       }
-      // The result's deps are the callee's attribute numbers (`@FR-O-Deps`): of those, a hidden
-      // buffer is the one this call hands over (`@FR-R-Reuse`), and a visible parameter's is
-      // dropped — the bind copies what a borrowing callee answers (`@FR-O-Move`, loft#2376).
-      // A hidden buffer the
-      // result borrows names the caller's argument there (`Deps::frame(buffers)`).
-      buffers: vector<integer> = [];
-      for ra in el_types::deps(d.returned[0]) {
-        if d.attributes[ra] != null && d.attributes[ra]!.hidden {
-          match el_ir::unspan(args[ra] ?? ir::NdNull) {
-            NdVar { n } => { buffers += [n]; },
-            _ => {}
-          }
-        }
-      }
+      buffers = answered_buffers(e, def_nr, args);
       w = el_vars::work_ref_p2(vars, el_types::with_deps(el_types::without_deps(d.returned[0]), buffers));
       el_vars::mark_inline(vars, w, "bind_inline_container");
     },
     _ => {}
   }
   w
+}
+
+// The deps of a call's result that hold in this frame.  They are the callee's attribute numbers
+// (`@FR-O-Deps`): of those, a hidden buffer is the one this call hands over (`@FR-R-Reuse`), and a
+// visible parameter's is dropped — the bind copies what a borrowing callee answers (`@FR-O-Move`,
+// loft#2376).
+pub fn answered_buffers(e: el::El, def_nr: integer, args: vector<ir::Node>) -> vector<integer> {
+  d = el::def(e, def_nr);
+  buffers: vector<integer> = [];
+  for ra in el_types::deps(d.returned[0]) {
+    if d.attributes[ra] != null && d.attributes[ra]!.hidden {
+      match el_ir::unspan(args[ra] ?? ir::NdNull) {
+        NdVar { n } => { buffers += [n]; },
+        _ => {}
+      }
+    }
+  }
+  buffers
 }
 
 // The call a projection chain (`OpGetField`, `OpGetVector`, …) reads out of, or null.
@@ -1252,55 +1257,26 @@ pub fn splice(l: vector<ir::Node>, items: vector<ir::Node>) -> vector<ir::Node> 
 // A tuple FIELD read as a value (`y = x.f`): a text member is copied into a work text of the
 // tuple's own on the second pass (`tuple_member_copy`), so the tuple does not borrow the
 // record.  A read taken member by member (`vars.tuple_raw`) stands as it is.
-fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
-  if n == vars.tuple_raw || e.first_pass || !(el_types::base(r.tp) is TyTuple) {
+fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, raw: boolean, read: Ex) -> Ex {
+  r = if raw { read } else { el_ex_tuple::tuple_value_held_once(e, vars, read) };
+  if raw || e.first_pass || !(el_types::base(r.tp) is TyTuple) {
     return r;
   }
-  items = match el_ir::unspan(r.code) { NdTuple { items: ri } => ri, _ => [] };
+  // (A tuple read off a record held once is copied behind its cursor, `tuple_value_held_once`.)
+  behind = match el_ir::unspan(r.code) { NdBlock { block: rb } => if rb[0].name == "tuple_unbox" && len(rb[0].operators) == 2 { rb[0].operators } else { [] }, _ => [] };
+  items = match el_ir::unspan(if len(behind) == 2 { behind[1]! } else { r.code }) { NdTuple { items: ri } => ri, _ => [] };
   elems = match el_types::base(r.tp) { TyTuple { elems: re } => re, _ => [] };
   if len(items) == 0 || len(items) != len(elems) {
     return r;
   }
-  out: vector<ir::Node> = [];
-  tps: vector<ir::TypeT> = [];
-  for it in items {
-    // (An out-of-line member is read through `OpRefFromChildRec`, a projection too.)
-    reads = match el_ir::unspan(it) { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpRefFromChildRec", _ => false };
-    if !reads {
-      return r;
-    }
-    mt = elems[it#index]!;
-    mb = el_types::base(mt);
-    froot = place_root(e, it);
-    if mb is TyText {
-      if froot >= 0 && vars.vars[froot].argument {
-        out += [it];
-        tps += [ir::TyText { dep: [froot] }];
-      } else {
-        w = el_vars::work_text_p2(vars);
-        owned = ir::TyText { dep: [w] };
-        out += [el_ir::v_block([el_ir::v_set(w, it), ir::NdVar { n: w }], owned, "tuple_member_copy")];
-        tps += [owned];
-      }
-    } else if n == vars.expect_node && (!(mt is TyOptional) || mb is TyReference) && (mb is TyVector || mb is TyReference || keyed_kind(mb)) {
-      if !(mb is TyReference) && froot >= 0 && vars.vars[froot].argument && !(el_vars::tp(vars, froot) is TyRefVar) {
-        out += [it];
-        tps += [el_types::with_deps(el_types::without_deps(mt), [froot])];
-      } else {
-        mc = el_ex_tuple::tuple_member_copy(e, vars, ex(it, el_types::without_deps(mt)));
-        if mc == null {
-          return r;
-        }
-        out += [mc!.code];
-        tps += [mc!.tp];
-      }
-    } else {
-      out += [it];
-      tps += [mt];
-    }
+  copied = el_ex_tuple::member_reads_copied(e, vars, items, elems, n == vars.expect_node);
+  if copied == null {
+    return r;
   }
-  res_tp = ir::TyTuple { elems: tps };
-  ex(ir::NdTuple { items: out }, if r.tp is TyOptional { ir::TyOptional { inner: res_tp } } else { res_tp })
+  if len(behind) == 2 {
+    copied = ex(el_ir::v_block([behind[0]!, copied!.code], copied!.tp, "tuple_unbox"), copied!.tp);
+  }
+  if r.tp is TyOptional { ex(copied!.code, ir::TyOptional { inner: copied!.tp }) } else { copied! }
 }
 
 // What a bound local holds of a length: a character count, a byte offset, or a vector's length
@@ -1410,7 +1386,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SChar { c } => ex(el::cl(e, "OpConvCharacterFromInt", [ir::NdInt { n: c }]), ir::TyCharacter),
     SBool { b } => ex(ir::NdBoolean { b: b }, ir::TyBoolean),
     SNull => ex(ir::NdNull, ir::TyNull),
-    SName { name, member, via, made } => tuple_field_copy(e, vars, n, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into, copy_into: if n == vars.copy_into { vars.assign_target } else { -1 }, via: via, made: made)),
+    SName { name, member, via, made } => tuple_field_copy(e, vars, n, n == vars.tuple_raw, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into, copy_into: if n == vars.copy_into { vars.assign_target } else { -1 }, via: via, made: made)),
     // `@FR-E-Asgn`: an assignment answers
     // no value, so a second assignment operator is refused at it; the assignment is still read.
     SChained { at, op, next, e: first } => {
@@ -1482,7 +1458,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if tg >= 0 && len(parts) >= 1 { el_ex_format::template_object(e, vars, parts, tg) } else { el_ex_format::string_expression(e, vars, parts) }
     },
     SIntrinsic { at, kind, args } => el_ex_builtin::intrinsic(e, vars, at, kind, args),
-    SMember { at, e: re, name, args, call } => tuple_field_copy(e, vars, n, el_ex_member::member(e, vars, at, re, name, args, call)),
+    SMember { at, e: re, name, args, call } => tuple_field_copy(e, vars, n, n == vars.tuple_raw, el_ex_member::member(e, vars, at, re, name, args, call)),
     SBin { at, op, l, r } => el_ex_binary::binary(e, vars, at, op, l, r),
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
@@ -1611,7 +1587,9 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     // `wrap_chain`: the member read wrapped in its `.`'s position on the second pass, as a
     // field read is.
     STupleGet { at: tat, e: te, index } => {
-      tg = el_ex_tuple::tuple_get(e, vars, te, index, at: tat);
+      raw_tg = n == vars.tuple_raw;
+      read_tg = el_ex_tuple::tuple_get(e, vars, te, index, at: tat);
+      tg = if raw_tg { read_tg } else { el_ex_tuple::tuple_value_held_once(e, vars, read_tg) };
       if e.first_pass || tg.code is NdNull || (tg.code is NdSpan) { tg } else { ex(ir::NdSpan { pos: el::pos_at(e, tat), inner: tg.code }, tg.tp) }
     },
     SIs { e: ie, variant, caps, has_caps, negated, arms } => el_ex_name::is_expr(e, vars, ie, variant, caps, has_caps, negated: negated, arms: arms),
@@ -3954,6 +3932,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         return ex(ir::NdNull, ir::TyVoid);
       }
       x = wx!;
+    }
+    // A member that is itself a tuple (`m = t.0`) is bound as a tuple literal takes it: each heap
+    // member copied (loft#3129).
+    if (x.tp is TyTuple) && !amp_rhs && el_ex_tuple::tuple_member_base(x.code) >= 0 {
+      x = el_ex_tuple::tuple_member_bound(e, vars, x);
+      if x.tp is TyVoid {
+        return x;
+      }
     }
   }
   // `@FR-B-Scope`, loft#1700: a bind after the name's block ended, at a type its old binding

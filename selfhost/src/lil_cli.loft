@@ -43,6 +43,7 @@ use lil_kept_file;
 use lil_layout;
 use lil_library_image;
 use lil_native_tests;
+use lil_image_name;
 use lil_per_file;
 use lil_registry;
 use lil_package;
@@ -51,6 +52,7 @@ use test_target;
 use lang_server;
 use lil_dap;
 use lil_interactive;
+use loft_root;
 use loft_version::LOFT_VERSION;
 
 fn is_output_path(s: text) -> boolean {
@@ -62,39 +64,15 @@ fn env_on(name: text) -> boolean {
   v == "1" || v == "true"
 }
 
-// Climb from `start` up to 8 parents looking for `<root>/default/01_code.loft`.  An installed loft is
-// `<prefix>/bin/loft` and has `default/`, `src/c/` and `index/` in `<prefix>/share/loft`.
-fn find_repo_root_from(start: text) -> text {
-  cur = lil_test_run::canonical_path(start);
-  for _ in 0..8 {
-    if cur == "" {
-      break;
-    }
-    shared = if cur == "/" { "/share/loft" } else { "{cur}/share/loft" };
-    if exists("{shared}/default/01_code.loft") {
-      return shared;
-    }
-    d0 = if cur == "/" { "/default/01_code.loft" } else { "{cur}/default/01_code.loft" };
-    if exists(d0) {
-      return cur;
-    }
-    if cur == "/" {
-      break;
-    }
-    cur = lil_test_run::parent_dir(cur);
-  }
-  ""
-}
-
 pub fn discover_loft_root(path_dir: text, path_given: boolean) -> text {
   if path_given {
     return lil_test_run::canonical_path(path_dir);
   }
-  by_exe = find_repo_root_from(program_directory());
+  by_exe = loft_root::above(lil_test_run::canonical_path(program_directory()));
   if by_exe != "" {
     return by_exe;
   }
-  by_pwd = find_repo_root_from(env_variable("PWD") ?? ".");
+  by_pwd = loft_root::above(lil_test_run::canonical_path(env_variable("PWD") ?? "."));
   if by_pwd != "" {
     return by_pwd;
   }
@@ -112,7 +90,7 @@ pub fn resolve_runtime_dir(root: text) -> text {
   if root != "" && exists("{root}/src/c/loft_rt.h") {
     return "{root}/src/c";
   }
-  by_exe = find_repo_root_from(program_directory());
+  by_exe = loft_root::above(lil_test_run::canonical_path(program_directory()));
   if by_exe != "" && exists("{by_exe}/src/c/loft_rt.h") {
     return "{by_exe}/src/c";
   }
@@ -163,14 +141,14 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   root = discover_loft_root(path_dir, false);
   sources = if root != "" { "{root}/default" } else { "default" };
   // (The images loft comes with hold the library as a 64-bit program uses it.)
-  if !no_std_cache && !w32 && exe_dir != "" && exists("{exe_dir}/std.store") && lil_library_image::of_sources("{exe_dir}/std.store", sources) {
+  if !no_std_cache && !w32 && exe_dir != "" && exists("{exe_dir}/std.store") && lil_image_name::of_sources("{exe_dir}/std.store", sources) {
     loaded_e = load::load("{exe_dir}/std.store");
     if loaded_e != null {
       err_code = 0;
       return loaded_e;
     }
   }
-  if !no_std_cache && !w32 && root != "" && exists("{root}/target/selfhost-tools/std.store") && lil_library_image::of_sources("{root}/target/selfhost-tools/std.store", sources) {
+  if !no_std_cache && !w32 && root != "" && exists("{root}/target/selfhost-tools/std.store") && lil_image_name::of_sources("{root}/target/selfhost-tools/std.store", sources) {
     loaded_t = load::load("{root}/target/selfhost-tools/std.store");
     if loaded_t != null {
       err_code = 0;
@@ -187,7 +165,7 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   keeps = !no_std_cache && (env_variable("LOFT_NO_CACHE") ?? "") == "";
   cdir = cache_dir() ?? "{temp_dir() ?? "/tmp"}/loft-cache";
   _ = mkdir_all(cdir);
-  cached_store = lil_library_image::path(cdir, def_dir, "{program_directory()}/loft", w32);
+  cached_store = lil_image_name::path(cdir, def_dir, "{program_directory()}/loft", w32);
   if keeps && exists(cached_store) {
     loaded_c = load::load(cached_store);
     if loaded_c != null {
@@ -270,6 +248,10 @@ pub fn print_help() {
   println("  new <name> [--native] [--chunk]");
   println("  cache <status|prune [--all]|warm>");
   println("  develop [--done] <name> [--path <dir>]");
+  println("  verify-self                 Check this installation against the manifest it came with");
+  println("  self-update [--dry-run]     Replace this installation by a newer release, when there is one");
+  println("  self-update --from <dir> [--force]");
+  println("                              Install a release bundle you unpacked, without a network");
   println("  doc [path] [-o <dir>]");
   println("  -V, --version               Print version and native C toolchain");
   println("  -h, --help                  Print this help text");

@@ -56,6 +56,7 @@ selfhost_files! {
     the_selfhost_compat_tests_pass => "compat_test.loft",
     the_selfhost_components_tests_pass => "components_test.loft",
     the_selfhost_debug_channel_tests_pass => "debug_channel_test.loft",
+    the_selfhost_debug_reverse_tests_pass => "debug_reverse_test.loft",
     the_selfhost_debug_wire_tests_pass => "debug_wire_test.loft",
     the_selfhost_develop_tests_pass => "develop_test.loft",
     the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",

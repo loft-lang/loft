@@ -2287,6 +2287,9 @@ pub struct Parser {
     /// through it runs the halt where the place is absent, as reading `x!` does
     /// (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_halt: Option<Value>,
+    /// The tuple read last off a record that may be evaluated only once: that record, where the
+    /// tuple lies in it, and its members ([`Parser::tuple_value_held_once`]).
+    pub(crate) tuple_read: Option<(Value, u32, Vec<Type>)>,
     /// The operand that last ended in a postfix `?`: where it starts, where its `?` stands,
     /// where the next token stands, and the type it took ([`Parser::refuse_defaulted_divisor`]).
     pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
@@ -3237,6 +3240,7 @@ impl Parser {
             ncc_default_end: None,
             last_place_discharge: false,
             last_place_halt: None,
+            tuple_read: None,
             defaulted: None,
             divided_place: String::new(),
             pass2_bodies: std::collections::HashSet::new(),

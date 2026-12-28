@@ -926,12 +926,32 @@ fn rewrite_unknown_batch(t: ir::TypeT, is_stub: vector<boolean>, targets: vector
       }
       if changed { ir::TyTuple { elems: out } } else { null }
     },
+    TyIterator { step, inner, keeps } => {
+      rs = rewrite_unknown_batch(step, is_stub, targets);
+      ri = rewrite_unknown_batch(inner, is_stub, targets);
+      if rs == null && ri == null { null } else { ir::TyIterator { step: rs ?? step, inner: ri ?? inner, keeps: keeps } }
+    },
+    TyFunction { args, result, dep, consts } => {
+      changed = false;
+      out: vector<ir::TypeT> = [];
+      for x in args {
+        r = rewrite_unknown_batch(x, is_stub, targets);
+        if r != null {
+          changed = true;
+          out += [r!];
+        } else {
+          out += [x];
+        }
+      }
+      rr = rewrite_unknown_batch(result, is_stub, targets);
+      if !changed && rr == null { null } else { ir::TyFunction { args: out, result: rr ?? result, dep: dep, consts: consts } }
+    },
     _ => null
   }
 }
 
 // `Function::rewrite_unknown`: `t` with `Unknown(stub)` replaced by `target` at any depth of a
-// vector, a link, a `?` or a tuple; null where `t` does not name the stub.
+// vector, a link, a `?`, a tuple, a function or an iterator; null where `t` does not name the stub.
 fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT? {
   match t {
     TyUnknown { n } => if n == stub { target } else { null },
@@ -972,6 +992,26 @@ fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT?
         }
       }
       if changed { ir::TyTuple { elems: out } } else { null }
+    },
+    TyIterator { step, inner, keeps } => {
+      rs = rewrite_unknown(step, stub, target);
+      ri = rewrite_unknown(inner, stub, target);
+      if rs == null && ri == null { null } else { ir::TyIterator { step: rs ?? step, inner: ri ?? inner, keeps: keeps } }
+    },
+    TyFunction { args, result, dep, consts } => {
+      changed = false;
+      out: vector<ir::TypeT> = [];
+      for x in args {
+        r = rewrite_unknown(x, stub, target);
+        if r != null {
+          changed = true;
+          out += [r!];
+        } else {
+          out += [x];
+        }
+      }
+      rr = rewrite_unknown(result, stub, target);
+      if !changed && rr == null { null } else { ir::TyFunction { args: out, result: rr ?? result, dep: dep, consts: consts } }
     },
     _ => null
   }

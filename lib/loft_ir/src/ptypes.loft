@@ -266,6 +266,7 @@ pub fn json_layout(ts: vector<ir::DbType>, told: vector<boolean>) {
   jl += [position_in(ts, "JString", "value")];
   jl += [position_in(ts, "JArray", "items")];
   jl += [position_in(ts, "JObject", "fields")];
+  jl += [position_in(ts, "JNumber", "digits")];
   crt::json_layout(jl);
   told[1] = true;
 }

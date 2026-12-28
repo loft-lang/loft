@@ -69,10 +69,27 @@ struct Slot {
     gone: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Table {
     slots: Vec<Slot>,
     free: Vec<u32>,
+}
+
+/// A point-in-time snapshot of [`WalkTable`]'s own walk slots (excluding hosted peers),
+/// used by the differential reverse-stepping engine (`database::reverse`).
+#[derive(Clone, Default)]
+pub(crate) struct WalkTableSnapshot {
+    live: u32,
+    inner: Table,
+}
+
+impl WalkTableSnapshot {
+    #[must_use]
+    pub(crate) fn byte_cost(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.inner.slots.len() * std::mem::size_of::<Slot>()
+            + self.inner.free.len() * std::mem::size_of::<u32>()
+    }
 }
 
 /// The active walks of ONE context ([`Allocations`], `@FR-C-Own`): changed through `&mut`, so
@@ -158,6 +175,20 @@ impl WalkTable {
         self.inner.slots.clear();
         self.inner.free.clear();
         self.live = 0;
+    }
+
+    #[must_use]
+    pub(crate) fn snapshot(&self) -> WalkTableSnapshot {
+        WalkTableSnapshot {
+            live: self.live,
+            inner: self.inner.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &WalkTableSnapshot) {
+        self.live = snap.live;
+        self.inner.slots.clone_from(&snap.inner.slots);
+        self.inner.free.clone_from(&snap.inner.free);
     }
 }
 

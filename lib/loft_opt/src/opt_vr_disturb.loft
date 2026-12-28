@@ -129,7 +129,7 @@ fn is_returned_ref_call(b: ir::Bundle, n: ir::Node) -> boolean {
 }
 
 fn unwrap_block_place(b: ir::Bundle, bl: ir::Block, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> ir::Node {
-  if bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null {
+  if (bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null) || own::nested_member_read(bl) {
     match loop_shape::unspan(bl.operators[0]!) {
       NdSet { var: tmp, inner: read } => {
         slot_vars += [tmp];
@@ -624,7 +624,23 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
         }
       },
       // `@FR-B-Copy` — a tuple local's member is a place inside the tuple (loft#2880).
-      NdTupleGet { var: t } => return if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null { ended(acc, t) } else { no_place() },
+      NdTupleGet { var: t } => {
+        if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") != null {
+          return no_place();
+        }
+        held = ir::NdNull;
+        for sv2 in slot_vars {
+          if sv2 == t {
+            held = slot_reads[sv2#index]!;
+            break;
+          }
+        }
+        if held is NdNull {
+          return ended(acc, t);
+        }
+        cur = held;
+        continue;
+      },
       _ => return no_place(),
     }
   }

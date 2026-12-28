@@ -697,7 +697,7 @@ fn as_i64(p: &Parsed) -> Result<i64, TypeDecodeError> {
             .map_err(|_| TypeDecodeError::Shape("expected an i64 string".into())),
         // @PLN109 — an integer-shaped bare number now decodes exactly via `Int`.
         Parsed::Int(n) => Ok(*n),
-        Parsed::Number(n) => Ok(*n as i64),
+        Parsed::Number(n) | Parsed::Digits(n, _) => Ok(*n as i64),
         _ => Err(TypeDecodeError::Shape("expected number".into())),
     }
 }

@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I87 — what the C compiler is told: its flags as `cl` spells them, the files and libraries
+// a unit names, and the name a program that was built is kept under.
+#package
+
+use lil_shim;
+
+// The flags as `cl` spells them.
+pub fn msvc_args(gnu: vector<text>) -> vector<text> {
+  out: vector<text> = [];
+  for f in gnu {
+    if f == "-std=c11" {
+      out += ["/std:c11"];
+    } else if f == "-w" {
+      out += ["/W0"];
+    } else if f == "-Wall" {
+      out += ["/W3"];
+    } else if f == "-Werror" {
+      out += ["/WX"];
+    } else if f == "-O0" {
+      out += ["/Od"];
+    } else if f == "-O1" {
+      out += ["/O1"];
+    } else if f == "-O2" || f == "-O3" {
+      out += ["/O2"];
+    } else if f == "-g" {
+      out += ["/Z7"];
+    } else if f == "-pthread" || f == "-lpthread" || f == "-ldl" || f == "-lm" || f == "-pedantic" {
+      continue;
+    } else if f.starts_with("-W") {
+      continue;
+    } else if f.starts_with("-D") {
+      out += ["/D{f[2..f.size()]}"];
+    } else if f.starts_with("-I") {
+      out += ["/I{f[2..f.size()]}"];
+    } else if f.starts_with("-l") {
+      out += ["{f[2..f.size()]}.lib"];
+    } else {
+      out += [f];
+    }
+  }
+  out
+}
+
+// What a unit links beside itself, a line of it each (`cgen_clibs::tables`): a shim's sources, a
+// library's file or its `-l`, a flag of the linker.
+pub fn linked(c_src: text) -> vector<text> {
+  marked(c_src, "link")
+}
+
+// The files a unit's lines `/* <mark>: … */` name.
+pub fn marked(c_src: text, mark: text) -> vector<text> {
+  open = "/* {mark}: ";
+  out: vector<text> = [];
+  if c_src.contains("\n{open}") {
+    for l in c_src.split('\n') {
+      if l.starts_with(open) && l.ends_with(" */") {
+        out += [l[open.size()..l.size() - 3]];
+      }
+    }
+  }
+  out
+}
+
+pub fn is_c_source(path: text) -> boolean {
+  path.ends_with(".c")
+}
+
+// The shims' sources among `links`.
+pub fn linked_sources(links: vector<text>) -> vector<text> {
+  [for l in links if is_c_source(l) { l }]
+}
+
+// How the libraries `libs` reach the linker: a shared one by its name and the directory it is found in when
+// the program runs, since one that carries no name of its own would be recorded by its path; any other as
+// it stands.
+pub fn library_args(libs: const vector<text>) -> vector<text> {
+  system = lil_shim::host();
+  out: vector<text> = [];
+  for l in libs {
+    if l.starts_with("-") || system == "Windows" || !(l.ends_with(".so") || l.contains(".so.") || l.ends_with(".dylib")) {
+      out += [l];
+      continue;
+    }
+    if system == "Linux" { out += ["-L{l.dir()}", "-l:{l.basename()}"]; } else { out += [l]; }
+    path = "-Wl,-rpath,{l.dir()}";
+    if len([for o in out if o == path { 1 }]) == 0 { out += [path]; }
+  }
+  out
+}
+
+// The linker's argument for the system's library `name`, declared by its Linux file name: exactly that
+// file for GNU ld, the plain name elsewhere.
+pub fn link_by_name(name: text, gnu: boolean) -> text {
+  if gnu {
+    return "-l:{name}";
+  }
+  stem = if name.starts_with("lib") { name[3..] } else { name };
+  "-l{stem[..stem.find(".") ?? stem.size()]}"
+}
+
+// A name for the program built of `c_src` and the C sources `shims`, linked with `libs`: another for each other
+// text, flag, compiler and library file.
+pub fn program_key(tools: text, flags: vector<text>, c_src: text, shims: vector<text>, libs: vector<text>, runtime_dir: text) -> text {
+  parts: vector<text> = [tools, flags.join(" "), c_src] + shims + lil_shim::made_from(shims, shims, runtime_dir);
+  for l in libs {
+    if !l.starts_with("-") {
+      parts += ["{file(l).size} {mtime(l)}"];
+    }
+  }
+  lil_shim::key_of(parts)
+}

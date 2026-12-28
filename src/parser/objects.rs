@@ -2263,7 +2263,7 @@ impl Parser {
     }
 
     /// The assignment operator the parser stands before, when it is one.
-    fn peek_assignment(&mut self) -> Option<&'static str> {
+    pub(crate) fn peek_assignment(&mut self) -> Option<&'static str> {
         ["=", "+=", "-=", "*=", "/=", "%="]
             .into_iter()
             .find(|op| self.lexer.peek_token(op))

@@ -2487,6 +2487,23 @@ fn borrow_base_guarded(b: ir::Bundle, ops: Ops, node: ir::Node, func: ir::Functi
   }
 }
 
+// `@FR-B-Copy` — is `bl` a member read off a tuple's member?  `t.0.1` is `{ w = t.0; w.1 }`
+// (`tuple_tmp`), where the read is itself a member of a tuple (loft#3129).  A tuple a call answers
+// has no other name, so its members are no place of the program's.
+pub fn nested_member_read(bl: ir::Block) -> boolean {
+  if bl.name != "tuple_tmp" || len(bl.operators) != 2 {
+    return false;
+  }
+  match bare(bl.operators[0]!) {
+    NdSet { var: _, inner: read } => match bare(read) {
+      NdTupleGet { var: _ } => true,
+      NdBlock { block } => nested_member_read(block[0]!),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 // `null_coalesce_exit` (loft#2298) — the variable a
 // bare-variable discharge answers
 // (`x` in `x!`, `x ?? return`): the `ncr` block `{ if <x is absent> { <exit> }; x }` the parser

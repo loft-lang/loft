@@ -35,9 +35,6 @@ pub struct Engine {
   // How far can be stepped back, 0 while that is not asked for.
   depth: integer,
   prompt: lil_session::Prompt?,
-  // What the one that asks wants kept when everything is as it was: `came_back` tells that it is.
-  pub note: text,
-  pub came_back: boolean,
   // Whether messages are read while the program runs (`lil_debug::Session.listening`).
   pub listening: boolean,
   // The one file that may be written, "" for none.
@@ -54,7 +51,7 @@ const DEPTH = 200;
 
 pub fn begin(std: ir::Bundle, libs: vector<text>, project: text) -> Engine {
   _ = crt::hold_output();
-  Engine { std: std, libs: libs, project: project, file: "", ses: null, fresh: false, breaks: [], enters: [], depth: 0, prompt: null, note: "", came_back: false, listening: false, editable: "", game: null, heard_in: "", handed: 0, world: "" }
+  Engine { std: std, libs: libs, project: project, file: "", ses: null, fresh: false, breaks: [], enters: [], depth: 0, prompt: null, listening: false, editable: "", game: null, heard_in: "", handed: 0, world: "" }
 }
 
 // ── What is said ──
@@ -136,41 +133,30 @@ fn on(e: Engine, mode: integer) {
   _ = lil_debug::resume(e.ses!, mode);
 }
 
-// Runs on from where the program stands.  What is answered when the moment this began in is stepped back
-// to is the answer to that, `id` its own.
+// Runs on from where the program stands.
 fn go(e: Engine, id: integer, why: text, mode: integer) -> vector<text> {
   out = [yes(id, "")];
   if !stands(e) {
     out += [event("terminated", "")];
     return out;
   }
-  e.ses!.reverse = e.depth;
+  lil_debug::set_reverse(e.ses!, e.depth);
   on(e, mode);
-  if !e.ses!.came_back {
-    report(e, why, out);
-    return out;
-  }
-  back = json_parse(crt::woken());
-  // Once more, down to the first moment there is.
-  if back.field("all").as_bool() ?? false { crt::step_back(back.to_json()); }
-  e.came_back = true;
-  e.note = back.field("note").as_text() ?? "";
-  taken(e, back.field("breaks"));
-  e.ses!.watches = [];
-  for k in 0..back.field("watches").len() { _ = lil_debug::watch(e.ses!, back.field("watches").item(k).as_text() ?? ""); }
-  again = [yes(back.field("id").as_long() ?? 0, "\"moved\":true")];
-  report(e, "step", again);
-  again
+  report(e, why, out);
+  out
 }
 
 fn back(e: Engine, id: integer, all: boolean) -> vector<text> {
+  moved = false;
   if stands(e) {
-    breaks = [for x in e.breaks { "{{\"file\":{said(x.file)},\"line\":{x.line},\"condition\":{said(x.condition)},\"log\":[{[for l in x.log { said(l) }].join(",")}],\"stop\":{x.stop}}}" }].join(",");
-    watches = [for w in lil_debug::watched(e.ses!) { said(w) }].join(",");
-    crt::step_back("{{\"id\":{id},\"all\":{all},\"note\":{said(e.note)},\"breaks\":[{breaks}],\"watches\":[{watches}]}}");
+    if all {
+      #ends "each round pops one retained moment from the ring"
+      while lil_debug::step_back(e.ses!) { moved = true; }
+    } else {
+      moved = lil_debug::step_back(e.ses!);
+    }
   }
-  // (There is nothing before this.)
-  out = [yes(id, "\"moved\":false")];
+  out = [yes(id, "\"moved\":{moved}")];
   if e.ses == null {
     out += [event("terminated", "")];
   } else {
@@ -392,7 +378,8 @@ fn launch(e: Engine, id: integer, at: text) -> text {
   e.heard_in = "{base}.out";
   e.world = "{base}.dschema";
   e.handed = 0;
-  c: process::Command = "{process::path(env_variable("LOFT_BIN") ?? lil_shim::own_program())} --interpret {process::path(at)}";
+  loft_bin = (env_variable("LOFT_BIN") ?? lil_shim::own_program()).replace("\\", "/");
+  c: process::Command = "{process::path(loft_bin)} --interpret {process::path(at)}";
   for l in e.libs { c.argv += ["--lib", l]; }
   given = [["LOFT_LIVE_RELOAD", "hold"], ["LOFT_DEBUG_CONTROL", "1"], ["LOFT_LIVE_FLIP", "1"], ["LOFT_WORLD_LAYOUT_OUT", e.world], ["LOFT_DEBUG_TOKEN", crt::debug_token()]];
   ours = [for g in given { g#index >= 3 || env_variable(g[0]!) == null }];
@@ -438,7 +425,6 @@ pub fn stop_game(e: Engine, id: integer) -> text {
 // Answers one request; `leaving` when there are to be no more.
 pub fn drive(e: Engine, line: text, leaving: &boolean) -> vector<text> {
   leaving = false;
-  e.came_back = false;
   q = json_parse(line);
   if q.kind() != "JObject" { return [no(0, "bad json: {json_errors()}")]; }
   id = q.field("id").as_long() ?? 0;
@@ -456,7 +442,7 @@ pub fn drive(e: Engine, line: text, leaving: &boolean) -> vector<text> {
       if wrong != "" { return [no(id, wrong), event("terminated", "")]; }
       out = [yes(id, "")];
       // (There is nothing to step back to before a run's first stop.)
-      e.ses!.reverse = 0;
+      lil_debug::set_reverse(e.ses!, 0);
       on(e, lil_debug::ON);
       report(e, "breakpoint", out);
       out
@@ -468,6 +454,7 @@ pub fn drive(e: Engine, line: text, leaving: &boolean) -> vector<text> {
     "setReverse" => {
       wanted = env_variable("LOFT_REVERSE_DEPTH") as integer? ?? DEPTH;
       e.depth = if !(q.field("on").as_bool() ?? true) { 0 } else if wanted > 0 { wanted } else { DEPTH };
+      if e.ses != null { lil_debug::set_reverse(e.ses!, e.depth); }
       [yes(id, "")]
     }
     "stepBack" => back(e, id, q.field("all").as_bool() ?? false),

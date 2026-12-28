@@ -313,6 +313,11 @@ fn concat(self: text, times: integer) -> text {
 }
 
 #test
+fn test_which_registry_is_asked() {
+  assert(lil_registry_cache::address("") == "https://raw.githubusercontent.com/loft-lang/registry/main/index.json", lil_registry_cache::address(""));
+  assert(lil_registry_cache::address("file:///srv/index.json") == "file:///srv/index.json", "one's own");
+}
+
 fn test_the_feed_beside_the_index() {
   assert(lil_registry_cache::feed_url("https://x/y/index.json") == "https://x/y/advisories.json", "in the place of it");
   assert(lil_registry_cache::feed_url("https://x/y/") == "https://x/y/advisories.json" && lil_registry_cache::feed_url("https://x/y") == "https://x/y/advisories.json", "in its directory");

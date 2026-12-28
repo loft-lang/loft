@@ -209,7 +209,9 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                with n the whole number nearest to x, it is n where |x − n| ≤ 0.000001 and
                n ∈ range(τ), and a misfit otherwise.  The nearness is for a writer that computes
                in floats (`28.999999999999996` is 29).  `as_long()` is no read into a type: it
-               cuts the fraction off.
+               cuts the fraction off, and answers null where no `integer` holds the rest.
+               As a `JsonValue`, x is x: written back it is the same number, whatever `integer`
+               and `f64` hold.  `as_number()` is the `f64` nearest to it.
 
   elimination (discharge — REQUIRED; there is NO implicit  τ? ⤳ τ: a value leaves `τ?` by
   `??`, `?`, `!` or `match`, and a variable reads as `τ` where a guard proved it, (N-Guard))

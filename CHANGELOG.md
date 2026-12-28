@@ -21,7 +21,17 @@ which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` tha
 file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
 For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delete the old file.
 
+**`loft self-update` refuses a word it does not know.**  `--dryrun` for `--dry-run` replaced the
+installation, and so did `--help`; the first is an error now and the second prints the usage, and
+neither changes anything (loft#3353).
+
 ### May need a change in your code
+
+**A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
+`12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
+digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` still answers the nearest `float`;
+`as_long()` answers null when no `integer` holds the number, where it answered the largest one.
+`{v}`, which shows the variant and its fields, shows one field more, `digits` (loft#3359).
 
 **A built page carries only the files the program names.**  A page (`--html`), an Android app and an ESP
 app took `loft.toml` along with every program, and the program's source when it logged a line or held an
@@ -46,6 +56,12 @@ a value that was already released, and for a list of such values the hooks ran t
 error now: read what the closures need into a variable of the loop first (`s = x.n;`), or make them
 after the loop (loft#3002, loft#3325).
 
+**Two structs cannot keep closures of one loop pass that share a value one of them writes.**  In
+`h = H { f: fn(q) { x.b = q; x.a } }; j = H { f: fn(q) { q + x.b } };`, with `x` made in the loop and `h` and
+`j` before it, a store was left behind in each pass.  It is an error now.  Give one of them a value of its own
+(`y = Q { a: x.a, b: x.b };`), or make `x` before the loop when the two are meant to share it.  Closures that
+only read `x`, and sharing outside a loop, are as they were (loft#3002).
+
 **A closure over a plain bind of a parameter's part keeps its own copy.**  In
 `fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the
 caller wrote into `o.i` afterwards, where every other plain bind is a copy.  To go on reading the caller's
@@ -56,10 +72,13 @@ value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> inte
 named before it, as a number or a text already did.  To use the changed index, make the value first:
 `r = made(); v[i] = r;`.
 
-**Two vectors of different kinds can no longer be added.**  `a + b` copies the elements of `b` as
-they are, so a `vector<integer>` and a `vector<float>` gave numbers that meant nothing, and nothing
-said so.  It is an error now.  Append one by one (`for x in b { a += [x]; }`), which converts each
-value.  `f + [7]` over floats gives a float wherever the sum stands (loft#3296).
+**`a + b` over two lists asks for one element type.**  `vector<integer> + vector<float>` was accepted, and
+the floats came out as numbers like 4609434218613702656; records of two types, and `vector<S?>` with
+`vector<S>`, went the same way.  It is refused now, as `a += b` was.  So is a list whose elements may be `null`
+joined onto one whose elements may not (`vector<integer> + vector<integer?>`), which did run and left a `null`
+in the first list's type.  Append one by one, with the conversion or the default you mean:
+`for x in b { a += [x ?? 0]; }`.  A literal on the right takes the left list's type wherever it stands:
+`"{f + [7]}"` over floats printed garbage and prints `7` (#3296).
 
 **A text or a record beside an `i32` in the arms of an `if` or a `match` is an error.**  It was one
 beside an `integer`; beside a number of a named width its address was the answer (loft#3290).
@@ -869,6 +888,12 @@ answers what `move(a, b)` does; it was refused for a missing argument.  A lambda
 well.  Where the variable may hold functions whose defaults differ, the call says so and the argument has
 to be written (#3240).
 
+**`loft test` tells when loft itself left memory behind.**  One line per file, such as `loft did not
+free 2 stores made by test_go (V×2)`, with the address to report it at.  It is a defect in loft and not in
+your program, so the tests still pass, also with `--deny-warnings`; `--no-warnings` leaves the line out.
+`LOFT_LEAK_CHECK=1` fails such a test by name, as before, and now counts what was left rather than its
+types, and asks a test that answers a number or a boolean too (#3204).
+
 **`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
 too many for every accented letter before the `w`: `find`, `rfind`, `size` and a text loop's
 `#index` and `#after` answer a place in bytes, and `char_slice` counts characters.  Slice up to
@@ -1156,6 +1181,14 @@ call answered (`s2 = if p { s1 } else { outer }; s2`) (#3254).
 
 **A closure over a record read out of a tuple.**  `t = (made(4), 1); k = t.0; g = fn() -> integer { k.n };`
 stopped with "a store was freed twice" (#3074).
+
+**A part of a tuple inside a tuple binds as a copy.**  After `t = ((L { n: 3 }, 2), 1); k = t.0.0;`
+a write `k.n = 9` changed `t` as well, and so did one through `m = t.0` or `(m, z) = t`; an unpacked call
+in a loop could stop with "a store was freed twice".  To write into the tuple, name the place:
+`t.0.0.n = 9;` (#3129).
+
+**A tuple read off a call runs the call once.**  `m = made(4).t;`, `made(4).0` of a tuple in a tuple and
+`v[next()]!.t` ran the function once for every member of the tuple, with nothing said (#3339).
 
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing

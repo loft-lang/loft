@@ -132,6 +132,12 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   }
   // (A bare arm — a `match` arm's `[…]` — is the literal itself.)
   at = if (e.p.nodes[arm] is SVecLit || e.p.nodes[arm] is SComprehension || e.p.nodes[arm] is SIf) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
+  arm_chain = if vec_exp { chain_literal(e, if (e.p.nodes[arm] is SBlock) { at } else { arm }, expected) } else { -1 };
+  if arm_chain >= 0 {
+    vars.expect_node = arm_chain;
+    vars.expect = expected;
+    return;
+  }
   // (A NESTED `if` arm under a keyed or vector expectation takes it too — an `else if` is one —
   // its own arms read against it.)
   if at >= 0 && e.p.nodes[at] is SIf && (keyed_kind(el_types::base(expected)) || vec_exp) {

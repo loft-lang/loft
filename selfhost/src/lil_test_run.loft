@@ -11,7 +11,7 @@
 // `--width 32`, positional `argv`), sharing `TestBase` library parses across sibling files with
 // identical leading `#directive` + `use` regions (`loft#925`), anchoring execution at `source_dir`
 // unless `#cwd` (`loft#2234`), and executing every discovered test function on a fresh `State`
-// with store-watermark isolation, void-return leak checks, `@EXPECT_FAIL`, `@IGNORE`, and
+// with store-watermark isolation, leak checks, `@EXPECT_FAIL`, `@IGNORE`, and
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
 use lil_exit;
@@ -57,6 +57,7 @@ use state;
 use fill_run;
 use crt;
 use lil_components;
+use lil_test_leaks;
 use script;
 use diagnostics;
 use diagnostics_text;
@@ -118,6 +119,8 @@ pub struct FileReport {
   // The program runs open to changes (`lil_reload`), and the text of files that are not read from disk.
   pub open_calls: boolean = false,
   pub overlays: vector<el::Overlay> = [],
+  // What its passed tests left behind (`lil_test_leaks`).
+  pub left: vector<lil_test_leaks::Left> = [],
 }
 
 pub struct TestBaseSlot {
@@ -953,9 +956,10 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     };
     fault = !ok || s.fault != "";
     fault_msg = s.fault;
-    returns_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
+    asked = !fault && lil_test_leaks::asks(def);
     strict_viol = crt::strict_violations();
-    leaked = if !fault && (leak_check || strict_stores) && returns_void { crt::live_stores() - live_before } else { 0 };
+    leaked = if asked { crt::live_stores() - live_before } else { 0 };
+    left_types = if leaked > 0 { lil_test_leaks::rows_since(b, mark) } else { [] };
     leaked_texts = if leak_check || strict_stores || text_tl_on { crt::live_texts() - texts_before } else { 0 };
     if text_tl_on && leaked_texts > 0 {
       crt::text_tl_summary();
@@ -981,7 +985,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     } else if !fault && strict_viol > 0 {
       passed = false;
       msg = "{strict_viol} store-lifetime violation(s)";
-    } else if !fault && leaked > 0 {
+    } else if leaked > 0 && (leak_check || strict_stores) {
       passed = false;
       msg = "{leaked} store(s) not freed at exit";
     } else if leaked_texts > 0 {
@@ -1002,6 +1006,9 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       msg = "expected failure but function returned cleanly";
     } else {
       passed = true;
+      if leaked > 0 {
+        rep.left += [lil_test_leaks::Left { test: fn_name, count: leaked, types: left_types }];
+      }
     }
     if passed {
       rep.passed += 1;
@@ -1663,7 +1670,11 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
     if rep.ignored > 0 && rep.passed == 0 && rep.failed == 0 && !rep.diag_done && len(specs) > 1 {
       continue;
     }
+    leaks = if no_warnings { "" } else { lil_test_leaks::line(rep.path, rep.left) };
     print(format_file_report(rep));
+    if leaks != "" {
+      println("  {leaks}");
+    }
     total_pass += rep.passed;
     total_fail += rep.failed;
     if rep.failed > 0 || rep.stop_code != 0 {

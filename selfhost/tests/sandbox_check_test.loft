@@ -144,7 +144,7 @@ fn test_the_nearest_package_judges_a_program() {
 // written so held nothing and said nothing.
 fn test_a_list_on_several_lines_guards_as_one_line_does() {
   s = checked("\n  \"fn:other\", # not this one\n  \"fn:f\" # but this\n", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
-  assert(s.code == 3 && s.out.contains("this line of the sandbox policy cannot be read") && s.out.contains("loft.toml:") && !s.out.contains("RAN"), s.out);
+  assert(s.code == 1 && s.out.contains("which needs capability `fs#read`") && !s.out.contains("cannot be read") && !s.out.contains("RAN"), s.out);
 }
 
 // A field may carry several links, and each is asked for by its own use of the field (@FR-Cap-Deny).

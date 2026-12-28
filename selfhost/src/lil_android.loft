@@ -6,6 +6,8 @@
 // the entry `android/loft_android_main.c` and the NDK's app glue into one activity library; the SDK's and
 // the JDK's tools pack that and the files the program opens as an `.apk`, and sign it.  An output that ends
 // in `.so` is the library alone, which needs the NDK only.
+use c_args;
+use file_name;
 use process;
 use crt;
 use cgen_tls;
@@ -243,7 +245,7 @@ fn library(app: const App, n: const Ndk, work: text, wrong: &text) -> text {
   }
   sources: vector<text> = [];
   shims: vector<text> = [];
-  for l in lil_c_driver::linked(app.c) {
+  for l in c_args::linked(app.c) {
     if l.ends_with(".c") {
       sources += [l];
       shims += [l];
@@ -283,7 +285,7 @@ fn library(app: const App, n: const Ndk, work: text, wrong: &text) -> text {
 // The app's name in its package: letters and digits, a letter first.
 fn ident(out: text) -> text {
   s = "";
-  for c in lil_c_driver::file_stem(out) {
+  for c in file_name::file_stem(out) {
     s += if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { "{c}" } else if c >= 'A' && c <= 'Z' { "{c}".to_lowercase() } else { "_" };
   }
   #decreases s.size()
@@ -310,7 +312,7 @@ fn carried(app: const App, kept: text, wrong: &text) -> vector<lil_app_files::Ca
   }
   report = "# The files `loft --native-android` packed into this app, and why.\n\n";
   for f in found { report += "{file(f.path).size:9} {f.rel}  ({f.why})\n"; }
-  _ = file("{kept}/{lil_c_driver::file_stem(app.out)}-report.txt").write(report);
+  _ = file("{kept}/{file_name::file_stem(app.out)}-report.txt").write(report);
   for f in found {
     if f.rel == ASSET_LIST {
       wrong = "--assets: `{f.rel}` is the name the app's own file list takes";

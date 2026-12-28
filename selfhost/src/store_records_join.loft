@@ -241,12 +241,12 @@ fn side_live_null(st: State, i: SInfo, captured: vector<integer>) -> vector<inte
 fn join_must_set(a: State, b: State, sa: vector<integer>, sb: vector<integer>) -> vector<integer> {
   out = iset_inter(sa, sb);
   for k in sa {
-    if !sinfo_has(info_of(b, k), ST_LIVE) {
+    if !sinfo_has(info_of(b, k), ST_LIVE) && !sinfo_has(info_of(b, k), ST_HANDED) {
       out = iset_add(out, k);
     }
   }
   for k in sb {
-    if !sinfo_has(info_of(a, k), ST_LIVE) {
+    if !sinfo_has(info_of(a, k), ST_LIVE) && !sinfo_has(info_of(a, k), ST_HANDED) {
       out = iset_add(out, k);
     }
   }

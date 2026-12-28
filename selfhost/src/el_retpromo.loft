@@ -600,7 +600,8 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   // `@FR-F-Ret` — `Grow` makes the local itself the buffer argument: the rename, under another
   // name.  A local that may not be renamed (a nullable one; `b`, a `Box`, where an arm answers
   // its list `b.v`) waits for the reserved buffer and is copied into it.
-  if !allow_rename && !ctx.is_plain_fn && buf_attr < 0 {
+  may_not_grow = nullable_vector_local || !allow_rename && env_variable("LOFT_NO_LAMBDA_AWAITS_BUFFER") == null;
+  if may_not_grow && !ctx.is_plain_fn && buf_attr < 0 {
     return says("AwaitReservedBuffer", -1);
   }
   says("Grow", -1)

@@ -3580,32 +3580,24 @@ impl Parser {
                 } else {
                     &mut *parent_tp
                 };
-                // A literal operand's elements are read as the left operand's, whatever the sum is for:
-                // left to itself `f + [7]` over a `vector<float>` was a `vector<integer>`, whose
-                // bytes were appended as floats, and `n + []` was null.
-                let literal_tp = match eff_type_for_plus.base() {
-                    left @ Type::Vector(elm, _)
-                        if self.lexer.peek_token("[")
-                            && matches!(
-                                elm.base(),
-                                Type::Integer(_)
-                                    | Type::Float
-                                    | Type::Single
-                                    | Type::Boolean
-                                    | Type::Character
-                                    | Type::Text(_)
-                            ) =>
-                    {
-                        Some(left.without_deps())
-                    }
-                    _ => None,
-                };
+                // …and its elements are the left operand's, so a literal is built as those:
+                // `f + [7]` over a `vector<float>` is a list of floats wherever it stands.
+                let left_tp = eff_type_for_plus.without_deps();
+                let of_left = matches!(&left_tp, Type::Vector(elem, _)
+                    if !elem.any_node(&mut |t| t.is_unknown()));
+                let operand_tp = if of_left { &left_tp } else { var_tp };
+                // …also inside parentheses and in the arms of an `if` or a `match`, which read
+                // the expected type as a bound local's do.
+                let outer = of_left.then(|| std::mem::replace(&mut self.expected, left_tp.clone()));
                 let mut tp = self.parse_operators(
-                    literal_tp.as_ref().unwrap_or(var_tp),
+                    operand_tp,
                     &mut second_code,
                     operand_parent,
                     precedence + 1,
                 );
+                if let Some(outer) = outer {
+                    self.expected = outer;
+                }
                 // …and so is a slice joined onto a vector (`[x] + v[1..]`).
                 if let Type::Vector(want, _) = &eff_type_for_plus
                     && matches!(tp.base(), Type::Iterator(..))
@@ -4008,6 +4000,21 @@ impl Parser {
                                 // already-built element read directly.
                                 if idx < elems_v.len() {
                                     *code = elems_v[idx].clone();
+                                    self.note_nested_tuple_read(idx);
+                                    // A member out of a record no variable names is held as a
+                                    // field out of one is (`@FR-B-View`); a place written is not.
+                                    if self.peek_assignment().is_none()
+                                        && let Value::Call(_, args) = code.unspan()
+                                        && let Some(record) = args.first()
+                                        && let Some(holder) = self.record_answered(record)
+                                        && let Some(w) = self.hold_member_of_temp(
+                                            code,
+                                            &holder.without_deps(),
+                                            &t,
+                                        )
+                                    {
+                                        t = t.with_deps(&crate::data::Deps::frame1(w));
+                                    }
                                 } else {
                                     *code = Value::Null;
                                 }
@@ -4446,6 +4453,9 @@ impl Parser {
             if wrap_chain && !self.first_pass && !matches!(code, Value::Iter(_, _, _, _)) {
                 let inner = std::mem::replace(code, Value::Null);
                 *code = Value::with_span(chain_pos, inner);
+            }
+            if !self.lexer.peek_token(".") {
+                t = self.tuple_value_held_once(code, t);
             }
             self.settle_operand(code);
             let is_slice = self.abstract_on() && t.without_deps() == recv_tp;

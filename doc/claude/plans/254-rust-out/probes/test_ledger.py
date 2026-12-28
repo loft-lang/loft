@@ -256,7 +256,16 @@ def main():
                 found[p] += 1
         return rules, issues, [p for p, _ in found.most_common()]
 
+    # A test binary keeps its tests in a folder too (`tests/issues.rs` has fifteen files of them): a file there
+    # is a row when it holds a test, and `mod.rs` helpers are not.
     files = sorted(f for f in os.listdir(os.path.join(ROOT, "tests")) if f.endswith(".rs"))
+    for folder, _, names in sorted(os.walk(os.path.join(ROOT, "tests"))):
+        inside = os.path.relpath(folder, os.path.join(ROOT, "tests")).replace(os.sep, "/")
+        if inside == "." or inside.startswith("fixtures"):
+            continue
+        for f in sorted(names):
+            if f.endswith(".rs") and split_tests(open(os.path.join(folder, f), encoding="utf-8", errors="replace").read()):
+                files.append(f"{inside}/{f}")
     frows, trows = [], []
     totals = collections.Counter()
     tests_of = collections.Counter()

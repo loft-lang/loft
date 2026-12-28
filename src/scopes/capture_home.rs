@@ -19,6 +19,7 @@
 //! releases it; at the end of the block that made it, the structs of an outer block still read it.
 
 use super::backings::literal_backing_of;
+use super::pass_handover::built_for;
 use super::reshape_refusals::ReshapeRefusal;
 use crate::data::{Data, DefType, Deps, Type, Value, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -132,13 +133,13 @@ pub(super) fn live_as_long_as_the_holders(code: &mut Value, vars: &Function, dat
         .into_iter()
         // A vector's store has a backing local, which the frame declares: only the hooks of its
         // elements go by its own name.
-        .filter(|(x, ..)| {
+        .filter(|Shared { x, .. }| {
             matches!(
                 vars.tp(*x).base(),
                 Type::Reference(..) | Type::Enum(_, true, _)
             ) || data.type_owns_droppable_anywhere(vars.tp(*x))
         })
-        .filter_map(|(x, _, homes)| {
+        .filter_map(|Shared { x, homes, .. }| {
             let first = homes.iter().filter(|h| !h.across_a_loop);
             let home = first.min_by_key(|h| (h.depth, h.at))?;
             Some((home.list, home.at, x))
@@ -151,9 +152,13 @@ pub(super) fn live_as_long_as_the_holders(code: &mut Value, vars: &Function, dat
     }
 }
 
-/// `@FR-H-Drop`, `@FR-L-CapOwn` — the values of definition `d_nr` that two closures of a pass
-/// share past its end and whose release runs a `drop`: the hook has to wait for the last closure,
-/// which is a fact of the run, and a copy for each would run it once per copy.
+/// The values of definition `d_nr` that two closures of a pass share past its end, and that no copy
+/// for each can stand for.
+///
+/// `@FR-L-CapOwn` — in two structs, where a closure writes the value: the other one has to see the
+/// write, and which of the two reads the value last is a fact of the run.  `@FR-H-Drop` — where
+/// releasing the value runs a `drop`: the hook has to wait for the last of them, and would run once
+/// per copy.
 pub(super) fn refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
     if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
@@ -162,35 +167,57 @@ pub(super) fn refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let vars = &def.variables;
     shared_captures(&def.code, vars, data)
         .into_iter()
-        .filter(|(x, _, homes)| {
-            homes.iter().any(|h| h.across_a_loop) && data.type_owns_droppable_anywhere(vars.tp(*x))
-        })
-        .map(|(x, line, _)| {
-            let x = vars.name(x);
-            ReshapeRefusal {
-                file: def.position.file.to_string(),
-                line: if line == 0 { def.position.line } else { line },
-                message: format!(
+        .filter_map(|s| {
+            let x = vars.name(s.x);
+            let kept = s.homes.iter().any(|h| h.across_a_loop);
+            let message = if kept && data.type_owns_droppable_anywhere(vars.tp(s.x)) {
+                format!(
                     "closures made in this loop share `{x}` and are kept after its pass, and \
                      releasing `{x}` runs a `drop`, which has to wait for the last of them — read \
                      what they need of `{x}` into a variable of the loop first, or make them \
                      after the loop"
-                ),
-            }
+                )
+            } else if s.written_by_one {
+                format!(
+                    "closures made in this loop share `{x}`, one of them writes it, and they are \
+                     kept after its pass in two structs — give one of them a value of its own, or \
+                     make `{x}` before the loop"
+                )
+            } else {
+                return None;
+            };
+            Some(ReshapeRefusal {
+                file: def.position.file.to_string(),
+                line: if s.line == 0 {
+                    def.position.line
+                } else {
+                    s.line
+                },
+                message,
+            })
         })
         .collect()
 }
 
-/// Each local several builds in fields capture, with the line of the first build and where
-/// the structs from outside its block are declared.
-fn shared_captures(code: &Value, vars: &Function, data: &Data) -> Vec<(u16, u32, Vec<Home>)> {
+/// A local that several closures kept in structs capture.
+struct Shared {
+    x: u16,
+    /// The line of the first build.
+    line: u32,
+    /// Where the structs from outside its block are declared.
+    homes: Vec<Home>,
+    /// May two structs from outside the pass each hold a closure of it, one of which writes it?
+    written_by_one: bool,
+}
+
+fn shared_captures(code: &Value, vars: &Function, data: &Data) -> Vec<Shared> {
     if !crate::keys::shared_capture_outlives_block()
         || !(0..vars.count()).any(|v| vars.label(v).starts_with("___clos_"))
     {
         return Vec::new();
     }
     let mut held = Held::default();
-    held.walk(code, 0, data);
+    held.walk(code, 0, &[], vars, data);
     held.captures.retain(|c| held.hosts.contains_key(&c.record));
     let mut shared: Vec<(u16, u32)> = Vec::new();
     for c in &held.captures {
@@ -214,7 +241,12 @@ fn shared_captures(code: &Value, vars: &Function, data: &Data) -> Vec<(u16, u32,
             let homes = holders
                 .iter()
                 .filter_map(|h| outside(places.of.get(h)?, made));
-            Some((x, line, homes.collect()))
+            Some(Shared {
+                x,
+                line,
+                homes: homes.collect(),
+                written_by_one: held.written_by_one(x, made, &places, vars, data),
+            })
         })
         .collect()
 }
@@ -245,7 +277,44 @@ fn outside(holder: &[Step], made: &[Step]) -> Option<Home> {
 struct Taken {
     record: u16,
     local: u16,
+    /// The offset of the slot the closure reads it from.
+    slot: i32,
     line: u32,
+    /// The loops and the arms around the build, the outermost first.
+    around: Vec<Around>,
+}
+
+/// A loop, or one arm of a branch, by its number in the text.
+#[derive(Clone, PartialEq)]
+enum Around {
+    Loop(usize),
+    Arm(usize, bool),
+}
+
+/// How many loops lie around both places.
+fn loops_around_both(a: &[Around], b: &[Around]) -> usize {
+    let same = a.iter().zip(b).take_while(|(p, q)| p == q);
+    same.filter(|(p, _)| matches!(p, Around::Loop(_))).count()
+}
+
+/// Can one pass of the `loops` loops around the value they capture run both builds?  Opposite arms
+/// of a branch need two, which a loop inside those makes.
+fn in_one_pass(a: &Taken, b: &Taken, loops: usize) -> bool {
+    let inner = loops_around_both(&a.around, &b.around) > loops;
+    let same = a.around.iter().zip(&b.around);
+    let at = same.take_while(|(p, q)| p == q).count();
+    let apart = matches!(
+        (a.around.get(at), b.around.get(at)),
+        (Some(Around::Arm(p, _)), Some(Around::Arm(q, _))) if p == q
+    );
+    inner || !apart
+}
+
+/// A local handed whole to another, and the loops and arms around that.
+struct Moved {
+    from: u16,
+    to: u16,
+    around: Vec<Around>,
 }
 
 /// What the structs of a frame hold by their closures.
@@ -253,17 +322,46 @@ struct Taken {
 struct Held {
     /// The struct in whose field each closure record is built.
     hosts: HashMap<u16, u16>,
+    /// The lambda each closure record is built for.
+    lambdas: HashMap<u16, u32>,
     captures: Vec<Taken>,
     /// A local handed whole to another.
-    moved: Vec<(u16, u16)>,
+    moved: Vec<Moved>,
+    /// How many loops and branches the walk has met.
+    met: usize,
 }
 
 impl Held {
-    fn walk(&mut self, n: &Value, line: u32, data: &Data) {
+    fn walk(&mut self, n: &Value, line: u32, around: &[Around], vars: &Function, data: &Data) {
         let n = n.unspan();
+        if let Value::If(test, a, b) = n {
+            self.met += 1;
+            let nr = self.met;
+            self.walk(test, line, around, vars, data);
+            self.walk(
+                a,
+                line,
+                &[around, &[Around::Arm(nr, true)]].concat(),
+                vars,
+                data,
+            );
+            self.walk(
+                b,
+                line,
+                &[around, &[Around::Arm(nr, false)]].concat(),
+                vars,
+                data,
+            );
+            return;
+        }
         match n {
+            Value::Block(b) => {
+                if let Some((record, lambda)) = built_for(b, vars) {
+                    self.lambdas.insert(record, lambda);
+                }
+            }
             Value::Set(to, rhs) => match rhs.unspan() {
-                Value::Var(from) => self.moved.push((*from, *to)),
+                Value::Var(from) => self.moved(*from, *to, around),
                 Value::Call(d, args) if data.def(*d).name() == "OpChildRec" => {
                     if let Some(h) = args.first().and_then(Value::base_var) {
                         self.hosts.insert(*to, h);
@@ -279,15 +377,19 @@ impl Held {
                 match data.def(*d).name() {
                     "OpCopyRecord" => {
                         if let (Some(from), Some(to)) = (var(0), var(1)) {
-                            self.moved.push((from, to));
+                            self.moved(from, to, around);
                         }
                     }
                     "OpSetDbRef" => {
-                        if let (Some(record), Some(local)) = (var(0), var(2)) {
+                        if let (Some(record), Some(Value::Int(slot)), Some(local)) =
+                            (var(0), args.get(1).map(Value::unspan), var(2))
+                        {
                             self.captures.push(Taken {
                                 record,
                                 local,
+                                slot: *slot,
                                 line,
+                                around: around.to_vec(),
                             });
                         }
                     }
@@ -296,19 +398,74 @@ impl Held {
             }
             _ => {}
         }
+        let inner = matches!(n, Value::Loop(_)).then(|| {
+            self.met += 1;
+            [around, &[Around::Loop(self.met)]].concat()
+        });
+        let around = inner.as_deref().unwrap_or(around);
         let mut line = line;
         n.for_each_child(&mut |c| {
             if let Value::Line(l) = c.unspan() {
                 line = *l;
             }
-            self.walk(c, line, data);
+            self.walk(c, line, around, vars, data);
         });
+    }
+
+    fn moved(&mut self, from: u16, to: u16, around: &[Around]) {
+        let around = around.to_vec();
+        self.moved.push(Moved { from, to, around });
     }
 
     /// The structs that may hold a closure over `x`, by a build or by a move.
     fn holders(&self, x: u16) -> Vec<u16> {
+        self.holders_of(self.captures.iter().filter(|c| c.local == x), |_| true)
+    }
+
+    /// May two structs from outside the pass that made `x` each hold a closure over it, one of
+    /// which writes it?
+    fn written_by_one(
+        &self,
+        x: u16,
+        made: &[Step],
+        places: &Places,
+        vars: &Function,
+        data: &Data,
+    ) -> bool {
+        let loops = made.iter().filter(|s| s.of_loop).count();
+        let kept = |h: &u16| {
+            !vars.is_compiler_generated(*h)
+                && places
+                    .of
+                    .get(h)
+                    .and_then(|p| outside(p, made))
+                    .is_some_and(|h| h.across_a_loop)
+        };
+        let writes = |c: &Taken| {
+            let lambda = self.lambdas.get(&c.record);
+            lambda.is_none_or(|&l| crate::use_analysis::writes_captured(data, l, c.slot))
+        };
+        let built: Vec<&Taken> = self.captures.iter().filter(|c| c.local == x).collect();
+        built.iter().enumerate().any(|(i, a)| {
+            built[i + 1..].iter().any(|b| {
+                let held = self.holders_of([*a, *b].into_iter(), |m| {
+                    // Moved after the loop, it is the one closure the passes left.
+                    loops_around_both(&a.around, &m.around) >= loops
+                });
+                in_one_pass(a, b, loops)
+                    && held.iter().filter(|h| kept(h)).count() > 1
+                    && (writes(a) || writes(b))
+            })
+        })
+    }
+
+    /// The structs that may hold one of the closures `built`, by the moves `counts` takes.
+    fn holders_of<'a>(
+        &self,
+        built: impl Iterator<Item = &'a Taken>,
+        counts: impl Fn(&Moved) -> bool,
+    ) -> Vec<u16> {
         let mut out: Vec<u16> = Vec::new();
-        let built = self.captures.iter().filter(|c| c.local == x);
         for h in built.filter_map(|c| self.hosts.get(&c.record)) {
             if !out.contains(h) {
                 out.push(*h);
@@ -317,9 +474,9 @@ impl Held {
         let mut i = 0;
         while i < out.len() {
             let h = out[i];
-            for (_, to) in self.moved.iter().filter(|(from, _)| *from == h) {
-                if !out.contains(to) {
-                    out.push(*to);
+            for m in self.moved.iter().filter(|m| m.from == h && counts(m)) {
+                if !out.contains(&m.to) {
+                    out.push(m.to);
                 }
             }
             i += 1;

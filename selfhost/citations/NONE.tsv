@@ -19,6 +19,8 @@ selfhost/src/el_ex_builtin.loft	an elaborator part: the built-in calls the elabo
 selfhost/src/el_ex_parallel.loft	an elaborator part: the parallel expression; its sources are linked when P3 reads it
 selfhost/src/el_ex_proof.loft	an elaborator part: narrowing proofs; its sources are linked when P3 reads it
 selfhost/src/env_key.loft	port only: the names of `cache::INERT_ENV`
+selfhost/src/file_name.loft	port only: the name a build gives what it makes of a program
+selfhost/src/file_uri.loft	port only: the name an editor has for a file
 selfhost/src/front_bundle.loft	port only: the bundle a program runs from when its definitions are the loft front end's
 selfhost/src/frontend.loft	port only: the loft front end as one call, source text to bundle
 selfhost/src/lil_build_times.loft	port only: what a build cost, as `src/build_times.rs` and `src/unit_times.rs` tell it
@@ -27,7 +29,8 @@ selfhost/src/lil_fix.loft	port only: the unified self-hosted CLI diagnostic quic
 selfhost/src/lil_fmt.loft	port only: the unified self-hosted CLI formatter subcommand
 selfhost/src/lil_intel.loft	port only: the unified self-hosted CLI code-intelligence and target-surface subcommands
 selfhost/src/lil_interactive.loft	port only: the unified self-hosted CLI interactive REPL and source line debugger
-selfhost/src/lil_library_image.loft	port only: the name of the standard library's image the loft front end keeps
+selfhost/src/lil_library_image.loft	port only: how the standard library's image the loft front end keeps is made
+selfhost/src/lil_image_name.loft	port only: the name of the standard library's image the loft front end keeps
 selfhost/src/lil_native_tests.loft	port only: the unified self-hosted CLI `loft test --native` runner
 selfhost/src/lil_per_file.loft	port only: the unified self-hosted CLI incremental per-file build driver
 selfhost/src/lil_project.loft	port only: the unified self-hosted CLI project, cache, doc, and scaffolding subcommands
@@ -72,6 +75,7 @@ src/database/loft_file.rs	runtime
 src/database/paged_nulls.rs	runtime
 src/database/rebase.rs	runtime
 src/database/release.rs	runtime
+src/database/reverse.rs	runtime
 src/database/search.rs	runtime
 src/database/snapshot.rs	runtime
 src/database/spans.rs	runtime
@@ -205,7 +209,6 @@ src/rewrite_census.rs	host
 src/rpc.rs	host
 src/scopes/leak_check.rs	not ported
 src/scopes/text_return_check.rs	not ported
-src/self_update.rs	host
 src/serve.rs	host
 src/ship_tier.rs	host
 src/siphash.rs	runtime
@@ -218,6 +221,7 @@ src/stack_verify.rs	not ported
 src/startup_cache.rs	host
 src/state/handover.rs	runtime
 src/state/hosted_verify.rs	host
+src/state/reverse.rs	runtime
 src/stdlib_sources.rs	not ported
 src/store/dump.rs	runtime
 src/store/layout.rs	runtime
@@ -280,6 +284,7 @@ selfhost/src/lil_line.loft	the lines typed at a prompt, a host module of the Rus
 selfhost/src/lil_literal.loft	a value of a running program as the loft source that makes it, a host module of the Rust
 selfhost/src/lil_profile.loft	the profiler, a host module of the Rust
 selfhost/src/lil_reload.loft	live code reload, a host module of the Rust
+selfhost/src/lil_reverse.loft	differential reverse-stepping VM moments, paired with the C runtime's 256-byte store diff, a runtime module of the Rust
 selfhost/src/lil_rpc.loft	a program debugged by another program (`loft debug --rpc`), a host module of the Rust
 selfhost/src/lil_sampling.loft	when the profiler takes its next sample, a host module of the Rust
 selfhost/src/lil_serve.loft	the debugger in a browser (`loft debug <file> --serve`), a host module of the Rust
@@ -291,3 +296,6 @@ selfhost/src/site_libs.loft	the library pages of the site, from the registry's i
 selfhost/src/site_pages.loft	the site's own pages, a host module of the Rust
 selfhost/src/site_std.loft	the standard library as the reference shows it, a host module of the Rust
 selfhost/src/site_typst.loft	the reference as one Typst document, for the PDF, a host module of the Rust
+selfhost/src/c_args.loft	what the C compiler is told, taken out of the driver so that it is tested alone
+selfhost/src/loft_root.loft	where the program finds its own library, taken out of the command line so that it is tested alone
+selfhost/src/type_key.loft	what is asked of a type alone, taken out of the front end so that it is tested alone

@@ -62,7 +62,33 @@ static uint64_t loft_crt_heap_told = 0;
         if (loft_crt_heap_most > loft_crt_heap_told + loft_crt_heap_told / 16) loft_crt_heap_due = 1; \
     } } while (0)
 static void loft_crt_note_pc(uint32_t nr, uint32_t pc);
-#define LOFT_STORE_MADE(nr) loft_crt_note_pc((nr), loft_crt_cur_pc)
+static int loft_crt_subject_on = 0;
+static uint8_t *loft_crt_subject_store = 0;
+static uint32_t loft_crt_subject_cap = 0;
+static uint8_t *loft_crt_rev_reserved = 0;
+static uint32_t loft_crt_rev_res_cap = 0;
+static void loft_crt_note_subject(uint32_t nr, int is_subject) {
+    if (nr >= loft_crt_subject_cap) {
+        uint32_t cap = loft_crt_subject_cap ? loft_crt_subject_cap * 2 : 64;
+        while (cap <= nr) cap *= 2;
+        uint8_t *grown = (uint8_t *) realloc(loft_crt_subject_store, cap);
+        if (!grown) return;
+        memset(grown + loft_crt_subject_cap, 0, cap - loft_crt_subject_cap);
+        loft_crt_subject_store = grown;
+        loft_crt_subject_cap = cap;
+    }
+    loft_crt_subject_store[nr] = (uint8_t) (is_subject != 0);
+}
+static inline int loft_crt_rev_skip_slot(uint32_t nr) {
+    return !loft_crt_subject_on && nr < loft_crt_rev_res_cap && loft_crt_rev_reserved[nr] != 0;
+}
+static int loft_crt_op_census_on = 0;
+static uint64_t loft_crt_op_moved[3] = { 0, 0, 0 };
+#define LOFT_OP_MOVED_COPY(n) do { if (LOFT_UNLIKELY(loft_crt_op_census_on)) loft_crt_op_moved[0] += (uint64_t) (n); } while (0)
+#define LOFT_OP_MOVED_RELOCATE(n) do { if (LOFT_UNLIKELY(loft_crt_op_census_on)) loft_crt_op_moved[1] += (uint64_t) (n); } while (0)
+#define LOFT_OP_MOVED_TEXT(n) do { if (LOFT_UNLIKELY(loft_crt_op_census_on)) loft_crt_op_moved[2] += (uint64_t) (n); } while (0)
+#define LOFT_STORE_SKIP(nr) loft_crt_rev_skip_slot(nr)
+#define LOFT_STORE_MADE(nr) (loft_crt_note_pc((nr), loft_crt_cur_pc), loft_crt_note_subject((nr), loft_crt_subject_on))
 #include "loft_store.h"
 static int loft_crt_strict_on = -1;
 static int loft_crt_poison_on = -1;
@@ -119,7 +145,7 @@ static int loft_is_main_vector(loft_cx *cx, uint16_t tp) {
 /* The JsonValue tree's layout (the emitter's `json_layout`): positions in the stdlib's own
  * JsonValue types, read from the loaded schema before the first `json_parse`
  * (`loft_crt_json_layout`). */
-static uint32_t loft_crt_jl[11];
+static uint32_t loft_crt_jl[12];
 #define LOFT_JV_SIZE loft_crt_jl[0]
 #define LOFT_JF_SIZE loft_crt_jl[1]
 #define LOFT_TEXT_SIZE loft_crt_jl[2]
@@ -131,6 +157,7 @@ static uint32_t loft_crt_jl[11];
 #define LOFT_JV_STRING_VALUE loft_crt_jl[8]
 #define LOFT_JV_ITEMS loft_crt_jl[9]
 #define LOFT_JV_FIELDS loft_crt_jl[10]
+#define LOFT_JV_DIGITS loft_crt_jl[11]
 #include "loft_json.h"
 #include "loft_parse.h"
 static uint32_t loft_crt_ntypes = 0;
@@ -669,15 +696,26 @@ int64_t loft_crt_heap_peak(int64_t *out, int64_t n) {
 /* What a signal asked of the profiler: 1 a report, 128 + the signal a report and the end. */
 #include <signal.h>
 static volatile sig_atomic_t loft_crt_asked = 0;
-
-#ifndef _WIN32
+#if defined(_WIN32)
+static volatile int loft_crt_win_asked = 0;
+static void loft_win_profile_signals(volatile int *asked_slot);
+static void loft_crt_win_profile_sig(int sig) {
+    loft_crt_asked = sig == SIGINT ? 130 : 143;
+    signal(sig, SIG_DFL);
+}
+#else
 static void loft_crt_profile_signal(int sig) { loft_crt_asked = sig == SIGUSR1 ? 1 : 128 + sig; }
 #endif
 
 /* A server ends by a signal alone, so its profile is told at one.  The second SIGINT or SIGTERM ends the
  * program as ever: one that waits for input runs no operator at which the first could be answered. */
 void loft_crt_profile_signals(void) {
-#ifndef _WIN32
+#if defined(_WIN32)
+    loft_crt_win_asked = 0;
+    loft_win_profile_signals(&loft_crt_win_asked);
+    signal(SIGINT, loft_crt_win_profile_sig);
+    signal(SIGTERM, loft_crt_win_profile_sig);
+#else
     const int sigs[3] = {SIGUSR1, SIGINT, SIGTERM};
     for (int i = 0; i < 3; i++) {
         struct sigaction act;
@@ -691,9 +729,52 @@ void loft_crt_profile_signals(void) {
 }
 
 int64_t loft_crt_profile_asked(void) {
+#if defined(_WIN32)
+    if (loft_crt_win_asked) {
+        int v = loft_crt_win_asked;
+        loft_crt_win_asked = 0;
+        loft_crt_asked = 0;
+        return (int64_t) v;
+    }
+#endif
     int64_t v = loft_crt_asked;
     loft_crt_asked = 0;
     return v;
+}
+
+void loft_crt_op_census_arm(int64_t on) {
+    loft_crt_op_census_on = on != 0;
+    if (on) {
+        loft_crt_op_moved[0] = 0;
+        loft_crt_op_moved[1] = 0;
+        loft_crt_op_moved[2] = 0;
+    }
+}
+
+int64_t loft_crt_op_moved_total(void) {
+    return (int64_t) (loft_crt_op_moved[0] + loft_crt_op_moved[1] + loft_crt_op_moved[2]);
+}
+
+void loft_crt_op_moved_take(int64_t *out, int64_t n) {
+    if (!out || n < 3) return;
+    out[0] = (int64_t) loft_crt_op_moved[0];
+    out[1] = (int64_t) loft_crt_op_moved[1];
+    out[2] = (int64_t) loft_crt_op_moved[2];
+}
+
+void loft_crt_net_profile_report(void) {
+    loft_net_prof_report();
+}
+
+void loft_crt_net_profile_record(const char *site, int64_t slen, int64_t dur_us, int64_t outcome,
+                                 int64_t budget_us, int64_t bytes) {
+    if (!site || slen <= 0 || slen >= 256 || !loft_net_prof_enabled()) return;
+    char sb[256];
+    memcpy(sb, site, (size_t) slen);
+    sb[slen] = '\0';
+    loft_net_prof_record(sb, dur_us > 0 ? (uint64_t) dur_us : 0, (int) outcome,
+                         budget_us > 0 ? (uint64_t) budget_us : 0,
+                         bytes > 0 ? (uint64_t) bytes : 0);
 }
 
 /* The next operator starts at `pc`: how many uses after free wait to be told. */
@@ -893,11 +974,15 @@ LOFT_STEP_FN void loft_twin_poke_f32(int64_t base, int64_t at, float v) {
 }
 void loft_crt_move(int64_t base, int64_t from, int64_t to, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    (void) cx;
+    LOFT_OP_MOVED_COPY((size_t) n);
     memmove(LOFT_AT(base, to), LOFT_AT(base, from), (size_t) n);
 }
 extern void loft_twin_move(int64_t base, int64_t from, int64_t to, int64_t n);
 LOFT_STEP_FN void loft_twin_move(int64_t base, int64_t from, int64_t to, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    (void) cx;
+    LOFT_OP_MOVED_COPY((size_t) n);
     memmove(LOFT_AT(base, to), LOFT_AT(base, from), (size_t) n);
 }
 int64_t loft_crt_peek(int64_t which, int64_t base, int64_t at) {
@@ -1074,6 +1159,9 @@ void loft_crt_release_halted_text_slot(int64_t store, int64_t at) {
     }
 }
 
+static void loft_crt_own_str_add(char *p, size_t len, int64_t store, int64_t at, uint8_t is_arg_slot);
+static void loft_crt_own_str_remove(const char *p);
+
 /* An argument's slot: a view of a copy of `val`, or the null text's view (no pointer). */
 void loft_crt_set_slot_arg(int64_t store, int64_t at, const char *val, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
@@ -1086,6 +1174,8 @@ void loft_crt_set_slot_arg(int64_t store, int64_t at, const char *val, int64_t b
     if (!copy) { fputs("loft: out of memory\n", stderr); abort(); }
     memcpy(copy, v.p, v.len);
     copy[v.len] = 0;
+    if (loft_crt_subject_on || (store >= 0 && (uint32_t) store < loft_crt_subject_cap && loft_crt_subject_store[store]))
+        loft_crt_own_str_add(copy, v.len, store, at, 1);
     loft_str *a = (loft_str *) loft_crt_slot_at(cx, store, at);
     a->p = copy;
     a->len = v.len;
@@ -1095,6 +1185,7 @@ void loft_crt_set_slot_arg(int64_t store, int64_t at, const char *val, int64_t b
 void loft_crt_slot_arg_free(int64_t store, int64_t at) {
     loft_cx *cx = &loft_main_cx;
     loft_str *a = (loft_str *) loft_crt_slot_at(cx, store, at);
+    loft_crt_own_str_remove(a->p);
     free((char *) a->p);
     a->p = 0;
     a->len = 0;
@@ -1834,9 +1925,12 @@ int64_t loft_crt_stack_str_own(int64_t store, int64_t at) {
     loft_cx *cx = &loft_main_cx;
     loft_str *v = (loft_str *) loft_crt_slot_at(cx, store, at);
     if (v->len == 0 || loft_str_is_null(cx, *v)) return 0;
-    char *copy = (char *) malloc(v->len);
+    char *copy = (char *) malloc(v->len + 1);
     if (!copy) return 0;
     memcpy(copy, v->p, v->len);
+    copy[v->len] = 0;
+    if (loft_crt_subject_on || (store >= 0 && (uint32_t) store < loft_crt_subject_cap && loft_crt_subject_store[store]))
+        loft_crt_own_str_add(copy, v->len, store, -1, 0);
     v->p = copy;
     return (int64_t) (intptr_t) copy;
 }
@@ -1844,6 +1938,8 @@ int64_t loft_crt_stack_str_own(int64_t store, int64_t at) {
 /* The copy `loft_crt_stack_str_own` made, released when its frame ends. */
 void loft_crt_owned_free(int64_t copy) {
     loft_cx *cx = &loft_main_cx;
+    (void) cx;
+    loft_crt_own_str_remove((const char *) (intptr_t) copy);
     free((void *) (intptr_t) copy);
 }
 
@@ -2109,6 +2205,7 @@ void loft_crt_store_lock(int64_t s, int64_t r, int64_t p, int64_t lock) {
 /* `copy_result`: `n` bytes moved within the stack. */
 void loft_crt_stack_move(int64_t store, int64_t from, int64_t to, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    LOFT_OP_MOVED_COPY((size_t) n);
     memmove(loft_crt_slot_at(cx, store, to), loft_crt_slot_at(cx, store, from), (size_t) n);
 }
 
@@ -3361,7 +3458,7 @@ void loft_crt_pfield_group(int64_t tp, int64_t i, const int64_t *m, int64_t nm, 
 /* The JsonValue layout, in `loft_crt_jl`'s order. */
 void loft_crt_json_layout(const int64_t *v, int64_t n) {
     loft_cx *cx = &loft_main_cx;
-    for (int64_t i = 0; i < n && i < 11; i++) loft_crt_jl[i] = (uint32_t) v[i];
+    for (int64_t i = 0; i < n && i < 12; i++) loft_crt_jl[i] = (uint32_t) v[i];
 }
 
 /* `json_parse(raw)`: the tree in a store of its own. */
@@ -5456,6 +5553,12 @@ void loft_crt_settle_pwd(void) {
     char now[4096];
     if (pwd && pwd[0] == '/' && stat(pwd, &a) == 0 && stat(".", &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino) return;
     if (getcwd(now, sizeof now)) setenv("PWD", now, 1);
+#elif defined(_WIN32)
+    char now[4096];
+    if (_getcwd(now, (int) sizeof now)) {
+        for (char *c = now; *c; c++) if (*c == '\\') *c = '/';
+        _putenv_s("PWD", now);
+    }
 #endif
 }
 
@@ -5477,6 +5580,7 @@ void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t v
 #endif
     if (vb != stack_vb) free(vb);
     if (!strcmp(nb, "LOFT_LOG_CONF")) loft_crt_log_reset();
+    if (!strcmp(nb, "LOFT_NET_PROFILE")) loft_net_prof_reset();
     loft_crt_strict_on = -1;
     loft_crt_poison_on = -1;
     loft_crt_keyed_verify_on = -1;
@@ -5495,6 +5599,7 @@ void loft_crt_unset_env(const char *name, int64_t nlen) {
     unsetenv(nb);
 #endif
     if (!strcmp(nb, "LOFT_LOG_CONF")) loft_crt_log_reset();
+    if (!strcmp(nb, "LOFT_NET_PROFILE")) loft_net_prof_reset();
     loft_crt_strict_on = -1;
     loft_crt_poison_on = -1;
     loft_crt_keyed_verify_on = -1;
@@ -5685,11 +5790,15 @@ int64_t loft_crt_own_cpu(void) {
 /* Is what this program writes to its error stream shown by a terminal? */
 int64_t loft_crt_error_is_terminal(void) {
 #if defined(_WIN32)
-    return _isatty(2) != 0;
+    HANDLE h_err = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    return h_err && h_err != INVALID_HANDLE_VALUE && GetConsoleMode(h_err, &mode) != 0;
 #else
     return isatty(2) != 0;
 #endif
 }
+
+#include "crt_win_console.h"
 
 #if !defined(_WIN32)
 #include <sys/ioctl.h>
@@ -5698,10 +5807,10 @@ int64_t loft_crt_error_is_terminal(void) {
 
 /* The next byte of this program's input, waited for; -1 at its end. */
 int64_t loft_crt_input_byte(void) {
-    unsigned char c;
 #if defined(_WIN32)
-    return _read(0, &c, 1) == 1 ? c : -1;
+    return loft_win_input_byte();
 #else
+    unsigned char c;
     ssize_t n;
     do n = read(0, &c, 1);
     while (n < 0 && errno == EINTR);
@@ -5716,15 +5825,58 @@ int64_t loft_crt_input_byte(void) {
 /* Is there input to be read, or its end, without a wait? */
 int64_t loft_crt_input_waiting(void) {
 #if defined(_WIN32)
-    DWORD there = 0;
-    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
-    if (GetFileType(in) != FILE_TYPE_PIPE) return 0;
-    return !PeekNamedPipe(in, 0, 0, 0, &there, 0) || there > 0;
+    return loft_win_input_waiting();
 #elif defined(__wasi__) || defined(__EMSCRIPTEN__)
     return 0;
 #else
     struct pollfd in = { 0, POLLIN, 0 };
     return poll(&in, 1, 0) > 0;
+#endif
+}
+
+#if !defined(_WIN32) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+static volatile sig_atomic_t loft_crt_sigint_seen = 0;
+static int loft_crt_sigint_armed = 0;
+static void (*loft_crt_prev_sigint)(int) = SIG_DFL;
+
+static void loft_crt_on_sigint(int sig) {
+    (void) sig;
+    loft_crt_sigint_seen = 1;
+}
+#endif
+
+/* Catch Ctrl-C at an interactive console so a running debugged program pauses instead of dying. */
+void loft_crt_watch_interrupt(int64_t on) {
+#if defined(_WIN32)
+    loft_win_watch_interrupt(on);
+#elif !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    if (on) {
+        if (!loft_crt_sigint_armed) {
+            loft_crt_sigint_seen = 0;
+            loft_crt_prev_sigint = signal(SIGINT, loft_crt_on_sigint);
+            loft_crt_sigint_armed = 1;
+        }
+    } else if (loft_crt_sigint_armed) {
+        signal(SIGINT, loft_crt_prev_sigint);
+        loft_crt_sigint_armed = 0;
+        loft_crt_sigint_seen = 0;
+    }
+#else
+    (void) on;
+#endif
+}
+
+int64_t loft_crt_take_interrupt(void) {
+#if defined(_WIN32)
+    return loft_win_take_interrupt();
+#elif !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    if (loft_crt_sigint_seen) {
+        loft_crt_sigint_seen = 0;
+        return 1;
+    }
+    return 0;
+#else
+    return 0;
 #endif
 }
 
@@ -5754,8 +5906,26 @@ int64_t loft_crt_hold_output(void) {
     return 0;
 #else
     if (loft_crt_held_out) return 1;
+#if defined(_WIN32)
+    /* MSVCRT `tmpfile()` attempts to create `\sxxx` in the root of the current drive (`C:\`),
+     * failing with `EACCES` for non-elevated users; open a delete-on-close binary temp file in
+     * the user's own temp directory instead so `loft dap` and `loft debug --rpc` always capture
+     * debugged stdout on Windows. */
+    char tdir[MAX_PATH], tpath[MAX_PATH];
+    DWORD dlen = GetTempPathA((DWORD) sizeof tdir, tdir);
+    if (dlen == 0 || dlen >= sizeof tdir || GetTempFileNameA(tdir, "lft", 0, tpath) == 0) return 0;
+    HANDLE h = CreateFileA(tpath, GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int hfd = _open_osfhandle((intptr_t) h, _O_RDWR | _O_BINARY);
+    if (hfd < 0) { CloseHandle(h); return 0; }
+    FILE *f = _fdopen(hfd, "w+b");
+    if (!f) { _close(hfd); return 0; }
+#else
     FILE *f = tmpfile();
     if (!f) return 0;
+#endif
     fflush(stdout);
     loft_crt_true_out = loft_crt_dup(1);
     if (loft_crt_true_out < 0 || loft_crt_dup2(loft_crt_fileno(f), 1) < 0) {
@@ -5815,119 +5985,12 @@ void loft_crt_tell_past(const char *t, int64_t n) {
     }
 }
 
-/* A place to step back to is this whole process, standing still: the run goes on in a copy of it, and to
- * step back is to end that copy.  So everything the program holds is as it was, whatever it is.  Each
- * waits on a pipe that the ones after it hold open: a message on it wakes it, and its end ends it. */
-#if !defined(_WIN32) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
-typedef struct { pid_t pid; int to; } loft_crt_past;
-static loft_crt_past *loft_crt_pasts = 0;
-static int64_t loft_crt_npasts = 0;
-/* The first is the process that was started and stays; are places after it gone? */
-static int loft_crt_past_cut = 0;
-static char *loft_crt_woken_with = 0;
-static int64_t loft_crt_woken_len = 0;
-#endif
-
-/* Keep this moment, at most `most` of them: 1 as the run goes on, 2 when it was stepped back to
- * (`loft_crt_woken`), 0 when it cannot be kept. */
-int64_t loft_crt_keep_moment(int64_t most) {
-#if defined(_WIN32) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    (void) most;
-    return 0;
-#else
-    /* (What a program changes in a file it maps would stay changed.) */
-    for (uint32_t i = 0; i < loft_main_cx.nstores; i++) {
-        if (loft_main_cx.stores[i].live && loft_main_cx.stores[i].mapped) return 0;
-    }
-    loft_crt_past *grown = (loft_crt_past *) realloc(loft_crt_pasts, (size_t) (loft_crt_npasts + 1) * sizeof *grown);
-    int ends[2];
-    if (!grown) return 0;
-    loft_crt_pasts = grown;
-    if (pipe(ends) != 0) return 0;
-    fcntl(ends[0], F_SETFD, FD_CLOEXEC);
-    fcntl(ends[1], F_SETFD, FD_CLOEXEC);
-    fflush(0);
-    pid_t here = getpid(), pid = fork();
-    if (pid < 0) {
-        close(ends[0]);
-        close(ends[1]);
-        return 0;
-    }
-    if (pid == 0) {
-        close(ends[0]);
-        loft_crt_pasts[loft_crt_npasts].pid = here;
-        loft_crt_pasts[loft_crt_npasts++].to = ends[1];
-        if (loft_crt_npasts > (most < 2 ? 2 : most)) {
-            kill(loft_crt_pasts[1].pid, SIGKILL);
-            close(loft_crt_pasts[1].to);
-            loft_crt_npasts--;
-            memmove(loft_crt_pasts + 1, loft_crt_pasts + 2, (size_t) (loft_crt_npasts - 1) * sizeof *loft_crt_pasts);
-            loft_crt_past_cut = 1;
-        }
-        return 1;
-    }
-    close(ends[1]);
-    free(loft_crt_woken_with);
-    loft_crt_woken_with = 0;
-    loft_crt_woken_len = 0;
-    int64_t cap = 0;
-    for (;;) {
-        if (cap - loft_crt_woken_len < 4096) {
-            char *more = (char *) realloc(loft_crt_woken_with, (size_t) (cap = cap * 2 + 8192));
-            if (!more) _exit(1);
-            loft_crt_woken_with = more;
-        }
-        ssize_t n = read(ends[0], loft_crt_woken_with + loft_crt_woken_len, (size_t) (cap - loft_crt_woken_len));
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        loft_crt_woken_len += n;
-    }
-    if (loft_crt_woken_len == 0) _exit(0);
-    close(ends[0]);
-    while (waitpid(pid, 0, 0) < 0 && errno == EINTR) { }
-    return 2;
-#endif
-}
-
-/* Step back to the last moment kept, which is told `t` (never empty); comes back, with 0, only where there
- * is none. */
-int64_t loft_crt_step_back(const char *t, int64_t n) {
-#if defined(_WIN32) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    (void) t;
-    (void) n;
-#else
-    if (loft_crt_npasts > (loft_crt_past_cut ? 1 : 0)) {
-        int to = loft_crt_pasts[loft_crt_npasts - 1].to;
-        fflush(0);
-        while (n > 0) {
-            ssize_t done = write(to, t, (size_t) n);
-            if (done < 0 && errno == EINTR) continue;
-            if (done <= 0) return 0;
-            t += done;
-            n -= done;
-        }
-        _exit(0);
-    }
-#endif
-    return 0;
-}
-
-/* What the one that stepped back told, and how long it is. */
-int64_t loft_crt_woken(char *out, int64_t cap) {
-#if defined(_WIN32) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    (void) out;
-    (void) cap;
-    return 0;
-#else
-    if (cap >= loft_crt_woken_len && loft_crt_woken_len > 0) memcpy(out, loft_crt_woken_with, (size_t) loft_crt_woken_len);
-    return loft_crt_woken_len;
-#endif
-}
+#include "crt_reverse.h"
 
 /* The columns of the terminal this program is typed at, 80 for one that does not say; 0 for no terminal. */
 int64_t loft_crt_input_columns(void) {
 #if defined(_WIN32)
-    return 0;
+    return loft_win_input_columns();
 #else
     struct winsize w;
     if (!isatty(0) || !isatty(2)) return 0;
@@ -5939,8 +6002,7 @@ int64_t loft_crt_input_columns(void) {
 /* Take each key as it is pressed (`on`), or give the terminal back as it was.  1 when that is so. */
 int64_t loft_crt_input_keys(int64_t on) {
 #if defined(_WIN32)
-    (void) on;
-    return 0;
+    return loft_win_input_keys(on);
 #else
     static struct termios was;
     static int held = 0;
@@ -6025,16 +6087,29 @@ int64_t loft_crt_listen(int64_t port, char *why, int64_t cap) {
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t) port);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-#if !defined(_WIN32)
-    /* (On Windows this would let two programs share the port.) */
-    if (fd >= 0) loft_sock_flag(cx, fd, SOL_SOCKET, SO_REUSEADDR, 1);
-#endif
-    if (fd >= 0 && loft_sock_bind_listen(cx, fd, (struct sockaddr *) &a, sizeof a, 16) == 0) {
+    if (fd >= 0) loft_sock_listener_addr(cx, fd);
+    uint64_t bt0 = loft_net_prof_enabled() ? loft_net_prof_mono_us() : 0;
+    int bound = fd >= 0 ? loft_sock_bind_listen(cx, fd, (struct sockaddr *) &a, sizeof a, 16) : -1;
+    if (loft_net_prof_enabled()) {
+        loft_net_prof_record("listener/bind", loft_net_prof_mono_us() - bt0,
+                             bound == 0 ? LOFT_NP_OK : LOFT_NP_FAILED, 0, 0);
+    }
+    if (fd >= 0 && bound == 0) {
         loft_sock_cloexec(cx, fd);
         return fd;
     }
     int e = loft_sock_error(cx);
-    if (cap > 0) snprintf(why, (size_t) cap, "%s (os error %d)", strerror(e), e);
+    if (cap > 0) {
+#if defined(_WIN32)
+        char msg[256];
+        DWORD mn = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                  0, (DWORD) e, 0, msg, (DWORD) sizeof msg, 0);
+        while (mn > 0 && (msg[mn - 1] == '\r' || msg[mn - 1] == '\n' || msg[mn - 1] == ' ')) msg[--mn] = 0;
+        snprintf(why, (size_t) cap, "%s (os error %d)", mn > 0 ? msg : "socket bind failed", e);
+#else
+        snprintf(why, (size_t) cap, "%s (os error %d)", strerror(e), e);
+#endif
+    }
     if (fd >= 0) loft_sock_close(cx, fd);
 #endif
     return -1;
@@ -6043,23 +6118,38 @@ int64_t loft_crt_listen(int64_t port, char *why, int64_t cap) {
 /* The next connection, waited for; -1 when the listener gives none. */
 int64_t loft_crt_accept(int64_t fd) {
     loft_cx *cx = &loft_main_cx;
+    int prof = loft_net_prof_enabled();
+    uint64_t t0 = prof ? loft_net_prof_mono_us() : 0;
     int c;
     do c = loft_sock_accept(cx, (int) fd);
     while (c < 0 && loft_sock_interrupted(cx));
+    if (prof) {
+        loft_net_prof_record("serve/accept", loft_net_prof_mono_us() - t0,
+                             c >= 0 ? LOFT_NP_OK : LOFT_NP_FAILED, 0, 0);
+    }
     if (c >= 0) loft_sock_cloexec(cx, c);
     return c;
 }
 
 /* `n` bytes of a connection, waited for; how many there were before its end.  No more is taken than is
- * asked for: what is read ahead would be read again after a step back (`loft_crt_step_back`). */
+ * asked for. */
 int64_t loft_crt_receive(int64_t fd, char *out, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    int prof = loft_net_prof_enabled();
+    uint64_t t0 = prof ? loft_net_prof_mono_us() : 0;
     int64_t got = 0;
+    long last_k = 0;
     while (got < n) {
         long k = loft_sock_recv(cx, (int) fd, out + got, (size_t) (n - got), 0);
         if (k < 0 && loft_sock_interrupted(cx)) continue;
+        last_k = k;
         if (k <= 0) break;
         got += k;
+    }
+    if (prof) {
+        int outc = (got > 0 || n == 0 || last_k == 0) ? LOFT_NP_OK
+                 : (loft_sock_would_block(cx) ? LOFT_NP_TIMED_OUT : LOFT_NP_FAILED);
+        loft_net_prof_record("serve/ws_read", loft_net_prof_mono_us() - t0, outc, 0, (uint64_t) got);
     }
     return got;
 }
@@ -6067,6 +6157,9 @@ int64_t loft_crt_receive(int64_t fd, char *out, int64_t n) {
 /* Whether all `n` bytes went into the connection. */
 int64_t loft_crt_send(int64_t fd, const char *p, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    int prof = loft_net_prof_enabled();
+    uint64_t t0 = prof ? loft_net_prof_mono_us() : 0;
+    int64_t total = n > 0 ? n : 0;
     while (n > 0) {
 #if defined(MSG_NOSIGNAL)
         long k = loft_sock_send(cx, (int) fd, p, (size_t) n, MSG_NOSIGNAL);
@@ -6074,9 +6167,18 @@ int64_t loft_crt_send(int64_t fd, const char *p, int64_t n) {
         long k = loft_sock_send(cx, (int) fd, p, (size_t) n, 0);
 #endif
         if (k < 0 && loft_sock_interrupted(cx)) continue;
-        if (k <= 0) return 0;
+        if (k <= 0) {
+            if (prof) {
+                int outc = k < 0 && loft_sock_would_block(cx) ? LOFT_NP_TIMED_OUT : LOFT_NP_FAILED;
+                loft_net_prof_record("serve/ws_write", loft_net_prof_mono_us() - t0, outc, 0, (uint64_t) (total - n));
+            }
+            return 0;
+        }
         p += k;
         n -= k;
+    }
+    if (prof) {
+        loft_net_prof_record("serve/ws_write", loft_net_prof_mono_us() - t0, LOFT_NP_OK, 0, (uint64_t) total);
     }
     return 1;
 }

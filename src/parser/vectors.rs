@@ -151,51 +151,15 @@ impl Parser {
         narrow_elm_write(elm_tp, Value::Var(elm), val, &self.data)
     }
 
-    /// What an element of type `t` is for a concatenation, which copies its bytes; `None` where that
-    /// is not known (a type variable, a name not resolved, null).  A variant is its enum's element; a
-    /// `S?` is the tagged slot it is stored in, which a dense `S` is not.
-    fn element_kind(&self, t: &Type) -> Option<(&'static str, u32)> {
-        let kind = match t.base() {
-            Type::Integer(_) => "integer",
-            Type::Float => "float",
-            Type::Single => "single",
-            Type::Boolean => "boolean",
-            Type::Character => "character",
-            Type::Text(_) => "text",
-            Type::Vector(_, _) => "vector",
-            Type::Tuple(_) => "tuple",
-            Type::Function(..) => "function",
-            Type::Enum(d, _, _) | Type::Reference(d, _) => {
-                if *d == u32::MAX || self.data.is_type_var_placeholder(*d) {
-                    return None;
-                }
-                let def = self.data.def(*d);
-                if def.name.starts_with("__tuple<") {
-                    return Some(("tuple", 0));
-                }
-                return match def.def_type {
-                    DefType::EnumValue if def.parent != u32::MAX => Some(("record", def.parent)),
-                    DefType::Struct | DefType::Enum => Some(("record", *d)),
-                    _ => None,
-                };
-            }
-            _ => return None,
-        };
-        Some((kind, 0))
-    }
-
-    /// Whether elements of `a` and of `b` are no elements of one vector, whatever they hold.
-    fn other_element(&self, a: &Type, b: &Type) -> bool {
-        matches!((self.element_kind(a), self.element_kind(b)), (Some(a), Some(b)) if a != b)
-    }
-
-    /// Refuse a vector concatenation of two kinds of element, and one whose sides store INTEGERS
-    /// differently — a different width, or a different offset.
+    /// Refuse a vector concatenation whose operands are not vectors of one element type
+    /// (`@FR-Col-Concat`).
     ///
     /// `OpAppendVector` copies element BYTES: it is handed the destination's element
-    /// type and never learns the source's, so it cannot re-encode.  That is right for
-    /// every shape the type checker admits except this one: `u8` and `integer` are both
-    /// "integer" to it, so `vector<u8> + vector<integer>` type-checked and then copied
+    /// type and never learns the source's, so it cannot re-encode: a float read as an
+    /// integer, a number as a text's place in the store.  An element that is never absent
+    /// joins a list whose elements may be, where the two are stored alike; the other way
+    /// round puts a `null` in a list that has none.  `u8` and `integer` are two types here
+    /// too: `vector<u8> + vector<integer>` type-checked and then copied
     /// 8-byte elements into 1-byte slots — `[1,250] + [7,8]` answered `[1,250,7,0]`, and
     /// `vector<u8> + vector<i8>` answered `[1,250,123,133]` for `[-5,5]` because the two
     /// offsets differ.  Nothing reported it.
@@ -205,32 +169,40 @@ impl Parser {
     /// narrowing in one direction or the other at the element level.  A literal append
     /// (`v += [9]`) is unaffected — the literal is already built in the destination's
     /// encoding — and so is any concat of two vectors of one type.
-    fn refuse_mixed_element_encoding(&mut self, dest_tp: &Type, part_tp: &Type) {
+    fn refuse_mixed_elements(&mut self, dest_tp: &Type, part_tp: &Type) {
         if self.first_pass {
             return;
         }
-        let (Type::Vector(dest_c, _), Type::Vector(src_c, _)) = (dest_tp.base(), part_tp.base())
-        else {
+        let Type::Vector(dest_c, _) = dest_tp.base() else {
             return;
         };
-        if self.other_element(dest_c, src_c) {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "cannot concatenate `{}` with `{}` — a concatenation copies its elements as they \
-                 are, and these are of two types.  Append element by element instead, which \
-                 converts each value or refuses it: `for x in <source> {{ <dest> += [x]; }}`",
-                dest_tp.source_name(&self.data),
-                part_tp.source_name(&self.data),
-            );
+        let (Type::Vector(src_c, _) | Type::Iterator(src_c, ..)) = part_tp.base() else {
+            return;
+        };
+        let unresolved = |t: &Type| t.any_node(&mut |n| n.is_unknown());
+        if unresolved(dest_c) || unresolved(src_c) {
             return;
         }
         let int_of = |t: &Type| match t.base() {
             Type::Integer(spec) => Some((*spec, matches!(t, Type::Optional(_)))),
             _ => None,
         };
+        let may_be_absent = |t: &Type| matches!(t, Type::Optional(_));
         let (Some((d_spec, d_null)), Some((s_spec, s_null))) = (int_of(dest_c), int_of(src_c))
         else {
+            if !dest_c.base().is_equal(src_c.base())
+                || (may_be_absent(src_c) && !may_be_absent(dest_c))
+            {
+                // A named list of one variant beside a list of its enum is copied as it stands.
+                if !may_be_absent(src_c)
+                    && self
+                        .variant_parent_enum(src_c)
+                        .is_some_and(|whole| whole.is_equal(dest_c.base()))
+                {
+                    return;
+                }
+                self.refuse_unlike_elements(dest_tp, part_tp);
+            }
             return;
         };
         let (d_w, s_w) = (d_spec.byte_width(d_null), s_spec.byte_width(s_null));
@@ -239,6 +211,9 @@ impl Parser {
         let offset_differs =
             d_w <= 4 && d_spec.part_min(d_w, d_null) != s_spec.part_min(s_w, s_null);
         if d_w == s_w && !offset_differs {
+            if s_null && !d_null {
+                self.refuse_unlike_elements(dest_tp, part_tp);
+            }
             return;
         }
         let how = if d_w == s_w {
@@ -254,6 +229,23 @@ impl Parser {
              instead, which converts each value: `for x in <source> {{ <dest> += [x]; }}` \
              — with the checked cast inside the brackets if that step narrows \
              (`[(x as u8?) ?? 0]`)",
+            dest_tp.source_name(&self.data),
+            part_tp.source_name(&self.data),
+        );
+    }
+
+    fn refuse_unlike_elements(&mut self, dest_tp: &Type, part_tp: &Type) {
+        // A slice stands for the list it reads.
+        let part_tp = match part_tp.base() {
+            Type::Iterator(elem, ..) => Type::Vector(elem.clone(), crate::data::Deps::none()),
+            _ => part_tp.clone(),
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "cannot concatenate `{}` with `{}` — a vector holds elements of one type.  Append \
+             element by element instead, `for x in <source> {{ <dest> += [x]; }}`, with the \
+             conversion or the default for a `null` inside the brackets",
             dest_tp.source_name(&self.data),
             part_tp.source_name(&self.data),
         );
@@ -325,7 +317,7 @@ impl Parser {
         self.build_snapshot_len += ops.len();
         ops.append(elms);
         for ((_, part_tp), val) in parts.iter().zip(&vals) {
-            self.refuse_mixed_element_encoding(tp, part_tp);
+            self.refuse_mixed_elements(tp, part_tp);
             ops.push(self.cl(
                 "OpAppendVector",
                 &[dest.clone(), val.clone(), Value::Int(rec_tp)],
@@ -547,7 +539,7 @@ impl Parser {
             orig_var
         };
         for (val, part_tp) in parts {
-            self.refuse_mixed_element_encoding(tp, part_tp);
+            self.refuse_mixed_elements(tp, part_tp);
             ls.push(self.cl(
                 "OpAppendVector",
                 &[Value::Var(var_nr), val.clone(), Value::Int(rec_tp)],
@@ -10709,6 +10701,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             );
             return Some(owned);
         }
+        // A tuple read off a record (`h.p.0`) is the tuple of its members' reads, each a place of
+        // its own: every one is asked as a member is.  One already copied answers `None`.
+        if let Type::Tuple(elems) = tp.base()
+            && let Value::Tuple(items) = val.unspan_mut()
+        {
+            let owned = self.tuple_members_copied(items, elems)?;
+            return Some(if tp.is_optional() {
+                Type::optional(owned)
+            } else {
+                owned
+            });
+        }
         // `LOFT_NO_TUPLE_FN_LOCAL=1` (STORE_RECORDS.md § The checks) keeps the member's read.
         if matches!(tp.base(), Type::Function(..))
             && !crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_FN_LOCAL"))
@@ -11080,6 +11084,20 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// Each of the member reads `items` a tuple literal's member would copy, copied; the type of
+    /// the tuple they are then, `None` where none was.
+    fn tuple_members_copied(&mut self, items: &mut [Value], elems: &[Type]) -> Option<Type> {
+        let mut types = elems.to_vec();
+        let mut copied = false;
+        for (item, tp) in items.iter_mut().zip(types.iter_mut()) {
+            if let Some(owned) = self.tuple_member_owned_copy(item, tp) {
+                *tp = owned;
+                copied = true;
+            }
+        }
+        copied.then_some(Type::Tuple(types))
+    }
+
     /// The COPY half of [`Self::tuple_member_owned_copy`]: rewrite `val` into a block that
     /// copies `src`, a heap value of type `tp`, into a frame-local backing and answers it,
     /// answering the copy's type.  A keyed collection, a record, a tuple with a heap leaf and
@@ -11202,7 +11220,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let base = match &src {
                 Value::Var(v) => *v,
                 Value::TupleGet(b, _) => *b,
-                _ => return None,
+                // A member of a member (`t.0.1`) lives in the tuple its temp was read out of.
+                other => crate::use_analysis::nested_member_read(other)?.0,
             };
             let hold_tp = tp.depending(base);
             let h = self.create_unique("tuphold", &hold_tp);

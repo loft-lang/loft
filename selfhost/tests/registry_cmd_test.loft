@@ -12,8 +12,11 @@ use lil_registry_cmd;
 use lil_registry_cache;
 use lil_install;
 use lil_integrity;
+use lil_lock;
 use lil_manifest;
 use lil_advisory;
+use lil_auto_install;
+use el_ask_registry;
 use lil_release;
 use process;
 
@@ -249,6 +252,24 @@ fn test_a_manifest_is_read_in_every_shape_a_dependency_has() {
   got = [for d in m.dependencies { "{d.name}|{lil_manifest::path_of(d.value)}|{lil_manifest::range_of(d.value)}" }];
   assert(got == ["a||^0.1", "b|../b|>=0.2", "c|/c|1.0", "d||0.3"], got.join(" "));
   assert(lil_manifest::read("[package]\nversion = \"1\"\n").name == "", "a missing name is missing");
+  libs = lil_manifest::read("[native]\ncomponent = \"net\"\nruntime-libs = \"libGL.so.1, libasound.so.2\"\n").runtime_libs;
+  assert(libs == ["libGL.so.1", "libasound.so.2"], "{libs}");
+  assert(len(m.runtime_libs) == 0, "none is none");
+}
+
+fn test_a_report_names_what_was_brought_and_what_was_there() {
+  s = lil_install::report_text(lil_install::Report { installed: ["crypto 0.1.0"], there: ["web 0.1.0"] });
+  assert(s == "Installed:\n  crypto 0.1.0\nAlready cached (skipped):\n  web 0.1.0\n2 package(s) total\n", s);
+  s = lil_install::report_text(lil_install::Report {});
+  assert(s == "Nothing to do.\n", s);
+}
+
+fn test_a_project_without_a_lock_has_all_it_declares_to_bring() {
+  m = lil_manifest::read("[dependencies]\na = \"*\"\nb = \">=2\"\nc = {{ path = \"../c\" }}\n");
+  none = lil_install::read_lock("{temp_dir() ?? "."}/loft-no-such-directory/loft.lock");
+  assert(none.problem == "" && len(none.packages) == 0, "no lock is an empty one: {none.problem}");
+  got = [for w in lil_registry_cmd::worklist(lil_lock::Lock {}, m) { "{w.name}|{w.held}" }];
+  assert(got == ["a|", "b|"], got.join(" "));
 }
 
 fn test_a_declaration_keeps_the_rest_of_the_manifest() {
@@ -348,5 +369,40 @@ fn test_an_install_surfaces_a_missing_c_compiler_and_a_refused_native_library() 
   tn = lil_install::report_text(rn);
   assert(rn.problem == "" && has(d, "oldnat-0.2.0"), "refused-native package installs: {rn.problem}");
   assert(tn.contains("Native:") && tn.contains("oldnat 0.2.0: not usable — a package's own native library (`[library] native`, `[native] crate`) is no longer loaded"), "refused native library surfaced: {tn}");
+  clear(d);
+}
+
+// ---- What a `use` installs ---------------------------------------------------------------------
+
+fn wanted(name: text, prog: text, lock: text) -> el_ask_registry::Ask {
+  el_ask_registry::Ask { name: name, range: "", line: "", library: "", lock: lock, records: el_ask_registry::is_recorded(prog, lock) }
+}
+
+fn test_a_use_writes_into_the_lock_of_its_package_alone() {
+  d = grown("use");
+  prog = "{d}/project/main.loft";
+  assert(lil_auto_install::installed(wanted("leaf", prog, ""), el_ask_registry::nothing_kept(), options(d)).version == "0.2.0", "a bare script");
+  assert(has(d, "leaf-0.2.0") && !exists("{prog}.lock") && !exists("{d}/project/loft.lock"), "binds no later run");
+  // The script's own lock says 0.1.0: it is read, and stays as it was.
+  pins = "schema_version = 1\n\n[[package]]\nname = \"leaf\"\nversion = \"0.1.0\"\n";
+  _ = file("{prog}.lock").write(pins);
+  _ = lil_auto_install::installed(wanted("tree", prog, "{prog}.lock"), el_ask_registry::nothing_kept(), options(d));
+  assert(has(d, "tree-0.1.0") && read("{prog}.lock") == pins && !exists("{d}/project/loft.lock"), "a pinned one: {read("{prog}.lock")}");
+  _ = lil_auto_install::installed(wanted("tree", prog, "{d}/project/loft.lock"), el_ask_registry::nothing_kept(), options(d));
+  assert(read("{d}/project/loft.lock").contains("name = \"tree\""), "a package");
+  clear(d);
+}
+
+fn test_a_use_asks_for_a_signature_and_takes_no_prerelease() {
+  o = lil_install::default_options("2026.12.0");
+  assert(!o.allow_unsigned && !o.prereleases && !o.allow_stale, "what a compile asks with");
+  d = grown("use-unsigned");
+  o = options(d);
+  o.allow_unsigned = false;
+  a = lil_auto_install::installed(wanted("leaf", "", ""), el_ask_registry::nothing_kept(), o);
+  assert(a.version == "" && !has(d, "leaf-0.2.0"), "{a}");
+  early = [release(d, "leaf", "0.1.0", ""), release(d, "leaf", "0.3.0", ", \"prerelease\": true")].join(", ");
+  serve(d, "\"leaf\": {{\"versions\": {{{early}}}}}");
+  assert(lil_auto_install::installed(wanted("leaf", "", ""), el_ask_registry::nothing_kept(), options(d)).version == "0.1.0", "a release");
   clear(d);
 }

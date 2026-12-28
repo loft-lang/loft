@@ -4377,6 +4377,23 @@ fn projection_place_of(
     projection_walk(data, value, nullable_reads).map(|w| (w.0, w.1, w.2, w.3))
 }
 
+/// The temp, what it was read out of, and the tail of the block a member of a tuple's member is
+/// lowered to: `t.0.1` is `{ w = t.0; w.1 }`, where the read is itself a member of a tuple.  A
+/// tuple a call answers has no other name, so its members are no place of the program's.
+pub(crate) fn nested_member_read(value: &Value) -> Option<(u16, &Value, &Value)> {
+    let Value::Block(bl) = value.unspan() else {
+        return None;
+    };
+    let [first, tail] = bl.operators.as_slice() else {
+        return None;
+    };
+    let Value::Set(tmp, read) = first.unspan() else {
+        return None;
+    };
+    let member = matches!(read.unspan(), Value::TupleGet(..)) || nested_member_read(read).is_some();
+    (bl.name == "tuple_tmp" && member).then_some((*tmp, &**read, tail))
+}
+
 /// [`projection_place_of`] with a fifth answer: the offset of the field read NEAREST the root
 /// alone, not summed with the run it sits in (`g.h.c` answers `off_h`).
 ///
@@ -4439,6 +4456,13 @@ fn projection_walk_depth(
             && !crate::env_once!(std::env::var_os("LOFT_NO_SLOT_READ_PLACE").is_some())
         {
             slot_reads.push((*tmp, read));
+            cur = tail;
+            continue;
+        }
+        // `@FR-B-Copy` — a member of a member (`t.0.1`) reads the inner tuple into a temp first
+        // (`tuple_tmp`): the place is a part of the tuple the temp was read out of (loft#3129).
+        if let Some((tmp, read, tail)) = nested_member_read(cur) {
+            slot_reads.push((tmp, read));
             cur = tail;
             continue;
         }
@@ -4510,6 +4534,10 @@ fn projection_walk_depth(
         if let Value::TupleGet(t, _) = cur.unspan()
             && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_MEMBER_PLACE").is_some())
         {
+            if let Some((_, read)) = slot_reads.iter().find(|(tmp, _)| tmp == t) {
+                cur = read;
+                continue;
+            }
             return Some((
                 *t,
                 field,
@@ -9828,7 +9856,36 @@ impl PathLive<'_> {
             Value::Iter(..) | Value::Parallel(_) | Value::Yield(_) => {
                 out || mentions_any(node, self.group)
             }
-            other => self.stmt(other, out, report),
+            other => {
+                let Some(built) = self.built_apart(other) else {
+                    return self.stmt(other, out, report);
+                };
+                // (What holds for the statement holds for the ones it builds its value with.)
+                let within = self.within;
+                if within.is_some_and(|w| w.contains(&std::ptr::from_ref(other))) {
+                    self.within = None;
+                }
+                let r = self.seq(built, out, report);
+                self.within = within;
+                r
+            }
+        }
+    }
+
+    /// The statements that build the value a write takes, where the copy is named in them alone:
+    /// `o.gs += [guard(q, f(i), i)]` makes its list apart and appends it whole.  Judged as one
+    /// statement, the write into the copy in there would read as a reader of it.
+    fn built_apart<'b>(&self, node: &'b Value) -> Option<&'b [Value]> {
+        let Value::Call(d, args) = node else {
+            return None;
+        };
+        if !self.data.def(*d).name().starts_with("Op") {
+            return None;
+        }
+        let mut named = args.iter().filter(|a| mentions_any(a, self.group));
+        match (named.next().map(Value::unspan), named.next()) {
+            (Some(Value::Block(b)), None) => Some(&b.operators),
+            _ => None,
         }
     }
 
@@ -11374,7 +11431,7 @@ pub(crate) fn closure_written_captures(body: &Value, data: &Data) -> HashSet<u16
     let mut memo: HashMap<u32, HashSet<i32>> = HashMap::default();
     body.any_node(&mut |n| {
         if let Some((d_nr, fills)) = closure_build(n, data) {
-            let fields = lambda_written_fields(data, d_nr, &mut memo, &mut Vec::new());
+            let fields = lambda_written_fields(data, d_nr, true, &mut memo, &mut Vec::new());
             for (off, fill) in fills {
                 if fields.contains(&off) {
                     written.extend(arg_roots(data, fill));
@@ -11489,7 +11546,8 @@ pub(crate) fn only_reads_captures(data: &Data, d_nr: u32) -> bool {
     let Some(cp) = (0..vars.count()).find(|v| vars.label(*v) == "__closure") else {
         return false;
     };
-    if !lambda_written_fields(data, d_nr, &mut HashMap::default(), &mut Vec::new()).is_empty() {
+    if !lambda_written_fields(data, d_nr, true, &mut HashMap::default(), &mut Vec::new()).is_empty()
+    {
         return false;
     }
     let written = written_through_locals(def.code(), data);
@@ -11497,6 +11555,13 @@ pub(crate) fn only_reads_captures(data: &Data, d_nr: u32) -> bool {
         .iter()
         .any(|&v| v != cp && vars.tp(v).depend().contains(&cp))
         && reads_only(data, def.code(), cp, &written)
+}
+
+/// Does lambda `d_nr` write through the capture in the slot at `offset`?  Answering it whole is no
+/// write: the caller gets a value of its own, unless the lambda answers a link.
+pub(crate) fn writes_captured(data: &Data, d_nr: u32, offset: i32) -> bool {
+    lambda_written_fields(data, d_nr, false, &mut HashMap::default(), &mut Vec::new())
+        .contains(&offset)
 }
 
 fn reads_only(data: &Data, n: &Value, cp: u16, written: &HashSet<u16>) -> bool {
@@ -11527,14 +11592,15 @@ fn reads_only(data: &Data, n: &Value, cp: u16, written: &HashSet<u16>) -> bool {
 /// The capture fields (record offsets) lambda `d_nr`'s body WRITES THROUGH — the closure-field
 /// form of [`written_through_locals`], by the same rules: a field or element write rooted at
 /// the capture, the capture handed to a callee that writes that parameter, to a `&` parameter,
-/// a native or a call through a function value, the capture returned bare, and a nested
-/// closure built over the capture that writes it.  The body reads a capture as
+/// a native or a call through a function value, the capture returned bare (with `answered`, or
+/// where the lambda answers a link), and a nested closure built over the capture that writes it.  The body reads a capture as
 /// `OpGetDbRef(__closure, offset)`.  A capture rebound in the lambda (`x = …`, an
 /// `OpSetDbRef` INTO the record) is not a write through it (`@FR-L-CapRebind`).  `visiting`
 /// breaks a recursion: a cycle adds nothing a body on it does not already write.
 fn lambda_written_fields(
     data: &Data,
     d_nr: u32,
+    answered: bool,
     memo: &mut HashMap<u32, HashSet<i32>>,
     visiting: &mut Vec<u32>,
 ) -> HashSet<i32> {
@@ -11586,7 +11652,7 @@ fn lambda_written_fields(
             Value::CallRef(_, args) => {
                 written.extend(args.iter().flat_map(|a| field_roots(data, a, cp)));
             }
-            Value::Return(inner) => {
+            Value::Return(inner) if answered || def.returned_ref => {
                 written.extend(field_roots(data, inner, cp));
             }
             Value::Block(_) => {
@@ -11623,7 +11689,7 @@ fn lambda_written_fields(
         }
     }
     for (inner, fills) in nested {
-        let inner_fields = lambda_written_fields(data, inner, memo, visiting);
+        let inner_fields = lambda_written_fields(data, inner, answered, memo, visiting);
         for (off2, fill) in fills {
             if inner_fields.contains(&off2) {
                 written.extend(field_roots(data, &fill, cp));
@@ -11637,7 +11703,7 @@ fn lambda_written_fields(
 
 /// Does lambda `d_nr` write through the capture at record offset `at`, or hand it to code that may?
 pub(crate) fn lambda_writes_capture(data: &Data, d_nr: u32, at: i32) -> bool {
-    lambda_written_fields(data, d_nr, &mut HashMap::default(), &mut Vec::new()).contains(&at)
+    lambda_written_fields(data, d_nr, true, &mut HashMap::default(), &mut Vec::new()).contains(&at)
 }
 
 /// Does lambda `d_nr` read the capture at record offset `at`?  A body that hands its closure
