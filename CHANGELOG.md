@@ -864,6 +864,15 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
+mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was
+made next.  And in `if c { w = (may(k) ?? mk(7)).r; }` or a loop's body, the value's `operator drop` ran at the end of
+the function; it now runs at the end of the block `w` lives in, as it does for `w = mk(7).r`.  The value of
+`for x in (may(k) ?? mk(7)).l` is released once the walk is done (#3276).
+
+**A field of a `??` is copied where the call in it took a value made in place.**  `o = (f(mk(1)) ?? d).r`, for an
+`o` that another branch binds too, stopped with "a store was freed twice" (#3300).
+
 **A function that hands on an absent list element answers `null` alone.**  Called through a function
 value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller release the list (#3299).
 
