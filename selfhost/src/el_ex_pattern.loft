@@ -2449,6 +2449,10 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   vars.while_marks = vars.while_marks[0..len(vars.while_marks) - 1];
   vars.while_ids = vars.while_ids[0..len(vars.while_ids) - 1];
   if e.first_pass {
+    // (A loop that keeps its body as code keeps its condition with it.)
+    if len(vars.closure_loop) > 0 {
+      vars.closure_loop = [el_ir::v_if(c.code, vars.closure_loop[0]!, ir::NdNull)];
+    }
     return ex(ir::NdNull, ir::TyVoid);
   }
   // `@FR-F-Ends`, `@FR-F-Counted` — a `while` has no end of its own unless the compiler proves

@@ -297,8 +297,9 @@ pub struct Vars {
   // call's arguments that call, by its token and below zero.  A call and the one that is its last
   // argument are two sites, as the reader stands past another `)` at each.
   pub mint_site: integer = -1,
-  // Pass 1 alone: the body of the loop just read where it builds a closure, else empty.  The loop
-  // keeps it as its code, for the question whether two closures are built on one run (`@FR-L-CapOne`).
+  // Pass 1 alone: the body of the loop just read where it builds a closure or steps a view of a
+  // parameter, else empty.  The loop keeps it as its code, for the question whether two closures are
+  // built on one run (`@FR-L-CapOne`) and whether the local walks that parameter.
   pub closure_loop: vector<ir::Node> = [],
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.

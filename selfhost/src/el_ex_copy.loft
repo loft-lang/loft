@@ -1641,6 +1641,26 @@ fn lives_in_a_temp(e: el::El, arg: ir::Node) -> boolean {
   }
 }
 
+// The local of the program's own that views a parameter and is bound again in `n`, a loop's body
+// (`at = inner`); -1 none.
+pub fn stepped_view(vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdSet { var: v, inner } => {
+      if !(el_ir::unspan(inner) is NdNull) && record_result(el_vars::tp(vars, v)) && !el_vars::is_compiler_generated(vars, v) && views_an_argument(vars, v) {
+        return v;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    s = stepped_view(vars, c);
+    if s >= 0 {
+      return s;
+    }
+  }
+  -1
+}
+
 // `Parser::var_views_an_argument` (loft#1482): a local whose own borrows name a parameter — a
 // call that hands its argument back (`buf = keep(v)`).  Renamed onto the buffer, the caller
 // would adopt a view of its own argument: it takes `Bind`, copied in.
