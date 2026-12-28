@@ -1778,6 +1778,35 @@ impl Parser {
         v_if(empty, v_set(v, fresh), Value::Null)
     }
 
+    /// The pick a block ends in, with the temp it reads through and what the block binds that
+    /// temp to: `{ t = f(h); pick(t.…) }`, or the member `k` of a tuple unboxed for the read,
+    /// `{ u = { t = elem; (pick(t.…), …) }; u.k }`.  `None` for any other value.
+    fn pick_behind_a_temp(v: &Value) -> Option<(&Value, u16, &Value)> {
+        let Value::Block(bl) = v.unspan() else {
+            return None;
+        };
+        let [Value::Set(outer, bound), tail] = &bl.operators[..] else {
+            return None;
+        };
+        if bl.name == "nullable_slot_read" {
+            return matches!(tail.unspan(), Value::If(..)).then_some((tail, *outer, &**bound));
+        }
+        let (Value::TupleGet(read, k), Value::Block(unbox)) = (tail.unspan(), bound.unspan())
+        else {
+            return None;
+        };
+        let [Value::Set(temp, element), members] = &unbox.operators[..] else {
+            return None;
+        };
+        let Value::Tuple(members) = members.unspan() else {
+            return None;
+        };
+        if read != outer || unbox.name != "tuple_unbox" {
+            return None;
+        }
+        Some((members.get(*k as usize)?, *temp, &**element))
+    }
+
     /// The tagged slot a read `if tag(slot) != 0 { payload(slot) } else { null }` picks from
     /// ([`Parser::nullable_pick`]), with its `__nullable<S>`, where `f_type` is that read's
     /// `S?`; `None` for any other value.
@@ -1791,14 +1820,41 @@ impl Parser {
         if syn == u32::MAX {
             return None;
         }
-        let Value::If(cond, payload, absent) = to.unspan() else {
-            return None;
-        };
         let call = |v: &Value, name: &str| -> Option<Vec<Value>> {
             match v.unspan() {
                 Value::Call(d, args) if self.data.def(*d).name() == name => Some(args.clone()),
                 _ => None,
             }
+        };
+        let is_slot = |slot: &Value| {
+            call(slot, "OpGetField").is_some_and(|args| {
+                matches!(args.get(2).map(Value::unspan),
+                    Some(Value::Int(k)) if *k == i32::from(self.data.def(syn).known_type()))
+            })
+        };
+        // A slot whose address runs code (`v[next(c)].t.0`) is read through a view of it.
+        if let Some(slot) = super::expressions::stashed_slot_read(to)
+            && is_slot(slot)
+        {
+            return Some((slot.unspan().clone(), syn));
+        }
+        // A place no variable names is read through a temp a block binds first: the element of a
+        // `vector<(P?, …)>` unboxed (`v[next(c)].0`), or the record behind a link a call answers
+        // (`at(h).pair.0`).  The slot is addressed off what that temp was bound to, so the write
+        // reaches the place itself.  A call that answers a record of its own has no place.
+        if let Some((pick, temp, bound)) = Self::pick_behind_a_temp(to) {
+            if let Value::Call(d, _) = bound.unspan()
+                && !crate::use_analysis::is_projection_op(&self.data, *d)
+                && !self.data.def(*d).returned_ref
+            {
+                return None;
+            }
+            let (mut slot, syn) = self.tagged_slot_of_pick(pick, f_type)?;
+            super::closures::replace_var(&mut slot, temp, bound);
+            return Some((slot, syn));
+        }
+        let Value::If(cond, payload, absent) = to.unspan() else {
+            return None;
         };
         call(absent, "OpNullRefSentinel")?;
         let not = call(cond, "OpNot")?;
@@ -1810,11 +1866,8 @@ impl Parser {
             .and_then(|a| a.first().cloned())
             .unwrap_or_else(|| payload.unspan().clone());
         let read = call(&payload, "OpGetField")?;
-        let slot_kt = call(&slot, "OpGetField")?;
         let same = read.first().map(Value::unspan) == Some(&slot);
-        let kt_ok = matches!(slot_kt.get(2).map(Value::unspan),
-            Some(Value::Int(k)) if *k == i32::from(self.data.def(syn).known_type()));
-        (same && kt_ok).then_some((slot, syn))
+        (same && is_slot(&slot)).then_some((slot, syn))
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -1869,6 +1922,14 @@ impl Parser {
         {
             let slot_tp = Type::Enum(syn, true, crate::data::Deps::none()).with_deps_of(f_type);
             return self.towards_set(&slot, val, &slot_tp, src_tp, op, lhs);
+        }
+        if op == "="
+            && !self.first_pass
+            && let Some((sets, place)) = self.record_place_turn(to, val, f_type)
+        {
+            let mut ops = sets;
+            ops.push(self.towards_set(&place, val, f_type, src_tp, op, lhs));
+            return Value::Insert(ops);
         }
         // `@FR-B-Ref-Uniform` — a local link bound to a TAGGED slot (`r = &p.inner`, `inner: I?`;
         // `r = &v[i]` of a `vector<S?>`) holds the slot's address, and a whole write through it
