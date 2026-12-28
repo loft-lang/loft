@@ -62,6 +62,10 @@ test` stops at the nearest `loft.toml` too, where it went on to one further up (
 relative paths read and wrote beside the program that started it, over a file of the same name there.
 A program that relied on that now names the other directory itself (loft#3178).
 
+**A repeat written through a link in a generic makes whole copies.**  In `fn put<T>(v: &vector<T>, x: T)
+{ v += [x; 3]; }` the copies after the first were empty or zero in a compiled program, and the interpreter stopped
+with an internal error; `v = [x; 3]` did the same.  Both now hold three copies of the element. (#3322)
+
 **A generic that takes `vector<T?>` is held to what `vector<integer?>` is.**  A `vector<integer>` handed to
 `fn blank<T>(v: vector<T?>)` was accepted, and a `null` the generic wrote stayed in a list that promises
 none.  It is refused now, as for the function written for `integer`: declare the list `vector<integer?>`,
