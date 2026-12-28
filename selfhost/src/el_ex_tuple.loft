@@ -793,10 +793,12 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     }
     // `@FR-B-Copy`: a text member of an element of a LOCAL vector is copied into a work text of
     // the bind's own (`tuple_member_copy`, `__work_p2_N`) — the local's member borrows that; one
-    // of a parameter's vector stays a view of it.
+    // of a parameter's vector stays a view of it.  A heap member is copied whatever vector it is
+    // read out of: the member's root is the work ref that holds the element, never the parameter
+    // (`projection_root_needs_copy`).
     copy_root = !vars.vars[root].argument || (el_vars::tp(vars, root) is TyRefVar);
     drops_um2 = el_types::type_owns_hook(e, el_types::base(um2), "#drop", []);
-    if !drops_um2 && (plain_struct_member(e, um2) || (copy_root && heap_unbox(um2))) {
+    if !drops_um2 && (plain_struct_member(e, um2) || heap_unbox(um2)) {
       rc = tuple_member_copy(e, vars, ex(g!, el_types::without_deps(el_types::base(um2))));
       if rc == null {
         return null;
@@ -1016,8 +1018,10 @@ pub fn read_stored_tuple_var(e: el::El, vars: el_vars::Vars, tmp: integer, td: i
   ir::NdTuple { items: items }
 }
 
-// `unboxed_member_types`
-pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false, keep_elem_deps: boolean = false, pass2_only: boolean = false) -> Ex? {
+// `unboxed_member_types`: every heap member borrows the work ref the block binds.  `by_root`: an
+// element read keeps the types its index gave it, borrowing the vector the element stands in, so
+// the work ref lives no longer than the read.
+pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false, keep_elem_deps: boolean = false, pass2_only: boolean = false, by_root: boolean = false) -> Ex? {
   if td >= 0 && el_types::is_open_instance(e, td) {
     return ex(el_ir::v_block([dbref], ir::TyTuple { elems: elems }, "tvtupleread"), ir::TyTuple { elems: elems });
   }
@@ -1036,15 +1040,17 @@ pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: in
     return null;
   }
   mtps: vector<ir::TypeT> = [];
+  roots = if by_root { el_types::deps(el_vars::tp(vars, tmp)) } else { [] };
+  view = if len(roots) > 0 { roots } else { [tmp] };
   for m in elems {
     if !el_schema::out_of_line(e, td, m#index) && ((m is TyOptional && struct_ref(e, el_types::base(m)) >= 0) || is_nullable_wrapper(e, m)) {
       ta_u = el::def(e, td).attributes[m#index]!.typedef[0] ?? ir::TyVoid;
       nsyn_u = el_types::struct_enum_def(ta_u);
       pay_u = el_ex_into::nullable_payload(e, nsyn_u);
-      mtps += [ir::TyOptional { inner: ir::TyReference { n: pay_u, dep: [tmp] } }];
+      mtps += [ir::TyOptional { inner: ir::TyReference { n: pay_u, dep: view } }];
       continue;
     }
-    mtps += [if heap_def(el_types::base(m)) >= 0 || el_types::is_collection(el_types::base(m)) { el_types::with_deps(m, [tmp]) } else { m }];
+    mtps += [if heap_def(el_types::base(m)) >= 0 || el_types::is_collection(el_types::base(m)) { el_types::with_deps(m, view) } else { m }];
   }
   bt = if keep_elem_deps { ir::TyTuple { elems: elems } } else { ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] } };
   ex(el_ir::v_block([el_ir::v_set(tmp, dbref), tup_val!], bt, "tuple_unbox"), ir::TyTuple { elems: mtps })

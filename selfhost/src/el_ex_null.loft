@@ -1762,7 +1762,7 @@ fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems: ve
   if td < 0 {
     return null;
   }
-  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true);
+  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true, by_root: true);
   if ub == null { null } else { ex(el_ir::respan(code, ub!.code), ub!.tp) }
 }
 

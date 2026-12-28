@@ -2138,7 +2138,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     is_ve = if e.first_pass { rhs != null && (e.p.nodes[rhs!] is SIndex) } else { calls(e, el_ir::unspan(x.code), "OpGetVector") || calls(e, el_ir::unspan(x.code), "OpGetVectorNullable") };
     if is_ve && ve_td >= 0 {
       dense_ve = match el_ir::unspan(x.code) { NdCall { def_nr: ved, args: vea } => if el::def(e, ved).name == "OpGetVectorNullable" { el::cl(e, "OpGetVector", vea) } else { x.code }, _ => x.code };
-      ub_ve = el_ex_tuple::unbox_tuple_dbref(e, vars, dense_ve, ve_td, ve_elems, force_p1: true);
+      ub_ve = el_ex_tuple::unbox_tuple_dbref(e, vars, dense_ve, ve_td, ve_elems, force_p1: true, by_root: true);
       if ub_ve != null {
         x = ub_ve!;
       }
