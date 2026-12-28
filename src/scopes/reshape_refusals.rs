@@ -684,6 +684,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
         out.extend(super::loop_captures::refusals(
             data, d_nr, database, disturbed,
         ));
+        out.extend(super::capture_home::refusals(data, d_nr));
     }
     out
 }

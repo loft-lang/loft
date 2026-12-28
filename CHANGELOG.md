@@ -23,10 +23,24 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
+the last closure that reads the value, and which one that is differs from run to run.  The closures read
+a value that was already released, and for a list of such values the hooks ran twice, or never.  It is an
+error now: read what the closures need into a variable of the loop first (`s = x.n;`), or make them
+after the loop (loft#3002, loft#3325).
+
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
 named before it, as a number or a text already did.  To use the changed index, make the value first:
 `r = made(); v[i] = r;`.
+
+**Two vectors of different kinds can no longer be added.**  `a + b` copies the elements of `b` as
+they are, so a `vector<integer>` and a `vector<float>` gave numbers that meant nothing, and nothing
+said so.  It is an error now.  Append one by one (`for x in b { a += [x]; }`), which converts each
+value.  `f + [7]` over floats gives a float wherever the sum stands (loft#3296).
+
+**A text or a record beside an `i32` in the arms of an `if` or a `match` is an error.**  It was one
+beside an `integer`; beside a number of a named width its address was the answer (loft#3290).
 
 **An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
 value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
@@ -37,6 +51,12 @@ the value longer, give it a name outside the block: `t = may(k) ?? mk(7);` (#327
 nothing names the shelf itself, and its hooks ran when the function ended.  They now run at the block's `}`,
 in a loop at the end of each pass, and for `for x in shelf(1).v[0]!.l { … }` once the walk is done.  Each hook
 still runs once.  To keep the answer longer, give it a name outside the block: `s = shelf(1);` (#3288).
+
+**A closure does not give a captured link to a function another function.**  With
+`fn replace(link: &fn() -> integer)`, `h = fn() { link = eight; };` changed only the closure's own
+copy: the caller kept its function and nothing said so.  It is refused now, as for a link to a number.
+Let the closure answer the function and write it outside, `link = choose();`, or write it in a named
+function that takes the link (#3273).
 
 **A file is not made beside one that differs only in case, under `#cwd` too.**  With `Kept.txt` in the
 working directory, writing `kept.TXT` made a second file on Linux, and would have written over the
@@ -951,6 +971,31 @@ value of a local such as `x: R?` in memory (#3269).
 **An early return of a field of a call releases each value once.**  `b = if c { made(i) } else { o };
 return built(i, b).x;` stopped with "a store was freed twice" (#3264).
 
+**One name may hold a function's own closure on one path and a call's closure on another.**  After `f = fn() { k };
+if c { f = made(2); }` the function's own closure was released twice where `c` is false.  Where the function returns
+`f`, or a loop calls it, the program read released memory.  The value `f` captured now ends where it did before, on both
+paths (#2929).
+
+**A compiled program on Windows gets its arguments, variables and directory names as they were given.**  A
+character outside the machine's code page arrived as `?`, so a program could not open a file named on its command
+line, nor one beside itself when its own directory had such a name.  The interpreter was right already.
+
+**The elements of a list from a call run their `drop` when two closures share the list.**  With `x = made();`
+in an `if` and closures over `x` in two structs from outside it, the hooks never ran (loft#3325).
+
+**A value that two structs' closures share lives as long as those structs.**  `if c { x = Q { … };
+h = H { f: fn() { … x … } }; j = H { f: fn() { … x … } }; }` with `h` and `j` from outside the `if`
+released `x` at the end of the block.  The closures then read whatever took its place, and one that
+writes `x` changed that instead, with nothing said (loft#3002).
+
+**A program changed while it runs takes more of your edits.**  With `LOFT_LIVE_RELOAD=1` a function
+that got a local variable, a list or a lambda ended the running program in a panic, and so did an
+overload added for a variant.  A fault in a changed function now names its line in your file, and
+`LOFT_LIVE_RELOAD=0` watches nothing, as it said (loft#3284, loft#3285, loft#3306).
+
+**A constant with an escape inside an unescaped `{` is refused.**  `const P = "{\n}";` kept the compiler
+busy for ever without a word; it now gets the error the same text gets in a function (loft#3218).
+
 **A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
 mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was
 made next (#3276).
@@ -980,6 +1025,11 @@ else { find(2) }`, binding `x` that way a second time stopped with "a store was 
 
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
+
+**A closure handed out beside one that stays reads its own values.**  Where two closures of one
+function capture the same local and one of them is handed out by a choice or under a second name,
+the closure that stayed took the value along, so the other read freed data or the value leaked
+(part of #3254).
 
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing

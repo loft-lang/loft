@@ -130,6 +130,7 @@ mod kept_closure;
 mod last_use;
 mod loop_captures;
 mod loop_names;
+mod mixed_names;
 mod nameless_parts;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
@@ -1087,6 +1088,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             disturbed,
         );
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
+        capture_home::live_as_long_as_the_holders(&mut orig_code, &orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
         write_out_joined_copies(&mut orig_code, &orig_vars, data);

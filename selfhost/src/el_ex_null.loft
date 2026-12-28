@@ -245,9 +245,19 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && el_ir::unspan(tfa[0]!) is NdIf,
       _ => false
     };
+    // `@FR-G-Assoc`, `@FR-N-Coal` (loft#3248): a vector literal, comprehension, or `ncr` block on
+    // the left of `??` (e.g. `(mkv() ?? [1]) ?? [2]` rewritten to `mkv() ?? ([1] ?? [2])`) already
+    // owns its backing store (`__vdb_N` / `_vec_N`), so its `__ncc_N` holder views it.
+    vec_lit_subject = match el_ir::unspan(x.code) {
+      NdBlock { block: vlb } => len(vlb) > 0 && (vlb[0].name == "Vector" || vlb[0].name == "Vector comprehension" || vlb[0].name == "Const fill comprehension" || vlb[0].name == "Append Vector" || vlb[0].name == "ncr"),
+      _ => false
+    };
     // (So is a vector field of a keyed lookup's record, `h[2].tags ?? []`, or a call's answer.)
-    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || calls(e, el_ir::unspan(x.code), "OpGetField") || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
+    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (vec_lit_subject || copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || calls(e, el_ir::unspan(x.code), "OpGetField") || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
       held = el_vars::create_unique(vars, "_ncc", lhs);
+      if !e.first_pass && vec_lit_subject {
+        el_vars::set_var_type(vars, held, lhs);
+      }
       el_ex_binary::view_holder(vars, held);
       if e.first_pass {
         // (The default's arm is asked on both passes, its flags cumulative, as
@@ -940,18 +950,21 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   spec = match rt { TyInteger { spec: sp } => sp, _ => ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } };
-  forced = if rt is TyInteger { spec.forced_size } else { 0 };
+  // (`as integer` names the eight bytes a file holds for one, in a 32-bit file too: @PLN217.)
+  whole8 = written == "integer" && rt is TyInteger;
+  forced = if rt is TyInteger && !whole8 { spec.forced_size } else { 0 };
+  bytes = if whole8 { 8 } else if forced > 0 { forced } else { elem_size(rt) };
   n_code = ir::NdNull;
   if arg != null {
     n_code = el_ex_assign::expression(e, vars, arg!).code;
-    refuse_read_size(e, vars, fv, at, after_tp, written, rt, if forced > 0 { forced } else { elem_size(rt) }, n_code);
+    refuse_read_size(e, vars, fv, at, after_tp, written, rt, bytes, n_code);
   } else if rt is TyText {
     if !e.first_pass {
       el::refuse(e, "a file read of a text without its size");
     }
     return ex(ir::NdNull, rt);
   } else {
-    n_code = ir::NdInt { n: if forced > 0 { forced } else { elem_size(rt) } };
+    n_code = ir::NdInt { n: bytes };
   }
   el_vars::in_use(vars, fv, true);
   // `ensure_io_type`, on both passes: a narrow integer's row registered before the read's own.
@@ -961,7 +974,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   if e.first_pass {
     return ex(ir::NdNull, rt);
   }
-  row = if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match rt { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, rt) } };
+  row = if whole8 { el_schema::schema_type(e, "integer") } else if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match rt { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, rt) } };
   nl = el_convert::null_of(e, rt);
   if row < 0 || nl == null {
     el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");

@@ -172,7 +172,7 @@ fn OpGotoFalseWord(step: const i32, if_false: boolean);
 #loft"if if_false != 1 {{ s.code_pos += step; }}"
 fn OpCall(d_nr: const __word, args_size: const u16, to: const __word);
 #rust"s.fn_call(@d_nr as u32, @args_size, @to);"
-#loft"s.fn_call(d_nr, args_size, to);"
+#loft"s.call(d_nr, args_size, to);"
 fn OpReturn(ret: const u16, value: const u16, discard: const u16);
 #rust"s.fn_return(@ret, @value, @discard);"
 #loft"s.fn_return(ret, value, discard);"

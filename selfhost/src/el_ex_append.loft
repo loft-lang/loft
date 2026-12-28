@@ -90,9 +90,9 @@ fn own_buffer_item(e: el::El, vars: el_vars::Vars, inner: ir::TypeT, elm: intege
   size = if linked || el_ex_substitute::linked_record(e, inner) { 4 } else { el_ex_base::record_size(e, inner) };
   ls += [el::cl(e, "OpPreAllocVector", [ir::NdVar { n: vec }, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
   el_vars::set_var_type(vars, elm, ir::TyReference { n: rd, dep: [vec] });
-  ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: vec }, ir::NdInt { n: rows!.vec_known }, ir::NdInt { n: 65535 }]))];
+  ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: vec }, ir::NdInt { n: el_ex_base::made_row(e, rows!) }, ir::NdInt { n: 65535 }]))];
   ls += writes;
-  ls += [el::cl(e, "OpFinishRecord", [ir::NdVar { n: vec }, ir::NdVar { n: elm }, ir::NdInt { n: rows!.vec_known }, ir::NdInt { n: 65535 }]), ir::NdVar { n: vec }];
+  ls += [el::cl(e, "OpFinishRecord", [ir::NdVar { n: vec }, ir::NdVar { n: elm }, ir::NdInt { n: el_ex_base::made_row(e, rows!) }, ir::NdInt { n: 65535 }]), ir::NdVar { n: vec }];
   el_ir::v_block(ls, el_vars::tp(vars, vec), "Vector")
 }
 
@@ -182,7 +182,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         }
         evat_v = ir::NdVar { n: evelm_v };
         for evy in evals_v {
-          ops_v += [el_ir::v_set(evelm_v, el::cl(e, "OpNewRecord", [recv_v, ir::NdInt { n: ev_rows_v!.vec_known }, ir::NdInt { n: 65535 }]))];
+          ops_v += [el_ir::v_set(evelm_v, el::cl(e, "OpNewRecord", [recv_v, ir::NdInt { n: el_ex_base::made_row(e, ev_rows_v!) }, ir::NdInt { n: 65535 }]))];
           ops_v += [el::cl(e, "OpSetInt4", [evat_v, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
           if evy.tp is TyNull || el_ir::unspan(evy.code) is NdNull {
             ops_v += [el::cl(e, "OpSetInt4", [evat_v, ir::NdInt { n: 0 }, ir::NdInt { n: if ev_inner is TyOptional { -1 } else { 0 } }])];
@@ -192,7 +192,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
             ops_v += [if ev_inner is TyOptional && evy.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [evy.code]), el::cl(e, "OpSetInt4", [evat_v, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), ev_cop) } else { ev_cop }];
             ops_v += el_ex_link::disarm_copied_work_ref(e, vars, evy.code, ev_give);
           }
-          ops_v += [el::cl(e, "OpFinishRecord", [recv_v, evat_v, ir::NdInt { n: ev_rows_v!.vec_known }, ir::NdInt { n: 65535 }])];
+          ops_v += [el::cl(e, "OpFinishRecord", [recv_v, evat_v, ir::NdInt { n: el_ex_base::made_row(e, ev_rows_v!) }, ir::NdInt { n: 65535 }])];
         }
         return ex(ir::NdInsert { items: ops_v }, ir::TyVoid);
       }
@@ -282,9 +282,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
             return ex(ir::NdNull, ir::TyVoid);
           }
           opst += [
-            el_ir::v_set(evelmt, el::cl(e, "OpNewRecord", [recvt, ir::NdInt { n: ev_rowst!.vec_known }, ir::NdInt { n: 65535 }])),
+            el_ir::v_set(evelmt, el::cl(e, "OpNewRecord", [recvt, ir::NdInt { n: el_ex_base::made_row(e, ev_rowst!) }, ir::NdInt { n: 65535 }])),
             el_ex_literal::elem_write(e, ev_inner, evatt, evst!),
-            el::cl(e, "OpFinishRecord", [recvt, evatt, ir::NdInt { n: ev_rowst!.vec_known }, ir::NdInt { n: 65535 }])
+            el::cl(e, "OpFinishRecord", [recvt, evatt, ir::NdInt { n: el_ex_base::made_row(e, ev_rowst!) }, ir::NdInt { n: 65535 }])
           ];
         }
         return ex(ir::NdInsert { items: opst }, ir::TyVoid);
@@ -321,7 +321,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           if evbody == null {
             return ex(ir::NdNull, ir::TyVoid);
           }
-          ops2 += [el_ir::v_set(evelm2, el::cl(e, "OpNewRecord", [recv2, ir::NdInt { n: ev_rows!.vec_known }, ir::NdInt { n: 65535 }]))] + evbody! + [el::cl(e, "OpFinishRecord", [recv2, evat2, ir::NdInt { n: ev_rows!.vec_known }, ir::NdInt { n: 65535 }])];
+          ops2 += [el_ir::v_set(evelm2, el::cl(e, "OpNewRecord", [recv2, ir::NdInt { n: el_ex_base::made_row(e, ev_rows!) }, ir::NdInt { n: 65535 }]))] + evbody! + [el::cl(e, "OpFinishRecord", [recv2, evat2, ir::NdInt { n: el_ex_base::made_row(e, ev_rows!) }, ir::NdInt { n: 65535 }])];
         }
         return ex(ir::NdInsert { items: ops2 }, ir::TyVoid);
       }
@@ -786,7 +786,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nbody + [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       continue;
     }
-    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && struct_ref(e, el_types::adopted(e, in2)) >= 0 && elm >= 0 {
+    // (An integer with no push operator — two bytes wide, unsigned four — is built as a record is.)
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && (struct_ref(e, el_types::adopted(e, in2)) >= 0 || (el_types::base(in2) is TyInteger && el_ex_literal::push_op(in2) == "")) && elm >= 0 {
       el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: [rec] });
       nb2: vector<ir::Node> = [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if el_ex_place::vec_lit_len(e, it) > 0 {
@@ -2068,14 +2069,21 @@ pub fn field_vec_chain_assign(e: el::El, vars: el_vars::Vars, op: text, p: Ex, r
     return null;
   }
   celm = match el_types::base(p.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
-  narrow_celm = match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
+  narrow_celm = (celm is TyFloat) || (celm is TySingle) || match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
   fa_first = if el_ex_place::vec_lit_len(e, cfirst) > 0 { field_append(e, vars, p, cfirst, replaces: true) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
   cparts: vector<Ex> = [];
   for crn in cparts_syn {
     cp = if narrow_celm && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
     if !el_types::is_unknown(cp.tp) && !el_types::is_equal(e, el_types::base(cp.tp), el_types::without_deps(el_types::base(p.tp))) {
-      el::refuse(e, "a concatenation of vectors of different element types");
-      return ex(ir::NdNull, ir::TyVoid);
+      pelm = match el_types::base(cp.tp) { TyVector { inner: pi } => pi, _ => ir::TyVoid };
+      if !e.first_pass && el_types::other_element(e, celm, pelm) {
+        el::diag_error(e, -1, el_types::other_concat(el_convert::source_type_name(e, p.tp), el_convert::source_type_name(e, cp.tp)));
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      if !el_types::same_but_absence(e, celm, pelm) {
+        el::refuse(e, "a concatenation of vectors of different element types");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
     }
     cparts += [cp];
   }

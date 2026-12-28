@@ -2,6 +2,7 @@
  * `loft_str` is a view, `loft_text` an owned, growable buffer; both hold bytes, not necessarily
  * UTF-8.  One home for what the C runtime and the components loft ships (@PLN205, `libloft_net`)
  * both use, so neither carries a copy: `loft_cc.h` comes first, then this. */
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -594,7 +595,8 @@ static int64_t loft_now_us(loft_cx *cx) {
 #endif
 }
 
-/* A size in bytes as a message says it (`1.0 GiB`). */
+/* A number of bytes as a limit is written and shown: for the heap's limit, and for a download's, which
+ * the `net` component holds too. */
 static void loft_heap_human(loft_cx *cx, char *out, uint64_t b) {
     if (b >= ((uint64_t) 1 << 30)) sprintf(out, "%.1f GiB", (loft_fword) b / (loft_fword) ((uint64_t) 1 << 30));
     else if (b >= ((uint64_t) 1 << 20)) sprintf(out, "%.1f MiB", (loft_fword) b / (loft_fword) ((uint64_t) 1 << 20));

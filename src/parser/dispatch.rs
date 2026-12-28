@@ -20,7 +20,7 @@
 //! here at all: the caller falls through to [`crate::data::Data::select`], today's ladder,
 //! which is why every program that compiled before overload sets existed is untouched.
 
-use crate::data::{Argument, Attribute, DefType, Deps, Type, Value};
+use crate::data::{Argument, DefType, Deps, Type, Value};
 use crate::diagnostics::diagnostic_format;
 use crate::parser::{Function, Parser, v_block, v_if};
 
@@ -1343,7 +1343,7 @@ impl Parser {
         }
         // The hidden buffers (a text return's accumulator) of the first leaf definition that
         // carries any, forwarded only to the leaves that declare them — @F20's rule.
-        let hidden: Vec<Attribute> = leaves
+        let mut hidden: Vec<(Type, Value)> = leaves
             .iter()
             .map(|(_, d, _)| *d)
             .chain(null_leaf)
@@ -1353,11 +1353,20 @@ impl Parser {
                     .attributes
                     .iter()
                     .filter(|a| a.hidden)
-                    .cloned()
-                    .collect::<Vec<Attribute>>()
+                    .map(|a| (a.typedef.clone(), a.value.clone()))
+                    .collect::<Vec<_>>()
             })
             .find(|h| !h.is_empty())
             .unwrap_or_default();
+        // Which buffers a text is written in follows from a leaf's body.  Where the program can
+        // change while it runs its calls keep the buffers they have, so there is one to hand on
+        // whatever the leaf is.
+        if hidden.is_empty() && open_world() && matches!(ret.base(), Type::Text(_)) {
+            hidden.push((
+                Type::RefVar(Box::new(Type::Text(Deps::none()))),
+                Value::Null,
+            ));
+        }
         // Forwarded under the DISPATCHER's own names, not the leaf's: a leaf's buffer may carry
         // a name the dispatcher's own text-return promotion also mints — a generic instance's
         // `___tret_1` — and the two then were one variable, every leaf's result assigned into
@@ -1365,8 +1374,8 @@ impl Parser {
         // @PLN165 B7).  The buffers go to the leaves by position, so the name is the
         // dispatcher's to choose.
         let hidden_names: Vec<String> = (0..hidden.len()).map(|k| format!("__fwd_{k}")).collect();
-        for (a, fwd) in hidden.iter().zip(&hidden_names) {
-            args.push(argument(fwd.clone(), a.typedef.clone(), a.value.clone()));
+        for ((typedef, value), fwd) in hidden.iter().zip(&hidden_names) {
+            args.push(argument(fwd.clone(), typedef.clone(), value.clone()));
         }
         // The dispatcher is built as its own function: the caller's parsing context is put
         // aside and restored, whatever the outcome.
@@ -1454,10 +1463,10 @@ impl Parser {
             let hidden_vars: Vec<(Value, Type)> = hidden
                 .iter()
                 .zip(&hidden_names)
-                .map(|(a, fwd)| {
+                .map(|((typedef, _), fwd)| {
                     (
                         Value::Var(self.vars.var(crate::variables::VarName::made(fwd))),
-                        a.typedef.clone(),
+                        typedef.clone(),
                     )
                 })
                 .collect();

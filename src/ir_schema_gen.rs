@@ -1150,6 +1150,9 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t124, "lines", vec_lines);
     let vec_cnatives = db.vector(t5);
     db.field(t124, "cnatives", vec_cnatives);
+    let vec_upgrades = db.vector(t115);
+    db.field(t124, "upgrades", vec_upgrades);
+    db.field(t124, "version", t5);
     let t155 = db.vector(t154);
     let _ = t155; // may be unused
     let t156 = db.vector(t120);

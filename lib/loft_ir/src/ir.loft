@@ -586,14 +586,15 @@ pub struct Bundle {
   // `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
   // the parser admitted, which the pass must find again in the lowered body.
   pub tail_self_admitted: vector<integer>,
-  // What the C is built into: a program of this machine, a WASI module, or a page's module, which
-  // opens no library and waits by giving the stack back (`cgen_page.loft`).
+  // What the C is built into: a program of this machine, a WASI module, a page's module, which opens no
+  // library and waits by giving the stack back (`cgen_page.loft`), or an ESP-IDF app (`cgen_device.loft`).
   pub target: integer,
 }
 
 pub const HOST = 0;
 pub const WASM = 1;
 pub const PAGE = 2;
+pub const DEVICE = 3;
 
 // The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
 // rewritten or optional wrapper; -1 for any other type.
@@ -833,11 +834,15 @@ pub struct RunImage {
   // width (`b` a byte, `c` four bytes, `i` eight), the return's C width and sign (`s8`…`u64`,
   // `v` for none) and the answer's slot width — or "".
   pub cnatives: vector<text>,
+  // What a load of a store of another layout converts by (`Bundle::upgrades`), and the release the
+  // program is.
+  pub upgrades: vector<ImageUpgrade>,
+  pub version: text,
 }
 
 // The empty run image one is read into.
 pub fn empty_run_image() -> RunImage {
-  RunImage { format: RUN_IMAGE_FORMAT, code: [], starts: [], ops: [], layouts: [], natives: [], consts: [], fnrefs: [], types: [], gens: [], shared: [], workers: [], sidecars: [], oldest: "", bridge: "", source: "", store_insts: [], main: 0, cwd: false, names: [], def_files: [], files: [], lines: [], cnatives: [] }
+  RunImage { format: RUN_IMAGE_FORMAT, code: [], starts: [], ops: [], layouts: [], natives: [], consts: [], fnrefs: [], types: [], gens: [], shared: [], workers: [], sidecars: [], oldest: "", bridge: "", source: "", store_insts: [], main: 0, cwd: false, names: [], def_files: [], files: [], lines: [], cnatives: [], upgrades: [], version: "" }
 }
 
 // One C library a package declares (`CLibrary`): its soname or the path of a

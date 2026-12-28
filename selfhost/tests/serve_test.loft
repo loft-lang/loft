@@ -1,0 +1,162 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I83 — the debugger in a browser (`loft debug <file> --serve`): the loft this test runs on is started
+// at a port of its own, and asked what a browser asks it.
+//
+// CHANNEL: the connection itself.  Bash opens it (`/dev/tcp`); a frame's mask is four zeros, so what it
+// holds is sent as it reads.
+//
+// The test stops at its first line where there is no bash.
+// @ARGS: --lib lib/process/src
+use process;
+
+fn shell() -> boolean {
+  c: process::Command = "bash {process::flag("-c")} {process::args(["exec 3<>/dev/null"])}";
+  c.run().ok
+}
+
+// The loft beside this program, or the one that is installed.
+fn beside() -> text {
+  for at in [program_directory(), "{program_directory()}/../../release"] {
+    if exists("{at}/loft") { return "{at}/loft"; }
+  }
+  "loft"
+}
+
+fn quoted(t: text) -> text { json_string(t).to_json() }
+
+fn scratch() -> text {
+  d = "{temp_dir() ?? "."}/loft-serve-test-{now()}-{ticks()}";
+  assert(mkdir_all("{d}/tests").ok(), d);
+  d
+}
+
+fn holds(whole: text, part: text) { assert(whole.contains(part), "{part} in\n{whole}"); }
+
+fn lacks(whole: text, part: text) { assert(!whole.contains(part), "{part} in\n{whole}"); }
+
+// What the script has to work with: `$1` the directory, `$P` the port, `$T` the token; `get <target> <host>
+// [header]` one request, `say <json>` a frame and `hear` what was answered until the connection ended.
+const TOKEN = "00112233445566778899aabbccddeeff";
+const KNOWS = "set -u; cd \"$1\"; T={TOKEN}; export LOFT_DEBUG_TOKEN=$T; export LC_ALL=C\nget() {{ exec 4<>/dev/tcp/127.0.0.1/$P; printf 'GET %s HTTP/1.1\\r\\nHost: %s\\r\\n%s\\r\\n' \"$1\" \"$2\" \"${{3:-}}\" >&4; cat <&4; exec 4>&-; }}\nopen() {{ exec 3<>/dev/tcp/127.0.0.1/$P; printf 'GET /ws?t=%s HTTP/1.1\\r\\nHost: localhost:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nOrigin: http://127.0.0.1:%s\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n' $T $P $P >&3; }}\nsay() {{ n=${{#1}}; h=$(printf '\\\\x%02x\\\\x%02x' $((n / 256)) $((n % 256))); printf \"\\\\x81\\\\xfe$h\\\\0\\\\0\\\\0\\\\0\" >&3; printf '%s' \"$1\" >&3; }}\nhear() {{ tr -cd '\\11\\12\\40-\\176' <&3; }}\n";
+
+// The script run beside a server for `source`; what it wrote.  The server is stopped by the shell that
+// started it.
+fn asked(d: text, source: text, script: text) -> text {
+  _ = file("{d}/p.loft").write(source);
+  port = 20000 + (ticks() % 20000);
+  start = "P={port}\n\"$2\" --lib \"$1/src\" debug p.loft --serve --port $P 2> err &\nS=$!\nfor k in $(seq 600); do grep -q 'open http' err && break; kill -0 $S 2>/dev/null || break; sleep 0.1; done\n";
+  c: process::Command = "bash {process::flag("-c")} {process::args(["{KNOWS}{start}{script}\nkill $S; cat err", "sh", d, beside()])}";
+  r = c.run(timeout: 250000);
+  assert(!r.timed_out, "{r.stdout}{r.stderr}");
+  "{r.stdout}{r.stderr}"
+}
+
+fn away(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// A frame that asks `req` with `more` behind it.
+fn ask(id: integer, req: text, more: text) -> text {
+  with = if more == "" { "" } else { ",{more}" };
+  "say '{{\"id\":{id},\"req\":\"{req}\"{with}}}'\n"
+}
+
+const LEAVE = "say '{{\"id\":99,\"req\":\"disconnect\"}}'\n";
+
+// The page holds the source, made safe; and only one who names the token, this machine and no other site is
+// answered.
+#test
+fn test_who_is_answered() {
+  if !shell() { return; }
+  d = scratch();
+  got = asked(d, "fn main() {{\n  println(\"</textarea> & __FILE_JS__\");\n}}\n",
+    "echo A; get \"/?t=$T\" \"127.0.0.1:$P\"; echo B; get / \"127.0.0.1:$P\"; echo C; get \"/?t=$T\" \"evil.example:$P\"; echo D; get \"/x?t=$T\" localhost\necho E; get \"/ws?t=$T\" localhost $'Upgrade: websocket\\r\\nSec-WebSocket-Key: x\\r\\nOrigin: http://evil.example\\r\\n'; echo F; get \"/?t=${{T}}0\" localhost; echo G; get \"/?u=1&t=$T\" '[::1]' | head -1\nopen; say '{{\"id\":1,\"req\":\"disconnect\"}}'; hear");
+  parts = got.split_text("HTTP/1.1 ");
+  assert(len(parts) == 9, got);
+  assert(parts[1]!.starts_with("200 OK\r\nContent-Type: text/html; charset=utf-8"), parts[1]!);
+  holds(parts[1]!, "println(\"&lt;/textarea&gt; &amp; __FILE_JS__\");");
+  holds(parts[1]!, "const FILE = \"p.loft\";");
+  lacks(parts[1]!, "__SOURCE__");
+  // What the page steers a running game by.
+  for part in ["id=\"gdbg\"", "id=\"gbp\"", "id=\"gresume\"", "id=\"grebuild\"", "id=\"gswap\"", "D!:bp ", "D!:swap auto", "D!:apply", "D!:quit", "listening on ws:"] { holds(parts[1]!, part); }
+  for k in [2, 3, 5, 6] { assert(parts[k]!.starts_with("403 Forbidden"), "{k}: {parts[k]}"); }
+  assert(parts[4]!.starts_with("404 Not Found") && parts[7]!.starts_with("200 OK"), got);
+  // The answer to a key is the one RFC 6455 works out.
+  holds(parts[8]!, "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+  holds(parts[8]!, "{{\"id\":1,\"ok\":true}}");
+  holds(got, "/?t={TOKEN} in a browser");
+  away(d);
+}
+
+// What the page asks for is answered as `--rpc` answers it, and the file it shows is the one it may write.
+#test
+fn test_a_page_runs_and_saves_its_program() {
+  if !shell() { return; }
+  d = scratch();
+  _ = file("{d}/other.loft").write("untouched");
+  run = ask(1, "launch", "\"file\":\"p.loft\"");
+  second = quoted("fn main() {{\n  n = 41 + 1;\n  println(\"second\");\n}}\n");
+  at_3 = "\"file\":\"p.loft\",\"breakpoints\":[{{\"line\":3}}]";
+  all = [run, ask(3, "run", ""), ask(4, "writeFile", "\"path\":\"./p.loft\",\"content\":{second}"), run, ask(5, "setBreakpoints", at_3), ask(6, "run", ""), ask(7, "eval", "\"expr\":\"n\""), ask(8, "continue", ""), ask(9, "writeFile", "\"path\":\"other.loft\",\"content\":\"x\"")];
+  got = asked(d, "fn main() {{ println(\"first\"); }}\n", "open\n{all.join("")}{LEAVE}hear");
+  holds(got, "\"text\":\"first\"");
+  holds(got, "{{\"id\":4,\"ok\":true}}");
+  holds(got, "\"reason\":\"breakpoint\"");
+  holds(got, "{{\"id\":7,\"ok\":true,\"value\":42}}");
+  holds(got, "\"text\":\"second\"");
+  holds(got, "{{\"id\":9,\"ok\":false,\"error\":\"path is outside the editable file\"}}");
+  assert(file("{d}/other.loft").content() == "untouched" && (file("{d}/p.loft").content() ?? "").contains("second"), "what was written");
+  away(d);
+}
+
+// The tests of the package that holds the file, told by file.
+#test
+fn test_the_tests_of_its_package() {
+  if !shell() { return; }
+  d = scratch();
+  _ = mkdir_all("{d}/src");
+  _ = file("{d}/src/calc.loft").write("pub fn dbl(n: integer) -> integer {{ n * 2 }}\n");
+  _ = file("{d}/tests/a.loft").write("use calc;\nfn test_dbl() {{ assert(calc::dbl(2) == 4, \"dbl\"); }}\n");
+  _ = file("{d}/tests/b.loft").write("fn test_wrong() {{ assert(1 == 2, \"not so\"); }}\n");
+  suite = ask(1, "runSuite", "\"file\":\"p.loft\"");
+  got = asked(d, "fn main() {{ }}\n",
+    "open\n{suite}sleep 1; printf '[package]\\nname = \"calc\"\\nversion = \"0.1.0\"\\n[library]\\nentry = \"src/calc.loft\"\\n' > loft.toml\n{suite}{LEAVE}hear");
+  holds(got, "no loft.toml found upward from p.loft — runSuite needs a package".replace(" — ", "  "));
+  holds(got, "\"name\":\"test_dbl\",\"passed\":true,\"line\":2,\"file\":\"a.loft\"");
+  holds(got, "\"name\":\"test_wrong\",\"passed\":false,\"line\":1,\"file\":\"b.loft\"");
+  holds(got, "{{\"event\":\"testSummary\",\"passed\":1,\"failed\":1,\"files\":2}}");
+  away(d);
+}
+
+// Waits for the program to say, with a file, how far it is; it needs a moment more for what follows.
+fn once(name: text) -> text { "for k in $(seq 900); do [ -e {name} ] && break; sleep 0.1; done; sleep 2\n" }
+
+// A program beside the session: all it wrote is handed over, its end is told with its code, there is one at
+// a time, and stopping it ends it.
+#test
+fn test_a_program_beside_the_session() {
+  if !shell() { return; }
+  d = scratch();
+  ends = "fn main() {{\n  for i in 0..400 {{ println(\"line {{i}}\"); }}\n  eprintln(\"last {{env_variable(\"LOFT_DEBUG_CONTROL\") ?? \"\"}}\");\n  _ = file(\"ended\").write(\"1\");\n  exit(3);\n}}\n";
+  stays = "fn main() {{\n  println(\"here\");\n  _ = file(\"stands\").write(\"1\");\n  k = 0;\n  for i in 0..1000000000000 {{ k = i; }}\n  println(\"{{k}}\");\n}}\n";
+  launch = ask(1, "launchGame", "\"file\":\"p.loft\"");
+  status = ask(2, "gameStatus", "");
+  stop = ask(3, "stopGame", "");
+  other = ask(4, "writeFile", "\"path\":\"p.loft\",\"content\":{quoted(stays)}");
+  got = asked(d, ends,
+    "open\n{status}{launch}{once("ended")}{status}{other}{launch}{once("stands")}{status}{launch}{stop}{stop}{LEAVE}hear");
+  // (A program that watches its source says so first.)
+  holds(got, "line 0\\nline 1\\n");
+  holds(got, "line 399\\n");
+  holds(got, "last 1\\n");
+  holds(got, "\"exit\":3}}");
+  holds(got, "here\\n");
+  holds(got, "{{\"id\":2,\"ok\":true,\"running\":true");
+  holds(got, "a game is already running");
+  holds(got, "{{\"id\":3,\"ok\":true}}");
+  holds(got, "{{\"id\":3,\"ok\":false,\"error\":\"no game is running\"}}");
+  away(d);
+}

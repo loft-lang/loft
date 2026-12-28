@@ -5065,6 +5065,8 @@ mod h5_changed_source_tests;
 #[cfg(test)]
 mod header_sweep_tests;
 #[cfg(test)]
+mod kept_kinds_tests;
+#[cfg(test)]
 mod plan86_admission_tests;
 #[cfg(test)]
 mod plan86_nesting_guard_tests;

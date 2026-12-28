@@ -2574,6 +2574,17 @@ impl Parser {
                 );
             }
         }
+        // `@FR-H-TextReplace` — a text field's write releases the text it replaces, as the twin's
+        // does (`assign_text`); `scopes::text_replace` takes back the one that cannot be proven.
+        if op == "="
+            && matches!(f_type.base(), Type::Text(_))
+            && let Value::Call(get, place) = to.unspan()
+            && self.data.def(*get).name() == "OpGetText"
+        {
+            let mut args = place.clone();
+            args.push(value);
+            return self.cl("OpSetTextReplace", &args);
+        }
         self.towards_set(&to, &value, &f_type, &src_tp, &op, &lhs)
     }
 

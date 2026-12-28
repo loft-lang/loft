@@ -6942,18 +6942,19 @@ pub(crate) fn span_put_holds(data: &Data, key: (u32, u32, u32), holds: bool) {
     });
 }
 
-pub(crate) type OwnershipMemoScope = crate::data::ScopedSpan;
+pub(crate) type OwnershipMemoScope = (crate::data::ScopedSpan, crate::data::ScopedSpan);
 
 /// Open a span in which no body of `data` changes: see [`SpanMemo`].  Restores whatever span
 /// it replaced when dropped, so a nested one leaves the outer one intact.
 pub(crate) fn ownership_memo_scope(data: &Data) -> OwnershipMemoScope {
-    data.span_memo.open(SpanMemo {
+    let facts = data.span_memo.open(SpanMemo {
         round_defs: HashMap::default(),
         ret: HashMap::default(),
         reassigned: HashMap::default(),
         dead: HashMap::default(),
         holds: HashMap::default(),
-    })
+    });
+    (facts, data.open_droppable_memo())
 }
 
 fn span_return_class(data: &Data, d_nr: u32) -> Option<Own> {

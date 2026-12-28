@@ -668,6 +668,13 @@ pub const KEY_METHOD = 1;
 pub const KEY_FREE_OVERLOAD = 2;
 pub const KEY_INSTANCE = 3;
 
+// Whether `d` is only ever called by its name, never through a function value: what an overload is chosen in
+// while a program can be changed, and a changed body behind a function with the rooms its callers know.  Its
+// text rooms are not among those a call through a value provides.
+pub fn called_by_name(d: ir::Definition) -> boolean {
+  (d.synthetic == "dynamic_dispatcher" && d.name.contains("__sel_")) || (d.name.starts_with("n___reload_v") && d.name.ends_with("__body"))
+}
+
 // Its `kind` only: `t_`/`i_`/`f_`, a length in ASCII digits, that
 // many bytes of spelling, then `_`.
 pub fn split_key_kind(nm: text) -> integer {

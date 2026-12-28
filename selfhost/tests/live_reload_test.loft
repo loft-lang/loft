@@ -1,0 +1,192 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F56 — a program changed while it runs (`LOFT_LIVE_RELOAD=1`), by the loft this test runs on.
+//
+// CHANNEL: a program that writes its own file again, version by version, and goes on calling what it changed.
+// The files are read between two calls, so the time a version gets is only that until they are read again.
+//
+// The test stops at its first line where there is no shell.
+// @ARGS: --lib lib/process/src
+// @falsified-at: 56e12845d — loft in loft watched nothing; the Rust panicked on a body with a local, a lambda
+//   or a vector and at an added overload, named faults in `<live-reload>`, and watched under `=0`.
+use process;
+
+fn shell() -> boolean {
+  c: process::Command = "bash --version";
+  c.run().ok
+}
+
+// The loft beside this program, or the one that is installed.
+fn beside(name: text) -> text {
+  for at in [program_directory(), "{program_directory()}/../../release"] {
+    if exists("{at}/{name}") { return "\"{at}/{name}\""; }
+  }
+  ""
+}
+
+fn holds(whole: text, part: text) { assert(whole.contains(part), "{part} in\n{whole}"); }
+
+fn lacks(whole: text, part: text) { assert(!whole.contains(part), "{part} in\n{whole}"); }
+
+// What the program around `said` does: it says what `said` answers, takes the next version of file `name`,
+// and calls on until that was read.
+fn program(rest: text, versions: integer, name: text) -> text {
+  "{rest}\n" +
+  "fn turn(k: integer) {{\n" +
+  "  _ = file(\"{name}\").write(file(\"v{{k}}\").content() ?? \"\");\n" +
+  "  till = ticks() + 700000;\n" +
+  "  #ends \"the time is up\"\n" +
+  "  while ticks() < till {{ _ = said(0); }}\n" +
+  "}}\n" +
+  "\n" +
+  "fn main() {{\n" +
+  "  held = said;\n" +
+  "  println(\"0 {{said(1)}}\");\n" +
+  "  for k in 1..{versions + 1} {{\n" +
+  "    turn(k);\n" +
+  "    println(\"{{k}} {{said(1)}}\");\n" +
+  "  }}\n" +
+  "  println(\"by value {{held(2)}}\");\n" +
+  "}}\n"
+}
+
+struct Seen { out: text, err: text, code: integer }
+
+// `first` run while its file `name` becomes each of `versions` in turn.
+fn edited(first: text, versions: vector<text>, name: text = "p.loft", module: text = "", live: text = "1", beyond: text = "", flags: text = "--no-warnings") -> Seen {
+  dir = "{temp_dir() ?? "."}/loft-live-{now()}-{ticks()}";
+  assert(mkdir_all(dir).ok(), dir);
+  _ = file("{dir}/p.loft").write(first);
+  if module != "" { _ = file("{dir}/{name}").write(module); }
+  if beyond != "" { _ = file("{dir}/beyond.loft").write(beyond); }
+  for v in versions { _ = file("{dir}/v{v#index + 1}").write(v); }
+  own = beside("loft");
+  loft = if own == "" { "loft" } else { own };
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\"; LOFT_LIVE_RELOAD={live} {loft} --interpret {flags} p.loft", "sh", dir])}";
+  r = c.run(timeout: 280000);
+  away: process::Command = "rm -rf {process::path(dir)}";
+  _ = away.run();
+  Seen { out: r.stdout, err: r.stderr, code: r.code ?? -1 }
+}
+
+// The same program with other functions before its `main`, in versions of the whole file.
+fn versions(all: vector<text>) -> Seen {
+  n = len(all) - 1;
+  edited(program(all[0]!, n, "p.loft"), [for v in all[1..] { program(v, n, "p.loft") }])
+}
+
+fn test_a_body_is_taken_over() {
+  if !shell() { return; }
+  s = versions([
+    "fn twice(n: integer) -> integer {{\n  n * 2\n}}\n\nfn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n",
+    // Another function, a constant, a lambda and a text of its own kind.
+    "fn twice(n: integer) -> integer {{\n  n * 2\n}}\n\nfn said(n: integer) -> text {{\n  v = [3, 5, 7];\n  f = fn(x: integer) -> integer {{ x + n }};\n  \"B{{twice(n)}} {{v[1] ?? 0}} {{f(40)}}\"\n}}\n",
+    // Itself again, from the new body to the new body.
+    "fn twice(n: integer) -> integer {{\n  if n > 8 {{ return n * 3; }}\n  twice(n + 4)\n}}\n\nfn said(n: integer) -> text {{\n  \"C{{twice(n)}}\"\n}}\n"
+  ]);
+  assert(s.code == 0, "{s.code} {s.err}");
+  assert(s.out == "0 A1\n1 B2 5 41\n2 C27\nby value C30\n", "{s.out}{s.err}");
+  holds(s.err, "live-reload: watching ");
+  holds(s.err, "live-reload: 'said' v1 live");
+  holds(s.err, "live-reload: 'twice' v");
+}
+
+fn test_what_does_not_compile_leaves_the_program() {
+  if !shell() { return; }
+  s = versions([
+    "fn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n",
+    "fn said(n: integer) -> text {{\n  \"B{{m}}\"\n}}\n",
+    "fn said(n: integer) -> text {{\n  \"C{{n}}\"\n}}\n"
+  ]);
+  assert(s.out == "0 A1\n1 A1\n2 C1\nby value C2\n", "{s.out}{s.err}");
+  holds(s.err, "'said' kept its old body (fix the error and save again)");
+}
+
+fn test_what_is_not_taken_over() {
+  if !shell() { return; }
+  rest = "fn steps() -> iterator<integer> {{\n  yield 1;\n}}\n\nfn gone() -> integer {{\n  4\n}}\n\n";
+  s = versions([
+    "{rest}fn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n",
+    "{rest}fn said(n: integer, m: integer = 0) -> text {{\n  \"B{{n + m}}\"\n}}\n",
+    "{rest.replace("yield 1", "yield 2").replace("fn gone() -> integer {{\n  4\n}}\n", "")}fn said(n: integer, m: integer = 0) -> text {{\n  \"B{{n + m}}\"\n}}\n"
+  ]);
+  assert(s.code == 0, "{s.code} {s.err}");
+  assert(s.out == "0 A1\n1 A1\n2 A1\nby value A2\n", "{s.out}{s.err}");
+  holds(s.err, "'said' changed its signature; restart to apply");
+  holds(s.err, "'steps' is a generator; not swappable (restart to apply)");
+  holds(s.err, "'fn gone() -> integer' was removed; the running program keeps it — restart to apply");
+}
+
+fn test_an_overload_is_chosen_from_the_next_call_on() {
+  if !shell() { return; }
+  kinds = "enum Shape {{\n  Dot {{ at: integer }},\n  Box {{ side: integer }}\n}}\n\nfn name(s: Shape) -> text {{\n  \"shape\"\n}}\n\nfn name(n: integer) -> text {{\n  \"number\"\n}}\n\n";
+  body = "fn said(n: integer) -> text {{\n  s: Shape = Box {{ side: n }};\n  \"{{name(s)}} {{name(n)}}\"\n}}\n";
+  s = versions([kinds + body, "{kinds}fn name(b: Box) -> text {{\n  \"box {{b.side}}\"\n}}\n\n{body}"]);
+  assert(s.out == "0 shape number\n1 box 1 number\nby value box 2 number\n", "{s.out}{s.err}");
+  holds(s.err, "'fn name(b: Box) -> text' added");
+}
+
+fn test_a_second_definition_of_a_lone_function_waits() {
+  if !shell() { return; }
+  body = "fn name(n: integer) -> text {{\n  \"number {{n}}\"\n}}\n\nfn said(n: integer) -> text {{\n  name(n)\n}}\n";
+  s = versions([body, "{body}\nfn name(t: text) -> text {{\n  t\n}}\n"]);
+  assert(s.out == "0 number 1\n1 number 1\nby value number 2\n", "{s.out}{s.err}");
+  holds(s.err, "would make 'name' an overload set, which the running program did not start with; restart to apply");
+}
+
+fn test_a_module_is_watched_too() {
+  if !shell() { return; }
+  module = "fn half(n: integer) -> integer {{\n  (n / 2) ?? 0\n}}\n\npub fn word(n: integer) -> text {{\n  \"m{{n}}\"\n}}\n";
+  s = edited(program("use words;\n\nfn said(n: integer) -> text {{\n  words::word(n)\n}}\n", 1, "words.loft"), [module.replace("m{{n}}", "M{{half(n * 8)}}")], name: "words.loft", module: module);
+  assert(s.out == "0 m1\n1 M4\nby value M8\n", "{s.out}{s.err}");
+  holds(s.err, "(+1 module/library files)");
+}
+
+// A changed function sees what its module sees: what it takes from another one, by its bare name too.
+fn test_a_module_goes_on_using_another() {
+  if !shell() { return; }
+  beyond = "pub fn double(n: integer) -> integer {{\n  n * 2\n}}\n";
+  module = "pub use beyond::*;\n\npub fn word(n: integer) -> text {{\n  \"m{{n}}\"\n}}\n";
+  s = edited(program("use words::*;\n\nfn said(n: integer) -> text {{\n  word(n)\n}}\n", 1, "words.loft"), [module.replace("m{{n}}", "M{{double(n)}} {{beyond::double(n + 1)}}")], name: "words.loft", module: module, beyond: beyond);
+  assert(s.out == "0 m1\n1 M2 4\nby value M4 6\n", "{s.out}{s.err}");
+  holds(s.err, "(+2 module/library files)");
+}
+
+fn test_a_warning_does_not_keep_it_from_watching() {
+  if !shell() { return; }
+  a = "fn said(n: integer) -> text {{\n  unread = n;\n  \"A{{n}}\"\n}}\n";
+  s = edited(program(a, 1, "p.loft"), [program(a.replace("A", "B"), 1, "p.loft")], flags: "");
+  assert(s.out == "0 A1\n1 B1\nby value B2\n", "{s.out}{s.err}");
+  holds(s.err, "Variable unread is never read");
+}
+
+// What was made before stays what it was, and what a value names is what the function is now.
+fn test_what_is_held_goes_on() {
+  if !shell() { return; }
+  rest = "struct Item {{ n: integer, f: fn(integer) -> integer }}\n\nfn step(n: integer) -> integer {{\n  n + 1\n}}\n\nfn made(n: integer) -> Item {{\n  Item {{ n: n, f: step }}\n}}\n\n";
+  body = "fn said(n: integer) -> text {{\n  i = made(n);\n  g = i.f;\n  sum = 0;\n  for x in [for k in 0..3 {{ g(k) }}] {{ sum += x; }}\n  \"{{i.n}} {{sum}}\"\n}}\n";
+  s = versions([rest + body, rest.replace("n + 1", "n + 10") + body]);
+  assert(s.out == "0 1 6\n1 1 33\nby value 2 33\n", "{s.out}{s.err}");
+}
+
+fn test_a_fault_names_the_line_as_the_file_has_it() {
+  if !shell() { return; }
+  s = versions([
+    "fn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n",
+    "// One.\n// Two.\nfn said(n: integer) -> text {{\n  assert(n < 1, \"over\");\n  \"B{{n}}\"\n}}\n"
+  ]);
+  assert(s.code != 0, "{s.out}");
+  holds(s.err, "over");
+  holds(s.err, "p.loft:4");
+  lacks(s.err, "__reload");
+}
+
+fn test_without_it_nothing_is_watched() {
+  if !shell() { return; }
+  a = "fn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n";
+  b = a.replace("A", "B");
+  s = edited(program(a, 1, "p.loft"), [program(b, 1, "p.loft")], live: "0");
+  assert(s.out == "0 A1\n1 A1\nby value A2\n", "{s.out}{s.err}");
+  assert(s.err == "", s.err);
+}

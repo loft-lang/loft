@@ -144,7 +144,7 @@ pub(crate) struct FactCx<'a> {
     pub stores: &'a Stores,
     hooks: FactHooks,
     all: std::collections::HashMap<&'static str, std::collections::HashMap<u32, String>>,
-    _spans: [crate::data::ScopedSpan; 3],
+    _spans: [crate::data::ScopedSpan; 4],
     /// The parameter walks over one header pass (`headers::params_of`), one per kind.
     pub(crate) param_walks: [crate::parser::ParamWalk; 3],
 }
@@ -166,6 +166,7 @@ pub struct FactHooks {
 impl<'a> FactCx<'a> {
     #[must_use]
     pub(crate) fn new(data: &'a Data, stores: &'a Stores, hooks: FactHooks) -> FactCx<'a> {
+        let (bodies, droppable) = crate::use_analysis::ownership_memo_scope(data);
         FactCx {
             data,
             stores,
@@ -175,7 +176,8 @@ impl<'a> FactCx<'a> {
             _spans: [
                 crate::parser::param_writes_summary_lazy(data),
                 crate::use_analysis::written_params_summary_lazy(data),
-                crate::use_analysis::ownership_memo_scope(data),
+                bodies,
+                droppable,
             ],
         }
     }

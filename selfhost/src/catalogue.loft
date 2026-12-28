@@ -1,0 +1,215 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — the catalogue of loft's features, as the prompt and an editor answer from it: `index/features.json`,
+// which stands beside the standard library's `default/`.  An entry says which constructs of the language it
+// is about (`op:??`, `kw:match`), and no two say the same.
+use doc_page;
+
+pub struct Entry {
+  pub tag: text,
+  pub number: integer,
+  pub title: text,
+  pub kind: text,
+  pub group: text,
+  pub keys: vector<text>,
+  pub body: text,
+}
+
+pub struct Group { pub key: text, pub title: text }
+
+pub const GROUPS = [
+  Group { key: "values", title: "Values and types" },
+  Group { key: "absence", title: "Absence and arithmetic safety" },
+  Group { key: "operators", title: "Operators" },
+  Group { key: "collections", title: "Collections" },
+  Group { key: "control", title: "Control flow and patterns" },
+  Group { key: "functions", title: "Functions, methods and generics" },
+  Group { key: "text", title: "Text" },
+  Group { key: "data", title: "Files, stores and data" },
+  Group { key: "concurrency", title: "Concurrency" },
+  Group { key: "services", title: "Standard services" },
+  Group { key: "modules", title: "Modules, libraries and packages" },
+  Group { key: "tools", title: "Tools: run, test, debug, build" },
+  Group { key: "inside", title: "Inside loft (maintainers)" }
+];
+
+// The group a program's author has no use for.
+pub const MAINTAINERS = "inside";
+
+// The entries beneath `root`, the directory that holds `default/`; none where the catalogue is not there.
+pub fn entries(root: text) -> vector<Entry> {
+  all = json_parse(file("{root}/index/features.json").content() ?? "");
+  out: vector<Entry> = [];
+  for i in 0..all.len() {
+    v = all.item(i);
+    n = v.field("number").as_long() ?? 0;
+    kind = v.field("kind").as_text() ?? "";
+    ks = v.field("keys");
+    out += [Entry {
+      tag: "{if kind == "feature" { "F" } else { "I" }}{n}",
+      number: n,
+      title: v.field("title").as_text() ?? "",
+      kind: kind,
+      group: v.field("group").as_text() ?? "",
+      keys: [for k in 0..ks.len() { ks.item(k).as_text() ?? "" }],
+      body: v.field("body").as_text() ?? ""
+    }];
+  }
+  out
+}
+
+pub fn by_tag(all: const vector<Entry>, tag: text) -> Entry? {
+  t = if tag.starts_with("@") { tag[1..tag.size()] } else { tag };
+  for e in all { if e.tag == t { return e; } }
+  null
+}
+
+pub fn by_key(all: const vector<Entry>, key: text) -> Entry? {
+  for e in all { if e.keys.contains(key) { return e; } }
+  null
+}
+
+pub fn page(e: const Entry) -> text { "https://github.com/loft-lang/features/issues/{e.number}" }
+
+// ── The text of an entry ──
+
+pub enum Block {
+  Heading { pub level: integer, pub title: text },
+  Para { pub words: text },
+  Code { pub lang: text, pub code: text },
+  List { pub items: vector<text> },
+  // A table or a quote, as it is written.
+  Raw { pub lines: text }
+}
+
+fn is_item(l: text) -> boolean { l.starts_with("- ") || l.starts_with("* ") }
+
+fn is_raw(l: text) -> boolean { l.starts_with("|") || l.starts_with(">") }
+
+pub fn blocks(body: text) -> vector<Block> {
+  lines = [for l in body.split('\n') { l.trim_end() }];
+  out: vector<Block> = [];
+  para: vector<text> = [];
+  i = 0;
+  #decreases len(lines) - i
+  while i < len(lines) {
+    l = lines[i]!;
+    i += 1;
+    level = 0;
+    #decreases l.size() - level
+    while level < l.size() && l.byte_at(level) == 35 { level += 1; }
+    heading = level > 0 && level < l.size() && l.byte_at(level) == 32;
+    comment = l.trim_start().starts_with("<!--");
+    if l.trim() != "" && !comment && !l.starts_with("```") && !heading && !is_item(l) && !is_raw(l) {
+      para += [l.trim()];
+      continue;
+    }
+    if len(para) > 0 { out += [Block::Para { words: para.join(" ") }]; }
+    para = [];
+    if comment {
+      if !l.contains("-->") {
+        #decreases len(lines) - i
+        while i < len(lines) && !lines[i]!.contains("-->") { i += 1; }
+        i += 1;
+      }
+    } else if l.starts_with("```") {
+      from = i;
+      #decreases len(lines) - i
+      while i < len(lines) && !lines[i]!.trim_start().starts_with("```") { i += 1; }
+      out += [Block::Code { lang: l[3..l.size()].trim(), code: body.split('\n')[from..i].join("\n") }];
+      i += 1;
+    } else if heading {
+      out += [Block::Heading { level: level, title: l[level..l.size()].trim() }];
+    } else if is_item(l) {
+      items = [l[2..l.size()]];
+      #decreases len(lines) - i
+      while i < len(lines) && (is_item(lines[i]!) || (lines[i]!.starts_with("  ") && lines[i]!.trim() != "")) {
+        n = lines[i]!;
+        if is_item(n) { items += [n[2..n.size()]]; } else { items[len(items) - 1] = "{items[len(items) - 1]!} {n.trim()}"; }
+        i += 1;
+      }
+      out += [Block::List { items: items }];
+    } else if is_raw(l) {
+      from = i - 1;
+      #decreases len(lines) - i
+      while i < len(lines) && is_raw(lines[i]!) { i += 1; }
+      out += [Block::Raw { lines: lines[from..i].join("\n") }];
+    }
+  }
+  if len(para) > 0 { out += [Block::Para { words: para.join(" ") }]; }
+  out
+}
+
+fn repeated(t: text, n: integer) -> text { [for _ in 0..n { t }].join("") }
+
+pub fn markdown(all: const vector<Block>) -> text {
+  [for b in all {
+    match b {
+      Heading { level, title } => "{repeated("#", level)} {title}\n",
+      Para { words } => "{words}\n",
+      Code { lang, code } => "```{lang}\n{code}\n```\n",
+      List { items } => [for i in items { "- {i}\n" }].join(""),
+      Raw { lines } => "{lines}\n"
+    }
+  }].join("\n")
+}
+
+// `t` in lines of at most `width` characters, a longer word on a line of its own, each behind `front`.
+pub fn wrapped(t: text, width: integer, front: text) -> text {
+  out = "";
+  line = "";
+  for w in t.replace("\n", " ").split(' ') {
+    if w == "" { continue; }
+    if line != "" && line.size() + 1 + w.size() > width {
+      out += "{front}{line}\n";
+      line = "";
+    }
+    line += if line == "" { w } else { " {w}" };
+  }
+  if line != "" { out += "{front}{line}\n"; }
+  out
+}
+
+pub fn plain(all: const vector<Block>, width: integer) -> text {
+  [for b in all {
+    match b {
+      Heading { title } => "{title}\n{repeated("-", title.len())}\n",
+      Para { words } => wrapped(words, width, ""),
+      Code { code } => [for l in code.split('\n') { "    {l}\n" }].join(""),
+      List { items } => [for i in items { "- {wrapped(i, max(width - 2, 20), "  ").trim_start()}" }].join(""),
+      Raw { lines } => "{lines}\n"
+    }
+  }].join("\n")
+}
+
+// What it is, in one paragraph: the one beneath `What it is` or `What it does`, else the first.
+pub fn summary(e: const Entry) -> text {
+  first = "";
+  beneath = false;
+  for b in blocks(e.body) {
+    match b {
+      Heading { title } => { beneath = title == "What it is" || title == "What it does"; },
+      Para { words } => {
+        if beneath { return words; }
+        if first == "" { first = words; }
+      },
+      _ => {}
+    }
+  }
+  first
+}
+
+// The program that shows it, "" for none.
+pub fn example(e: const Entry) -> text {
+  for b in blocks(e.body) { if b is Code { lang, code } { if lang == "loft" { return code; } } }
+  ""
+}
+
+pub fn card(e: const Entry) -> text { "**@{e.tag} — {e.title}**\n\n{summary(e)}\n\n[The whole entry]({page(e)})" }
+
+// A signature and what is said of it, as a terminal shows them.
+pub fn item(signature: text, doc: const vector<text>, width: integer) -> text {
+  "{signature.trim_end()}\n{[for p in doc_page::paragraphs_of(doc) { wrapped(p, max(width - 2, 20), "  ") }].join("")}"
+}

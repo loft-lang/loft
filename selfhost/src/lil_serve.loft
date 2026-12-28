@@ -1,0 +1,207 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I83 — the debugger in a browser (`loft debug <file> --serve`): a page (`doc/loft-debug.html.in`) with
+// the program's source, and a WebSocket on which that page asks what `loft debug --rpc` answers
+// (`lil_rpc`).  One session, one connection at a time.
+//
+// The session runs code with the rights of who started it, and every program on the machine reaches a
+// port of it: a request is answered only when it is addressed to this machine's own name, names the
+// run's token (@C172) and, for the socket, comes from the page served here.
+use crt;
+use doc_page;
+use ir;
+use lil_html;
+use lil_registry_cache;
+use lil_rpc;
+
+const PORT = 8770;
+const USAGE = "usage: loft debug <file> --serve [--port <n>]";
+const SHELL = "loft-debug.html.in";
+// A request is a line of JSON: a frame that says it holds more is none, and is not read.
+const MOST = 16777216;
+const HEAD_MOST = 65536;
+
+const TEXT = 1;
+const CLOSE = 8;
+const PING = 9;
+const PONG = 10;
+
+// ── The page ──
+
+fn page(template: text, at: text, source: text) -> text {
+  escaped = doc_page::escaped(source);
+  // Put in last: what the source holds is not looked through for the marks.
+  t = template.replace("__TITLE__", doc_page::escaped(at)).replace("__FILE_JS__", json_string(at).to_json().replace("<", "\\u003c"));
+  cut = t.find("__SOURCE__") ?? return t;
+  "{t[0..cut]}{escaped}{t[cut + 10..t.size()]}"
+}
+
+fn respond(conn: integer, how: text, kind: text, body: text) {
+  head = "HTTP/1.1 {how}\r\nContent-Type: {kind}\r\nContent-Length: {body.size()}\r\nConnection: close\r\n\r\n";
+  _ = crt::send(conn, lil_registry_cache::bytes_of("{head}{body}"));
+}
+
+// ── A request ──
+
+struct Request { line: text, names: vector<text>, values: vector<text> }
+
+// The lines up to the first that is empty; null when the connection ends before that, or holds more than
+// a request does.
+fn request(conn: integer) -> Request? {
+  all: vector<u8> = [];
+  #ends "a byte of the connection is taken for each round, up to the most a request holds"
+  while !(len(all) >= 2 && all[len(all) - 1]! as integer == 10 && (all[len(all) - 2]! as integer == 10 || (len(all) >= 4 && all[len(all) - 2]! as integer == 13 && all[len(all) - 3]! as integer == 10))) {
+    b = crt::receive(conn, 1);
+    if len(b) == 0 || len(all) >= HEAD_MOST { return null; }
+    all += b;
+  }
+  out = Request { line: "", names: [], values: [] };
+  for l in text_from_bytes(all).split('\n') {
+    if l#index == 0 {
+      out.line = l.trim();
+      continue;
+    }
+    cut = l.find(":") ?? continue;
+    out.names += [l[0..cut].trim().to_lowercase()];
+    out.values += [l[cut + 1..l.size()].trim()];
+  }
+  out
+}
+
+fn said(q: const Request, name: text) -> text? {
+  for n in q.names { if n == name { return q.values[n#index]; } }
+  null
+}
+
+// Is `host` this machine by its own name, at `port` or none?  A page whose name was made to lead here still
+// says its own.
+pub fn here(host: text, port: integer) -> boolean {
+  tail = ":{port}";
+  name = if host.ends_with(tail) { host[0..host.size() - tail.size()] } else { host };
+  name == "127.0.0.1" || name == "localhost" || name == "[::1]"
+}
+
+// Is `origin` a page served at `port` here?
+pub fn from_here(origin: text, port: integer) -> boolean {
+  origin.starts_with("http://") && origin[7..origin.size()].contains(":") && here(origin[7..origin.size()], port)
+}
+
+// ── Frames (RFC 6455) ──
+
+pub fn frame(kind: integer, load: vector<u8>) -> vector<u8> {
+  n = len(load);
+  out = [((128 + kind) & 255) as u8];
+  if n <= 125 {
+    out += [(n & 255) as u8];
+  } else if n <= 65535 {
+    out += [126 as u8, ((n / 256) & 255) as u8, (n & 255) as u8];
+  } else {
+    out += [127 as u8];
+    for k in 0..8 { out += [((n >> ((7 - k) * 8)) & 255) as u8]; }
+  }
+  out + load
+}
+
+struct Frame { kind: integer, load: vector<u8> }
+
+// The next frame a page sends; null at the end, and for one that breaks the protocol: a page's frames are
+// masked.
+fn next_frame(conn: integer) -> Frame? {
+  head = crt::receive(conn, 2);
+  if len(head) < 2 || (head[1]! as integer) < 128 { return null; }
+  n = head[1]! as integer & 127;
+  wide = if n == 126 { 2 } else if n == 127 { 8 } else { 0 };
+  if wide > 0 {
+    size = crt::receive(conn, wide);
+    if len(size) < wide { return null; }
+    n = 0;
+    for b in size {
+      if n > MOST { return null; }
+      n = n * 256 + (b as integer);
+    }
+  }
+  mask = crt::receive(conn, 4);
+  if len(mask) < 4 || n > MOST { return null; }
+  load = crt::receive(conn, n);
+  if len(load) < n { return null; }
+  plain: vector<u8> = [for b in load { ((b as integer) ^ (mask[b#index % 4]! as integer)) as u8 }];
+  Frame { kind: head[0]! as integer & 15, load: plain }
+}
+
+// ── The session ──
+
+fn talk(conn: integer, e: lil_rpc::Engine) {
+  leaving = false;
+  #ends "a frame of the connection is taken for each round, and its end answers"
+  while !leaving {
+    f = next_frame(conn) ?? return;
+    if f.kind == CLOSE { return; }
+    if f.kind == PING { _ = crt::send(conn, frame(PONG, f.load)); }
+    if f.kind != TEXT { continue; }
+    for m in lil_rpc::drive(e, text_from_bytes(f.load), leaving) {
+      if !crt::send(conn, frame(TEXT, lil_registry_cache::bytes_of(m))) { return; }
+    }
+  }
+}
+
+fn answer(conn: integer, port: integer, shell: text, e: lil_rpc::Engine) {
+  q = request(conn) ?? return;
+  words = q.line.split(' ');
+  at = if len(words) > 1 { words[1]! } else { "/" };
+  key = said(q, "sec-websocket-key");
+  upgrade = (said(q, "upgrade") ?? "").to_lowercase() == "websocket";
+  origin = said(q, "origin");
+  foreign = origin != null && !from_here(origin!, port);
+  if !here(said(q, "host") ?? "", port) || (upgrade && foreign) || !crt::admits(q.line) {
+    respond(conn, "403 Forbidden", "text/plain", "forbidden");
+  } else if upgrade && key != null {
+    _ = crt::send(conn, lil_registry_cache::bytes_of("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {crt::accept_key(key!)}\r\n\r\n"));
+    talk(conn, e);
+  } else if at == "/" || at.starts_with("/?") {
+    respond(conn, "200 OK", "text/html; charset=utf-8", shell);
+  } else {
+    respond(conn, "404 Not Found", "text/plain", "not found");
+  }
+}
+
+// `loft debug <file> --serve [--port <n>]`: until this program is ended.
+pub fn run(std: ir::Bundle, args: vector<text>, libs: vector<text>, project: text, runtime_dir: text) -> integer {
+  port = PORT;
+  at = "";
+  for a in args {
+    if a#index > 0 && args[a#index - 1]! == "--port" {
+      n = a as integer?;
+      if n != null && n! >= 0 && n! <= 65535 { port = n!; }
+    } else if at == "" && !a.starts_with("-") && (a#index == 0 || (args[a#index - 1]! != "--lib" && args[a#index - 1]! != "--path")) {
+      at = a;
+    }
+  }
+  if at == "" {
+    eprintln(USAGE);
+    return 2;
+  }
+  why = "";
+  template = lil_html::script(runtime_dir, SHELL, why);
+  door = if why == "" { crt::listen(port, why) } else { -1 };
+  token = crt::debug_token();
+  if door >= 0 && token == "" { why = "no random source to draw the session's token from"; }
+  if why != "" {
+    eprintln("loft debug --serve: {why}");
+    return 1;
+  }
+  shell = page(template, at, file(at).content() ?? "");
+  e = lil_rpc::begin(std, libs, project);
+  e.editable = crt::real_path(at);
+  eprintln("loft debug --serve: open http://127.0.0.1:{port}/?t={token} in a browser");
+  #ends "a connection is waited for in each round; the program is ended from outside"
+  while true {
+    conn = crt::accept(door);
+    if conn < 0 { break; }
+    answer(conn, port, shell, e);
+    crt::hang_up(conn);
+  }
+  lil_rpc::finish(e);
+  0
+}

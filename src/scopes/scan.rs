@@ -1096,6 +1096,9 @@ impl Scopes<'_> {
                         .label(*self.var_mapping.get(rec).unwrap_or(rec))
                         .starts_with("___clos_")
                     && let Some(&cw) = self.owner_witness.get(self.var_mapping.get(c).unwrap_or(c))
+                    // A record that only borrows the capture leaves the store with the witness.
+                    && !matches!(function.tp(*rec).base(), Type::Reference(r, _)
+                        if self.capture_build_backing.stays_beside_a_leaver.contains(&(*r, *c)))
                 {
                     let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);
                     ops.push(Value::Call(*d_nr, ls));

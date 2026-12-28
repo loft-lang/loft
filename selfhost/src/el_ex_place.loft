@@ -3632,7 +3632,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     srec = el_schema::elem_row(e, selem, snm);
     // (A narrow or four-byte element's row is its CONTENT row — `byte`, `short_raw<…>`,
     // `int<…>` — where `integer`'s name would answer the eight-byte row.)
-    if snm != "" && match selem { TyInteger { spec: ssp } => el_types::narrow_width(ssp) > 0 || el_types::int4(ssp) || el_types::uint4(ssp), _ => false } {
+    if snm != "" && selem is TyInteger {
       srec = el_schema::content_type(e, selem);
     }
     if slo < 0 || shi < 0 || srec < 0 || !is_scalar(selem) {
@@ -3683,7 +3683,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     tse = el_vars::create_unique(vars, "slice_elm", if tsr >= 0 { el_types::with_deps(el_types::without_deps(tsel), [tsr]) } else { tsel });
     el_vars::set_defined(vars, tse);
     tw = ir::NdVar { n: v };
-    tvk = ir::NdInt { n: trows!.vec_known };
+    tvk = ir::NdInt { n: el_ex_base::made_row(e, trows!) };
     tbody = [
       el_ir::v_set(tse, tnext),
       el_ir::v_set(telm, el::cl(e, "OpNewRecord", [tw, tvk, ir::NdInt { n: 65535 }])),

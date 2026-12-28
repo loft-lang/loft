@@ -11,6 +11,7 @@ use type_names;
 use type_hooks;
 use ptypes;
 use consts;
+use component_rows;
 use ops;
 use eq;
 use fold;

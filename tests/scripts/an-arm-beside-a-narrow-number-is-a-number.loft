@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// An arm beside one of a named width (`i32`, `u8`) is a number too (@FR-I-Join).  The narrow arm asks
+// nothing of its sibling, and nothing else asked: the address of a text was printed as the answer.
+//
+// @falsified-at: 56e12845d — every function below compiled, and `other_if` answered an address.
+
+struct Rec { q: integer }
+
+// @EXPECT_ERROR: expected i32, got text on else
+fn other_if(a: i32) -> text { x = if a > 2 { a } else { "t" }; "{x}" }
+
+// @EXPECT_ERROR: expected u8, got text on a match arm
+fn other_match(a: u8) -> text { x = match a { 5 => a, _ => "t" }; "{x}" }
+
+// @EXPECT_ERROR: expected i32, got Rec on else
+fn other_record(a: i32) -> text { x = if a > 2 { a } else { Rec { q: 1 } }; "{x}" }
+
+// @EXPECT_ERROR: expected i32, got boolean on else
+fn other_boolean(a: i32) -> text { x = if a > 2 { a } else { true }; "{x}" }
+
+// @EXPECT_ERROR: expected i32, got void on else
+fn other_nothing(a: i32) -> text { x = if a > 2 { a } else { println("k") }; "{x}" }
+
+fn test_numbers_join() {
+  a: i32 = 1;
+  x = if a > 2 { a } else { 5000000000 };
+  assert(x == 5000000000, "a wider integer: {x}");
+  y = match a { 5 => a, _ => 2.5 };
+  assert(y == 2.5, "a float: {y}");
+  c = if a > 2 { a } else { 'c' };
+  assert(c == 99, "a character's number: {c}");
+  small: u8 = 1;
+  m = match small { 5 => small, _ => 'c' };
+  m += 70000;
+  n = if small > 2 { small } else { 'é' };
+  n += 70000;
+  assert(m == 70099 && n == 70233, "a character fits no `u8`: {m} {n}");
+  z = if a > 2 { a } else { null };
+  assert(z == null, "or nothing");
+}

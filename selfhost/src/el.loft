@@ -554,6 +554,34 @@ pub struct SiteName {
   pub name: text,
 }
 
+// What the second pass read a node of the tree as, kept where `El::telling` asks: the function it stands
+// in, the variable a name is (-1 where it is none) and the type.
+pub struct ReadNode {
+  pub node: integer,
+  pub owner: integer,
+  pub nr: integer,
+  pub tp: ir::TypeT,
+}
+
+// The function a lambda at token `at` became.
+pub struct ReadLambda { pub at: integer, pub def_nr: integer }
+
+// File `path` as if `text_of` were in it.
+pub struct Overlay {
+  pub path: text,
+  pub text_of: text,
+}
+
+// The source of file `f`: its overlay, or what is in it.
+pub fn source_text(e: El, f: text) -> text? {
+  for o in e.overlays {
+    if o.path == f {
+      return o.text_of;
+    }
+  }
+  file(f).content()
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -718,6 +746,15 @@ pub struct El {
   pub unproved_whiles: vector<UnprovedWhile> = [],
   // Bodies refused as nested too deep and emptied, so that no later walk descends them.
   pub cut_bodies: vector<integer> = [],
+  // An editor asks what stood where; nothing else pays for it.
+  pub telling: boolean = false,
+  pub told: hash<ReadNode[node]> = [],
+  pub told_lambdas: vector<ReadLambda> = [],
+  // The tree of a program read in memory (-1 for none), whether its second pass ran, and, for a script,
+  // the line of its source each line of the tree is.
+  pub tree: integer = -1,
+  pub reached: boolean = false,
+  pub line_map: vector<integer> = [],
   pub in_return_type: boolean = false,
   pub in_param_attr: integer = -1,
   pub in_field_attr: integer = -1,
@@ -752,6 +789,11 @@ pub struct El {
   pub lines: vector<text>,
   // WIDTH32.md the files under the 32-bit regime (`#width 32`, `Data::width32_sources`)
   pub width32_files: vector<text>,
+  // `Parser::machine_types`: what is read now names machine widths, which the 32-bit regime leaves
+  // as written — a type definition of the standard library, or a function of it without a body.
+  pub machine_types: boolean = false,
+  // The packages' manifests whose faults were told.
+  pub manifests_told: vector<text>,
   // `Parser::cur_type_vars`: the header variables of the function being read, each spelling
   // to its placeholder definition
   pub type_vars: vector<TypeVar>,
@@ -918,6 +960,10 @@ pub struct El {
   pub flag_lib_dirs: vector<text> = [],
   // who answers a `use` nothing nearer does: nobody, unless a command line sets it
   pub registry: el_ask_registry::Registry,
+  // The program runs open (`@FR-Disp-World`): its functions may be replaced and overloads added.
+  pub open_dispatch: boolean = false,
+  // The text of files that are read from here and not from where they are.
+  pub overlays: vector<Overlay> = [],
   // the libraries this run loads without a `use` (`el_auto_use`)
   pub auto_use: el_triggers::AutoUse = el_triggers::AutoUse {},
   // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,
@@ -1013,6 +1059,8 @@ pub struct LoftOp {
 }
 
 pub const STD_SOURCE = 0;
+// The function a debugger compiles beside a stopped program, to ask or to write.
+pub const ASKED = "dbg_at_a_stop__";
 pub const MAIN_SOURCE = 1;
 // `u32::MAX`, the "no definition" sentinel the image stores.
 pub const NONE = 4294967295;
@@ -1103,6 +1151,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     declined: [],
     lines: [],
     width32_files: [],
+    manifests_told: [],
     type_vars: [],
     bodies2: [],
     walked: [],
@@ -2541,6 +2590,10 @@ pub fn op_family_member(name: text, op: text) -> boolean {
   c = name[len(op)];
   c >= 'A' && c <= 'Z'
 }
+
+// Is stub `d` one a definition met now may give its body: the standard library's own only while that
+// library is read.
+pub fn may_adopt(e: El, d: integer) -> boolean { e.default || def(e, d).source != STD_SOURCE }
 
 // The definitions `is_operator` can hold for, by name, in definition order: a definition's kind is
 // settled after it is added, so whoever reads this list asks for it.  The definitions grow at the

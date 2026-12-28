@@ -4,6 +4,7 @@
 // @F47, @I77 — Declarations, part: a file's `use` region — the library each `use`
 // names, found beside the program, on the `--lib` path, through the package's `loft.toml`
 // and lock file or in the registry, loaded once — and the imports the region queues.
+use component_rows;
 use ir;
 use el_vp_census;
 use lex::*;
@@ -251,6 +252,13 @@ fn use_decl(e: el::El, it: integer) {
     use_end = el::past_node(e, it) - 1;
     road = library_road(e, lib, use_end: if use_end >= use_at { use_end } else { use_at });
     if road.entry == "" {
+      // (The first pass walks a file twice, its headers and its bodies: told by the first of them.)
+      missing = "library-not-found\t{e.source}\t{lib}";
+      if e.ambiguity_reported.contains(missing) { return; }
+      e.ambiguity_reported += [missing];
+      for d in [for f in e.flag_lib_dirs { f }] + [for l in e.lib_dirs { l }] + [root] {
+        if d != "" { tell_faults(e, "{d}/{lib}/loft.toml"); }
+      }
       el::diag_error(e, use_at, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
       return;
     }
@@ -325,7 +333,7 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   if el_headers::try_place_library(e, id, alias, f, eff_lbl, load_library) {
     return;
   }
-  src = file(f).content() ?? "";
+  src = el::source_text(e, f) ?? "";
   p = syntax::prepare(lex(src));
   tree = syntax::parse_file(p);
   bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);
@@ -577,7 +585,18 @@ pub fn toml_string_list(v: text) -> vector<text> {
   lil_manifest::strings_of(v)
 }
 
-// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional-libs` of `f`'s package
+// What the package's manifest at `toml` holds that it cannot, once each (`Parser::report_manifest_errors`).
+pub fn tell_faults(e: el::El, toml: text) {
+  if !exists(toml) || e.manifests_told.contains(toml) {
+    return;
+  }
+  e.manifests_told += [toml];
+  for f in lil_manifest::faults(file(toml).content() ?? "") {
+    diagnostics::add_at(e.diags, diagnostics::DG_ERROR, f.message, toml, f.line, f.col);
+  }
+}
+
+// `Parser::register_c_libraries`: record `[c] libs`, `shim`, `optional-libs` and `[native] component` of `f`'s package
 // once per bundle so emitted C carries the same `loft_clibs` / `loft_cboundlibs` metadata as Rust.
 pub fn register_package_c_libraries(e: el::El, f: text) {
   if e.default || f == "" {
@@ -588,10 +607,12 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
     return;
   }
   toml = "{pkg_dir}/loft.toml";
+  tell_faults(e, toml);
   c_libs = toml_string_list(toml_raw(toml, "[c]", 0, "libs"));
   c_shims = toml_string_list(toml_raw(toml, "[c]", 0, "shim"));
   c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional-libs"));
-  if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 {
+  component = toml_unquote(toml_raw(toml, "[native]", 0, "component"));
+  if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 && component == "" {
     return;
   }
   for cl in e.b.c_libraries {
@@ -621,6 +642,13 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
     e.b.c_libraries += [ir::ImageCLib {
       name: "", pkg_dir: pkg_dir, optional: false, shim: join(abs_shims, "\n"),
       shipped: "", links: "", bound: "", archive: "", variants: "",
+      package: pkg_name, version: pkg_ver, export_dynamic: ""
+    }];
+  }
+  if component != "" {
+    e.b.c_libraries += [ir::ImageCLib {
+      name: component, pkg_dir: pkg_dir, optional: false, shim: "",
+      shipped: "", links: "", bound: "", archive: component_rows::MARK, variants: "",
       package: pkg_name, version: pkg_ver, export_dynamic: ""
     }];
   }
@@ -802,6 +830,9 @@ pub struct Road {
   pub unmet: text = ""
 }
 
+// The lock a program that stands on its own keeps beside it; "" for one held in memory (`<repl>`).
+fn lock_beside(prog: text) -> text { if prog == "" || prog.starts_with("<") { "" } else { "{prog}.lock" } }
+
 // `Parser::lib_path`, in its order (`@C173`): what this run says, then what the project declares,
 // then what merely lies in a directory.  The package's own name; a `--lib` directory, unless a
 // module lies beside the file; a `{ path = … }` dependency of the file's package, then of the
@@ -871,7 +902,7 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
     }
     f = pinned_entry(e, id);
     if f != "" {
-      return Road { entry: f, registry: !exists("{prog}.lock"), version: lock_pin_in_force(e, id) };
+      return Road { entry: f, registry: !exists(lock_beside(prog)), version: lock_pin_in_force(e, id) };
     }
     return cached_road(e, id);
   }
@@ -985,7 +1016,7 @@ fn registry_ask(e: el::El, id: text, range: text, line: text) -> el_ask_registry
   } else {
     "{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name"))}@{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "version"))}"
   };
-  el_ask_registry::Ask { name: id, range: range, line: line, library: library, lock: lock, records: lock != "" && lock != "{prog}.lock" }
+  el_ask_registry::Ask { name: id, range: range, line: line, library: library, lock: lock, records: lock != "" && lock != lock_beside(prog) }
 }
 
 pub fn registry_dir() -> text {
@@ -1228,8 +1259,8 @@ fn beside_dir(f: text) -> text {
 // (`Parser::program_entry`), never for the file that says `use`.
 fn governing_lock(e: el::El) -> text {
   prog = if e.entry != "" { e.entry } else { e.file };
-  if exists("{prog}.lock") {
-    return "{prog}.lock";
+  if exists(lock_beside(prog)) {
+    return lock_beside(prog);
   }
   root = package_root(prog);
   if root == "" { "" } else { "{root}/loft.lock" }

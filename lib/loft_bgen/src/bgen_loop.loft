@@ -233,7 +233,10 @@ pub fn loop_slot(g: bgen::Gen, v: integer, value: ir::Node) -> boolean {
           step += [o];
         }
       }
+      from = len(g.o.code);
       _ = bgen::generate(g, ir::NdBlock { block: [ir::Block { name: bl[0]!.name, operators: step, result: [ir::TyVoid], scope: bl[0]!.scope, var_size: bl[0]!.var_size }] }, false);
+      // The step writes the slot both share: from here on a debugger may show `v`.
+      bgen::note_store(g, from, v);
       g.allocated[v] = true;
       true
     }
@@ -308,6 +311,7 @@ fn rotated(g: bgen::Gen, ops: vector<ir::Node>, r: Rotation) -> ir::TypeT {
     pos = g.slots[r.lv] ?? 65535;
     if pos != 65535 && pos == (g.slots[r.ix] ?? 65535) {
       g.allocated[r.lv] = true;
+      bgen::note_store_to(g, entry - 1, body, r.lv);
     } else {
       _ = bgen::generate(g, ir::NdSet { var: r.lv, inner: ir::NdVar { n: r.ix } }, false);
     }
@@ -395,5 +399,8 @@ pub fn walk_step(g: bgen::Gen, c: integer, value: ir::Node) -> boolean {
   bgen::put_u16(g.o, bgen::var_pos(g, w.next));
   bgen::put_u16(g.o, bgen::var_pos(g, w.src));
   bgen::put_u8(g.o, if bgen::holds_str_slot(g, w.src) { 1 } else { 0 });
+  // The one operator writes both counters, whose own sets it replaces.
+  bgen::note_store(g, pc - g.fn_start, w.index);
+  bgen::note_store(g, pc - g.fn_start, w.next);
   true
 }

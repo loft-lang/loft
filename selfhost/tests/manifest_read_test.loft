@@ -65,3 +65,18 @@ fn test_a_list_on_several_lines_is_one_value() {
   m = lil_manifest::read("[triggers]\nenabled = true\nbuilders = [\n  \"bag\", # one, two\n  \"sack\"\n]\n[package]\nname = \"dep\"\n");
   same("{m.builders.join(",")} {m.name}", "bag,sack dep", "builders, and the table after them");
 }
+
+fn told(content: text) -> text {
+  [for f in lil_manifest::faults(content) { "{f.line}:{f.col} {if f.message == lil_manifest::NATIVE_REFUSED { "native" } else { "escape" }}" }].join("|")
+}
+
+// The two a manifest is refused for, each at its own place, as the Rust tells them (`manifest.rs`).
+// @falsified-at: a9391e63d — a package with either was loaded without a word.
+fn test_what_a_manifest_cannot_hold() {
+  same(told("[library]\nentry = \"src\\own.loft\"\nname = \"a\\\\b \\\" \\t \\x41\" # \\q\n"), "2:14 escape", "a path with a backslash");
+  same(told("[library]\n  native = \"n\"\n[native.functions]\nx = \"y\"\n"), "2:3 native", "the first place alone");
+  same(told("[native]\ncrate = \"n\"\n"), "2:1 native", "a crate");
+  same(told("[native.wasm]\nx = [\n \"y\"\n]\n"), "2:1 native", "a table of it");
+  same(told("[native]\ncomponent = \"net\"\n[library]\nnative = \"n\"\n"), "", "one that names a component of loft's");
+  same(told("[package]\nnative = \"n\"\n[library]\nlist = [\n native = 1\n]\n"), "", "another key of that name");
+}

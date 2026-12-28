@@ -300,7 +300,7 @@ fn is_scalar_getter(nm: text) -> boolean {
 
 // The ops that write through their first argument — among them the out-of-line field writes the
 // rewrites lower to, each writing the field its first argument names (`@PLN219`).
-fn is_first_arg_write_name(n: text) -> boolean {
+pub fn is_first_arg_write_name(n: text) -> boolean {
   n.starts_with("OpSet") || n.starts_with("OpPush") || n.starts_with("OpAppendStack") || n.starts_with("OpClearStack")
     || n == "OpNewRecord" || n == "OpAppendCopy" || n == "OpAppendVector" || n == "OpClearVector" || n == "OpClearKeyed"
     || n == "OpSetKeyed" || n == "OpHashRemove" || n == "OpInsertVector" || n == "OpRemoveVector" || n == "OpKeepVectorRange"

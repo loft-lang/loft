@@ -43,37 +43,12 @@ fn is_ident_cont_utf8(b: integer) -> boolean {
   is_ident_cont(b) || b >= 128
 }
 
-fn is_keyword(w: text) -> boolean {
-  w == "as"
-    || w == "if"
-    || w == "in"
-    || w == "else"
-    || w == "for"
-    || w == "while"
-    || w == "continue"
-    || w == "break"
-    || w == "return"
-    || w == "yield"
-    || w == "true"
-    || w == "false"
-    || w == "null"
-    || w == "struct"
-    || w == "fn"
-    || w == "type"
-    || w == "enum"
-    || w == "interface"
-    || w == "pub"
-    || w == "and"
-    || w == "or"
-    || w == "use"
-    || w == "match"
-    || w == "sizeof"
-    || w == "debug_assert"
-    || w == "assert"
-    || w == "panic"
-    || w == "is"
-    || w == "operator"
-}
+pub const KEYWORDS = [
+  "as", "if", "in", "else", "for", "while", "continue", "break", "return", "yield", "true", "false", "null", "struct", "fn", "type",
+  "enum", "interface", "pub", "and", "or", "use", "match", "sizeof", "debug_assert", "assert", "panic", "is", "operator"
+];
+
+pub fn is_keyword(w: text) -> boolean { KEYWORDS.contains(w) }
 
 // `operator` begins a definition as `fn` does (`@C132`, `@PLN182`).
 pub fn starts_top_level_def(input: text) -> boolean {
@@ -237,7 +212,7 @@ fn past(src: text, from: integer, close: integer, escapes: boolean) -> integer {
 // What opens at `i` and holds no code, a string, a backtick text, a character or a comment: the place
 // just past it, or past the end of `src` where it does not close.  `i` itself where none opens
 // (loft#3174).
-fn opaque_end(src: text, i: integer) -> integer {
+pub fn opaque_end(src: text, i: integer) -> integer {
   n = src.size();
   c = src.byte_at(i);
   after = if i + 1 < n { src.byte_at(i + 1) } else { 0 };
