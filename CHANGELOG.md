@@ -29,6 +29,11 @@ a value that was already released, and for a list of such values the hooks ran t
 error now: read what the closures need into a variable of the loop first (`s = x.n;`), or make them
 after the loop (loft#3002, loft#3325).
 
+**A closure over a plain bind of a parameter's part keeps its own copy.**  In
+`fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the
+caller wrote into `o.i` afterwards, where every other plain bind is a copy.  To go on reading the caller's
+value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> integer { o.i.a }` (#3016).
+
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
 named before it, as a number or a text already did.  To use the changed index, make the value first:
@@ -1009,8 +1014,11 @@ parameter ended the program without a word, or crashed it; compiled, it was righ
 
 **A closure handed out beside one that stays reads its own values.**  Where two closures of one
 function capture the same local and one of them is handed out by a choice or under a second name,
-the closure that stayed took the value along, so the other read freed data or the value leaked
-(part of #3254).
+the closure that stayed took the value along, so the other read freed data or the value leaked.  The same
+where the other was built for an early `return` (part of #3254).
+
+**A closure over a record read out of a tuple.**  `t = (made(4), 1); k = t.0; g = fn() -> integer { k.n };`
+stopped with "a store was freed twice" (#3074).
 
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
