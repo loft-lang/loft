@@ -14,6 +14,7 @@
 // `doc`, `build`, `check`).
 
 use lil_exit;
+use file_name;
 use ir;
 use load;
 use per_file;
@@ -1105,7 +1106,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if !exists(file_name) {
-    eprintln("loft: no such file: {file_name}");
+    eprintln("loft: {file_name::absent(file_name)}");
     return 2;
   }
 

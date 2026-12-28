@@ -25,9 +25,14 @@ fn checked(names: text, budget: text, source: text) -> Said {
 
 // The same with the capabilities of `grants` allowed.
 fn checked_with(grants: text, names: text, budget: text, source: text) -> Said {
+  checked_by("\"code\"", grants, names, budget, source)
+}
+
+// The same with the libraries of `libs` allowed whole.
+fn checked_by(libs: text, grants: text, names: text, budget: text, source: text) -> Said {
   d = "{temp_dir() ?? "."}/loft-sandbox-check-{now()}-{ticks()}";
   _ = mkdir_all(d);
-  _ = file("{d}/loft.toml").write("[sandbox]\nmod = [{names}]\n[profile.mod]\nallow_libs = [\"code\"]\nallow = [{grants}]\n{budget}");
+  _ = file("{d}/loft.toml").write("[sandbox]\nmod = [{names}]\n[profile.mod]\nallow_libs = [{libs}]\nallow = [{grants}]\n{budget}");
   _ = file("{d}/mod.loft").write("{source}fn main() {{ println(\"RAN\"); }}\n");
   c: process::Command = "{process::path(beside())} sandbox-check {process::path("{d}/mod.loft")}";
   r = c.run(timeout: 60000);
@@ -186,4 +191,45 @@ fn test_a_guarded_field_is_held_in_every_place() {
     s = checked("\"fn:f\"", "", "{types}fn f(e: Entity) -> integer {{ {body} }}\n");
     assert(s.code == 1 && s.out.contains("needs capability `stats#read`"), "{body}: {s.out}");
   }
+}
+
+// A C function is code loft cannot look into: refused by its loft name, its C name and its library
+// (@FR-Cap-Deny), and allowed only by one of the two ways the refusal names.
+fn test_a_c_binding_is_refused_unless_native_code_is_allowed() {
+  source = "fn length_of(n: integer) -> integer;   #c \"labs\" \"long(long)\"\nfn f() -> integer {{ length_of(-3) }}\n";
+  s = checked("\"fn:f\"", "", source);
+  assert(s.code == 1 && !s.out.contains("RAN"), s.out);
+  for want in ["mod.loft:2:", "`f` reaches `length_of`", "`labs`", "`native_ffi = false`", "add its library `mod` to `allow_libs`"] {
+    assert(s.out.contains(want), "{want}: {s.out}");
+  }
+  s = checked("\"fn:f\"", "native_ffi = true\n", source);
+  assert(s.code == 0 && s.out.contains("Admitted"), "allowed: {s.out}");
+}
+
+// A policy that names no function of the program judges none of it, and says so.
+fn test_a_policy_that_meets_nothing_judges_nothing() {
+  source = "fn f() -> integer {{ now() }}\n";
+  s = checked("\"fn:other\"", "", source);
+  assert(s.code == 0 && s.out.contains("no sandboxed code is designated"), "none: {s.out}");
+  s = checked("\"fn:f\"", "", source);
+  assert(s.code == 1 && !s.out.contains("no sandboxed code is designated"), "one: {s.out}");
+}
+
+// The function a field's default is made in is the compiler's, and is judged by what it reaches.
+fn test_the_default_of_a_field_is_judged() {
+  source = "struct St {{ at: integer = now(), n: integer }}\nfn f() -> integer {{ s = St {{ n: 1 }}; s.at }}\n";
+  s = checked("\"fn:f\"", "", source);
+  assert(s.code == 1 && s.out.contains("mod.loft:2:") && s.out.contains("`f` reaches `now`") && s.out.contains("`time#read`"), "refused: {s.out}");
+  s = checked_with("\"time#read\"", "\"fn:f\"", "", source);
+  assert(s.code == 0, "granted: {s.out}");
+}
+
+// `@FR-Cap-Trusted`: a library is named by its file, and the one that holds the judged code cannot be
+// the one that vouches for it.
+fn test_a_library_does_not_vouch_for_the_code_it_holds() {
+  source = "fn helper() -> integer {{ now() }}\nfn f() -> integer {{ helper() }}\n";
+  s = checked_by("\"code\", \"mod\"", "", "\"fn:f\"", "", source);
+  assert(s.code == 1 && s.out.contains("allow-lists `mod`") && s.out.contains("cannot vet itself"), "its own: {s.out}");
+  s = checked_by("\"code\", \"main\"", "", "\"fn:f\"", "", source);
+  assert(s.code == 1 && s.out.contains("`helper`") && !s.out.contains("allow-lists"), "no library of this program: {s.out}");
 }

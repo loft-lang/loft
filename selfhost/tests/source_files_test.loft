@@ -126,3 +126,47 @@ fn test_a_library_that_is_not_there_is_told_once() {
   assert(n == 1 && r.code != 0, "told {n} times, code {r.code}: {r.out}");
   done(d);
 }
+
+// A directory is told by its whole name, however the road to it is spelled.
+fn test_a_directory_whose_name_only_begins_alike_is_another() {
+  d = room();
+  for p in ["top/dir", "top/dir2", "top/dir2/tests"] { _ = mkdir_all("{d}/{p}"); }
+  _ = file("{d}/top/dir/a.loft").write("#package\nfn inner() -> integer {{ 7 }}\n");
+  for road in ["top/dir", "top/dir/", "top/./dir", "top/dir2/../dir"] {
+    reads(d, road, "top/dir/b.loft", true, "a neighbour, by {road},");
+    reads(d, road, "top/dir2/b.loft", false, "the directory with a longer name, by {road},");
+  }
+  done(d);
+}
+
+// The standard library is every `.loft` file of its directory, in the order of their names.
+fn test_every_file_of_the_standard_library_is_read() {
+  d = room();
+  _ = mkdir_all("{d}/default");
+  dir = program_directory();
+  at = ["{dir}/../..", "{dir}/../../.."][if exists("{dir}/../../default/01_code.loft") { 0 } else { 1 }]!;
+  c: process::Command = "cp -R {process::path("{at}/default")} {process::path(d)}";
+  assert(c.run().code == 0, "copied from {at}");
+  _ = file("{d}/default/08_ours.loft").write("pub fn smallest_of_ours(v: vector<integer>) -> integer {{ min_of(v) ?? 0 }}\n");
+  _ = file("{d}/default/readme.txt").write(")( no loft\n");
+  _ = file("{d}/p.loft").write("fn main() {{ println(\"{{smallest_of_ours([5, 3, 9])}}\"); }}\n");
+  r: process::Command = "{process::path(beside())} --interpret --path {process::path(d)} {process::path("{d}/p.loft")}";
+  s = r.run(timeout: 120000);
+  assert(s.code == 0 && s.stdout.contains("3"), "{s.code} {s.stdout}{s.stderr}");
+  done(d);
+}
+
+// A name that is no text cannot be spelled in loft: the reason is told, and not that nothing is there.
+fn test_a_file_whose_name_is_no_text_is_told_so() {
+  d = room();
+  there = "mkdir \"$0/$(printf 'n\\377m')\" && echo 'fn main() {{ }}' > \"$0/$(printf 'n\\377m')/p.loft\" && exec \"$1\" --interpret \"$0/$(printf 'n\\377m')/p.loft\"";
+  c: process::Command = "sh -c {there} {process::path(d)} {process::path(beside())}";
+  r = c.run(timeout: 60000);
+  // (A file system that takes only text makes no such directory.)
+  if r.code == 2 { assert(r.stderr.contains("is not valid UTF-8, so loft cannot name it"), "{r.stdout}{r.stderr}"); }
+  else { assert(r.code != 0 && !exists("{d}/p.loft"), "{r.code} {r.stdout}{r.stderr}"); }
+  c = "{process::path(beside())} --interpret {process::path("{d}/none.loft")}";
+  r = c.run(timeout: 60000);
+  assert(r.code != 0 && r.stderr.contains("none.loft") && !r.stderr.contains("UTF-8"), "one that is not there: {r.stderr}");
+  done(d);
+}

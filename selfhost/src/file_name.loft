@@ -11,3 +11,9 @@ pub fn file_stem(path: text) -> text {
   dot = name.rfind(".") ?? -1;
   if dot > 0 { name[0..dot] } else { name }
 }
+
+// Why a file the command was given is not there.  A name that is no text reaches a program with a
+// replacement mark in it, which names no file (@FR-Path-Utf8).
+pub fn absent(path: text) -> text {
+  if path.contains("\u{FFFD}") { "\"{path}\" is not valid UTF-8, so loft cannot name it: rename the file or directory" } else { "no such file: {path}" }
+}
