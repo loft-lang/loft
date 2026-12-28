@@ -640,34 +640,23 @@ impl Scopes<'_> {
         match val.unspan() {
             Value::Set(v, _) => {
                 let resolved = *self.var_mapping.get(v).unwrap_or(v);
-                // For borrowed types (non-empty dep), only pre-init if every dep is already
-                // in var_scope — otherwise the OpCreateStack emitted at pre-init time would
-                // reference an uninitialised slot.  A dep collected EARLIER in this walk is
-                // ready too: `scan_if` writes the null-inits in collection order, so the dep's
-                // sentinel precedes this one.  Refused here, the local was pre-inited by the
-                // next `if` down — inside this one's arm when that arm opens no block of its
-                // own (a `match`'s `else if` chain), so registered at THIS scope, whose end
-                // frees it on the paths through the other arms that never reached its init —
-                // a free of whatever the slot held (often another local's record, the slots
-                // being shared), where `@FR-H-FreeNull` frees nothing (loft#2417).
-                // The local's OWN name among its deps is ready: it is the slot this pre-init
-                // declares.  A rebind from itself later in the body (`v = keep(v)`, `v = v +
-                // [3]`) gives the local that self-dep, and refused for it the local was homed in
-                // the arm that first bound it — `@FR-B-Scope` puts it at the statement — so a
-                // `for` loop after the `if` took its slot and the arm's value read back empty
-                // (loft#2636).
-                // A vector's null-init reads no dep: it mints the local's own store or writes
-                // the null sentinel (`gen_set_first_vector_null`, the nullable twin).  A dep
-                // still to come — the subject temp of a later `x = alt(x) ?? x` that `x` may
-                // adopt — refused it all the same, so the local was homed in the arm that
-                // first bound it, and the binds after the `if` split it into a fresh variable
-                // read before any bind (`@FR-B-Scope`: the slot reads empty or poisoned).
-                // `LOFT_NO_VECTOR_PREINIT_ANY_DEP=1` refuses it again.
-                let reads_no_dep = matches!(function.tp(resolved).base(), Type::Vector(_, _))
-                    && !crate::env_once!(
-                        std::env::var_os("LOFT_NO_VECTOR_PREINIT_ANY_DEP").is_some()
-                    );
-                let deps_ready = reads_no_dep
+                // A dep does not hold the pre-init back: the null-init of a borrowed local
+                // writes the null sentinel and reads no other slot (loft#2354).  Held back until
+                // its deps were registered, a local whose dep is bound FURTHER ON in this walk,
+                // or that it and its dep make in turn (`match last(bl.ops) { Blk { b } => { bl =
+                // b[0]; } … }`), was pre-inited by the next `if` down — inside this one's arm
+                // when that arm opens no block of its own (an `else if`), yet registered at THIS
+                // scope, whose end frees it on the paths through the other arms.  Those never
+                // reached the init, so the free took whatever the slot held (`@FR-H-FreeNull`;
+                // loft#2417, loft#2636, loft#3313).
+                // `LOFT_NO_PREINIT_ANY_DEP=1` holds it back again, a vector's under
+                // `LOFT_NO_VECTOR_PREINIT_ANY_DEP=1`.
+                let any_dep = if matches!(function.tp(resolved).base(), Type::Vector(_, _)) {
+                    !crate::env_once!(std::env::var_os("LOFT_NO_VECTOR_PREINIT_ANY_DEP").is_some())
+                } else {
+                    !crate::env_once!(std::env::var_os("LOFT_NO_PREINIT_ANY_DEP").is_some())
+                };
+                let deps_ready = any_dep
                     || function.tp(resolved).depend().iter().all(|d| {
                         *d == resolved || self.var_scope.contains_key(d) || result.contains(d)
                     });
