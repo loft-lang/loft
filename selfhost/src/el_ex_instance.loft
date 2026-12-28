@@ -1169,7 +1169,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   el_ex_link::settle_parametric_amp_links(e, d, tmpl.variables, h);
   // `@FR-I-Snapshot` — the template's walk records, each deferred field the one this instance
   // reads (`WalkReplaceFn::resolve_open_fields`).
-  el_walk_replace::copy_to_instance(e, g, d, h, bound);
+  el_walk_replace::copy_to_instance(e, g, d, h, bound, all: [for wrh in all_hs { el_types::TypeBinding { holder: wrh, bound: all_bounds[wrh#index] ?? ir::TyVoid } }]);
   // (Another variable is still to be bound: the body is left as this step made it.)
   if !closing {
     return true;
@@ -2091,7 +2091,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       }
       if bl.name == "tvfield" {
         bl.operators = ops;
-        return el_ex_name::read_open_field(e, vars, bl, h, bound);
+        return el_ex_name::read_open_field(e, vars, bl, h, bound, all: [for roh in ahs { el_types::TypeBinding { holder: roh, bound: abounds[roh#index] ?? ir::TyVoid } }]);
       }
       if bl.name == "tvfieldset" {
         bl.operators = ops;

@@ -2025,11 +2025,13 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   ex(el_ir::v_block(ops, tp, "tvobject"), tp)
 }
 
-pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
+// The definition open instance `d` closes to at `[h ↦ bound]`, or at every variable of the instance
+// being filled (`all`): closed one variable at a time, a tuple of two made a half-bound record.
+pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> integer {
   if d < 0 || d >= len(e.b.data.definitions) {
     return d;
   }
-  tbinds = [el_types::TypeBinding { holder: h, bound: bound }];
+  tbinds = if len(all) > 0 { all } else { [el_types::TypeBinding { holder: h, bound: bound }] };
   if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 {
     pd = el::def(e, d).parent;
     ct = el_types::close_open(e, ir::TyEnum { n: pd, is_ref: true, dep: [] }, tbinds);
@@ -2086,7 +2088,7 @@ pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: 
   ex(got!, el_types::with_deps(cat, [cvar]))
 }
 
-pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
+pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ir::Node {
   if len(bl.operators) < 3 {
     return ir::NdBlock { block: [bl] };
   }
@@ -2096,7 +2098,7 @@ pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) 
   if open_d < 0 || fnr < 0 {
     return ir::NdBlock { block: [bl] };
   }
-  cd = close_open_def(e, open_d, h, bound);
+  cd = close_open_def(e, open_d, h, bound, all: all);
   if el_types::is_open_instance(e, cd) || (el::def(e, cd).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, cd).parent)) {
     ft = if fnr < len(el::def(e, cd).attributes) { el::def(e, cd).attributes[fnr]!.typedef[0] ?? ir::TyVoid } else { bl.result[0] ?? ir::TyVoid };
     return el_ir::v_block([ir::NdInt { n: cd }, ir::NdInt { n: fnr }, recv], ft, "tvfield");
@@ -2106,14 +2108,14 @@ pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) 
 
 // The same read as a VALUE.  `@FR-L-Null-Which` — the template typed it as its declared `τ?`: an
 // instance's field stored as a tagged `__nullable<τ>` slot is read through its tag, as the twin's is.
-pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
-  read = lower_open_field(e, bl, h, bound);
+pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ir::Node {
+  read = lower_open_field(e, bl, h, bound, all: all);
   open_d = match el_ir::unspan(bl.operators[0] ?? ir::NdNull) { NdInt { n: dn } => dn, _ => -1 };
   fnr = match el_ir::unspan(bl.operators[1] ?? ir::NdNull) { NdInt { n: fn0 } => fn0, _ => -1 };
   if open_d < 0 || fnr < 0 || match read { NdBlock { block } => block[0].name == "tvfield", _ => false } {
     return read;
   }
-  ft = el::def(e, close_open_def(e, open_d, h, bound)).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
+  ft = el::def(e, close_open_def(e, open_d, h, bound, all: all)).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
   if !is_nullable_wrapper(e, ft) {
     return read;
   }
