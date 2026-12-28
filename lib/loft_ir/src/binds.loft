@@ -948,8 +948,8 @@ fn is_hidden_buf_arg(b: ir::Bundle, d: integer, f: ir::Function, v: integer, s1:
 // may be `v` exactly when the value reads `v`.  The answer orders the displaced store's release
 // after every read of it the value makes (`@FR-O-Detach`): a value that may name it is copied
 // into a fresh store, not into `v`'s own in place.
-fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
-  rhs_base = own::base_of(own::ownership_of(b, ops, d, value));
+fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  rhs_base = own::base_of(own::ownership_of_with(b, ops, d, value, defs));
   if rhs_base == null {
     false
   } else if rhs_base == own::MAX {
@@ -1614,7 +1614,7 @@ fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: 
   if skip_discharge && block_hands_over_its_own(b, ops, defs, d, f, value) {
     return null;
   }
-  own::named_join_base(own::ownership_of(b, ops, d, value))
+  own::named_join_base(own::ownership_of_with(b, ops, d, value, defs))
 }
 
 // A block hands over its own store (`@FR-O-Move`) when its value is a
@@ -1695,7 +1695,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if reference && (value is NdTupleGet) && no_deps && owner_witness(f, v) == null {
     return false;
   }
-  if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of(b, ops, d, value)) != null {
+  if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of_with(b, ops, d, value, defs)) != null {
     return true;
   }
   ret_ref_callref = match u {
@@ -2946,23 +2946,40 @@ pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
 // Is every value function `d` binds to `v` a
 // null or a borrow of another binding (`Own::Borrowed`)?  Then `v` never holds a store of its own.
 fn only_null_or_borrowed(b: ir::Bundle, ops: own::Ops, d: integer, v: integer) -> boolean {
-  !binds_an_owner(b, ops, d, v, b.data.definitions[d]!.code[0] ?? ir::NdNull)
+  def_d = &b.data.definitions[d]!;
+  if len(def_d.code) == 0 {
+    return true;
+  }
+  !binds_an_owner(b, ops, own::function_defs(b, d, ops), d, v, def_d.code[0]!)
 }
 
 // The walk of `only_null_or_borrowed`: a `Set(v, value)` whose value is neither null nor a borrow.
-fn binds_an_owner(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, n: ir::Node) -> boolean {
+fn binds_an_owner(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, v: integer, n: ir::Node) -> boolean {
   match n {
     NdSet { var, inner } => {
-      if var == v && !is_null_value(b, inner) && !own::is_borrowed(own::ownership_of(b, ops, d, inner)) {
+      if var == v && !is_null_value(b, inner) && !own::is_borrowed(own::ownership_of_with(b, ops, d, inner, defs)) {
         return true;
       }
     },
     _ => {}
   }
-  for c in children(n) {
-    if binds_an_owner(b, ops, d, v, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdSet { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdReturn { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdDrop { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdYield { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_an_owner(b, ops, defs, d, v, when) { return true; } if binds_an_owner(b, ops, defs, d, v, yes) { return true; } if binds_an_owner(b, ops, defs, d, v, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if binds_an_owner(b, ops, defs, d, v, made) { return true; } if binds_an_owner(b, ops, defs, d, v, walked) { return true; } if binds_an_owner(b, ops, defs, d, v, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -4005,8 +4022,8 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   tp = var.type_def[0] ?? ir::TyVoid;
   s1 = s1_substituted(b, v, value);
   reads_v = reads_var(value, v);
-  rhs_base = own::base_of(own::ownership_of(b, own_ops, d, value));
-  alias_v = rhs_may_alias_v(b, own_ops, d, f, v, value);
+  rhs_base = own::base_of(own::ownership_of_with(b, own_ops, d, value, defs));
+  alias_v = rhs_may_alias_v(b, own_ops, defs, d, f, v, value);
   entry_w = entry_witness(f, v);
   owned_r = owned_ref(b, own_ops, d, f, v, value);
   // An argument frees what it displaces only with an entry witness: a renamed return buffer

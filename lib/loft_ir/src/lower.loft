@@ -2911,9 +2911,9 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // B1 — the facts (`re_bind`), each once.
   s1 = binds::s1_substituted(b, var, x);
   reads_v = binds::reads_var(x, var);
-  own = own::ownership_of(b, l.own_ops, l.def_nr, x);
+  own = own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs);
   rhs_base = own::base_of(own);
-  rhs_may_alias_v = binds::rhs_may_alias_v(b, l.own_ops, l.def_nr, f, var, x);
+  rhs_may_alias_v = binds::rhs_may_alias_v(b, l.own_ops, l.defs, l.def_nr, f, var, x);
   entry_w = binds::entry_witness(f, var);
   owned_ref = binds::owned_ref(b, l.own_ops, l.def_nr, f, var, x);
   // An ARGUMENT frees what it displaces only with an entry witness (`@FR-O-Buffer`): a rebound
@@ -3330,7 +3330,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   sd2 = own::heap_def_nr_bare(shape);
   callee = binds::callee_of(b, l.defs, x);
   if sd2 != null && callee != null && binds::loft_defined(b, callee!) {
-    jb = own::named_join_base(own::ownership_of(b, l.own_ops, l.def_nr, x));
+    jb = own::named_join_base(own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs));
     if binds::join_record(shape) != null && !v.view_elided && jb != null {
       note_first(l, b, f, var, x, "base={trace_var(f, jb)}", "F9a");
       value(l, b, x, KRef);
@@ -3705,7 +3705,7 @@ fn plain_set(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     // the place held: kept by value before the write, released after it unless the place
     // still names it (`amp_owned_writeback`) — a self-reading value keeps the
     // old store live while it is built.
-    displaces = inner == KRef && own::ownership_of(b, l.own_ops, l.def_nr, x) is Owned;
+    displaces = inner == KRef && own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs) is Owned;
     if displaces {
       emit(l, Load, KRef, slot_of(l, var), 0);
       emit(l, Deref, KRef, 0, 0);
