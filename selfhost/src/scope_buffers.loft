@@ -8,6 +8,7 @@
 // lifetime tracker (@I60).
 
 use ir;
+use type_hooks;
 use own;
 use binds;
 use scope_fn;
@@ -15,7 +16,6 @@ use scope_scan;
 use scope_args;
 use param_walk;
 use ir_pass_tree;
-use opt_names;
 
 // The calls at the VALUE positions of a branch, whose buffers
 // the binding adopts (`@FR-O-Buffer`).
@@ -207,7 +207,7 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     if buffer_call_uses(b, ops, av) != 1 {
       continue;
     }
-    if buffer_feeds_optional_answer(b, ops, av) && opt_names::drop_cascade_nr(b, td!) != opt_names::NONE && len(env_variable("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED")) == 0 {
+    if buffer_feeds_optional_answer(b, ops, av) && type_hooks::drop_cascade_nr(b, td!) != type_hooks::NONE && len(env_variable("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED")) == 0 {
       continue;
     }
     fed: vector<integer> = [];

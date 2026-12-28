@@ -4,8 +4,8 @@
 // step of it gives.
 
 use ir;
+use type_names;
 use binds;
-use lower;
 use loop_shape;
 
 // The static type of `v` where a handle is held — a variable, a tuple member, a
@@ -71,7 +71,7 @@ pub fn held_type(b: ir::Bundle, f: ir::Function, v: ir::Node) -> ir::TypeT? {
 // The type of the member of a stored tuple of `elems` whose field sits at byte `pos`, read off
 // the `__tuple<…>` definition it is stored as (its name each member's `Type::name`), or null.
 fn tuple_member_type(b: ir::Bundle, elems: vector<ir::TypeT>, pos: integer) -> ir::TypeT? {
-  key = lower::tuple_key(b, elems);
+  key = type_names::tuple_key(b, elems);
   if key == null {
     return null;
   }

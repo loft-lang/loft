@@ -1885,6 +1885,28 @@ void loft_crt_store_bytes(char *out, int64_t store, int64_t n) {
     memcpy(out, cx->stores[store].buf, (size_t) n * 8);
 }
 
+/* The store a constant is built in, its root of `bytes` bytes of type `tp` minted: its words are
+ * written into the program, so it is a defined store (`@C154`) of the size a new one has, all of
+ * it zero, whatever the slot held before. */
+int64_t loft_crt_constant_database(int64_t *io, int64_t n, int64_t bytes, int64_t tp) {
+    loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, 0);
+    uint32_t nr = loft_store_new(cx);
+    loft_store_t *s = &cx->stores[nr];
+    loft_heap_moved(cx, s, s->size, 100);
+    free(s->buf);
+    s->size = 100;
+    s->buf = (uint8_t *) calloc(s->size, 8);
+    if (!s->buf) { fputs("loft: out of memory\n", stderr); abort(); }
+    s->defined = 1;
+    loft_st_init(cx, s);
+    loft_ref r = { (uint16_t) nr, LOFT_ST_PRIMARY, 8, 0 };
+    loft_database_typed(cx, &r, (uint32_t) bytes, (uint16_t) tp);
+    loft_crt_put_ref(cx, io, n, r);
+    LOFT_CRT_END(cx);
+    return 0;
+}
+
 /* A constant's store built (`consts.loft`): pinned and read-only, as `Store::lock_constant` and
  * `loft_const_store` leave it. */
 void loft_crt_lock_constant(int64_t store) {
@@ -1901,6 +1923,7 @@ void loft_crt_free_constant(int64_t store) {
     loft_store_t *s = &cx->stores[store];
     s->pinned = 0;
     s->read_only = 0;
+    s->defined = 0;
     loft_free_ref(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
 }
 

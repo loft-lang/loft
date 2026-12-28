@@ -1,4 +1,5 @@
 uncarried	0
+port	lib/loft_ir/src/type_hooks.loft
 port	lib/loft_opt/src/opt_lease.loft
 port	selfhost/src/post_scope_lints.loft
 port	selfhost/src/scope_lease_calls.loft

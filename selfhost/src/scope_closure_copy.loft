@@ -16,8 +16,8 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use own;
-use opt_names;
 use scope_fn;
 use ir_pass_tree;
 use scope_call_writes;
@@ -263,7 +263,7 @@ fn plain(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean {
       }
       d = b.data.definitions[n]!;
       nm = "t_{d.name.size()}{d.name}";
-      if len(d.attributes) == 0 || opt_names::drop_cascade_nr(b, n) != opt_names::NONE || scope_fn::def_nr(b, "{nm}_#copy") >= 0 || scope_fn::def_nr(b, "{nm}_OpCopyAll") >= 0 {
+      if len(d.attributes) == 0 || type_hooks::drop_cascade_nr(b, n) != type_hooks::NONE || scope_fn::def_nr(b, "{nm}_#copy") >= 0 || scope_fn::def_nr(b, "{nm}_OpCopyAll") >= 0 {
         return false;
       }
       seen += [n];

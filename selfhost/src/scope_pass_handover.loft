@@ -26,6 +26,7 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use own;
 use scope_fn;
 use scope_scan;
@@ -35,7 +36,6 @@ use scope_call_writes;
 use scope_closure_keep;
 use scope_capture_adoption;
 use scope_capture_builds;
-use opt_vr_leaves;
 use ir_pass_tree;
 
 // One capture a closure record's build writes, the slot the closure reads it from (-1: not known),
@@ -613,7 +613,7 @@ fn settle_of(w: Found, b: ir::Bundle, f: ir::Function, at: integer, made: vector
       return [];
     }
   }
-  if opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, first.local)) {
+  if type_hooks::owns_droppable(b, scope_fn::tp(f, first.local)) {
     return [];
   }
   owner = owner_slot(b, f, first.record, first.local);
@@ -766,7 +766,7 @@ fn give(m: Moves, w: Found, b: ir::Bundle, f: ir::Function, made: vector<integer
     }
     if !in_place {
       host = scope_capture_adoption::base_var(first.field);
-      if !scope_fn::has(w.stays, host) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, local)) {
+      if !scope_fn::has(w.stays, host) || type_hooks::owns_droppable(b, scope_fn::tp(f, local)) {
         return;
       }
       given = [for t in given { Taker { record: t.record, local: t.local, slot: -1 } }];

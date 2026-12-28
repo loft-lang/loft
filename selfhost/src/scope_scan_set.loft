@@ -10,6 +10,7 @@
 // is LIFETIME.md § Ownership-transition free.
 
 use ir;
+use type_hooks;
 use scope_inline_returns;
 use opt_names;
 use ir_pass_tree;
@@ -29,8 +30,6 @@ use scope_buffers;
 use scope_handles;
 use scope_tuple_members;
 use scope_handoff;
-use opt_vr_leaves;
-use opt_lease;
 use ir_fill_loop;
 
 #long "inherited"
@@ -145,7 +144,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
         && (some_arm_views(b, value) || env_variable("LOFT_RESERVED_LIFT_EVERY_ARM") != null));
   writes_out = (rebind
       || (scope_fn::has(s.multi_assigned, ov) && every_arm_tail_is_var(value))
-      || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f))
+      || (type_hooks::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f))
       // The holder of a `??` whose store the bound local takes (`@FR-H-Move`) is the one owner of
       // what each arm makes: bound as one value, a call through a function value keeps an owner
       // of its own beside it (loft#3177).
@@ -909,13 +908,13 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     && len(scope_fn::depend(scope_fn::tp(f, v))) == 0
     && !scope_fn::is_skip_free(f, v)
     && lvt is TyReference
-    && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) {
+    && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) {
     still_viewed: vector<integer> = [];
     for lt in viewed {
       tt = scope_fn::tp(f, lt);
       if scope_fn::fn_label(f, lt).starts_with("__lift_")
         && arm_tail_names_store_of(b, scanned, lt)
-        && !opt_vr_leaves::owns_droppable(b, tt)
+        && !type_hooks::owns_droppable(b, tt)
         && scope_fn::base(tt) is TyReference {
         s.moved_temps += [ov, lt];
       } else {
@@ -1551,7 +1550,7 @@ fn var_bind_copies(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) 
     return false;
   }
   // Not for a copy `@FR-H-Copy-Refuse` refuses: no lease was taken.
-  !opt_lease::copy_reach(b, scope_fn::tp(f, v)).refused
+  !type_hooks::copy_reach(b, scope_fn::tp(f, v)).refused
 }
 
 // Does the copy into `v` own its store?  Not for a captured or never-free `v` (`@FR-L-CapHeap`): a
