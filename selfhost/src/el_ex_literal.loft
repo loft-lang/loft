@@ -1515,6 +1515,22 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     route4 = loop_staged;
   }
+  // …and so does a rebind whose items may write the local (`v = [f(v), 1]`): the literal is built in a
+  // buffer of its own and bound whole.  A record item or a nested list is judged below, once written.
+  own_out = -1;
+  apart_bind = !append && !value && !e.first_pass && v >= 0 && !vars.vars[v].argument && len(recs) == 0 && len(nested) == 0 && (scalar_elem || record_elem) && !(el_vars::tp(vars, v) is TyRefVar) && !vars.amp_vectors.contains(v) && !vars.vec_links.contains(v) && len([for x in xs if hands_to_writer(e, x.code, v) { 1 }]) > 0;
+  if apart_bind {
+    own_out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+    el_vars::set_defined(vars, own_out);
+    // (`@FR-O-Detach`: in a loop the items are read ahead of the mint, `snapshot_replaced_local`.)
+    outer_target = vars.assign_target;
+    outer_rhs = vars.bind_rhs;
+    vars.assign_target = v;
+    vars.bind_rhs = true;
+    route4 = el_ex_loop::loop_build_reads(e, vars, [for x in xs { x.code }]);
+    vars.assign_target = outer_target;
+    vars.bind_rhs = outer_rhs;
+  }
   if route4 {
     s4: vector<Ex> = [];
     for x in xs {
@@ -1647,7 +1663,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // local bound `= null` has no dep, and an append in a loop runs again (loft#1219) — the
   // backing skip-freed, the local owning what it names on either path (loft#1486).
   append_init_store = append && !has_store && !value && !vars.vars[v].argument && !vars.vec_links.contains(v);
-  if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass {
+  if !append && has_store && !value && !apart_bind && !vars.vars[v].argument && !e.first_pass {
     reads = false;
     for x in xs {
       if el_ir::reads_var(x.code, v) {
@@ -1689,14 +1705,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
   }
   r = rows!;
-  own_out = -1;
   if own_buf_append {
     own_out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: in_t, dep: [] });
     el_vars::set_defined(vars, own_out);
   }
   w = ir::NdVar { n: if own_out >= 0 { own_out } else { v } };
   old_staged_len = len(staged);
-  ls: vector<ir::Node> = if own_out >= 0 { literal_store(e, vars, own_out, r) } else { staged };
+  ls: vector<ir::Node> = if own_out >= 0 { (if apart_bind { staged } else { [] }) + literal_store(e, vars, own_out, r) } else { staged };
   // A local with no store takes one where its literal is built (`build_vector_list`'s
   // `vector_db`); a literal rebinding a local that has one mints its fresh store after the items
   // are read (`create_vector`), so the items' buffers are numbered first — its ops still lead.
@@ -1716,7 +1731,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // (A literal in value position — an argument — keeps the same order for its literal items, a
   // record or a list: they are read before its store is minted.)
   nested_items = !e.first_pass && len(borrows) == 0 && len(nested) > 0;
-  late_store = !append && !vars.vars[v].argument && ((!value && (has_store || fresh_entry)) || struct_items || nested_items);
+  late_store = !append && !apart_bind && !vars.vars[v].argument && ((!value && (has_store || fresh_entry)) || struct_items || nested_items);
   // …and only that: an item that is no literal mints its copy's work ref where it is written,
   // after the store.  So the literals' fields are read first, then the store is minted, then
   // the items are written in order.
@@ -1738,7 +1753,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
   } else if append_init_store {
     ls += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [w]), ir::NdInsert { items: literal_store(e, vars, v, r, rebind: true, reason: "build_vector_list") }, ir::NdNull)];
-  } else if !append && !late_store && len(borrows) == 0 {
+  } else if !append && !late_store && !apart_bind && len(borrows) == 0 {
     ls += literal_store(e, vars, v, r);
   }
   // A struct enum, nullable or not, is an element of its enum's record (null the zero tag).
@@ -2328,6 +2343,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     ls += [w];
     oblk = el_ir::v_block(ls, el_vars::tp(vars, own_out), "Vector");
+    if apart_bind {
+      el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), el_types::deps(el_vars::tp(vars, own_out))));
+      return Built { x: ex(el_ir::v_set(v, oblk), ir::TyVoid), items: [], elem: in_t };
+    }
     orow = el_ex_vector::append_row(e, in_t);
     // (A field destination takes the append at its place: the temp `open_field_vector_append`
     // seeded from it is not built through.)
