@@ -779,6 +779,11 @@ into a copy where `f` is a function value, or a function that writes `rows`: wha
 (#3305).  With a statement or a record literal inside the index, `p` was a plain copy, and a copy
 made in there was a link that changed the list it came from (#3315).
 
+**A lambda that answers a list from a branch answers the arm that ran.**  `if c { x } else { y }`
+as the last value of a `fn(c: boolean) -> vector<integer> { … }` gave a wrong or an empty list with
+`--native`, and `if c { [7] } else { b.v }`, with `b` a record of the lambda, an empty one on every
+way of running (#3312).
+
 **A link to a text field can be written with its type.**  `l: &text = &row.name` was refused with
 `Expect token ;`.  A link to a `text?` keeps its `?`, so a null stored through it no longer warns
 (#3311).

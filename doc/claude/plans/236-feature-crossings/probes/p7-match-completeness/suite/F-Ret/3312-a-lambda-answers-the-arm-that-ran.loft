@@ -1,0 +1,271 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3312: a lambda that answers a branch answers the arm that ran (`@FR-F-Ret`), as a named
+// function does: a list of its own, one of two, a field of a local record, a call, a capture.
+// A call hands a lambda one buffer, and only a local of the result's own shape may be it.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+struct Box { v: vector<integer> }
+struct R { a: integer }
+struct Rb { r: R, t: text, w: vector<text>, rs: vector<R> }
+fn mk() -> Box { Box { v: [3] } }
+fn plain(c: boolean) -> vector<integer> { b = Box { v: [3] }; if c { [7] } else { b.v } }
+fn plain2(c: boolean) -> vector<integer> { b = Box { v: [3] }; d = Box { v: [4] }; if c { d.v } else { b.v } }
+fn mrb() -> Rb { Rb { r: R { a: 3 }, t: "x", w: ["x"], rs: [R { a: 3 }] } }
+struct Box2 { v: vector<integer>, r: R2, rs: vector<R2>, w: vector<text>, o: vector<integer>? }
+struct R2 { a: integer }
+fn mk_t() -> vector<integer> { [6] }
+fn check(what: text, got: text?, want: text) { assert(got == want, "{what}: {got ?? "nothing"}, not {want}"); }
+
+fn field_1() {
+  check("function", "{plain(true)} {plain(false)}", "[7] [3]");
+}
+
+fn field_2() {
+  check("function two", "{plain2(true)} {plain2(false)}", "[4] [3]");
+}
+
+fn field_3() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; if c { [7] } else { b.v } };
+  check("else", "{f(true)}{f(false)}", "[7][3]");
+}
+
+fn field_4() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; if c { b.v } else { [7] } };
+  check("then", "{f(true)}{f(false)}", "[3][7]");
+}
+
+fn field_5() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; if c { b.v } else { b.v } };
+  check("both", "{f(true)}{f(false)}", "[3][3]");
+}
+
+fn field_6() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; match c { true => [7], false => b.v } };
+  check("match", "{f(true)}{f(false)}", "[7][3]");
+}
+
+fn field_7() {
+  f = fn(c: boolean) -> vector<integer> { b = mk(); if c { [7] } else { b.v } };
+  check("call", "{f(true)}{f(false)}", "[7][3]");
+}
+
+fn field_8() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; d = Box { v: [4] }; if c { d.v } else { b.v } };
+  check("two", "{f(true)}{f(false)}", "[4][3]");
+}
+
+fn field_9() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; if c { return [7]; } b.v };
+  check("return first", "{f(true)}{f(false)}", "[7][3]");
+}
+
+fn field_10() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; b.v };
+  check("no branch", "{f(true)}{f(false)}", "[3][3]");
+}
+
+fn field_11() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; x = [8]; if c { x } else { b.v } };
+  check("local list", "{f(true)}{f(false)}", "[8][3]");
+}
+
+fn field_12() {
+  f = fn(c: boolean) -> vector<text> { b = mrb(); if c { ["q"] } else { b.w } };
+  check("texts", "{f(true)}{f(false)}", "[\"q\"][\"x\"]");
+}
+
+fn field_13() {
+  f = fn(c: boolean) -> vector<R> { b = mrb(); if c { [R { a: 7 }] } else { b.rs } };
+  check("records", "{f(true)}{f(false)}", "[{{a:7}}][{{a:3}}]");
+}
+
+fn field_14() {
+  f = fn(c: boolean) -> R { b = mrb(); if c { R { a: 7 } } else { b.r } };
+  check("record", "{f(true)}{f(false)}", "{{a:7}}{{a:3}}");
+}
+
+fn field_15() {
+  f = fn(c: boolean) -> text { b = mrb(); if c { "q" } else { b.t } };
+  check("text", "{f(true)} {f(false)}", "q x");
+}
+
+fn field_16() {
+  f = fn(c: boolean) -> vector<integer>? { b = Box { v: [3] }; if c { [7] } else { b.v } };
+  check("nullable", "{f(true)}{f(false)}", "[7][3]");
+}
+
+fn field_17() {
+  f = fn(c: boolean) -> vector<integer> { b = Box { v: [3] }; if c { [7] } else if b.v[0] == 3 { b.v } else { [1] } };
+  check("else if", "{f(true)}{f(false)}", "[7][3]");
+}
+
+fn field_18() {
+  z = 5; f = fn(c: boolean) -> vector<integer> { b = Box { v: [z] }; if c { [7] } else { b.v } };
+  check("captures", "{f(true)}{f(false)}", "[7][5]");
+}
+
+fn local_1() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; y = [9]; if c { x } else { y } };
+  check("two lists", "{f(true)}{f(false)}", "[8][9]");
+}
+
+fn local_2() {
+  f = fn(c: boolean) -> vector<integer> { y = [9]; x = [8]; if c { x } else { y } };
+  check("two lists, other order", "{f(true)}{f(false)}", "[8][9]");
+}
+
+fn local_3() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; if c { x } else { [1] } };
+  check("list and literal", "{f(true)}{f(false)}", "[8][1]");
+}
+
+fn local_4() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; if c { [1] } else { x } };
+  check("literal and list", "{f(true)}{f(false)}", "[1][8]");
+}
+
+fn local_5() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; if c { x } else { mk_t() } };
+  check("list and call", "{f(true)}{f(false)}", "[8][6]");
+}
+
+fn local_6() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; if c { mk_t() } else { x } };
+  check("call and list", "{f(true)}{f(false)}", "[6][8]");
+}
+
+fn local_7() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; if c { x } else { x } };
+  check("one list twice", "{f(true)}{f(false)}", "[8][8]");
+}
+
+fn local_8() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; y = [9]; if c { return x; } y };
+  check("return and tail", "{f(true)}{f(false)}", "[8][9]");
+}
+
+fn local_9() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; y = [9]; return if c { x } else { y }; };
+  check("return a branch", "{f(true)}{f(false)}", "[8][9]");
+}
+
+fn local_10() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; y = [9]; z = if c { x } else { y }; z };
+  check("bound branch", "{f(true)}{f(false)}", "[8][9]");
+}
+
+fn local_11() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; y = [9]; if c { x += y; } x };
+  check("one local, grown", "{f(true)}{f(false)}", "[8,9][8]");
+}
+
+fn local_12() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; if c { x = [7]; } x };
+  check("rebound", "{f(true)}{f(false)}", "[7][8]");
+}
+
+fn local_13() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; y = [9]; if c { x += y; x } else { y += x; y } };
+  check("both written", "{f(true)}{f(false)}", "[8,9][9,8]");
+}
+
+fn local_14() {
+  f = fn(c: boolean) -> vector<integer> { r: vector<integer> = []; for i in 0..3 { x = [i]; if c && i == 1 { return x; } r += x; } r };
+  check("in a loop", "{f(true)}{f(false)}", "[1][0,1,2]");
+}
+
+fn local_15() {
+  h = fn(n: integer) -> vector<integer> { x = [8]; y = [9]; z = [10]; match n { 0 => x, 1 => y, _ => z } };
+  check("three", "{h(0)}{h(1)}{h(2)}", "[8][9][10]");
+}
+
+fn local_16() {
+  t = fn(c: boolean) -> vector<text> { x = ["a"]; y = ["b"]; if c { x } else { y } };
+  check("texts", "{t(true)[0]}{t(false)[0]}", "ab");
+}
+
+fn local_17() {
+  p = fn(c: boolean) -> vector<R2> { x = [R2 { a: 1 }]; y = [R2 { a: 2 }]; if c { x } else { y } };
+  check("records", "{p(true)[0].a}{p(false)[0].a}", "12");
+}
+
+fn local_18() {
+  q = fn(c: boolean) -> R2 { x = R2 { a: 1 }; y = R2 { a: 2 }; if c { x } else { y } };
+  check("record", "{q(true).a}{q(false).a}", "12");
+}
+
+fn local_19() {
+  o = fn(c: boolean) -> vector<integer>? { x = [8]; y = [9]; if c { x } else { y } };
+  check("nullable", "{o(true)}{o(false)}", "[8][9]");
+}
+
+fn local_20() {
+  k = [5]; f = fn(c: boolean) -> vector<integer> { x = [8]; if c { x } else { k } };
+  check("a capture", "{f(true)}{f(false)}{k}", "[8][5][5]");
+}
+
+fn local_21() {
+  k = [5]; f = fn(c: boolean) -> vector<integer> { x = [k[0]]; y = [k[0] + 1]; if c { x } else { y } };
+  check("built from a capture", "{f(true)}{f(false)}{k}", "[5][6][5]");
+}
+
+fn local_22() {
+  g = fn(c: boolean, a: vector<integer>) -> vector<integer> { x = [8]; if c { x } else { a } }; w = [4];
+  check("a parameter", "{g(true, w)}{g(false, w)}{w}", "[8][4][4]");
+}
+
+fn local_23() {
+  f = fn(c: boolean) -> vector<integer> { x = [8]; y = [9]; if c { x } else { y } }; s = 0; for i in 0..50 { s += f(i % 2 == 0)[0] ?? 0; } check("often", "{s}", "425");
+}
+
+fn local_24() {
+  a2 = fn(c: boolean) -> vector<integer> { b = Box2 { v: [3], r: R2 { a: 1 } }; x = [8]; y = [9]; if c { x += b.v; x } else { b.v += y; b.v } };
+  check("field and list", "{a2(true)}{a2(false)}", "[8,3][3,9]");
+}
+
+fn main() {
+  field_1();
+  field_2();
+  field_3();
+  field_4();
+  field_5();
+  field_6();
+  field_7();
+  field_8();
+  field_9();
+  field_10();
+  field_11();
+  field_12();
+  field_13();
+  field_14();
+  field_15();
+  field_16();
+  field_17();
+  field_18();
+  local_1();
+  local_2();
+  local_3();
+  local_4();
+  local_5();
+  local_6();
+  local_7();
+  local_8();
+  local_9();
+  local_10();
+  local_11();
+  local_12();
+  local_13();
+  local_14();
+  local_15();
+  local_16();
+  local_17();
+  local_18();
+  local_19();
+  local_20();
+  local_21();
+  local_22();
+  local_23();
+  local_24();
+}

@@ -562,13 +562,18 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
       return says("SkipJoinArm", -1);
     }
   }
-  if (ctx.is_plain_fn || lambda_reserved) && heap_return(el_types::base(ctx.ret)) && buf_attr >= 0 && buf_var != v {
+  // A lambda's too, reserved or grown: a call hands in one buffer, so a second local of the tail
+  // (`if c { x } else { y }`) is copied into the first one's, never grown beside it.
+  if heap_return(el_types::base(ctx.ret)) && buf_attr >= 0 && buf_var != v {
     // (A ref the return reads a field of, `mk(i)!.w`, holds the whole record: it is copied from.)
     mid = if ctx.site == MID_RETURN { ctx.tail_ir } else { null };
     reads_field = returns_own_field || (mid != null && field_base_var(e, mid!) == v);
     return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: {b(is_work_ref && !reads_field)} }}", buf_attr);
   }
-  if nullable_vector_local && !ctx.is_plain_fn && buf_attr < 0 {
+  // `@FR-F-Ret` — `Grow` makes the local itself the buffer argument: the rename, under another
+  // name.  A local that may not be renamed (a nullable one; `b`, a `Box`, where an arm answers
+  // its list `b.v`) waits for the reserved buffer and is copied into it.
+  if !allow_rename && !ctx.is_plain_fn && buf_attr < 0 {
     return says("AwaitReservedBuffer", -1);
   }
   says("Grow", -1)
