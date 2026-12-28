@@ -80,8 +80,6 @@ pub STACK_OVERFLOW_HELP = "help: a call that is the last thing its function does
 // nor a constant table only such a function reads.
 RUNTIME_START = "#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-variable\"\n#pragma GCC diagnostic ignored \"-Wunused-const-variable\"\n#endif\n";
 
-// Where it ends; the program's own functions after it are reported.
-pub RUNTIME_END = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
 
 // The C runtime every unit starts with: the headers of `dir` (the repository's `src/c`) in the
 // order `RUNTIME` holds them in.  Null where one cannot be read, named in `missing`.
@@ -718,24 +716,24 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
     }
     prog_body = cgen_tidy::tidy_unit("{a.written}{bind}");
-    cgen_wide_ledger::write(b, a.fns, "{RUNTIME_END}{prog_body}");
-    unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_body}";
+    cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_body}");
+    unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
     unit += entry(b.target, anchor, call);
-    tidied = cgen_tidy::drop_unnamed_keeping(unit, RUNTIME_END, keep);
-    return Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" };
+    tidied = cgen_tidy::drop_unnamed_keeping(unit, cgen_tidy::RUNTIME_END, keep);
+    return Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "" };
   }
   decls = "";
   bodies = "";
   empty_function(b, main, decls, bodies);
   written = "{cgen_clibs::tables(b, st, [])}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
   prog_empty = cgen_tidy::tidy_unit(written);
-  cgen_wide_ledger::write(b, [mi], "{RUNTIME_END}{prog_empty}");
-  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_empty}";
+  cgen_wide_ledger::write(b, [mi], "{cgen_tidy::RUNTIME_END}{prog_empty}");
+  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   out += entry(b.target, anchor, call);
   // The finished program names what it uses: what nothing names is not written.
-  Unit { code: cgen_tidy::drop_unnamed(out, RUNTIME_END), refused: "" }
+  Unit { code: cgen_tidy::drop_unnamed(out, cgen_tidy::RUNTIME_END), refused: "" }
 }
 
 fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text> {
@@ -824,8 +822,8 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
     bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
   }
   prog_tests = cgen_tidy::tidy_unit("{a.written}{bind}");
-  cgen_wide_ledger::write(b, a.fns, "{RUNTIME_END}{prog_tests}");
-  out = "#define LOFT_HALT_RELEASE 1\n{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_tests}";
+  cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_tests}");
+  out = "#define LOFT_HALT_RELEASE 1\n{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_tests}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   wrappers = "";
   // The selector in `argv[1]` stands where a program's path stands: taken out before
@@ -853,8 +851,8 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
   }
   main_body += "    if (!failed) loft_leak_report(cx);\n    return failed ? 1 : 0;\n}}\n";
   full = "{out}\n{wrappers}{main_body}";
-  tidied = cgen_tidy::drop_unnamed_keeping(full, RUNTIME_END, keep);
-  Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" }
+  tidied = cgen_tidy::drop_unnamed_keeping(full, cgen_tidy::RUNTIME_END, keep);
+  Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "" }
 }
 
 // One function body's line of the `bodies` layer.

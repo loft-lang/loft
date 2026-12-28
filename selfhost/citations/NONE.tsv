@@ -23,7 +23,8 @@ selfhost/src/lil_fix.loft	port only: the unified self-hosted CLI diagnostic quic
 selfhost/src/lil_fmt.loft	port only: the unified self-hosted CLI formatter subcommand
 selfhost/src/lil_intel.loft	port only: the unified self-hosted CLI code-intelligence and target-surface subcommands
 selfhost/src/lil_interactive.loft	port only: the unified self-hosted CLI interactive REPL and source line debugger
-selfhost/src/lil_library_image.loft	port only: the name of the standard library's image the loft front end keeps
+selfhost/src/lil_library_image.loft	port only: how the standard library's image the loft front end keeps is made
+selfhost/src/lil_image_name.loft	port only: the name of the standard library's image the loft front end keeps
 selfhost/src/lil_per_file.loft	port only: the unified self-hosted CLI incremental per-file build driver
 selfhost/src/lil_project.loft	port only: the unified self-hosted CLI project, cache, doc, and scaffolding subcommands
 selfhost/src/lil_registry.loft	port only: the unified self-hosted CLI package, lockfile, self-verification, and registry subcommands
