@@ -1,0 +1,348 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51, @PLN254 Part 13.11a — differential 256-byte reverse-stepping in loft-in-loft (`lil_reverse`,
+// `lil_frame`, `crt_reverse.h`, `loft_diff256.h`):
+//   1. A program that makes, grows, shrinks (`store_reclaim`) and releases stores, mutates stack
+//      and record texts, and suspends/resumes/exhausts a coroutine: stepped forward to the end and
+//      stepped back to the start, comparing all live subject-store memory at every stop against a
+//      whole copy made on the way forward.
+//   2. Non-subject stores allocated in the same C runtime store table at stops do not collide with
+//      or revert when the debugged program steps back.
+//   3. Step bound (`LOFT_REVERSE_DEPTH`) and byte bound (`LOFT_REVERSE_BYTES`) evict the oldest
+//      moments first; disarming frees everything and copies nothing.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_bgen/src --lib lib/loft_vm/src
+
+use crt;
+use ir;
+use load;
+use state;
+use fill_run;
+use bgen_image;
+use native_table;
+use process;
+use lil_literal;
+use lil_frame;
+use lil_reverse;
+
+const PROOF_PROGRAM =
+  "struct Box {{ id: integer, label: text }}\n" +
+  "struct Bag {{ items: vector<integer>, tag: text }}\n" +
+  "fn gen(prefix: text, count: integer) -> iterator<text> {{\n" +
+  "  i = 0;\n" +
+  "  while i < count {{\n" +
+  "    cur = \"{{prefix}}:{{i}}\";\n" +
+  "    yield cur;\n" +
+  "    i += 1;\n" +
+  "  }}\n" +
+  "}}\n" +
+  "fn make_temp(k: integer) -> integer {{\n" +
+  "  tmp = Box {{ id: k * 10, label: \"temp-{{k}}\" }};\n" +
+  "  tmp.id + tmp.label.size()\n" +
+  "}}\n" +
+  "fn main() {{\n" +
+  "  msg = \"start\";\n" +
+  "  bag = Bag {{ items: [1, 2, 3], tag: \"initial\" }};\n" +
+  "  for n in 0..320 {{ bag.items += [n * 3]; }}\n" +
+  "  grown = len(bag.items);\n" +
+  "  b1 = Box {{ id: 1, label: \"alpha\" }};\n" +
+  "  msg += \"-{{b1.label}}-long-enough-to-reallocate-buffer\";\n" +
+  "  b1 = Box {{ id: 2, label: \"beta\" }};\n" +
+  "  tval = make_temp(7);\n" +
+  "  it = gen(\"item\", 2);\n" +
+  "  first = it#next ?? \"\";\n" +
+  "  bag.items = [10, 20];\n" +
+  "  shrunk = store_reclaim(bag);\n" +
+  "  second = it#next ?? \"\";\n" +
+  "  done = it#next ?? \"end\";\n" +
+  "  total = grown + b1.id + tval + shrunk + len(bag.items) + msg.size() + first.size() + second.size() + done.size();\n" +
+  "  assert(shrunk > 0 && total > 350, \"{{shrunk}} {{total}}\");\n" +
+  "}}\n";
+
+struct MiniDbg {
+  b: ir::Bundle,
+  img: ir::RunImage,
+  st: bgen_image::Stream,
+  s: state::State,
+  ctx: fill_run::StepCtx,
+  entry: fill_run::DefEntryFrame,
+  running: boolean,
+  end_pc: integer,
+  reverse: integer,
+  moments: vector<lil_reverse::VmMoment>,
+}
+
+fn loft_bin() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" && exists(given) { return given; }
+  for cand in ["../target/release/loft", "target/release/loft"] {
+    if exists(cand) { return cand; }
+  }
+  "loft"
+}
+
+fn open_mini(source: text, end_line: integer) -> MiniDbg {
+  d = "{temp_dir() ?? "."}/loft-rev-mini-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  pfile = "{d}/prog.loft";
+  ifile = "{d}/prog.store";
+  assert(file(pfile).write(source).ok(), pfile);
+  cmd: process::Command = "{process::path(loft_bin())} --emit-image {process::path(ifile)} {process::path(pfile)}";
+  r = cmd.run(timeout: 60000);
+  assert(r.ok, "emit-image failed: {r.stderr}");
+  b = load::load(ifile);
+  _ = delete(pfile);
+  _ = delete(ifile);
+  assert(b != null, "load::load failed");
+  nats = native_table::of(b!);
+  img = ir::empty_run_image();
+  st = bgen_image::stream_debug(b!, nats, true);
+  assert(st.why == "", st.why);
+  bgen_image::install(b!, img, nats, st);
+  crt::rev_reset_session();
+  was_subj = crt::rev_subject(true);
+  s = state::new_state(img, 1 << 16);
+  _ = crt::rev_subject(was_subj);
+  lil_reverse::mark_state_stores(s);
+  crt::test_arm(true);
+  crt::program_run(true);
+  was_prep = crt::rev_subject(true);
+  entry = fill_run::prepare_def(b!, img, s, img.main);
+  _ = crt::rev_subject(was_prep);
+  assert(entry.ok, "prepare_def");
+
+  end_pc = -1;
+  ls = lil_frame::lines_of(st, img.main);
+  for i in 0..len(ls) / 2 {
+    if end_line > 0 && ls[2 * i + 1] == end_line && end_pc < 0 {
+      end_pc = ls[2 * i]!;
+    }
+  }
+  first_pc = if len(ls) >= 2 { ls[0]! } else { s.code_pos };
+  #ends "advances past frame prologue to first line of main"
+  while s.code_pos != entry.end_pc && !s.stopped && s.code_pos != first_pc {
+    was = crt::rev_subject(true);
+    op = s.code_u8();
+    if op == 255 { op = 255 + s.code_u8(); }
+    _ = fill_run::exec_fetched_op(img, s, op, fill_run::new_step_ctx(img));
+    _ = crt::rev_subject(was);
+  }
+  MiniDbg {
+    b: b!,
+    img: img,
+    st: st,
+    s: s,
+    ctx: fill_run::new_step_ctx(img),
+    entry: entry,
+    running: true,
+    end_pc: end_pc,
+    reverse: 0,
+    moments: [],
+  }
+}
+
+fn close_mini(m: MiniDbg) {
+  lil_reverse::clear_moments(m.moments);
+  was = crt::rev_subject(true);
+  if m.running {
+    fill_run::release_halted_frames(m.b, m.s);
+    m.running = false;
+  }
+  m.s.free_state();
+  _ = crt::rev_subject(was);
+  crt::rev_reset_session();
+  crt::test_arm(false);
+  crt::program_run(false);
+}
+
+fn mini_line(m: MiniDbg) -> integer {
+  lil_frame::line_at(m.st, m.s.code_pos)
+}
+
+fn mini_summary(m: MiniDbg) -> text {
+  fr = m.s.frame_at(m.s.depth - 1);
+  f = lil_literal::glance();
+  parts: vector<text> = [];
+  for x in lil_frame::view(m.b, m.st, fr.d_nr, fr.args_base, m.s.code_pos) {
+    if x.state == lil_frame::ELSEWHERE || !lil_frame::written(x) { continue; }
+    mk = lil_frame::marker(x);
+    parts += ["{x.name}={if mk != "" { mk } else { lil_frame::shown(m.b, m.s, fr.d_nr, x, f) }}"];
+  }
+  "d={m.s.depth}:l={mini_line(m)}:{parts.join(",")}"
+}
+
+// Step forward (`into == true`: step into calls/coroutines; `false`: step over).
+fn mini_step(m: MiniDbg, into: boolean) -> boolean {
+  if !m.running { return false; }
+  if m.reverse <= 0 && len(m.moments) > 0 {
+    lil_reverse::clear_moments(m.moments);
+  }
+  pending = lil_reverse::begin_moment(m.s, m.ctx, m.running, m.reverse, 0);
+  from_line = mini_line(m);
+  from_depth = m.s.depth;
+  first = true;
+  #ends "finite test programs reach next line or return"
+  while m.s.code_pos != m.entry.end_pc && !m.s.stopped {
+    if !first {
+      pc = m.s.code_pos;
+      d = m.s.depth;
+      here = lil_frame::line_at(m.st, pc);
+      stop = pc == m.end_pc || (if into {
+        (d > from_depth && lil_frame::starts_line(m.st, pc)) || d < from_depth || (d == from_depth && here != from_line)
+      } else {
+        d < from_depth || (d == from_depth && here != from_line)
+      });
+      if stop {
+        _ = lil_reverse::commit_moment(m.moments, pending);
+        return true;
+      }
+    }
+    first = false;
+    was = crt::rev_subject(true);
+    op = m.s.code_u8();
+    if op == 255 { op = 255 + m.s.code_u8(); }
+    _ = fill_run::exec_fetched_op(m.img, m.s, op, m.ctx);
+    _ = crt::rev_subject(was);
+  }
+  m.running = false;
+  lil_reverse::abort_moment(pending);
+  if m.s.fault == "" {
+    was = crt::rev_subject(true);
+    fill_run::finish_def(m.b, m.s, m.img.main, m.entry);
+    _ = crt::rev_subject(was);
+  }
+  false
+}
+
+fn mini_back(m: MiniDbg) -> boolean {
+  running = m.running;
+  tag = lil_reverse::restore_last(m.moments, m.s, m.ctx, running);
+  if tag < 0 { return false; }
+  m.running = running;
+  true
+}
+
+fn same_bytes(a: const vector<u8>, b: const vector<u8>, label: text) {
+  assert(len(a) == len(b), "{label}: snapshot length {len(a)} != {len(b)}");
+  for i in 0..len(a) {
+    if a[i] != b[i] {
+      assert(false, "{label}: byte {i} differs ({a[i]! as integer} != {b[i]! as integer})");
+    }
+  }
+}
+
+#test
+fn test_proof_program_forward_and_back_matches_whole_memory_copies() {
+  m = open_mini(PROOF_PROGRAM, 31);
+  m.reverse = 400;
+
+  lines: vector<integer> = [mini_line(m)];
+  frames: vector<text> = [mini_summary(m)];
+  copies: vector<vector<u8>> = [lil_reverse::subject_snapshot(m.s)];
+
+  steps = 0;
+  while m.s.code_pos != m.end_pc && steps < 350 {
+    ok = mini_step(m, true);
+    assert(ok && m.s.fault == "", "forward step {steps} failed: {m.s.fault}");
+    lines += [mini_line(m)];
+    frames += [mini_summary(m)];
+    copies += [lil_reverse::subject_snapshot(m.s)];
+    steps += 1;
+  }
+  assert(m.s.code_pos == m.end_pc && steps > 15, "reached end in {steps} steps");
+
+  // Allocate non-subject debugger stores in the same C runtime store table at the end stop to prove
+  // debugger stores never collide with freed subject store slots and do not go back!
+  dbg_ref: vector<integer> = [state::NULL_STORE, 0, 0];
+  crt::database(dbg_ref, 64, 0);
+  dbg_store = dbg_ref[0]!;
+  assert(dbg_store != state::NULL_STORE && crt::store_live(dbg_store), "debugger store allocated");
+  crt::set_int(dbg_store, 1, 8, 0, 777888999);
+
+  // Step all the way back to the first stop, comparing all program memory against whole copies.
+  for back_idx in 0..steps {
+    want_k = steps - 1 - back_idx;
+    assert(mini_back(m), "step_back to stop {want_k} failed");
+    assert(mini_line(m) == lines[want_k]!, "stop {want_k} line {mini_line(m)} != {lines[want_k]!}");
+    assert(mini_summary(m) == frames[want_k]!, "stop {want_k} frame:\n  got:  {mini_summary(m)}\n  want: {frames[want_k]!}");
+    same_bytes(lil_reverse::subject_snapshot(m.s), copies[want_k]!, "stop {want_k}");
+    // Debugger's own store in the same C store table must stay untouched!
+    assert(crt::store_live(dbg_store) && crt::get_int(dbg_store, 1, 8, 0) == 777888999, "debugger store untouched at stop {want_k}");
+  }
+
+  assert(!mini_back(m), "floor step_back must return false");
+  same_bytes(lil_reverse::subject_snapshot(m.s), copies[0]!, "floor stop 0");
+
+  // Re-step forward from the restored start to program completion and verify every stop's line and
+  // rendered frame match the first forward run and the final assertion succeeds cleanly.
+  for fwd in 1..steps + 1 {
+    assert(mini_step(m, true), "re-forward {fwd}");
+    assert(mini_line(m) == lines[fwd]!, "re-forward {fwd} line");
+    assert(mini_summary(m) == frames[fwd]!, "re-forward {fwd} frame");
+  }
+  assert(!mini_step(m, true) && !m.running && m.s.fault == "", "re-forward finishes cleanly: {m.s.fault}");
+
+  crt::free_ref(dbg_store, 1, 8);
+  close_mini(m);
+}
+
+#test
+fn test_step_bound_and_byte_bound_evict_oldest_first_and_off_keeps_nothing() {
+  src =
+    "fn main() {{\n" +
+    "  v: vector<integer> = [];\n" +
+    "  for k in 0..64 {{ v += [k]; }}\n" +
+    "  s = 0;\n" +
+    "  for round in 0..8 {{\n" +
+    "    v[0] = round + 100;\n" +
+    "    v[40] = round + 200;\n" +
+    "    s += v[0] + v[40];\n" +
+    "  }}\n" +
+    "  assert(s > 0, \"ok\");\n" +
+    "}}\n";
+  m = open_mini(src, 10);
+
+  // 1. Reverse off: nothing copied or kept.
+  assert(crt::rev_ring_len() == 0 && crt::rev_ring_bytes() == 0, "initially empty");
+  assert(mini_step(m, false), "unarmed step");
+  assert(crt::rev_ring_len() == 0 && crt::rev_ring_bytes() == 0, "off keeps 0 bytes");
+
+  // 2. Step bound of 3 over 5 steps evicts the oldest 2.
+  m.reverse = 3;
+  snaps: vector<vector<u8>> = [lil_reverse::subject_snapshot(m.s)];
+  for _ in 0..5 {
+    assert(mini_step(m, false), "step under depth=3");
+    snaps += [lil_reverse::subject_snapshot(m.s)];
+  }
+  assert(crt::rev_ring_len() == 3, "ring_len == 3");
+  for b in 0..3 {
+    assert(mini_back(m), "back {b}");
+    same_bytes(lil_reverse::subject_snapshot(m.s), snaps[4 - b]!, "depth stop {4 - b}");
+  }
+  assert(!mini_back(m), "4th back hits floor");
+
+  // 3. Disarming frees everything immediately.
+  m.reverse = 0;
+  lil_reverse::clear_moments(m.moments);
+  assert(crt::rev_ring_len() == 0 && crt::rev_ring_bytes() == 0, "disarmed frees all");
+
+  // 4. Byte bound (`LOFT_REVERSE_BYTES=4096`) evicts oldest moments by bytes.
+  crt::set_env("LOFT_REVERSE_BYTES", "4096");
+  m.reverse = 100;
+  bsnaps: vector<vector<u8>> = [lil_reverse::subject_snapshot(m.s)];
+  for _ in 0..12 {
+    assert(mini_step(m, false), "step under byte bound");
+    bsnaps += [lil_reverse::subject_snapshot(m.s)];
+    assert(crt::rev_ring_bytes() <= 4096, "ring_bytes {crt::rev_ring_bytes()} <= 4096");
+  }
+  kept = crt::rev_ring_len();
+  assert(kept > 0 && kept < 12, "byte bound kept {kept} of 12");
+  for b in 0..kept {
+    assert(mini_back(m), "byte-bound back {b}");
+    same_bytes(lil_reverse::subject_snapshot(m.s), bsnaps[11 - b]!, "byte-bound stop {11 - b}");
+  }
+  assert(!mini_back(m), "past byte-bound floor");
+  crt::unset_env("LOFT_REVERSE_BYTES");
+
+  close_mini(m);
+}
