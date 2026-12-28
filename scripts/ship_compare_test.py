@@ -60,6 +60,16 @@ class Table(unittest.TestCase):
     def test_a_chain_that_stopped_has_no_ratio(self):
         self.assertIn("not finished", self.line(self.ROWS[:3], {RUN: "lil_middle failed: x"}))
 
+    def test_a_program_that_answers_otherwise_has_no_ratio(self):
+        line = self.line(self.ROWS, {RUN: "another answer than the Rust loft"})
+        self.assertTrue(line.endswith("| another answer |"), line)
+
+    def test_the_first_error_says_why_it_answers_otherwise(self):
+        out = "  FAIL  /x/a.loft  (parse errors)\n  Error: no such\n name at 1:2\n  Error: more\n"
+        self.assertEqual(s.first_error(out, ""), "Error: no such")
+        self.assertEqual(s.first_error("  FAIL  a.loft::g  —  assertion failed\n", ""), "FAIL a.loft::g — assertion failed")
+        self.assertEqual(s.first_error("  ok  a.loft\n", "Advice: x\n"), "")
+
     def test_a_tool_that_was_not_built_is_told(self):
         text = s.report(self.ROWS[:1], {}, {"lil_elab": "out of memory"}, {}, [])
         self.assertIn("not compared", text)

@@ -249,6 +249,7 @@ gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship
 | `peak MB` | the largest single process: the steps run one after another |
 | a dash for the instructions | the machine does not count them; the ratio is then of the processor time, which moves some percent from run to run |
 | `not finished` | a step failed; the line under **Wrong** has the step and its message, and the run is red |
+| `another answer` | loft in loft answered otherwise, so its cost says nothing; its first error line stands under **Wrong**, and the run is red |
 | `not compared` | a tool this program needs was not built; the reason is under the tables |
 
 The second table has the steps, so a high ratio is looked for there first.  A program that only
