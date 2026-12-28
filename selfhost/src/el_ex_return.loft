@@ -2164,10 +2164,10 @@ pub fn build_vals_carry(e: el::El, vars: el_vars::Vars, v: integer, in_t: ir::Ty
     TyCharacter => {},
     _ => { return false; }
   }
-  for x in vars.vars {
-    if (x.type_def[0] ?? ir::TyVoid) is TyRefVar {
-      return false;
-    }
+  // (`vector_link_partner_vars`: a link to `v`, or `v` itself a link; a `&` elsewhere in the
+  // function is no partner of it.)
+  if el_vars::tp(vars, v) is TyRefVar || vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0 {
+    return false;
   }
   for x in xs {
     if !hoistable(e, x.code) {
