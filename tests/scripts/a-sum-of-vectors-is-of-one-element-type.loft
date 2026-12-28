@@ -17,6 +17,9 @@ fn floats_and_integers(f: vector<float>, n: vector<integer>) -> text { "{f + n}"
 // @EXPECT_ERROR: cannot concatenate `vector<integer>` with `vector<text>`
 fn integers_and_texts(n: vector<integer>, t: vector<text>) -> vector<integer> { n + t }
 
+// @EXPECT_ERROR: cannot concatenate `vector<integer>` with `vector<integer?>`
+fn integers_and_absent_ones(n: vector<integer>, m: vector<integer?>) -> text { "{n + m}" }
+
 // @EXPECT_ERROR: cannot concatenate `vector<Q>` with `vector<R>`
 fn two_records(q: vector<Q>, r: vector<R>) -> integer { s = q + r; len(s) }
 
@@ -26,7 +29,7 @@ fn a_literal_of_texts(n: vector<integer>) -> text { "{n + ["a"]}" }
 fn test_one_kind() {
   n = [1, 2];
   absent: vector<integer?> = [3, null];
-  assert("{n + []} {n + absent}" == "[1,2] [1,2,3,null]", "integers");
+  assert("{n + []} {absent + n}" == "[1,2] [3,null,1,2]", "integers");
   boxed = [Box { w: 2 }];
   shapes: vector<Shape> = [Box { w: 1 }];
   assert("{shapes + boxed}" == "{[Box { w: 1 }, Box { w: 2 }]}", "a variant is its enum");

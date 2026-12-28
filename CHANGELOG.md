@@ -44,10 +44,13 @@ value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> inte
 named before it, as a number or a text already did.  To use the changed index, make the value first:
 `r = made(); v[i] = r;`.
 
-**Two vectors of different kinds can no longer be added.**  `a + b` copies the elements of `b` as
-they are, so a `vector<integer>` and a `vector<float>` gave numbers that meant nothing, and nothing
-said so.  It is an error now.  Append one by one (`for x in b { a += [x]; }`), which converts each
-value.  `f + [7]` over floats gives a float wherever the sum stands (loft#3296).
+**`a + b` over two lists asks for one element type.**  `vector<integer> + vector<float>` was accepted, and
+the floats came out as numbers like 4609434218613702656; records of two types, and `vector<S?>` with
+`vector<S>`, went the same way.  It is refused now, as `a += b` was.  So is a list whose elements may be `null`
+joined onto one whose elements may not (`vector<integer> + vector<integer?>`), which did run and left a `null`
+in the first list's type.  Append one by one, with the conversion or the default you mean:
+`for x in b { a += [x ?? 0]; }`.  A literal on the right takes the left list's type wherever it stands:
+`"{f + [7]}"` over floats printed garbage and prints `7` (#3296).
 
 **A text or a record beside an `i32` in the arms of an `if` or a `match` is an error.**  It was one
 beside an `integer`; beside a number of a named width its address was the answer (loft#3290).

@@ -1208,6 +1208,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   outer_place_en = vars.expect_node;
   outer_place_et = ex(ir::NdNull, vars.expect);
   place_lit = paren_value(e, rhs, inside: apart);
+  if place_lit < 0 {
+    place_lit = chain_literal(e, rhs, p.tp);
+  }
   if el_types::is_collection(el_types::base(p.tp)) && place_lit >= 0 {
     vars.expect_node = place_lit;
     vars.expect = el_types::without_deps(p.tp);
@@ -4557,7 +4560,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.bind_rhs = true;
   outer_expect_node = vars.expect_node;
   outer_expect = ex(ir::NdNull, vars.expect);
-  vars.expect_node = rhs!;
+  decl_lit = chain_literal(e, rhs!, declared!);
+  vars.expect_node = if decl_lit >= 0 { decl_lit } else { rhs! };
   vars.expect = declared!;
   keep_decl_hint = vars.enum_hint;
   keep_decl_wlo = vars.wide_lit_ok;

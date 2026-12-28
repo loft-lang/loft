@@ -3038,7 +3038,9 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   // A vector literal leading a bound `+` chain builds directly into `dest` (`parse_append_vector`'s
   // `Value::Insert(elms)` arm).
   a = if lit_first {
-    flit = if appending { el_ex_literal::vector_append(e, vars, dest, first) } else { el_ex_literal::vector_into(e, vars, dest, first, ir::TyUnknown { n: 0 }) };
+    // (A destination that has its element type gives it to the literal: `z: vector<float> = [7] + f`.)
+    held_elm = match el_types::base(el_vars::tp(vars, dest)) { TyVector { inner: he } => if he is TyInteger { ir::TyUnknown { n: 0 } } else { he }, _ => ir::TyUnknown { n: 0 } };
+    flit = if appending { el_ex_literal::vector_append(e, vars, dest, first) } else { el_ex_literal::vector_into(e, vars, dest, first, held_elm) };
     ex(flit.code, el_vars::tp(vars, dest))
   } else {
     el_ex_assign::expression(e, vars, first)
@@ -3061,13 +3063,27 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   }
   if el_types::base(a.tp) is TyVector && !(a.tp is TyOptional) {
     parts: vector<Ex> = [];
-    // (A literal operand is read against the first operand's element on the second pass —
-    // `a + [3]` over a `vector<u8>` is a `vector<u8>` literal, over a `vector<float>` one of floats, and
-    // `v + [null]` one of elements that may be absent; the first pass reads it as it is spelled.)
+    // (A literal operand is read against the first operand's element — `a + [3]` over a
+    // `vector<u8>` is a `vector<u8>` literal, `f + [7]` a list of floats, wherever it stands.)
     celm = match el_types::base(a.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
-    by_first = el_convert::plain_scalar(el_types::base(celm)) || el_types::base(celm) is TyText || celm is TyOptional || el_types::stores_nullable(e, celm) || is_nullable_wrapper(e, celm);
+    known_elm = !el_types::is_unknown(celm);
     for n in rights {
-      parts += [if by_first && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
+      if !known_elm {
+        parts += [el_ex_assign::expression(e, vars, n)];
+        continue;
+      }
+      if e.p.nodes[n] is SVecLit {
+        parts += [el_ex_literal::vector_value(e, vars, n, elem: celm).x];
+        continue;
+      }
+      // (…also inside parentheses and in the arms of an `if` or a `match`: `Parser::expected`.)
+      outer_en = vars.expect_node;
+      outer_ex = ex(ir::NdNull, vars.expect);
+      vars.expect_node = unparen(e, n);
+      vars.expect = el_types::without_deps(el_types::base(a.tp));
+      parts += [el_ex_assign::expression(e, vars, n)];
+      vars.expect_node = outer_en;
+      vars.expect = outer_ex.tp;
     }
     return vector_concat(e, vars, dest, a, parts, lit_first: lit_first, appending0: appending);
   }
@@ -3194,15 +3210,11 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
         }
         continue;
       }
-      if el_types::other_element(e, elm, pelm) {
-        if !e.first_pass {
-          el::diag_error(e, -1, el_types::other_concat(el_convert::source_type_name(e, el_types::peel_link(a.tp)), el_convert::source_type_name(e, el_types::peel_link(p.tp))));
-        }
+      if el_types::list_takes(e, elm, pelm) {
         continue;
       }
-      if !el_types::same_but_absence(e, elm, pelm) {
-        el::refuse(e, "a concatenation of vectors of different element types");
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      if !e.first_pass {
+        el::diag_error(e, -1, el_types::unlike_concat(el_convert::source_type_name(e, el_types::peel_link(a.tp)), el_convert::source_type_name(e, el_types::peel_link(p.tp))));
       }
     }
   }
@@ -3256,13 +3268,16 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
   }
   rows = vector_rows(e, elm, 0, true);
   nm = el_types::elem_name(e, elm);
-  if rows == null || (nm == "" && !(elm is TyVector)) {
+  if rows == null || (nm == "" && !(el_types::base(elm) is TyVector)) {
+    if !el_types::is_unknown(elm) {
+      el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   r = rows!;
   // (A number appends through its content row — `byte`, `short`, `int<…>` — which the name of a
   // narrow one, `integer(0, 255)`, does not find.)
-  rec = if elm is TyVector { append_row(e, elm) } else if elm is TyFunction { el_schema::content_type(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if el_types::struct_enum_def(elm) >= 0 { el::def(e, el_types::struct_enum_def(elm)).known_type } else if elm is TyInteger { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
+  rec = if elm is TyVector || (elm is TyOptional && struct_ref(e, elm) < 0) { append_row(e, elm) } else if elm is TyFunction { el_schema::content_type(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if el_types::struct_enum_def(elm) >= 0 { el::def(e, el_types::struct_enum_def(elm)).known_type } else if elm is TyInteger { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
   if rec < 0 {
     el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

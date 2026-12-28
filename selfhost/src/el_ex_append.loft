@@ -2062,19 +2062,14 @@ pub fn field_vec_chain_assign(e: el::El, vars: el_vars::Vars, op: text, p: Ex, r
     return null;
   }
   celm = match el_types::base(p.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
-  narrow_celm = (celm is TyFloat) || (celm is TySingle) || match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
   fa_first = if el_ex_place::vec_lit_len(e, cfirst) > 0 { field_append(e, vars, p, cfirst, replaces: true) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
   cparts: vector<Ex> = [];
   for crn in cparts_syn {
-    cp = if narrow_celm && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
+    cp = if !el_types::is_unknown(celm) && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
     if !el_types::is_unknown(cp.tp) && !el_types::is_equal(e, el_types::base(cp.tp), el_types::without_deps(el_types::base(p.tp))) {
       pelm = match el_types::base(cp.tp) { TyVector { inner: pi } => pi, _ => ir::TyVoid };
-      if !e.first_pass && el_types::other_element(e, celm, pelm) {
-        el::diag_error(e, -1, el_types::other_concat(el_convert::source_type_name(e, p.tp), el_convert::source_type_name(e, cp.tp)));
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      if !el_types::same_but_absence(e, celm, pelm) {
-        el::refuse(e, "a concatenation of vectors of different element types");
+      if !e.first_pass && !el_types::list_takes(e, celm, pelm) {
+        el::diag_error(e, -1, el_types::unlike_concat(el_convert::source_type_name(e, p.tp), el_convert::source_type_name(e, cp.tp)));
         return ex(ir::NdNull, ir::TyVoid);
       }
     }

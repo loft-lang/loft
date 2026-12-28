@@ -275,49 +275,24 @@ pub fn same_element_storage(a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
-// What an element of type `t` is for a concatenation, which copies its bytes: "" where that is not known
-// (a type variable, a name not resolved, null).  A variant is its enum's element; a `S?` is the tagged slot
-// it is stored in, which a dense `S` is not.
-fn element_kind(e: el::El, t: ir::TypeT) -> text {
-  match base(t) {
-    TyInteger { spec: _ } => "integer",
-    TyFloat => "float",
-    TySingle => "single",
-    TyBoolean => "boolean",
-    TyCharacter => "character",
-    TyText => "text",
-    TyVector { inner: _ } => "vector",
-    TyTuple { elems: _ } => "tuple",
-    TyFunction { args: _ } => "function",
-    TyEnum { n } => record_kind(e, n),
-    TyReference { n } => record_kind(e, n),
-    _ => ""
+// `@FR-Col-Concat` — whether a list of `to` takes the elements of a list of `from`, which are copied as they
+// are: one element type; an element that is never absent joins a list whose elements may be, where the two
+// are stored alike.  (Two integer widths are told apart by `mixed_int_concat_how`; a named list of one variant
+// beside a list of its enum is copied as it stands.)
+pub fn list_takes(e: el::El, to: ir::TypeT, from: ir::TypeT) -> boolean {
+  if is_unknown(to) || is_unknown(from) {
+    return true;
   }
+  alike = (base(to) is TyInteger && base(from) is TyInteger) || is_equal(e, without_deps(base(to)), without_deps(base(from)));
+  if alike {
+    return to is TyOptional || !(from is TyOptional);
+  }
+  !(from is TyOptional) && variant_parent(e, from) >= 0 && variant_parent(e, from) == struct_enum_def(to)
 }
 
-fn record_kind(e: el::El, n: integer) -> text {
-  if n < 0 || is_type_var_placeholder(e, n) { return ""; }
-  d = el::def(e, n);
-  if d.name.starts_with("__tuple<") { return "tuple"; }
-  if d.def_type == el::DT_ENUM_VALUE && d.parent >= 0 { return "record {d.parent}"; }
-  if d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM { "record {n}" } else { "" }
-}
-
-// Whether elements of `a` and of `b` are no elements of one vector, whatever they hold.
-pub fn other_element(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
-  ka = element_kind(e, a);
-  kb = element_kind(e, b);
-  ka != "" && kb != "" && ka != kb
-}
-
-// Whether the two differ in nothing but whether an element may be absent.
-pub fn same_but_absence(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
-  is_equal(e, without_deps(base(a)), without_deps(base(b)))
-}
-
-// How that is told, of vectors spelled `a` and `b`.
-pub fn other_concat(a: text, b: text) -> text {
-  "cannot concatenate `{a}` with `{b}` — a concatenation copies its elements as they are, and these are of two types.  Append element by element instead, which converts each value or refuses it: `for x in <source> {{ <dest> += [x]; }}`"
+// The refusal where it does not, of lists spelled `a` and `b`.
+pub fn unlike_concat(a: text, b: text) -> text {
+  "cannot concatenate `{a}` with `{b}` — a vector holds elements of one type.  Append element by element instead, `for x in <source> {{ <dest> += [x]; }}`, with the conversion or the default for a `null` inside the brackets"
 }
 
 pub fn mixed_int_concat_how(a: ir::TypeT, b: ir::TypeT) -> text {
