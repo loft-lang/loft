@@ -1009,6 +1009,10 @@ run through another arm could crash the interpreter, or stop it with "a store wa
 else { find(2) }`, binding `x` that way a second time stopped with "a store was freed twice".  Where the record has an
 `operator drop`, the loop kept the memory of the replaced record on every pass (#3293).
 
+**A nullable local bound again in a loop owns the record of each bind.**  `y = find(1)` followed by
+`y = no ?? R { id: 2 }` stopped with "a store was freed twice" (#3344).  And a copy that the local had before it was
+given a part of another record and then a new `R { … }`, stayed in memory on every pass (#3346).
+
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
 

@@ -42,10 +42,8 @@
 // @falsified-at: 75145b28f — interpret exit 0 -> 1, native exit 0 -> 1, both under
 //   `LOFT_STRICT_STORES=1`; the parent reports four `USE AFTER FREE (read) … type=S1522` per
 //   backend, at two offsets.
-//   The receipt is RE-RUNNABLE rather than sha-only: `LOFT_NO_BUFFER_VETO=1` emits the parent
-//   form on this build, so
-//     LOFT_NO_BUFFER_VETO=1 LOFT_STRICT_STORES=1 loft --interpret <this file>
-//   reproduces the failure today, on either backend.
+//   The veto's own half is RE-RUNNABLE: `LOFT_NO_BUFFER_VETO=1` on this file ends in "a store was
+//   freed twice" on either backend, at the rebind from a part of a record or a second literal.
 //   HOLDS: in PLAIN mode nothing moves — measured on both backends with the pairing on and off,
 //   exit, assertions, leak and panic are all equal, because with slot reuse ON the allocator
 //   usually hands the buffer its own freed number straight back and the premature free lands on
@@ -126,6 +124,20 @@ fn main() {
     w = o.opt;
     assert(rdn1522(o.opt) == 63, "view rebind control, iteration {i}: o.opt={rdn1522(o.opt)}");
     assert(rdn1522(w) == 63, "view rebind control, iteration {i}: w={rdn1522(w)}");
+  }
+
+  // ---- a rebind from a part of a record or a second literal ----
+  // The shape where the veto alone decides: a bind that may be a part of a record keeps the local
+  // paired with the buffers of its literals, where every other local here takes them over.  The
+  // write makes the local copy the part it reads.
+  for i in 0..3 {
+    o = O1522 { opt: S1522 { n: 63 } };
+    p: S1522? = S1522 { n: 37 };
+    p = if i > 5 { o.opt } else { S1522 { n: 48 } };
+    assert(rdn1522(o.opt) == 63, "part or literal, iteration {i}: o.opt={rdn1522(o.opt)}");
+    assert(rdn1522(p) == 48, "part or literal, iteration {i}: p={rdn1522(p)}");
+    p?.n = 500;
+    assert(rdn1522(o.opt) == 63, "part or literal written, iteration {i}: o.opt={rdn1522(o.opt)}");
   }
 
   // ---- CONTROL: the same question for a COLLECTION, where length is the extra channel ----
