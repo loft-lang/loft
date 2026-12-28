@@ -765,6 +765,10 @@ fn owned_join_ahead(e: el::El, vars: el_vars::Vars, held: integer, d: Ex, tp: ir
     _ => default_is_owned(e, vars, d.code)
   };
   el_vars::set_owned_join(vars, held, fresh);
+  // (No bind takes it: a tail or a `return` names the holder itself, by the join's own type.)
+  if !vars.coalesce_is_bind {
+    return ir::NdNull;
+  }
   el_ir::v_block([el_ir::v_set(held, ir::NdNull), el_ir::v_if(ir::NdNull, ir::NdVar { n: held }, d.code)], tp, "ncc")
 }
 
