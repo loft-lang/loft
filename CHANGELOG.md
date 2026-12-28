@@ -1013,6 +1013,9 @@ else { find(2) }`, binding `x` that way a second time stopped with "a store was 
 `y = no ?? R { id: 2 }` stopped with "a store was freed twice" (#3344).  And a copy that the local had before it was
 given a part of another record and then a new `R { … }`, stayed in memory on every pass (#3346).
 
+**A local bound to an `if` with `find(1) ?? null` in an arm is released.**  Bound again after that, it left the new
+record in memory on every call (#3354).
+
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
 

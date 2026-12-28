@@ -6202,6 +6202,8 @@ impl Parser {
             // answer as pass 2 does.
             Value::Null | Value::Enum(..) => true,
             Value::Insert(_) if self.first_pass => true,
+            // `null` at a record's place is the sentinel's call (`f() ?? null`).
+            Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => true,
             Value::Block(bl)
                 if bl.name == "Object"
                     || bl.name == "EnumUnitLit"
