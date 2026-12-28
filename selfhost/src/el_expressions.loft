@@ -2476,8 +2476,12 @@ pub fn step_arms(e: el::El, n: ir::Node) -> ir::Node? {
 
 // Is every arm of a `match` a record of its own: a literal in its work ref, or a call that builds
 // into a work ref it is handed (`rec(ns, l, k)`), discharged or not (`made(2)!`, loft#3077)?  Each
-// is handed up as it is.
+// is handed up as it is.  An arm that leaves the function on every path hands the join nothing
+// (`@FR-C-Never`), and is no answer to ask about.
 fn built_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  if diverges(n) {
+    return true;
+  }
   match n {
     NdSpan { pos: _, inner } => built_arms_answer(e, vars, inner),
     NdIf { cond: _, t, f } => built_arms_answer(e, vars, t) && built_arms_answer(e, vars, f),
