@@ -1499,14 +1499,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     // (…and so is a record into a record FIELD read through a nullable holder, `b.p.inner =
     // mi(5)` with `p: P?`: `copy_ref`, whose copy lands nowhere when the holder is absent.)
     if op == "=" && field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && calls(e, rd_place, "OpGetField") && !(e.p.nodes[rhs] is SStructLit) && match rd_place { NdCall { args: nha } => el_ir::unspan(nha[0] ?? ir::NdNull) is NdIf, _ => false } {
-      return record_place_write(e, vars, rd_place, pb, x);
+      return record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, x);
     }
     // (…or into a record field of an element, `v[i].k = mk(50)`.)
     if op == "=" && !field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, pb) && calls(e, rd_place, "OpGetField") && !(e.p.nodes[rhs] is SStructLit) {
-      return record_place_write(e, vars, rd_place, pb, x);
+      return record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, x);
     }
     if op == "=" && !field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) && (!(e.p.nodes[rhs] is SStructLit) || grouped_vector_elem(e, vars, rd_place)) {
-      return record_place_write(e, vars, rd_place, pb, x);
+      return record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, x);
     }
     if op == "=" && !field_place && el_ex_append::nullable_vec_senum_elem_set(e, vars, rd_place, pb, x) != null { return el_ex_append::nullable_vec_senum_elem_set(e, vars, rd_place, pb, x)!; }
     // …and a NULLABLE record of the element's own struct (`v[i] = mp(0)`, `mp -> P?`): the
@@ -1519,7 +1519,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       if el_types::is_unknown(xd.tp) {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      return record_place_write(e, vars, rd_place, pb, xd);
+      return record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, xd);
     }
     if op == "=" && is_tvfield {
       w_tvn = place_write(e, el_ir::unspan(p.code), x.code);
@@ -2171,7 +2171,9 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   }
   src_code = if e.first_pass { x.code } else { staged_place_source(e, vars, place, x.code, rd, kt) };
   dst_place = if e.first_pass { place } else { release_displaced_closures(e, vars, raw_place, place, pt) };
-  ex(el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
+  // (The place keeps its own line: where the record is built in it, its writes stand on other lines.)
+  at_place = if e.first_pass || dst_place is NdSpan { dst_place } else { el_ex_deliver::respan(raw_place, dst_place) };
+  ex(el::cl(e, "OpCopyRecord", [src_code, at_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
 }
 
 // Is `place` an element of a VECTOR member of a linked collection group?  A literal written

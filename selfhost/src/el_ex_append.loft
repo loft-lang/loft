@@ -130,7 +130,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // that holds it — as a literal that fills the field does.)
   if e.first_pass && match e.p.nodes[n] { SVecLit { items: ai } => len(ai) > 0, _ => false } {
     match el_types::base(p.tp) {
-      TyVector { inner: avi } => { el_schema::pushed_vector_row(e, avi); },
+      TyVector { inner: avi } => { el_ex_literal::pushed_vector_row(e, avi); },
       _ => {}
     }
   }
@@ -1285,7 +1285,7 @@ fn peel_nullable_append_source(e: el::El, vars: el_vars::Vars, dest_raw: ir::Typ
 pub fn field_null_append(e: el::El, vars: el_vars::Vars, p: Ex) -> Ex {
   inner = match el_types::peel_link(p.tp) { TyVector { inner: vi } => vi, _ => return ex(ir::NdNull, ir::TyVoid) };
   if e.first_pass {
-    el_schema::pushed_vector_row(e, inner);
+    el_ex_literal::pushed_vector_row(e, inner);
     return ex(ir::NdNull, ir::TyVoid);
   }
   place = el_ir::unspan(p.code);

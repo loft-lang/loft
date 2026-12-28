@@ -141,10 +141,9 @@ pub fn ensure_cell(e: el::El, t: ir::TypeT, pos: ir::Position) -> integer {
     return d;
   }
   vt = value_type(t);
-  // (A tuple field inlines the `__tuple<…>` record, which has to exist before the cell is laid
-  // out — `ensure_tuple_defs`.)
+  // (A tuple with a member still unresolved has no cell yet.)
   match vt {
-    TyTuple { elems } => if el_types::tuple_def(e, elems, pos) < 0 { return -1; },
+    TyTuple { elems } => { for te in elems { if el_types::type_has_unresolved(te) { return -1; } } },
     _ => {}
   }
   d = el::add_made_def(e, nm, pos, el::DT_STRUCT);
@@ -152,6 +151,12 @@ pub fn ensure_cell(e: el::El, t: ir::TypeT, pos: ir::Position) -> integer {
   a = el::attribute("value", vt);
   a.nullable = vt is TyOptional;
   e.b.data.definitions[d].attributes += [a];
+  // (A tuple field inlines the `__tuple<…>` record, which has to exist before the cell is laid
+  // out — `ensure_tuple_defs`, after the cell itself.)
+  match vt {
+    TyTuple { elems } => { _ = el_types::tuple_def(e, elems, pos); },
+    _ => {}
+  }
   d
 }
 

@@ -7520,7 +7520,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 Value::Call(d, args) => {
                     let def = self.data.def(*d);
                     let params = def.attributes();
-                    let primitive = matches!(def.code(), Value::Null) && !def.rust().is_empty();
+                    // (A keyed lookup has no `#rust` body, the generators write it; it only reads.)
+                    let primitive = matches!(def.code(), Value::Null)
+                        && (!def.rust().is_empty() || def.name() == "OpGetRecord");
                     !(primitive || def.purity == crate::data::Purity::Pure)
                         && args.iter().enumerate().any(|(i, a)| {
                             params.get(i).is_none_or(|p| !p.value_const)
