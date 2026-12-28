@@ -455,8 +455,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
       at = extra_tps[j] ?? ir::TyVoid;
       // A store-carrying extra argument that is no local lives in a `_par_ex` frame slot across
       // the block, so a result borrowing it views a variable that outlives the body (`@FR-O-Borrow`).
-      if !el_types::is_unknown(at) && is_dbref_extra(el_types::base(at)) && !(el_ir::unspan(extras[j]!) is NdVar) {
-        kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !(starts_with(el_vars::label(vars, dep_v), "__ref_p2_") && vars.vars[dep_v]!.skip_free) { dep_v }];
+      // A record literal is the slot's own: its type names no buffer it is built in.
+      if !el_types::is_unknown(at) && extra_needs_slot(at) && !(el_ir::unspan(extras[j]!) is NdVar) {
+        literal = match el_ir::unspan(extras[j]!) { NdBlock { block } => block[0]!.name == "Object", _ => false };
+        kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !(starts_with(el_vars::label(vars, dep_v), "__ref_p2_") && (literal || vars.vars[dep_v]!.skip_free)) { dep_v }];
         ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept), el_vars::Made);
         el_vars::set_defined(vars, ex_v);
         ex_inits += [el_ir::v_set(ex_v, extras[j]!)];
@@ -1125,6 +1127,19 @@ fn is_dbref_extra(tp: ir::TypeT) -> boolean {
     TyVector { inner: _ } => true,
     TyEnum { n: _, is_ref } => is_ref,
     _ => el_ex_base::keyed_kind(tp)
+  }
+}
+
+// Does a context argument of this type live in a frame slot: one that carries a store, or a tuple
+// with a text or such a value among its members?
+fn extra_needs_slot(tp: ir::TypeT) -> boolean {
+  b = el_types::base(tp);
+  if is_dbref_extra(b) {
+    return true;
+  }
+  match b {
+    TyTuple { elems } => len([for m in elems if el_types::base(m) is TyText || extra_needs_slot(m) { 1 }]) > 0,
+    _ => false
   }
 }
 
