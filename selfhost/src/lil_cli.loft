@@ -37,6 +37,7 @@ use lil_new;
 use lil_doc;
 use lil_registry_cache;
 use lil_migrate_long;
+use lil_kept_file;
 use lil_layout;
 use lil_library_image;
 use lil_per_file;
@@ -199,6 +200,8 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   }
   if keeps {
     _ = load::save(fresh!, cached_store);
+    lil_kept_file::bound(cdir, "loft-lil-std-", ".store", lil_kept_file::IMAGES, [cached_store.basename()]);
+    lil_kept_file::bound(cdir, "loft-lil-std-", "-w32.store", lil_kept_file::IMAGES, [cached_store.basename()]);
   }
   err_code = 0;
   fresh
@@ -350,6 +353,7 @@ fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" }
 
 #long "inherited"
 pub fn run_cli(raw_args: vector<text>) -> integer {
+  crt::settle_pwd();
   was_legacy = false;
   leg_rc = try_legacy_modes(raw_args, was_legacy);
   if was_legacy {
@@ -924,7 +928,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir);
+      return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir, resolve_runtime_dir(discover_loft_root(path_dir, path_given)));
     } else if a == "package" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std: ir::Bundle? = null;

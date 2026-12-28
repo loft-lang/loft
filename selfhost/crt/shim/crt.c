@@ -72,6 +72,8 @@ static uint32_t loft_crt_cur_pc = 0;
  * the ones that stop it; a test's never do. */
 static int loft_crt_program;
 #define LOFT_LOGS_FAULTS(cx) (loft_crt_program || !(cx)->in_test)
+/* The driver tells the fault that stopped a program, with its place (`lil_fault::shown`). */
+#define LOFT_SAYS_FAULT(cx) (!(loft_crt_program && (cx)->in_test))
 #define LOFT_STRICT_AT (loft_crt_cur_pc)
 #define LOFT_STRICT_TELL(cx, r) loft_crt_strict_tell((cx), (r).store_nr, (r).rec, (r).pos)
 static void loft_crt_strict_tell(struct loft_cx *cx, uint32_t store, uint32_t rec, uint32_t pos);
@@ -134,6 +136,9 @@ static uint32_t loft_crt_jl[11];
 #include "loft_upgrade.h"
 #include "loft_engine.h"
 #include "loft_log.h"
+/* The components loft ships, behind the loft-ffi ABI (`loft_crt_component_call`). */
+#include "loft_ffi.h"
+#include "loft_ffi_host.h"
 
 /* Leaf fault containment for the self-hosted test runner (`@PLN91` Sub-arc A): while
  * `loft_crt_test_armed` is set, a C-runtime halt (`loft_assert`, `loft_panic`, `loft_exit`,
@@ -1497,8 +1502,161 @@ int64_t loft_crt_library(const char *name, int64_t nl, const char *pkg, int64_t 
 #endif
     return 0;
 }
+/* The components loft ships that the program's packages name (`[native] component`, @PLN205), each with
+ * the library that was found or why there is none.  A function of one is called through its bridge
+ * (`loft_register_bridges_cx_v1`) with this program's own context of the component
+ * (`loft_component_cx`), as the C backend calls its typed symbol. */
+#define LOFT_CRT_COMPONENTS 4
+static struct { char *name, *path, *why; } loft_crt_comps[LOFT_CRT_COMPONENTS];
+static int loft_crt_ncomps = 0;
+static const char *loft_crt_base_name(const char *path) {
+    const char *b = path;
+    for (const char *p = path; *p; p++) if (*p == '/' || *p == '\\') b = p + 1;
+    return b;
+}
+void loft_crt_component(const char *name, int64_t nl, const char *path, int64_t pl, const char *why, int64_t wl) {
+    if (loft_crt_ncomps >= LOFT_CRT_COMPONENTS) return;
+    loft_crt_comps[loft_crt_ncomps].name = loft_crt_copy(name, nl);
+    loft_crt_comps[loft_crt_ncomps].path = loft_crt_copy(path, pl);
+    loft_crt_comps[loft_crt_ncomps++].why = loft_crt_copy(why, wl);
+}
+static int loft_crt_component_of(const char *name, int64_t nl) {
+    for (int i = 0; i < loft_crt_ncomps; i++)
+        if (strlen(loft_crt_comps[i].name) == (size_t) nl && memcmp(loft_crt_comps[i].name, name, (size_t) nl) == 0)
+            return i;
+    return -1;
+}
+const char *loft_crt_component_why(const char *name, int64_t nl) {
+    int i = loft_crt_component_of(name, nl);
+    return i < 0 ? "no package of the program names its component" : loft_crt_comps[i].why;
+}
+typedef void (*loft_crt_bridge)(void *, loft_ffi_store, const loft_ffi_value *, size_t, loft_ffi_value *);
+/* Null with the reason in the component's `why`. */
+static void *loft_crt_bridge_of(loft_cx *cx, int comp, const char *sym) {
+    const void *found = 0;
+#if defined(LOFT_DL)
+    if (!loft_crt_comps[comp].path[0]) return 0;
+    const char *said = "the component does not export it";
+    void *h = loft_dl_open(cx, loft_crt_comps[comp].path, LOFT_DL_LOCAL);
+    if (h) {
+        void (*reg)(void (*)(const uint8_t *, size_t, const void *, void *), void *);
+        void *r = loft_dl_sym(cx, h, "loft_register_bridges_cx_v1");
+        if (r) {
+            loft_ffi_reg_q q = { sym, strlen(sym), 0 };
+            memcpy(&reg, &r, sizeof reg);
+            reg(loft_ffi_reg_find, &q);
+            found = q.found;
+        }
+    } else said = loft_dl_error(cx);
+    if (!found) {
+        free(loft_crt_comps[comp].why);
+        loft_crt_comps[comp].why = loft_crt_copy(said, (int64_t) strlen(said));
+    }
+#else
+    (void) cx; (void) comp; (void) sym;
+#endif
+    void *out;
+    memcpy(&out, &found, sizeof out);
+    return out;
+}
+/* The argument letters and slots are `loft_crt_c_call`'s; `answer` is the letter of the loft answer, a
+ * text (`t`) written to the text whose reference lies at `top`.  Every vector argument is read in the one
+ * store the bridge is handed: the first's, a mapped file's elements copied into it for the call
+ * (`Stores::bridge_args`).  No component takes two vectors, or answers one. */
+int64_t loft_crt_component_call(int64_t stk, int64_t top, const char *sym, int64_t symlen, const char *name, int64_t nl,
+                                const char *args, int64_t nargs, const char *answer, int64_t idx, int64_t *ok,
+                                int64_t okn) {
+    loft_cx *cx = &loft_main_cx;
+    if (okn < 1) return 0;
+    ok[0] = -1;
+    int comp = loft_crt_component_of(name, nl);
+    if (comp < 0 || nargs < 0 || nargs > 32 || idx < 0 || idx >= LOFT_CRT_CCALLS || symlen <= 0) return 0;
+    if (!loft_crt_cfn[idx]) loft_crt_cfn[idx] = loft_crt_bridge_of(cx, comp, sym);
+    if (!loft_crt_cfn[idx]) return 0;
+    loft_crt_bridge f;
+    memcpy(&f, &loft_crt_cfn[idx], sizeof f);
+    loft_ffi_value a[32];
+    loft_ffi_store st;
+    memset(&st, 0, sizeof st);
+    loft_ref mapped = { 0, 0, 0, 0 };
+    uint32_t pin = 0, copied = 0;
+    int64_t bytes = 0;
+    for (int64_t k = 0; k < nargs; k++) bytes += args[k] == 't' || args[k] == 'v' ? 16 : 8;
+    int64_t at = top - bytes;
+    for (int64_t k = 0; k < nargs; k++) {
+        const uint8_t *q = loft_crt_slot_at(cx, stk, at);
+        at += args[k] == 't' || args[k] == 'v' ? 16 : 8;
+        switch (args[k]) {
+        case 't': {
+            loft_str v;
+            memcpy(&v, q, sizeof v);
+            loft_ffi_str t = { (const uint8_t *) v.p, loft_str_is_null(cx, v) ? 0 : v.len };
+            a[k] = loft_ffi_value_text(t);
+            break;
+        }
+        case 'v': {
+            loft_ref v;
+            memcpy(&v, q, sizeof v);
+            loft_ffi_ref r = { v.store_nr, 0, 0 };
+            if (loft_ffi_is_foreign(cx, v)) {
+                mapped = v;
+                pin = loft_store_new(cx);
+                copied = loft_ffi_copy_in(cx, pin, v);
+                r.store_nr = (uint16_t) pin;
+                r.rec = copied;
+            } else if (v.rec) r.rec = loft_collection_rec(cx, loft_store_of(cx, v), v.rec, v.pos);
+            a[k] = loft_ffi_value_ref(r);
+            if (r.store_nr < cx->nstores) st = loft_ffi_store_of(cx, r.store_nr);
+            break;
+        }
+        case 'b': a[k] = loft_ffi_value_bool(*q == 1); break;
+        case 'c': { uint32_t v; memcpy(&v, q, 4); a[k] = loft_ffi_value_i64((int64_t) v); break; }
+        case 'g': { float v; memcpy(&v, q, 4); a[k] = loft_ffi_value_f64((double) v); break; }
+        case 'f': { double v; memcpy(&v, q, 8); a[k] = loft_ffi_value_f64(v); break; }
+        default: { int64_t v; memcpy(&v, q, 8); a[k] = loft_ffi_value_i64(v); }
+        }
+    }
+    loft_ffi_value got = loft_ffi_value_i64(0);
+    got.tag = LOFT_FFI_TAG_VOID;
+    f(loft_component_cx(cx, loft_crt_comps[comp].path, loft_crt_base_name(loft_crt_comps[comp].path)), st, a,
+      (size_t) nargs, &got);
+    ok[0] = 0;
+    if (copied) {
+        int changed = loft_ffi_copy_changed(cx, mapped, pin, copied);
+        loft_free_ref(cx, (loft_ref) { (uint16_t) pin, 1, 0, 0 });
+        if (changed) loft_locked_write();
+    }
+    int64_t r = 0;
+    switch (answer[0]) {
+    case 't': {
+        loft_ref to;
+        memcpy(&to, loft_crt_slot_at(cx, stk, top), sizeof to);
+        loft_text *t = (loft_text *) loft_place(cx, to, 0);
+        if (t) {
+            loft_text_free(cx, t);
+            *t = loft_text_own(cx, loft_lit(cx, got.payload.text.ptr ? (const char *) got.payload.text.ptr : "",
+                                            got.payload.text.ptr ? got.payload.text.len : 0));
+        }
+        return 0;
+    }
+    case 'v': return 0;
+    case 'b': return got.payload.b ? 1 : 0;
+    case 'f': memcpy(&r, &got.payload.f, 8); return r;
+    case 'g': { float v = (float) got.payload.f; uint32_t bits; memcpy(&bits, &v, 4); return (int64_t) bits; }
+    default: return got.payload.i;
+    }
+}
 /* Another program in this process: none of the last one's libraries or symbols are its. */
 void loft_crt_libraries_clear(void) {
+    for (int i = 0; i < loft_main_cx.ncomps; i++)
+        if (loft_main_cx.comps[i].end) loft_main_cx.comps[i].end(loft_main_cx.comps[i].cx);
+    loft_main_cx.ncomps = 0;
+    for (int i = 0; i < loft_crt_ncomps; i++) {
+        free(loft_crt_comps[i].name);
+        free(loft_crt_comps[i].path);
+        free(loft_crt_comps[i].why);
+    }
+    loft_crt_ncomps = 0;
     memset(loft_crt_cfn, 0, sizeof loft_crt_cfn);
     loft_ncl = 0;
     loft_ncol = 0;
@@ -5226,6 +5384,18 @@ int64_t loft_crt_process_run(int64_t stk, int64_t argv_at, int64_t in_at,
     return code;
 }
 
+/* `PWD` is the shell's word for the directory it was in, links as it spelled them; what another program
+ * started elsewhere inherits it stale.  It names the directory this process is in from here on. */
+void loft_crt_settle_pwd(void) {
+#if defined(LOFT_POSIX)
+    const char *pwd = getenv("PWD");
+    struct stat a, b;
+    char now[4096];
+    if (pwd && pwd[0] == '/' && stat(pwd, &a) == 0 && stat(".", &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino) return;
+    if (getcwd(now, sizeof now)) setenv("PWD", now, 1);
+#endif
+}
+
 void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t vlen) {
     if (!name || nlen <= 0 || nlen >= 512) return;
     char nb[512];
@@ -5650,6 +5820,187 @@ int64_t loft_crt_own_file(const char *path, int64_t plen) {
 #else
     struct stat st;
     return lstat(pb, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && (st.st_mode & 06077) == 0;
+#endif
+}
+
+/* A kept file was used now: how recently each was decides which of them go (`lil_kept_file::bound`). */
+void loft_crt_touch(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return;
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+#if defined(_WIN32)
+    HANDLE h = CreateFileA(pb, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        FILETIME t;
+        GetSystemTimeAsFileTime(&t);
+        SetFileTime(h, 0, 0, &t);
+        CloseHandle(h);
+    }
+#else
+    if (utimensat(AT_FDCWD, pb, 0, 0) != 0) { /* (A cache on a read-only disk keeps its order.) */ }
+#endif
+}
+
+/* ── A listener for this machine alone (`loft debug --serve`), one connection at a time ── */
+
+/* A socket at `port` of 127.0.0.1 that connections come to, -1 when there is none to be had; `why` is
+ * then given the reason, `cap` bytes at most. */
+int64_t loft_crt_listen(int64_t port, char *why, int64_t cap) {
+    loft_cx *cx = &loft_main_cx;
+#if defined(LOFT_NET) || !defined(__wasi__)
+    loft_sock_ready(cx);
+    int fd = loft_sock_open(cx, AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t) port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+#if !defined(_WIN32)
+    /* (On Windows this would let two programs share the port.) */
+    if (fd >= 0) loft_sock_flag(cx, fd, SOL_SOCKET, SO_REUSEADDR, 1);
+#endif
+    if (fd >= 0 && loft_sock_bind_listen(cx, fd, (struct sockaddr *) &a, sizeof a, 16) == 0) {
+        loft_sock_cloexec(cx, fd);
+        return fd;
+    }
+    int e = loft_sock_error(cx);
+    if (cap > 0) snprintf(why, (size_t) cap, "%s (os error %d)", strerror(e), e);
+    if (fd >= 0) loft_sock_close(cx, fd);
+#endif
+    return -1;
+}
+
+/* The next connection, waited for; -1 when the listener gives none. */
+int64_t loft_crt_accept(int64_t fd) {
+    loft_cx *cx = &loft_main_cx;
+    int c;
+    do c = loft_sock_accept(cx, (int) fd);
+    while (c < 0 && loft_sock_interrupted(cx));
+    if (c >= 0) loft_sock_cloexec(cx, c);
+    return c;
+}
+
+/* `n` bytes of a connection, waited for; how many there were before its end.  No more is taken than is
+ * asked for: what is read ahead would be read again after a step back (`loft_crt_step_back`). */
+int64_t loft_crt_receive(int64_t fd, char *out, int64_t n) {
+    loft_cx *cx = &loft_main_cx;
+    int64_t got = 0;
+    while (got < n) {
+        long k = loft_sock_recv(cx, (int) fd, out + got, (size_t) (n - got), 0);
+        if (k < 0 && loft_sock_interrupted(cx)) continue;
+        if (k <= 0) break;
+        got += k;
+    }
+    return got;
+}
+
+/* Whether all `n` bytes went into the connection. */
+int64_t loft_crt_send(int64_t fd, const char *p, int64_t n) {
+    loft_cx *cx = &loft_main_cx;
+    while (n > 0) {
+#if defined(MSG_NOSIGNAL)
+        long k = loft_sock_send(cx, (int) fd, p, (size_t) n, MSG_NOSIGNAL);
+#else
+        long k = loft_sock_send(cx, (int) fd, p, (size_t) n, 0);
+#endif
+        if (k < 0 && loft_sock_interrupted(cx)) continue;
+        if (k <= 0) return 0;
+        p += k;
+        n -= k;
+    }
+    return 1;
+}
+
+void loft_crt_hang_up(int64_t fd) { loft_sock_close(&loft_main_cx, (int) fd); }
+
+/* This run's debug token (`@C172`), 0 bytes when none can be had; `out` holds 129. */
+int64_t loft_crt_debug_token(char *out) {
+    const char *t = loft_eh_debug_token(&loft_main_cx);
+    if (!t) return 0;
+    strcpy(out, t);
+    return (int64_t) strlen(t);
+}
+
+/* Whether the first line of a request names that token. */
+int64_t loft_crt_admits(const char *head, int64_t n) { return loft_eh_admits(&loft_main_cx, head, (size_t) n); }
+
+/* What a WebSocket's key is answered with, 28 bytes. */
+void loft_crt_accept_key(const char *key, int64_t n, char *out) {
+    char all[29];
+    loft_ws_accept_key(&loft_main_cx, key, (size_t) n, all);
+    memcpy(out, all, 28);
+}
+
+/* What this program and those it starts write goes to the end of `path`, until `loft_crt_own_output`. */
+static int loft_crt_lent[2] = { -1, -1 };
+int64_t loft_crt_lend_output(const char *path, int64_t plen) {
+#if defined(__wasi__)
+    (void) path;
+    (void) plen;
+    return 0;
+#else
+    if (!path || plen <= 0 || plen >= 4096 || loft_crt_lent[0] >= 0) return 0;
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+    FILE *f = fopen(pb, "ab");
+    if (!f) return 0;
+    fflush(0);
+    for (int i = 0; i < 2; i++) {
+        loft_crt_lent[i] = loft_crt_dup(i + 1);
+        loft_crt_dup2(loft_crt_fileno(f), i + 1);
+    }
+    fclose(f);
+    return 1;
+#endif
+}
+
+void loft_crt_own_output(void) {
+#if !defined(__wasi__)
+    fflush(0);
+    for (int i = 0; i < 2; i++) {
+        if (loft_crt_lent[i] < 0) continue;
+        loft_crt_dup2(loft_crt_lent[i], i + 1);
+#if defined(_WIN32)
+        _close(loft_crt_lent[i]);
+#else
+        close(loft_crt_lent[i]);
+#endif
+        loft_crt_lent[i] = -1;
+    }
+#endif
+}
+
+/* The file `path` leads to, past every link: its length, 0 when there is none; `out` holds 4096. */
+int64_t loft_crt_real_path(const char *path, int64_t plen, char *out) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+#if defined(_WIN32)
+    HANDLE h = CreateFileA(pb, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    char all[4096];
+    DWORD n = GetFinalPathNameByHandleA(h, all, sizeof all, 0);
+    CloseHandle(h);
+    if (n == 0 || n >= sizeof all) return 0;
+    /* (What it answers starts with the prefix of a path that is taken as it stands.) */
+    size_t skip = strncmp(all, "\\\\?\\UNC", 7) == 0 ? 0 : strncmp(all, "\\\\?\\", 4) == 0 ? 4 : 0;
+    int64_t len = (int64_t) (n - skip);
+    for (int64_t i = 0; i < len; i++) out[i] = all[skip + (size_t) i] == '\\' ? '/' : all[skip + (size_t) i];
+    return len;
+#elif defined(__wasi__)
+    memcpy(out, pb, (size_t) plen);
+    return plen;
+#else
+    char *real = realpath(pb, 0);
+    if (!real) return 0;
+    size_t n = strlen(real);
+    if (n >= 4096) n = 0;
+    memcpy(out, real, n);
+    free(real);
+    return (int64_t) n;
 #endif
 }
 

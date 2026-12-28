@@ -48,13 +48,32 @@ pub fn warn(d: diagnostics::Diagnostics, b: ir::Bundle, entry: text) {
     return;
   }
   for x in r!.refused {
-    item = x.at[0..x.at.find(".") ?? size(x.at)];
-    item = item[0..item.find("[") ?? size(item)];
-    pos = ir::Position { file: entry, line: 1, pos: 1 };
-    for def in b.data.definitions {
-      if def.name == item { pos = def.position; }
-    }
+    pos = holder(b, entry, x.at);
     diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "a store written by the last release cannot be upgraded to this build: {x.why}", pos.file, pos.line, pos.pos);
+  }
+}
+
+// Where the type is written that the field path `at` starts from.
+fn holder(b: const ir::Bundle, entry: text, at: text) -> ir::Position {
+  item = at[0..at.find(".") ?? size(at)];
+  item = item[0..item.find("[") ?? size(item)];
+  pos = ir::Position { file: entry, line: 1, pos: 1 };
+  for def in b.data.definitions {
+    if def.name == item { pos = def.position; }
+  }
+  pos
+}
+
+// The same of the world a running program holds, described in the file `world`: what is changed here is
+// told before it is built, while that program goes on.
+pub fn warn_running(d: diagnostics::Diagnostics, b: ir::Bundle, entry: text, world: text) {
+  r = lil_layout_base::takes_over(lil_layout_base::program_of(b, entry), world);
+  if r == null { return; }
+  not_carried = "the running world cannot be carried into this build";
+  if len(r!.refused) == 0 && r!.problem != "" { diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "{not_carried}: {r!.problem}", entry, 1, 1); }
+  for x in r!.refused {
+    pos = holder(b, entry, x.at);
+    diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "{not_carried}: {x.at} — {x.why}", pos.file, pos.line, pos.pos);
   }
 }
 

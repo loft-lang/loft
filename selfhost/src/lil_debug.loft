@@ -25,7 +25,7 @@ use lil_test_run;
 use lil_literal;
 use lil_frame;
 use lil_wire;
-use lil_shim;
+use lil_components;
 use per_file;
 
 pub const INTO = 0;
@@ -126,6 +126,7 @@ pub struct Session {
   // to where it began.
   pub reverse: integer,
   pub came_back: boolean,
+  closed: boolean,
 }
 
 // ── Compiling ──
@@ -202,7 +203,7 @@ pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>,
     why = "{path} has no `main()` to run under the debugger";
     return null;
   }
-  no_c = lil_shim::load(p!.b);
+  no_c = lil_components::load(p!.b);
   if no_c != "" {
     why = no_c;
     return null;
@@ -232,6 +233,7 @@ pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>,
     interrupted: false,
     reverse: 0,
     came_back: false,
+    closed: false,
   };
   crt::clear_args();
   crt::enter_source_dir(ses.p.img.source, !ses.p.b.cwd);
@@ -243,7 +245,10 @@ pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>,
   ses
 }
 
+// Lets go of the run and all it holds.  Asked of one that has ended and was closed for it, it does nothing.
 pub fn close(ses: Session) {
+  if ses.closed { return; }
+  ses.closed = true;
   if ses.running {
     fill_run::release_halted_frames(ses.p.b, ses.s);
     ses.running = false;
@@ -1209,22 +1214,30 @@ fn stepped(ses: Session, mode: integer) -> Said {
   Said { told: out, value: "", quit: false }
 }
 
-// `place = value`, the edit typed at a stop: a name, or a path from one.  Null for anything else, as
-// a comparison and `+=` are.
+// `place = value`, the edit typed at a stop: a name, or a path from one, whose `[…]` may hold any
+// expression.  Null for anything else, as a comparison and `+=` are.
 fn assignment(t: text) -> vector<text>? {
-  at = t.find("=") ?? -1;
+  at = -1;
+  deep = 0;
+  for c in t {
+    if c == '[' {
+      deep += 1;
+    } else if c == ']' {
+      deep -= 1;
+    } else if c == '=' && deep == 0 {
+      at = c#index;
+      break;
+    } else if deep == 0 && c != ' ' && !(c == '_' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+      return null;
+    }
+  }
   if at <= 0 {
     return null;
   }
   place = t[0..at].trim();
   value = t[at + 1..t.size()].trim();
-  if place == "" || value == "" || value.starts_with("=") {
+  if place == "" || value == "" || value.starts_with("=") || (place.find(" ") != null && place.find("[") == null) {
     return null;
-  }
-  for c in place {
-    if !(c == '_' || c == '.' || c == '[' || c == ']' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-      return null;
-    }
   }
   if place[0] == '.' || place[0] == '[' || (place[0] >= '0' && place[0] <= '9') { null } else { [place, value] }
 }

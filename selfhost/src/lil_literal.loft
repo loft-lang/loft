@@ -218,9 +218,11 @@ fn named(b: ir::Bundle, tp: integer) -> text {
 
 // Definition `n` as a file of source `from` names it: a library's own through the library.
 fn def_name(b: ir::Bundle, n: integer, from: integer) -> text {
-  // (A variant is no type of its own: a local that holds one is declared as its enum.)
+  // (A local that holds one variant by its type is declared as that variant, unless another enum has one
+  // of that name: then as its enum.)
   own = b.data.definitions[n]!;
-  d = if own.def_type == DT_VARIANT && own.parent >= 0 { b.data.definitions[own.parent]! } else { own };
+  shared = own.def_type == DT_VARIANT && own.parent >= 0 && len([for o in b.data.definitions if o.def_type == DT_VARIANT && o.name == own.name { 1 }]) > 1;
+  d = if shared { b.data.definitions[own.parent]! } else { own };
   base = if d.instance_of >= 0 { b.data.definitions[d.instance_of]! } else { d };
   lead = "";
   if base.source != 0 && base.source != from {

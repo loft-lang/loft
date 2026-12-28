@@ -894,7 +894,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if context == "return from block" && (t is TyVoid) {
     for ds in l {
       du = el_ir::unspan(ds);
-      if du is NdReturn || du is NdBreak || du is NdContinue || el_ex_if::ends_in_halt(e, ds) {
+      if du is NdReturn || du is NdBreak || du is NdContinue {
         l = l[0..ds#index + 1];
         t = ir::TyNever;
         break;
@@ -3677,8 +3677,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // Built in place in the local (`parse_object`): the statement is the build itself, with
     // no `Set` around it.
     vars.bind_declares = declaring;
+    was = el_vars::tp(vars, v);
     o = el_ex_into::object_into(e, vars, v, rhs!);
     vars.bind_declares = false;
+    // `@FR-N-Decl`: a local declared as one variant takes no other.
+    if vars.annotated.contains(v) && el_convert::another_variant(e, el_types::base(o.tp), el_types::base(was)) {
+      el_convert::reject_retype(e, vars, v, was, el_types::unrewritten(o.tp), e.at);
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     // (`@FR-B-Scope`: the literal was built into the ended binding's variable before the split,
     // as Rust's value is parsed before it; the build is renamed onto the new binding.)
     if ended_bind >= 0 && ended_bind == v {

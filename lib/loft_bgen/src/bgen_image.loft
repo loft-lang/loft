@@ -10,6 +10,7 @@
 // each one's length, once with every start known.
 // Its `par` workers' facts are the parallel runtime's (`@I72`), its generators' the coroutine
 // runtime's (`@I84`).
+use component_rows;
 use ir;
 use own;
 use binds;
@@ -354,7 +355,7 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     }
   }
   if def_nr < 0 {
-    return "";
+    return component_call(b, name);
   }
   def = b.data.definitions[def_nr]!;
   if def.c_sig == "" || !bgen::body_null(def) {
@@ -384,6 +385,31 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     "{if r.signed { "s" } else { "u" }}{r.bits}"
   };
   "{def.c_symbol};{args};{ret};{c_slot_letter(def.returned[0] ?? ir::TyVoid)}"
+}
+
+// The native `name` of a component loft ships, as the interpreter calls it, "" for any other:
+// `symbol;arguments;n;loft answer;component`.
+fn component_call(b: ir::Bundle, name: text) -> text {
+  for d in b.data.definitions {
+    if d.native != name {
+      continue;
+    }
+    at = component_rows::row_of(b, d#index);
+    if at < 0 {
+      continue;
+    }
+    args = "";
+    for a in d.attributes {
+      if !own::attr_label(a).starts_with("__") && !a.name.starts_with("#") {
+        args += match bgen::base(a.typedef[0] ?? ir::TyVoid) {
+          TyVector { inner: _, dep: _ } => "v",
+          _ => c_slot_letter(bgen::base(a.typedef[0] ?? ir::TyVoid)),
+        };
+      }
+    }
+    return "{name};{args};n;{c_slot_letter(bgen::base(d.returned[0] ?? ir::TyVoid))};{b.c_libraries[at]!.name}";
+  }
+  ""
 }
 
 fn trace_name_of(d: ir::Definition) -> text {

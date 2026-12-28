@@ -614,9 +614,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       callable = cgen_unit::per_file_roots(b, st, mi, main.source);
       seed = cgen_link::read_seed();
       seeded = cgen_link::seeded_functions(b, dups, st.per_file, seed);
-      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), max_depth, keep)
+      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b, st, [mi]), type_name_table(b.types), max_depth, keep)
     } else {
-      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b), type_name_table(b.types), max_depth)
+      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b, st, [mi]), type_name_table(b.types), max_depth)
     };
     if a.refused != "" {
       return refuse(a.refused);
@@ -640,7 +640,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   decls = "";
   bodies = "";
   empty_function(b, main, decls, bodies);
-  written = "{cgen_clibs::tables(b)}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
+  written = "{cgen_clibs::tables(b, st, [])}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
   prog_empty = cgen_tidy::tidy_unit(written);
   cgen_wide_ledger::write(b, [mi], "{RUNTIME_END}{prog_empty}");
   out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_empty}";
@@ -720,9 +720,9 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
     callable = [for c in cgen_unit::per_file_roots(b, st, -1, own_src) if !tests.contains(c) { c }];
     seed = cgen_link::read_seed();
     seeded = [for s in cgen_link::seeded_functions(b, dups, st.per_file, seed) if !tests.contains(s) { s }];
-    cgen_unit::emit_per_file(b, st, tests, callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH, keep)
+    cgen_unit::emit_per_file(b, st, tests, callable, seeded, seed, cgen_clibs::tables(b, st, tests), type_name_table(b.types), MAX_CALL_DEPTH, keep)
   } else {
-    cgen_unit::assemble_roots_placed(b, st, split, tests, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH)
+    cgen_unit::assemble_roots_placed(b, st, split, tests, cgen_clibs::tables(b, st, tests), type_name_table(b.types), MAX_CALL_DEPTH)
   };
   if a.refused != "" {
     return refuse(a.refused);
@@ -839,7 +839,7 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
     if len(roots) == 0 {
       return "";
     }
-    a = cgen_unit::assemble_roots(b, roots, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH);
+    a = cgen_unit::assemble_roots(b, roots, cgen_clibs::tables(b, per_file::empty_placed_state(), roots), type_name_table(b.types), MAX_CALL_DEPTH);
     return if a.refused == "" { "{a.tables}\n" } else { "[refused]\tunit\t{a.refused}\n" };
   }
   if name == "writes" {

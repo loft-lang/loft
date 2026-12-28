@@ -48,7 +48,7 @@ fn times(whole: text, part: text) -> integer { len(whole.split_text(part)) - 1 }
 
 const LOOP = "fn main() {{\n  total = 0;\n  for i in 0..4 {{\n    k = i + 1;\n    step = k * 10;\n    total = total + step;\n  }}\n  assert(total == 100, \"loop\")\n}}\n";
 
-const KINDS = "enum Hue {{ Red, Green }}\nenum Shape {{ Dot, Box {{ w: integer }} }}\nstruct In {{ v: integer }}\nstruct Pt {{ x: integer, y: integer, name: text, inner: In }}\nstruct Row {{ key: text, n: integer }}\nstruct Tab {{ rows: hash<Row[key]> }}\nfn adds(p: Pt) -> integer {{ p.x + p.y + p.inner.v }}\nfn main() {{\n  n = 7;\n  f = 1.0;\n  t = \"a{{n}}b\";\n  h = Green;\n  s = Box {{ w: 3 }};\n  p = Pt {{ x: 1, y: 2, name: \"p\", inner: In {{ v: 4 }} }};\n  v = [10, 20, 30];\n  tab = Tab {{ rows: [] }};\n  tab.rows += [Row {{ key: \"one\", n: 1 }}];\n  small: u8 = 9;\n  no: integer? = null;\n  got = \"{{n}} {{f}} {{t}} {{h}} {{s}} {{adds(p)}} {{p.name}} {{v}} {{tab.rows[\"one\"]?.n ?? 0}} {{small}} {{no ?? 5}}\";\n  print(got);\n  n += 1;\n}}\n";
+const KINDS = "enum Hue {{ Red, Green }}\nenum Shape {{ Dot, Box {{ w: integer }} }}\nstruct In {{ v: integer }}\nstruct Pt {{ x: integer, y: integer, name: text, inner: In }}\nstruct Row {{ key: text, n: integer }}\nstruct Tab {{ rows: hash<Row[key]> }}\nfn adds(p: Pt) -> integer {{ p.x + p.y + p.inner.v }}\nfn main() {{\n  n = 7;\n  f = 1.0;\n  t = \"a{{n}}b\";\n  h = Green;\n  s: Shape = Box {{ w: 3 }};\n  own = Box {{ w: 6 }};\n  p = Pt {{ x: 1, y: 2, name: \"p\", inner: In {{ v: 4 }} }};\n  v = [10, 20, 30];\n  tab = Tab {{ rows: [] }};\n  tab.rows += [Row {{ key: \"one\", n: 1 }}];\n  small: u8 = 9;\n  no: integer? = null;\n  got = \"{{n}} {{f}} {{t}} {{h}} {{s}} {{adds(p)}} {{p.name}} {{v}} {{tab.rows[\"one\"]?.n ?? 0}} {{small}} {{no ?? 5}}\";\n  print(got);\n  n += 1;\n}}\n";
 const BUMP = "struct Counter {{ n: integer }}\nfn bump(c: Counter) -> integer {{\n  c.n = c.n + 1;\n  c.n = c.n + 10;\n  c.n\n}}\nfn main() {{\n  c = Counter {{ n: 5 }};\n  r = bump(c);\n  assert(r == 16, \"{{r}}\");\n}}\n";
 const HEAP = "struct Pt {{ x: integer, y: integer }}\n\nfn bump(p: Pt) -> integer {{\n  inner = p.x + 1;\n  return inner;\n}}\n\nfn main() {{\n  pt = Pt {{ x: 5, y: 6 }};\n  a = bump(pt);\n  b = pt.x + a;\n  assert(b > 0, \"ok\")\n}}\n";
 const SMALL = "enum Col {{ Red, Blue }}\nstruct Tree {{ key: integer, left: Tree? }}\nstruct Row {{ k: integer }}\nfn add(a: integer, b: integer) -> integer {{\n  a + b\n}}\nfn pick(b: boolean) -> integer {{\n  if b {{ 111 }} else {{ 222 }}\n}}\nfn same(n: integer) -> integer {{\n  n\n}}\nfn depth(t: Tree) -> integer {{\n  m = t.key;\n  m * 0 + t.key + t.left!.key\n}}\nfn absent() -> integer {{\n  ni: integer? = null; vi: integer? = 42;\n  nc: character? = null; vc: character? = 'x';\n  nt: text? = null; et: text? = \"\";\n  ne: Col? = null; low: integer? = -9223372036854775807;\n  all = \"{{ni ?? 0}}{{vi ?? 0}}{{nc ?? '?'}}{{vc ?? '?'}}{{nt ?? \"\"}}{{et ?? \"\"}}{{ne ?? Red}}{{low ?? 0}}\";\n  size(all)\n}}\nfn upper(seed: text) -> text {{\n  s = seed;\n  a = s.to_uppercase();\n  b = a;\n  \"{{s}}{{a}}{{b}}\"\n}}\nfn main() {{\n  println(\"{{add(40, 2)}} {{pick(true)}} {{same(7)}}\");\n  println(\"{{depth(Tree {{ key: 1, left: Tree {{ key: 2 }} }})}}\");\n  println(\"{{absent()}} {{upper(\"world\")}}\");\n}}\n";
@@ -90,12 +90,13 @@ fn test_a_frame_shows_what_it_holds() {
 }
 
 fn test_a_value_of_every_kind() {
-  o = drive(KINDS, 20, ["p", "p.inner", "v", "v[1]", "s", "h", "adds(p)", "t", "small", "no", "f", "h == Red"]);
+  o = drive(KINDS, 21, ["p", "p.inner", "v", "v[1]", "s", "h", "adds(p)", "t", "small", "no", "f", "h == Red"]);
   has(o, "n = 7");
   has(o, "f = 1.0");
   has(o, "t = \"a7b\"");
   has(o, "h = Hue.Green");
-  has(o, "s = Box{{w:3}}");
+  has(o, "s = Shape.Box {{w:3}}");
+  has(o, "own = Box{{w:6}}");
   has(o, "p = Pt{{x:1,y:2,name:\"p\",inner:In{{v:4}}}}");
   has(o, "v = [10,20,30]");
   has(o, "small = 9");
@@ -109,14 +110,14 @@ fn test_a_value_of_every_kind() {
 }
 
 fn test_an_edit_is_what_the_program_goes_on_with() {
-  o = drive(KINDS, 20, ["n = 70", "f = 2.5", "t = \"x{{n}}\"", "h = Red", "p.x = 100", "p.inner.v = 1000", "v[1] = 21", "small = 200", "no = 6", ":next"]);
+  o = drive(KINDS, 21, ["n = 70", "f = 2.5", "t = \"x{{n}}\"", "h = Red", "p.x = 100", "p.inner.v = 1000", "v[1] = 21", "small = 200", "no = 6", ":next"]);
   hasnt(o, "couldn't");
   has(o, "got = \"70 2.5 x70 Red Box {{w:3}} 1102 p [10,21,30] 1 200 6\"");
 }
 
 // Nothing is written, and there is nothing to take back.
 fn test_an_edit_that_cannot_be_made() {
-  o = drive(KINDS, 20, ["n = \"a\"", "p.nope = 1", "v[9] = 1", "nope = 1", "h = Blue", "n = null", ":undo"]);
+  o = drive(KINDS, 21, ["n = \"a\"", "p.nope = 1", "v[9] = 1", "nope = 1", "h = Blue", "n = null", ":undo"]);
   assert(times(o, "couldn't set") == 6, o);
   has(o, "no edits to undo at this pause");
 }
@@ -142,10 +143,14 @@ fn takes_more() -> boolean { !drive(CALLS, 5, [":break f"]).contains("couldn't e
 
 fn test_an_edit_of_a_text_field_and_of_a_variant() {
   if !takes_more() { return; }
-  o = drive(KINDS, 20, ["p.name = \"q\"", "s = Dot", "t = \"x\\\"{{n}}\"", ":next", "got", "tab.rows", "f / 2.0"]);
-  has(o, "x\\\"7 Green Dot 7 q [10,20,30]");
+  o = drive(KINDS, 21, ["p.name = \"q\"", "s = Dot", "v[n - 5] = 31", "t = \"x\\\"{{n}}\"", ":next", "got", "tab.rows", "f / 2.0"]);
+  has(o, "x\\\"7 Green Dot {{}} 7 q [10,20,31]");
   has(o, "= [Row{{key:\"one\",n:1}}]");
   has(o, "= 0.5");
+  // A local that is one variant by its own type takes no other.
+  o = drive(KINDS, 21, ["own = Dot", "own"]);
+  assert(times(o, "couldn't set `own`") == 1, o);
+  has(o, "= Box{{w:6}}");
 }
 
 // One that cannot be answered stops, and says so once: passing by would be a break that never fires.
@@ -157,7 +162,7 @@ fn test_a_condition_decides() {
   no = drive(LOOP, 2, [":break 6 if total == 999", ":continue"]);
   assert(times(no, "paused") == 1, no);
   hasnt(no, "cannot be evaluated");
-  bad = drive(LOOP, 2, [":break 6 if k == 2", ":continue"]);
+  bad = drive(LOOP, 2, [":break 6 if nope == 2", ":continue"]);
   assert(times(bad, "paused in main") == 2, bad);
   has(bad, "cannot be evaluated");
   one = drive(CALLS, 5, [":break f if n == 3", ":continue", "n", ":continue"]);
@@ -274,14 +279,14 @@ fn test_absent_values() {
 }
 
 fn test_an_edit_inside_a_record_of_its_own_type() {
-  o = drive(SMALL, 14, ["t.left.key = 9", "t.nope.key = 1", "t.left.nope = 1", "m.key = 1", ":continue"]);
+  o = drive(SMALL, 15, ["t.left.key = 9", "t.nope.key = 1", "t.left.nope = 1", "m.key = 1", ":continue"]);
   has(o, "left:Tree{{key:9");
   has(o, "\n= 10\n");
   assert(times(o, "couldn't set") == 3, o);
 }
 
 fn test_an_edit_of_an_element_that_cannot_be_made() {
-  o = drive(KINDS, 20, ["v[-1] = 9", "n[0] = 9", "v[0] = \"a\"", "v[0] = 42", ":next"]);
+  o = drive(KINDS, 21, ["v[-4] = 9", "n[0] = 9", "v[0] = \"a\"", "v[0] = 42", ":next"]);
   assert(times(o, "couldn't") == 3, o);
   has(o, "[42,20,30] 1 9 5\"");
 }

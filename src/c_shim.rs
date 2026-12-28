@@ -51,6 +51,8 @@ const CRT_RUNTIME_HEADERS: &[(&str, &str)] = &[
     ("loft_crt.h", include_str!("c/loft_crt.h")),
     ("loft_cx.h", include_str!("c/loft_cx.h")),
     ("loft_engine.h", include_str!("c/loft_engine.h")),
+    ("loft_ffi.h", include_str!("../loft-ffi/include/loft_ffi.h")),
+    ("loft_ffi_host.h", include_str!("c/loft_ffi_host.h")),
     ("loft_hash.h", include_str!("c/loft_hash.h")),
     ("loft_https.h", include_str!("c/loft_https.h")),
     ("loft_image.h", include_str!("c/loft_image.h")),

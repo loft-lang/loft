@@ -11,7 +11,10 @@
 // program where to open an optional library.
 
 use ir;
+use component_rows;
 use binds;
+use opt_names;
+use per_file;
 use c_signature;
 use cgen::(Cx);
 use cgen_w::*;
@@ -245,11 +248,24 @@ fn lazy_pkg(b: ir::Bundle, pkg: text) -> boolean {
   false
 }
 
+// The components whose functions a unit of `roots` calls (`Cx.ffi_libs`): only those are opened at its start.
+fn called_components(b: ir::Bundle, st: per_file::PlacedState, roots: vector<integer>) -> vector<ir::ImageCLib> {
+  hit: vector<boolean> = [for c in b.c_libraries { false }];
+  if len([for c in b.c_libraries if component_rows::is_row(c) { 1 }]) > 0 {
+    reached = opt_names::reachable_functions_placed(b, st, roots);
+    for d in 0..len(b.data.definitions) {
+      at = if reached[d] ?? false { component_rows::row_of(b, d) } else { -1 };
+      if at >= 0 { hit[at] = true; }
+    }
+  }
+  [for l in b.c_libraries if hit[l#index]! { l }]
+}
+
 // `c_libraries`: the unit's tables of the program's C libraries and the link lines the C
 // compiler driver reads (`/* link: */`, `/* bound: */`, a shim's sources and archive) — and
 // `tests/c_emit.rs` reads the link lines.
 #long "inherited"
-pub fn tables(b: ir::Bundle) -> text {
+pub fn tables(b: ir::Bundle, st: per_file::PlacedState, roots: vector<integer>) -> text {
   out = "";
   links: vector<text> = [];
   carried: vector<text> = [];
@@ -257,7 +273,7 @@ pub fn tables(b: ir::Bundle) -> text {
   optional: vector<text> = [];
   bound: vector<text> = [];
   for lib in b.c_libraries {
-    if lib.shim != "" {
+    if lib.shim != "" || component_rows::is_row(lib) {
       continue;
     }
     if lib.optional {
@@ -297,7 +313,7 @@ pub fn tables(b: ir::Bundle) -> text {
   none4 = "{{ 0, 0, 0, 0 }}";
   out += "static const loft_c_optlib loft_coptlibs[] = {{ {if len(optional) == 0 { none4 } else { optional.join(", ") }} }};\nstatic const uint32_t loft_ncoptlibs = {len(optional)};\n";
   rows: vector<text> = [];
-  for lib in b.c_libraries {
+  for lib in [for l in b.c_libraries if !component_rows::is_row(l) { l }] + called_components(b, st, roots) {
     if !lib.optional && lib.shipped != "" {
       rows += ["{{ {c_string(lib.package)}, {c_string(lib.version)}, {c_string(file_name(lib.shipped))}, {if lib.shim != "" { 1 } else { 0 }} }}"];
     }
@@ -330,6 +346,9 @@ pub fn tables(b: ir::Bundle) -> text {
   out += "static const char *const *const loft_clibsyms[] = {{ {if len(tabs) == 0 { "0" } else { tabs.join(", ") }} }};\n";
   out += "static const char *const loft_clibs[] = {{ {if len(carried) == 0 { "0" } else { carried.join(", ") }} }};\nstatic const uint32_t loft_nclibs = {len(carried)};\n";
   for lib in b.c_libraries {
+    if component_rows::is_row(lib) {
+      continue;
+    }
     if lib.shim == "" {
       out += "/* `#c` library {lib.name} (package {lib.pkg_dir}) */\n";
     } else if lib.archive != "" {
@@ -427,10 +446,11 @@ pub fn in_binary(native: text) -> text {
   }
 }
 
-// Is `d` a native of loft's binary the unit forwards to its runtime (`forwarded_native`)?
+// Is `d` a native the unit forwards: to its runtime, loft's binary has it too (`forwarded_native`), or to a
+// component loft ships (`library_native`)?
 pub fn is_forwarded(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  (len(def.code) == 0 || def.code[0]! == NdNull) && def.native != "" && (in_binary(def.native) != "" || cgen_page::serves(b, d))
+  (len(def.code) == 0 || def.code[0]! == NdNull) && def.native != "" && (in_binary(def.native) != "" || cgen_page::serves(b, d) || component_rows::row_of(b, d) >= 0)
 }
 
 // `forwarded_native`: a one-line forward to the runtime, `static inline`.
@@ -442,6 +462,9 @@ pub fn forwarded(x: Cx, d: integer) -> Written {
   ret = if len(def.returned) == 0 { "void" } else { cgen_types::ctype(def.returned[0]!) ?? "" };
   if ret == "" || held(ret) == "" {
     return Written { text: "", refused: "a native whose result has no C shape" };
+  }
+  if in_binary(def.native) == "" {
+    return component_native(x, d, ret);
   }
   params: vector<text> = [];
   args: vector<text> = [];
@@ -467,4 +490,118 @@ pub fn forwarded(x: Cx, d: integer) -> Written {
   call = "{in_binary(def.native)}({cx_args(args)})";
   body = if ret == "void" { "    {call};\n" } else { "    return {call};\n" };
   Written { text: body, refused: "", name: cgen_names::c_name(x.b, x.dups, d), ret: held(ret), list: cx_params(params), storage: "static inline" }
+}
+
+// `library_native`: a function of a component loft ships, a body that resolves the component's typed symbol
+// on the first call and calls it with the loft-ffi signature (`loft-ffi/include/loft_ffi.h`) behind this
+// caller's own context of the component (`loft_component_cx`).  A vector is handed over as its data record in the
+// one store the call names, a mapped file's elements copied into a store for the call.  A component that is
+// not installed is said where it is called (`unloaded_native`).
+fn component_native(x: Cx, d: integer, ret: text) -> Written {
+  def = x.b.data.definitions[d]!;
+  row = x.b.c_libraries[component_rows::row_of(x.b, d)]!;
+  answer = binds::base(def.returned[0] ?? ir::TyVoid);
+  ffi_ret = match answer {
+    TyVoid => "void",
+    TyInteger { spec } => if spec.forced_size == 0 { "int64_t" } else { "int32_t" },
+    TyFloat => "double",
+    TySingle => "float",
+    TyBoolean => "uint8_t",
+    TyText { dep: _ } => "loft_ffi_str",
+    _ => "",
+  };
+  if ffi_ret == "" {
+    return Written { text: "", refused: "native {cgen_names::original_name(def)} (a component's answer of this type)" };
+  }
+  params: vector<text> = [];
+  types: vector<text> = ["void *"];
+  file = c_string(file_name(row.shipped));
+  path = c_string(row.shipped);
+  args: vector<text> = ["loft_component_cx(cx, {path}, {file})"];
+  vec = -1;
+  for a in def.attributes {
+    i = a#index;
+    t = a.typedef[0] ?? ir::TyVoid;
+    c = cgen_types::ctype(t) ?? "void";
+    if c == "void" || passed(c) == "" {
+      return Written { text: "", refused: "a component's parameter of no C shape" };
+    }
+    params += ["{passed(c)} a{i}"];
+    carried = true;
+    match binds::base(t) {
+      TyText { dep: _ } => {
+        types += ["const uint8_t *", "size_t"];
+        args += ["(const uint8_t *) a{i}.p", "a{i}.len"];
+      },
+      TyInteger { spec } => {
+        if spec.forced_size == 0 {
+          types += ["int64_t"];
+          args += ["a{i}"];
+        } else {
+          types += ["int32_t"];
+          args += ["(int32_t) a{i}"];
+        }
+      },
+      TyFloat => {
+        types += ["double"];
+        args += ["a{i}"];
+      },
+      TySingle => {
+        types += ["float"];
+        args += ["a{i}"];
+      },
+      TyBoolean => {
+        types += ["bool"];
+        args += ["a{i} == 1"];
+      },
+      TyVector { inner: _, dep: _ } => {
+        carried = vec < 0;
+        vec = i;
+        types += ["loft_ffi_ref"];
+        args += ["r{i}"];
+      },
+      _ => {
+        carried = false;
+      },
+    }
+    if !carried {
+      return Written { text: "", refused: "native {cgen_names::original_name(def)} (a component's parameter `{a.name}` of this type)" };
+    }
+  }
+  body = "";
+  if row.shipped == "" {
+    msg = "native function {def.native}: {row.variants}";
+    for i in 0..len(params) {
+      body += "    (void) a{i};\n";
+    }
+    body += "    loft_panic(cx, loft_lit(cx, {c_string(msg)}, {msg.size()}), loft_lit(cx, \"\", 0), 0);\n";
+    if ret != "void" {
+      body += "    {{ {held(ret)} r = {initial(ret)}; return r; }}\n";
+    }
+  } else {
+    post = "";
+    before = "";
+    if vec >= 0 {
+      types.insert(1, "loft_ffi_store");
+      args.insert(1, "loft_ffi_store_of(cx, pin)");
+      before = "    uint32_t pin = UINT32_MAX; int pminted = 0;\n    if (pin == UINT32_MAX && !loft_ffi_is_foreign(cx, a{vec})) pin = a{vec}.store_nr;\n    if (pin == UINT32_MAX) {{ pin = loft_store_new(cx); pminted = 1; }}\n";
+      before += "    loft_ffi_ref r{vec} = {{ a{vec}.store_nr, a{vec}.rec ? loft_collection_rec(cx, loft_store_of(cx, a{vec}), a{vec}.rec, a{vec}.pos) : 0, 0 }};\n";
+      before += "    uint32_t cp{vec} = loft_ffi_is_foreign(cx, a{vec}) ? loft_ffi_copy_in(cx, pin, a{vec}) : 0;\n    if (cp{vec}) r{vec} = (loft_ffi_ref) {{ (uint16_t) pin, cp{vec}, 0 }};\n";
+      post = "    int changed = 0;\n    if (cp{vec}) changed |= loft_ffi_copy_changed(cx, a{vec}, pin, cp{vec});\n    if (pminted) loft_free_ref(cx, (loft_ref) {{ (uint16_t) pin, 1, 0, 0 }});\n    else if (!cx->stores[pin].read_only) {{\n        if (cp{vec}) loft_st_delete(cx, &cx->stores[pin], cp{vec});\n    }}\n    if (changed) loft_locked_write();\n";
+    }
+    body = "    static void *fp_sym = 0;\n    {ffi_ret} (*fp)({types.join(", ")});\n    void *s_;\n    LOFT_PUB_GET(fp_sym, s_);\n    if (!s_) {{ s_ = loft_ffi_sym(cx, {path}, {file}, {c_string(def.native)}); LOFT_PUB_SET(fp_sym, s_); }}\n    memcpy(&fp, &s_, sizeof fp);\n{before}";
+    call = "fp({args.join(", ")})";
+    body += if ffi_ret == "void" {
+      "    {call};\n{post}"
+    } else if ffi_ret == "loft_ffi_str" {
+      "    loft_ffi_str t = {call};\n{post}    return loft_text_own(cx, loft_lit(cx, t.ptr ? (const char *) t.ptr : \"\", t.len));\n"
+    } else if ffi_ret == "int32_t" {
+      "    int32_t r = {call};\n{post}    return r == INT32_MIN ? INT64_MIN : (int64_t) r;\n"
+    } else if post == "" {
+      "    return {call};\n"
+    } else {
+      "    {ffi_ret} r = {call};\n{post}    return r;\n"
+    };
+  }
+  Written { text: body, refused: "", name: cgen_names::c_name(x.b, x.dups, d), ret: held(ret), list: cx_params(params), storage: "static" }
 }

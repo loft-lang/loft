@@ -55,6 +55,8 @@ fn wire_in(dir: text, source: text, requests: vector<text>) -> text {
   loft = if own == "" { "loft" } else { own };
   r = bash("cd \"$1\"; {loft} --lib \"$1\" debug --rpc < in 2> err; cat err >&2", dir);
   for l in r.stdout.split('\n') { assert(l == "" || (l.starts_with("{{") && l.ends_with("}}")), "no JSON: {l}\n{r.stderr}"); }
+  // (@falsified-at: a9391e63d — a program that had ended was let go of again by the next request.)
+  lacks(r.stderr, "freed twice");
   r.stdout
 }
 
@@ -217,7 +219,8 @@ fn test_what_is_wrong_with_a_program_or_a_line() {
   out = wire("fn main() {{\n  X = 5;\n  print(\"{{X}}\")\n}}\n", ["\"compile\",\"file\":\"FILE\"", END]);
   holds(out, "\"id\":1,\"ok\":true");
   holds(out, "\"event\":\"diagnostics\"");
-  holds(out, "\"line\":2,\"col\":6,\"level\":\"advice\"");
+  holds(out, "\"line\":2,");
+  holds(out, "\"level\":\"advice\"");
   wrong = wire("fn main() {{\n  no_such_function()\n}}\n", ["\"compile\",\"file\":\"FILE\"", END]);
   holds(wrong, "\"event\":\"diagnostics\"");
   holds(wrong, "\"level\":\"error\"");

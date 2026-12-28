@@ -12,8 +12,11 @@ use ir;
 use crt;
 use diagnostics;
 use lil_debug;
+use lil_manifest;
 use lil_session;
+use lil_shim;
 use lil_test_run;
+use process;
 
 // A break point as it was asked for: it is set again in each run.
 struct Asked { file: text, line: integer, condition: text, log: vector<text>, stop: boolean }
@@ -37,13 +40,21 @@ pub struct Engine {
   pub came_back: boolean,
   // Whether messages are read while the program runs (`lil_debug::Session.listening`).
   pub listening: boolean,
+  // The one file that may be written, "" for none.
+  pub editable: text,
+  // The program that was started to run beside this one, the file it writes to and how much of that was
+  // handed over, and the file in which it describes its world.
+  game: process::Process?,
+  heard_in: text,
+  handed: integer,
+  world: text,
 }
 
 const DEPTH = 200;
 
 pub fn begin(std: ir::Bundle, libs: vector<text>, project: text) -> Engine {
   _ = crt::hold_output();
-  Engine { std: std, libs: libs, project: project, file: "", ses: null, fresh: false, breaks: [], enters: [], depth: 0, prompt: null, note: "", came_back: false, listening: false }
+  Engine { std: std, libs: libs, project: project, file: "", ses: null, fresh: false, breaks: [], enters: [], depth: 0, prompt: null, note: "", came_back: false, listening: false, editable: "", game: null, heard_in: "", handed: 0, world: "" }
 }
 
 // ── What is said ──
@@ -211,7 +222,9 @@ fn found(at: text, all: const vector<diagnostics::DiagEntry>) -> text {
 fn compile(e: Engine, id: integer, at: text) -> vector<text> {
   src = file(lil_test_run::canonical_path(at)).content();
   if src == null { return [no(id, "cannot read file: {at}")]; }
-  read = lil_test_run::read_in_memory(e.std, src!, at, e.libs, e.project, telling: true);
+  running = running_world(e);
+  read = lil_test_run::read_in_memory(e.std, src!, at, e.libs, e.project, telling: true, world: running);
+  if running != "" { _ = delete(running); }
   [yes(id, ""), found(at, read.diags.entries)]
 }
 
@@ -262,31 +275,162 @@ fn line_of(src: text, name: text) -> integer {
   1
 }
 
-fn tests(e: Engine, id: integer, at: text) -> vector<text> {
-  path = lil_test_run::canonical_path(at);
-  src = file(path).content();
-  if src == null { return [no(id, "cannot read file: {at}")]; }
+// Runs the tests of the file at `path`: an event for each, named with `group` where there are more files.
+fn run_tests(e: Engine, path: text, src: text, libs: vector<text>, group: text, passed: &integer, failed: &integer) -> vector<text> {
   bases: vector<lil_test_run::TestBaseSlot> = [];
-  rep = lil_test_run::run_pure_file(e.std, path, e.libs, e.project, false, bases);
+  rep = lil_test_run::run_pure_file(e.std, path, libs, e.project, false, bases);
   _ = crt::held_output();
-  out = [yes(id, "")];
-  passed = 0;
-  failed = 0;
+  of = if group == "" { "" } else { ",\"file\":{said(group)}" };
+  out: vector<text> = [];
   for t in rep.outcomes {
     if t.ignored { continue; }
     if t.passed { passed += 1; } else { failed += 1; }
     said_why = said(if t.message == "" { "runtime error" } else { t.message });
     why_not = if t.passed { "" } else { ",\"message\":{said_why}" };
-    out += [event("testResult", "\"name\":{said(t.fn_name)},\"passed\":{t.passed},\"line\":{line_of(src!, t.fn_name)}{why_not}")];
+    out += [event("testResult", "\"name\":{said(t.fn_name)},\"passed\":{t.passed},\"line\":{line_of(src, t.fn_name)}{of}{why_not}")];
   }
   if len(rep.outcomes) == 0 && rep.failed + rep.stop_code > 0 {
-    failed = 1;
+    failed += 1;
     first = if len(rep.found) > 0 { rep.found[0]!.line } else { 1 };
     why = if len(rep.found) > 0 { [for d in rep.found if d.level >= diagnostics::DG_ERROR { diagnostics::to_compact(d) }].join("; ") } else { rep.stop_reason };
-    out += [event("testResult", "\"name\":\"(compile)\",\"passed\":false,\"line\":{first},\"message\":{said(why)}")];
+    out += [event("testResult", "\"name\":\"(compile)\",\"passed\":false,\"line\":{first}{of},\"message\":{said(why)}")];
   }
-  out += [event("testSummary", "\"passed\":{passed},\"failed\":{failed}")];
   out
+}
+
+fn tests(e: Engine, id: integer, at: text) -> vector<text> {
+  path = lil_test_run::canonical_path(at);
+  src = file(path).content();
+  if src == null { return [no(id, "cannot read file: {at}")]; }
+  passed = 0;
+  failed = 0;
+  told = run_tests(e, path, src!, e.libs, "", passed, failed);
+  [yes(id, "")] + told + [event("testSummary", "\"passed\":{passed},\"failed\":{failed}")]
+}
+
+// The tests of the package that holds `at`: each file in its `tests/`, by name.  A package says of itself
+// that it is one (`loft.toml`); none is guessed.
+fn suite(e: Engine, id: integer, at: text) -> vector<text> {
+  root = lil_test_run::parent_dir(lil_test_run::canonical_path(at));
+  #ends "a directory is left for the one that holds it, and the first is in none"
+  while !exists("{root}/loft.toml") {
+    above = lil_test_run::parent_dir(root);
+    if root == "" || above == root { return [no(id, "no loft.toml found upward from {at} — runSuite needs a package")]; }
+    root = above;
+  }
+  if !is_dir("{root}/tests") { return [no(id, "package {root} has no tests/ directory")]; }
+  m = lil_manifest::read(file("{root}/loft.toml").content() ?? "");
+  main_at = if m.entry == "" { "src" } else { m.entry.dir() };
+  libs = e.libs + ["{root}/{main_at}"];
+  if len(m.dependencies) > 0 { libs += [lil_test_run::parent_dir(root)]; }
+  names = [for n in list_dir("{root}/tests") ?? [] if n.to_lowercase().ends_with(".loft") { n }];
+  names.sort();
+  passed = 0;
+  failed = 0;
+  out = [yes(id, "")];
+  for n in names {
+    path = "{root}/tests/{n}";
+    out += run_tests(e, path, file(path).content() ?? "", libs, n, passed, failed);
+  }
+  out + [event("testSummary", "\"passed\":{passed},\"failed\":{failed},\"files\":{len(names)}")]
+}
+
+// The one file that is open is written, by whatever path it is named.
+fn save(e: Engine, id: integer, at: text, content: text) -> text {
+  if e.editable == "" { return no(id, "no writable workspace (server has no file sandbox)"); }
+  if crt::real_path(at) != e.editable { return no(id, "path is outside the editable file"); }
+  if file(e.editable).write(content).ok() { yes(id, "") } else { no(id, "write failed: {e.editable}") }
+}
+
+// ── A program that runs beside this one ──
+
+// A file with the world the running program described, "" when it runs no more or never did.
+fn running_world(e: Engine) -> text {
+  if e.world == "" || e.game == null || !e.game!.alive() { return ""; }
+  t = file(e.world).content() ?? "";
+  // (Its first line names the program that wrote it.)
+  cut = t.find("\n") ?? -1;
+  if !t.starts_with("loft-world pid=") || cut < 0 { return ""; }
+  at = "{e.world}.now";
+  if file(at).write(t[cut + 1..t.size()]).ok() { at } else { "" }
+}
+
+// What it wrote since this was last asked.
+fn news(e: Engine) -> text {
+  all = read_bytes(e.heard_in) ?? [];
+  if len(all) <= e.handed { return ""; }
+  // (A character may be written in two parts: the rest of it comes with the next.)
+  upto = len(all);
+  if e.game != null && e.game!.alive() {
+    back = 1;
+    #decreases 4 - back
+    while back < 4 && upto - back > e.handed && (all[upto - back]! as integer) >= 128 && (all[upto - back]! as integer) < 192 { back += 1; }
+    lead = all[upto - back]! as integer;
+    whole = if lead >= 240 { 4 } else if lead >= 224 { 3 } else if lead >= 192 { 2 } else { 1 };
+    if whole > back { upto -= back; }
+  }
+  t = text_from_bytes(all[e.handed..upto]);
+  e.handed = upto;
+  t
+}
+
+fn let_go(e: Engine) {
+  e.game = null;
+  if e.heard_in != "" { _ = delete(e.heard_in); }
+  if e.world != "" { _ = delete(e.world); }
+  e.heard_in = "";
+  e.world = "";
+}
+
+// Starts `at` as a program of its own: a loop that draws would hold up every answer here.  It is
+// interpreted, so that what is edited can be taken over while it runs; unless its environment says
+// otherwise it takes that only when asked (`hold`), and it answers a debugger that holds this one's token.
+fn launch(e: Engine, id: integer, at: text) -> text {
+  if e.game != null && e.game!.alive() { return no(id, "a game is already running — stop it first"); }
+  let_go(e);
+  base = "{temp_dir() ?? "."}/loft-serve-{now()}-{ticks()}";
+  e.heard_in = "{base}.out";
+  e.world = "{base}.dschema";
+  e.handed = 0;
+  c: process::Command = "{process::path(env_variable("LOFT_BIN") ?? lil_shim::own_program())} --interpret {process::path(at)}";
+  for l in e.libs { c.argv += ["--lib", l]; }
+  given = [["LOFT_LIVE_RELOAD", "hold"], ["LOFT_DEBUG_CONTROL", "1"], ["LOFT_LIVE_FLIP", "1"], ["LOFT_WORLD_LAYOUT_OUT", e.world], ["LOFT_DEBUG_TOKEN", crt::debug_token()]];
+  ours = [for g in given { g#index >= 3 || env_variable(g[0]!) == null }];
+  before = [for g in given { env_variable(g[0]!) ?? "" }];
+  for g in given if ours[g#index]! { crt::set_env(g[0]!, g[1]!); }
+  lent = crt::lend_output(e.heard_in);
+  p = c.start();
+  if lent { crt::own_output(); }
+  for g in given if ours[g#index]! {
+    if before[g#index]! == "" { crt::unset_env(g[0]!); } else { crt::set_env(g[0]!, before[g#index]!); }
+  }
+  if p.error != "" {
+    let_go(e);
+    return no(id, "cannot launch game: {p.error}");
+  }
+  e.game = p;
+  yes(id, "")
+}
+
+fn status(e: Engine, id: integer) -> text {
+  if e.game == null { return yes(id, "\"running\":false"); }
+  // (Asked before it is read: what it wrote last is there once it has ended.)
+  over = e.game!.wait(0);
+  t = news(e);
+  told = if t == "" { "" } else { ",\"output\":{said(t)}" };
+  if !over { return yes(id, "\"running\":true{told}"); }
+  code = e.game!.code;
+  let_go(e);
+  yes(id, "\"running\":false{told},\"exit\":{code}")
+}
+
+// Ends it, with all it started.
+pub fn stop_game(e: Engine, id: integer) -> text {
+  if e.game == null { return no(id, "no game is running"); }
+  e.game!.stop();
+  t = news(e);
+  let_go(e);
+  yes(id, if t == "" { "" } else { "\"output\":{said(t)}" })
 }
 
 // ── The requests ──
@@ -363,6 +507,11 @@ pub fn drive(e: Engine, line: text, leaving: &boolean) -> vector<text> {
     "replEval" => typed(e, id, q.field("input").as_text() ?? ""),
     "compile" => compile(e, id, at),
     "runTests" => tests(e, id, at),
+    "runSuite" => suite(e, id, at),
+    "writeFile" => [save(e, id, q.field("path").as_text() ?? "", q.field("content").as_text() ?? "")],
+    "launchGame" => [launch(e, id, at)],
+    "gameStatus" => [status(e, id)],
+    "stopGame" => [stop_game(e, id)],
     "disconnect" => {
       leaving = true;
       [yes(id, "")]
@@ -380,6 +529,7 @@ pub fn heard(e: Engine) -> vector<text> {
 }
 
 pub fn finish(e: Engine) {
+  if e.game != null { _ = stop_game(e, 0); }
   if e.ses != null { lil_debug::close(e.ses!); }
 }
 

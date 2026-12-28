@@ -13,6 +13,7 @@ use lil_complete;
 use lil_debug;
 use lil_line;
 use lil_rpc;
+use lil_serve;
 use lil_session;
 use lil_test_run;
 
@@ -202,19 +203,17 @@ pub fn run_repl(std: ir::Bundle, root: text, fresh: boolean, lib_dirs: vector<te
 
 // `loft debug <file>:<line>`: `main()` run to the line, then what is typed answered while the program
 // stands still (`lil_debug`).
-pub fn run_debugger(std: ir::Bundle, args: vector<text>, lib_dirs: vector<text>, project_dir: text) -> integer {
+pub fn run_debugger(std: ir::Bundle, args: vector<text>, lib_dirs: vector<text>, project_dir: text, runtime_dir: text) -> integer {
   spec = "";
   skip = false;
   if args.contains("--rpc") { return lil_rpc::serve(std, lib_dirs, project_dir); }
+  if args.contains("--serve") { return lil_serve::run(std, args, lib_dirs, project_dir, runtime_dir); }
   for a in args {
     if skip {
       skip = false;
     } else if a == "--help" || a == "-h" {
       println("usage: loft debug <file>:<line>");
       return 0;
-    } else if a == "--serve" {
-      eprintln("loft debug {a}: not carried by this loft yet");
-      return 2;
     } else if a == "--lib" || a == "--path" || a == "--port" {
       skip = true;
     } else if !a.starts_with("-") && spec == "" {

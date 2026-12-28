@@ -113,7 +113,10 @@ fn last_line(e: el::El, n: integer) -> integer { e.p.line[max((e.p.ends[n] ?? 1)
 // The block whose own statements `first` to `last` are whole, looked for from the outside in; -1 for none.
 fn block_with(e: el::El, n: integer, first: integer, last: integer) -> integer {
   match e.p.nodes[n] {
-    SBlock { stmts } => { if len(chosen(e, stmts, first, last)) > 0 { return n; } },
+    SBlock { stmts } => {
+      // (Lines that hold one of the block's own braces are no whole statements of it.)
+      if line_of(e, n) < first && last_line(e, n) > last && len(chosen(e, stmts, first, last)) > 0 { return n; }
+    },
     _ => {}
   }
   for c in el_length::children_in(e.p, n) {

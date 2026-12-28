@@ -1,0 +1,27 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a package whose `#native` functions are a component loft ships (`[native] component = "net"`,
+// @PLN205) has a row among the program's C libraries (`Bundle.c_libraries`): `name` the component,
+// `archive` this module's mark, `shipped` the library that was found and `variants` why there is none.
+// The mark stands in `archive` since a library that is no shim has none: the image's layout is also
+// the Rust's.
+use ir;
+
+pub MARK = "component";
+
+pub fn is_row(c: const ir::ImageCLib) -> boolean { c.shim == "" && c.archive == MARK }
+
+// The row of the component that carries `d`, a `#native` function without a body, -1 for none.
+pub fn row_of(b: ir::Bundle, d: integer) -> integer {
+  def = &b.data.definitions[d]!;
+  if def.native == "" || def.c_sig != "" || len(def.code) > 0 && !(def.code[0]! is NdNull) {
+    return -1;
+  }
+  file = def.position.file;
+  for c in b.c_libraries {
+    if is_row(c) && file.starts_with("{c.pkg_dir}/") { return c#index; }
+  }
+  -1
+}

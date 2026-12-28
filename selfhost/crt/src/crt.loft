@@ -1031,6 +1031,30 @@ pub fn library(name: text, pkg: text, cands: vector<text>, syms: vector<text>, o
   c_library(name, name.size(), pkg, pkg.size(), cs, cs.size(), ss, ss.size(), optional) != 0
 }
 
+fn c_component(name: text, nl: integer, path: text, pl: integer, why: text, wl: integer);
+#c "loft_crt_component" "void(const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+
+// A component loft ships that the running program's packages name (`[native] component`): the library
+// at `path`, or "" with `why` there is none.
+pub fn component(name: text, path: text, why: text) {
+  c_component(name, name.size(), path, path.size(), why, why.size());
+}
+
+fn c_component_call(stk: integer, top: integer, sym: text, symlen: integer, name: text, nl: integer, args: text, nargs: integer, answer: text, idx: integer, ok: vector<integer>) -> integer;
+#c "loft_crt_component_call" "int64_t(int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, int64_t*, int64_t)"
+
+// `c_call` for a function of component `name`: its bridge called with this program's own context of the
+// component.  `ok[0]` -1 where the component or the function is not there (`component_why`).
+pub fn component_call(stk: integer, top: integer, sym: text, name: text, args: text, answer: text, idx: integer, ok: vector<integer>) -> integer {
+  c_component_call(stk, top, sym, sym.size(), name, name.size(), args, args.size(), answer, idx, ok)
+}
+
+fn c_component_why(name: text, nl: integer) -> text;
+#c "loft_crt_component_why" "char*(const char*, int64_t)"
+
+// Why a call of component `name` had no function to run.
+pub fn component_why(name: text) -> text { c_component_why(name, name.size()) }
+
 pub fn libraries_clear();
 #c "loft_crt_libraries_clear" "void()"
 
@@ -3197,6 +3221,13 @@ pub fn set_env(name: text, val: text) {
   c_set_env(name, name.size(), val, val.size());
 }
 
+fn c_settle_pwd();
+#c "loft_crt_settle_pwd" "void(void)"
+
+// Make `PWD` name the directory this process is in: started by another program it may still say where that
+// one was, and a relative path is made whole with it.
+pub fn settle_pwd() { c_settle_pwd(); }
+
 pub fn unset_env(name: text) {
   c_unset_env(name, name.size());
 }
@@ -3237,6 +3268,99 @@ pub fn own_file(path: text) -> boolean {
 pub fn close_file(path: text) -> boolean {
   c_close_file(path, path.size()) != 0
 }
+
+fn c_listen(port: integer, why: vector<u8>, cap: integer) -> integer;
+#c "loft_crt_listen" "int64_t(int64_t, char*, int64_t)"
+
+fn c_accept(at: integer) -> integer;
+#c "loft_crt_accept" "int64_t(int64_t)"
+
+fn c_receive(at: integer, out: vector<u8>, n: integer) -> integer;
+#c "loft_crt_receive" "int64_t(int64_t, char*, int64_t)"
+
+fn c_send(at: integer, bytes: vector<u8>, n: integer) -> integer;
+#c "loft_crt_send" "int64_t(int64_t, const char*, int64_t)"
+
+fn c_hang_up(at: integer);
+#c "loft_crt_hang_up" "void(int64_t)"
+
+fn c_debug_token(out: vector<u8>) -> integer;
+#c "loft_crt_debug_token" "int64_t(char*)"
+
+fn c_admits(head: text, n: integer) -> integer;
+#c "loft_crt_admits" "int64_t(const char*, int64_t)"
+
+fn c_accept_key(key: text, n: integer, out: vector<u8>);
+#c "loft_crt_accept_key" "void(const char*, int64_t, char*)"
+
+fn c_lend_output(path: text, plen: integer) -> integer;
+#c "loft_crt_lend_output" "int64_t(const char*, int64_t)"
+
+fn c_own_output();
+#c "loft_crt_own_output" "void()"
+
+// A socket at `port` that only this machine reaches; negative, with the reason in `why`, when there is
+// none to be had.
+pub fn listen(port: integer, why: &text) -> integer {
+  buf = room(256);
+  at = c_listen(port, buf, 256);
+  if at < 0 { why = text_from_bytes([for b in buf if b != 0 { b }]); }
+  at
+}
+
+// The next connection to it, waited for; negative when it gives none.
+pub fn accept(at: integer) -> integer { c_accept(at) }
+
+// `n` bytes of a connection, waited for; fewer only at its end.
+pub fn receive(at: integer, n: integer) -> vector<u8> {
+  if n <= 0 { return []; }
+  buf = room(n);
+  got = c_receive(at, buf, n);
+  if got == n { buf } else { buf[0..got] }
+}
+
+// Whether all of `bytes` went into the connection.
+pub fn send(at: integer, bytes: vector<u8>) -> boolean { c_send(at, bytes, len(bytes)) != 0 }
+
+pub fn hang_up(at: integer) { c_hang_up(at); }
+
+// What a request to a debugger must name (@C172): drawn once a run, or handed on in `LOFT_DEBUG_TOKEN`; ""
+// when none can be had.
+pub fn debug_token() -> text {
+  buf = room(129);
+  text_from_byte_range(buf, 0, c_debug_token(buf))
+}
+
+// Does a request that starts with the line `head` name it?
+pub fn admits(head: text) -> boolean { c_admits(head, head.size()) != 0 }
+
+// What the key of a WebSocket is answered with (RFC 6455).
+pub fn accept_key(key: text) -> text {
+  buf = room(28);
+  c_accept_key(key, key.size(), buf);
+  text_from_byte_range(buf, 0, 28)
+}
+
+// Until `own_output` all that is written, by this program and by those it starts, is added to the file
+// `path`.
+pub fn lend_output(path: text) -> boolean { c_lend_output(path, path.size()) != 0 }
+
+pub fn own_output() { c_own_output(); }
+
+fn c_real_path(path: text, plen: integer, out: vector<u8>) -> integer;
+#c "loft_crt_real_path" "int64_t(const char*, int64_t, char*)"
+
+// The file `path` leads to, past every link; "" when there is none.
+pub fn real_path(path: text) -> text {
+  buf = room(4096);
+  text_from_byte_range(buf, 0, c_real_path(path, path.size(), buf))
+}
+
+fn c_touch(path: text, plen: integer);
+#c "loft_crt_touch" "void(const char*, int64_t)"
+
+// A kept file was used now.
+pub fn touch(path: text) { c_touch(path, path.size()); }
 
 fn c_claim(path: text, plen: integer, wait_ms: integer) -> integer;
 #c "loft_crt_claim" "int64_t(const char*, int64_t, int64_t)"

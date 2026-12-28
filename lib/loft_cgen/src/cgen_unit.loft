@@ -13,6 +13,7 @@
 
 use cgen_transient;
 use ir;
+use component_rows;
 use cgen::(Cx, new_cx, STACK_OVERFLOW_HELP, source_name);
 use cgen;
 use cgen_w::*;
@@ -217,6 +218,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   engine = false;
   process = false;
   http_fetch = false;
+  // A function of a component loft ships is called through the loft-ffi ABI.
+  bound = false;
   for d in b.data.definitions {
     if !(reached[d#index] ?? false) {
       continue;
@@ -231,6 +234,10 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     }
     if rt == "loft_kernel_http_fetch" {
       http_fetch = true;
+    }
+    if rt == "" && !bound {
+      at = component_rows::row_of(b, d#index);
+      bound = at >= 0 && b.c_libraries[at]!.shipped != "";
     }
     // Asked apart from the chain below: these live in `02_files.loft`, whose branch takes
     // every function of that file.
@@ -336,7 +343,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   if http_fetch && !fetches && b.tls_lines != "" {
     json += b.tls_lines;
   }
-  if split {
+  if split || bound {
     json += "#define LOFT_FFI 1\n";
   }
   depth = if max_depth <= 0 || ir::shipped_units() { "" } else { "#define LOFT_MAX_CALL_DEPTH {max_depth}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n" };

@@ -338,20 +338,26 @@ fn add(out: &vector<Offer>, label: text, kind: integer, detail: text) {
   if len([for o in out if o.label == label { 1 }]) == 0 { out += [Offer { label: label, kind: kind, detail: detail }]; }
 }
 
-pub fn offers(e: el::El, lines: const vector<text>, line: integer, col: integer) -> vector<Offer> {
-  cs = [for c in lines[line - 1] ?? "" { c }];
-  end = min(max(col - 1, 0), len(cs));
-  from = end;
+// Where the word begins that is under way at column `col` of `l`.
+fn begun_at(l: text, col: integer) -> integer {
+  cs = [for c in l { c }];
+  from = min(max(col - 1, 0), len(cs));
   #decreases from
   while from > 0 && in_word(cs[from - 1]!) { from -= 1; }
+  from
+}
+
+// The dot that word stands behind, where a name stands before it; -1 for none.
+pub fn after_dot(l: text, col: integer) -> integer {
+  from = begun_at(l, col);
+  if from > 1 && l.char_slice(from - 1, from) == "." && begun_at(l, from) < from - 1 { from - 1 } else { -1 }
+}
+
+pub fn offers(e: el::El, lines: const vector<text>, line: integer, col: integer) -> vector<Offer> {
   l = lines[line - 1] ?? "";
-  if from > 1 && cs[from - 1]! == '.' {
-    r = from - 1;
-    #decreases r
-    while r > 0 && in_word(cs[r - 1]!) { r -= 1; }
-    if r < from - 1 { return members_offered(e, l.char_slice(r, from - 1), line); }
-  }
-  names_offered(e, l.char_slice(from, end), line)
+  dot = after_dot(l, col);
+  if dot >= 0 { return members_offered(e, l.char_slice(begun_at(l, dot + 1), dot), line); }
+  names_offered(e, l.char_slice(begun_at(l, col), min(max(col - 1, 0), l.len())), line)
 }
 
 // ── The type a local was given ──

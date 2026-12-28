@@ -108,6 +108,30 @@ fn look(s: Server, uri: text) {
   s.current = uri;
 }
 
+// The same where the text does not parse, as it does not behind a dot nothing is written after yet: read
+// without that dot and what is begun behind it, the statement ended there if need be; and where that is
+// not enough, without the dot at the end of any other line, which is as unfinished.  What is offered
+// is asked of this reading; anything else reads the document again.
+fn look_past(s: Server, uri: text, lines: const vector<text>, line: integer, col: integer) {
+  l = lines[line - 1] ?? "";
+  begun = lang_buffer::after_dot(l, col);
+  if begun < 0 { return; }
+  for k in 0..4 {
+    end = if k % 2 == 0 { "" } else { ";" };
+    mended = "{l.char_slice(0, begun)}{end}{l.char_slice(min(max(col - 1, 0), l.len()), l.len())}";
+    whole = [for one in lines { if one#index == line - 1 { mended } else if k >= 2 { undotted(one) } else { one } }];
+    s.read = lil_test_run::read_in_memory(s.std, whole.join("\n"), lang_workspace::path_of(uri), s.libs, s.project, telling: true);
+    s.seen = [];
+    s.current = "";
+    if s.read!.tree >= 0 { return; }
+  }
+}
+
+fn undotted(l: text) -> text {
+  t = l.trim_end();
+  if t.ends_with(".") && !t.ends_with("..") && !t.contains("//") { "{t[0..t.size() - 1]};" } else { l }
+}
+
 fn overlays(s: Server) -> vector<lang_workspace::Open> { [for d in s.documents { lang_workspace::Open { file: lil_test_run::canonical_path(lang_workspace::path_of(d.uri)), source: d.source } }] }
 
 // ── What is wrong with a document ──
@@ -228,6 +252,7 @@ fn offers(s: Server, uri: text, line: integer, col: integer) -> text {
     return listed([for o in lang_tags::offers(s.tags, tag) { "{{\"label\":{said(o.label)},\"kind\":{o.kind},\"detail\":{said(o.detail)}}}" }]);
   }
   look(s, uri);
+  if s.read!.tree < 0 { look_past(s, uri, lines, line, col); }
   listed([for o in lang_buffer::offers(s.read!, lines, line, col) { "{{\"label\":{said(o.label)},\"kind\":{o.kind},\"detail\":{said(o.detail)},\"data\":{{\"uri\":{said(uri)}}}}}" }])
 }
 

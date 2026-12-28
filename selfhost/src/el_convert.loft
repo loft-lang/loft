@@ -1349,7 +1349,7 @@ pub fn apart(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
   if hk >= 3 && hk <= 5 {
     hd = declared_of(e, hb);
     wd = declared_of(e, wb);
-    return hd >= 0 && wd >= 0 && hd != wd;
+    return hd >= 0 && wd >= 0 && (hd != wd || another_variant(e, hb, wb));
   }
   if hk == 6 {
     ht = tuple_members(e, hb);
@@ -1360,6 +1360,16 @@ pub fn apart(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
     return match hb { TyVector { inner: hi } => match wb { TyVector { inner: wi } => apart(e, hi, wi), _ => false }, _ => false };
   }
   hk >= 10 && !el_types::is_equal(e, el_types::without_deps(hb), el_types::without_deps(wb))
+}
+
+// A place declared as one variant of an enum holds that variant alone: a value of the whole enum, or of
+// another variant, is not one.
+pub fn another_variant(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
+  w = match want { TyReference { n } => n, _ => return false };
+  if el::def(e, w).def_type != el::DT_ENUM_VALUE {
+    return false;
+  }
+  match have { TyReference { n } => n != w, TyEnum { n: _ } => true, _ => false }
 }
 
 // Two scalars with no conversion from the one to the other, as members of a tuple: nothing asks them

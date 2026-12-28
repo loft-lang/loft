@@ -181,6 +181,63 @@ pub fn statements(content: text) -> vector<text> {
   out
 }
 
+pub struct Fault { pub line: integer, pub col: integer, pub message: text }
+
+// Why a package with a native library of its own is refused, and what to write instead (`RUST_NATIVE_REFUSED`).
+pub const NATIVE_REFUSED = "a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = \"c/<file>.c\"` and bind each function with a `#c` declaration in the package's loft source";
+const NO_ESCAPE = "a backslash in a loft.toml string starts an escape, and this one is not an escape; write a path with `/` (Windows accepts it), or double the backslash";
+
+// The backslash of `line` that starts no escape, by its place in it; -1 for none.
+fn stray_backslash(line: text) -> integer {
+  quoted = false;
+  i = 0;
+  end = before_comment(line);
+  #decreases end - i
+  while i < end {
+    c = line.byte_at(i);
+    if quoted && c == 92 {
+      if i + 1 < size(line) && !"\"'\\`trn0xu".contains(line[i + 1..i + 2]) { return i; }
+      i += 1;
+    } else if c == 34 {
+      quoted = !quoted;
+    }
+    i += 1;
+  }
+  -1
+}
+
+// What a `loft.toml` holds that it cannot: a string with a backslash that escapes nothing, one a line, and
+// a native library of the package's own, told where it is first declared.
+pub fn faults(content: text) -> vector<Fault> {
+  out: vector<Fault> = [];
+  table = "";
+  open = "";
+  native = Fault { line: 0, col: 0, message: NATIVE_REFUSED };
+  component = false;
+  for raw in content.split('\n') {
+    bad = stray_backslash(raw);
+    if bad >= 0 { out += [Fault { line: raw#index + 1, col: raw[0..bad].len() + 2, message: NO_ESCAPE }]; }
+    line = raw[0..before_comment(raw)].trim();
+    if open == "" && line.starts_with("[") {
+      table = line;
+      continue;
+    }
+    if open == "" {
+      key = line[0..max(line.find("=") ?? 0, 0)].trim();
+      if table == "[native]" && key == "component" { component = true; }
+      theirs = (table == "[library]" && key == "native") || (table == "[native]" && key == "crate") || (key != "" && (table == "[native.functions]" || table == "[native.wasm]"));
+      if theirs && native.line == 0 {
+        native.line = raw#index + 1;
+        native.col = raw.len() - raw.trim_start().len() + 1;
+      }
+    }
+    open = "{open} {line}";
+    if open_brackets(open) <= 0 { open = ""; }
+  }
+  if native.line > 0 && !component { out += [native]; }
+  out
+}
+
 pub fn read(content: text) -> Manifest {
   out = Manifest { name: "", version: "", entry: "", repository: "", loft: "", api_floor: "", data_floor: "", data_bridge: "", width32: false, dependencies: [], triggers: false, builders: [] };
   table = "";

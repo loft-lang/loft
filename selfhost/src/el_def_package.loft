@@ -4,6 +4,7 @@
 // @F47, @I77 — Declarations, part: a file's `use` region — the library each `use`
 // names, found beside the program, on the `--lib` path, through the package's `loft.toml`
 // and lock file or in the registry, loaded once — and the imports the region queues.
+use component_rows;
 use ir;
 use el_vp_census;
 use lex::*;
@@ -250,6 +251,9 @@ fn use_decl(e: el::El, it: integer) {
   if !el::use_exists(e, lib) {
     road = library_road(e, lib);
     if road.entry == "" {
+      for d in [for f in e.flag_lib_dirs { f }] + [for l in e.lib_dirs { l }] + [root] {
+        if d != "" { tell_faults(e, "{d}/{lib}/loft.toml"); }
+      }
       el::diag_error(e, use_at, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
       return;
     }
@@ -576,7 +580,18 @@ pub fn toml_string_list(v: text) -> vector<text> {
   lil_manifest::strings_of(v)
 }
 
-// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional-libs` of `f`'s package
+// What the package's manifest at `toml` holds that it cannot, once each (`Parser::report_manifest_errors`).
+pub fn tell_faults(e: el::El, toml: text) {
+  if !exists(toml) || e.manifests_told.contains(toml) {
+    return;
+  }
+  e.manifests_told += [toml];
+  for f in lil_manifest::faults(file(toml).content() ?? "") {
+    diagnostics::add_at(e.diags, diagnostics::DG_ERROR, f.message, toml, f.line, f.col);
+  }
+}
+
+// `Parser::register_c_libraries`: record `[c] libs`, `shim`, `optional-libs` and `[native] component` of `f`'s package
 // once per bundle so emitted C carries the same `loft_clibs` / `loft_cboundlibs` metadata as Rust.
 pub fn register_package_c_libraries(e: el::El, f: text) {
   if e.default || f == "" {
@@ -587,10 +602,12 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
     return;
   }
   toml = "{pkg_dir}/loft.toml";
+  tell_faults(e, toml);
   c_libs = toml_string_list(toml_raw(toml, "[c]", 0, "libs"));
   c_shims = toml_string_list(toml_raw(toml, "[c]", 0, "shim"));
   c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional-libs"));
-  if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 {
+  component = toml_unquote(toml_raw(toml, "[native]", 0, "component"));
+  if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 && component == "" {
     return;
   }
   for cl in e.b.c_libraries {
@@ -620,6 +637,13 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
     e.b.c_libraries += [ir::ImageCLib {
       name: "", pkg_dir: pkg_dir, optional: false, shim: join(abs_shims, "\n"),
       shipped: "", links: "", bound: "", archive: "", variants: "",
+      package: pkg_name, version: pkg_ver, export_dynamic: ""
+    }];
+  }
+  if component != "" {
+    e.b.c_libraries += [ir::ImageCLib {
+      name: component, pkg_dir: pkg_dir, optional: false, shim: "",
+      shipped: "", links: "", bound: "", archive: component_rows::MARK, variants: "",
       package: pkg_name, version: pkg_ver, export_dynamic: ""
     }];
   }
