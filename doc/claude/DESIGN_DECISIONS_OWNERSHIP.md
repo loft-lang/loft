@@ -381,8 +381,8 @@ with fills the clause does not take.
 
 **Decision.** A store's buffer is allocated and grown without filling.  A store whose raw bytes
 leave the process — an image written to a file, a placed library's arena, the REPL's resume
-image, the stack census — is DEFINED: zeroed at creation and on growth, or copied from an
-image, and only a defined store is read as raw bytes (`Store::raw_bytes` checks it).  The
+image, the stack census, a constant whose words a compiled program carries — is DEFINED:
+zeroed at creation and on growth, or copied from an image, and only a defined store is read as raw bytes (`Store::raw_bytes` checks it).  The
 allocator itself never reads a word a claim may hold: before a delete reads a free footer at
 its left edge, it asks the claims whether a claimed block ends there.  A collection is saved
 by `store_persist_copy`, which writes it rebuilt into a defined store, and read back by
@@ -399,7 +399,9 @@ it, and the surface was removed before contract 1.
 such a store would be defined by construction.  Decided 2026-10-24 — [record](DESIGN_DECISIONS-history.md#c154--store-memory-is-not-filled-only-a-store-whose-bytes-leave-the-process-is-written-whole).
 **Holds at:** `@C154` — `Store::defined` and `Store::claimed_block_ends_at` in `src/store.rs`,
 `(H-FreeFooter)` in [formal/allocator.md](formal/allocator.md); guard
-`store::tests::a_delete_never_reads_an_unwritten_claim` in the Miri job.
+`store::tests::a_delete_never_reads_an_unwritten_claim` in the Miri job; loft in loft's constants
+in `loft_crt_constant_database` (`selfhost/crt/shim/crt.c`), guard
+`test_a_constants_store_is_zero_where_nothing_was_written` in `selfhost/crt/tests/store.loft`.
 **Catalogue:** reads @C137 · `formal/heap.md` `(H-Claim)` · `formal/allocator.md` `(H-FreeFooter)`
 
 ## C180 — a closure that outlives the owner of a parameter it captured takes that store over

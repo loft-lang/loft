@@ -47,8 +47,9 @@ fn generator(d: ir::Definition) -> boolean {
 }
 
 // `checked_ops`: the checked integer operators a call of `d` runs — its own and its callees',
-// three deep — which a ranged variant may turn plain.
-fn checked_ops(b: ir::Bundle, d: integer, depth: integer) -> integer {
+// three deep — which a ranged variant may turn plain.  Counted up to `enough`: the callees are
+// not read once it is reached.
+fn checked_ops(b: ir::Bundle, d: integer, depth: integer, enough: integer) -> integer {
   if depth > 3 || d < 0 || d >= len(b.data.definitions) {
     return 0;
   }
@@ -76,7 +77,10 @@ fn checked_ops(b: ir::Bundle, d: integer, depth: integer) -> integer {
   });
   count = own[0]!;
   for c in callees {
-    count += checked_ops(b, c, depth + 1);
+    if count >= enough {
+      break;
+    }
+    count += checked_ops(b, c, depth + 1, enough - count);
   }
   count
 }
@@ -84,7 +88,7 @@ fn checked_ops(b: ir::Bundle, d: integer, depth: integer) -> integer {
 // `benefits`: does a call of `d` repay a ranged variant?  A callee with one or two checked
 // operators saves too little to repay the guard and the copy (`@FR-R-GuardedChain`'s trade).
 pub fn benefits(b: ir::Bundle, d: integer) -> boolean {
-  checked_ops(b, d, 0) >= MIN_CHECKED_OPS
+  checked_ops(b, d, 0, MIN_CHECKED_OPS) >= MIN_CHECKED_OPS
 }
 
 // `args_ranged`: are `d`'s integer arguments `args` all proven within `[-L, L]` under `rv` —
@@ -148,7 +152,7 @@ pub fn variant_gains(b: ir::Bundle, p: opt_non_sentinel::Proof, c: opt_range::Ca
 // checked — its own, under its parameters seeded, and for each call it newly ranges, that
 // callee's variant's in turn (three deep).  A recursive function meets itself as no gain.
 fn gained_ops(b: ir::Bundle, p: opt_non_sentinel::Proof, c: opt_range::Calls, d: integer, depth: integer, memo: vector<integer>) -> integer {
-  if depth > 3 || !benefits(b, d) {
+  if depth > 3 {
     return 0;
   }
   known = memo[d] ?? -1;
@@ -156,6 +160,9 @@ fn gained_ops(b: ir::Bundle, p: opt_non_sentinel::Proof, c: opt_range::Calls, d:
     return known;
   }
   memo[d] = 0;
+  if !benefits(b, d) {
+    return 0;
+  }
   def = b.data.definitions[d]!;
   code = def.code[0]!;
   seeded = ranges_under(b, p, c, d, param_seeds(b, d));
