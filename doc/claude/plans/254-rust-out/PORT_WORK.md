@@ -434,6 +434,10 @@ once, before the merge above: make them on commit `2351980682` itself, and push 
 | 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % |
 | 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % |
 
+Two things to leave as they are: the function `kids` in `opt_vr_shape.loft` stays, as `wl_walk` in
+`opt_vr_facts.loft` still calls it; and `is_release_statement` and `place_ref_call_inner` in `own.loft`
+have other work in hand.
+
 Piece 3 waits: the same file has other work in hand, and its commit comes first.  Leave every other walk in
 `lib/loft_cgen` and `lib/loft_opt` alone for the same reason.
 
