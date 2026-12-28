@@ -43,6 +43,7 @@ use el_ex_closure;
 use el_ex_tuple;
 use el_ex_format;
 use el_ex_substitute;
+use el_ex_elsewhere;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
@@ -1735,6 +1736,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   } else if !append && !late_store && len(borrows) == 0 {
     ls += literal_store(e, vars, v, r);
   }
+  items_from = len(ls);
   // A struct enum, nullable or not, is an element of its enum's record (null the zero tag).
   senum = el_ex_match::struct_enum_of(e, match in_t { TyOptional { inner } => inner, _ => in_t });
   // (Function values are made record by record, no pre-allocation.)
@@ -1916,6 +1918,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
       }
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+    }
+    // `@FR-E-Asgn-Compound`: a call that may write this list under another name runs before its
+    // first element is made; the values taken ahead read the list as it stands, no copy kept.
+    if append && !value && own_out < 0 && len(xs) == 0 && el_ex_elsewhere::written_by_another_name(e, vars, v, in_t, ls[items_from..]) {
+      ahead = el_ex_elsewhere::stage_values(e, vars, v, elm, ls[items_from..]);
+      if ahead != null {
+        ls = ls[..items_from] + ahead!;
+        rec_reads_dest = false;
+      }
     }
     if append && v >= 0 && own_out < 0 && !e.first_pass && rec_reads_dest {
       srow_app = el_ex_vector::append_row(e, in_t);
@@ -2305,6 +2316,25 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       _ => {}
     }
     ls += [el::cl(e, "OpAppendCopy", [w, rep_code!, ir::NdInt { n: rk }])];
+  }
+  // (What staging did not take is built apart: the literal as a value of its own, then given to
+  // the local whole.)
+  if !value && own_out < 0 && elm >= 0 && el_ex_elsewhere::written_by_another_name(e, vars, v, in_t, ls[items_from..]) {
+    whole = vector_value(e, vars, n, elem: in_t).x;
+    if !append && !vars.vars[v].argument {
+      el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), el_types::deps(whole.tp)));
+      return Built { x: ex(el_ir::v_set(v, whole.code), ir::TyVoid), items: [], elem: in_t };
+    }
+    wrow = el_ex_vector::append_row(e, in_t);
+    if wrow < 0 {
+      el::refuse(e, "an append built apart of this element type: {type_kind(in_t)}");
+      return refused_build();
+    }
+    wtmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+    el_vars::set_skip_free(vars, wtmp, "own_buf_field");
+    el_vars::mark_inline(vars, wtmp, "own_buf_field");
+    wtarget = if dest is NdNull { ir::NdVar { n: v } } else { dest };
+    return Built { x: ex(ir::NdInsert { items: [el_ir::v_set(wtmp, whole.code)] + ls[..items_from] + [el::cl(e, "OpAppendVector", [wtarget, ir::NdVar { n: wtmp }, ir::NdInt { n: wrow }])] }, ir::TyVoid), items: [], elem: in_t };
   }
   if late_store {
     ls = staged + (if fields_first && len(early_store) > 0 { early_store } else { literal_store(e, vars, v, r) }) + ls[old_staged_len..];

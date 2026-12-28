@@ -1870,10 +1870,23 @@ fn local_view_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> boolean {
   root >= 0 && !vars.vars[root].argument && !el_types::deps(el_vars::tp(vars, root)).contains(e.closure_var)
 }
 
+// Is `tail` a list a closure captured, or a place in one?
+fn closure_view(e: el::El, tail: ir::Node) -> boolean {
+  e.closure_var >= 0 && el_ex_deliver_exit::closure_rooted(e, tail)
+}
+
 // `deliver_mid_vector_returns` for a lambda (`@FR-F-Ret`): a `return` of a local list before the
 // body's end answers the buffer, as every other exit does.
 pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node {
   bl = match code { NdBlock { block } => block[0], _ => return code };
+  // (A closing `return x` is the body's value, delivered as a tail without the word is.)
+  match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
+    NdReturn { inner } => if local_view_tail(e, vars, el_ir::unspan(inner)) || closure_view(e, el_ir::unspan(inner)) {
+      bl.operators[-1] = inner;
+      code = ir::NdBlock { block: [bl] };
+    },
+    _ => {}
+  }
   buf = el_ex_return::vector_buffer(e, vars);
   row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
   last = len(bl.operators) - 1;
@@ -1934,6 +1947,22 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
         return oad!;
       }
       el::refuse(e, "a function returning a nullable vector from this tail: if");
+    }
+    // (A list of this frame's own, a capture's, or no list: the buffer takes what it is, the null
+    // included, as `mid_deliver` has an early `return` give it.)
+    ono = otail is NdNull || calls(e, otail, "OpNullRefSentinel");
+    if !e.first_pass && orec >= 0 && (ono || local_view_tail(e, vars, otail) || closure_view(e, otail)) {
+      nb = ir::NdVar { n: rb };
+      nown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+      nsrc = if ono { el::cl(e, "OpNullRefSentinel", []) } else { bl.operators[-1]! };
+      bl.operators[-1] = el_ir::v_block([el::cl(e, "OpReplaceVector", [nb, nsrc, ir::NdInt { n: orec }]), nb], ir::TyOptional { inner: nown }, "one_buffer_vec_copy");
+      bl.result = [ir::TyOptional { inner: el_types::without_deps(el_types::base(result)) }];
+      nba = attr_nr(el::def(e, e.context), "__retbuf");
+      nret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+      if nba >= 0 && !el_types::deps(nret).contains(nba) {
+        e.b.data.definitions[e.context].returned = [el_types::with_deps(nret, el_types::deps(nret) + [nba])];
+      }
+      return ir::NdBlock { block: [bl] };
     }
     troot = match otail { NdVar { n: tn } => if vars.vars[tn].argument { tn } else { -1 }, _ => -1 };
     if troot >= 0 && orec >= 0 && !e.first_pass {
