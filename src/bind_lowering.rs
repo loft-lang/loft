@@ -1937,22 +1937,6 @@ fn captured_call_arm(
     }
 }
 
-/// `@FR-H-Move` — is `value` an owned-join `??` a bind moved into its local
-/// (`Function::is_join_moved` on the "ncc" block's subject temp)?  Its subject temp holds the
-/// call's answer in a store of its own (a borrowed answer is copied at the temp's `Set`) and
-/// every default is a store this frame mints, so the join answers a fresh store on every path,
-/// whatever the call's signature lends: the local takes it, and the scope pass resets the temps
-/// behind the bind.  Copied instead, as a view is, the store the copy read was owned by no one.
-/// The fallback is `false` — any other value keeps the copy its view reading asks for.
-fn binds_a_moved_join(function: &Function, value: &Value) -> bool {
-    let Value::Block(b) = value.unspan() else {
-        return false;
-    };
-    b.name == "ncc"
-        && crate::scopes::coalesce_holder(b)
-            .is_some_and(|t| t < function.count() && function.is_join_moved(t))
-}
-
 /// The record a runtime JOIN bind (`OpBindOrCopy`: adopt a fresh answer, copy a borrowed one)
 /// copies into, for a local of type `tp`: a heap record, or a heap enum, which the copy walks
 /// the same way (the C writer's `join_bind` takes both).  `None` for every other type, and for
@@ -2081,6 +2065,11 @@ pub(crate) fn choice_var_arm(
             if matches!(data.def(*f).name(), "OpFreeRef" | "OpFreeRefIfDistinct"))
     }
     if crate::keys::choice_var_join_off() || !matches!(value.unspan(), Value::If(..)) {
+        return None;
+    }
+    // The temp of a `??` whose store the bind took holds nothing behind it (`@FR-H-Move`,
+    // loft#3291): no variable to copy from.
+    if crate::scopes::binds_a_moved_join(function, value) {
         return None;
     }
     let mut arms = Vec::new();
@@ -2238,7 +2227,7 @@ pub fn vector_null_mints_at(function: &Function, v: u16, value: &Value) -> bool 
 #[must_use]
 pub fn answers_a_view_to_copy(data: &Data, d_nr: u32, function: &Function, value: &Value) -> bool {
     !crate::keys::reading_view_copy_off()
-        && !binds_a_moved_join(function, value)
+        && !crate::scopes::binds_a_moved_join(function, value)
         && !matches!(
             delivered_tail(value).unspan(),
             Value::Var(_) | Value::Call(_, _) | Value::CallRef(_, _)

@@ -1880,10 +1880,29 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
         s.moved_local = ov;
         s.moved_av = av;
       }
+    } else if (scope_fn::has(s.literal_moves, ov) || scope_fn::has(s.literal_moves, v)) && arm_builds_literal(unspanned, av, f) {
+      // loft#3293 — the same move out of an ARM's literal, where the bind stays one choice: the
+      // buffer of an arm that did not run holds nothing, so each is reset.
+      if at_bind && !pair_listed(s.moved_temps, ov, av) {
+        s.moved_temps += [ov, av];
+      }
     } else {
       scope_scan::list_add(s.witness_buffer, v, av);
       f.variables[v].buffer_witnessed = true;
     }
+  }
+}
+
+// Does an arm of the choice `value` end in a literal built in the work ref `av`?
+fn arm_builds_literal(value: ir::Node, av: integer, f: ir::Function) -> boolean {
+  n = scope_fn::unspan(value);
+  match n {
+    NdIf { t: yes, f: no } => arm_builds_literal(yes, av, f) || arm_builds_literal(no, av, f),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      scope_backings::construction_work_ref(n, f) == av || (block[0]!.name != "ncc" && len(ops) > 0 && arm_builds_literal(ops[len(ops) - 1]!, av, f))
+    },
+    _ => scope_backings::construction_work_ref(n, f) == av
   }
 }
 
