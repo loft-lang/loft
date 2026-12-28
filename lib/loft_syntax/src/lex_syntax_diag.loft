@@ -568,7 +568,6 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
           ei += 1;
         }
         diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect token }}", target_file, ln, end_col);
-        diagnostics::add_at(d, diagnostics::DG_ERROR, "Syntax error: unexpected ')'", target_file, ln, end_col);
       }
     }
     return;
