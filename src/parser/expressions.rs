@@ -1577,7 +1577,12 @@ impl Parser {
         if !self.enter_depth() {
             return Type::Unknown(0);
         }
+        // `@FR-B-Ref-Write` — a `&` belongs to the operand it is written on.  An index, an
+        // argument, a group or a statement inside that operand is an expression of its own: it
+        // reads none of the `&` (a plain bind there copies), and takes none of it away.
+        let amp_outside = std::mem::take(&mut self.amp_pending);
         let result = self.expression_inner(val);
+        self.amp_pending = amp_outside;
         self.leave_depth();
         result
     }
