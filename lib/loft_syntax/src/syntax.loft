@@ -2008,12 +2008,28 @@ fn coalesce_expr(p: Syntax) -> integer? {
   match p {
     [l: or_expr, (r: coalesce_tail)?] => {
       if r == null { return l; }
+      built = built_here(p, l);
+      if built >= 0 { return built; }
       // A chain in brackets with a default after it is read without the brackets, so
       // `(x ?? y) ?? d` is `x ?? (y ?? d)` as well: the same operand answers.
       chain = in_brackets(p, l);
       if goes_on(p, chain) { chain_with(p, chain, at + 1, r) } else { add(p, SBin { at: at, op: "??", l: l, r: r }) }
     },
     _ => null
+  }
+}
+
+// The list that `n` builds on the spot, a `[…]` or a comprehension, bare or in brackets; -1 for
+// any other expression.  Such a list is always there, so a `??`, a `!` or a `?` after it changes
+// nothing and the tree holds the list alone (`@FR-N-Coal`, loft#3253): what a name, a field or a
+// return does with a list written there, it does here.  The default is dropped unread: what is
+// wrong with one that can never run is reported by the Rust compiler alone.
+fn built_here(p: Syntax, n: integer) -> integer {
+  held = in_brackets(p, n);
+  at = if held < 0 { n } else { held };
+  match p.nodes[at] {
+    SVecLit | SComprehension => at,
+    _ => -1
   }
 }
 
@@ -2434,7 +2450,8 @@ fn fold_postfix(p: Syntax, e: integer, ps: vector<integer>) -> integer {
         acc = add(p, SMember { at: at, e: acc, name: name, args: args, call: call });
       },
       SPostfix { at, op } => {
-        acc = add(p, SPostfix { at: at, op: op, e: acc });
+        built = if op == "!" || op == "?" { built_here(p, acc) } else { -1 };
+        acc = if built >= 0 { built } else { add(p, SPostfix { at: at, op: op, e: acc }) };
       },
       SIndex { at, keys, range, inclusive, hi, limit, spatial } => {
         acc = add(p, SIndex { at: at, e: acc, keys: keys, range: range, inclusive: inclusive, hi: hi, limit: limit, spatial: spatial });

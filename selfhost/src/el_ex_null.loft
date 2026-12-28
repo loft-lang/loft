@@ -212,7 +212,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     if !(el_types::base(d.tp) is TyVector) {
       return coalesce_mismatch(e, vars, d, lhs);
     }
-    // `@FR-N-Coal` (loft#3253): a vector that is present by its form is the value.
+    // `@FR-N-Coal` (loft#3253): a vector a discharge has already asked about is the value.  (A
+    // list written on the spot never comes here: `built_here`, syntax.loft.)
     if el_ex_binary::is_never_absent(x.code) {
       held_v = el_vars::create_unique(vars, "_ncc", lhs);
       el_vars::set_skip_free(vars, held_v, "build_null_coalesce_default_inner");

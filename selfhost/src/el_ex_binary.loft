@@ -668,8 +668,7 @@ fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
 // its own buffer, the record had two owners.  Anything else keeps the test and the default.
 pub fn is_never_absent(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdBlock { block } => block[0].name == "ncr" || block[0].name == "Object" || block[0].name == "EnumUnitLit" || block[0].name == "Vector",
-    NdInsert => true,
+    NdBlock { block } => block[0].name == "ncr" || block[0].name == "Object" || block[0].name == "EnumUnitLit",
     _ => false
   }
 }

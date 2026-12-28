@@ -772,7 +772,8 @@ brackets with one more default after it, and a default after a value that is alw
 
 **A list literal before `??` is the value.**  `x = [a, a] ?? d` stopped the interpreter and was
 refused by `--native`, `x = [x[0], 5] ?? d` kept only the old items, and `[a, a] ?? null` was an
-empty list (#3253).
+empty list.  A `?? return`, a `?? panic(…)` or a `!` after a literal stopped the interpreter, and
+so did a literal for a keyed collection (#3253).
 
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the

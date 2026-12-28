@@ -5301,6 +5301,13 @@ impl Parser {
         exit: Value,
     ) {
         let ret_stmt = exit;
+        // `@FR-N-Coal` (loft#3253): a collection literal is present, so the exit never runs.
+        if Self::is_collection_literal(code, lhs_type) {
+            let unused = self.create_unique("ncr", lhs_type.peel_rewritten());
+            self.vars.set_skip_free(unused);
+            *ctp = lhs_type.clone();
+            return;
+        }
         // { tmp = lhs; if (tmp == null) { <exit>; }; tmp }
         //
         // loft#2298 — a plain VARIABLE is tested and answered as itself: reading it twice has
@@ -5929,10 +5936,11 @@ impl Parser {
             // value, and its default is never run.  Held in the temporary beside its own buffer,
             // a record had two owners, and the bind released it twice; a vector literal built
             // straight into the name it is bound to left the temporary no value (loft#3253).
-            if matches!(
+            if (matches!(
                 lhs_type.peel_rewritten().base(),
-                Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
-            ) && Self::is_never_absent(code)
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            ) && Self::is_never_absent(code))
+                || Self::is_collection_literal(code, lhs_type)
             {
                 self.vars.set_skip_free(tmp);
                 self.convert(code, lhs_type, &result_type);
@@ -6149,8 +6157,24 @@ impl Parser {
     /// Anything else answers no, which keeps the test and the default.
     fn is_never_absent(code: &Value) -> bool {
         match code.unspan() {
-            Value::Block(bl) => matches!(bl.name, "ncr" | "Object" | "EnumUnitLit" | "Vector"),
-            // A literal before it has a buffer, or built into the name it is bound to.
+            Value::Block(bl) => matches!(bl.name, "ncr" | "Object" | "EnumUnitLit"),
+            _ => false,
+        }
+    }
+
+    /// `@FR-N-Coal` (loft#3253) — is this `??` or `!` subject a vector or a keyed collection
+    /// that is present by its form: a literal, a comprehension, or one a discharge has already
+    /// asked about?  A literal bound to a name is built straight into that name (an `Insert`)
+    /// and answers no value a temporary could hold.  Any other form keeps the test.
+    fn is_collection_literal(code: &Value, tp: &Type) -> bool {
+        let tp = tp.peel_rewritten().base();
+        if !crate::data::is_collection(tp) {
+            return false;
+        }
+        match code.unspan() {
+            // A keyed discharge has an owner of its own, which the `??` must still name.
+            Value::Block(bl) if bl.name == "ncr" => matches!(tp, Type::Vector(_, _)),
+            Value::Block(bl) => matches!(bl.name, "Vector" | "Vector comprehension"),
             Value::Insert(_) => true,
             _ => false,
         }
