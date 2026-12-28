@@ -3315,7 +3315,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       }
       return link_param_set(e, vars, v, link_inner, el_ir::v_set(v, wv), x);
     }
-    tmp = el_vars::work_ref(vars, rec_tp);
+    // (It borrows nothing: the store is its own, set null at the head as any work ref is.)
+    tmp = el_vars::work_ref(vars, el_types::without_deps(rec_tp));
     el_vars::set_skip_free(vars, tmp, "assign_refvar_reference");
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);

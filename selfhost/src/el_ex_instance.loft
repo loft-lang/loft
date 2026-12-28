@@ -1965,6 +1965,11 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           vtp = el_vars::tp(vars, pv);
           linner = match el_types::base(vtp) { TyRefVar { inner: pvi } => pvi, _ => ir::TyVoid };
           lbase = el_types::base(linner);
+          // (A parameter of another variable, `slot: &B.Item` while `B` is bound, waits for its own.)
+          if el_types::type_var(e, lbase) >= 0 {
+            bl.operators = ops;
+            return ir::NdBlock { block: [bl] };
+          }
           lrd = match lbase {
             TyReference { n: lrn } => if starts_with(el::def(e, lrn).name, "__tuple<") { -1 } else { lrn },
             TyEnum { n: len_n, is_ref: len_r } => if len_r { len_n } else { -1 },
