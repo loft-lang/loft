@@ -949,7 +949,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     for rvi in before_vr..len(tvv.vars) {
       rv_nm = tvv.vars[rvi]!.name;
       rv_tp = el_types::base(el_vars::tp(tvv, rvi));
-      if starts_with(rv_nm, "__ref_") && (el_types::is_heap_record(rv_tp) || (rv_tp is TyVector) || el_ex_base::keyed_kind(rv_tp)) {
+      // (`work_ref_takes_preamble`: one that borrows is set where it is bound, not at the head.)
+      rv_own = !tvv.vars[rvi]!.argument && !tvv.inline_refs.contains(rvi) && (len(el_types::deps(el_vars::tp(tvv, rvi))) == 0 || tvv.vars[rvi]!.caller_hidden_buf);
+      if rv_own && starts_with(rv_nm, "__ref_") && (el_types::is_heap_record(rv_tp) || (rv_tp is TyVector) || el_ex_base::keyed_kind(rv_tp)) {
         new_refs += [rvi];
       }
     }
