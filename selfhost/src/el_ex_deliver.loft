@@ -4110,7 +4110,12 @@ pub fn constant_literal(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SVecLit { items } => {
       for it in items {
-        if !constant_expr(e, it) {
+        // (`[a, b; n]`: the last element stands `n` times, `OpAppendCopy`, a constant count.)
+        fixed = match e.p.nodes[it] {
+          SRepeat { e: re, n: rn } => re != null && constant_expr(e, re!) && constant_expr(e, rn),
+          _ => constant_expr(e, it)
+        };
+        if !fixed {
           return false;
         }
       }

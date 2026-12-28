@@ -497,6 +497,9 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_name(vars, result, bv);
   // The loop's name is its result: `r#continue`, `r#break`.
   el_vars::push_loop(vars, bv);
+  if !vars.loop_vars.contains(bv) {
+    vars.loop_vars += [bv];
+  }
   vars.active_values += [x.code];
   prev_par_b = vars.in_par_body;
   vars.in_par_body = true;

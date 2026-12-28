@@ -656,6 +656,9 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   if reads_dollar(e, init) {
     return false;
   }
+  if e.p.nodes[init] is SLambda {
+    return false;
+  }
   empty_vec = !(t is TyOptional) && match e.p.nodes[init] { SVecLit { items } => len(items) == 0, _ => false };
   if el_types::base(t) is TyVector && !(e.p.nodes[init] is SNull) {
     return true;
@@ -768,6 +771,8 @@ pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean 
     // (A loop's own names are no names declared below: `[for x in 0..4 { x }]`.)
     SComprehension { binds } => { known += binds; },
     SFor { binds } => { known += binds; },
+    // (A lambda is a function of its own: what its body calls is read there.)
+    SLambda { at: _ } => { return false; },
     _ => {}
   }
   for c in el_length::children(e, n) {

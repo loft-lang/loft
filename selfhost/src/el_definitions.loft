@@ -1184,7 +1184,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           dflt_nm = "__dflt_{dflt_owner}{name}_{an}";
           tuple_hoist = el_types::base(t!) is TyTuple && (!method || own_nm != "");
           can_hoist = !method || own_nm != "";
-          heap_default = !el_convert::plain_scalar(el_types::base(t!)) && !(el_types::base(t!) is TyText) && !(el_types::base(t!) is TyTuple) && !(el_types::base(t!) is TyEnum && match el_types::base(t!) { TyEnum { is_ref } => !is_ref, _ => false });
+          // (A function's name, declared above, is a number each call site replays; one declared
+          // below is hoisted, `forward_call`, and names no parameter.)
+          names_fn = el_types::base(t!) is TyFunction && e.p.nodes[init!] is SName;
+          heap_default = !names_fn && !el_convert::plain_scalar(el_types::base(t!)) && !(el_types::base(t!) is TyText) && !(el_types::base(t!) is TyTuple) && !(el_types::base(t!) is TyEnum && match el_types::base(t!) { TyEnum { is_ref } => !is_ref, _ => false });
           // (`default_hoisted_in_pass_1`: the hoist decision is pass 1's — a default it minted
           // while a type named in it was still unresolved is re-parsed into that function.)
           // (`named_a_forward_reference`: a default calling a function declared below is hoisted
@@ -1194,7 +1197,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // inside a method may be a method too, made under the key `fn_key` gives it.)
           dflt_key = if len(arguments) > 0 { fn_key(e, dflt_nm, [arguments[0]]) } else { "" };
           minted = !el::declares(e) && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
-          param_hoist = !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
+          // (A lambda's value is its definition, which every call site replays as it is.)
+          param_hoist = !(e.p.nodes[init!] is SLambda) && !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
           d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && len(tvars) == 0 && len(e.type_vars) == 0 && !starts_with(name, "__") && param_hoist && can_hoist {
             if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) {
               pvars = el_vars::new_vars(name, e.file);
@@ -1237,7 +1241,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               }
             } else {
               for ea in arguments {
-                if (forward_call && !el_types::is_unknown(ea.typedef)) || el_def_fields::names_any(e, init!, [ea.name]) {
+                if (forward_call && !names_fn && !el_types::is_unknown(ea.typedef)) || el_def_fields::names_any(e, init!, [ea.name]) {
                   used_args += [Argument { name: ea.name, typedef: ea.typedef, constant: ea.constant, dflt: ir::NdNull, name_made: ea.name_made }];
                   call_args += [ir::NdVar { n: ea#index }];
                 }
@@ -1947,7 +1951,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // (A hoisted default is an internal function, `Definition::is_internal`: it gets no twin.)
     if e.first_pass && len(params) == 0 && len(tvars) == 0 && !(made && starts_with(name, "__dflt_")) && el_def_types::sole_vector_literal(e, body!) && el_def_types::const_twin_ok(e, e.context, body!) {
       cnm = "__const_{el::def(e, e.context).name}";
-      cd = el::add_made_def(e, cnm, ir::Position { ..el::def(e, e.context).position }, el::DT_CONSTANT);
+      // (A repeat literal's twin stands already.)
+      cd = el::made_nr(e, cnm);
+      if cd < 0 {
+        cd = el::add_made_def(e, cnm, ir::Position { ..el::def(e, e.context).position }, el::DT_CONSTANT);
+      }
       e.b.data.definitions[cd].returned = el::def(e, e.context).returned;
       e.b.data.definitions[cd].synthetic = "literal_const";
     }
