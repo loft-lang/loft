@@ -6,6 +6,7 @@
 // and `.stdout` / `.log.conf` / `.log.expected` companion verification for the unified
 // self-hosted `loft test` executable (`lil_cli`).
 
+use lil_exit;
 use ir;
 use process;
 use lil_test_ann;

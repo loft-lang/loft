@@ -89,11 +89,11 @@ fn test_a_debug_app() {
   has(xml, "android:value=\"loft_android_app\"");
   lacks(xml, "INTERNET");
   has(read("{dir}/log.staged/lib/arm64-v8a/libloft_android_app.so"), "built");
-  // The file the program names, the manifest, which the runtime's logger names, and the list the entry unpacks by: a stamp and a path a line.
+  // The file the program names and nothing else (@C164), and the list the entry unpacks by: a stamp and a path a line.
   assert(read("{dir}/log.staged/assets/data/b.txt") == "b", dir);
   assert(!exists("{dir}/log.staged/assets/data/a.txt"), dir);
   list = read("{dir}/log.staged/assets/loft-assets.txt").split('\n');
-  assert(list[0]!.size() == 16 && list[1] == "data/b.txt" && list[2] == "loft.toml" && list[3] == "", "{list}");
+  assert(list[0]!.size() == 16 && list[1] == "data/b.txt" && list[2] == "", "{list}");
   has(read("{dir}/app/.loft/android/My-Game-report.txt"), "data/b.txt");
   key = call(dir, "keytool");
   has(key, "-genkeypair\n");
@@ -219,5 +219,41 @@ fn test_an_app_that_fetches_asks_for_the_network() {
   r = build(dir, "--native-android app/game.apk");
   assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
   has(read("{dir}/log.xml"), "<uses-permission android:name=\"android.permission.INTERNET\"/>");
+  away(dir);
+}
+
+// The files the last build packed, a space between: the list the entry unpacks by, without its stamp.
+fn packed(dir: text) -> text {
+  list = read("{dir}/log.staged/assets/loft-assets.txt").split('\n');
+  [for l in list[1..len(list)] if l != "" { l }].join(" ")
+}
+
+// An app carries the files its program names (@C164): never the manifest, which only the runtime's logger names,
+// nor the program's source, which a log line and an `assert` name, nor what the app is signed with.
+fn test_an_app_carries_only_what_its_program_names() {
+  if !shell() { return; }
+  dir = project("named", KEYED);
+  put("{dir}/app/keys/release.jks", "key");
+  put("{dir}/app/keys/key.pass", "word");
+  put("{dir}/app/menu.json", "[\"loft.toml\", \"game.loft\", \"keys/release.jks\", \"data/a.txt\"]");
+  forms = [
+    ("fn main() {{ log_info(\"up\"); assert(1 + 1 == 2, \"sum\"); assert_eq(2, 2, \"two\"); }}", ""),
+    ("fn main() {{ println(file(\"loft.toml\").content() ?? \"none\"); }}", "loft.toml"),
+    ("fn main() {{ log_info(\"up\"); println(file(\"game.loft\").content() ?? \"none\"); }}", "game.loft"),
+    ("fn main() {{ println(file(\"menu.json\").content() ?? \"none\"); }}", "data/a.txt menu.json"),
+    ("fn main() {{ println(\"{{file(\"keys/release.jks\").size}} {{file(\"keys/key.pass\").size}}\"); }}", ""),
+  ];
+  for f in forms {
+    put("{dir}/app/game.loft", "{f.0}\n");
+    _ = delete_staged(dir);
+    r = build(dir, "--native-android app/game.apk");
+    assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+    assert(packed(dir) == f.1, "`{packed(dir)}` is packed for {f.0}");
+  }
+  for asked in ["keys/release.jks", "keys/key.pass", "keys"] {
+    r = build(dir, "--assets {asked} --native-android app/game.apk");
+    assert(r.code == 1, "{asked}: {r.code}");
+    has(r.stderr, "cannot be packed: `[android]` in loft.toml names it to sign the app");
+  }
   away(dir);
 }

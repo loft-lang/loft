@@ -117,6 +117,9 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
   wrong: vector<text> = [];
   fonts = lil_html::fonts(declared.fonts, wrong);
   files = lil_html::embeds(declared.embeds, wrong);
+  // (What the app is signed with is no file of a page either.)
+  signs = lil_app_files::refused_to_sign(if dir == "" { "." } else { dir }, "loft.toml: [[embed]]", [for f in files { lil_app_files::Carried { rel: f.key, path: f.source, why: "" } }]);
+  if signs != "" { wrong += [signs]; }
   if len(wrong) > 0 {
     eprintln(wrong.join("\n"));
     return 1;

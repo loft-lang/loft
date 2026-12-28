@@ -496,7 +496,7 @@ impl Scopes<'_> {
             // read-only source's dedicated store) and rec==0-guarded; the epilogue nulls
             // the var on the complete/break paths, so the two never double-free.
             // (expose-iteration-scratch.md Open question A.)
-            if function.name(v).contains("hash_scratch") {
+            if function.label(v).contains("hash_scratch") {
                 if scratch_first {
                     scratches.push(call("OpFreeScratch", v, data));
                 } else {
@@ -1555,6 +1555,9 @@ impl Scopes<'_> {
                     && local_records
                         .iter()
                         .all(|r| self.arm_released_records.contains(r))
+                    && !local_records.iter().any(|&r| {
+                        self.name_outlives_arm_release(function, data.def(self.d_nr).code(), v, r)
+                    })
                     && !crate::env_once!(
                         std::env::var_os("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN").is_some()
                     );

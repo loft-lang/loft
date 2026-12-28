@@ -326,7 +326,7 @@ pub fn admit(bl: ir::Block, f: ir::Function, o: BlockOps) -> Admit {
   if tmp < 0 {
     return refused("its value is not the temporary");
   }
-  if !scope_fn::name(f, tmp).contains("__iter_vec") {
+  if !scope_fn::fn_label(f, tmp).contains("__iter_vec") {
     return refused("its value is no slice temporary");
   }
   deps = scope_fn::deps(f, tmp);

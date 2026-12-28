@@ -324,7 +324,7 @@ pub(crate) fn admit(
     let Value::Var(tmp) = last.unspan() else {
         return Err("its value is not the temporary");
     };
-    if !vars.name(*tmp).contains("__iter_vec") {
+    if !vars.label(*tmp).contains("__iter_vec") {
         return Err("its value is no slice temporary");
     }
     let deps = vars.tp(*tmp).depend();

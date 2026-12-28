@@ -19,6 +19,7 @@ use scope_fn;
 use ir_pass_tree;
 use scope_capture_copy;
 use scope_displaced_closure;
+use scope_arm_release;
 
 // Write every held answer of the bodies from `from` on where it is given.
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
@@ -39,6 +40,7 @@ pub fn answer_in_place(b: ir::Bundle, from: integer) {
   }
   for d_nr in from..len(b.data.definitions) {
     fold_held_answer(b, d_nr);
+    answer_chosen_apart(b, d_nr);
     name_handed_back(b, d_nr);
   }
 }
@@ -66,6 +68,51 @@ pub fn fold_held_answer(b: ir::Bundle, d_nr: integer) {
       d.code = [write(d.code[0]!, held)];
     }
   }
+}
+
+// `@FR-L-CapOne` — `s2 = if p { s1 } else { outer }; if early { s2 } else { outer }`: an arm that
+// names a fn local whose closure the text cannot tell leaves by an exit of its own, as `if early {
+// return s2; } outer` does.  One exit for both arms stood the frame's other names down for `s2`
+// and for `outer`, and the one not answered was released by nobody.
+// A closure built in a loop keeps the one exit: its records hand their capture on
+// (`scope_closure_keep::kept_captures`).
+// `LOFT_NO_MIXED_NAME_RELEASE=1` keeps the one exit.
+fn answer_chosen_apart(b: ir::Bundle, d_nr: integer) {
+  if env_variable("LOFT_NO_MIXED_NAME_RELEASE") != null {
+    return;
+  }
+  for d in b.data.definitions[d_nr..d_nr + 1] {
+    if answers_fn_value(d) && answers_chosen(b, d.variables, d.code[0]!, d.code[0]!, true) {
+      d.code = [exit_by_arm(d.code[0]!)];
+    }
+  }
+}
+
+// Does some exit of `n` — a return's, the last statement's, or an arm's of either — answer a fn local
+// whose closure the text cannot tell?
+fn answers_chosen(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, at_exit: boolean) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdReturn { inner } => { return answers_chosen(b, f, code, inner, true); },
+    NdIf { cond, t, f: e } => { return answers_chosen(b, f, code, cond, false) || answers_chosen(b, f, code, t, at_exit) || answers_chosen(b, f, code, e, at_exit); },
+    NdBlock { block } => {
+      last = len(block[0]!.operators) - 1;
+      for o in block[0]!.operators {
+        if answers_chosen(b, f, code, o, at_exit && o#index == last) {
+          return true;
+        }
+      }
+      return false;
+    },
+    NdVar { n: v } => { return at_exit && !scope_fn::is_argument(f, v) && scope_arm_release::captured_record(f, code, v) < 0 && !scope_arm_release::built_in_a_loop(b, code, scope_arm_release::possible_records(f, code, v), false); },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if answers_chosen(b, f, code, c, false) {
+      return true;
+    }
+  }
+  false
 }
 
 // `@FR-L-CapOwn` — `f = made(1); g = f; same(f)`: a call at an exit may hand back a closure the frame

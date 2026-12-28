@@ -1104,7 +1104,8 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       if lcur >= 0 && match el_types::base(el_types::peel_link(el_vars::tp(vars, lcur))) { TyIterator { keeps: lk } => (lk & 16) != 0, _ => false } {
         return ex(el::cl(e, "OpCursorIndex", [ir::NdVar { n: lcur }]), count_type(e));
       }
-      idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#index");
+      idx_nm = "{el_vars::name_of(vars, lv)}#index";
+      idx = el_vars::var(vars, idx_nm, el_vars::loop_kind(vars, idx_nm));
       if el_ex_iter_attr::walks_an_index(vars, lv) {
         if !e.first_pass {
           el::diag_error(e, at, "#index is not supported on index<T> collections (it holds an internal record number, not a sequential counter); use #count instead");
@@ -1156,7 +1157,8 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       if lcur >= 0 && match el_types::base(el_types::peel_link(el_vars::tp(vars, lcur))) { TyIterator { step: lstep, keeps: lk } => el_types::base(lstep) is TyCharacter && (lk & 16) != 0, _ => false } {
         return ex(el::cl(e, "OpCursorNextPos", [ir::NdVar { n: lcur }]), count_type(e));
       }
-      idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#next");
+      idx_nm2 = "{el_vars::name_of(vars, lv)}#next";
+      idx = el_vars::var(vars, idx_nm2, el_vars::loop_kind(vars, idx_nm2));
       if idx >= 0 {
         el_vars::in_use(vars, idx, true);
         return ex(ir::NdVar { n: idx }, count_type(e));

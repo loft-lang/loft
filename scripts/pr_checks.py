@@ -79,6 +79,9 @@ BY_NAME = {
     "contract-goldens": "BASE_REF={base} make check-contract-goldens",
     # What no loft program sees of `src/c`, asked in C (@PLN254 R17): needs a C compiler alone.
     "c-runtime": "python3 src/c/tests/run.py",
+    # The command of loft in loft, which no check tool contains: its files are read together here alone.
+    "port-command": "LOFT_NO_WARNINGS=1 target/release/loft --check $(python3 selfhost/bench/scratch.py libs) "
+                    "selfhost/front/loft.loft",
     "loft-format": "target/release/loft fmt --check selfhost lib",
 }
 
