@@ -1689,8 +1689,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     // The items that read it are staged as an append's are (`literal_reads_dest` asks the
     // literal, appended or bound); what that staging does not carry stays refused.
-    // (Beside a record literal every item is snapshotted once the elements are built, `rec_reads_dest`.)
-    if reads && len(recs) == 0 {
+    // (Beside a record or list literal every item is snapshotted once the elements are built, `rebind_snapshot`.)
+    if reads && len(recs) == 0 && len(nested) == 0 {
       if el_ex_return::build_vals_carry(e, vars, v, in_t, xs) {
         carried: vector<Ex> = [];
         for x in xs {
