@@ -1577,9 +1577,13 @@ impl Scopes<'_> {
                     // …or such a call behind the preamble of an argument the scan LIFTED
                     // (`Insert([__lift_1 = view(h, 0), same(__lift_1, …)])`) — the shape
                     // `bind_return_temp` already splits.  Left out, the call ran as a dropped
-                    // statement and the return fabricated `null` (loft#2383).
+                    // statement and the return fabricated `null` (loft#2383).  A branch in a generic
+                    // instance stands behind the declarations its arms were given.
                     || matches!(expr.unspan(), Value::Insert(ops) if ops.last().is_some_and(
-                        |l| matches!(l.unspan(), Value::Call(_, _) | Value::CallRef(_, _))))
+                        |l| matches!(
+                            l.unspan(),
+                            Value::Call(_, _) | Value::CallRef(_, _) | Value::If(_, _, _)
+                        )))
                     // …or the return type is a fn-ref, whatever the tail's shape.  This one
                     // is keyed on the TYPE and not on the node because it CANNOT be keyed on
                     // the node: a non-capturing lambda lowers to a bare `Value::Int` holding
@@ -2041,7 +2045,10 @@ impl Scopes<'_> {
         if let Value::Insert(ops) = e
             && let Some((last, lifts)) = ops.split_last()
             && !lifts.is_empty()
-            && matches!(last.unspan(), Value::Call(_, _) | Value::CallRef(_, _))
+            && matches!(
+                last.unspan(),
+                Value::Call(_, _) | Value::CallRef(_, _) | Value::If(_, _, _)
+            )
         {
             let mut out: Vec<Value> = lifts.to_vec();
             out.push(v_set(tmp, last.clone()));

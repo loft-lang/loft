@@ -682,7 +682,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   if is_return {
     ux = scope_fn::unspan(expr);
     call_tail = ux is NdCall || ux is NdCallRef || ux is NdIf || match ux {
-      NdInsert { items } => len(items) > 0 && (scope_fn::unspan(items[len(items) - 1]!) is NdCall || scope_fn::unspan(items[len(items) - 1]!) is NdCallRef),
+      NdInsert { items } => len(items) > 0 && (scope_fn::unspan(items[len(items) - 1]!) is NdCall || scope_fn::unspan(items[len(items) - 1]!) is NdCallRef || scope_fn::unspan(items[len(items) - 1]!) is NdIf),
       _ => false
     };
     // loft#1097 — a null arm folded onto a COLLECTION (or a var the caller hands in, loft#1934)
@@ -702,7 +702,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     } else if ret_var != scope_fn::NONE {
       out += [ir::NdReturn { inner: wrap_ret_var(s, b, ret_var, f) }];
     // A tail call — bodiless native (loft#957), behind a lifted argument's preamble
-    // (loft#2383) — or any fn-ref return (a lambda's def-number, loft#1470) is hoisted ahead of
+    // or a generic instance's hoisted declarations (loft#2383) — or any fn-ref return (a lambda's def-number, loft#1470) is hoisted ahead of
     // the frees rather than run as a dropped statement before a fabricated `null`.
     } else if frees_follow && !(tp is TyVoid) && (call_tail || scope_fn::base(tp) is TyFunction) && !(scope_fn::base(tp) is TyIterator) {
       s.ret_temp_counter += 1;
@@ -1306,7 +1306,7 @@ fn bind_return_temp(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir
       if k >= 2 {
         last = items[k - 1]!;
         lu = scope_fn::unspan(last);
-        if lu is NdCall || lu is NdCallRef {
+        if lu is NdCall || lu is NdCallRef || lu is NdIf {
           out: vector<ir::Node> = [for x in items[0..k - 1] { x }];
           out += [scope_fn::v_set(tmp, last)];
           return out;

@@ -880,6 +880,10 @@ with `yield f(x)`, called `f` twice for every item where `f` may answer `null` a
 **A function that hands on an absent list element answers `null` alone.**  Called through a function
 value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller release the list.
 
+**A field of a `??` stays readable through the local that took it.**  In `o = x.r; if a { o = (may(k) ?? mk(7)).r; }
+else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was made
+next (#3276).
+
 **A list from a generic is released once, in whichever arm it stands.**  `v = if c { two(7) } else { [1] }`,
 where the generic `two<T>` answers a list, never released it; as an arm of a `match` beside a literal it was
 released twice, and `v = may(x) ?? [x]; v` inside a generic could crash (#3267, #3268).
