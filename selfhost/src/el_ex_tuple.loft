@@ -191,13 +191,9 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     // `tuple_member_copy` of a record or vector local: the tuple holds a copy in a store of its
     // own, so it borrows nothing of the local.
-    // (A boxed return's tail writes each member into its record: no copy of its own.)
-    // Rust still mints the copy's `__ref_p2_N` there and then writes the local itself.
+    // (A boxed return's tail writes each member into its record from the copy's source,
+    // `tuple_member_copy_source`: the second pass makes the copy there too.)
     boxed_rec = in_boxed_tail && !(x.tp is TyOptional) && x.tp is TyReference && el_ir::unspan(x.code) is NdVar;
-    // (A parameter stands as it is, `@FR-B-Ref-Alias`, unless its type takes a lease of its own.)
-    if boxed_rec && !e.first_pass && !(match el_ir::unspan(x.code) { NdVar { n: bpv } => vars.vars[bpv]!.argument, _ => false } && !leases_whole_type(e, x.tp)) {
-      _ = el_vars::work_ref_p2(vars, el_types::with_deps(x.tp, []));
-    }
     // (A member read off a PARAMETER is left alone, `@FR-B-Ref-Alias`: the tuple holds a view.)
     // (…but a parameter of a type that declares `OpCopy` is copied like any other source: the
     // member takes a lease of its own, `@FR-H-Copy-Lease` — `Parser::tuple_member_copy`'s
@@ -225,7 +221,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     copyable_local = !is_ptr_ref && (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector) || (xb is TyTuple && len([for tm in (match xb { TyTuple { elems: te } => te, _ => [] }) if !is_scalar(el_types::base(tm)) { 1 }]) > 0));
     local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
     comp_place = !(el_ir::unspan(x.code) is NdVar) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
-    if !in_boxed_tail && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
+    copies_here = !in_boxed_tail || (!e.first_pass && !boxed_tagged);
+    if copies_here && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
       c = tuple_member_copy(e, vars, x);
       if c == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
