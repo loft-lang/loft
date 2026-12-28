@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What the runner says of the stores its tests left behind (@F89): one line for a file, which names the
+// first test, counts the others, and shows three types at most.  A test that hands its caller a value is not
+// asked: the runner lets that value lie.
+//
+// CHANNEL: the line itself, and which answers a test is asked for.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+use ir;
+use lil_test_leaks;
+
+fn left(test: text, count: integer, types: vector<text>) -> lil_test_leaks::Left { lil_test_leaks::Left { test: test, count: count, types: types } }
+
+fn test_one_line_names_the_first_test_and_counts_the_rest() {
+  none: vector<lil_test_leaks::Left> = [];
+  assert(lil_test_leaks::line("a.loft", none) == "", "nothing left, nothing said");
+  tests: vector<lil_test_leaks::Left> = [left("test_go", 3, ["vector<P>×2", "V×1"])];
+  one = lil_test_leaks::line("a.loft", tests);
+  assert(one.starts_with("Notice: a.loft: loft did not free 3 stores made by test_go (vector<P>×2, V×1). "), one);
+  tests += [left("test_b", 1, ["V×1"]), left("test_c", 1, [])];
+  more = lil_test_leaks::line("a.loft", tests);
+  assert(more.contains("5 stores made by test_go and 2 more tests (vector<P>×2, V×1). ") && !more.contains("\n"), more);
+  tests += [left("test_d", 2, ["W×1", "X×1"])];
+  many = lil_test_leaks::line("a.loft", tests);
+  assert(many.contains("and 3 more tests (vector<P>×2, V×1, W×1, …). "), many);
+  assert(lil_test_leaks::line("a.loft", [left("test_x", 1, [])]).contains("1 store made by test_x. "), "one store, no name");
+}
+
+fn answers(t: ir::TypeT) -> boolean {
+  lil_test_leaks::asks(ir::Definition { returned: [t] })
+}
+
+fn test_a_test_that_answers_a_record_is_not_asked() {
+  assert(answers(ir::TyVoid) && answers(ir::TyBoolean) && answers(ir::TyCharacter), "nothing to hand over");
+  assert(!answers(ir::TyReference { n: 3, dep: [] }) && !answers(ir::TyOptional { inner: ir::TyReference { n: 3, dep: [] } }), "a record");
+}
