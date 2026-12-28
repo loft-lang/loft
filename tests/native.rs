@@ -4345,12 +4345,15 @@ fn native_crate_package_links_and_runs_via_cabi() -> std::io::Result<()> {
         .lock()
         .unwrap_or_else(|p| p.into_inner());
     let loft_bin = env!("CARGO_BIN_EXE_loft");
-    let cells: [(&str, &[&str]); 2] = [
-        ("tests/lib/c_scalar_pkg", &["--native"]),
-        ("tests/lib/c_scalar_pkg", &["--interpret"]),
+    // `narrow`: a C `short` and `signed char` keep their sign (`@FR-C-Num`).
+    let cells: [(&str, &str, &[&str]); 4] = [
+        ("tests/lib/c_scalar_pkg", "answer", &["--native"]),
+        ("tests/lib/c_scalar_pkg", "answer", &["--interpret"]),
+        ("tests/lib/c_scalar_pkg", "narrow", &["--native"]),
+        ("tests/lib/c_scalar_pkg", "narrow", &["--interpret"]),
     ];
-    for (pkg, mode) in cells {
-        let out = run_lib_test_in_temp_cwd(loft_bin, Path::new(pkg), "answer", mode)?;
+    for (pkg, test, mode) in cells {
+        let out = run_lib_test_in_temp_cwd(loft_bin, Path::new(pkg), test, mode)?;
         let combined = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
@@ -4358,11 +4361,11 @@ fn native_crate_package_links_and_runs_via_cabi() -> std::io::Result<()> {
         );
         assert!(
             !combined.contains("no implementation"),
-            "{pkg} {mode:?}: the native symbol was not linked:\n{combined}"
+            "{pkg} {test} {mode:?}: the native symbol was not linked:\n{combined}"
         );
         assert!(
             combined.contains("test result: ok"),
-            "{pkg} {mode:?}: the package's test did not pass:\n{combined}"
+            "{pkg} {test} {mode:?}: the package's test did not pass:\n{combined}"
         );
     }
     Ok(())
