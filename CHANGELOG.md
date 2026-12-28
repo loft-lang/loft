@@ -72,6 +72,11 @@ a struct and make a vector of that (#3201, #3202).
 types the file declares.  One that no `[sandbox]` list names is refused by its name, also where a
 calculated default or the release of a list (`operator drop`) calls it.  Designate it too.
 
+**A load in a sandbox needs the grants of the defaults and `upgrade` routines it runs.**  A sandboxed
+function that calls `store_load` is judged as if it called them itself: where a type in the store has
+`at: integer = now()`, its profile needs `time#read` beside `fs#read`.  A default that is constant or only
+computes needs nothing more.  The refusal names the grant.
+
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.

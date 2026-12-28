@@ -17,7 +17,8 @@
 //! @FR-Cap-Write consult.  @FR-Cap-Trusted is enforced by [`reachable_set`], where a
 //! trusted symbol is a leaf: its body is the host's contract and is not walked.
 
-use crate::data::{Data, DefType, Definition, Position, Type, Value};
+use crate::data::{Data, DefType, Position, Type, Value};
+use crate::upgrade_names::{self, STORE_LOADS};
 use std::collections::{HashMap, HashSet};
 
 /// A named admission profile: which capability **groups** a sandboxed script may
@@ -571,8 +572,9 @@ fn add_recorded_fn_refs(fn_refs: &HashMap<u32, HashSet<u32>>, f: u32, out: &mut 
 /// fn-refs) covers the trusted-boundary case; the sandboxed-internal vectors are
 /// the follow-up.
 ///
-/// `@FR-Cap-Safe` — a call may be of a function the compiler wrote ([`compiler_wrote`]): what that
-/// reaches, the function here reaches.
+/// `@FR-Cap-Safe`, `@FR-L-Upgrade-Routine` — a load of a store runs the computed defaults and the
+/// `upgrade` routines of the types it holds, and a call may be of a function the compiler wrote
+/// ([`compiler_wrote`]): what those reach, the function here reaches.
 fn referenced_defs(
     data: &Data,
     fn_refs: &HashMap<u32, HashSet<u32>>,
@@ -582,11 +584,21 @@ fn referenced_defs(
     let mut followed = HashSet::from([fn_dnr]);
     let mut work = vec![fn_dnr];
     while let Some(f) = work.pop() {
-        let mut named = HashSet::new();
-        referenced_by_body(data, f, &mut named);
+        let (mut named, mut loads) = (HashSet::new(), Vec::new());
+        referenced_by_body(data, f, &mut named, &mut loads);
         add_recorded_fn_refs(fn_refs, f, &mut named);
+        for load in &loads {
+            work.extend(
+                run_by_load(data, load.as_ref())
+                    .into_iter()
+                    .filter(|&m| followed.insert(m)),
+            );
+        }
         for &d in &named {
-            if compiler_wrote(data, d) && !is_drain(data.def(d)) && followed.insert(d) {
+            if compiler_wrote(data, d)
+                && !upgrade_names::is_drain(data.def(d))
+                && followed.insert(d)
+            {
                 work.push(d);
             }
         }
@@ -614,19 +626,22 @@ fn compiler_wrote(data: &Data, d: u32) -> bool {
             .any(|s| name.ends_with(s)))
 }
 
-/// Is `def` one of the two functions the compiler puts around a load?  They name what every load
-/// of the program may run.
-fn is_drain(def: &Definition) -> bool {
-    ["n___upgrade_drain", "n___upgrade_register"].contains(&def.label())
-}
-
-/// What the body of `fn_dnr` names itself.
-fn referenced_by_body(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>) {
+/// What the body of `fn_dnr` names itself; `loads` gains the type a loaded store is known by, per
+/// call of a loader, or `None` where the call does not say.
+fn referenced_by_body(
+    data: &Data,
+    fn_dnr: u32,
+    out: &mut HashSet<u32>,
+    loads: &mut Vec<Option<Type>>,
+) {
     let def = data.def(fn_dnr);
     let func = &def.variables;
     def.code.walk(&mut |v| match v {
         Value::Call(d, args) => {
             out.insert(*d);
+            if STORE_LOADS.contains(&data.def(*d).name()) {
+                loads.push(args.first().and_then(|a| store_owner(func, a)));
+            }
             // A `fn(...)`-typed parameter receives its argument as a fn-ref.
             let callee = &data.def(*d).variables;
             let params = callee.arguments();
@@ -660,6 +675,85 @@ fn referenced_by_body(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>) {
         }
         _ => {}
     });
+}
+
+/// The type of the variable whose store the value `v` lies in: `t` for `t.world`.
+fn store_owner(func: &crate::variables::Function, v: &Value) -> Option<Type> {
+    match v.unspan() {
+        Value::Var(n) => Some(func.tp(*n).clone()),
+        Value::Call(_, args) => args.first().and_then(|a| store_owner(func, a)),
+        _ => None,
+    }
+}
+
+/// The functions made for computed defaults and `upgrade` routines that a load through a value of
+/// type `owner` may run.  The value may be a part of the record its store holds, so every type
+/// that holds `owner` counts with all it holds itself; without an `owner`, every type counts.
+fn run_by_load(data: &Data, owner: Option<&Type>) -> Vec<u32> {
+    let mut own = HashSet::new();
+    if let Some(tp) = owner {
+        named_defs(tp, &mut |d| {
+            own.insert(d);
+        });
+    }
+    let mut held: HashSet<u32> = HashSet::new();
+    for d in 0..data.definitions() {
+        if held.contains(&d) {
+            continue;
+        }
+        let mut within = HashSet::new();
+        defs_within(data, d, &mut within);
+        if own.is_empty() || !own.is_disjoint(&within) {
+            held.extend(within);
+        }
+    }
+    let mut run = Vec::new();
+    for d in held {
+        for a_nr in 0..data.def(d).attributes().len() {
+            run.push(upgrade_names::fill_name(data, d, a_nr));
+        }
+        run.push(upgrade_names::routine_name(data, d));
+    }
+    run.iter()
+        .map(|name| data.def_nr(&format!("n_{name}")))
+        .filter(|&f| f != u32::MAX)
+        .collect()
+}
+
+/// `d` and every definition a value of it holds: its fields' types, its variants, its elements.
+fn defs_within(data: &Data, d: u32, seen: &mut HashSet<u32>) {
+    if !matches!(
+        data.def_type(d),
+        DefType::Struct | DefType::Enum | DefType::EnumValue | DefType::Vector
+    ) || !seen.insert(d)
+    {
+        return;
+    }
+    for a in data.def(d).attributes() {
+        named_defs(&a.typedef, &mut |n| defs_within(data, n, seen));
+    }
+    for v in data.children_of(d) {
+        defs_within(data, v, seen);
+    }
+    named_defs(data.def(d).returned(), &mut |n| defs_within(data, n, seen));
+}
+
+/// `found` for each struct or enum with fields that `t` names itself.
+fn named_defs(t: &Type, found: &mut dyn FnMut(u32)) {
+    match t {
+        Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Hash(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _) => found(*d),
+        Type::Vector(i, _) | Type::Optional(i) | Type::RefVar(i) | Type::Rewritten(i) => {
+            named_defs(i, found);
+        }
+        Type::Tuple(es) => es.iter().for_each(|e| named_defs(e, found)),
+        _ => {}
+    }
 }
 
 /// Extract the referenced function def_nr from a value used in a `Function`-typed
@@ -943,7 +1037,7 @@ fn display_name(data: &Data, def_nr: u32) -> String {
 /// `from`'s body, for pointing the diagnostic at the exact construct.  Tracks the
 /// nearest enclosing `Span` as it descends.  `None` (caller falls back to the
 /// function's own position) when the reference is a bare `Int` fn-ref with no
-/// span — rare, and the function position is still actionable.  A `symbol` that only a
+/// span — rare, and the function position is still actionable.  A `symbol` that only a load or a
 /// function the compiler wrote reaches ([`referenced_defs`]) is at the first call of one.
 #[must_use]
 pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Position> {
@@ -976,7 +1070,10 @@ pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Positio
     let mut found = None;
     let code = &data.def(from).code;
     scan(code, &|d| d == symbol, None, &mut found);
-    let runs_more = |d| compiler_wrote(data, d) && !is_drain(data.def(d));
+    let runs_more = |d| {
+        STORE_LOADS.contains(&data.def(d).name())
+            || (compiler_wrote(data, d) && !upgrade_names::is_drain(data.def(d)))
+    };
     scan(code, &runs_more, None, &mut found);
     found
 }

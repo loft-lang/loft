@@ -96,7 +96,10 @@ library and behind its template's gate, so an instance of an ungated stdlib gene
 over a cursor) is `Cap-Safe` and an instance of a gated one is judged by `Cap-Call`.  A function the
 compiler writes for a program (the one a default is computed in, the release of a list whose elements
 have a hook) has no gate and no name a policy could list, so what its body reaches is judged as
-part of the function that calls it.  To **call** any
+part of the function that calls it.  A load of a
+whole store runs the computed defaults and the `upgrade` routines of the types it holds
+((L-Upgrade-Routine)), so the function that loads is judged as if it called them itself: a default that
+only computes needs nothing beside `fs#read`, one that reads the clock needs `time#read`.  To **call** any
 other host function you need its gate granted, or its whole library allowed (`Cap-Call`); once you may call it, you may pass any **argument** — except a parameter the
 host **locked** to its default, which needs the lock (`Cap-Set`). **Reading** a host field is
 free unless the host marked it private (`Cap-Read`); **updating or appending** to one needs

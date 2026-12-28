@@ -199,7 +199,7 @@ fn first_place(n: ir::Node, target: integer, at: text) -> text {
   ""
 }
 
-// A `target` that only a function the compiler wrote reaches is at the first call of one.
+// A `target` that only a load or a function the compiler wrote reaches is at the first call of one.
 pub fn place_of(b: ir::Bundle, from: integer, target: integer) -> text {
   p = first_place(body_of(b, from), target, "");
   if p != "" {
