@@ -304,6 +304,21 @@ fn deliver_apart(e: el::El, vars: el_vars::Vars, bl_in: ir::Block, rb: integer, 
   ir::NdBlock { block: [bl] }
 }
 
+// `Delivery::Materialize` for a generic template's tail: each arm of an `if`, a `match` or a `??`
+// is copied into the buffer `rb`, which the result then borrows; any other tail stays as built.
+pub fn template_join(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
+  bl = match code { NdBlock { block } => block[0]!, _ => return code };
+  if len(bl.operators) == 0 || !el_ex_tail_view::tail_is_join(bl.operators[-1]!) {
+    return code;
+  }
+  elem = match el_types::base(result) { TyVector { inner } => inner, _ => return code };
+  consumed: vector<integer> = [];
+  bl.operators[-1] = vector_arms_into(e, vars, bl.operators[-1]!, rb, el_ex_vector::append_row(e, elem), consumed);
+  delivered = ir::TyVector { inner: elem, dep: [attr_nr(el::def(e, e.context), "__retbuf")] };
+  e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
+  ir::NdBlock { block: [bl] }
+}
+
 // A vector result delivered through the return buffer: its type takes the buffer's deps through
 // `with_deps`, which keeps the declared `?` — the deps belong to the storage, the `?` to the value,
 // so the pass that delivers and the pass that does not publish one type (loft#1347).

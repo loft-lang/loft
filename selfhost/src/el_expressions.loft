@@ -1039,6 +1039,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   if lambda {
     rb = -1;
   }
+  // (A template's: only a vector join is delivered, arm by arm.)
+  if rb >= 0 && el_ex_return::template_body(e) {
+    if !e.first_pass && el_types::base(result) is TyVector {
+      code = el_ex_deliver::template_join(e, vars, code, rb, result);
+    }
+    rb = -1;
+  }
   // A keyed result is delivered into the caller's collection (`OpReplaceKeyed` at the call),
   // its body typed without a borrow — not carried: refused by name.
   // A keyed local of the body's own at the tail is answered as it is, the body typed as the

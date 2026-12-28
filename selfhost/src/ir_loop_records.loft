@@ -214,6 +214,62 @@ fn leaves_written(b: ir::Bundle, w: Writes, base: integer, tp: integer) -> boole
   true
 }
 
+// The field offset a nullable value record's copy into a field writes whole, -1 for any other
+// shape: the absent arm's copy `absent` (its operands `cargs`, into `f`'s field of `target`) is
+// a fresh copy of the field's own type, flagged where the type owns heap, and every statement of
+// the present arm sets a member of that field, together every member as wide as it is.
+fn vr_field_copy_covers(b: ir::Bundle, present: vector<ir::Node>, absent: ir::Node, cargs: vector<ir::Node>, f: vector<ir::Node>, target: integer, fields: vector<ir::DbField>, fresh: vector<ir::Node>) -> integer {
+  off = arg_int(f, 1) ?? return -1;
+  n = arg_int(cargs, 2) ?? return -1;
+  if off < 0 || off > 65535 || n < 0 || n > 65535 {
+    return -1;
+  }
+  sub = n & COPY_TP_MASK;
+  flagged = (n & COPY_FRESH_DEST) != 0;
+  content = -1;
+  for x in fields {
+    if content < 0 && x.position == off {
+      content = x.content;
+    }
+  }
+  if content != sub || (!flagged && (owns_heap(b, sub) || !contains_node(fresh, scope_fn::unspan(absent)))) {
+    return -1;
+  }
+  members = Writes { pos: [], width: [] };
+  for stmt in present {
+    match scope_fn::unspan(stmt) {
+      NdLine { n: _ } => {},
+      NdCall { def_nr, args } => {
+        if def_nr < 0 || def_nr >= len(b.data.definitions) || len(args) == 0 {
+          return -1;
+        }
+        name = def_name(b, def_nr);
+        sf = call_named(b, args[0]!, "OpGetField") ?? return -1;
+        m = arg_int(args, 1) ?? return -1;
+        if !name.starts_with("OpSet") || arg_var(sf, 0) != target || arg_int(sf, 1) != off || m < 0 || m > 65535 {
+          return -1;
+        }
+        note_write(members, m, set_width(name));
+      },
+      _ => return -1,
+    }
+  }
+  if sub >= len(b.types) || !((b.types[sub]!.parts[0] ?? ir::PtBase) is PtStruct) {
+    return -1;
+  }
+  sub_fields = struct_fields(b, sub);
+  if len(sub_fields) == 0 {
+    return -1;
+  }
+  for x in sub_fields {
+    wa = written_at(members, x.position);
+    if wa < 0 || wa < size(b, x.content) {
+      return -1;
+    }
+  }
+  off
+}
+
 fn contains_node(list: vector<ir::Node>, n: ir::Node) -> boolean {
   for x in list {
     if x == n {
@@ -266,6 +322,16 @@ pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, targ
         tb = match scope_fn::unspan(then) { NdBlock { block } => block[0]!.operators, _ => [] };
         if !names_target(cond, target) && cargs != null && arg_var(cargs!, 1) == target && (scope_fn::unspan(then) is NdBlock) {
           return whole_copy_covers(b, cargs!, tp) && group_covers_type(b, tb, 0, target, tp, fresh);
+        }
+        // The same copy aimed at one of the element's FIELDS (`e.prev = p`, `p` a nullable value
+        // record): either way the field is written whole, and the scan goes on past it.
+        cf = if cargs != null && len(cargs!) > 1 { call_named(b, cargs![1]!, "OpGetField") } else { null };
+        if !names_target(cond, target) && cf != null && arg_var(cf!, 0) == target && (scope_fn::unspan(then) is NdBlock) {
+          covered = vr_field_copy_covers(b, tb, els, cargs!, cf!, target, fields, fresh);
+          if covered >= 0 {
+            note_write(written, covered, 65535);
+            continue;
+          }
         }
         stop = true;
       },
@@ -402,10 +468,28 @@ fn fresh_field_copy(b: ir::Bundle, stmt: ir::Node, target: integer) -> ir::Node 
   if root == target && root >= 0 && !whole[0]! && (raw & COPY_FRESH_DEST) == 0 { scope_fn::unspan(stmt) } else { ir::NdNull }
 }
 
+// The one statement the absent arm of an `If` holds, lines aside (`single_op`); `NdNull` for any
+// other statement, the arm itself where it holds more.
+fn absent_op(stmt: ir::Node) -> ir::Node {
+  arm = match scope_fn::unspan(stmt) { NdIf { f } => f, _ => return ir::NdNull };
+  match scope_fn::unspan(arm) {
+    NdBlock { block } => {
+      held = [for o in block[0]!.operators if !(scope_fn::unspan(o) is NdLine) { o }];
+      if len(held) == 1 { held[0]! } else { arm }
+    },
+    _ => arm
+  }
+}
+
 fn collect_fresh_fields(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: integer, out: vector<ir::Node>) {
   for i in at..len(ops) {
     stmt = ops[i]!;
     c = fresh_field_copy(b, stmt, target);
+    if c is NdNull {
+      // (A nullable value record's copy into a field of the element: its absent arm is a record
+      // copy into that field, as fresh as a bare one.)
+      c = fresh_field_copy(b, absent_op(stmt), target);
+    }
     if !(c is NdNull) {
       out += [c];
     } else {

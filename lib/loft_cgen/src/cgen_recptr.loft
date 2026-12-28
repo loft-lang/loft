@@ -274,10 +274,10 @@ pub fn bind_record_ptr(x: Cx, w: W, ops: vector<ir::Node>, at: integer, ind: int
   if w.gen_elem != "" || cgen_transient::lean(w) || !enabled() || len(w.nk_skip) > 0 {
     return;
   }
-  r = match loop_shape::unspan(ops[at]!) {
-    NdSet { var, inner: _ } => var,
-    _ => return,
-  };
+  r = opt_view::view_bound(x.b, ops[at]!);
+  if r < 0 || opt_view::put_ref_follows(x.b, ops, at) {
+    return;
+  }
   if cgen_vr::vr_local(w, r) >= 0 || (w.shapes[r] ?? "") != "ref" || cgen_apart::holds(w, r) {
     return;
   }

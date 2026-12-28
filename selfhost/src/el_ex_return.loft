@@ -2418,9 +2418,27 @@ pub fn view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// Is the body being read a generic template's, whose result is handed up in the store it was built
+// in (`generic_promote_ok`)?  Such a body promotes nothing onto its buffer: which local may be the
+// buffer depends on what an instance puts for the variables.  A tuple's record is delivered as in
+// any function, and a lambda written in a template has its exits delivered in each instance.
+pub fn template_body(e: el::El) -> boolean {
+  if e.context < 0 {
+    return false;
+  }
+  d = el::def(e, e.context);
+  d.def_type == el::DT_GENERIC && !starts_with(ir::def_label(d), "n___lambda_") && match el_types::base(d.returned[0] ?? ir::TyVoid) {
+    TyReference { n, dep: _ } => !(n >= 0 && starts_with(el::def(e, n).name, "__tuple<")),
+    _ => true
+  }
+}
+
 // `Parser::return_buffer`: the variable of the function's hidden record return buffer, by
 // whatever name a rename gave it, or -1.
 pub fn return_buffer(e: el::El, vars: el_vars::Vars) -> integer {
+  if template_body(e) {
+    return -1;
+  }
   for a in el::def(e, e.context).attributes {
     if a.hidden && !a.work_buffer && heap_def(a.typedef[0]) >= 0 {
       return el_vars::var(vars, a.name);
@@ -2432,6 +2450,9 @@ pub fn return_buffer(e: el::El, vars: el_vars::Vars) -> integer {
 // The hidden vector buffer a function returns through — `__retbuf`, or the local the first pass
 // renamed it onto — or -1.
 pub fn vector_buffer(e: el::El, vars: el_vars::Vars) -> integer {
+  if template_body(e) {
+    return -1;
+  }
   for a in el::def(e, e.context).attributes {
     if a.hidden && !a.work_buffer && el_types::base(a.typedef[0]) is TyVector {
       return el_vars::var(vars, a.name);
