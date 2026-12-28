@@ -1,0 +1,517 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F49 — an interactive session (`loft repl`): what was defined, what was bound, and what an input makes
+// of them.
+//
+// An input is run once, as the last lines of a function that first binds every variable of the session,
+// and that is stopped before it gives them up (`lil_debug`).  What the input left in them is read there and
+// kept as the source of the value: so a later input finds them as they were left, and nothing the earlier
+// one did is done again.  A value no source can write, as that of a bare `hash`, is kept as the input that
+// made it, which then runs again before each later one.
+use debug_log;
+use diagnostics;
+use ir;
+use el;
+use lil_complete;
+use lil_debug;
+use lil_test_run;
+use script;
+
+pub const RAN = 0;
+pub const MORE = 1;
+pub const WRONG = 2;
+pub const PAUSED = 3;
+
+const NAME = "<repl>";
+const BODY = "replmain";
+const VALUE = "replval__";
+
+// One line of the session: a variable and its value, or an input kept as it was typed.
+struct Line {
+  name: text,
+  // Its declared type, where the value alone does not tell it.
+  typed: text,
+  value: text,
+  source: text,
+}
+
+pub struct Prompt {
+  std: reference<ir::Bundle>,
+  lib_dirs: vector<text>,
+  project: text,
+  defs: vector<text>,
+  lines: vector<Line>,
+  // `:break` and `:trace` as they were typed, for each run to set.
+  pub breaks: vector<Stop>,
+  // Where what changes the session is written for the next one, "" for nowhere.
+  pub record: text,
+}
+
+pub struct Stop { pub word: text, pub rest: text }
+
+pub fn begin(std: ir::Bundle, lib_dirs: vector<text>, project: text) -> Prompt {
+  Prompt { std: std, lib_dirs: lib_dirs, project: project, defs: [], lines: [], breaks: [], record: "" }
+}
+
+pub fn reset(p: Prompt) {
+  p.defs = [];
+  p.lines = [];
+  p.breaks = [];
+  if p.record != "" && exists(p.record) { _ = delete(p.record); }
+}
+
+// ── What an input is ──
+
+fn is_name(t: text) -> boolean {
+  if t == "" { return false; }
+  for c in t {
+    if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c#index > 0 && c >= '0' && c <= '9')) { return false; }
+  }
+  true
+}
+
+// Where in `t` an `=` assigns, outside any bracket and text; -1 for nowhere.
+fn assigns_at(t: text) -> integer {
+  depth = 0;
+  i = 0;
+  #decreases t.size() - i
+  while i < t.size() {
+    end = script::opaque_end(t, i);
+    if end > i {
+      i = end;
+      continue;
+    }
+    c = t.byte_at(i);
+    if c == 40 || c == 91 || c == 123 { depth += 1; }
+    if c == 41 || c == 93 || c == 125 { depth -= 1; }
+    if c == 61 && depth == 0 {
+      before = if i > 0 { t.byte_at(i - 1) } else { 32 };
+      shifts = i > 1 && (before == 60 || before == 62) && t.byte_at(i - 2) == before;
+      after = if i + 1 < t.size() { t.byte_at(i + 1) } else { 32 };
+      if after == 61 {
+        i += 2;
+        continue;
+      }
+      if shifts || !(before == 33 || before == 60 || before == 62) { return i; }
+    }
+    i += 1;
+  }
+  -1
+}
+
+// `name = …` or `name: type = …`: the name and the type; null for any other input.
+fn binding(t: text) -> vector<text>? {
+  at = assigns_at(t);
+  if at < 1 { return null; }
+  left = t[0..at].trim();
+  colon = left.find(":") ?? -1;
+  if colon < 0 {
+    return if is_name(left) { [left, ""] } else { null };
+  }
+  name = left[0..colon].trim();
+  typed = left[colon + 1..left.size()].trim();
+  if is_name(name) && typed != "" && !typed.starts_with(":") { [name, typed] } else { null }
+}
+
+// ── What is compiled ──
+
+fn line_source(l: const Line) -> text {
+  if l.name == "" { "{l.source};\n" } else { "{l.name}{if l.typed == "" { "" } else { ": {l.typed}" }} = {l.value};\n" }
+}
+
+fn lines_in(t: text) -> integer { len(t.split_text("\n")) - 1 }
+
+struct Made {
+  source: text,
+  // The line the input starts at, and the one the run counts as over at.
+  from: integer,
+  end: integer,
+}
+
+// The session with `input` run last in it.  What is `held` stays readable at the end: a variable nothing
+// uses any more gives up its place.
+fn program(p: Prompt, input: text, held: const vector<text>) -> Made {
+  head = "";
+  // A `use` stands before everything else.
+  for d in p.defs { if d.starts_with("use ") { head += "{d}\n"; } }
+  for d in p.defs { if !d.starts_with("use ") { head += "{d}\n"; } }
+  head += "fn {BODY}() {{\n";
+  for l in p.lines { head += line_source(l); }
+  all = "{head}{input}\n";
+  keep = "";
+  for n in held { keep += "{{{n}}}"; }
+  Made {
+    source: "{all}replend__ = 0;\nreplheld__ = \"{keep}\";\n}}\nfn main() {{ {BODY}(); }}\n",
+    from: lines_in(head) + 1,
+    end: lines_in(all) + 1
+  }
+}
+
+// The line of what was typed that line `nr` of the program is: of the input, or of the definition it is in.
+fn typed_line(p: Prompt, m: const Made, nr: integer) -> integer {
+  if nr >= m.from { return nr - m.from + 1; }
+  at = 1;
+  for pass in 0..2 {
+    for d in p.defs {
+      if d.starts_with("use ") != (pass == 0) { continue; }
+      n = lines_in(d) + 1;
+      if nr < at + n { return nr - at + 1; }
+      at += n;
+    }
+  }
+  1
+}
+
+fn first_line(p: Prompt, k: integer) -> integer {
+  at = 1;
+  for pass in 0..2 {
+    for d in p.defs {
+      if d.starts_with("use ") != (pass == 0) { continue; }
+      if d#index == k { return at; }
+      at += lines_in(d) + 1;
+    }
+  }
+  at
+}
+
+fn said(p: Prompt, m: const Made, wrong: const vector<diagnostics::DiagEntry>, why: text) -> text {
+  out = "";
+  for e in wrong {
+    if e.file != NAME {
+      out += "{diagnostics::to_compact(e)}\n";
+      continue;
+    }
+    told = diagnostics::DiagEntry { level: e.level, code: e.code, message: e.message, file: NAME, line: typed_line(p, m, e.line), col: e.col };
+    out += "{diagnostics::to_compact(told)}\n";
+  }
+  if out == "" { "Error: {why}\n" } else { out }
+}
+
+fn opened(p: Prompt, m: const Made, why: &text, wrong: &vector<diagnostics::DiagEntry>) -> lil_debug::Session? {
+  lil_debug::open_source(p.std, NAME, m.source, p.lib_dirs, p.project, why, wrong)
+}
+
+// Does the session still compile with `input` in it?  "" when it does.
+fn checked(p: Prompt, input: text) -> text {
+  m = program(p, input, []);
+  why = "";
+  wrong: vector<diagnostics::DiagEntry> = [];
+  ses = opened(p, m, why, wrong);
+  if ses == null { return said(p, m, wrong, why); }
+  lil_debug::close(ses!);
+  ""
+}
+
+// ── Keeping ──
+
+fn written(p: Prompt, entry: text) {
+  if p.record != "" { _ = file(p.record).write("{file(p.record).content() ?? ""}{entry}\0"); }
+}
+
+pub fn variables(p: Prompt) -> vector<text> {
+  out: vector<text> = [];
+  for l in p.lines {
+    n = if l.name != "" { l.name } else { (binding(l.source) ?? [""])[0]! };
+    if n != "" && !out.contains(n) { out += [n]; }
+  }
+  out
+}
+
+fn simple(value: text) -> boolean {
+  c = if value == "" { 32 } else { value.byte_at(0) };
+  value != "null" && (c == 34 || c == 39 || c == 45 || (c >= 48 && c <= 57) || value == "true" || value == "false")
+}
+
+// Bind `name` to `value` from here on; false when no source can write it.
+fn bound(p: Prompt, name: text, typed: text, now: const vector<text>) -> boolean {
+  value = now[1]!;
+  if value == "" || value.starts_with("<") { return false; }
+  at = -1;
+  replayed = -1;
+  for l in p.lines {
+    if l.name == name { at = l#index; }
+    if l.name == "" { replayed = l#index; }
+  }
+  if at >= 0 && p.lines[at]!.value == value { return true; }
+  declared = if typed != "" { typed } else if at >= 0 && p.lines[at]!.typed != "" { p.lines[at]!.typed } else if simple(value) { "" } else { now[0]! };
+  l = Line { name: name, typed: declared, value: value, source: "" };
+  if !simple(value) && value != "null" {
+    // Its source is tried in a session of its own: the value may name what no source can.
+    probe = Line { name: "repltry__", typed: declared, value: value, source: "" };
+    if checked(p, line_source(probe)) != "" { return false; }
+  }
+  if at >= 0 && replayed < at {
+    p.lines[at] = l;
+  } else {
+    // An input that runs again reads the variable as it was then.
+    if at >= 0 { l.typed = ""; }
+    p.lines += [l];
+  }
+  written(p, "{name}{if declared == "" { "" } else { ": {declared}" }} = {value}");
+  true
+}
+
+// Read back what the input left in `names`, or keep the input itself when it changed one of them that has
+// no source.
+fn keep(p: Prompt, ses: lil_debug::Session, input: text, names: const vector<text>, typed: text, made: text) {
+  now: vector<Line> = [];
+  for n in names {
+    k = lil_debug::kept(ses, n);
+    if k == null || k![1]!.starts_with("<") {
+      if n == made || writes(input, n) {
+        p.lines += [Line { name: "", typed: "", value: "", source: input }];
+        written(p, input);
+        return;
+      }
+      continue;
+    }
+    now += [Line { name: n, typed: k![0]!, value: k![1]!, source: "" }];
+  }
+  for l in now {
+    if !bound(p, l.name, if l.name == made { typed } else { "" }, [l.typed, l.value]) && (l.name == made || writes(input, l.name)) {
+      p.lines += [Line { name: "", typed: "", value: "", source: input }];
+      written(p, input);
+      return;
+    }
+  }
+}
+
+// Does `input` visibly write `name`: an assignment to it or into it, or a call of one of its methods?
+fn writes(input: text, name: text) -> boolean {
+  at = assigns_at(input);
+  if at > 0 && lil_debug::names_in(input[0..at])[0] == name { return true; }
+  input.contains("{name}.") && input.contains("(")
+}
+
+// ── Running ──
+
+// Run what was typed.  `PAUSED` hands the stopped program over in `stopped`, and what is typed at the stop
+// is `lil_debug::say`'s until `lil_debug::at_the_end`, when `finished` takes what the input left.
+pub struct Turn {
+  pub how: integer,
+  // What is wrong with the input, or what the run told: for the error stream.
+  pub told: text,
+  input: text,
+  names: vector<text>,
+  typed: text,
+  made: text,
+  at: Made,
+}
+
+fn turn(how: integer, told: text) -> Turn {
+  Turn { how: how, told: told, input: "", names: [], typed: "", made: "", at: Made { source: "", from: 0, end: 0 } }
+}
+
+// Take in definition `d`.
+fn defined(p: Prompt, d: text) -> Turn {
+  p.defs += [d];
+  wrong = checked(p, "");
+  if wrong != "" {
+    p.defs.remove(len(p.defs) - 1);
+    return turn(WRONG, wrong);
+  }
+  written(p, d);
+  turn(RAN, "")
+}
+
+// What is typed once more, `t` complete: the program it makes, ready to run in the answer; null with the
+// turn that says why there is nothing to run.
+pub fn started(p: Prompt, typed: text, t: &Turn) -> lil_debug::Session? {
+  if script::statement_incomplete(typed) {
+    t = turn(MORE, "");
+    return null;
+  }
+  input = typed.trim();
+  #decreases input.size()
+  while input.ends_with(";") { input = input[0..input.size() - 1].trim(); }
+  if input == "" {
+    t = turn(RAN, "");
+    return null;
+  }
+  if script::starts_top_level_def(input) {
+    // A constant ends in its own `;`.
+    t = defined(p, if typed.trim().ends_with(";") { "{input};" } else { input });
+    return null;
+  }
+  b = binding(input);
+  made = if b == null { "" } else { b![0]! };
+  known = variables(p);
+  names: vector<text> = if made == "" { [] } else { [made] };
+  if assigns_at(input) >= 0 || input.contains("(") || input.contains("=") {
+    for n in lil_debug::names_in(input) {
+      if n != made && known.contains(n) { names += [n]; }
+    }
+  }
+  // An expression shows its value; what has none is run as it stands.
+  ways: vector<text> = if assigns_at(input) >= 0 { ["{input};"] } else { ["{VALUE} =\n{input};\nprintln(\"{{{VALUE}}}\");", "{input};"] };
+  for w in ways {
+    at = program(p, w, names);
+    if w.starts_with(VALUE) { at.from += 1; }
+    why = "";
+    wrong: vector<diagnostics::DiagEntry> = [];
+    ses = opened(p, at, why, wrong);
+    if ses == null {
+      if w#index + 1 < len(ways) { continue; }
+      t = turn(WRONG, said(p, at, wrong, why));
+      return null;
+    }
+    s = ses!;
+    s.from = at.from;
+    if !lil_debug::end_at(s, BODY, at.end) {
+      lil_debug::close(s);
+      t = turn(WRONG, "Error: nothing to run was made of it\n");
+      return null;
+    }
+    for x in p.breaks { _ = lil_debug::break_said(s, x.word, placed(p, x.rest)); }
+    t = Turn { how: RAN, told: "", input: input, names: names, typed: if b == null { "" } else { b![1]! }, made: made, at: at };
+    return s;
+  }
+  null
+}
+
+// `say:2 if n > 3` of a function typed as an input: its second line, wherever the session has it now.
+fn placed(p: Prompt, rest: text) -> text {
+  sp = rest.find(" ") ?? rest.size();
+  at = rest[0..sp];
+  colon = at.find(":") ?? -1;
+  if colon < 0 { return rest; }
+  nr = at[colon + 1..at.size()] as integer?;
+  if nr == null { return rest; }
+  for d in p.defs {
+    if d.contains("fn {at[0..colon]}(") {
+      return "{at[0..colon]}:{first_line(p, d#index) + nr! - 1}{rest[sp..rest.size()]}";
+    }
+  }
+  rest
+}
+
+// The first stretch of the run: `how` tells whether it ended, failed or stands still.
+pub fn run(p: Prompt, ses: lil_debug::Session, t: &Turn) {
+  on = lil_debug::resume(ses, lil_debug::ON);
+  t.told = lil_debug::told(ses);
+  if on && !lil_debug::at_the_end(ses) {
+    t.how = PAUSED;
+    t.told += "{lil_debug::paused(ses, false)}\n";
+    return;
+  }
+  if on {
+    finished(p, ses, t);
+  } else if ses.s.fault != "" {
+    t.how = WRONG;
+    t.told += "Error: {ses.s.fault} at {NAME}:{typed_line(p, t.at, lil_debug::fault_line(ses))}:1\n";
+  }
+}
+
+// The run reached its end: keep what it left.
+pub fn finished(p: Prompt, ses: lil_debug::Session, t: const Turn) {
+  if len(t.names) > 0 { keep(p, ses, t.input, t.names, t.typed, t.made); }
+}
+
+// ── Asking about the session ──
+
+// The type of `e` as source, "" when it has none.
+pub fn type_of(p: Prompt, e: text) -> text {
+  m = program(p, "{VALUE} =\n{e};", [VALUE]);
+  why = "";
+  wrong: vector<diagnostics::DiagEntry> = [];
+  ses = opened(p, m, why, wrong);
+  if ses == null { return ""; }
+  t = lil_debug::declared(ses!, BODY, VALUE);
+  lil_debug::close(ses!);
+  t
+}
+
+// Every variable and its value, a line of each.
+pub fn show_variables(p: Prompt) -> text {
+  names = variables(p);
+  if len(names) == 0 { return "no variables bound yet\n"; }
+  show = "";
+  for n in names { show += "println(\"{n} = {{{n}}}\");\n"; }
+  m = program(p, show, []);
+  why = "";
+  wrong: vector<diagnostics::DiagEntry> = [];
+  ses = opened(p, m, why, wrong);
+  if ses == null { return said(p, m, wrong, why); }
+  _ = lil_debug::resume(ses!, lil_debug::ON);
+  out = if ses!.s.fault == "" { "" } else { "Error: {ses!.s.fault}\n" };
+  lil_debug::close(ses!);
+  out
+}
+
+// The session's functions, `name -> type` each.
+pub fn functions(p: Prompt) -> vector<text> {
+  if len(p.defs) == 0 { return []; }
+  why = "";
+  wrong: vector<diagnostics::DiagEntry> = [];
+  ses = opened(p, program(p, "", []), why, wrong);
+  if ses == null { return []; }
+  out = [for f in lil_debug::functions_of(ses!, NAME) if !f.starts_with("{BODY} ") && !f.starts_with("main ") { f }];
+  lil_debug::close(ses!);
+  out
+}
+
+fn whole(p: Prompt) -> lil_debug::Session? {
+  why = "";
+  wrong: vector<diagnostics::DiagEntry> = [];
+  opened(p, program(p, "", variables(p)), why, wrong)
+}
+
+// The session as the front end reads it, for what a name in it is.
+pub fn reading(p: Prompt) -> el::El { lil_test_run::read_in_memory(p.std, program(p, "", variables(p)).source, NAME, p.lib_dirs, p.project, telling: false) }
+
+// Another session of the same loft, which has `source` and nothing else.
+pub fn aside(p: Prompt, source: text) -> Prompt {
+  other = begin(p.std, p.lib_dirs, p.project);
+  other.defs = [source];
+  other
+}
+
+// One section of what the compiler made of the session, of the functions `only` names or of all it wrote.
+pub fn section(p: Prompt, name: text, only: vector<text>) -> text {
+  ses = whole(p);
+  if ses == null { return ""; }
+  out = debug_log::introspect_report(ses!.p.b, ses!.p.img, ses!.p.st, [name], only, false, false);
+  lil_debug::close(ses!);
+  out
+}
+
+pub fn names(p: Prompt) -> lil_complete::Names {
+  ses = whole(p);
+  if ses == null { return lil_complete::Names { names: [], members: [] }; }
+  out = lil_debug::names(ses!, BODY, variables(p));
+  lil_debug::close(ses!);
+  out
+}
+
+// Take in what an earlier session wrote in `path`: how many entries came back, and how many no longer do.
+pub fn restored(p: Prompt, path: text) -> vector<integer> {
+  back = 0;
+  lost = 0;
+  for e in (file(path).content() ?? "").split('\0') {
+    if e.trim() == "" { continue; }
+    if take_in(p, e) { back += 1; } else { lost += 1; }
+  }
+  [back, lost]
+}
+
+fn take_in(p: Prompt, e: text) -> boolean {
+  if script::starts_top_level_def(e) { return defined(p, e).how == RAN; }
+  if checked(p, "{e};") != "" { return false; }
+  b = binding(e);
+  at = assigns_at(e);
+  if b == null || at < 0 {
+    p.lines += [Line { name: "", typed: "", value: "", source: e }];
+    return true;
+  }
+  l = Line { name: b![0]!, typed: b![1]!, value: e[at + 1..e.size()].trim(), source: "" };
+  for o in p.lines {
+    if o.name == l.name {
+      p.lines[o#index] = l;
+      return true;
+    }
+  }
+  p.lines += [l];
+  true
+}

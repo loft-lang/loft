@@ -116,3 +116,13 @@ fn test_what_replaces_a_function_exists_and_is_called() {
   assert(s.code == 0 && s.out.contains("`old` is superseded — use `newer`") && !s.out.contains("never calls"), "a method: {s.out}");
   done(d);
 }
+
+// @falsified-at: 56e12845d — loft in loft told it twice, once for each time it reads a file's head.
+fn test_a_library_that_is_not_there_is_told_once() {
+  d = room();
+  _ = file("{d}/a.loft").write("use nolib;\nfn main() {{ }}\n");
+  r = ran("", "{d}/a.loft");
+  n = len(r.out.split_text("Library 'nolib' not found")) - 1;
+  assert(n == 1 && r.code != 0, "told {n} times, code {r.code}: {r.out}");
+  done(d);
+}

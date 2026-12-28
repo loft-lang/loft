@@ -5,7 +5,7 @@
 //
 // CHANNEL: the plan as it is read, the reason a step runs for, and, for the commands themselves, the
 // loft beside this program run in a project made here: its exit code, its words and the files it left.
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/process/src
 use lil_build_plan;
 use process;
 

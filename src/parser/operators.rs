@@ -3577,8 +3577,32 @@ impl Parser {
                 } else {
                     &mut *parent_tp
                 };
-                let mut tp =
-                    self.parse_operators(var_tp, &mut second_code, operand_parent, precedence + 1);
+                // A literal operand's elements are read as the left operand's, whatever the sum is for:
+                // left to itself `f + [7]` over a `vector<float>` was a `vector<integer>`, whose
+                // bytes were appended as floats, and `n + []` was null.
+                let literal_tp = match &eff_type_for_plus {
+                    Type::Vector(elm, _)
+                        if self.lexer.peek_token("[")
+                            && matches!(
+                                elm.base(),
+                                Type::Integer(_)
+                                    | Type::Float
+                                    | Type::Single
+                                    | Type::Boolean
+                                    | Type::Character
+                                    | Type::Text(_)
+                            ) =>
+                    {
+                        Some(eff_type_for_plus.without_deps())
+                    }
+                    _ => None,
+                };
+                let mut tp = self.parse_operators(
+                    literal_tp.as_ref().unwrap_or(var_tp),
+                    &mut second_code,
+                    operand_parent,
+                    precedence + 1,
+                );
                 // …and so is a slice joined onto a vector (`[x] + v[1..]`).
                 if let Type::Vector(want, _) = &eff_type_for_plus
                     && matches!(tp.base(), Type::Iterator(..))

@@ -27,6 +27,7 @@ use run;
 use lil_test;
 use lil_test_run;
 use lil_test_armed;
+use lil_profile;
 use lil_c_driver;
 use lil_fmt;
 use lil_fix;
@@ -37,6 +38,7 @@ use lil_new;
 use lil_doc;
 use lil_registry_cache;
 use lil_migrate_long;
+use lil_kept_file;
 use lil_layout;
 use lil_library_image;
 use lil_per_file;
@@ -44,6 +46,8 @@ use lil_registry;
 use lil_package;
 use lil_targets;
 use test_target;
+use lang_server;
+use lil_dap;
 use lil_interactive;
 use loft_version::LOFT_VERSION;
 
@@ -56,12 +60,17 @@ fn env_on(name: text) -> boolean {
   v == "1" || v == "true"
 }
 
-// Climb from `start` up to 8 parents looking for `<root>/default/01_code.loft` + `<root>/src/c/loft_rt.h`.
+// Climb from `start` up to 8 parents looking for `<root>/default/01_code.loft`.  An installed loft is
+// `<prefix>/bin/loft` and has `default/`, `src/c/` and `index/` in `<prefix>/share/loft`.
 fn find_repo_root_from(start: text) -> text {
   cur = lil_test_run::canonical_path(start);
   for _ in 0..8 {
     if cur == "" {
       break;
+    }
+    shared = if cur == "/" { "/share/loft" } else { "{cur}/share/loft" };
+    if exists("{shared}/default/01_code.loft") {
+      return shared;
     }
     d0 = if cur == "/" { "/default/01_code.loft" } else { "{cur}/default/01_code.loft" };
     if exists(d0) {
@@ -133,14 +142,11 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
       err_code = 2;
       return null;
     }
-    e = frontend::standard_library(def_dir);
-    if len(e.refused) > 0 {
-      eprintln("loft: standard library refused: {e.refused[0] ?? ""}");
-      err_code = 3;
-      return null;
-    }
-    err_code = 0;
-    return e.b;
+    why = "";
+    given = lil_library_image::made(def_dir, why);
+    if given == null { eprintln("loft: {why}"); }
+    err_code = if given == null { 3 } else { 0 };
+    return given;
   }
   no_std_cache = (env_variable("LOFT_NO_STDLIB_CACHE") ?? "") != "";
   env_store = env_variable("LOFT_LIL_STD_STORE") ?? "";
@@ -152,22 +158,24 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
     }
   }
   exe_dir = program_directory();
-  if !no_std_cache && exe_dir != "" && exists("{exe_dir}/std.store") {
+  root = discover_loft_root(path_dir, false);
+  sources = if root != "" { "{root}/default" } else { "default" };
+  // (The images loft comes with hold the library as a 64-bit program uses it.)
+  if !no_std_cache && !w32 && exe_dir != "" && exists("{exe_dir}/std.store") && lil_library_image::of_sources("{exe_dir}/std.store", sources) {
     loaded_e = load::load("{exe_dir}/std.store");
     if loaded_e != null {
       err_code = 0;
       return loaded_e;
     }
   }
-  root = discover_loft_root(path_dir, false);
-  if !no_std_cache && root != "" && exists("{root}/target/selfhost-tools/std.store") {
+  if !no_std_cache && !w32 && root != "" && exists("{root}/target/selfhost-tools/std.store") && lil_library_image::of_sources("{root}/target/selfhost-tools/std.store", sources) {
     loaded_t = load::load("{root}/target/selfhost-tools/std.store");
     if loaded_t != null {
       err_code = 0;
       return loaded_t;
     }
   }
-  def_dir = if root != "" { "{root}/default" } else { "default" };
+  def_dir = sources;
   if !exists("{def_dir}/01_code.loft") {
     eprintln("loft: cannot locate `default/` standard library (pass `--path <dir>` or set `LOFT_LIL_STD_STORE`)");
     err_code = 2;
@@ -185,17 +193,20 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
       return loaded_c;
     }
   }
-  e = frontend::standard_library(def_dir);
-  if len(e.refused) > 0 {
-    eprintln("loft: standard library refused: {e.refused[0] ?? ""}");
+  why = "";
+  fresh = lil_library_image::made(def_dir, why);
+  if fresh == null {
+    eprintln("loft: {why}");
     err_code = 3;
     return null;
   }
   if keeps {
-    _ = load::save(e.b, cached_store);
+    _ = load::save(fresh!, cached_store);
+    lil_kept_file::bound(cdir, "loft-lil-std-", ".store", lil_kept_file::IMAGES, [cached_store.basename()]);
+    lil_kept_file::bound(cdir, "loft-lil-std-", "-w32.store", lil_kept_file::IMAGES, [cached_store.basename()]);
   }
   err_code = 0;
-  e.b
+  fresh
 }
 
 pub fn print_help() {
@@ -246,6 +257,8 @@ pub fn print_help() {
   println("  def <name> [file.loft] [--json]");
   println("  hover <file.loft> <line> <col> [--json]");
   println("  refs <name> [root] [--json]");
+  println("  lsp                         Answer an editor on standard input (Language Server Protocol)");
+  println("  dap                         Answer an editor's debugger on standard input (Debug Adapter Protocol)");
   println("  tag <@TAG> [--json]");
   println("  api [library]               List libraries or show public API surface");
   println("  api-surface <file.loft> [--json]");
@@ -342,6 +355,7 @@ fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" }
 
 #long "inherited"
 pub fn run_cli(raw_args: vector<text>) -> integer {
+  crt::settle_pwd();
   was_legacy = false;
   leg_rc = try_legacy_modes(raw_args, was_legacy);
   if was_legacy {
@@ -900,13 +914,23 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_interactive::run_repl(std!, fresh_repl, lib_dirs, project_dir);
+      return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), fresh_repl, lib_dirs, project_dir);
+    } else if a == "lsp" {
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lang_server::serve(std!, discover_loft_root(path_dir, path_given), lib_dirs, project_dir);
+    } else if a == "dap" {
+      std_rc = 0;
+      std = resolve_std_bundle(path_dir, path_given, std_rc);
+      if std == null { return std_rc; }
+      return lil_dap::serve(std!, lib_dirs, project_dir);
     } else if a == "debug" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir);
+      return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir, resolve_runtime_dir(discover_loft_root(path_dir, path_given)));
     } else if a == "package" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std: ir::Bundle? = null;
@@ -1093,7 +1117,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_interactive::run_repl(std!, true, lib_dirs, project_dir);
+      return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), true, lib_dirs, project_dir);
     }
     print_help();
     return 0;
@@ -1160,7 +1184,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if check_only && !native_requested {
     placed_chk = per_file::empty_placed_state();
     rc_chk = 0;
-    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, false, rc_chk);
+    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, (env_variable("LOFT_CHECK_WORLD") ?? "") != "", rc_chk);
     if b_chk == null {
       return rc_chk;
     }
@@ -1188,17 +1212,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return lil_c_driver::emit_program_c_file(b_em!, placed_em, rt_dir, out_c_path);
   }
 
-  if has_native_wasm || has_html {
-    ask = lil_targets::Ask { file_name: file_name, lib_dirs: lib_dirs, project_dir: project_dir, no_warnings: no_warnings, deny_warnings: denied, rt_dir: rt_dir, out: if has_native_wasm { native_wasm_out } else { html_out }, ship: ship_build, names: html_names, threads: html_threads, host_provided: html_host_provided, assets: target_assets };
-    return if has_native_wasm { lil_targets::build_native_wasm(std!, ask) } else { lil_targets::build_html_page(std!, ask, has_debug_flag) };
+  if has_native_wasm || has_html || has_native_esp || has_native_android {
+    out_asked = if has_native_wasm { native_wasm_out } else if has_native_esp { native_esp_dir } else if has_native_android { native_android_out } else { html_out };
+    // An app ships optimised; `--native-debug` keeps the calls a fault names.
+    ships = ship_build || (has_native_esp && !native_debug);
+    ask = lil_targets::Ask { file_name: file_name, lib_dirs: lib_dirs, project_dir: project_dir, no_warnings: no_warnings, deny_warnings: denied, rt_dir: rt_dir, out: out_asked, ship: ships, names: html_names, threads: html_threads, host_provided: html_host_provided, assets: target_assets };
+    return if has_native_esp { lil_targets::build_native_esp(std!, ask) } else if has_native_android { lil_targets::build_native_android(std!, ask) } else if has_native_wasm { lil_targets::build_native_wasm(std!, ask) } else { lil_targets::build_html_page(std!, ask, has_debug_flag) };
   }
-  if has_native_esp {
-    return lil_targets::build_native_esp(std!, file_name, native_esp_dir, target_assets, lib_dirs, project_dir, no_warnings, denied, rt_dir);
-  }
-  if has_native_android {
-    return lil_targets::build_native_android(std!, file_name, native_android_out, ship_build, lib_dirs, project_dir, no_warnings, denied, rt_dir);
-  }
-
   // Native execution mode (with automatic interpreter fallback when no C compiler is present and
   // `--native` / `--native-c` / `--out` / `--ship` was not explicitly requested).
   use_native = native_mode;
@@ -1214,6 +1234,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
   }
 
+  lil_profile::native_notice();
   c_tmp = lil_c_driver::default_native_emit_path(file_name);
   // A program a `[sandbox]` policy governs is built whole (`@FR-Cap-Deny`), and so is one whose types are
   // held against a running program's.

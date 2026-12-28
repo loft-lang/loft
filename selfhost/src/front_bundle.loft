@@ -14,7 +14,10 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated.c_libraries = image.c_libraries + elaborated.c_libraries;
   elaborated.sidecars = image.sidecars;
   elaborated.upgrades = image.upgrades;
-  elaborated.upgrade_types = image.upgrade_types;
+  // (The program's own `upgrade` routines, `el_upgrade`, stay.)
+  if len(elaborated.upgrade_types) == 0 {
+    elaborated.upgrade_types = image.upgrade_types;
+  }
   elaborated.oldest = image.oldest;
   elaborated.bridge = image.bridge;
   elaborated.version = image.version;

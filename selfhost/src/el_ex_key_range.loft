@@ -222,7 +222,32 @@ pub fn key_range_syntax(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] { SIndex { range } => range, _ => false }
 }
 
-// A field of a local that is a sorted or an index (`d.m[15..35]`): the local, or -1.
+// The local a path of fields starts at (`u.t.a`), -1 where `n` is no such path.
+fn field_path_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 },
+    SMember { e: be, name: _, call } => if call || be == null { -1 } else { field_path_root(e, vars, be!) },
+    _ => -1
+  }
+}
+
+// The declared type of that path; void where a step of it is no field of a record.
+fn field_path_type(e: el::El, vars: el_vars::Vars, n: integer) -> ir::TypeT {
+  match e.p.nodes[n] {
+    SName { name, member: _ } => {
+      v = el_vars::var(vars, name);
+      if v < 0 { ir::TyVoid } else { el_vars::tp(vars, v) }
+    },
+    SMember { e: be, name: fname, call: _ } => {
+      d = if be == null { -1 } else { struct_ref(e, el_types::base(field_path_type(e, vars, be!))) };
+      a = if d < 0 { -1 } else { attr_nr(el::def(e, d), fname) };
+      if a < 0 { ir::TyVoid } else { el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid }
+    },
+    _ => ir::TyVoid
+  }
+}
+
+// A path of fields of a local that is a sorted or an index (`d.m[15..35]`): the local, or -1.
 fn key_range_field_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
   match e.p.nodes[n] {
     SIndex { e: ie, keys: fkeys, range, limit, spatial } => {
@@ -234,13 +259,11 @@ fn key_range_field_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
           if call || be == null {
             return -1;
           }
-          rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+          rv = field_path_root(e, vars, be!);
           if rv < 0 {
             return -1;
           }
-          rd = struct_ref(e, el_types::base(el_vars::tp(vars, rv)));
-          fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
-          ft = if fa < 0 { ir::TyVoid } else { el_types::base(el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid) };
+          ft = el_types::base(field_path_type(e, vars, ie!));
           if (ft is TySorted || ft is TyIndex) && (range || partial_key(ft, fkeys)) { rv } else { -1 }
         },
         _ => -1
@@ -259,6 +282,28 @@ fn key_range_coll(e: el::El, vars: el_vars::Vars, cv: integer, froot: integer, f
     return ex(ir::NdNull, el_types::base(el_vars::tp(vars, cv)));
   }
   ex(ir::NdVar { n: cv }, el_types::base(el_vars::tp(vars, cv)))
+}
+
+// The bounds `keys` of a range over `ct`, each at the type of the key field it stands for; null once one is
+// refused.
+fn bounds(e: el::El, vars: el_vars::Vars, ct: ir::TypeT, el_d: integer, keys: vector<integer>) -> vector<ir::Node>? {
+  out: vector<ir::Node> = [];
+  names = el_types::key_names(ct);
+  key_d = if el_d < 0 { -1 } else { el_types::key_bearing_def(e, el_d) };
+  for k in keys {
+    a = if key_d < 0 { -1 } else { attr_nr(el::def(e, key_d), names[k#index] ?? "") };
+    kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
+    if kt is TyTuple {
+      el::refuse(e, "a key range over a tuple key");
+      return null;
+    }
+    kv = el_ex_vector::key_value(e, vars, k, kt);
+    if kv.code == null {
+      el::diag_error(e, el_ex_null::node_start(e, k), "Invalid index key");
+    }
+    out += [kv.code ?? ir::NdNull];
+  }
+  out
 }
 
 pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = false) -> KeyRange? {
@@ -286,16 +331,8 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   }
   el_d = el_types::keyed_elem(ct);
   elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, if froot >= 0 { [froot] } else { el_types::deps(ct) + [cv] });
-  from: vector<ir::Node> = [];
-  for k in lo {
-    kx = el_ex_assign::expression(e, vars, k);
-    // (A text key takes a text bound as it is: `d.words["banana"..="date"]`.)
-    if !e.first_pass && !(el_types::base(kx.tp) is TyInteger) && !(el_types::base(kx.tp) is TyText) {
-      el::refuse(e, "a key range whose bound is not an integer: {type_kind(kx.tp)}");
-      return null;
-    }
-    from += [kx.code];
-  }
+  from = bounds(e, vars, ct, el_d, lo);
+  if from == null { return null; }
   it = el_vars::create_unique(vars, "iter", count_type(e));
   el_vars::set_defined(vars, it);
   // (`parse_key`'s partial match: its till is the same keys, and its two `fill_iter`s each run
@@ -306,15 +343,9 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
     }
     _ = el_ex_base::start_loop(e, vars);
   }
-  to: vector<ir::Node> = if partial { from } else { [] };
-  for k in hi {
-    kx = el_ex_assign::expression(e, vars, k);
-    if !e.first_pass && !(el_types::base(kx.tp) is TyInteger) && !(el_types::base(kx.tp) is TyText) {
-      el::refuse(e, "a key range whose bound is not an integer: {type_kind(kx.tp)}");
-      return null;
-    }
-    to += [kx.code];
-  }
+  upper = bounds(e, vars, ct, el_d, hi);
+  if upper == null { return null; }
+  to = if partial { from! } else { upper! };
   if e.first_pass {
     return KeyRange { iter: it, start: ir::NdNull, coll: coll, on: 0, arg: 0, elem: elem, partial: partial, fie: fie, ct: ct };
   }

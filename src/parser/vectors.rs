@@ -151,7 +151,45 @@ impl Parser {
         narrow_elm_write(elm_tp, Value::Var(elm), val, &self.data)
     }
 
-    /// Refuse a vector concatenation whose two sides store their INTEGER elements
+    /// What an element of type `t` is for a concatenation, which copies its bytes; `None` where that
+    /// is not known (a type variable, a name not resolved, null).  A variant is its enum's element; a
+    /// `S?` is the tagged slot it is stored in, which a dense `S` is not.
+    fn element_kind(&self, t: &Type) -> Option<(&'static str, u32)> {
+        let kind = match t.base() {
+            Type::Integer(_) => "integer",
+            Type::Float => "float",
+            Type::Single => "single",
+            Type::Boolean => "boolean",
+            Type::Character => "character",
+            Type::Text(_) => "text",
+            Type::Vector(_, _) => "vector",
+            Type::Tuple(_) => "tuple",
+            Type::Function(..) => "function",
+            Type::Enum(d, _, _) | Type::Reference(d, _) => {
+                if *d == u32::MAX || self.data.is_type_var_placeholder(*d) {
+                    return None;
+                }
+                let def = self.data.def(*d);
+                if def.name.starts_with("__tuple<") {
+                    return Some(("tuple", 0));
+                }
+                return match def.def_type {
+                    DefType::EnumValue if def.parent != u32::MAX => Some(("record", def.parent)),
+                    DefType::Struct | DefType::Enum => Some(("record", *d)),
+                    _ => None,
+                };
+            }
+            _ => return None,
+        };
+        Some((kind, 0))
+    }
+
+    /// Whether elements of `a` and of `b` are no elements of one vector, whatever they hold.
+    fn other_element(&self, a: &Type, b: &Type) -> bool {
+        matches!((self.element_kind(a), self.element_kind(b)), (Some(a), Some(b)) if a != b)
+    }
+
+    /// Refuse a vector concatenation of two kinds of element, and one whose sides store INTEGERS
     /// differently — a different width, or a different offset.
     ///
     /// `OpAppendVector` copies element BYTES: it is handed the destination's element
@@ -175,6 +213,18 @@ impl Parser {
         else {
             return;
         };
+        if self.other_element(dest_c, src_c) {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "cannot concatenate `{}` with `{}` — a concatenation copies its elements as they \
+                 are, and these are of two types.  Append element by element instead, which \
+                 converts each value or refuses it: `for x in <source> {{ <dest> += [x]; }}`",
+                dest_tp.source_name(&self.data),
+                part_tp.source_name(&self.data),
+            );
+            return;
+        }
         let int_of = |t: &Type| match t.base() {
             Type::Integer(spec) => Some((*spec, matches!(t, Type::Optional(_)))),
             _ => None,

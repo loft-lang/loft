@@ -83,7 +83,7 @@ pub fn write(dir: text, to: text) -> text {
   }
   ok = put(to, "index", doc_page::page(package, nav(package, all, parts, "index"), body, package, "The {package} package for Loft — API reference and guides."));
   for g in all {
-    ok = put(to, g.stem, doc_page::page(g.name, nav(package, all, parts, g.stem), doc_page::guide(g.source), g.stem, g.title)) && ok;
+    ok = put(to, g.stem, doc_page::page(g.name, nav(package, all, parts, g.stem), doc_page::guide(g.source, doc_page::Links {}), g.stem, g.title)) && ok;
   }
   for s in parts {
     ok = put(to, page_of(s), doc_page::page(s.name, nav(package, all, parts, page_of(s)), offered(s), page_of(s), "{s.name} — API reference in the {package} package.")) && ok;

@@ -15,7 +15,9 @@ pub fn copy(src: text, dst: text) -> boolean {
 
 // Copy the kept `cached` to `to`; false where there is none to trust.
 pub fn take(cached: text, to: text) -> boolean {
-  crt::own_file(cached) && copy(cached, to)
+  if !crt::own_file(cached) || !copy(cached, to) { return false; }
+  crt::touch(cached);
+  true
 }
 
 // Keep `src` as `dst`: written under a private name and moved, so a concurrent build sees the whole
@@ -29,4 +31,31 @@ pub fn keep(src: text, dst: text, tag: text) -> boolean {
     _ = delete(staged);
   }
   crt::own_file(dst)
+}
+
+// How many of a kind a cache directory keeps: programs, the objects of their units (a big program has a
+// hundred), and images of the standard library.
+pub const PROGRAMS = 512;
+pub const UNITS = 4096;
+pub const IMAGES = 16;
+
+fn is_key(t: text) -> boolean { t.size() == 16 && len([for c in t if !"0123456789abcdef".contains("{c}") { 1 }]) == 0 }
+
+// Leave of the files `<front><key><end>` in `dir` the `most` used last; those in `spared`, by name, always
+// stay.  What goes takes the file of its name with `.dschema` behind it along.  Any other name is not loft's to
+// remove.
+pub fn bound(dir: text, front: text, end: text, most: integer, spared: const vector<text>) {
+  used: vector<text> = [];
+  for n in list_dir(dir) ?? [] {
+    if n.starts_with(front) && n.ends_with(end) && n.size() == front.size() + 16 + end.size() && is_key(n[front.size()..front.size() + 16]) && !spared.contains(n) {
+      used += ["{mtime("{dir}/{n}"):012}{n}"];
+    }
+  }
+  over = len(used) - max(most - len(spared), 0);
+  if over <= 0 { return; }
+  used.sort();
+  for n in used[0..over] {
+    _ = delete("{dir}/{n[12..n.size()]}");
+    _ = delete("{dir}/{n[12..n.size()]}.dschema");
+  }
 }

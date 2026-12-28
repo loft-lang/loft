@@ -10,6 +10,7 @@
 use opt_lease;
 use ir;
 use syntax;
+use lex;
 use el;
 use el_ir;
 use el_advice;
@@ -2245,6 +2246,40 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
   }
 }
 
+// The token that names the called `name`, for a call read at `line` and `col`, a place in its arguments or at
+// its end; else the only call of that name on the line; -1 where neither tells it.
+fn called_name(e: el::El, name: text, line: integer, col: integer) -> integer {
+  here = -1;
+  on_line: vector<integer> = [];
+  for i in 0..len(e.p.src) {
+    ln = e.p.line[i] ?? 0;
+    if ln > line { break; }
+    if ln < line || (e.p.col[i] ?? 0) <= col { here = i; }
+    if ln == line && e.p.src[i + 1] is LParen && names(e.p.src[i], name) { on_line += [i]; }
+  }
+  if here >= 0 && names(e.p.src[here], name) { return here; }
+  deep = 0;
+  i = here - if here >= 0 && e.p.src[here] is RParen { 1 } else { 0 };
+  #decreases i
+  while i > 0 {
+    if e.p.src[i] is RParen {
+      deep += 1;
+    } else if e.p.src[i] is LParen {
+      if deep == 0 && names(e.p.src[i - 1], name) { return i - 1; }
+      if deep > 0 { deep -= 1; }
+    } else if e.p.src[i] is Semi || e.p.src[i] is LBrace {
+      break;
+    }
+    i -= 1;
+  }
+  if len(on_line) == 1 { on_line[0]! } else { -1 }
+}
+
+fn names(t: lex::Tok?, name: text) -> boolean {
+  if t == null { return false; }
+  match t! { Ident { name: n } => n == name, _ => false }
+}
+
 fn walk_superseded_calls(e: el::El, b: ir::Bundle, n: ir::Node, pos: ir::Position, seen: &vector<text>) {
   cur = pos;
   match n {
@@ -2257,12 +2292,20 @@ fn walk_superseded_calls(e: el::El, b: ir::Bundle, n: ir::Node, pos: ir::Positio
         cdef = b.data.definitions[def_nr]!;
         succ = cdef.superseded;
         if succ != "" {
-          key = "{cur.file}:{cur.line}:{cur.pos}:{def_nr}";
+          shown = shown_name(cdef.name);
+          named = called_name(e, shown, cur.line, cur.pos);
+          line = if named >= 0 { e.p.line[named] ?? cur.line } else { cur.line };
+          col = if named >= 0 { e.p.col[named] ?? cur.pos } else { cur.pos };
+          key = "{cur.file}:{line}:{col}:{def_nr}";
           if !seen.contains(key) {
             seen += [key];
-            shown = shown_name(cdef.name);
-            diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "superseded-call", "`{shown}` is superseded — use `{succ}` (the old form keeps working)", cur.file, cur.line, cur.pos);
-            diagnostics::fix_last_at(e.diags, "call `{succ}` instead", "", "superseded · @F109", cur.line, cur.pos, size(shown), succ);
+            diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "superseded-call", "`{shown}` is superseded — use `{succ}` (the old form keeps working)", cur.file, line, col);
+            // (Written at any other place it would replace another word.)
+            if named >= 0 {
+              diagnostics::fix_last_at(e.diags, "call `{succ}` instead", "", "superseded · @F109", line, col, size(shown), succ);
+            } else {
+              diagnostics::fix_last(e.diags, "call `{succ}` instead", "", "superseded · @F109");
+            }
           }
         }
       }

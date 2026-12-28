@@ -67,7 +67,7 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
     code = scope_wrapper::rewrite(b, code);
     b.data.definitions[d#index].code = [code];
     iv = intervals(code, d.variables, ops);
-    assign_slots(d.variables, iv, range_aliases(code, d.variables, ops), local_start(d.variables));
+    assign_slots(d.variables, iv, range_aliases(code, d.variables, ops), local_start(d.variables), b.open_world);
     b.data.definitions[d#index].code = [zero_var_size(code)];
   }
   refused
@@ -1006,8 +1006,10 @@ struct Iv { var_nr: integer, ls: integer, le: integer, size: integer, align: int
 // loop the other is wholly inside or outside of.  A range loop's variable takes its index's slot
 // and gets no interval of its own (@FR-R-LoopSlot).  The algorithm is SPEC.md § 2
 // (doc/claude/plans/finished/04-slot-assignment-redesign/).
+// `apart`: no two locals share a slot — in a program a debugger or a prompt holds, where every local
+// stays one a person may ask for or write.
 #long "inherited"
-pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer) {
+pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer, apart: boolean) {
   kept: vector<Alias> = [];
   for a in aliases {
     v = f.variables[a.ix]!;
@@ -1080,7 +1082,7 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
           if first >= 0 && at >= first {
             break;
           }
-          if forbids(x, sorted[at]!, pos, ranges_s, ranges_e) {
+          if forbids(x, sorted[at]!, pos, ranges_s, ranges_e, apart) {
             first = at;
             break;
           }
@@ -1129,11 +1131,11 @@ fn last_cell(pos: integer, size: integer) -> integer {
 // May `x` not stand at `pos` for the placed `p`?  They overlap there, and `p`'s slot is not one `x`
 // can take over: another place or size or kind, alive at the same time, or one of the two inside a
 // loop the other reaches out of.
-fn forbids(x: Iv, p: Iv, pos: integer, ranges_s: vector<integer>, ranges_e: vector<integer>) -> boolean {
+fn forbids(x: Iv, p: Iv, pos: integer, ranges_s: vector<integer>, ranges_e: vector<integer>, apart: boolean) -> boolean {
   if !(pos < p.slot + p.size && p.slot < pos + x.size) {
     return false;
   }
-  if pos != p.slot || x.size != p.size || (x.ls <= p.le && p.ls <= x.le) || p.kind != x.kind {
+  if pos != p.slot || x.size != p.size || apart || (x.ls <= p.le && p.ls <= x.le) || p.kind != x.kind {
     return true;
   }
   for s in ranges_s {

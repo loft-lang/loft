@@ -1,0 +1,147 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — the site and the reference document, written into `doc/` of a checkout of loft from
+// `tests/docs`, `default` and the registry.  `selfhost/front/gendoc.loft` is its command.
+//
+// Every file is the one the Rust's `gendoc` writes, byte for byte (`selfhost/tests/site_test.loft`).
+use doc_page;
+use lil_install;
+use lil_registry_cache;
+use loft_version;
+use site_libs;
+use site_pages;
+use site_std;
+use site_typst;
+
+struct Site {
+  // The checkout.
+  root: text,
+  guides: vector<site_pages::Guide>,
+  sections: vector<site_std::Section>,
+  links: doc_page::Links,
+  problem: text,
+}
+
+fn put(s: Site, name: text, content: text) {
+  if s.problem == "" && !file("{s.root}/doc/{name}").write(content).ok() { s.problem = "cannot write {s.root}/doc/{name}"; }
+}
+
+fn put_page(s: Site, p: const site_libs::Page, here: text) {
+  put(s, "{p.file}.html", doc_page::page(p.title, site_pages::navigation(s.guides, s.sections, here), p.body, p.file, p.about));
+}
+
+// ---- The standard library ------------------------------------------------------------------------
+
+fn section_page(s: Site, sec: const site_std::Section) {
+  body = "";
+  for i in sec.items {
+    body += if i.sig != "" { site_std::item_html(i.sig, i.doc, s.links) } else {
+      "<div class=\"section-desc\">{[for p in site_std::plain(i.doc) { "<p>{doc_page::attribute(p)}</p>" }].join("")}</div>\n"
+    };
+  }
+  file_name = "stdlib-{sec.id}";
+  put(s, "{file_name}.html", doc_page::page(sec.name, site_pages::navigation(s.guides, s.sections, file_name), body, file_name, site_std::about(sec.id)));
+}
+
+fn contents_page(s: Site) {
+  body = "<div class=\"grid\">\n";
+  for sec in s.sections {
+    count = len([for i in sec.items if i.sig != "" { 1 }]);
+    body += "  <a class=\"card\" href=\"stdlib-{sec.id}.html\"><h2>{doc_page::attribute(sec.name)}</h2><p>{count} items</p></a>\n";
+  }
+  nav = site_pages::navigation(s.guides, s.sections, "stdlib");
+  put(s, "stdlib.html", doc_page::page("Standard Library", nav, "{body}</div>\n", "stdlib", "The Loft standard library — every built-in function and type, by section.", "Loft Standard Library"));
+}
+
+// ---- Pages written by hand -----------------------------------------------------------------------
+
+// Their words are their own; the navigation is every page's.
+fn renew_navigation(s: Site, name: text) {
+  path = "{s.root}/doc/{name}.html";
+  html = file(path).content() ?? "";
+  from = html.find("<nav>") ?? -1;
+  to = html.find("</nav>") ?? -1;
+  if from < 0 || to < from {
+    if s.problem == "" { s.problem = "{path} has no <nav>…</nav> for the navigation"; }
+    return;
+  }
+  renewed = "{html[..from + 5]}{site_pages::navigation(s.guides, s.sections, name)}{html[to..]}";
+  if renewed != html { put(s, "{name}.html", renewed); }
+}
+
+// ---- What finds a page ---------------------------------------------------------------------------
+
+fn found_as(name: text, kind: text, url: text) -> text { "{{name:\"{name}\",kind:\"{kind}\",url:\"{url}\"}}" }
+
+// A name of a package is found with the package before it: many have a `render`.
+fn search_index(s: Site, libs: const vector<site_libs::Library>) -> text {
+  out = [for sec in s.sections { found_as(sec.name, "section", "stdlib-{sec.id}.html") }];
+  for sec in s.sections {
+    for i in sec.items {
+      name = if i.sig == "" { "" } else { site_std::name_of(i.sig) };
+      if name != "" { out += [found_as(name, site_std::kind_of(i.sig), "stdlib-{sec.id}.html")]; }
+    }
+  }
+  for l in libs {
+    if l.version == "" { continue; }
+    out += [found_as(l.name, "library", "lib-{l.name}.html")];
+    if len(site_libs::guides_of(l)) > 0 { out += [found_as("{l.name} guide", "guide", "lib-{l.name}-guide.html")]; }
+    for i in l.items {
+      name = site_std::name_of(i.sig);
+      if name != "" { out += [found_as("{l.name}::{name}", site_std::kind_of(i.sig), "lib-{l.name}-api.html")]; }
+    }
+  }
+  "const SEARCH_INDEX=[\n{out.join(",\n")}\n];\n"
+}
+
+// From the directory and no list of its own: no new page can be missing.
+fn map(s: Site) {
+  names = [for n in list_dir("{s.root}/doc") ?? [] if n.ends_with(".html") && n != "print.html" { n }];
+  names.sort();
+  out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
+  for n in names { out += "  <url><loc>{doc_page::SITE}{if n == "index.html" { "" } else { n }}</loc></url>\n"; }
+  put(s, "sitemap.xml", "{out}</urlset>\n");
+  put(s, "robots.txt", "User-agent: *\nAllow: /\nSitemap: {doc_page::SITE}sitemap.xml\n");
+}
+
+// ---- All of it -----------------------------------------------------------------------------------
+
+// Writes the site of the checkout `root`; answers what went wrong, "" for nothing.  The registry may be
+// out of reach when its index is in the cache; without either there are no library pages, and every
+// other page links them, so nothing is written then.
+pub fn write(root: text) -> text {
+  options = lil_install::default_options(lil_install::running_version(loft_version::LOFT_VERSION));
+  options.allow_unsigned = true;
+  got = lil_install::load_index(options, true);
+  if got.problem != "" { return "the registry's index is out of reach and there is no copy here: {got.problem}\nRun `loft api --registry` once, then this again."; }
+  libs = site_libs::libraries(got.index, lil_registry_cache::cache_in(options.home), options.running);
+  sections = site_std::sections("{root}/default");
+  if len(sections) < 3 { return "{root}/default is not the standard library"; }
+  s = Site { root: root, guides: site_pages::guides("{root}/tests/docs"), sections: sections, links: site_std::links(sections), problem: "" };
+  version = loft_version::LOFT_VERSION;
+  put(s, "index.html", site_pages::front(s.guides, s.sections, version));
+  for g in s.guides {
+    if site_pages::is_front(g) { continue; }
+    put(s, "{g.file}.html", doc_page::page(g.name, site_pages::navigation(s.guides, s.sections, g.file), site_pages::guide_body(g, s.links), g.file, g.title));
+  }
+  for sec in s.sections { section_page(s, sec); }
+  contents_page(s);
+  for name in ["install", "roadmap", "report"] { renew_navigation(s, name); }
+  put(s, "search-index.js", search_index(s, libs));
+  put(s, "print.html", site_pages::sheet(s.guides, s.sections, s.links, file("{root}/doc/00-performance.html").content() ?? "", version));
+  told = [for g in s.guides if !site_pages::is_front(g) { site_typst::Guide { name: g.name, source: g.source } }];
+  put(s, "loft-reference.typ", site_typst::reference("{root}/doc", told, s.sections, version));
+  put_page(s, site_libs::list(libs), "libraries");
+  for l in libs {
+    if l.version == "" { continue; }
+    put_page(s, site_libs::card(l, libs, "{root}/doc"), "libraries");
+    put_page(s, site_libs::surface(l, s.links), "libraries");
+    guide = site_libs::guide(l, s.links);
+    if guide != null { put_page(s, guide!, "libraries"); }
+    source = site_libs::source(l, s.links, "{root}/doc");
+    if source != null { put_page(s, source!, "libraries"); }
+  }
+  map(s);
+  s.problem
+}

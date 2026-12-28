@@ -420,7 +420,7 @@ pub fn filled(template: text, slots: const vector<text>) -> text {
 }
 
 // The page's own scripts lie beside the documentation of the loft that builds it.
-fn script(rt_dir: text, name: text, wrong: &text) -> text {
+pub fn script(rt_dir: text, name: text, wrong: &text) -> text {
   at = "{rt_dir}/../../doc/{name}";
   said = file(at).content();
   if said == null {

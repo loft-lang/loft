@@ -178,6 +178,8 @@ fn compile(
         .push_arg("-fPIC")
         .push_arg("-shared")
         .push_arg("-fvisibility=hidden")
+        // An undeclared function would only be missed where the library is opened.
+        .push_arg("-Werror=implicit-function-declaration")
         .push_args(crate::platform::c_thread_link_args())
         .push_args(crate::platform::shim_cc_runtime_args())
         .push_arg("-I")

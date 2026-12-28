@@ -1,0 +1,19 @@
+// A text `+=` of an `if` whose arm answers a variable, in a function that itself answers a text: the
+// appended local is the function's own however it leaves — shown, returned, trimmed or renamed.
+//
+// @falsified-at: 441279c2a — the port refuses it: "an append of a text `if` whose arm answers a variable"
+// CHANNEL: the texts asserted.
+fn h(a: text, b: boolean) -> text { o = ""; o += if b { a } else { "n" }; "[{o}]" }
+fn k(a: text, b: boolean) -> text { o = "k"; o += if b { a } else { "n" }; p = "x{a}"; if len(p) > 9 { return p; } o }
+fn m(a: text, b: boolean) -> text { q = "q{a}"; o = "m"; o += if b { q } else { q[1..] }; o += "."; r = o; r }
+fn w(a: text, n: integer) -> text { o = ""; for i in 0..n { o += if i > 0 { a } else { "" }; } o.trim() }
+fn z(a: text, b: boolean) -> text { q = "q{a}"; o = "m"; o += if b { q } else { "n" }; if b { o } else { q } }
+fn y(a: text, b: boolean) -> text? { q = "q{a}"; o = "m"; o += if b { q } else { "n" }; if b { return null; } o }
+fn main() {
+  assert(h("a", true) == "[a]" && h("a", false) == "[n]", "h");
+  assert(k("a", true) == "ka" && k("aaaaaaaaaaaa", false) == "xaaaaaaaaaaaa", "k");
+  assert(m("abc", true) == "mqabc." && m("abc", false) == "mabc.", "m");
+  assert(w("a ", 3) == "a a", "w {w("a ", 3)}");
+  assert(z("long enough to be held", true) == "mqlong enough to be held" && z("long", false) == "qlong", "z");
+  assert(y("a", true) == null && y("a", false) == "mn", "y");
+}

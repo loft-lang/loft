@@ -1,0 +1,671 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I76 — the profiler: which loft function and line a run spends its time in, and what path reached it
+// (`LOFT_PROFILE`), which paths allocate (`LOFT_ALLOC_PATHS`), where the heap was at its peak
+// (`LOFT_ALLOC_SITES`), and how often each operator ran (`LOFT_OP_CENSUS`).
+//
+// It runs the program in a loop of its own (`run`), so an ordinary run pays nothing.  The count of
+// operators chooses when to sample and the clock says how much: each sample is given the time since the
+// one before.  An operator that takes long, such as one native call that sorts, is timed and given to
+// its own line, for the next sample would put it on a later one.
+//
+// What it does not see: inside loft code that runs without a frame of the program's own loop (the
+// display of a value within a text, a drop at a stop, the arms of a `par` block).  Their time is
+// their caller's line's.
+use ir;
+use crt;
+use state;
+use fill_run;
+use bgen_image;
+use lil_frame;
+use lil_sampling;
+
+// An operator this long, in microseconds, is given to its own line when it ends.
+const LONG = 50;
+// The frames a recorded path keeps, the innermost ones: a recursion of any depth is then one path.
+const PATH_DEPTH = 8;
+// Past this many paths a new one is only counted.
+const MAX_PATHS = 20000;
+const ROWS = 15;
+const PATH_ROWS = 8;
+const SITE_ROWS = 12;
+
+struct Site { pc: integer, samples: integer, micros: integer }
+struct Path { frames: text, samples: integer, micros: integer }
+struct Alloc { key: text, pc: integer, frames: text, sampled: integer, stores: integer }
+struct Count { key: text, line: integer, d: integer, op: integer, times: integer }
+
+pub struct Prof {
+  cpu: boolean,
+  every: integer,
+  left: integer,
+  // A fixed period would sample one phase of a program that repeats itself; the seed is fixed, so that
+  // two profiles can be compared.
+  seed: integer,
+  last: integer,
+  op_from: integer,
+  op_pc: integer,
+  started: integer,
+  settled: integer,
+  samples: integer,
+  micros: integer,
+  sites: hash<Site[pc]>,
+  paths: hash<Path[frames]>,
+  paths_dropped: integer,
+  alloc_every: integer,
+  alloc_left: integer,
+  alloc_events: integer,
+  alloc_sampled: integer,
+  allocs: hash<Alloc[key]>,
+  heap: boolean,
+  flush_every: integer,
+  next_flush: integer,
+  census: text,
+  counts: hash<Count[key]>,
+}
+
+struct Row { name: text, samples: integer, micros: integer }
+// A struct of its own: two collections of one record type within one struct are one set of records.
+struct Rows { of: hash<Row[name]> }
+struct AllocRow { key: text, func: text, place: text, chain: text, sampled: integer, stores: integer }
+
+// What one or more runs measured, by name rather than by position: each test of a suite has code of its
+// own, where the same position is another function.
+pub struct Totals {
+  runs: integer,
+  cpu: boolean,
+  samples: integer,
+  micros: integer,
+  elapsed: integer,
+  settled: integer,
+  paths_dropped: integer,
+  by_fn: Rows,
+  by_line: Rows,
+  by_path: Rows,
+  alloc_every: integer,
+  alloc_events: integer,
+  alloc_sampled: integer,
+  allocs: hash<AllocRow[key]>,
+}
+
+pub fn totals() -> Totals {
+  Totals {
+    runs: 0, cpu: false, samples: 0, micros: 0, elapsed: 0, settled: 0, paths_dropped: 0,
+    by_fn: Rows { of: [] }, by_line: Rows { of: [] }, by_path: Rows { of: [] }, alloc_every: 0, alloc_events: 0, alloc_sampled: 0, allocs: []
+  }
+}
+
+// ── What is asked ──
+
+fn asked(name: text) -> boolean {
+  env_variable(name) != null
+}
+
+// Does the environment ask for something only a run through `run` can tell?
+pub fn armed() -> boolean {
+  asked("LOFT_PROFILE") || asked("LOFT_ALLOC_PATHS") || asked("LOFT_ALLOC_SITES") || (env_variable("LOFT_OP_CENSUS") ?? "") != ""
+}
+
+// `NAME=<n>` as a count; `default` for a bare switch, and, said once, for what is no count.
+fn count_of(name: text, default: integer) -> integer {
+  v = env_variable(name) ?? "";
+  t = v.trim();
+  if t == "" || t == "1" || t.to_lowercase() == "yes" || t.to_lowercase() == "on" {
+    return default;
+  }
+  n = t as integer ?? 0;
+  if n > 0 && "{n}" == t {
+    return n;
+  }
+  eprintln("loft: {name}='{v}' is not a sample interval — using {default}");
+  default
+}
+
+// The switches that a compiled program cannot answer, told once before it runs.
+pub fn native_notice() {
+  names = [for n in ["LOFT_PROFILE", "LOFT_ALLOC_PATHS", "LOFT_ALLOC_SITES"] if asked(n) { n }];
+  if len(names) > 0 {
+    eprintln("loft: {names.join(" + ")} set, but the loft-level profiler is interpreter-only — this program runs native,\n  so nothing will be sampled. Add --interpret to profile it (it burns the same loft\n  lines), or `make profile PROFILE_FLAGS=--engine` to profile the generated binary with perf.");
+  }
+}
+
+// The heap at its peak is one moment of the whole process, which each test ran with code of its own: its
+// positions name no line of the test that happened to run last.
+pub fn suite_notice() {
+  if asked("LOFT_ALLOC_SITES") {
+    eprintln("loft: LOFT_ALLOC_SITES is not available under a test run.\n  The ledger ranks a process-wide peak by bytecode position, and each test compiles its own\n  bytecode, so those positions cannot be resolved to lines. LOFT_PROFILE and LOFT_ALLOC_PATHS\n  do work here; for the heap ledger, run the code as a program (loft --interpret prog.loft).");
+  }
+}
+
+// ── Sampling ──
+
+fn next_interval(p: Prof, mean: integer) -> integer {
+  p.seed = lil_sampling::next_seed(p.seed);
+  lil_sampling::interval(p.seed, mean)
+}
+
+// Where the operators are counted to: a name in the directory the command was given in, wherever the
+// program is.
+fn census_name() -> text {
+  n = env_variable("LOFT_OP_CENSUS") ?? "";
+  if n == "" || ["1", "true", "-"].contains(n) || n.starts_with("/") { n } else { "{env_variable("PWD") ?? "."}/{n}" }
+}
+
+fn prof(suite: boolean) -> Prof {
+  now_at = ticks() as integer;
+  secs = (env_variable("LOFT_PROFILE_EVERY") ?? "").trim() as integer ?? 0;
+  p = Prof {
+    cpu: asked("LOFT_PROFILE"), every: count_of("LOFT_PROFILE", 1024), left: 0, seed: lil_sampling::SEED,
+    last: now_at, op_from: now_at, op_pc: -1, started: now_at, settled: 0, samples: 0, micros: 0,
+    sites: [], paths: [], paths_dropped: 0,
+    alloc_every: if asked("LOFT_ALLOC_PATHS") { count_of("LOFT_ALLOC_PATHS", 16) } else { 0 }, alloc_left: 0,
+    alloc_events: 0, alloc_sampled: 0, allocs: [], heap: asked("LOFT_ALLOC_SITES") && !suite,
+    flush_every: max(secs, 0) * 1000000, next_flush: 0, census: if suite { "" } else { census_name() },
+    counts: []
+  };
+  // A sample on the very first operator would be given all of the start.
+  p.left = next_interval(p, p.every);
+  p.alloc_left = next_interval(p, p.alloc_every);
+  p.next_flush = now_at + p.flush_every;
+  p
+}
+
+// The functions of the innermost frames, the innermost last.
+fn frames_of(s: state::State) -> text {
+  from = max(s.depth - PATH_DEPTH, 0);
+  [for k in from..s.depth { "{s.frame_at(k).d_nr}" }].join(",")
+}
+
+fn credit(p: Prof, pc: integer, frames: text, samples: integer, micros: integer) {
+  p.micros += micros;
+  if p.sites[pc] == null {
+    p.sites += [Site { pc: pc, samples: 0, micros: 0 }];
+  }
+  p.sites[pc]!.samples += samples;
+  p.sites[pc]!.micros += micros;
+  if p.paths[frames] == null {
+    if len(p.paths) >= MAX_PATHS {
+      p.paths_dropped += 1;
+      return;
+    }
+    p.paths += [Path { frames: frames, samples: 0, micros: 0 }];
+  }
+  p.paths[frames]!.samples += samples;
+  p.paths[frames]!.micros += micros;
+}
+
+// The operator that began at `p.op_from` has ended: when it took long, its time is its own line's and no
+// longer the next sample's.  A sample taken inside it keeps what it was given.
+fn settle(p: Prof, s: state::State, now_at: integer) {
+  from = max(p.last, p.op_from);
+  took = now_at - from;
+  if p.op_pc < 0 || took < LONG {
+    return;
+  }
+  credit(p, p.op_pc, frames_of(s), 0, took);
+  p.settled += 1;
+  p.last = if p.last <= p.op_from { p.last + took } else { now_at };
+}
+
+fn sampled_alloc(p: Prof, s: state::State, pc: integer, stores: integer) {
+  p.alloc_events += 1;
+  p.alloc_left -= 1;
+  if p.alloc_left > 0 {
+    return;
+  }
+  p.alloc_left = next_interval(p, p.alloc_every);
+  p.alloc_sampled += 1;
+  frames = frames_of(s);
+  key = "{pc}:{frames}";
+  if p.allocs[key] == null {
+    if len(p.allocs) >= MAX_PATHS {
+      p.paths_dropped += 1;
+      return;
+    }
+    p.allocs += [Alloc { key: key, pc: pc, frames: frames, sampled: 0, stores: 0 }];
+  }
+  p.allocs[key]!.sampled += 1;
+  p.allocs[key]!.stores += stores;
+}
+
+// One more run of operator `op`, under the line of the entry function that led to it.
+fn counted(p: Prof, st: const bgen_image::Stream, s: state::State, pc: integer, op: integer) {
+  at = if s.depth > 1 { s.frame_at(1).call_pos } else { pc };
+  d = s.frame_at(s.depth - 1).d_nr;
+  line = lil_frame::line_at(st, at);
+  key = "{line}:{d}:{op}";
+  if p.counts[key] == null {
+    p.counts += [Count { key: key, line: line, d: d, op: op, times: 0 }];
+  }
+  p.counts[key]!.times += 1;
+}
+
+// Function `d` of the program run to its end, as `fill_run::run_def` runs it, and measured into `t`.  A
+// program (not a test of a `suite`) reports what is asked of it here.
+pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: state::State, d: integer, t: Totals, suite: boolean) -> boolean {
+  ef = fill_run::prepare_def(b, img, s, d);
+  if !ef.ok {
+    return false;
+  }
+  p = prof(suite);
+  watched = p.alloc_every > 0 || p.heap;
+  crt::heap_watch(p.heap);
+  if !suite {
+    crt::profile_signals();
+  }
+  ctx = fill_run::new_step_ctx(img);
+  serial = crt::serial_now();
+  #ends "the interpreted code reaches ef.end_pc when its entry frame returns, or a stop sets s.stopped"
+  while s.code_pos != ef.end_pc && !s.stopped {
+    pc = s.code_pos;
+    op = s.code_u8();
+    if op == 255 {
+      op = 255 + s.code_u8();
+    }
+    due = false;
+    if p.cpu {
+      now_at = ticks() as integer;
+      if now_at - p.op_from >= LONG {
+        settle(p, s, now_at);
+      }
+      p.op_from = now_at;
+      p.op_pc = pc;
+      p.left -= 1;
+      if p.left <= 0 {
+        p.left = next_interval(p, p.every);
+        due = true;
+        p.samples += 1;
+        credit(p, pc, frames_of(s), 1, now_at - p.last);
+        p.last = now_at;
+      }
+    }
+    if p.census != "" {
+      counted(p, st, s, pc, op);
+    }
+    if watched {
+      _ = crt::watch_step(pc + 1);
+    }
+    if fill_run::exec_fetched_op(img, s, op, ctx) {
+      break;
+    }
+    if watched {
+      made = crt::serial_now() - serial;
+      if made > 0 && p.alloc_every > 0 {
+        sampled_alloc(p, s, pc, made);
+      }
+      serial += made;
+    }
+    if (due || !p.cpu) && !suite {
+      told = crt::profile_asked();
+      late = p.flush_every > 0 && p.next_flush <= ticks() as integer;
+      if told != 0 || late {
+        p.next_flush = ticks() as integer + p.flush_every;
+        so_far = totals();
+        fold(so_far, p, b, st);
+        shown(p, b, st, so_far);
+      }
+      if told > 1 {
+        exit(told);
+      }
+    }
+  }
+  if p.cpu {
+    settle(p, s, ticks() as integer);
+  }
+  fold(t, p, b, st);
+  if !suite {
+    shown(p, b, st, t);
+    write_census(p, b, img);
+  }
+  crt::heap_watch(false);
+  fill_run::finish_def(b, s, d, ef);
+  s.tell_strict();
+  s.fault == ""
+}
+
+// ── Names ──
+
+// A function as its author wrote it: `name`, or `Type.name` of a method.
+fn function_name(b: ir::Bundle, d: integer) -> text {
+  if d < 0 || d >= len(b.data.definitions) {
+    return "<worker>";
+  }
+  n = b.data.definitions[d]!.name;
+  if n.starts_with("n_") || n.starts_with("t_") { ir::reader_name_of_key(n) } else { n }
+}
+
+fn function_at(st: const bgen_image::Stream, b: ir::Bundle, pc: integer) -> integer {
+  for d in 0..len(b.data.definitions) {
+    if (st.starts[d] ?? 0) as integer <= pc && pc < (st.starts[d + 1] ?? 0) as integer {
+      return d;
+    }
+  }
+  -1
+}
+
+struct Spot { func: text, place: text }
+
+fn spot(b: ir::Bundle, st: const bgen_image::Stream, pc: integer) -> Spot {
+  if pc <= 0 {
+    return Spot { func: "(runtime)", place: "no site — before the first op" };
+  }
+  d = function_at(st, b, pc);
+  if d < 0 {
+    return Spot { func: "?", place: "pc={pc} (line {lil_frame::line_at(st, pc)})" };
+  }
+  // What lays out the frame comes before the body's first line, and is the body's.
+  ls = lil_frame::lines_of(st, d);
+  line = ls[1] ?? 0;
+  for i in 0..len(ls) / 2 {
+    if ls[2 * i]! <= pc {
+      line = ls[2 * i + 1]!;
+    }
+  }
+  Spot { func: function_name(b, d), place: "{b.data.definitions[d]!.position.file.basename()}:{line}" }
+}
+
+fn chain(b: ir::Bundle, frames: text) -> text {
+  if frames == "" {
+    return "(no loft frame)";
+  }
+  names = [for f in frames.split(',') { function_name(b, f as integer ?? -1) }];
+  "{if len(names) == PATH_DEPTH { "… → " } else { "" }}{names.join(" → ")}"
+}
+
+// ── Reports ──
+
+fn add_row(rows: &hash<Row[name]>, name: text, samples: integer, micros: integer) {
+  if rows[name] == null {
+    rows += [Row { name: name, samples: 0, micros: 0 }];
+  }
+  rows[name]!.samples += samples;
+  rows[name]!.micros += micros;
+}
+
+fn fold(t: Totals, p: const Prof, b: ir::Bundle, st: const bgen_image::Stream) {
+  t.runs += 1;
+  t.cpu = t.cpu || p.cpu;
+  t.samples += p.samples;
+  t.micros += p.micros;
+  t.elapsed += ticks() as integer - p.started;
+  t.settled += p.settled;
+  t.paths_dropped += p.paths_dropped;
+  t.alloc_every = max(t.alloc_every, p.alloc_every);
+  t.alloc_events += p.alloc_events;
+  t.alloc_sampled += p.alloc_sampled;
+  if p.cpu {
+    for x in p.sites {
+      at = spot(b, st, x.pc);
+      add_row(t.by_fn.of, at.func, x.samples, x.micros);
+      add_row(t.by_line.of, "{at.place:<28} {at.func}", x.samples, x.micros);
+    }
+    for x in p.paths {
+      add_row(t.by_path.of, chain(b, x.frames), x.samples, x.micros);
+    }
+  }
+  for x in p.allocs {
+    at = spot(b, st, x.pc);
+    path = chain(b, x.frames);
+    key = "{at.func}\t{at.place}\t{path}";
+    if t.allocs[key] == null {
+      t.allocs += [AllocRow { key: key, func: at.func, place: at.place, chain: path, sampled: 0, stores: 0 }];
+    }
+    t.allocs[key]!.sampled += x.sampled;
+    t.allocs[key]!.stores += x.stores;
+  }
+}
+
+fn percent(part: integer, whole: integer) -> text {
+  "{part as float * 100.0 / whole as float:.1} %"
+}
+
+fn time_of(micros: integer) -> text {
+  if micros >= 1000000 {
+    "{micros as float / 1000000.0:.2} s"
+  } else if micros >= 1000 {
+    "{micros as float / 1000.0:.0} ms"
+  } else {
+    "{micros} µs"
+  }
+}
+
+fn size_of(bytes: integer) -> text {
+  if bytes >= 1073741824 {
+    "{bytes as float / 1073741824.0:.1} GiB"
+  } else if bytes >= 1048576 {
+    "{bytes as float / 1048576.0:.1} MiB"
+  } else if bytes >= 1024 {
+    "{bytes as float / 1024.0:.1} KiB"
+  } else {
+    "{bytes} B"
+  }
+}
+
+struct Ranked { micros: integer, name: text }
+
+fn table(title: text, rows: const hash<Row[name]>, whole: integer, most: integer) {
+  eprintln("── {title} ──");
+  order: sorted<Ranked[-micros, name]> = [];
+  for r in rows {
+    order += [Ranked { micros: r.micros, name: r.name }];
+  }
+  shown_rows = 0;
+  for r in order {
+    if shown_rows >= most {
+      break;
+    }
+    shown_rows += 1;
+    eprintln("  {percent(r.micros, whole):>6}  {time_of(r.micros):>9}  {r.name}");
+  }
+}
+
+fn report_cpu(t: const Totals) {
+  extent = if t.runs > 1 { "{time_of(t.elapsed)} across {t.runs} runs" } else { time_of(t.elapsed) };
+  eprintln("\n════ loft CPU profile — {t.samples} samples over {extent} ════");
+  if t.settled > 0 {
+    eprintln("  {t.settled} long {if t.settled == 1 { "op" } else { "ops" }} timed to {if t.settled == 1 { "its" } else { "their" }} own line");
+  }
+  if t.samples < 100 {
+    eprintln("  ⚠  {t.samples} samples is too few to rank. Lower the interval (LOFT_PROFILE=<ops per sample>, default 1024) or profile a longer run.");
+  }
+  if len(t.by_fn.of) == 0 {
+    return;
+  }
+  whole = max(t.micros, 1);
+  table("by function (self time)", t.by_fn.of, whole, ROWS);
+  table("by line (self time)", t.by_line.of, whole, ROWS);
+  if len(t.by_path.of) > 0 {
+    table("hottest paths (innermost {PATH_DEPTH} frames)", t.by_path.of, whole, PATH_ROWS);
+  }
+  if t.paths_dropped > 0 {
+    eprintln("  ({t.paths_dropped} samples fell outside the retained paths — the call graph is larger than the table)");
+  }
+  eprintln("  (op-clock sampling: the arms of a `par` block are timed as one op and not sampled here)");
+}
+
+struct AllocRanked { sampled: integer, key: text }
+
+fn report_allocs(t: const Totals) {
+  eprintln("\n════ allocation paths — {t.alloc_events} allocating ops, {t.alloc_sampled} sampled (1 in {t.alloc_every}) ════");
+  if len(t.allocs) == 0 {
+    // "Nothing allocated" and "nothing was sampled" are two answers.
+    if t.alloc_events == 0 {
+      eprintln("  nothing allocated during this run.");
+    } else {
+      eprintln("  {t.alloc_events} allocating ops, none of them sampled at 1 in {t.alloc_every} — lower the rate with LOFT_ALLOC_PATHS=2\n  (the value is ops-per-capture; `1`, `on` and `yes` all mean the default rate).");
+    }
+    return;
+  }
+  order: sorted<AllocRanked[-sampled, key]> = [];
+  whole = 0;
+  for r in t.allocs {
+    order += [AllocRanked { sampled: r.sampled, key: r.key }];
+    whole += r.sampled;
+  }
+  shown_rows = 0;
+  for o in order {
+    if shown_rows >= ROWS {
+      break;
+    }
+    shown_rows += 1;
+    r = t.allocs[o.key]!;
+    eprintln("  {percent(r.sampled, max(whole, 1)):>6}  {r.sampled:>7} sampled  {r.stores:>7} stores  {r.func} @ {r.place}");
+    eprintln("            ← {r.chain}");
+  }
+  if len(t.allocs) > shown_rows {
+    eprintln("  … and {len(t.allocs) - shown_rows} more (site, path) pairs below these");
+  }
+  if t.paths_dropped > 0 {
+    eprintln("  ({t.paths_dropped} captures fell outside the retained table — the call graph is larger than it holds)");
+  }
+}
+
+// The rows of `x` taken into `t`.
+pub fn merge(t: Totals, x: const Totals) {
+  t.runs += x.runs;
+  t.cpu = t.cpu || x.cpu;
+  t.samples += x.samples;
+  t.micros += x.micros;
+  t.elapsed += x.elapsed;
+  t.settled += x.settled;
+  t.paths_dropped += x.paths_dropped;
+  t.alloc_every = max(t.alloc_every, x.alloc_every);
+  t.alloc_events += x.alloc_events;
+  t.alloc_sampled += x.alloc_sampled;
+  for r in x.by_fn.of {
+    add_row(t.by_fn.of, r.name, r.samples, r.micros);
+  }
+  for r in x.by_line.of {
+    add_row(t.by_line.of, r.name, r.samples, r.micros);
+  }
+  for r in x.by_path.of {
+    add_row(t.by_path.of, r.name, r.samples, r.micros);
+  }
+  for r in x.allocs {
+    if t.allocs[r.key] == null {
+      t.allocs += [AllocRow { key: r.key, func: r.func, place: r.place, chain: r.chain, sampled: 0, stores: 0 }];
+    }
+    t.allocs[r.key]!.sampled += r.sampled;
+    t.allocs[r.key]!.stores += r.stores;
+  }
+}
+
+// What the runs folded into `t` measured; nothing when none did.
+pub fn report(t: const Totals) {
+  if t.runs == 0 {
+    return;
+  }
+  if t.cpu {
+    report_cpu(t);
+  }
+  if t.alloc_every > 0 {
+    report_allocs(t);
+  }
+}
+
+struct Held { bytes: integer, pc: integer, known: integer, stores: integer }
+struct FnHeld { func: text, bytes: integer, stores: integer }
+struct FnRanked { bytes: integer, func: text, stores: integer }
+
+// Where the heap was when it was at its largest, or close below: what a program that gives all of it back
+// no longer shows at its end.
+fn report_heap(b: ir::Bundle, st: const bgen_image::Stream) {
+  taken = crt::heap_peak();
+  peak = taken[0] ?? 0;
+  at = taken[1] ?? 0;
+  if len(taken) <= 2 {
+    eprintln("[alloc-sites] this run held no store heap ({size_of(peak)}).");
+    return;
+  }
+  order: sorted<Held[-bytes, pc, known]> = [];
+  sited = false;
+  whole = 0;
+  for i in 0..(len(taken) - 2) / 4 {
+    k = 2 + 4 * i;
+    h = Held { bytes: taken[k + 2]!, pc: taken[k]!, known: taken[k + 1]!, stores: taken[k + 3]! };
+    whole += h.bytes;
+    sited = sited || h.pc > 0;
+    order += [h];
+  }
+  share = if peak == 0 { 100.0 } else { at as float * 100.0 / peak as float };
+  eprintln("\n════ allocation hot spots — peak {size_of(peak)}, captured at {size_of(at)} ({share:.0} % of peak) ════");
+  if !sited {
+    eprintln("  Nothing here carries an allocation site: every byte was taken before the first op ran. Total held at the peak: {size_of(whole)}");
+    return;
+  }
+  shown_rows = 0;
+  for h in order {
+    if shown_rows >= SITE_ROWS {
+      break;
+    }
+    shown_rows += 1;
+    where_at = spot(b, st, h.pc);
+    named = if h.known < 0 || h.known >= len(b.types) { "?" } else { b.types[h.known]!.name };
+    eprintln("  {size_of(h.bytes):>10}  {h.stores:>6} {if h.stores == 1 { "store" } else { "stores" }:<6}  {named:<24} {where_at.func:<20} {where_at.place}");
+  }
+  if len(order) > SITE_ROWS {
+    rest = 0;
+    by_fn: hash<FnHeld[func]> = [];
+    seen = 0;
+    for h in order {
+      seen += 1;
+      if seen > SITE_ROWS {
+        rest += h.bytes;
+      }
+      func = spot(b, st, h.pc).func;
+      if by_fn[func] == null {
+        by_fn += [FnHeld { func: func, bytes: 0, stores: 0 }];
+      }
+      by_fn[func]!.bytes += h.bytes;
+      by_fn[func]!.stores += h.stores;
+    }
+    eprintln("  … and {len(order) - SITE_ROWS} more sites holding {size_of(rest)}");
+    eprintln("  ── rolled up by function ──");
+    fns: sorted<FnRanked[-bytes, func]> = [];
+    for f in by_fn {
+      fns += [FnRanked { bytes: f.bytes, func: f.func, stores: f.stores }];
+    }
+    n = 0;
+    for f in fns {
+      if n >= SITE_ROWS {
+        break;
+      }
+      n += 1;
+      eprintln("  {size_of(f.bytes):>10}  {f.stores:>6} stores  {f.func}");
+    }
+  }
+  eprintln("  (texts held outside a store are not counted here)");
+}
+
+fn shown(p: const Prof, b: ir::Bundle, st: const bgen_image::Stream, t: const Totals) {
+  if p.heap {
+    report_heap(b, st);
+  }
+  report(t);
+}
+
+// `LOFT_OP_CENSUS`: `line<TAB>function<TAB>operator<TAB>count` and the bytes moved, which are not counted
+// here; to the named file, in the directory the command was given in, or for a bare `1` told.
+fn write_census(p: const Prof, b: ir::Bundle, img: ir::RunImage) {
+  if p.census == "" {
+    return;
+  }
+  order: sorted<Count[line, d, op]> = [];
+  for c in p.counts {
+    order += [Count { key: c.key, line: c.line, d: c.d, op: c.op, times: c.times }];
+  }
+  out = "# bytes: not counted\n";
+  for c in order {
+    named = if c.d < 0 { "<worker>" } else { b.data.definitions[c.d]!.name };
+    out += "{c.line}\t{named}\t{img.ops[c.op] ?? "slot {c.op}"}\t{c.times}\t0\t0\t0\n";
+  }
+  if ["1", "true", "-"].contains(p.census) {
+    eprint(out);
+    return;
+  }
+  if file(p.census).write(out) != FileResult.Ok {
+    eprintln("loft: cannot write the op census: {p.census}");
+  }
+}

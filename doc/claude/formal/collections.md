@@ -129,7 +129,11 @@ owns their *operations + order*).
                 wherever an expression stands — an argument, a field's value, a return, a
                 tuple member, the operand of a postfix (`(a + b).len()`, `(a + b)[i]`) — and
                 neither operand is changed.  An operand literal written in a field's
-                destination (`S { v: [1] + b }`) is that destination's first part.
+                destination (`S { v: [1] + b }`) is that destination's first part.  Both
+                operands hold one τ: elements are copied as they are, so two kinds are refused
+                by name, and so are a `S?` and a `S` and two integer widths.  A literal on the
+                right is read as elements of the left operand's τ, wherever the sum stands
+                (`tests/scripts/a-sum-of-vectors-is-of-one-element-type.loft`).
   (Col-Len)     c.len()                        element count; O(1) (verified O(1) for spatial).
                 An ABSENT collection counts 0 at every kind — a `<kind>?` handed to `len` is
                 `(N-Store)`'s store (a warning), and 0 is the one value @C80 leaves it.
