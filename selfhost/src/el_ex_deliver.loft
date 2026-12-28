@@ -106,6 +106,11 @@ fn renamed_branch_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   }
   rrec = element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
   ropt = result is TyOptional;
+  // (A literal arm that answers the buffer was copied into it already: delivered again, it would
+  // be cleared and appended to itself.)
+  if vb >= 0 && literal_in_buffer(rtail, vb) {
+    return null;
+  }
   if vb >= 0 && rrec >= 0 && built_arm(e, vars, rtail) && deliverable_arms(e, vars, rtail) && (!ropt || rtail is NdIf) {
     if bound_from_call(code, vb) {
       rcoll = el_ex_deliver_exit::collapse_defining_call(vars, rbl, vb);
@@ -3380,6 +3385,17 @@ fn built_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     // `Rename` took, `n_deps(inner, __ref_1)`.)
     NdCall { def_nr, args } => projection_op(el::def(e, def_nr).name) || el::def(e, def_nr).name == "OpConstRef" || len(hidden_ref_args(e, vars, n)) > 0 || calls_into_buffer(e, vars, args),
     NdTupleGet { var: tgv } => tgv >= 0 && !vars.vars[tgv]!.argument,
+    _ => false
+  }
+}
+
+// Is a literal arm of the branch `n` (a `Vector` block) copied into the buffer `vb` already, so
+// that its block ends in it?
+fn literal_in_buffer(n: ir::Node, vb: integer) -> boolean {
+  match n {
+    NdSpan { inner } => literal_in_buffer(inner, vb),
+    NdIf { cond: _, t, f } => literal_in_buffer(t, vb) || literal_in_buffer(f, vb),
+    NdBlock { block } => len(block[0].operators) > 0 && (if block[0].name == "Vector" { el_ir::unspan(block[0].operators[-1]!) == ir::NdVar { n: vb } } else { literal_in_buffer(block[0].operators[-1]!, vb) }),
     _ => false
   }
 }
