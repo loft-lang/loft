@@ -4218,7 +4218,8 @@ fn appendable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, null_ok: bool
     NdIf { cond: _, t, f } => appendable_arms(e, vars, t, null_ok) && appendable_arms(e, vars, f, null_ok),
     NdNull => null_ok,
     // (Beside a typed arm the null is lowered to the vector's own already.)
-    NdCall { def_nr } => if el::def(e, def_nr).name == "OpNullRefSentinel" { null_ok } else { !starts_with(el::def(e, def_nr).name, "Op") },
+    // (…and a place read whole, `if c { b.par } else { a.par }`, is copied from where it lies.)
+    NdCall { def_nr } => if el::def(e, def_nr).name == "OpNullRefSentinel" { null_ok } else { !starts_with(el::def(e, def_nr).name, "Op") || el::def(e, def_nr).name == "OpGetField" || copies_whole_vector(e, vars, code) },
     _ => false
   }
 }
