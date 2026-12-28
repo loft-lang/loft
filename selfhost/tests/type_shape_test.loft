@@ -14,7 +14,6 @@ use opt_writes;
 use ir_tail_frame;
 use scope_fn;
 use scope_place_result;
-use scope_inline_returns;
 use store_records_state;
 
 struct Shape {
@@ -56,7 +55,7 @@ fn shapes() -> vector<Shape> {
 #test
 fn test_every_question_is_answered_alike_for_a_nullable_type() {
   for s in shapes() {
-    for t in [s.tp, scope_inline_returns::optional(s.tp)] {
+    for t in [s.tp, scope_fn::optional(s.tp)] {
       scalar = [opt_writes::is_scalar(t), ir_tail_frame::is_scalar(t), store_records_state::is_scalar_tp(t)];
       assert(scalar == [s.scalar, s.scalar, s.scalar], "is {s.name} a scalar: {scalar} of {t}");
       heap = [own::has_heap_dep(t), walk_view::has_heap_dep(t)];
@@ -74,7 +73,7 @@ fn test_every_question_is_answered_alike_for_a_nullable_type() {
 #test
 fn test_a_handle_is_asked_of_the_type_as_it_stands() {
   for s in shapes() {
-    o = scope_inline_returns::optional(s.tp);
+    o = scope_fn::optional(s.tp);
     bare = [own::is_dbref(s.tp), ir_tail_frame::is_dbref(s.tp), scope_fn::is_dbref(s.tp)];
     assert(bare == [s.handle, s.handle, s.handle], "is {s.name} a handle: {bare}");
     nullable = [own::is_dbref(o), ir_tail_frame::is_dbref(o), scope_fn::is_dbref(o)];
@@ -85,12 +84,12 @@ fn test_a_handle_is_asked_of_the_type_as_it_stands() {
 #test
 fn test_nullable_twice_is_nullable_once() {
   for s in shapes() {
-    once = scope_inline_returns::optional(s.tp);
+    once = scope_fn::optional(s.tp);
     assert(once is ir::TyOptional, "{s.name}");
-    assert("{scope_inline_returns::optional(once)}" == "{once}", "{s.name} twice");
-    assert("{scope_inline_returns::peeled(once)}" == "{s.tp}", "{s.name} peeled");
+    assert("{scope_fn::optional(once)}" == "{once}", "{s.name} twice");
+    assert("{scope_fn::peeled(once)}" == "{s.tp}", "{s.name} peeled");
   }
   for none in [ir::TyNever, ir::TyNull] {
-    assert("{scope_inline_returns::optional(none)}" == "{none}", "no value to make nullable: {none}");
+    assert("{scope_fn::optional(none)}" == "{none}", "no value to make nullable: {none}");
   }
 }
