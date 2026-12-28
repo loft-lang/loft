@@ -300,7 +300,7 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
     }
     // `@FR-B-Ref-Write`, `@FR-Slice-Value`: a slice bound to a local linked to another vector may
     // read what the link names, so it is made apart before that vector is emptied and refilled.
-    // (Through a `&vector` parameter it is a value like any other, staged below.)
+    // (Through a `&vector` parameter it is a value like any other, staged below: loft#2900.)
     sl = if !is_refvar_vec && vt0 is TyVector && !(e.p.nodes[rhs] is SBlock) { el_ex_vector::slice_target(e, rhs) } else { -1 };
     if sl >= 0 {
       outer_sl = vars.slice_node;

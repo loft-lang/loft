@@ -771,7 +771,8 @@ pub fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, re
   if copied != null && enum_result && result is TyOptional {
     match el_ir::unspan(value) {
       NdCall { def_nr: vfd, args: vfa } => {
-        if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 {
+        // (A member behind a `!` was read into `__ret_src_N`, which is tested there.)
+        if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 && !under_ncr(e, value) {
           copied = el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [vfa[0]!, vfa[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), copied!);
         }
       },

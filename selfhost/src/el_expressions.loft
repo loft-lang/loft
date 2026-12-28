@@ -1259,7 +1259,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (The first pass's element read is not built yet: the projection test of `mv_tail` decides.)
   // (On the second pass a slot rooted at a local, or read off a call's answer — named first,
   // `enum_slot_name`.)
-  mv_result = el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0 && (e.first_pass || el_ex_tail_view::enum_view_local_tail(e, vars, code, result) || (el_ex_tail_view::tail_is_join(el_ex_tail_view::raw_tail(code)) && len(el_types::deps(b.tp)) > 0 && (el_ex_tail_view::ls_views_local(e, vars, el_types::deps(b.tp)) || !el_ex_tail_view::ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result))) || match el_ir::unspan(el_ex_tail_view::raw_tail(code)) { NdCall { def_nr: mvd, args: mva } => el::def(e, mvd).name == "OpGetField" && (place_root(e, el_ex_tail_view::raw_tail(code)) >= 0 && !vars.vars[place_root(e, el_ex_tail_view::raw_tail(code))]!.argument || len(mva) == 3 && el_ir::unspan(mva[0]!) is NdCall), _ => false }));
+  mv_result = el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0 && (e.first_pass || el_ex_tail_view::enum_view_local_tail(e, vars, code, result) || (el_ex_tail_view::tail_is_join(el_ex_tail_view::raw_tail(code)) && len(el_types::deps(b.tp)) > 0 && (el_ex_tail_view::ls_views_local(e, vars, el_types::deps(b.tp)) || !el_ex_tail_view::ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result))) || match el_ir::unspan(el_ex_tail_view::raw_tail(code)) { NdCall { def_nr: mvd, args: mva } => el::def(e, mvd).name == "OpGetField" && (place_root(e, el_ex_tail_view::raw_tail(code)) >= 0 && !vars.vars[place_root(e, el_ex_tail_view::raw_tail(code))]!.argument || len(mva) == 3 && el_ir::unspan(mva[0]!) is NdCall || el_ex_tail_view::under_ncr(e, el_ex_tail_view::raw_tail(code))), _ => false }));
   vars.mv_tail = mv_tail && rb >= 0 && !lambda && expr_tail && mv_result;
   if !(el_types::base(result) is TyVector) {
     vars.ret_src = el_ex_tail_view::raw_tail(code);
@@ -1806,6 +1806,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       NdBlock { block: p1mb } => if (p1mb[0].name == "scalar_match" || p1mb[0].name == "match") && len(p1mb[0].operators) > 0 { el_ir::unspan(p1mb[0].operators[-1]!) } else { p1_mtail },
       _ => p1_mtail
     };
+    // (Where every arm answers a name, a literal or `null`, `ls` holds those names: a local viewing a
+    // parameter — a pattern capture — is copied out of it, and the parameter is not borrowed.)
+    if arms_answer_names(e, p1_if) {
+      p1_cands = [];
+    }
     if p1_if is NdIf {
       _ = el_ex_into::branch_params(vars, p1_if, p1_cands);
     }
@@ -1817,7 +1822,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
       }
     }
-    if len(p1_deps) > len(el_types::deps(p1_ret)) {
+    // (Not of a tail copied into the buffer: `ref_return` is asked about the copy's work ref alone.)
+    if !mat_tail && len(p1_deps) > len(el_types::deps(p1_ret)) {
       e.b.data.definitions[e.context].returned = [el_types::with_deps(p1_ret, p1_deps)];
     }
     p1buf = el_ex_return::return_buffer(e, vars);
@@ -3655,6 +3661,25 @@ fn shadow_views_local(vars: el_vars::Vars, n: ir::Node) -> boolean {
       }
       false
     }
+  }
+}
+
+// Does every arm of the branch `n` answer a bare name, a record literal or `null`?
+fn arms_answer_names(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => arms_answer_leaf(e, t) && arms_answer_leaf(e, f),
+    _ => false
+  }
+}
+
+fn arms_answer_leaf(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => arms_answer_leaf(e, t) && arms_answer_leaf(e, f),
+    NdBlock { block } => block[0].name == "Object" || block[0].name == "EnumUnitLit" || (len(block[0].operators) > 0 && arms_answer_leaf(e, el_ir::last(block[0].operators))),
+    NdVar { n: _ } => true,
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
+    _ => false
   }
 }
 

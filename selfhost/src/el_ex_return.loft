@@ -1486,7 +1486,10 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if ncr_root >= 0 {
     proot = ncr_root;
   }
-  if w < 0 && (x is NdCall || x is NdTupleGet || match x { NdBlock { block: pmp } => pmp[0].name == "tuple_tmp", _ => false } || ncr_root >= 0) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
+  // (A member read behind a `!` projects into the local that holds the `!`'s subject: copied out,
+  // `materialised_return`.)
+  held_member = x is NdCall && el_ex_tail_view::under_ncr(e, x) && el_ex_tail_view::projects_into_local(e, vars, x, false, false);
+  if w < 0 && !held_member && (x is NdCall || x is NdTupleGet || match x { NdBlock { block: pmp } => pmp[0].name == "tuple_tmp", _ => false } || ncr_root >= 0) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
     pa = attr_nr(el::def(e, d), el_vars::name_of(vars, proot));
     if pa >= 0 && !el::def(e, d).attributes[pa].hidden {
       // (Kept past the tail's own borrows, as a whole parameter handed back is.)
@@ -1504,7 +1507,10 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // borrows is visible parameters: `MergeAttr` for each, the call handed back as it is.
   // (A FIELD of a call's result is no such call: it is copied out of the held result,
   // `return_source`, below.)
-  if w < 0 && x is NdCall && !(e.ret_site_unsettled && rb >= 0) && !projection_op(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 }).name) && returns_argument_view(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 })) && len(el_types::deps(v.tp)) > 0 {
+  // (So is an unwrap `v.items[i]!.at!`, whose subject is read behind another `!`: its `ncr` block
+  // hands back the local that holds the subject, a view of the parameter.)
+  ncr_view = match x { NdBlock { block: nvb } => nvb[0].name == "ncr", _ => false };
+  if w < 0 && !held_member && !(e.ret_site_unsettled && rb >= 0) && (ncr_view || (x is NdCall && !projection_op(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 }).name) && returns_argument_view(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 })))) && len(el_types::deps(v.tp)) > 0 {
     vattrs: vector<integer> = [];
     for dv in el_types::deps(v.tp) {
       va = if vars.vars[dv].argument { attr_nr(el::def(e, d), el_vars::name_of(vars, dv)) } else { -1 };
@@ -1914,7 +1920,10 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // straight off an answer, `f(o).inner`, is a projection whose root call is bound and the copy
   // tested, loft#2006; one off a discharged answer, `f(o)!.inner`, has no such root.)
   part_src = !(el_ex_copy::record_read(e, x) && el_ex_assign::call_rooted(e, vars, x)) && el_ex_tail_view::views_a_temporary(e, vars, x);
-  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src || native_src || part_src) {
+  // (…or a member read behind a `!`, `v.items[i]!.at`: the `!` holds its subject in a local of this
+  // frame, `_ncr_N`, which the read projects into whatever the subject itself was read out of.)
+  held_src = x is NdCall && el_ex_tail_view::under_ncr(e, x) && el_ex_tail_view::projects_into_local(e, vars, x, false, false);
+  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || held_src || fnref_src || native_src || part_src) {
     src = x;
     pre: vector<ir::Node> = [];
     // (`bind_return_source`: an answer the slot's `fn(…) -> S?` says may be nothing is read once
@@ -1934,8 +1943,14 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       pre = [el_ir::v_set(lrs, x)];
       src = ir::NdVar { n: lrs };
     }
+    // (A member behind a `!` is read once too, or its null test would run twice.)
+    if held_src && !lifted_src && !e.first_pass {
+      hrs = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: el_types::with_deps(ir::TyReference { n: heap_def(el_types::base(result)), dep: [] }, el_types::deps(v.tp)) });
+      pre = [el_ir::v_set(hrs, x)];
+      src = ir::NdVar { n: hrs };
+    }
     // (`bind_return_source` runs on the second pass alone: `_ret_root_N` is minted there.)
-    if proot < 0 && !e.first_pass && !dbref_src && !lifted_src && !fnref_src && !native_src && !part_src {
+    if proot < 0 && !e.first_pass && !dbref_src && !lifted_src && !held_src && !fnref_src && !native_src && !part_src {
       root_call = el_ir::unspan(el_ex_assign::projection_root(e, x) ?? ir::NdNull);
       rr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(el_types::base(match root_call { NdCall { def_nr } => el::def(e, def_nr).returned[0] ?? ir::TyVoid, _ => ir::TyVoid })));
       pre = [el_ir::v_set(rr, root_call)];
@@ -1943,7 +1958,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     }
     // A local's view whose addressing has an effect (`w[next(c)].a`) is read ONCE into a
     // `__ret_src_N`, which both the null test and the copy read (`bind_return_source`).
-    if proot >= 0 && !e.first_pass && !fnref_src && el_ex_place::addressing_has_effects(e, x) {
+    if proot >= 0 && !e.first_pass && !fnref_src && !held_src && el_ex_place::addressing_has_effects(e, x) {
       rs = el_vars::create_unique(vars, "_ret_src", v.tp);
       pre = [el_ir::v_set(rs, x)];
       src = ir::NdVar { n: rs };
