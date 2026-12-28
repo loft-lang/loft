@@ -2849,7 +2849,7 @@ fn materialize_view_route(e: el::El, vars: el_vars::Vars) {
 // copied, a call of the function itself would no longer be its tail (`@FR-R-TailSelf`).
 fn views_or_apart(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer) -> boolean {
   views = el_ex_copy::branch_view_leaves(e, vars, n, true);
-  views > 0 || (views == 0 && !leaf_locals(n).contains(buf))
+  views > 0 || (views == 0 && !leaf_locals(vars, n).contains(buf))
 }
 
 // `@FR-O-Borrow-Final` — does a branch whose site read a return nobody had settled go into the
@@ -2860,18 +2860,25 @@ fn unsettled_copies(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer) -
   if !e.ret_site_unsettled {
     return false;
   }
-  leaves = leaf_locals(n);
+  leaves = leaf_locals(vars, n);
   !leaves.contains(buf) || len([for v in leaves if v != buf && vars.vars[v].argument && !hidden_param(e, vars, v) { 1 }]) > 0
 }
 
-// The variables the branch `n` answers as they are, its nested branches walked.
-fn leaf_locals(n: ir::Node) -> vector<integer> {
+// The variables the branch `n` answers as they are, its nested branches walked; a call that fills a
+// buffer (`ex(1, t, __ref_2)`) answers that buffer (`tail_reads_buffer`).
+fn leaf_locals(vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   for arm in el_ex_deliver::branch_arms(el_ir::unspan(n), []) {
     leaf = el_ir::unspan(join_leaf(arm));
     match leaf {
       NdVar { n: v } => { out += [v]; },
-      NdIf { cond: _, t: _, f: _ } => { out += leaf_locals(leaf); },
+      NdCall { def_nr: _, args } => {
+        filled = hidden_ref_arg(vars, args);
+        if filled >= 0 {
+          out += [filled];
+        }
+      },
+      NdIf { cond: _, t: _, f: _ } => { out += leaf_locals(vars, leaf); },
       _ => {}
     }
   }
