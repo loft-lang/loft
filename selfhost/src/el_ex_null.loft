@@ -132,6 +132,10 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     if !e.first_pass && el_types::is_unknown(x.tp) && !el_types::is_unknown(d.tp) {
       return ex(ir::NdNull, d.tp);
     }
+    // (An untyped side nothing has reported yet is a value this road cannot build: never null.)
+    if !e.first_pass && !diagnostics::has_errors(e.diags) {
+      el::refuse(e, "a `??` with a side of unknown type");
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if x.tp is TyNever {

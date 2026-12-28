@@ -566,6 +566,8 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   kdef = match e.p.nodes[r] { SVecLit { items: kits } => if len(kits) > 0 && keyed_kind(el_types::base(x.tp)) { el_ex_vector::keyed_literal(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { null }, _ => null };
   d = if kdef != null { kdef! } else { match e.p.nodes[r] {
     SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_literal::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
+    // (A tuple literal is read against the subject's members: `v[1] ?? (0, [])`.)
+    STupleLit { at: _ } => if el_types::base(x.tp) is TyTuple { tuple_default(e, vars, r, el_types::base(x.tp)) } else { el_ex_assign::expression(e, vars, r) },
     _ => el_ex_assign::expression(e, vars, r)
   } };
   vars.enum_hint = prev_ceh;
@@ -640,6 +642,18 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.coalesce_is_bind = is_bind_coalesce;
   vars.coalesce_past = el::past_node(e, r);
   el_ex_null::coalesce_with(e, vars, x, d)
+}
+
+// The tuple literal at `r`, a `??`'s default, read against the subject's member types `want`.
+fn tuple_default(e: el::El, vars: el_vars::Vars, r: integer, want: ir::TypeT) -> Ex {
+  saved_n = vars.expect_node;
+  saved_t = ex(ir::NdNull, vars.expect);
+  vars.expect_node = r;
+  vars.expect = match want { TyTuple { elems } => ir::TyTuple { elems: [for m in elems { el_types::without_deps(m) }] }, _ => want };
+  d = el_ex_assign::expression(e, vars, r);
+  vars.expect_node = saved_n;
+  vars.expect = saved_t.tp;
+  d
 }
 
 // `build_null_coalesce_default` for a record subject: the result is the subject's type (its
