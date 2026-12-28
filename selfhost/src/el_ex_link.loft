@@ -40,6 +40,7 @@ use el_expressions;
 use diagnostics;
 use el_ex_substitute;
 use types;
+use el_ex_slot;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail
@@ -465,7 +466,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     if e.first_pass {
       return arg;
     }
-    rx = el_ex_into::read_through_tag(e, vars, ex(arg, at));
+    rx = el_ex_slot::read_through_tag(e, vars, ex(arg, at));
     if rx == null {
       return null;
     }
@@ -483,7 +484,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       el_ir::v_set(tmp, sentinel),
       el_ir::v_if(present, ir::NdInsert { items: [el::cl(e, "OpDatabase", [ir::NdVar { n: tmp }, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: view }, ir::NdVar { n: tmp }, kt])] }, ir::NdNull)
     ];
-    back = el_ex_into::nullable_slot_write_from(e, vars, ns_enum, arg, tmp);
+    back = el_ex_slot::nullable_slot_write_from(e, vars, ns_enum, arg, tmp);
     vars.arg_posts += [
       back,
       el::cl(e, "OpFreeRef", [ir::NdVar { n: tmp }]),
