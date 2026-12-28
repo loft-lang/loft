@@ -1232,6 +1232,89 @@ pub fn ends_in_repeat_literal(e: el::El, body: integer) -> boolean {
   }
 }
 
+// `literal_body_constant`, pass 2: twin `tw` of the function in hand holds the literal its body
+// `code` consists of, and the function is linked to it.  A body that no longer reads as one
+// literal, or one the constant store cannot build, leaves the function unlinked and its twin
+// unused.
+pub fn link_literal(e: el::El, code: ir::Node, tw: integer) {
+  lit = body_literal(e, code);
+  if lit == null {
+    return;
+  }
+  was = e.b.data.definitions[tw]!.code;
+  e.b.data.definitions[tw].code = [lit!];
+  if consts::literal(e.b, tw) == null {
+    e.b.data.definitions[tw].code = was;
+    return;
+  }
+  e.b.data.definitions[e.context].const_linked = true;
+}
+
+// `Parser::sole_vector_literal`: the one vector literal a body consists of, null for any other
+// body.  Every other statement is entry bookkeeping: a work buffer's null, the return buffer's
+// clear, its witness alias.
+fn body_literal(e: el::El, body: ir::Node) -> ir::Node? {
+  ops = match el_ir::unspan(body) { NdBlock { block } => block[0]!.operators, _ => return null };
+  found: vector<ir::Node> = [];
+  for op in ops {
+    cand = match el_ir::unspan(op) { NdReturn { inner } => el_ir::unspan(inner), _ => el_ir::unspan(op) };
+    if match cand { NdBlock { block } => block[0]!.name == "Vector", _ => false } {
+      if len(found) > 0 {
+        return null;
+      }
+      found += [cand];
+    } else if !entry_bookkeeping(e, op) {
+      return null;
+    }
+  }
+  found[0]
+}
+
+fn entry_bookkeeping(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { inner } => plain_operand(inner) || plain_op_call(e, inner),
+    NdInsert { items } => {
+      for o in items {
+        if !entry_bookkeeping(e, o) {
+          return false;
+        }
+      }
+      true
+    },
+    NdLine => true,
+    NdNull => true,
+    _ => plain_op_call(e, u)
+  }
+}
+
+fn plain_op_call(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if !starts_with(el::def(e, def_nr).name, "Op") {
+        return false;
+      }
+      for a in args {
+        if !plain_operand(a) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn plain_operand(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar => true,
+    NdInt => true,
+    NdNull => true,
+    NdText => true,
+    _ => false
+  }
+}
+
 pub fn sole_vector_literal(e: el::El, body: integer) -> boolean {
   lit = sole_literal_node(e, body);
   lit >= 0 && e.p.nodes[lit] is SVecLit

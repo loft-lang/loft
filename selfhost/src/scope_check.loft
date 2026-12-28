@@ -384,13 +384,6 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       code = scope_literal_append::rewrite(b, d, code, ph.function);
       // `@FR-R-ReturnField`.
       code = scope_return_field::rewrite(b, d, code, ph.function);
-      // `@FR-R-Const`'s one refused case, asked before `rebind_place` puts the body in place.
-      cf = scope_const_fn::refusal(b, d_nr);
-      if cf != "" {
-        refused += ["{d.name}: {cf}"];
-        refused_nrs += [d_nr];
-        continue;
-      }
       // `@FR-R-Rebind` (after `return_field`, refused above where it would fire), on the body as
       // it stands: the oracle it asks reads the definition's own code.
       if scope_rebind_place::has_site(b, d, code) {

@@ -32,18 +32,6 @@ pub fn twin_of(b: ir::Bundle, d: integer) -> integer {
   -1
 }
 
-// The one case the transcription refuses: a body copied from its twin whose element is a tuple,
-// whose stored type (`Data::vector_element_type` through `type_elm`) the port does not derive.
-pub fn refusal(b: ir::Bundle, d_nr: integer) -> text {
-  if env_variable("LOFT_NO_CONST_VIEW") != null || twin_of(b, d_nr) < 0 {
-    return "";
-  }
-  match scope_fn::base(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) {
-    TyVector { inner } => if scope_fn::base(inner) is TyTuple { "const_fn::copy_from_twin: a vector of tuples (Data::vector_element_type through type_elm)" } else { "" },
-    _ => ""
-  }
-}
-
 struct Cx {
   admitted: vector<text>,
   const_ref: integer,
@@ -505,7 +493,7 @@ struct Done { done: boolean = false }
 fn copy_from_twin(b: ir::Bundle, code: ir::Node, d_nr: integer, twin: integer) -> ir::Node {
   content = match scope_fn::base(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => return code };
   elem = ir_fill_loop::vector_element_type(b, content);
-  if elem < 0 {
+  if elem < 0 && !(scope_fn::base(content) is TyTuple) {
     return code;
   }
   st = Done { };
@@ -594,12 +582,32 @@ fn twin_block(b: ir::Bundle, bl: ir::Block, twin: integer, elem: integer) -> ir:
       return null;
     }
   }
+  // (A tuple's record is named by the list the literal builds.)
+  row = if elem >= 0 { elem } else { content_row(b, ops[1]!) };
+  if row < 0 {
+    return null;
+  }
   append = scope_fn::def_nr(b, "OpAppendVector");
   const_ref = scope_fn::def_nr(b, "OpConstRef");
   out = [for o in ops if o#index < 3 { o }];
-  out += [ir::NdCall { def_nr: append, args: [ir::NdVar { n: vec }, ir::NdCall { def_nr: const_ref, args: [ir::NdInt { n: twin }] }, ir::NdInt { n: elem }] }];
+  out += [ir::NdCall { def_nr: append, args: [ir::NdVar { n: vec }, ir::NdCall { def_nr: const_ref, args: [ir::NdInt { n: twin }] }, ir::NdInt { n: row }] }];
   out += [ops[n - 1]!];
   ir_pass_tree::with_operators(bl, out)
+}
+
+// The row of the elements of the vector `set` binds (`v = OpGetField(buffer, 0, <row>)`), -1 for
+// any other statement.
+fn content_row(b: ir::Bundle, set: ir::Node) -> integer {
+  rhs = match scope_fn::unspan(set) { NdSet { inner } => scope_fn::unspan(inner), _ => return -1 };
+  row = match rhs { NdCall { args } => match scope_fn::unspan(args[2] ?? ir::NdNull) { NdInt { n } => n, _ => -1 }, _ => -1 };
+  if row < 0 || row >= len(b.types) {
+    return -1;
+  }
+  match b.types[row]!.parts[0] ?? ir::PtBase {
+    PtVector { content } => content,
+    PtArray { content } => content,
+    _ => -1
+  }
 }
 
 // Every argument after the first is a literal.
