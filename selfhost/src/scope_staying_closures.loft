@@ -1,0 +1,267 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn` — which closures of a frame stay behind while another over the same local may
+// leave: "a record left BEHIND never frees at all, so there the frame's release is the store's
+// only one".  Read off the body, before the scope pass rewrites it.
+//
+// Part of the scope and lifetime tracker (`@I60`).
+use ir;
+use scope_fn;
+use scope_scan;
+use scope_capture_builds;
+use scope_capture_adoption;
+use scope_const_fn;
+use scope_unnamed_vectors;
+use opt_vr_layout;
+
+// Where a value goes, beside a local or closure record of this frame (its number).
+const NOWHERE = -1;
+const OUT = -2;
+
+// One use of a closure's local: `from` goes `to`.
+struct Flow {
+  from: integer,
+  to: integer
+}
+
+// A closure record local of the frame, its record type, and whether it may leave.
+struct Built {
+  w: integer,
+  record: integer,
+  leaves: boolean
+}
+
+// The closure records left behind on every path, each with a captured local that a record which
+// may leave captured too, as `record * 65536 + capture`.  The one that stays borrows the local,
+// wherever it was built, and the holder's store goes to the one that leaves, or ends with the frame
+// on the runs that build none.
+//
+// Only a local given its value once, outside every loop: a store a later value displaces is ended
+// there, and the record that stays may still read it.
+//
+// `LOFT_NO_STAYING_CLOSURE_BORROW=1` gives the store to the first of them that is built.
+pub fn stays_beside_a_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  if env_variable("LOFT_NO_STAYING_CLOSURE_BORROW") != null {
+    return out;
+  }
+  records: vector<Built> = [];
+  for w in 0..scope_fn::count(f) {
+    if scope_capture_builds::is_record_local(f, w) {
+      match scope_fn::base(scope_fn::tp(f, w)) {
+        TyReference { n } => records += [Built { w: w, record: n, leaves: false }],
+        _ => {}
+      }
+    }
+  }
+  if len(records) < 2 {
+    return out;
+  }
+  gone = carried_out(b, f, code);
+  leaving = 0;
+  for k in 0..len(records) {
+    w = records[k]!.w;
+    if scope_fn::has(gone, w) || scope_capture_adoption::record_leaves_frame(s, b, f, w) {
+      records[k].leaves = true;
+      leaving += 1;
+    }
+  }
+  if leaving == 0 || leaving == len(records) {
+    return out;
+  }
+  for c in 0..scope_fn::count(f) {
+    if !scope_fn::is_captured(f, c) || scope_fn::is_argument(f, c) {
+      continue;
+    }
+    shared = false;
+    stay: vector<integer> = [];
+    for r in records {
+      if captures(b, f, builds, records, r.record, c) {
+        if may_leave(records, r.record) {
+          shared = true;
+        } else {
+          scope_scan::set_add(stay, r.record * 65536 + c);
+        }
+      }
+    }
+    if shared && len(stay) > 0 && assignments(code, c) == 1 {
+      out += stay;
+    }
+  }
+  out
+}
+
+// Has record type `record` a slot for `c`, and is no local of it built in a loop?
+fn captures(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, records: vector<Built>, record: integer, c: integer) -> boolean {
+  if scope_capture_builds::capture_slot(b, f, record, scope_fn::name(f, c)) < 0 {
+    return false;
+  }
+  for r in records {
+    if r.record == record && scope_fn::has(builds.records_built_in_loop, r.w) {
+      return false;
+    }
+  }
+  true
+}
+
+fn may_leave(records: vector<Built>, record: integer) -> boolean {
+  for r in records {
+    if r.record == record && r.leaves {
+      return true;
+    }
+  }
+  false
+}
+
+// How often does `n` assign `v`?
+fn assignments(n: ir::Node, v: integer) -> integer {
+  k = match n {
+    NdSet { var } => if var == v { 1 } else { 0 },
+    _ => 0
+  };
+  for ch in scope_fn::children(n) {
+    k += assignments(ch, v);
+  }
+  k
+}
+
+// The locals whose closure may leave the frame, on some path and under any name: what no one of
+// them can carry out stays.  A name bound to another, an arm of a branch and a closure's captures
+// are followed; a use that is not known to keep the closure here counts as carrying it out.
+fn carried_out(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  flows: vector<Flow> = [];
+  closure_flows(b, code, OUT, flows);
+  out: vector<integer> = [];
+  grew = true;
+  #ends "each round but the last adds a local of the frame to out"
+  while grew {
+    grew = false;
+    for w in flows {
+      if !scope_fn::has(out, w.from) && (w.to == OUT || (w.to >= 0 && w.to < scope_fn::count(f) && leaves_through(f, out, w.to))) {
+        out += [w.from];
+        grew = true;
+      }
+    }
+  }
+  out
+}
+
+fn leaves_through(f: ir::Function, out: vector<integer>, v: integer) -> boolean {
+  scope_fn::has(out, v) || scope_fn::is_argument(f, v) || scope_fn::tp(f, v) is TyRefVar
+}
+
+// Can a value of this type hold a closure?
+fn may_hold_closure(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyVoid => false,
+    TyNull => false,
+    TyInteger => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText => false,
+    _ => true
+  }
+}
+
+// The local or record an operand is rooted at, `other` where it has none.
+fn into(args: vector<ir::Node>, k: integer, other: integer) -> integer {
+  v = if k < len(args) { scope_capture_adoption::base_var(args[k]!) } else { -1 };
+  if v < 0 { other } else { v }
+}
+
+// The flows of `carried_out`: each local read in `n0`, with where the value of `n0` goes.
+fn closure_flows(b: ir::Bundle, n0: ir::Node, goes: integer, flows: vector<Flow>) {
+  n = scope_fn::unspan(n0);
+  match n {
+    NdVar { n: v } => flows += [Flow { from: v, to: goes }],
+    NdFnRef { var } => flows += [Flow { from: var, to: goes }],
+    NdTupleGet { var } => flows += [Flow { from: var, to: goes }],
+    NdSet { var, inner } => closure_flows(b, inner, var, flows),
+    NdReturn { inner } => closure_flows(b, inner, OUT, flows),
+    NdDrop { inner } => closure_flows(b, inner, NOWHERE, flows),
+    NdIf { cond, t, f } => {
+      closure_flows(b, cond, NOWHERE, flows);
+      closure_flows(b, t, goes, flows);
+      closure_flows(b, f, goes, flows);
+    },
+    NdBlock { block } => closure_flows_in(b, block[0]!.operators, goes, flows),
+    NdInsert { items } => closure_flows_in(b, items, goes, flows),
+    NdLoop { block } => closure_flows_in(b, block[0]!.operators, NOWHERE, flows),
+    NdCall { def_nr, args } => call_flows(b, def_nr, args, goes, flows),
+    // What a closure's call answers may be a closure it captured.
+    NdCallRef { var: g, args } => {
+      flows += [Flow { from: g, to: goes }];
+      for a in args {
+        // The closure's own record is handed to its body, as any other argument.
+        closure_flows(b, a, if is_own_record(b, a, g) { goes } else { OUT }, flows);
+      }
+    },
+    _ => for ch in scope_fn::children(n) {
+      closure_flows(b, ch, OUT, flows);
+    }
+  }
+}
+
+fn is_own_record(b: ir::Bundle, a: ir::Node, g: integer) -> boolean {
+  match scope_fn::unspan(a) {
+    NdCall { def_nr, args } => b.data.definitions[def_nr]!.name == "OpFnRefClosure" && len(args) > 0
+      && scope_fn::unspan(args[0]!) is NdVar && scope_capture_adoption::base_var(args[0]!) == g,
+    _ => false
+  }
+}
+
+fn call_flows(b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, goes: integer, flows: vector<Flow>) {
+  // Where the first operand goes, and where the others do.
+  first = NOWHERE;
+  rest = NOWHERE;
+  d = &b.data.definitions[d_nr]!;
+  answer = d.returned[0] ?? ir::TyVoid;
+  if is_release_name(d.name) || opt_vr_layout::is_drop_function(d) {
+    // A release keeps nothing.
+  } else if scope_unnamed_vectors::answers_a_place(d.name) {
+    first = goes;
+  } else if d.name.starts_with("Op") {
+    // An operator keeps an operand in the place it writes, or answers it.
+    if scope_const_fn::is_first_arg_write_name(d.name) {
+      rest = into(args, 0, OUT);
+    } else if answer is TyVoid {
+      for k in 1..len(args) {
+        if first == NOWHERE {
+          first = into(args, k, NOWHERE);
+        }
+      }
+      rest = into(args, 0, OUT);
+    } else if may_hold_closure(answer) {
+      first = goes;
+      rest = goes;
+    }
+  } else {
+    hands_on = may_hold_closure(answer);
+    for a in d.attributes {
+      if (a.typedef[0] ?? ir::TyVoid) is TyRefVar {
+        hands_on = true;
+      }
+    }
+    if hands_on {
+      first = OUT;
+      rest = OUT;
+    }
+  }
+  for i in 0..len(args) {
+    closure_flows(b, args[i]!, if i == 0 { first } else { rest }, flows);
+  }
+}
+
+fn is_release_name(nm: text) -> boolean {
+  nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeText" || nm == "OpFreeRefIfDistinct"
+}
+
+// `closure_flows` of statements, the last of which is the value.
+fn closure_flows_in(b: ir::Bundle, ops: vector<ir::Node>, goes: integer, flows: vector<Flow>) {
+  for i in 0..len(ops) {
+    closure_flows(b, ops[i]!, if i == len(ops) - 1 { goes } else { NOWHERE }, flows);
+  }
+}

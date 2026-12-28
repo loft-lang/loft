@@ -347,6 +347,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
   mat = scope_view_walk::collect_views_to_materialise(b, code, f, ops.disturbed, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
+  builds.stays_beside_a_leaver = ops.stays_beside;
   s.capture_build_backing = builds;
   sets = capture_store_adopters(b, f, builds);
   for np in sets.never {
@@ -3019,7 +3020,8 @@ fn frame_owns_capture_store(f: ir::Function, start: integer) -> boolean {
 // loft#2131, loft#2132: the build hands capture `c` to
 // the record's OWNER slot (the record borrows `c` but the frame's holder of it is handed over).
 // A record that borrows for the struct it is built in takes nothing, nor does one over a local the
-// frame releases by its own name (loft#3239).
+// frame releases by its own name (loft#3239), nor one that stays while another over the same local
+// may leave (`scope_staying_closures`).
 // @FR-O-Proxy asks free — a capture that owns what it holds keeps the frame's own release, and one
 // with a witness leaves that to the witness.
 pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record: integer, c: integer) -> boolean {
@@ -3028,6 +3030,9 @@ pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_bu
     return false;
   }
   if scope_fn::has(builds.handed_host, record) && env_variable("LOFT_NO_HANDED_HOST_BORROW") == null {
+    return false;
+  }
+  if scope_fn::has(builds.stays_beside_a_leaver, record * 65536 + c) {
     return false;
   }
   nm = scope_fn::name(f, c);

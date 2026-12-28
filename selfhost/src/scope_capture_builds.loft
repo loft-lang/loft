@@ -137,6 +137,9 @@ pub struct CaptureBuilds {
   // The closure record TYPES built in a fn field of a local struct the frame hands to a call
   // (loft#2885): they borrow every capture.
   pub handed_host: vector<integer>,
+  // `record type * 65536 + capture`: a record that stays in the frame over a local that another
+  // record, which may leave, captured too (`scope_staying_closures`).
+  pub stays_beside_a_leaver: vector<integer>,
   // `record type * 65536 + capture` for each fn-ref capture that borrows because a branch may
   // have given it a closure another record captures as well (loft#2929, `@FR-L-CapOne`).
   pub branch_shared: vector<integer>,
@@ -186,7 +189,7 @@ pub struct ExitHand {
 pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], built_backing: [], join_bound_builds: [], reassigned_after_build: [],
-    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], branch_shared: [], assigned: [],
+    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], stays_beside_a_leaver: [], branch_shared: [], assigned: [],
     built_conditionally: [], adopted: [], relayed: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], branch_bound: [], exit_hands: [], pass_hosts: []
   }
 }

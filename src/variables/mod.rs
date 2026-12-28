@@ -675,6 +675,9 @@ pub(crate) struct CaptureBuilds {
     /// the field again and release the record it replaces, so that record ends before the frame
     /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
     pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
+    /// `(record, capture)`: a record that stays in the frame over a local that another record,
+    /// which may leave, captured too (`scopes::capture_adoption::stays_beside_a_leaver`).
+    pub(crate) stays_beside_a_leaver: crate::fxhash::FxHashSet<(u32, u16)>,
     /// loft#2889, `@FR-L-CapOwn` — the closure record LOCALS this frame builds in a fn field of
     /// a struct it hands to a call and that leaves the frame (its answer, or an argument): per
     /// record local, the field's place (`OpGetField(host, …)`) and the field's record type.
@@ -1284,7 +1287,6 @@ impl Function {
         self.capture_builds = Some(builds);
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn capture_builds(&self) -> Option<&CaptureBuilds> {
         self.capture_builds.as_ref()
     }

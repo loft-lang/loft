@@ -320,6 +320,14 @@ pub(super) fn run_scan_phase(
     // capture builds (this pass, `witness`, `capture_adoption`, `leak_check`) finds it.
     function.materialised_views = scopes.views_to_materialise.keys().copied().collect();
     scopes.capture_build_backing = capture_build_backings(data, &function, orig_code);
+    scopes.capture_build_backing.stays_beside_a_leaver =
+        super::capture_adoption::stays_beside_a_leaver(
+            data,
+            &function,
+            &scopes.capture_build_backing,
+            d_nr,
+            orig_code,
+        );
     for a in function.arguments() {
         scopes.var_scope.insert(a, 0);
     }
