@@ -1892,18 +1892,19 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             },
             _ => {}
           }
-          // (`primed_reads_place`, loft#2208: a variant literal holding a non-empty vector literal
-          // of its own enum builds in place inside a compiler-generated element, and declines to a
+          // (`primed_reads_place`, loft#2208: a variant literal holding a list built by adding records
+          // to its place builds in place inside a compiler-generated element, and declines to a
           // `__ref_p2_N` + `OpCopyRecord` inside a user-named record destination.)
-          rec_vecs = 0;
+          rec_vecs: vector<ir::TypeT> = [];
           if vd >= 0 && el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == sed {
             for va in el::def(e, vd).attributes {
-              if match el_types::base(va.typedef[0] ?? ir::TyVoid) { TyVector { inner: vi } => el_types::struct_enum_def(vi) == sed, _ => false } {
+              vit = match el_types::base(va.typedef[0] ?? ir::TyVoid) { TyVector { inner: vi } => vi, _ => ir::TyVoid };
+              if !(vit is TyVoid) {
                 for sf in sub {
                   match e.p.nodes[sf] {
                     SFieldInit { name: sfn, e: sfe } => {
-                      if sfn == va.name && sfe != null && match e.p.nodes[sfe!] { SVecLit { items: svi } => len(svi) > 0, _ => false } {
-                        rec_vecs += 1;
+                      if sfn == va.name && sfe != null && el_ex_literal::adds_records(e, vit, sfe!) {
+                        rec_vecs += [vit];
                       }
                     },
                     _ => {}
@@ -1913,17 +1914,16 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             }
           }
           rroot0 = el_ex_base::place_root(e, r);
-          if rec_vecs > 0 && !e.first_pass && rroot0 >= 0 && rroot0 < len(vars.vars) && !el_vars::is_compiler_generated(vars, rroot0) {
+          if len(rec_vecs) > 0 && !e.first_pass && rroot0 >= 0 && rroot0 < len(vars.vars) && !el_vars::is_compiler_generated(vars, rroot0) {
             pos = ir::NdInt { n: field_position(e, d, fname) };
             kt = ir::NdInt { n: el::def(e, sed).known_type };
             list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }])];
             literal_route(e, fe!, "literal_into_place=apart(decline_place:primed_reads_place)");
-            rvk = 0;
-            while rvk < rec_vecs {
-              lat = el_vars::create_unique(vars, "elm", ir::TyReference { n: sed, dep: [] });
+            for rvt in rec_vecs {
+              rvd = el_ex_base::heap_def(rvt);
+              lat = el_vars::create_unique(vars, "elm", ir::TyReference { n: if rvd >= 0 { rvd } else { sed }, dep: [] });
               el_vars::mark_inline(vars, lat, "unique_elm_var");
               el_vars::set_skip_free(vars, lat, "parse_vector_inner");
-              rvk += 1;
             }
             lx = el_ex_assign::expression(e, vars, fe!);
             if el_types::is_unknown(lx.tp) {

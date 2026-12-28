@@ -152,6 +152,19 @@ pub fn push_op(t: ir::TypeT) -> text {
   }
 }
 
+// Is the list that syntax node `n` writes built by adding records to the place that holds it?  Every
+// element without a one-op append is, and so is each element of a comprehension; a concatenation
+// is judged by the list it starts with.
+pub fn adds_records(e: el::El, t: ir::TypeT, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SVecLit { items } => len(items) > 0 && push_op(t) == "",
+    SComprehension { at: _ } => true,
+    SParen { e: pe } => pe != null && adds_records(e, t, pe!),
+    SBin { op, l } => op == "+" && adds_records(e, t, l),
+    _ => false
+  }
+}
+
 // A record-built element's value written at offset 0: a text's `OpSetText`, a two-byte integer's
 // `OpSetShortRaw` with its range's start, the width read off the declared range (`@FR-L-Narrow`).
 pub fn elem_write(e: el::El, t: ir::TypeT, at: ir::Node, x: ir::Node) -> ir::Node {
