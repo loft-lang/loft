@@ -353,6 +353,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   if cpd >= 0 {
     rec = e.closure_var;
     pd = cpd;
+  } else if rec < 0 && in_captured_record(e, holder) {
+    rec = e.closure_var;
   }
   if !e.first_pass && (rec < 0 || pd < 0 || (el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE)) {
     hk = match el_ir::unspan(holder) { NdCall { def_nr } => el::def(e, def_nr).name, NdVar { n: _ } => "a local", NdNull => "no holder", _ => "a value" };
@@ -1023,11 +1025,13 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   }
   // `@FR-E-Asgn-Compound`: a call that may write this list under another name runs before its
   // first element is made — its values taken ahead, or the list built apart and appended whole.
-  if !e.first_pass && elm >= 0 && el_types::base(p.tp) is TyVector && el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, ls) {
+  // (A keyed list has only the first: its items find their place one by one.)
+  into_keyed = keyed_kind(el_types::base(p.tp));
+  if !e.first_pass && elm >= 0 && (into_keyed || el_types::base(p.tp) is TyVector) && el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, ls) {
     ahead = if replaces || len(kpend_at) > 0 { null } else { el_ex_elsewhere::stage_values(e, vars, rec, elm, ls) };
     if ahead != null {
       ls = ahead!;
-    } else {
+    } else if !into_keyed {
       whole = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
       wrow = el_ex_vector::append_row(e, inner);
       if wrow < 0 {
@@ -1725,6 +1729,14 @@ fn holder_root_var(e: el::El, n: ir::Node) -> integer {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2 { holder_root_var(e, peel_null_sentinel_if(e, args[0]!)) } else { -1 },
     _ => -1
+  }
+}
+
+// Is the record `n` a field, at any depth, of a record the closure captured (`o.b` of `o`)?
+fn in_captured_record(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) == 3 && (el_ex_closure::capture_record_at(e, args[0]!) >= 0 || in_captured_record(e, args[0]!)),
+    _ => false
   }
 }
 

@@ -892,6 +892,12 @@ now writes the addition behind the text that is there, on every way of running (
 to the row `i` named afterwards; a list of records added or assigned that way was lost.  The place
 is settled before the right side runs, for every kind of place and every such operator (#3307).
 
+**An append keeps what its own values append.**  In `b.recs += [Item { n: f() }]`, where `f` is a
+closure that adds to `b.recs` as well, or a function handed a second name of the list, the elements
+were written over each other or lost.  Every value is made before the list grows, so both additions
+are there (#3001).  An append whose values call a function value no longer copies the whole list
+each time.
+
 **A number, a character or a record added to a text is not dropped.**  `row.note += 5` did nothing
 where `note` is a `text?`, `pair.0 += 5` left the text of a tuple empty, and a number added to a
 text that a closure writes crashed (#3308).
