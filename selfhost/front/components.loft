@@ -1,0 +1,13 @@
+#cwd
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — `loft-components`: builds the libraries loft ships beside its program, such as the `net` component
+// behind the web, server and ssh libraries.  Run from its source it takes its words behind a `--`:
+// `loft … selfhost/front/components.loft -- --out lib/loft/components`.
+use lil_components;
+
+fn main() {
+  rc = lil_components::run(arguments());
+  if rc != 0 { exit(rc); }
+}

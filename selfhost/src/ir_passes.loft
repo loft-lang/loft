@@ -89,7 +89,7 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<t
       }
       niv = scope::intervals_seeded(d.code[0]!, d.variables, sops, ps, pst, pen);
       ivs[i] = niv;
-      scope::assign_slots(d.variables, niv, scope::range_aliases(d.code[0]!, d.variables, sops), scope::local_start(d.variables));
+      scope::assign_slots(d.variables, niv, scope::range_aliases(d.code[0]!, d.variables, sops), scope::local_start(d.variables), b.open_world);
     }
   }
 }

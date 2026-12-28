@@ -400,6 +400,15 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
       return;
     }
   }
+  elem = element_type(ts, tp);
+  if elem >= 0 {
+    if crt::vec_absent(s, r, p) {
+      o += "null";
+    } else {
+      show_elements(c, ts, elem, places(ts, tp, at), fmt, ind, out);
+    }
+    return;
+  }
   complex = t.complex;
   if c.on {
     // A record's pointer is the path the walk wrote it at, the first one wins.
@@ -428,62 +437,6 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
       }
     }
     PtEnum { values: _ } => show_enum(c, ts, t, at, fmt, ind, o, out),
-    PtVector { content } => {
-      if crt::vec_absent(s, r, p) {
-        o += "null";
-      } else {
-        show_list(c, ts, content, at, fmt, ind, false, out);
-      }
-    }
-    PtArray { content } => {
-      if crt::vec_absent(s, r, p) {
-        o += "null";
-      } else {
-        show_list(c, ts, content, at, fmt, ind, true, out);
-      }
-    }
-    PtHash { content, fields: _ } => {
-      if crt::vec_absent(s, r, p) {
-        o += "null";
-      } else {
-        show_hash(c, ts, tp, content, at, fmt, ind, out);
-      }
-    }
-    PtIndex { content, keys: _ } => {
-      if crt::vec_absent(s, r, p) {
-        o += "null";
-      } else {
-        show_keyed_iter(c, ts, 1, tp, content, at, fmt, ind, out);
-      }
-    }
-    PtSorted { content, keys: _ } => {
-      if crt::vec_absent(s, r, p) {
-        o += "null";
-      } else {
-        show_keyed_iter(c, ts, 2, ts[content]!.size, content, at, fmt, ind, out);
-      }
-    }
-    PtOrdered { content, keys: _ } => {
-      if crt::vec_absent(s, r, p) {
-        o += "null";
-      } else {
-        show_keyed_iter(c, ts, 3, 0, content, at, fmt, ind, out);
-      }
-    }
-    PtRadix { content, fields: _ } => {
-      if crt::vec_absent(s, r, p) {
-        o += "null";
-      } else {
-        show_radix(c, ts, content, at, fmt, ind, out);
-      }
-    }
-    PtTrie { content, key: _ } => {
-      if crt::vec_absent(s, r, p) {
-        o += "null";
-      } else {
-        show_radix(c, ts, content, at, fmt, ind, out);
-      }
-    }
     PtByte { start, nullable } => { o += crt::show_leaf_in(c.buf, crt::SHOW_BYTE, s, r, p, fmt, start, nullable); }
     PtShort { start, nullable } => { o += crt::show_leaf_in(c.buf, crt::SHOW_SHORT, s, r, p, fmt, start, nullable); }
     PtShortRaw { start, nullable } => { o += crt::show_leaf_in(c.buf, crt::SHOW_SHORT_RAW, s, r, p, fmt, start, nullable); }
@@ -532,7 +485,7 @@ fn reference_marker(c: Ctx, at: crt::Pos, target: integer, o: &text) -> boolean 
 // Is field `i` one a record's text shows: not the enum tag, not a `#` field, of a linked group
 // only the first member.  Every other field is shown, a null one as `null`
 // (`@FR-F-Render-Fields`, `@C143`).
-fn shown_field(fields: const vector<ir::DbField>, i: integer) -> boolean {
+pub fn shown_field(fields: const vector<ir::DbField>, i: integer) -> boolean {
   f = fields[i]!;
   f.name != "enum" && !f.name.starts_with("#") && types::group_written(fields, i)
 }
@@ -694,31 +647,58 @@ fn show_elements(c: Ctx, ts: vector<ir::DbType>, elem: integer, places: vector<i
   tx(out, "{if len(places) == 0 { "[" } else { "" }}{if fmt & 1 != 0 { " " } else { "" }}]");
 }
 
-fn show_list(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, is_array: boolean, out: vector<Job>) {
-  size = ts[elem]!.size;
+// Where each element of the collection of type `tp` at `at` lies, in the order the collection
+// gives them, as `[s, r, p, s, r, p, …]`; nothing for a type that is no collection.  An absent
+// collection is the caller's question (`crt::vec_absent`).
+pub fn places(ts: vector<ir::DbType>, tp: integer, at: crt::Pos) -> vector<integer> {
+  match ts[tp]!.parts[0]! {
+    PtVector { content } => list_places(ts[content]!.size, at, false),
+    PtArray { content: _ } => list_places(0, at, true),
+    // A hash in key order (`hash::records_sorted`), its entries held outside the store, as the
+    // Rust renderer holds them.
+    PtHash { content: _, fields: _ } => crt::hash_refs(at.s, at.r, at.p, tp),
+    PtIndex { content: _, keys: _ } => keyed_places(1, tp, at),
+    PtSorted { content, keys: _ } => keyed_places(2, ts[content]!.size, at),
+    PtOrdered { content: _, keys: _ } => keyed_places(3, 0, at),
+    PtRadix { content: _, fields: _ } => radix_places(at),
+    PtTrie { content: _, key: _ } => radix_places(at),
+    _ => []
+  }
+}
+
+// The type of the elements the collection type `tp` holds; -1 for a type that is none.
+pub fn element_type(ts: vector<ir::DbType>, tp: integer) -> integer {
+  match ts[tp]!.parts[0]! {
+    PtVector { content } => content,
+    PtArray { content } => content,
+    PtHash { content, fields: _ } => content,
+    PtIndex { content, keys: _ } => content,
+    PtSorted { content, keys: _ } => content,
+    PtOrdered { content, keys: _ } => content,
+    PtRadix { content, fields: _ } => content,
+    PtTrie { content, key: _ } => content,
+    _ => -1
+  }
+}
+
+fn list_places(size: integer, at: crt::Pos, is_array: boolean) -> vector<integer> {
   got = crt::null_ref();
-  places: vector<integer> = [];
+  out: vector<integer> = [];
   for i in 0..crt::vec_len(at.s, at.r, at.p) {
     if is_array {
       crt::array_get(got, at.s, at.r, at.p, i);
     } else {
       crt::vec_get(got, at.s, at.r, at.p, size, i);
     }
-    places += [got[0] ?? 65535, got[1] ?? 0, got[2] ?? 0];
+    out += [got[0] ?? 65535, got[1] ?? 0, got[2] ?? 0];
   }
-  show_elements(c, ts, elem, places, fmt, ind, out);
+  out
 }
 
-// A hash in key order (`hash::records_sorted`), its entries held outside the store, as the Rust
-// renderer holds them.
-fn show_hash(c: Ctx, ts: vector<ir::DbType>, tp: integer, elem: integer, at: crt::Pos, fmt: integer, ind: integer, out: vector<Job>) {
-  show_elements(c, ts, elem, crt::hash_refs(at.s, at.r, at.p, tp), fmt, ind, out);
-}
-
-fn show_keyed_iter(c: Ctx, ts: vector<ir::DbType>, on: integer, arg: integer, elem: integer, at: crt::Pos, fmt: integer, ind: integer, out: vector<Job>) {
+fn keyed_places(on: integer, arg: integer, at: crt::Pos) -> vector<integer> {
   st = crt::keyed_iterate(at.s, at.r, at.p, on, arg, 0, 0);
   oa: vector<integer> = [0, 0, 0, 0];
-  places: vector<integer> = [];
+  out: vector<integer> = [];
   #ends "keyed_step visits each element of the collection once; the end position (r == 0) breaks"
   while true {
     crt::keyed_step(oa, st, at.s, at.r, at.p, on, arg);
@@ -726,20 +706,20 @@ fn show_keyed_iter(c: Ctx, ts: vector<ir::DbType>, on: integer, arg: integer, el
     if (oa[1] ?? 0) == 0 {
       break;
     }
-    places += [oa[0] ?? 65535, oa[1] ?? 0, oa[2] ?? 0];
+    out += [oa[0] ?? 65535, oa[1] ?? 0, oa[2] ?? 0];
   }
-  show_elements(c, ts, elem, places, fmt, ind, out);
+  out
 }
 
 // A spatial or a trie in key order: a snapshot's elements, which are the collection's own
 // records, so they are still there when the steps write them after the snapshot is freed.
-fn show_radix(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: integer, ind: integer, out: vector<Job>) {
+fn radix_places(at: crt::Pos) -> vector<integer> {
   oa: vector<integer> = [0, 0, 0, 0];
   none: vector<integer> = [];
   crt::radix_snap(oa, at.s, at.r, at.p, 0, 0, none, null);
   sx = crt::Pos { s: oa[0] ?? 65535, r: oa[1] ?? 0, p: oa[2] ?? 0 };
   it = crt::scratch_iterate(sx.s, sx.r, sx.p);
-  places: vector<integer> = [];
+  out: vector<integer> = [];
   #ends "scratch_step visits each element of the collection once; the end position (r == 0) breaks"
   while true {
     crt::scratch_step(oa, it, sx.s, sx.r, sx.p, false);
@@ -747,10 +727,10 @@ fn show_radix(c: Ctx, ts: vector<ir::DbType>, elem: integer, at: crt::Pos, fmt: 
     if (oa[1] ?? 0) == 0 {
       break;
     }
-    places += [oa[0] ?? 65535, oa[1] ?? 0, oa[2] ?? 0];
+    out += [oa[0] ?? 65535, oa[1] ?? 0, oa[2] ?? 0];
   }
   if sx.r != 0 {
     crt::free_scratch(sx.s, sx.r, sx.p);
   }
-  show_elements(c, ts, elem, places, fmt, ind, out);
+  out
 }

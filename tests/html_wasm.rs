@@ -859,7 +859,7 @@ fn parallel_html_builds_do_not_cross_contaminate() {
 // ── WASM library CI gate ─────────────────────────────────────────────────────
 //
 // `tests/wrap.rs::library_suite` (interpreter) and
-// `tests/native.rs::native_library_suite` (native) gate every
+// `tests/native.rs::native_library_suite_N` (native) gate every
 // `lib/<pkg>/tests/*.loft`.  This is the missing third backend: run those
 // package tests through WebAssembly under whatever runtime is available —
 // Node (the browser `feature="wasm"` flavour, via `--html` +

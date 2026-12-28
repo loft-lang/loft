@@ -1336,6 +1336,7 @@ impl Parser {
             d_nr = self.data.add_def(&type_name, pos, DefType::Enum);
         } else if self.first_pass && self.data.def_type(d_nr) == DefType::Unknown {
             self.data.definitions[d_nr as usize].def_type = DefType::Enum;
+            self.data.note_kind(d_nr);
             self.data.definitions[d_nr as usize].position = *self.lexer.pos();
             self.data.note_stub_adopted(d_nr);
         } else if self.first_pass {

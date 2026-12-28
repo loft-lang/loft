@@ -1,0 +1,311 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51 — a value of a running program as the loft source that makes it: what the debugger and the
+// interactive session show, and read back.  `P{x:3,y:4}`, `Colour.Red`, `"a\"b"`, `[1,2]`, and
+// `null` for an absent value of any type.  Beside it the source spelling of a type.
+use ir;
+use crt;
+use show;
+use ptypes;
+use binds;
+use bgen;
+
+// How much of a value is written, and for whom.  `depth` levels of records and lists, `elements`
+// of each list (-1: all).  `source`: a text's braces are doubled, so that the literal is the same
+// text again when it is compiled; a reader is shown them as they are.
+pub struct Form {
+  pub depth: integer,
+  pub elements: integer,
+  pub source: boolean,
+  // As JSON, in place of as loft.
+  pub json: boolean,
+  buf: vector<u8>,
+}
+
+pub fn glance() -> Form {
+  Form { depth: 2, elements: 8, source: false, json: false, buf: [for _ in 0..64 { 0 as u8 }] }
+}
+
+pub fn whole(source: boolean) -> Form {
+  Form { depth: -1, elements: -1, source: source, json: false, buf: [for _ in 0..64 { 0 as u8 }] }
+}
+
+pub fn as_json() -> Form {
+  Form { depth: -1, elements: -1, source: false, json: true, buf: [for _ in 0..64 { 0 as u8 }] }
+}
+
+// `t` between quotes, as a literal of it is written.
+pub fn quoted(t: text, source: boolean) -> text {
+  o = t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+  if source {
+    o = o.replace("{{", "{{{{").replace("}}", "}}}}");
+  }
+  "\"{o}\""
+}
+
+// A float's text with a point in it, so that it reads back as a float and not as an integer.
+pub fn pointed(t: text) -> text {
+  digits = false;
+  for c in t {
+    if c == '.' || c == 'e' || c == 'E' {
+      return t;
+    }
+    digits = digits || (c >= '0' && c <= '9');
+  }
+  if digits { "{t}.0" } else { t }
+}
+
+// The value of schema type `tp` at `at`.
+pub fn value(b: ir::Bundle, tp: integer, at: crt::Pos, f: Form) -> text {
+  o = "";
+  write(b, tp, at, f, 0, o);
+  o
+}
+
+fn write(b: ir::Bundle, tp: integer, at: crt::Pos, f: Form, level: integer, o: &text) {
+  if at.r == 0 || tp < 0 || tp >= len(b.types) {
+    o += "null";
+    return;
+  }
+  if tp <= 6 {
+    o += leaf(tp, at, f);
+    return;
+  }
+  ts = b.types;
+  t = ts[tp]!;
+  if show::element_type(ts, tp) >= 0 {
+    write_list(b, tp, at, f, level, o);
+    return;
+  }
+  match t.parts[0]! {
+    PtStruct { fields } => {
+      if !f.json { o += named(b, tp); }
+      write_fields(b, fields, at, f, level, o);
+    }
+    PtEnumValue { value: _, fields } => {
+      o += if f.json { "{{{json_string(t.name).to_json()}:" } else { t.name };
+      write_fields(b, fields, at, f, level, o);
+      if f.json { o += "}}"; }
+    }
+    PtEnum { values } => write_enum(b, tp, values, at, f, level, o),
+    PtByte { start, nullable } => { o += crt::show_leaf_in(f.buf, crt::SHOW_BYTE, at.s, at.r, at.p, 0, start, nullable); }
+    PtShort { start, nullable } => { o += crt::show_leaf_in(f.buf, crt::SHOW_SHORT, at.s, at.r, at.p, 0, start, nullable); }
+    PtShortRaw { start, nullable } => { o += crt::show_leaf_in(f.buf, crt::SHOW_SHORT_RAW, at.s, at.r, at.p, 0, start, nullable); }
+    PtInt { start: _, nullable } => { o += crt::show_leaf_in(f.buf, crt::SHOW_INT4, at.s, at.r, at.p, 0, 0, nullable); }
+    PtIntRaw { start: _, nullable } => { o += crt::show_leaf_in(f.buf, crt::SHOW_INT_RAW, at.s, at.r, at.p, 0, 0, nullable); }
+    PtChildRec { content } => {
+      child = crt::get_w(8, at.s, at.r, at.p, 0, 0) ?? 0;
+      if child == 0 {
+        o += "null";
+      } else if ptypes::child_rec_is_value(ts, content) {
+        write(b, content, crt::Pos { s: at.s, r: child, p: 8 }, f, level, o);
+      } else {
+        o += if f.json { "null" } else { "<closure>" };
+      }
+    }
+    _ => { o += crt::show_leaf_in(f.buf, crt::SHOW_DBREF, at.s, at.r, at.p, 0, 0, false); }
+  }
+}
+
+fn leaf(tp: integer, at: crt::Pos, f: Form) -> text {
+  if tp == 5 {
+    t = crt::get_text(at.s, at.r, at.p, 0);
+    return if t == null { "null" } else if f.json { json_string(t!).to_json() } else { quoted(t!, f.source) };
+  }
+  if tp == 6 {
+    c = crt::get_w(8, at.s, at.r, at.p, 0, 0) ?? 0;
+    return if c == 0 { "null" } else if f.json { json_string("{c as character}").to_json() } else { "'{c as character}'" };
+  }
+  t = crt::show_leaf_in(f.buf, tp, at.s, at.r, at.p, 0, 0, false);
+  if f.json && (t == "NaN" || t.contains("inf")) { "null" } else if !f.json && (tp == 2 || tp == 3) { pointed(t) } else { t }
+}
+
+fn write_fields(b: ir::Bundle, fields: const vector<ir::DbField>, at: crt::Pos, f: Form, level: integer, o: &text) {
+  if f.depth >= 0 && level >= f.depth {
+    o += "{{...}}";
+    return;
+  }
+  o += "{{";
+  first = true;
+  for x in fields {
+    if !show::shown_field(fields, x#index) {
+      continue;
+    }
+    if !first {
+      o += ",";
+    }
+    first = false;
+    o += if f.json { "{json_string(x.name).to_json()}:" } else { "{x.name}:" };
+    write(b, x.content, crt::moved(at, x.position), f, level + 1, o);
+  }
+  o += "}}";
+}
+
+// An enum by its tag: the variant under its enum's name, for a bare variant does not say which enum
+// it is of.  A `__nullable<S>` is the value it carries (`@C182`).
+fn write_enum(b: ir::Bundle, tp: integer, values: const vector<ir::EnumPair>, at: crt::Pos, f: Form, level: integer, o: &text) {
+  v = crt::get_w(crt::W_BYTE, at.s, at.r, at.p, 0, 0) ?? 0;
+  if v < 1 || v > len(values) {
+    o += "null";
+    return;
+  }
+  x = values[v - 1]!;
+  absent_wrap = b.types[tp]!.name.starts_with("__nullable<");
+  if !absent_wrap {
+    o += if f.json { "{{{json_string(x.name).to_json()}:" } else { "{named(b, tp)}.{x.name}" };
+  }
+  if x.nr == 65535 {
+    if f.json && !absent_wrap { o += "{{}}}}"; }
+    return;
+  }
+  match b.types[x.nr]!.parts[0]! {
+    PtEnumValue { value: _, fields } => {
+      if absent_wrap {
+        for p in fields {
+          if p.name == "payload" {
+            write(b, p.content, crt::moved(at, p.position), f, level, o);
+          }
+        }
+      } else {
+        if !f.json { o += " "; }
+        write_fields(b, fields, at, f, level, o);
+        if f.json { o += "}}"; }
+      }
+    }
+    _ => {}
+  }
+}
+
+fn write_list(b: ir::Bundle, tp: integer, at: crt::Pos, f: Form, level: integer, o: &text) {
+  if crt::vec_absent(at.s, at.r, at.p) {
+    o += "null";
+    return;
+  }
+  if f.depth >= 0 && level >= f.depth {
+    o += "[...]";
+    return;
+  }
+  elem = show::element_type(b.types, tp);
+  ps = show::places(b.types, tp, at);
+  o += "[";
+  for i in 0..len(ps) / 3 {
+    if f.elements >= 0 && i >= f.elements {
+      o += ",...";
+      break;
+    }
+    if i > 0 {
+      o += ",";
+    }
+    write(b, elem, crt::Pos { s: ps[3 * i] ?? 65535, r: ps[3 * i + 1] ?? 0, p: ps[3 * i + 2] ?? 0 }, f, level + 1, o);
+  }
+  o += "]";
+}
+
+// The name a program writes for schema type `tp`: an instance of a generic by its template and its
+// arguments, not by the name its record carries in the schema.
+fn named(b: ir::Bundle, tp: integer) -> text {
+  for d in b.data.definitions {
+    if d.known_type == tp && d.instance_of >= 0 {
+      return b.data.definitions[d.instance_of]!.name;
+    }
+  }
+  b.types[tp]!.name
+}
+
+// ── Types ──
+
+// Definition `n` as a file of source `from` names it: a library's own through the library.
+fn def_name(b: ir::Bundle, n: integer, from: integer) -> text {
+  // (A local that holds one variant by its type is declared as that variant, unless another enum has one
+  // of that name: then as its enum.)
+  own = b.data.definitions[n]!;
+  shared = own.def_type == DT_VARIANT && own.parent >= 0 && len([for o in b.data.definitions if o.def_type == DT_VARIANT && o.name == own.name { 1 }]) > 1;
+  d = if shared { b.data.definitions[own.parent]! } else { own };
+  base = if d.instance_of >= 0 { b.data.definitions[d.instance_of]! } else { d };
+  lead = "";
+  if base.source != 0 && base.source != from {
+    for u in b.data.use_names {
+      if u.source == base.source && lead == "" {
+        lead = "{u.name}::";
+      }
+    }
+  }
+  if d.instance_of < 0 {
+    return "{lead}{base.name}";
+  }
+  "{lead}{base.name}<{[for a in d.instance_args { type_source(b, a, from) }].join(", ")}>"
+}
+
+// (A stored width is given by a name alone, so the name that gives this one is looked for.)
+fn integer_source(b: ir::Bundle, s: ir::IntegerSpec, from: integer) -> text {
+  if s.forced_size == 0 && s.min <= -2147483647 && s.max >= 2147483647 {
+    return "integer";
+  }
+  for d in b.data.definitions {
+    if d.def_type != DT_TYPE || (d.source != 0 && d.source != from) {
+      continue;
+    }
+    match binds::base(d.returned[0] ?? ir::TyVoid) {
+      TyInteger { spec } => {
+        if spec.min == s.min && spec.max == s.max && (spec.forced_size == s.forced_size || d.forced_size == s.forced_size) {
+          return d.name;
+        }
+      }
+      _ => {}
+    }
+  }
+  sized = if s.forced_size > 0 { " size({s.forced_size})" } else { "" };
+  "integer limit({s.min}, {s.max}){sized}"
+}
+
+const DT_VARIANT = 4;
+const DT_TYPE = 7;
+
+fn sort_keys(keys: const vector<ir::SortKey>) -> text {
+  [for k in keys { if k.asc { k.name } else { "-{k.name}" } }].join(", ")
+}
+
+fn name_keys(names: const vector<ir::NameRef>) -> text {
+  [for k in names { k.name }].join(", ")
+}
+
+// Type `t` as a declaration in a file of source `from` writes it; "" for a type no declaration
+// can name.
+pub fn type_source(b: ir::Bundle, t: ir::TypeT, from: integer) -> text {
+  match t {
+    TyInteger { spec } => integer_source(b, spec, from),
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText { dep: _ } => "text",
+    TyEnum { n, is_ref: _, dep: _ } => def_name(b, n, from),
+    TyReference { n, dep: _ } => def_name(b, n, from),
+    TyOptional { inner } => suffixed(type_source(b, inner, from), "?"),
+    TyRewritten { inner } => type_source(b, inner, from),
+    TyRefVar { inner } => {
+      i = type_source(b, inner, from);
+      if i == "" { "" } else { "&{i}" }
+    }
+    TyVector { inner, dep: _ } => {
+      i = type_source(b, inner, from);
+      if i == "" { "" } else { "vector<{i}>" }
+    }
+    TyHash { n, names, dep: _ } => "hash<{def_name(b, n, from)}[{name_keys(names)}]>",
+    TyRadix { n, names, dep: _ } => "spatial<{def_name(b, n, from)}[{name_keys(names)}]>",
+    TySorted { n, keys, dep: _ } => "sorted<{def_name(b, n, from)}[{sort_keys(keys)}]>",
+    TyIndex { n, keys, dep: _ } => "index<{def_name(b, n, from)}[{sort_keys(keys)}]>",
+    TyTrie { n, key, dep: _ } => "trie<{def_name(b, n, from)}[{key}]>",
+    TyTuple { elems } => {
+      parts = [for e in elems { type_source(b, e, from) }];
+      if parts.contains("") { "" } else { "({parts.join(", ")})" }
+    }
+    _ => ""
+  }
+}
+
+fn suffixed(t: text, end: text) -> text {
+  if t == "" { "" } else { "{t}{end}" }
+}

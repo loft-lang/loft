@@ -186,8 +186,8 @@ fn decline(declined: vector<boolean>, d: integer) {
 
 // `site_walk`: every admitted call in `node` at an operand position is declined.
 pub fn site_walk(b: ir::Bundle, c: opt_vr_shape::Ctx, node: ir::Node, pos: integer, declined: vector<boolean>) {
-  u = loop_shape::unspan(node);
-  match u {
+  match node {
+    NdSpan { inner } => site_walk(b, c, inner, pos, declined),
     NdCall { def_nr, args } => {
       if pos == POS_OPERAND && opt_vr_shape::at(c.admitted, def_nr) >= 0 {
         decline(declined, def_nr);

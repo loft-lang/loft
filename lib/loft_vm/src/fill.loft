@@ -267,7 +267,7 @@ pub fn op_call(s: state::State) {
   d_nr = s.code_i64();
   args_size = s.code_u16();
   to = s.code_i64();
-  s.fn_call(d_nr, args_size, to);
+  s.call(d_nr, args_size, to);
 }
 
 pub fn op_return(s: state::State) {

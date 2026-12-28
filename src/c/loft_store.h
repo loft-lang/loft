@@ -414,6 +414,9 @@ static void loft_heap_moved(loft_cx *cx, const loft_store_t *s, uint32_t old_wor
         LOFT_EXIT(101);
     }
     cx->heap_total += new_b - old_b;
+#ifdef LOFT_HEAP_GREW
+    LOFT_HEAP_GREW(cx);
+#endif
 }
 
 #ifdef LOFT_ALLOC_TRACE

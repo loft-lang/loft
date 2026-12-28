@@ -1,0 +1,136 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — the site: the standard library read into sections, the library pages of a registry, the pages'
+// navigation, and the reference as Typst.
+//
+// CHANNEL: the text of each page.  On this checkout and the registry of 2026-12-27 all 227 files are the
+// Rust `gendoc`'s, byte for byte.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_syntax/src
+use doc_page;
+use site_libs;
+use site_pages;
+use site_std;
+use site_typst;
+
+fn shown(got: text, want: text) { assert(got == want, "`{got}`, not `{want}`"); }
+
+fn holds(page: text, wanted: const vector<text>) {
+  for w in wanted { assert(page.contains(w), "`{w}` is not in: {page}"); }
+}
+
+fn read(lines: const vector<text>, stem: text = "09_s") -> vector<site_std::Section> {
+  all: vector<site_std::Section> = [];
+  site_std::read_into(all, lines.join("\n"), stem);
+  all
+}
+
+// ---- The standard library
+
+fn test_a_maintainer_s_note_is_not_published() {
+  all = read(["// --- S ---", "// A note on the layout.", "/// Adds one.", "// A note between the doc and its item.", "#pure", "pub fn inc(x: integer) -> integer {{ x + 1 }}",
+    "// A note alone above an item.", "", "// @F108 — Lazy store binding (catalogue anchor)", "pub fn dec(x: integer) -> integer {{ x - 1 }}"]);
+  assert(len(all) == 1 && len(all[0]!.items) == 2, "{all}");
+  assert(all[0]!.items[0]!.doc == ["Adds one."] && len(all[0]!.items[1]!.doc) == 0, "{all}");
+  shown(all[0]!.items[0]!.sig, "pub fn inc(x: integer) -> integer");
+}
+
+fn test_an_interface_is_shown_whole_and_found_by_its_name() {
+  lines = ["pub interface Ordered {{", "  op < (self: Self, other: Self) -> boolean  // 8", "}}", "", "fn after() {{}}"];
+  taken = 0;
+  sig = site_std::declaration(lines, 0, taken);
+  assert(taken == 3, "{taken} lines");
+  shown(sig, "pub interface Ordered {{\n  op < (self: Self, other: Self) -> boolean\n}}");
+  shown(site_std::name_of("pub interface Ordered {{"), "Ordered");
+  shown(site_std::kind_of("pub interface Ordered {{ }}"), "interface");
+  shown(site_std::kind_of("interface Foo {{}}"), "interface");
+  shown(site_std::kind_of("pub PI = 3.14"), "const");
+}
+
+fn test_what_opens_a_section_is_the_section_s_unless_an_item_comes() {
+  own = read(["// --- Text ---", "/// What text is.", "", "fn hidden() {{}}", "/// Splits.", "pub fn split() {{}}"]);
+  assert(len(own[0]!.items) == 2 && own[0]!.items[0]!.sig == "" && own[0]!.items[0]!.doc == ["What text is."], "{own}");
+  item = read(["// --- Text ---", "/// Splits.", "", "pub fn split() {{}}"]);
+  assert(len(item[0]!.items) == 1 && item[0]!.items[0]!.doc == ["Splits."], "{item}");
+  // Without a section of its own, a file's name is one; and two of one name are one.
+  shown(read(["pub fn a();"], "06_json")[0]!.name, "Json");
+  assert(len(read(["// --- A b ---", "pub fn a();", "// --- C ---", "pub fn c();", "// --- A b ---", "pub fn b();"])) == 2, "a section named again goes on");
+}
+
+// ---- A registry
+
+const RELEASE = "\"sha256\": \"s\", \"size\": 1500, \"loft\": \">=0.1\", \"published\": \"2026-01-01T00:00:00Z\"";
+
+fn some_libraries(dir: text) -> vector<site_libs::Library> {
+  one = "{{\"url\": \"u\", {RELEASE}, \"deps\": {{}}}}";
+  two = "{{\"url\": \"u\", {RELEASE}, \"deps\": {{\"kept\": \"*\", \"away\": \"*\"}}, \"api_compatible_with\": \"0.1.0\", \"data_compatible_with\": \"0.2.0\", \"triggers\": [\"wide:Box\", \"set:\"], \"api\": [{{\"sig\": \"pub fn wide(b: Box) -> float\", \"doc\": \"How `wide`.\"}}]}}";
+  index = json_parse("{{\"schema_version\": 1, \"updated\": \"x\", \"packages\": {{\"kept\": {{\"categories\": [], \"yanked\": [], \"versions\": {{\"0.1.0\": {one}}}}}, \"half\": {{\"description\": \"Half & half\", \"homepage\": \"https://h\", \"categories\": [\"net\"], \"yanked\": [\"0.1.0\"], \"versions\": {{\"0.1.0\": {one}, \"0.2.0\": {two}}}}}, \"gone\": {{\"categories\": [], \"yanked\": [\"0.1.0\", \"0.2.0\"], \"versions\": {{\"0.1.0\": {one}, \"0.2.0\": {two}}}}}}}}}");
+  site_libs::libraries(index, dir, "2026.12.0")
+}
+
+fn test_a_package_with_every_version_withdrawn_is_not_listed() {
+  all = some_libraries("nowhere");
+  assert([for l in all { l.name }] == ["half", "kept"], "{all}");
+  page = site_libs::list(all);
+  holds(page.body, ["2 packages in 2 categories", "<h2 id=\"net\">Networking</h2>", "<h2 id=\"other\">Other</h2>", "<tr><td><a href=\"lib-half.html\"><code>half</code></a></td><td>0.2.0</td><td>Half &amp; half</td></tr>"]);
+}
+
+fn test_a_card_says_what_the_registry_says_and_no_more() {
+  all = some_libraries("nowhere");
+  half = site_libs::card(all[0]!, all, "nowhere").body;
+  holds(half, ["0.2.0 — published 2026-01-01<", "<td>API: drop-in for 0.1.0 and later · stored data: no earlier release is a drop-in</td>", "<td>2 kB</td>", ">1 items, with",
+    "<code>away</code> · <a href=\"lib-kept.html\">", "<code>Box.wide()</code> · <code>set</code> — these", "<code>0.1.0</code> — do not pin these", "not known — <code>half</code> is not in this build", "you would be the first"]);
+  holds(site_libs::card(all[1]!, all, "nowhere").body, ["API: not declared · stored data: not declared", "not recorded for this version", "<th>Used by</th><td><a href=\"lib-half.html\">"]);
+  holds(site_libs::surface(all[0]!, doc_page::Links {}).body, ["1 public items", "<p>How <code>wide</code>.</p>"]);
+  holds(site_libs::surface(all[1]!, doc_page::Links {}).body, ["does not record a public surface for <code>kept</code> 0.1.0"]);
+}
+
+fn test_a_package_s_source_links_its_items() {
+  dir = "{temp_dir() ?? "."}/loft-site-{now()}-{ticks()}";
+  _ = mkdir_all("{dir}/half-0.2.0/src");
+  _ = mkdir_all("{dir}/half-0.2.0/tests/more");
+  _ = mkdir_all("{dir}/half-0.2.0/docs");
+  _ = file("{dir}/half-0.2.0/src/half.loft").write("// How wide.\n// Example: @HLF-001 — a box\npub fn wide() -> integer {{ 1 }}\n// Example: @APP-004\npub fn alone() {{ }}\n");
+  _ = file("{dir}/half-0.2.0/tests/more/t.loft").write("// @HLF-001 — the box\nfn main() {{ wide(); widest(); wide(); }}\n// wide() in a comment\n\n");
+  _ = file("{dir}/half-0.2.0/docs/01-start.loft").write("// @NAME: Start\n// @TITLE: Begin here\n\n// The first words.\n");
+  l = some_libraries(dir)[0]!;
+  body = site_libs::source(l, doc_page::Links {}, dir)!.body;
+  holds(body, ["2 file(s), 9 lines", "<code>wide</code> <span class=\"search-kind\">fn</span></td><td><a href=\"#src-half-loft-L3\">3</a></td><td><a href=\"#tests-more-t-loft-L1\">HLF-001</a></td><td><a href=\"#tests-more-t-loft-L2\">2</a></td></tr>",
+    "<code>alone</code> <span class=\"search-kind\">fn</span></td><td><a href=\"#src-half-loft-L5\">5</a></td><td>APP-004</td><td>none in this package</td></tr>", "<h2 id=\"tests-more-t-loft\">tests/more/t.loft</h2>"]);
+  holds(site_libs::guide(l, doc_page::Links {})!.body, ["<p>The first words.</p>"]);
+  holds(site_libs::card(l, [l], dir).body, ["getting started with half"]);
+  // Not in the cache: its page is kept where there is one, and says so where there is none.
+  away = some_libraries("nowhere")[0]!;
+  holds(site_libs::source(away, doc_page::Links {}, dir)!.body, ["is not on this build box"]);
+  _ = file("{dir}/lib-half-src.html").write("x");
+  assert(site_libs::source(away, doc_page::Links {}, dir) == null, "the page that is there is kept");
+}
+
+// ---- The site's own pages
+
+fn test_a_guide_runs_with_its_own_line_numbers() {
+  g = site_pages::Guide { file: "05-float", name: "Float", title: "t", source: "// @NAME: Float\nfn main() {{\n  // @FR-N-Div: by zero.\n  if 1 < 2 {{ }}\n}}\n" };
+  body = site_pages::guide_body(g, doc_page::Links {});
+  holds(body, ["<pre id=\"lp-source\" hidden>// @NAME: Float\nfn main() {{\n  //\n  if 1 &lt; 2 {{ }}\n}}\n</pre>"]);
+  nav = site_pages::navigation([g], [], "05-float");
+  holds(nav, ["<span class=\"cur\">Float</span>", "<a href=\"install.html\">Install</a>"]);
+  assert(!nav.contains("Library:"), nav);
+  front = site_pages::front([site_pages::Guide { file: "00-general", name: "General", title: "For games", source: "// @NAME: General\n\n// One,\n// two.\n// - a\n// - b\n//\n// Three.\n// ## Not this\n// four\n" }, g], [], "1.2");
+  holds(front, ["<p>One, two.</p>\n<ul><li>a</li>\n<li>b</li>\n</ul>\n<p>Three.</p>\n</section>", "<p class=\"subtagline\">For games</p>", "<p class=\"version\">v1.2</p>", "href=\"05-float.html\"><h2>Float</h2><p>t</p>"]);
+  assert(!front.contains("00-general") && !front.contains("four"), front);
+}
+
+// ---- As Typst
+
+fn test_no_sign_of_a_text_is_markup() {
+  shown(site_typst::escaped("log_* \\ #a [x] <b> $1 @c"), "log\\_\\* \\\\ \\#a \\[x\\] \\<b\\> \\$1 \\@c");
+  shown(site_typst::guide("// ## A_b\n// one\n// two\n// - x\n// - y_z\n//   code_a\n// end\n\nfn main() {{ }}\n"),
+    "=== A\\_b\n\none two\n\n- x\n- y\\_z\n\n```\ncode_a\n```\n\nend\n\n```rust\nfn main() {{ }}\n```\n\n");
+}
+
+fn test_a_hand_written_page_is_read_back() {
+  shown(site_typst::article("<nav>no</nav><article><h2 id=\"a\">A &amp; b</h2>\n<p class=\"x\">Use <code>a_b</code> or <strong>c_d</strong>, <a href=\"x\">there</a>.</p><p> </p><pre><code>x &lt; <b>y</b>\n</code></pre><ul>\n<li>one</li><li class=\"q\">two</li></ul><h3>C</h3></article>"),
+    "=== A & b\n\nUse `a_b` or *c\\_d*, there.\n\n```\nx < y\n```\n\n- one\n- two\n\n==== C\n\n");
+  shown(site_typst::comparison("<article><p>In short.</p><h2 id=\"n\">12. No_w</h2><pre><code>a</code></pre><pre class=\"rust-pre\"><code>b &lt;T&gt;\n</code></pre><p class=\"up\">Good.</p></article><p class=\"down\">no</p>", "rust", "rust"),
+    "In short.\n\n=== No\\_w\n\n```rust\na\n```\n\n```rust\nb <T>\n```\n\nGood.\n\n");
+}

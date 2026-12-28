@@ -84,6 +84,7 @@ pub fn check_omitted_fields(e: el::El, d: integer, fields: vector<integer>, at: 
   if len(omitted) == 0 {
     return;
   }
+  // DIAGNOSTICS.md: advise when a struct literal omits fields with no declared default.
   // What each omitted enum field holds, which the advice names.
   variants: vector<text> = [];
   for a in el::def(e, d).attributes {

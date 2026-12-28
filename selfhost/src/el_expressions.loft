@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Bodies: blocks and statements (`parse_block_inner`), expressions
+// Bodies: blocks and statements (`parse_block_inner`, loft#1742), expressions
 // and operator calls (`call_op_as`,
 // `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
 // type, as the Rust functions fill `code` and return the type.
@@ -534,6 +534,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   if ttail >= 0 && el_types::base(result) is TyVector && match e.p.nodes[ttail] { SVecLit { items } => len(items) == 0, _ => false } && (e.first_pass || result is TyOptional || el_ex_tail_view::syntax_returns(e, body)) {
     vars.expect_node = ttail;
     vars.expect = el_types::without_deps(result);
+    vars.empty_tail = ttail;
+  }
+  // (An empty `[]` tail of a `vector<T>?` is a vector and no null: it has a store of its own, as the
+  // tail literal with items in it has.)
+  if ttail >= 0 && result is TyOptional && el_types::base(result) is TyVector && match e.p.nodes[ttail] { SVecLit { items } => len(items) == 0, _ => false } {
+    vars.expect_node = ttail;
+    vars.expect = el_types::without_deps(el_types::base(result));
     vars.empty_tail = ttail;
   }
   // (A tail literal under a KEYED result — `[]` included — is read as the collection.)

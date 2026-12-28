@@ -343,6 +343,12 @@ and recorded in the commit, not filed
 **Claim before you fix:** `scripts/claim.py take N`, or `scripts/claim.py file …` for a bug you find
 and fix at once ([ISSUE_TRACKING.md § Claiming an issue](doc/claude/ISSUE_TRACKING.md)).
 
+**Look at the set before you fix (owner):** name the formal rule the issue breaks, read the other
+open issues under it, and cure it at the place where the rule should hold, not where the symptom
+shows.  The issue's body ends in `Rules: <rule>, …`, and the offer says which issues of the set the
+cure closes, which not, and why.  A look, not a study
+([ISSUE_TRACKING.md § Look at the set first](doc/claude/ISSUE_TRACKING.md#look-at-the-set-first)).
+
 **File only when NOT fixing now** (it blocks the current task — bookmark it and work around — or it
 is M+/needs a design): a GitHub Issue (`bug_report` template, never a PROBLEMS.md row) with a minimal
 both-backend repro, `sev:`/`area:`, a VERIFIED `wa:*`, and a `hit-by:*` label at filing time — your

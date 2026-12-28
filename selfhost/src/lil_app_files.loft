@@ -84,6 +84,10 @@ pub fn asked_for(dir: text, asked: const vector<text>, wrong: &text) -> vector<C
     }
     whole = name.rtrim_slash();
     found = [for f in every if f == name || f.starts_with("{whole}/") || name.contains("*") && matches(name, f) { f }];
+    if len(found) == 0 && (name.starts_with("/") || name.split('/').contains("..")) {
+      wrong = "--assets: `{name}` cannot be packed: an app's file keeps its path below the program";
+      return [];
+    }
     if len(found) == 0 && name != "assets" {
       wrong = "--assets: `{name}` names no file beside the program";
       return [];

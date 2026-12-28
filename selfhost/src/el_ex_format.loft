@@ -208,7 +208,7 @@ pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, t
   if len(parts) > 1 {
     for h in parts {
       match e.p.nodes[h] {
-        SHole { at: hat, e: he, spec, spec_end } => {
+        SHole { at: hat, e: he, spec, spec_end, width, width_end } => {
           if he == null {
             if !e.first_pass {
               el::diag_error(e, hat, "an empty `{{}}` in a text is a format hole with nothing in it — write `{{{{}}}}` for a literal pair of braces, or put the value to show between them");
@@ -323,7 +323,7 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
   list: vector<ir::Node> = [el_ir::v_set(var, ir::NdText { s: text_part(e, (parts[0]) - 1) })];
   for h in parts {
     match e.p.nodes[h] {
-      SHole { at: hat, e: he, spec, spec_end } => {
+      SHole { at: hat, e: he, spec, spec_end, width, width_end } => {
         if he == null {
           if !e.first_pass {
             el::diag_error(e, hat, "an empty `{{}}` in a text is a format hole with nothing in it — write `{{{{}}}}` for a literal pair of braces, or put the value to show between them");
@@ -334,8 +334,9 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
           continue;
         }
         // (A `for` in a hole renders each body value: `iter_for` + `append_iter`.)
+        if e.p.nodes[he!] is SFor && !el_ex_loop::format_for_carried(e, vars, he!) { el_ex_loop::hole_over_collected(e, he!); }
         if e.p.nodes[he!] is SFor && el_ex_loop::format_for_carried(e, vars, he!) {
-          ff = hole_spec(e, vars, spec, spec_end);
+          ff = hole_spec(e, vars, spec, spec_end, width, width_end);
           if ff == null {
             return ex(ir::NdNull, ir::TyText { dep: [] });
           }
@@ -379,7 +380,7 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
           }
         }
         if match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
-          sf = hole_spec(e, vars, spec, spec_end);
+          sf = hole_spec(e, vars, spec, spec_end, width, width_end);
           if sf == null {
             return ex(ir::NdNull, ir::TyText { dep: [] });
           }
@@ -397,7 +398,7 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         }
         // (A value whose type's `operator to_text` takes a spec owns it: its field-shaping front
         // pads the text, the rest reaches the operator as written.)
-        f = if custom_format(e, x.tp) { owned_spec(e, vars, spec, spec_end) } else { hole_spec(e, vars, spec, spec_end) };
+        f = if custom_format(e, x.tp) { owned_spec(e, vars, spec, spec_end, width, width_end) } else { hole_spec(e, vars, spec, spec_end, width, width_end) };
         if f == null {
           return ex(ir::NdNull, ir::TyText { dep: [] });
         }
@@ -507,7 +508,7 @@ pub fn plain_fmt() -> Fmt {
 // width — and a radix letter.  Null when the spec holds what this port does not read yet (a
 // width written as a longer expression), refused by name.
 #long "inherited"
-pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt? {
+pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer, width: integer?, width_end: integer) -> Fmt? {
   f = plain_fmt();
   i = from;
   // (`@FR-F-Spec-Fill`, loft#2428: the spec is read character by character — a two-character
@@ -546,8 +547,17 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> 
     }
     i += 1;
   }
-  wstart = i;
-  if i < to {
+  // (A width written as an expression — `{n:w * 2}`, `{f:.{places}}` — is a node of the hole.)
+  if width != null {
+    x = el_ex_assign::expression(e, vars, width!);
+    f.width = x.code;
+    wt = el_types::base(x.tp);
+    if !e.first_pass && !(wt is TyInteger || wt is TyNever || el_types::is_unknown(wt)) {
+      what = if wt is TyBoolean { "and this one is a comparison — a digit before `<`, `>` or `^` reads as an operator (`0>5` is `0 > 5`); write `05` to zero-pad, or `*>5` to pad with a non-digit character" } else { "not {el_convert::source_type_name(e, x.tp)}" };
+      el::diag_error(e, -1, "a format width must be a number, {what}");
+    }
+    i = width_end;
+  } else if i < to {
     match e.p.src[i]! {
       Int { v, zero } => {
         f.width = ir::NdInt { n: v };
@@ -599,139 +609,11 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> 
       _ => {}
     }
   }
-  // (A width written as an expression, `{vr:<2+3}` / `{vr:>w*2}`: Rust parses it as an integer
-  // expression, unfolded — `OpAddInt(2i32, 3i32)`.  Read here over the hole's tokens, a closing
-  // radix letter kept apart.)
   if i < to {
-    wend = to;
-    match e.p.src[to - 1]! {
-      Ident { name: rn } => { if radix_for(rn) != null && to - 1 > i { wend = to - 1; } },
-      _ => {}
-    }
-    restart = i;
-    i = wstart;
-    wp = WidthParse { at: i, end: wend, ok: true };
-    wx = width_sum(e, vars, wp);
-    if wp.ok && wp.at == wend && wx != null {
-      f.width = wx!;
-      i = wend;
-      if i < to {
-        match e.p.src[i]! { Ident { name: rn2 } => { f.radix = radix_for(rn2) ?? f.radix; i += 1; }, _ => {} }
-      }
-    } else if wx != null && wp.ok && wp.at < wend {
-      cmp_op = lex::spell(e.p.src[wp.at]!);
-      if cmp_op == "<" || cmp_op == ">" || cmp_op == "<=" || cmp_op == ">=" || cmp_op == "==" || cmp_op == "!=" || cmp_op == "^" {
-        wp.at += 1;
-        rx = width_sum(e, vars, wp);
-        if rx != null && wp.ok && wp.at == wend {
-          if !e.first_pass {
-            el::diag_error(e, -1, "a format width must be a number, and this one is a comparison — a digit before `<`, `>` or `^` reads as an operator (`0>5` is `0 > 5`); write `05` to zero-pad, or `*>5` to pad with a non-digit character");
-          }
-          i = wend;
-          if i < to {
-            match e.p.src[i]! { Ident { name: rn3 } => { f.radix = radix_for(rn3) ?? f.radix; i += 1; }, _ => {} }
-          }
-        } else {
-          i = restart;
-        }
-      } else {
-        i = restart;
-      }
-    } else {
-      i = restart;
-    }
-  }
-  if i < to {
-    el::refuse(e, "a format spec this port does not read: a width written as an expression");
+    el::refuse(e, "a format spec this port does not read");
     return null;
   }
   f
-}
-
-// A width expression's cursor over the hole's tokens.
-struct WidthParse { at: integer, end: integer, ok: boolean }
-
-fn width_sum(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
-  l: ir::Node? = width_product(e, vars, w);
-  #decreases w.end - w.at
-  while l != null && w.ok && w.at < w.end {
-    op = lex::spell(e.p.src[w.at]!);
-    if op != "+" && op != "-" {
-      break;
-    }
-    w.at += 1;
-    r = width_product(e, vars, w);
-    if r == null {
-      w.ok = false;
-      return null;
-    }
-    lv = l!;
-    rv = r!;
-    nm = if op == "+" { "OpAddInt" } else { "OpMinInt" };
-    l = el::cl(e, nm, [lv, rv]);
-  }
-  l
-}
-
-fn width_product(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
-  l: ir::Node? = width_atom(e, vars, w);
-  #decreases w.end - w.at
-  while l != null && w.ok && w.at < w.end {
-    op = lex::spell(e.p.src[w.at]!);
-    if op != "*" && op != "/" && op != "%" {
-      break;
-    }
-    w.at += 1;
-    r = width_atom(e, vars, w);
-    if r == null {
-      w.ok = false;
-      return null;
-    }
-    lv = l!;
-    rv = r!;
-    nm = if op == "*" { "OpMulInt" } else if op == "/" { "OpDivInt" } else { "OpRemInt" };
-    l = el::cl(e, nm, [lv, rv]);
-  }
-  l
-}
-
-fn width_atom(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
-  if w.at >= w.end {
-    w.ok = false;
-    return null;
-  }
-  t = e.p.src[w.at]!;
-  match t {
-    Int { v } => { w.at += 1; return ir::NdInt { n: v }; },
-    Ident { name } => {
-      nx = el_ex_name::name_expression(e, vars, name, "", false);
-      if !(el_types::base(nx.tp) is TyInteger) && !el_types::is_unknown(nx.tp) {
-        w.ok = false;
-        return null;
-      }
-      w.at += 1;
-      // (Copied out of the call's answer before it is returned.)
-      nc: ir::Node = ir::NdVar { n: match el_ir::unspan(nx.code) { NdVar { n: nvn } => nvn, _ => -1 } };
-      if match el_ir::unspan(nx.code) { NdVar { n: _ } => false, _ => true } {
-        w.ok = false;
-        return null;
-      }
-      return nc;
-    },
-    _ => {}
-  }
-  if lex::spell(t) == "(" {
-    w.at += 1;
-    inner = width_sum(e, vars, w);
-    if inner == null || w.at >= w.end || lex::spell(e.p.src[w.at]!) != ")" {
-      w.ok = false;
-      return null;
-    }
-    w.at += 1;
-    return inner;
-  }
-  w.ok = false;
-  null
 }
 
 // A spec flag character applied to `f` — `<` `^` `>` the alignment, `+`, `#`, `.` — or false.
@@ -767,28 +649,6 @@ pub fn pad_char(t: lex::Tok) -> integer {
     }
   }
   sp[0] as integer
-}
-
-// `radix_for`: the letter that closes a spec.
-pub fn radix_for(id: text) -> integer? {
-  low = id.to_lowercase();
-  if low == "j" || low == "json" {
-    -1
-  } else if id == "x" {
-    16
-  } else if id == "X" {
-    17
-  } else if id == "b" {
-    2
-  } else if id == "o" {
-    8
-  } else if id == "e" {
-    1
-  } else if id == "d" || id == "f" {
-    10
-  } else {
-    null
-  }
 }
 
 // A string literal's last token — its final text segment's — where the lexer stands once the
@@ -1136,19 +996,24 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     },
     // A keyed collection formats as the list of its records in its own order (`@FR-Op-Conv`).
     TySorted { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyIndex { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyHash { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyRadix { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyTrie { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyIterator { step: _ } => {
       list += [el::cl(e, "OpAppendText", [w, ir::NdText { s: "iterator" }])];
@@ -1440,7 +1305,7 @@ pub fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
 // applied to the text it answers (`@FR-F-Spec`); the rest
 // reaches the operator as written.  `:j` is the built-in JSON whatever the type defines
 // (`@FR-F-Mode`), so the built-in grammar reads it.
-fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt? {
+fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer, width: integer?, width_end: integer) -> Fmt? {
   raw = owned_spec_text(e, from, to);
   cs: vector<character> = [for c in raw { c }];
   f = plain_fmt();
@@ -1467,7 +1332,7 @@ fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt
   }
   data = radix_for(if len(rest) > 0 && rest[0] == '#' { rest[1..] } else { rest });
   if data != null && data! == -1 {
-    return hole_spec(e, vars, from, to);
+    return hole_spec(e, vars, from, to, width, width_end);
   }
   if wd > 0 {
     f.width = ir::NdInt { n: wd };

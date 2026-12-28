@@ -49,6 +49,8 @@ fn test_a_changed_call_is_named() {
   same(one("fn", "(a: integer) -> text", "(a: integer, b: text, c: text = default) -> text"), "changed fn `it` — added required parameter(s) `b: text`");
   same(one("fn", "(a: text) -> boolean", "(b: text) -> boolean"), "changed fn `it` — parameter 1 `a: text` became `b: text`");
   same(one("fn", "(a: text, both: text) -> boolean", "(a: text, self: text) -> boolean"), "changed fn `it` — parameter 2 `both: text` became `self: text`");
+  // (A wider type of a parameter is a change as any other.)
+  same(one("fn", "(a: integer) -> text", "(a: number) -> text"), "changed fn `it` — parameter 1 `a: integer` became `a: number`");
   same(one("fn", "(both: text) -> boolean", "(self: integer) -> boolean"), "changed fn `it` — parameter 1 `both: text` became `self: integer`");
   same(one("fn", "(f: fn(integer, text) -> text, b: text) -> text", "(f: fn(integer, text) -> text) -> text"), "changed fn `it` — parameters dropped from 2 to 1");
   same(lil_api_diff::breaks([open("fn", "make", "() -> integer")], [open("fn", "produce", "() -> integer")]).join(" | "), "removed fn `make`");

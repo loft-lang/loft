@@ -879,10 +879,10 @@ pub fn closure_of(f: ir::Function) -> integer {
 // (`scope_fn::store_sharing_params`).  A lambda's closure is one of them, a record it captured
 // being the caller's as an argument is; it follows the work buffers in the variable table and not
 // in the declaration, so it is numbered apart.
-pub fn sharing_args(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> vector<integer> {
+pub fn sharing_args(b: ir::Bundle, d: integer, f: ir::Function, v: integer, kids: scope_fn::Kids) -> vector<integer> {
   cp = closure_of(f);
   if cp < 0 || d < 0 || d >= len(b.data.definitions) {
-    return scope_fn::store_sharing_params(b, d, v);
+    return scope_fn::store_sharing_params(b, d, v, kids);
   }
   // Two captures that may be one record stand in one variable: it is its own alias.
   own: vector<integer> = if v == cp && captures_may_share(b, f, cp) { [cp] } else { [] };
@@ -894,12 +894,12 @@ pub fn sharing_args(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> v
     }
   }
   if at < 0 {
-    return scope_fn::store_sharing_params(b, d, v);
+    return scope_fn::store_sharing_params(b, d, v, kids);
   }
   if v != cp && (v >= at || v >= cp) {
     return [];
   }
-  [for p in scope_fn::store_sharing_params(b, d, if v == cp { at } else { v }) { if p == at { cp } else { p } }] + own
+  [for p in scope_fn::store_sharing_params(b, d, if v == cp { at } else { v }, kids) { if p == at { cp } else { p } }] + own
 }
 
 // `@FR-L-CapHeap` — may two captures of the closure record `cp` holds name one store?  A lambda

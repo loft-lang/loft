@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F56 — a program that serves (`engine_host`) and is interpreted answers the debug channel of its port
+// (`D!:`, `LOFT_DEBUG_CONTROL=1`) by the loft this test runs on: it stands still as a function is entered,
+// says what the function was called with, goes on when told, and takes a held edit over at Apply.
+//
+// CHANNEL: the connection itself.  Bash opens it (`/dev/tcp`); a frame's mask is four zeros, so what it
+// holds is sent as it reads, and it goes out in one piece: a peer has a moment to finish one.  The test stops at its first line where there is no bash.
+// @ARGS: --lib lib/process/src
+// @falsified-at: 56e12845d — loft in loft answered "D:err bp bump" and "D:apply none": it had no live tier.
+use process;
+
+const TOKEN = "00112233445566778899aabbccddeeff";
+
+// `open <fd> <query>` a connection, `say <fd> <text>` a frame, `hear <fd>` the next one's text.
+const KNOWS = "set -u; cd \"$1\"; export LC_ALL=C LOFT_DEBUG_TOKEN={TOKEN}\nopen() {{ eval \"exec $1<>/dev/tcp/127.0.0.1/$P\"; printf 'GET /%s HTTP/1.1\\r\\nHost: localhost:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n' \"$2\" $P >&$1; while IFS= read -t 20 -r -u $1 l; do [ \"$l\" = $'\\r' ] && break; done; }}\nsay() {{ printf \"\\\\x81\\\\x$(printf %02x $((128 + ${{#2}})))\\\\0\\\\0\\\\0\\\\0$2\" >&$1; }}\nhear() {{ n=$(timeout 20 dd bs=1 count=2 <&$1 2>/dev/null | od -An -tu1 | awk '{{print $2}}'); [ -n \"$n\" ] && timeout 20 dd bs=1 count=$n <&$1 2>/dev/null; echo; }}\n";
+
+fn shell() -> boolean {
+  c: process::Command = "bash {process::flag("-c")} {process::args(["exec 3<>/dev/null"])}";
+  c.run().ok
+}
+
+// The loft beside this program, or the one that is installed.
+fn beside() -> text {
+  for at in [program_directory(), "{program_directory()}/../../release"] {
+    if exists("{at}/loft") { return "{at}/loft"; }
+  }
+  "loft"
+}
+
+// A program that counts what it is told: `score` is what a message makes of the count.
+fn game(port: integer, score: text) -> text {
+  "use engine_host;\nstruct W {{ events: integer, name: text }}\nfn bump(w: W, by: integer, how: text) -> integer {{\n  w.events += by;\n  {score}\n}}\nfn main() {{\n  w = W {{ events: 0, name: \"it\" }};\n  engine_host::run({port}, 10000, fn(ev: engine_host::Event) {{\n    if ev.kind != 1 {{ return; }}\n    n = bump(w, 1, ev.payload);\n    engine_host::send(ev.cid, \"got:{{ev.payload}}#{{n}}\");\n  }}, fn() {{ }});\n}}\n"
+}
+
+// What the script heard of the program, started with `env`; it is ended by the shell that started it.
+fn heard(env: text, script: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-channel-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  port = 20000 + (ticks() % 20000);
+  _ = file("{d}/p.loft").write(game(port, "w.events"));
+  _ = file("{d}/next.loft").write(game(port, "w.events * 100"));
+  start = "P={port}\n{env} LOFT_DEBUG_CONTROL=1 \"$2\" --no-warnings --lib \"$3\" --interpret p.loft > out 2>&1 &\nG=$!\nfor k in $(seq 600); do grep -q 'listening on' out && break; kill -0 $G 2>/dev/null || break; sleep 0.1; done\nopen 3 \"?t={TOKEN}\"; open 5 ''\n";
+  c: process::Command = "bash {process::flag("-c")} {process::args(["{KNOWS}{start}{script}\nkill $G 2>/dev/null; wait $G 2>/dev/null; cat out", "sh", d, beside(), "{source_dir()}/../../lib"])}";
+  r = c.run(timeout: 250000);
+  assert(!r.timed_out, "{r.stdout}{r.stderr}");
+  away: process::Command = "rm -rf {process::path(d)}";
+  _ = away.run();
+  "{r.stdout}{r.stderr}"
+}
+
+fn holds(whole: text, part: text) { assert(whole.contains(part), "{part} in\n{whole}"); }
+
+#test
+fn test_it_stands_still_as_a_function_is_entered() {
+  if !shell() { return; }
+  got = heard("", "say 3 'D!:bp bump'; hear 3; say 3 'D!:bp nothing'; hear 3\nsay 5 a; hear 3; say 3 'D!:eval how'; hear 3; say 3 'D!:eval zz'; hear 3; say 3 'D!:resume'; hear 3; hear 5\nsay 5 b; hear 3; say 3 'D!:resume'; hear 3; hear 5\nsay 3 'D!:quit'; hear 3; wait $G; echo \"ended $?\"");
+  holds(got, "D:ok bp bump\nD:err bp nothing\n");
+  holds(got, "D:hit bump w=");
+  holds(got, "|by=1|how=");
+  holds(got, "D:eval zz=<unknown>\nD:resumed\ngot:a#1\n");
+  holds(got, "D:resumed\ngot:b#2\nD:quitting\nended 0\n");
+  holds(got, "loft-debug: breakpoint at bump");
+  holds(got, "loft-debug: paused in bump");
+  holds(got, "loft-debug: resumed");
+}
+
+// An edit that is saved waits: only Apply makes it the program's, and the program goes on with what it holds.
+#test
+fn test_a_held_edit_waits_for_its_apply() {
+  if !shell() { return; }
+  got = heard("LOFT_LIVE_RELOAD=hold", "say 5 a; hear 5; cp next.loft p.loft; sleep 1; say 5 b; hear 5; say 3 'D!:apply'; hear 3; say 5 c; hear 5; say 3 'D!:apply'; hear 3; say 5 d; hear 5");
+  holds(got, "got:a#1\ngot:b#2\nD:apply queued\ngot:c#300\n");
+  holds(got, "got:d#400\n");
+}
+
+// Only one who names the token of this run is answered; another's words are nothing to it.
+#test
+fn test_a_stranger_does_not_stop_it() {
+  if !shell() { return; }
+  got = heard("", "say 5 'D!:bp bump'; say 5 a; hear 5");
+  holds(got, "got:a#1\n");
+  assert(!got.contains("loft-debug"), got);
+}

@@ -238,9 +238,19 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && el_ir::unspan(tfa[0]!) is NdIf,
       _ => false
     };
+    // `@FR-G-Assoc`, `@FR-N-Coal` (loft#3248): a vector literal, comprehension, or `ncr` block on
+    // the left of `??` (e.g. `(mkv() ?? [1]) ?? [2]` rewritten to `mkv() ?? ([1] ?? [2])`) already
+    // owns its backing store (`__vdb_N` / `_vec_N`), so its `__ncc_N` holder views it.
+    vec_lit_subject = match el_ir::unspan(x.code) {
+      NdBlock { block: vlb } => len(vlb) > 0 && (vlb[0].name == "Vector" || vlb[0].name == "Vector comprehension" || vlb[0].name == "Const fill comprehension" || vlb[0].name == "Append Vector" || vlb[0].name == "ncr"),
+      _ => false
+    };
     // (So is a vector field of a keyed lookup's record, `h[2].tags ?? []`, or a call's answer.)
-    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || calls(e, el_ir::unspan(x.code), "OpGetField") || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
+    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (vec_lit_subject || copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || calls(e, el_ir::unspan(x.code), "OpGetField") || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
       held = el_vars::create_unique(vars, "_ncc", lhs);
+      if !e.first_pass && vec_lit_subject {
+        el_vars::set_var_type(vars, held, lhs);
+      }
       el_ex_binary::view_holder(vars, held);
       if e.first_pass {
         // (The default's arm is asked on both passes, its flags cumulative, as
@@ -309,6 +319,13 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         // The result is whichever arm ran, so the default's store is a join owner of the holder,
         // which a capture of the result reads (loft#1721).
         el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
+        // `@FR-O-Complete` — the join views the holder, so a default that answers a list of its
+        // own (a generic's call, which takes no buffer) has a home too.
+        homed = el_ex_if::own_join_arm(e, vars, d.code, el_types::without_deps(lhs));
+        homes: vector<integer> = [];
+        el_ex_if::arm_homes(homed, homes);
+        el_vars::add_join_owners(vars, held, homes);
+        d = ex(homed, d.tp);
       } else {
         el_ex_binary::view_holder(vars, held);
       }
@@ -813,13 +830,13 @@ pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   tat = match e.p.nodes[tp] { STy { at: ta } => ta, _ => 0 };
-  file_read_as(e, vars, fv, arg, rt0!, at: tat, written: match e.p.nodes[tp] { STy { name: tn } => tn, _ => "" })
+  file_read_as(e, vars, fv, arg, rt0!, at: tat, after_tp: el::after_node(e, tp), written: match e.p.nodes[tp] { STy { name: tn } => tn, _ => "" })
 }
 
 // `@FR-L-ReadSize` (`Parser::refuse_read_size`): `f#read(n) as T` of a number type whose size is
 // not the constant `n` can answer only null, or drop bytes the program asked for.  `width` is what
 // the form without a size reads.
-fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, written: text, rt: ir::TypeT, width: integer, size: ir::Node) {
+fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, after_tp: integer, written: text, rt: ir::TypeT, width: integer, size: ir::Node) {
   whole = match rt { TyInteger { spec: _ } => true, TyOptional { inner } => inner is TyInteger, _ => false };
   real = match rt { TyFloat => true, TySingle => true, TyOptional { inner } => inner is TyFloat || inner is TySingle, _ => false };
   n = el_convert::const_int(e, size);
@@ -831,7 +848,11 @@ fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, wr
   other = if whole { match c { 1 => "u8", 2 => "u16", 4 => "i32", 8 => "integer", _ => "" } } else { match c { 4 => "single", 8 => "float", _ => "" } };
   or_text = if other == "" { "" } else { ", or `{name}#read as {other}` for {c} byte{if c == 1 { "" } else { "s" }}" };
   skip = if c > width { "; `{name}#after += {c - width}` skips bytes" } else { "" };
-  el::diag_error_coded(e, "read-size-not-type-size", at, "`{written}` takes {width} byte{if width == 1 { "" } else { "s" }}, not {c}; use `{name}#read as {written}`{or_text}{skip}");
+  if after_tp > 0 {
+    el::diag_past(e, diagnostics::DG_ERROR, "read-size-not-type-size", after_tp, "`{written}` takes {width} byte{if width == 1 { "" } else { "s" }}, not {c}; use `{name}#read as {written}`{or_text}{skip}");
+  } else {
+    el::diag_error_coded(e, "read-size-not-type-size", at, "`{written}` takes {width} byte{if width == 1 { "" } else { "s" }}, not {c}; use `{name}#read as {written}`{or_text}{skip}");
+  }
   diagnostics::fix_last(e.diags, "leave the size out — `{name}#read as {written}`", "the file holds a `{written}` there — otherwise name the type of {c} bytes", "file I/O · @F40");
 }
 
@@ -839,7 +860,7 @@ fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, wr
 // expects.  A struct read allocates its record (`OpDatabase`) before `OpReadFile` fills it
 // (@PLN47 W9); a type binary I/O cannot serialise is refused here rather than baked into the op
 // (loft#708).
-pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, rt: ir::TypeT, at: integer = 0, written: text = "") -> Ex {
+pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, rt: ir::TypeT, at: integer = 0, after_tp: integer = 0, written: text = "") -> Ex {
   // `f#read(n) as vector<T>` of a plain scalar `T`: `n` bytes into a fresh vector local, by the
   // vector's store type, its definitions already made (`vector_def`).
   match rt {
@@ -922,18 +943,21 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   spec = match rt { TyInteger { spec: sp } => sp, _ => ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } };
-  forced = if rt is TyInteger { spec.forced_size } else { 0 };
+  // (`as integer` names the eight bytes a file holds for one, in a 32-bit file too: @PLN217.)
+  whole8 = written == "integer" && rt is TyInteger;
+  forced = if rt is TyInteger && !whole8 { spec.forced_size } else { 0 };
+  bytes = if whole8 { 8 } else if forced > 0 { forced } else { elem_size(rt) };
   n_code = ir::NdNull;
   if arg != null {
     n_code = el_ex_assign::expression(e, vars, arg!).code;
-    refuse_read_size(e, vars, fv, at, written, rt, if forced > 0 { forced } else { elem_size(rt) }, n_code);
+    refuse_read_size(e, vars, fv, at, after_tp, written, rt, bytes, n_code);
   } else if rt is TyText {
     if !e.first_pass {
       el::refuse(e, "a file read of a text without its size");
     }
     return ex(ir::NdNull, rt);
   } else {
-    n_code = ir::NdInt { n: if forced > 0 { forced } else { elem_size(rt) } };
+    n_code = ir::NdInt { n: bytes };
   }
   el_vars::in_use(vars, fv, true);
   // `ensure_io_type`, on both passes: a narrow integer's row registered before the read's own.
@@ -943,7 +967,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   if e.first_pass {
     return ex(ir::NdNull, rt);
   }
-  row = if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match rt { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, rt) } };
+  row = if whole8 { el_schema::schema_type(e, "integer") } else if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match rt { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, rt) } };
   nl = el_convert::null_of(e, rt);
   if row < 0 || nl == null {
     el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");
@@ -973,8 +997,11 @@ fn loop_word_cure(vars: el_vars::Vars, verb: text) -> text {
 pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: integer?, tp: integer?, at: integer = -1) -> Ex {
   // (A `name#attr` read is a mention of `name`, loft#1834's `mark_user_named`.)
   mv = el_vars::var(vars, var);
-  if mv >= 0 && el_vars::name_of(vars, mv) == var {
-    el_vars::mark_user_named(vars, mv, "parse_var_inner");
+  if mv >= 0 {
+    el_vars::in_use(vars, mv, true);
+    if el_vars::name_of(vars, mv) == var {
+      el_vars::mark_user_named(vars, mv, "parse_var_inner");
+    }
   }
   fv = el_vars::var(vars, var);
   // `@FR-I-Index` (C23-R11): a loop word on a File that is the loop's own variable is the loop's.

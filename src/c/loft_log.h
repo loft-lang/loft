@@ -89,7 +89,7 @@ static int loft_log_absolute(loft_cx *cx, const char *p) {
 }
 
 static int loft_log_exists(loft_cx *cx, const char *p) {
-    FILE *f = fopen(p, "rb");
+    FILE *f = loft_fopen(p, "rb");
     if (f) fclose(f);
     return f != 0;
 }
@@ -241,7 +241,7 @@ static loft_log_conf *loft_log_configure(loft_cx *cx, const char *text, const ch
 }
 
 static char *loft_log_read(loft_cx *cx, const char *p) {
-    FILE *f = fopen(p, "rb");
+    FILE *f = loft_fopen(p, "rb");
     loft_text t = { 0, 0, 0 };
     char buf[4096];
     size_t n;
@@ -288,14 +288,13 @@ static loft_log_conf *loft_log_settings(loft_cx *cx) {
 
 /* `@FR-C-Publish`: the first thread that logs reads the config (`loft_once_begin`). */
 static void loft_log_init(loft_cx *cx) {
-    const char *env;
-    char *text, *conf_dir;
+    char *env, *text, *conf_dir;
     loft_log_conf *cf;
     loft_word now;
     if (!loft_once_begin(&loft_lg.ready)) return;
     /* Read once, here: asked before the test above, it scanned the environment on every
      * log call (most of a call's cost with logging off). */
-    env = getenv("LOFT_LOG_CONF");
+    env = loft_host_env("LOFT_LOG_CONF");
     if (env && *env) {
         loft_lg.file = loft_log_dup(cx, env, strlen(env));
     } else {
@@ -303,6 +302,7 @@ static void loft_log_init(loft_cx *cx) {
         if (loft_log_exists(cx, dot)) loft_lg.file = dot;
         else { free(dot); loft_lg.file = loft_log_join(cx, loft_anchor, "log.conf"); }
     }
+    free(env);
     text = loft_log_read(cx, loft_lg.file);
     conf_dir = loft_log_dirname(cx, loft_lg.file);
     cf = loft_log_configure(cx, text ? text : "", conf_dir);
@@ -410,7 +410,7 @@ static void loft_log_open(loft_cx *cx, const char *path) {
 
 /* Take the size of the log as it now is, and today as its day. */
 static void loft_log_sized(loft_cx *cx, const char *path) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = loft_fopen(path, "rb");
     long at = 0;
     uint32_t today = loft_log_clock(cx, 0);
     if (f) {

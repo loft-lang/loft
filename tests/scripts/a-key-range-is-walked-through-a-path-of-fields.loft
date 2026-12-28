@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Slice-KeyedIter` — a key range of a `sorted` or an `index` is walked wherever the collection
+// stands: a field of a field of a local (`u.t.a[1..3]`) as a local's own field, by a `for` statement,
+// a comprehension and a loop in a text.
+// @falsified-at: 56e12845d — loft in loft refused every one of them as a range that is no value: it
+//   looked for a field of a local and no further.
+struct C { k: integer }
+struct D { k: integer }
+struct T { a: sorted<C[k]>, x: index<D[k]> }
+struct U { t: T }
+struct W { u: U }
+fn full() -> W {
+  w = W { u: U { t: T { a: [], x: [] } } };
+  for i in 0..5 { w.u.t.a += [C { k: i }]; w.u.t.x += [D { k: 10 + i }]; }
+  w
+}
+fn test_a_for_walks_it() {
+  w = full();
+  seen = "";
+  for c in w.u.t.a[1..3] { seen += "{c.k} "; }
+  for c in w.u.t.x[12..=13] { seen += "{c.k} "; }
+  assert(seen == "1 2 12 13 ", seen);
+}
+fn test_a_comprehension_walks_it() {
+  w = full();
+  u = w.u;
+  got = [for c in u.t.a[2..] { c.k }];
+  back = [for c in rev(w.u.t.x[..12]) { c.k }];
+  assert("{got} {back}" == "[2,3,4] [11,10]", "{got} {back}");
+}
+fn test_a_loop_in_a_text_walks_it() {
+  w = full();
+  said = "{for c in w.u.t.a[3..] { c.k }}";
+  assert(said == "[3,4]", said);
+}

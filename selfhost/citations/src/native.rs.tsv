@@ -17,4 +17,4 @@ registered	@FR-L-Narrow	the port fills a record from a JSON value on the shared 
 registered	loft#2187	the port fills a record from a JSON value on the shared C runtime (`crt::jv_ref`)
 registered	@C208	the port's runner ends the program at `exit` on the shared C runtime (`crt::exit_at`)	lib/loft_vm/src/natives.loft
 registered	@FR-F-Exit	the port's runner ends the program at `exit` on the shared C runtime (`crt::exit_at`)	lib/loft_vm/src/natives.loft
-registered	loft#1806	the port owes it: a frame's parameters in the stack trace's `arguments`
+registered	loft#1806	the port owes it: a frame's parameters in `stack_trace()`'s `arguments` (`len(fr.arguments)` is 0 on `lil_vm` as on `--native`, where Rust `--interpret` populates the parameter values)

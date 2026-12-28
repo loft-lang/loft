@@ -345,6 +345,9 @@ jobs:
       - name: The script that updates and offers a branch
         if: always()
         run: python3 scripts/integration_test.py
+      - name: The queue that checks what is offered
+        if: always()
+        run: python3 scripts/offer_queue_test.py
       - name: The tables a pass keeps of its own cost
         if: always()
         run: python3 scripts/chain_times_test.py

@@ -1,0 +1,190 @@
+name: One batch of offers
+
+# Builds what a batch of offers changes and runs its loft-in-loft programs: called by
+# `offer-queue.yml`, for the whole batch and, after a red, for what is left of it.  The batch is an
+# artifact that `scripts/offer_queue.py batch` wrote, so nothing of it stands on a branch.  It
+# offers no tool and holds no right to write: what it builds passes between its jobs.
+# A failing program is a finding and no red job; the caller reads the files under `<batch>-found-*`.
+# The queue's own scripts and actions come from `queue/`, the commit that started it; the rest of
+# the workspace is the batch.
+
+on:
+  workflow_call:
+    inputs:
+      batch:
+        description: The artifact with the batch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: '1'
+  LOFT_SUITE_DIR: loft-suite
+  CARGO_INCREMENTAL: 0
+  CI: ''   # the tools as they are offered: only what is not is built
+
+jobs:
+  loft:
+    # @windows-exempt: the check tools are Linux builds
+    name: loft
+    # Not `ubuntu-latest`: a tool has to start on the oldest system (`tools-build.yml`).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      tools: ${{ steps.tools.outputs.tools }}
+      base: ${{ steps.tools.outputs.base }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: queue
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.batch }}
+          path: batch
+      - name: Take the batch
+        run: python3 queue/scripts/offer_queue.py take batch
+      - name: Build loft
+        uses: ./queue/.github/actions/build-loft
+        with:
+          get: 'yes'
+      - name: Which tools have to be built
+        id: tools
+        run: |
+          python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft" | tee fetched.txt || true
+          names=$(sed -n 's/^\([a-z_]*\): must be built here.*/"\1"/p' fetched.txt | paste -sd, -)
+          echo "tools=[$names]" >> "$GITHUB_OUTPUT"
+          echo "base=$(python3 -c 'import json; print(json.load(open("batch/batch.json"))["base"])')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.batch }}-loft
+          path: target/release/loft
+          if-no-files-found: error
+          retention-days: 3
+      - name: Say that it does not build
+        if: failure()
+        run: python3 queue/scripts/offer_queue.py run --out found/loft.json -- sh -c 'echo "loft does not build"; exit 1'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ${{ inputs.batch }}-found-loft
+          path: found
+          retention-days: 3
+
+  tools:
+    # @windows-exempt: the check tools are Linux builds
+    name: ${{ matrix.tool }}
+    needs: loft
+    if: needs.loft.outputs.tools != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        tool: ${{ fromJSON(needs.loft.outputs.tools) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: queue
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.batch }}
+          path: batch
+      - name: Take the batch
+        run: python3 queue/scripts/offer_queue.py take batch
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.batch }}-loft
+          path: target/release
+      - run: chmod +x target/release/loft
+      - name: Build ${{ matrix.tool }}
+        uses: ./queue/.github/actions/build-tool
+        with:
+          tool: ${{ matrix.tool }}
+      - name: Pack it
+        # The artifact drops the executable bit.
+        run: tar -C target -czf ${{ matrix.tool }}.tar.gz selfhost-tools
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.batch }}-tool-${{ matrix.tool }}
+          path: ${{ matrix.tool }}.tar.gz
+          retention-days: 3
+      - name: Say that it does not build
+        if: failure()
+        run: python3 queue/scripts/offer_queue.py run --out found/${{ matrix.tool }}.json -- sh -c 'echo "${{ matrix.tool }} does not build"; exit 1'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ${{ inputs.batch }}-found-${{ matrix.tool }}
+          path: found
+          retention-days: 3
+
+  programs:
+    # @windows-exempt: the check tools are Linux builds
+    name: loft-in-loft programs (${{ matrix.part }}/6)
+    needs: [loft, tools]
+    if: ${{ !cancelled() && needs.loft.result == 'success' && (needs.tools.result == 'success' || needs.tools.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: queue
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.batch }}
+          path: batch
+      - name: Take the batch
+        run: python3 queue/scripts/offer_queue.py take batch
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.batch }}-loft
+          path: target/release
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.batch }}-tool-*
+          merge-multiple: true
+          path: built
+      - name: Get the tools
+        run: |
+          chmod +x target/release/loft
+          for f in built/*.tar.gz; do [ ! -f "$f" ] || tar -C target -xzf "$f"; done
+          rm -rf built
+          python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft"
+      # The changed ones first: every new or changed program is among them, those of
+      # `selfhost/tests` too.  The sample is 1/40 of the corpus, whose parts are a hash of the path.
+      - name: The programs the batch changes, and a fixed sample, through both halves
+        run: |
+          python3 queue/scripts/offer_queue.py run --out found/programs-${{ matrix.part }}.json -- sh -c '
+            python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --budget 2100 \
+              --changed ${{ needs.loft.outputs.base }} --shard ${{ matrix.part }}/6; changed=$?
+            python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --budget 600 \
+              --shard '"$((1 + 40 * ${{ matrix.part }}))"'/240 && exit $changed'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.batch }}-found-${{ matrix.part }}
+          path: found
+          retention-days: 3

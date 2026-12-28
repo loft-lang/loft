@@ -795,6 +795,13 @@ impl Parser {
         {
             self.alias_spelled.push((*v, name.to_string()));
         }
+        // An element of a template's `vector<T?>` a callback was handed reads as its `T?`.
+        if let Value::Var(v) = code
+            && let Some((read, tp)) = self.element_value(Value::Var(*v), &t)
+        {
+            *code = read;
+            return tp;
+        }
         // C18 step 3 — a linked local of a type on a size cycle lives in a head node.
         if !self.first_pass
             && let Value::Var(v) = code
@@ -4151,8 +4158,13 @@ impl Parser {
                 self.convert(&mut text_expr, &tp, &Type::Text(crate::data::Deps::none()));
             }
             // Get the database vector type for vector<elem>.
+            // A narrow number's alias has no store type of its own: its elements' row is asked.
             let elem_kt = self.data.def(elem_d_nr).known_type();
-            let vec_kt = self.database.vector(elem_kt);
+            let vec_kt = if elem_kt == u16::MAX {
+                self.vector_of(&elem_tp)
+            } else {
+                self.database.vector(elem_kt)
+            };
             let vec_kt = self.text_list_type(&elem_tp, vec_kt);
             let parse_call = self.cl(
                 "OpCastVectorFromText",

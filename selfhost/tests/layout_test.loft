@@ -35,8 +35,9 @@ fn done(d: text) {
 fn beside() -> text {
   given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
   if given != "" { return given; }
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 // (Without the directory a driver handed THIS program: the one `loft` compiles reads its files beside itself.)

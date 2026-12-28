@@ -56,7 +56,7 @@ use bgen_image;
 use state;
 use fill_run;
 use crt;
-use lil_shim;
+use lil_components;
 use script;
 use diagnostics;
 use diagnostics_text;
@@ -69,8 +69,11 @@ use sandbox_policy;
 use lil_test_ann;
 use lil_test_diag;
 use debug_log;
+use lil_profile;
+use lil_reload;
 use lil_auto_install;
 use lil_layout;
+use lil_layout_base;
 
 pub struct TestOutcome {
   pub fn_name: text,
@@ -101,6 +104,8 @@ pub struct FileReport {
   pub is_script: boolean,
   pub diag_lines: vector<text>,
   pub diag_done: boolean,
+  // What the tests spent their time on, where that was asked (`lil_profile::armed`).
+  pub profile: lil_profile::Totals,
   pub sandbox_policy_seen: boolean,
   pub sandbox_checked: boolean,
   pub cov_entries: vector<CovEntry>,
@@ -110,6 +115,9 @@ pub struct FileReport {
   // Why its sandboxed code is not admitted, and what that code may cost.
   pub refusals: vector<text> = [],
   pub complexity: text = "",
+  // The program runs open to changes (`lil_reload`), and the text of files that are not read from disk.
+  pub open_calls: boolean = false,
+  pub overlays: vector<el::Overlay> = [],
 }
 
 pub struct TestBaseSlot {
@@ -137,6 +145,7 @@ fn empty_report(path: text) -> FileReport {
     is_script: false,
     diag_lines: [],
     diag_done: false,
+    profile: lil_profile::totals(),
     sandbox_policy_seen: false,
     sandbox_checked: false,
     cov_entries: [],
@@ -273,9 +282,8 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.line = 0;
   el_definitions::first_pass_walks(e, tree);
   el_definitions::between_passes(e);
-  if diagnostics::has_errors(e.diags) {
-    return;
-  }
+  e.reached = !diagnostics::has_errors(e.diags);
+  if !e.reached { return; }
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
@@ -459,8 +467,9 @@ fn normalize_abs_path(p: text) -> text {
 }
 
 pub fn canonical_path(p: text) -> text {
-  if p == "" {
-    return "";
+  // (`<repl>` names no file: it is what a source held in memory is called.)
+  if p == "" || p.starts_with("<") {
+    return p;
   }
   if p.starts_with("/") {
     return normalize_abs_path(p);
@@ -502,7 +511,7 @@ pub fn compile_bundle_with_diags(
   looks_only: boolean = false
 ) -> ir::Bundle? {
   discard_placed = per_file::empty_placed_state();
-  compile_bundle_with_placed(base, std, raw_f, raw_src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, discard_placed, false, looks_only)
+  compile_bundle_with_placed(base, std, raw_f, raw_src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, discard_placed, rep.open_calls, looks_only)
 }
 
 fn sandbox_told(rep: FileReport, r: const sandbox::SandboxCheckResult) {
@@ -618,7 +627,10 @@ pub fn compile_bundle_with_placed(
       el::load_base(ne, base, upto, types_upto);
       ne
     };
+    if sb_cfg.unread > 0 { diagnostics::add_at(e.diags, diagnostics::DG_ERROR, sandbox_policy::UNREAD, "loft.toml", sb_cfg.unread, 1); }
     e.registry = lil_auto_install::registry(looks_only);
+    e.open_dispatch = rep.open_calls;
+    e.overlays = rep.overlays;
     for ln in active_src.split('\n') {
       e.lines += [ln];
     }
@@ -640,6 +652,7 @@ pub fn compile_bundle_with_placed(
     sb_errs: vector<text> = [];
     cur_bundle: ir::Bundle? = null;
     b_for_lint = front_bundle::graft(base, e.b);
+    lil_layout_base::tell_release(b_for_lint, f);
     if open_world || e.placed.per_file {
       b_for_lint.open_world = true;
     }
@@ -789,7 +802,7 @@ fn strip_dot_slash(p: text) -> text {
   cur
 }
 
-fn find_pkg_root(f: text) -> text {
+pub fn find_pkg_root(f: text) -> text {
   norm = strip_dot_slash(f);
   cur = parent_dir(norm);
   steps = 0;
@@ -877,10 +890,10 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       crt::poke_u8(ebase, zi, 0);
     }
   }
-  src_dir = parent_dir(f);
+  src_dir = parent_dir(canonical_path(f));
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
-  why_c = lil_shim::load(b);
+  why_c = lil_components::load(b);
   if why_c != "" {
     rep.stop_code = 1;
     rep.stop_reason = "loft: {why_c}";
@@ -897,7 +910,8 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   crt::log_reset();
   crt::test_arm(true);
   log_cfg = debug_log::from_env();
-  dbg_st = if log_cfg.active { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], why: "" } };
+  profiled = lil_profile::armed();
+  dbg_st = if log_cfg.active || profiled { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" } };
   strict_env = env_variable("LOFT_STRICT_STORES");
   strict_stores = strict_env != null && strict_env != "0";
   text_tl_on = env_variable("LOFT_TEXT_TIMELINE") != null;
@@ -925,6 +939,8 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     texts_before = crt::live_texts();
     ok = if log_cfg.active {
       debug_log::run_def_logged(b, img, dbg_st, s, d, fn_name, log_cfg, true)
+    } else if profiled {
+      lil_profile::run(b, img, dbg_st, s, d, rep.profile, true)
     } else {
       fill_run::run_def(b, img, s, d)
     };
@@ -1187,7 +1203,13 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   rep = program_report(prog_path);
   img = ir::empty_run_image();
   bases: vector<TestBaseSlot> = [];
-  compiled = compile_into(img, std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
+  // (A program that is changed while it runs is compiled again after it entered its own directory.)
+  live = lil_reload::asked() || lil_reload::controlled();
+  at = canonical_path(prog_path);
+  rep.open_calls = live;
+  libs = if live { [for l in cli_libs { canonical_path(l) }] } else { cli_libs };
+  project = if live && cli_project != "" { canonical_path(cli_project) } else { cli_project };
+  compiled = compile_into(img, std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), libs, project, no_warn, deny_warn, bases, rep);
   rc = told(rep, no_warn);
   if rc != 0 || compiled == null {
     return if rc != 0 { rc } else { 3 };
@@ -1196,10 +1218,11 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   if start != "" {
     for d in b.data.definitions { if d.name == "n_{start}" { img.main = d#index; } }
   }
-  src_dir = parent_dir(prog_path);
+  // (Whole, before the directory changes: the log's settings are looked for beside the program.)
+  src_dir = parent_dir(canonical_path(prog_path));
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
-  why_c = lil_shim::load(b);
+  why_c = lil_components::load(b);
   if why_c != "" {
     eprintln("loft: {why_c}");
     return 1;
@@ -1234,6 +1257,17 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   ok = if log_cfg.active {
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
     debug_log::run_def_logged(b, img, dbg_st, s, img.main, "main", log_cfg, false)
+  } else if lil_profile::armed() {
+    dbg_st = bgen_image::stream_debug(b, img.natives, true);
+    lil_profile::run(b, img, dbg_st, s, img.main, lil_profile::totals(), false)
+  } else if live {
+    host = lil_reload::watch(b, lil_reload::Made { std: std, path: at, libs: libs, project: project }, src, compiled_again);
+    ran = lil_reload::run(host, b, img, s);
+    // (A frame of a function that was replaced holds what the new one does not say.)
+    if s.fault != "" && host.taken == 0 {
+      fill_run::release_halted_frames(b, s);
+    }
+    ran
   } else {
     ran = fill_run::run_main(img, s);
     if !ran || s.fault != "" {
@@ -1259,6 +1293,10 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::leave_source_dir();
   went_on = crt::had_fatal();
   crt::program_run(false);
+  // `exit(code)` says nothing; its low byte is the program's code (`@FR-F-Exit`, @C208).
+  if fault.starts_with("exit(") {
+    return (fault[5..fault.size() - 1] as integer ?? 1) & 255;
+  }
   if !ok || fault != "" {
     if shown != "" { eprint(shown); } else { eprintln("stopped: {fault}"); }
     return if fault.starts_with("not carried") { 3 } else { 1 };
@@ -1276,6 +1314,22 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   }
   // (`@C66`: what a production run went on past is in its log.)
   if went_on { 1 } else { 0 }
+}
+
+// A program compiled from `texts`, which hold its own file first, to go on running open (`lil_reload`).
+fn compiled_again(made: lil_reload::Made, texts: vector<el::Overlay>, wrong: &vector<text>) -> ir::Bundle? {
+  src = texts[0]!.text_of;
+  at = made.path;
+  rep = program_report(at);
+  rep.open_calls = true;
+  rep.overlays = texts;
+  bases: vector<TestBaseSlot> = [];
+  placed = per_file::empty_placed_state();
+  b = compile_bundle_with_placed(made.std, made.std, at, src, lil_test_ann::parse_annotations(src), lil_test_ann::parse_selector(at), made.libs, made.project, true, false, bases, rep, placed, true);
+  for e in rep.found { if e.level >= diagnostics::DG_ERROR { wrong += [e.message]; } }
+  wrong += rep.refusals;
+  if b == null && len(wrong) == 0 { wrong += [if rep.stop_reason != "" { rep.stop_reason } else { "it does not compile" }]; }
+  b
 }
 
 // Run a standalone program or `@SCRIPT` file (`n_main`) purely from `std_path` + `prog_path`,
@@ -1573,6 +1627,7 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
   }
   bases: vector<TestBaseSlot> = [];
   cov_map: vector<CovEntry> = [];
+  measured = lil_profile::totals();
   cur_dir = "";
   total_pass = 0;
   total_fail = 0;
@@ -1597,6 +1652,7 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
       sb_files += 1;
     }
     merge_cov_entries(cov_map, rep.cov_entries);
+    lil_profile::merge(measured, rep.profile);
     if rep.ignored > 0 && rep.passed == 0 && rep.failed == 0 && !rep.diag_done && len(specs) > 1 {
       continue;
     }
@@ -1614,6 +1670,8 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
       }
     }
   }
+  lil_profile::report(measured);
+  lil_profile::suite_notice();
   if cli_mode || len(specs) > 1 {
     adm_note = if sb_files > 0 {
       "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
@@ -1703,8 +1761,8 @@ pub fn format_file_report(rep: FileReport) -> text {
   out
 }
 
-// Run front-end diagnostics on in-memory `raw_src` (without executing user code), setting
-// `reached_pass2` to true when pass 1 succeeded so `lil_fix` can compare diagnostics safely.
+// What reading `raw_src` as the file `raw_f` says of it, without running any of it.  `reached_pass2` tells
+// whether the first pass went well, so that two of these can be told apart (`lil_fix`).
 pub fn diagnose_source_in_memory(
   std: ir::Bundle,
   raw_src: text,
@@ -1713,6 +1771,13 @@ pub fn diagnose_source_in_memory(
   cli_project: text,
   reached_pass2: &boolean
 ) -> diagnostics::Diagnostics {
+  e = read_in_memory(std, raw_src, raw_f, cli_libs, cli_project, telling: false);
+  reached_pass2 = e.reached;
+  e.diags
+}
+
+// The whole of that reading: the tree is at `e.tree`, -1 where it does not parse.
+pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vector<text>, cli_project: text, telling: boolean, world: text = "") -> el::El {
   f = canonical_path(raw_f);
   upto = el::std_count(std);
   types_upto = el::type_count(std);
@@ -1721,17 +1786,21 @@ pub fn diagnose_source_in_memory(
   p = syntax::prepare(lex::lex(active_src));
   tree = syntax::parse_file(p);
   if tree == null {
-    reached_pass2 = false;
     pdg = diagnostics::new_diagnostics();
     lex_syntax_diag::emit_parse_failure(p, f, pdg);
     if des.ok {
       diagnostics::remap_lines(pdg, f, des.line_map);
     }
-    return pdg;
+    none = el::new_el(p, f, false);
+    none.diags = pdg;
+    return none;
   }
   ann = lil_test_ann::parse_annotations(raw_src);
   libs = resolve_libs(f, cli_libs, cli_project, ann);
   e = el::new_el(p, f, false);
+  e.telling = telling;
+  e.tree = tree!;
+  if des.ok { e.line_map = des.line_map; }
   e.registry = lil_auto_install::registry();
   e.lib_dirs = libs.lib_dirs;
   e.flag_lib_dirs = libs.flag_lib_dirs;
@@ -1739,29 +1808,19 @@ pub fn diagnose_source_in_memory(
   for ln in active_src.split('\n') {
     e.lines += [ln];
   }
-  e.first_pass = true;
-  el_rows::start_unit(e);
-  e.line = 0;
-  el_definitions::first_pass_walks(e, tree!);
-  el_definitions::between_passes(e);
-  if diagnostics::has_errors(e.diags) {
-    reached_pass2 = false;
-    if des.ok {
-      diagnostics::remap_lines(e.diags, f, des.line_map);
-    }
-    return e.diags;
-  }
-  reached_pass2 = true;
   finish_elab_passes(e, tree!, upto);
-  el_diag::scan_syntax_diagnostics(e, e.b, tree!, upto);
-  post_scope_lints::c_binding_call_unsupported(e, e.b);
-  if len(e.refused) == 0 {
-    b = front_bundle::graft(std, e.b);
-    b_lint = front_bundle::lint_snapshot(b);
-    post_scope_lints::run_post_scope_lints(e, b_lint, tree!);
+  if e.reached {
+    el_diag::scan_syntax_diagnostics(e, e.b, tree!, upto);
+    post_scope_lints::c_binding_call_unsupported(e, e.b);
+    if len(e.refused) == 0 {
+      b = front_bundle::graft(std, e.b);
+      b_lint = front_bundle::lint_snapshot(b);
+      post_scope_lints::run_post_scope_lints(e, b_lint, tree!);
+      if world != "" { lil_layout::warn_running(e.diags, b, f, world); }
+    }
   }
   if des.ok {
     diagnostics::remap_lines(e.diags, f, des.line_map);
   }
-  e.diags
+  e
 }

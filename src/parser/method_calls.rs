@@ -37,11 +37,26 @@ impl Parser {
     /// element type and stayed the value-less placeholder: the frame lost its slot.
     pub(crate) fn seeds_vector_hint(&self, expected: &Type) -> bool {
         match expected.base() {
+            // The element of this template's own `vector<T?>`: what a literal's items infer
+            // (`T`) would lose the `?` the author declared.
+            Type::Vector(elem, _) if self.names_own_nullable_element(elem) => true,
             Type::Vector(elem, _) => {
                 !elem.is_unknown()
                     && !elem.any_node(&mut |t| t.is_unknown())
                     && !self.data.mentions_type_var(elem)
             }
+            _ => false,
+        }
+    }
+
+    /// Is `elem` the element of this template's own `vector<T?>`, or a vector of such vectors?
+    fn names_own_nullable_element(&self, elem: &Type) -> bool {
+        match elem.base() {
+            Type::Vector(inner, _) => self.names_own_nullable_element(inner),
+            Type::Reference(holder, _) => self
+                .data
+                .element_holder_var(*holder)
+                .is_some_and(|tv| self.is_header_type_var(tv)),
             _ => false,
         }
     }
@@ -99,7 +114,9 @@ impl Parser {
         // `map`, `filter` and `reduce` take every source their rule's loop walks
         // (`combinator_source_elem`, loft#2658); the other callbacks here still take a vector.
         let src = types.first()?.peel_link().base();
-        let elem = if let Type::Vector(boxed, _) = src {
+        let elem = if let Some(item) = self.collected_item(receiver) {
+            item
+        } else if let Type::Vector(boxed, _) = src {
             (**boxed).clone()
         } else if matches!(name, "map" | "filter" | "reduce") {
             // A text is refused by the call (`refuse_combinator_source`); its lambda is still

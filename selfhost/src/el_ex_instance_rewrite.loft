@@ -49,6 +49,7 @@ use el_ex_name;
 use el_ex_walk;
 use binds;
 use el_ex_into;
+use el_ex_append;
 use el_ex_bind;
 use opt_length;
 use el_ex_proof;
@@ -61,21 +62,99 @@ use el_ex_substitute;
 
 // `is_rewritable_append_target`: the bound types a parametric vector write is rewritten for —
 // a plain scalar, a nullable one (its own instance, `i_8integer?_…`, written as the scalar, its
-// null the scalar's sentinel), a text, a plain enum, a record or a vector.
+// null the scalar's sentinel), a text, an enum, a record or a vector, and each of them as the
+// element of a `vector<T?>` (`nullable_form`).
 pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   b = el_types::base(bound);
-  if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) {
+  if nullable_form(e, bound) {
+    return true;
+  }
+  if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) && !(b is TyEnum) {
     return false;
   }
-  plain_enum = match b { TyEnum { n: _, is_ref } => !is_ref, _ => false };
-  el_ex_generic::scalar_type(b) || b is TyText || plain_enum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple || b is TyFunction
+  el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple || b is TyFunction
+}
+
+// `Parser::nullable_element_binding`: is `t` an element whose null asks for more than its value's own
+// setter — a tagged record (`@FR-L-Null-Tag`), an enum's record, a link word (`@FR-L-OutOfLine`), a
+// vector?
+pub fn nullable_form(e: el::El, t: ir::TypeT) -> boolean {
+  is_nullable_wrapper(e, t) || (t is TyOptional && match el_types::base(t) { TyEnum { is_ref } => is_ref, TyReference { n: _ } => true, TyVector { inner: _ } => true, _ => false })
+}
+
+// `Parser::nullable_element_write`: `value`, a `τ?`, into `slot`, the element of type `elem` — as
+// the written `v += [x]` stores it where the element is `fresh`, as `v[i] = x` does where it is
+// not.  A fresh link word's `slot` is the vector: the element is pushed, then filled.
+pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, slot: ir::Node, value: ir::Node, fresh: boolean) -> vector<ir::Node> {
+  zero = ir::NdInt { n: 0 };
+  b = el_types::base(elem);
+  bd = match b { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  kt = if bd >= 0 { el::def(e, bd).known_type } else { el_schema::NO_TYPE };
+  if is_nullable_wrapper(e, elem) {
+    // An element handed on as it is stored (a slice's) is copied as it is.
+    stored = match el_ir::unspan(value) { NdVar { n: vv } => is_nullable_wrapper(e, el_vars::tp(vars, vv)), _ => false };
+    if stored {
+      return [el::cl(e, "OpCopyRecord", [value, slot, ir::NdInt { n: kt + (if fresh { 16384 } else { 0 }) }])];
+    }
+    return el_ex_into::nullable_slot_write(e, vars, bd, slot, value, fresh);
+  }
+  match b {
+    TyEnum { n: _ } => {
+      if fresh {
+        return [el::cl(e, "OpCopyRecord", [value, slot, ir::NdInt { n: kt + 16384 }])];
+      }
+      place = el::cl(e, "OpGetField", [slot, zero, ir::NdInt { n: kt }]);
+      set = el_ex_append::nullable_vec_senum_elem_set(e, vars, place, elem, ex(value, elem));
+      if set == null { [] } else { [set!.code] }
+    },
+    TyReference { n: _ } => {
+      taken = if el_ir::unspan(value) is NdCall && el_ex_link::gives_away_its_store(e, value) { 32768 } else { 0 };
+      if fresh {
+        last = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [slot]), ir::NdInt { n: 1 }]);
+        word = el::cl(e, "OpGetVector", [slot, ir::NdInt { n: 4 }, last]);
+        return [
+          el::cl(e, "OpPushInt4", [slot, zero]),
+          el::cl(e, "OpSetChildRec", [el::cl(e, "OpGetField", [word, zero, ir::NdInt { n: kt }]), value, ir::NdInt { n: kt + taken }])
+        ];
+      }
+      // The element read answers the record its word links to; the write is of the word.
+      word = match el_ir::unspan(slot) {
+        NdCall { def_nr: rd, args: ra } => if el::def(e, rd).name == "OpVectorRef" && len(ra) == 2 { el::cl(e, "OpGetVector", [ra[0]!, ir::NdInt { n: 4 }, ra[1]!]) } else { slot },
+        _ => slot
+      };
+      [el::cl(e, "OpSetChildRec", [el::cl(e, "OpGetField", [word, zero, ir::NdInt { n: kt }]), value, ir::NdInt { n: kt + taken }])]
+    },
+    TyVector { inner: _ } => {
+      row = el_schema::content_type(e, el_types::without_deps(b));
+      ops: vector<ir::Node> = [];
+      source = value;
+      if !(el_ir::unspan(value) is NdVar) && !el_ex_name::repeatable_place(e, el_ir::unspan(value)) {
+        nw = el_vars::work_ref(vars, b);
+        if !(el_ir::unspan(value) is NdCall && el_ex_link::gives_away_its_store(e, value)) {
+          el_vars::set_skip_free(vars, nw, "maybe_absent_source");
+        }
+        el_vars::mark_inline(vars, nw, "maybe_absent_source");
+        ops += [el_ir::v_set(nw, value)];
+        source = ir::NdVar { n: nw };
+      }
+      mark = el::cl(e, "OpSetInt4", [slot, zero, ir::NdInt { n: -1 }]);
+      if fresh {
+        ops += [el::cl(e, "OpSetInt4", [slot, zero, zero])];
+      } else {
+        held = el::cl(e, "OpGetField", [slot, zero, ir::NdInt { n: el_schema::vector_type(e, row) }]);
+        mark = ir::NdInsert { items: [el::cl(e, "OpClearVector", [held]), mark] };
+      }
+      ops + [el_ir::v_if(el::cl(e, "OpVectorIsNull", [source]), mark, el::cl(e, "OpCopyRecord", [source, slot, ir::NdInt { n: row }]))]
+    },
+    _ => []
+  }
 }
 
 // `element_write_destination`'s `is_element_read`: an element read, or a call of a `-> &T`
 // place return (`returned_ref`).
 fn element_read(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { def_nr: id } => id >= 0 && id < len(e.b.data.definitions) && (el::def(e, id).name == "OpGetVector" || el::def(e, id).name == "OpGetVectorNullable" || el::def(e, id).returned_ref),
+    NdCall { def_nr: id } => id >= 0 && id < len(e.b.data.definitions) && (el::def(e, id).name == "OpGetVector" || el::def(e, id).name == "OpGetVectorNullable" || el::def(e, id).name == "OpVectorRef" || el::def(e, id).returned_ref),
     _ => false
   }
 }
@@ -94,10 +173,14 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       // at the variable's row — is the bound primitive's write into that element.
       concrete = el_types::without_deps(bound);
       cb0 = el_types::base(concrete);
-      primitive = !(cb0 is TyReference) && !(cb0 is TyVector) && !(cb0 is TyTuple);
-      if primitive && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
+      tagged = nullable_form(e, concrete);
+      primitive = !(cb0 is TyReference) && !(cb0 is TyVector) && !(cb0 is TyTuple) && el_types::struct_enum_def(cb0) < 0;
+      if (primitive || tagged) && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
         // (The substitution read the element as the bound value: the write names the element.)
-        dst = el_ir::unspan(a2[1]!);
+        dst = match el_ir::unspan(a2[1]!) {
+          NdBlock { block: dsb } => if (dsb[0].name == "tvelemread" || dsb[0].name == "tvtupleread") && len(dsb[0].operators) == 1 { el_ir::unspan(dsb[0].operators[0]!) } else { el_ir::unspan(a2[1]!) },
+          _ => el_ir::unspan(a2[1]!)
+        };
         elem = match dst {
           NdCall { def_nr: _, args: da } => {
             if element_read(e, dst) { dst } else if len(da) > 0 && element_read(e, da[0]!) { el_ir::unspan(da[0]!) } else { ir::NdNull }
@@ -105,6 +188,9 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
           _ => ir::NdNull
         };
         if !(elem is NdNull) {
+          if tagged {
+            return ir::NdInsert { items: nullable_element_write(e, vars, concrete, elem, a2[0]!, false) };
+          }
           if cb0 is TyFunction {
             fw0 = el_ex_object::fn_number_write(e, vars, elem, ir::NdInt { n: 0 }, a2[0]!, concrete);
             if fw0 != null { return fw0!; }
@@ -171,7 +257,8 @@ pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) ->
     },
     TyFloat => el::cl(e, "OpSetFloat", [at, zero, src]),
     TySingle => el::cl(e, "OpSetSingle", [at, zero, src]),
-    TyBoolean => el::cl(e, "OpSetByte", [at, zero, zero, if (t is TyOptional) { src } else { el_ir::v_if(src, ir::NdInt { n: 1 }, zero) }]),
+    // (A `boolean?`'s null is a byte of its own, which the setter that takes a boolean stores.)
+    TyBoolean => if t is TyOptional { el::cl(e, "OpSetBoolean", [at, zero, src]) } else { el::cl(e, "OpSetByte", [at, zero, zero, el_ir::v_if(src, ir::NdInt { n: 1 }, zero)]) },
     TyCharacter => el::cl(e, "OpSetCharacter", [at, zero, src]),
     TyFunction { args: _ } => el::cl(e, "OpSetInt4", [at, zero, src]),
     TyEnum { n: _ } => el::cl(e, "OpSetEnum", [at, zero, src]),
@@ -234,6 +321,15 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
       out += [op];
       continue;
     }
+    tagged = nullable_form(e, concrete);
+    if tagged && cb is TyReference {
+      if len(out) > 0 && match out[-1]! { NdCall { def_nr: ld, args: la } => el::def(e, ld).name == "OpPreAllocVector" && len(la) > 0 && el_ir::unspan(la[0]!) == place, _ => false } {
+        out = out[0..len(out) - 1];
+      }
+      out += nullable_element_write(e, vars, concrete, place, src, true);
+      skip = 2;
+      continue;
+    }
     content = el_schema::content_type(e, concrete);
     vec_tp = if content < 0 { -1 } else { el_schema::vector_type(e, content) };
     size = if content < 0 { -1 } else { e.b.types[content]!.size };
@@ -245,11 +341,11 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     lent = match place { NdVar { n: ov } => ov, _ => el_ex_base::place_root(e, place) };
     lend: vector<integer> = if lent < 0 { [] } else { [lent] };
     at = ir::NdVar { n: elm };
-    el_vars::set_var_type(vars, elm, match cb {
+    el_vars::set_var_type(vars, elm, if tagged { el_types::with_deps(concrete, lend) } else { match cb {
       TyVector { inner: ci } => ir::TyVector { inner: ci, dep: lend },
       TyTuple { elems: te } => ir::TyReference { n: el_types::tuple_def_of(e, te), dep: lend },
       _ => ir::TyReference { n: el_ex_substitute::type_def_nr(e, cb), dep: lend }
-    });
+    } });
     // (It REPLACES the template's own reservation of `out` directly in front, sized for the
     // parameter's placeholder: kept, the instance reserved twice, `@FR-H-Stride`.)
     reserved = len(out) > 0 && match out[-1]! { NdCall { def_nr: pd, args: pa } => el::def(e, pd).name == "OpPreAllocVector" && len(pa) > 0 && el_ir::unspan(pa[0]!) == w, _ => false };
@@ -260,10 +356,12 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
       out += [el::cl(e, "OpPreAllocVector", [w, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
     }
     out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }]))];
-    if cb is TyVector {
+    if tagged {
+      out += nullable_element_write(e, vars, concrete, at, src, true);
+    } else if cb is TyVector {
       out += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: content }])];
-    } else if cb is TyReference {
+    } else if cb is TyReference || el_types::struct_enum_def(cb) >= 0 {
       out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, el_ex_substitute::type_def_nr(e, cb)).known_type }])];
     } else if cb is TyTuple { elems } {
       tw_el = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src, concrete, "tuple_elem_set");

@@ -5721,7 +5721,12 @@ use a separate collection or add after the loop"
     /// fields landed in two elements.  Such a variable is read into a temporary before the
     /// statement and the place reads the temporary; every other assignment is untouched.
     fn fix_place_before_value(&mut self, code: &mut Value, to: &Value) {
-        if !matches!(to.unspan(), Value::Call(..)) || self.first_pass {
+        // A record write that took its place's indices into temps already
+        // ([`Self::record_place_turn`]) spells the place its own way.
+        if !matches!(to.unspan(), Value::Call(..))
+            || self.first_pass
+            || !code.any_node(&mut |n| n.unspan() == to.unspan())
+        {
             return;
         }
         let mut read: Vec<u16> = Vec::new();
@@ -6564,7 +6569,7 @@ use a separate collection or add after the loop"
             };
             loop {
                 if self
-                    .parse_item(elm, &mut item_tp, true, &mut items)
+                    .parse_item(elm, &mut item_tp, true, None, &mut items)
                     .is_some()
                 {
                     // The item ended the literal, its `]` read.
@@ -8159,6 +8164,9 @@ use a separate collection or add after the loop"
         // on the destination — the temp breaks the alias.  Scoped to TRUE aliasing
         // (`ir_mentions_var`) so the non-aliased `t = v[a..b]` keeps the direct
         // fast path; `+=` never clears, so it stays on the direct path below too.
+        // A vector linked to another (`b = &a`) is that other's store under a second name, so
+        // a slice read through ANY other name — `b = a[1..3]`, `a = b[1..3]`, `b = h.v[1..3]` of
+        // `b = &h.v` — may read what the clear empties (`@FR-B-Ref-Write`).
         // Read through `base()` here and below: a `vector<T>?` destination is a vector
         // (`@FR-L-Null`), and a slice with a nullable bound binds one (loft#2306).
         if materialisable_iter_shape
@@ -8167,7 +8175,7 @@ use a separate collection or add after the loop"
             && var_nr != u16::MAX
             && op == "="
             && !self.first_pass
-            && ir_mentions_var(code, var_nr)
+            && (ir_mentions_var(code, var_nr) || self.is_amp_vector_local(var_nr))
         {
             // A slice of THIS vector over a scalar element kind keeps its range in place
             // (`OpKeepRange`): the clamped bounds the prelude computes, then one move inside
@@ -9168,9 +9176,12 @@ use a separate collection or add after the loop"
         // A write-back `&τ` parameter is the same slot one link away — `x = v[i]` through
         // `x: &integer` lands in the caller's non-null `integer` — so it is asked against the
         // type it links to.
-        let slot_tp: &Type = match f_type {
-            Type::RefVar(inner) => inner,
-            other => other,
+        // The element of a template's `vector<T?>` is the `T?` its read says it is.
+        let element_tp = Self::element_place(to).cloned();
+        let slot_tp: &Type = match (f_type, &element_tp) {
+            (_, Some(element)) => element,
+            (Type::RefVar(inner), None) => inner,
+            (other, None) => other,
         };
         let declared_nullable_write = op == "="
             && var_nr != u16::MAX
@@ -10757,134 +10768,9 @@ use a separate collection or add after the loop"
         Type::Void
     }
 
-    /// @PLN25 E2/E3 — rewrite a nullable struct ELEMENT type `Reference(S)` to the
-    /// synthetic `__nullable<S>` enum (the inline nullable representation).  Called
-    /// at the ONE chokepoint where every inline `vector<S>` element resolves
-    /// (`sub_type`'s `vector` arm, definitions.rs), so locals / params / returns /
-    /// fields / nested all rewrite consistently.  **Default = nullable;** the
-    /// caller skips this for an `S not null` element (E3 dense opt-out).  Gated on
-    /// `LOFT_E2_SYNTH` — the inline-element ACCESS glue (par workers, native
-    /// element reads, ref-params, casts, element-into-local mutation) is
-    /// incomplete, so default-on breaks ~107 tree-wide tests (plan25 § Default-on
-    /// trigger).  Stdlib excluded so the gated state never rewrites stdlib types.
-    /// Creates the def ONLY — `fill_all` does the `register_enum_db` + layout in the
-    /// correct order (registering mid-parse corrupts the shared enum: the
-    /// `known_type != MAX` guard in fill_database then suppresses the correct
-    /// in-order registration → `id × 512` reads).
-    /// @PLN25 — whether the E2 vector-element rewrite (`vector<S>` →
-    /// `vector<__nullable<S>>`) is active for the CURRENT source.  The native
-    /// stdlib (`STD_SOURCE`) always stays DENSE: its `#rust` bodies write the
-    /// dense struct ABI (e.g. `fields()` → `vector<JsonField>`), which an E2 wrap
-    /// would desync.  E2 applies ABOVE the native layer — user files + libraries.
-    /// THE default-on switch lives here (one place): drop the source check / add
-    /// an `LOFT_E2_SYNTH` env gate to re-gate.
-    pub(crate) fn e2_rewrite_enabled(&self) -> bool {
-        // @PLN25 — GATE FLIP LANDED (2026-06-20): nullable-by-default is ON for all user files +
-        // libraries; only the native stdlib (`STD_SOURCE`) stays dense.  No `LOFT_E2_SYNTH` env gate
-        // any more — the full suite is 2416/2417 (the lone fail is the pre-existing environmental
-        // `kernel_port`, unrelated to E2).  The flip tail was cleared: keyed collections reverted to
-        // dense + shared-nullable record-sharing (Scope A/B), 86 (bounded-generic dispatch on a
-        // nullable element), 371 (forward-ref local-vector synth-enum layout), imaging (native-managed
-        // pixel vector marked `not null`); moros_glb was a cache-gotcha artifact.  See
-        // single-payload-refactor.md § "Gate-ON flip tail".
-        self.data.source != crate::data::STD_SOURCE
-    }
-
+    /// [`Data::nullable_element`] at the current reading position.
     pub(crate) fn e2_nullable_elem(&mut self, elem: Type) -> Type {
-        if !self.e2_rewrite_enabled() {
-            return elem;
-        }
-        // Forward-ref `S?`: S is not laid out yet (still `Unknown`), so synth
-        // `__nullable<S>` eagerly here — its `Some` payload is `Reference(S)`,
-        // which resolves once S is known.  This carries the `?` opt-in through
-        // the forward reference, so the deferred resolver (`copy_unknown_fields`)
-        // only ever sees a DENSE `vector<S>` as a bare `Unknown` and resolves it
-        // dense.  Without this, a forward-ref `vector<S?>` would lose its `?` and
-        // resolve dense (silent loss of nullability).  Stdlib elements stay dense
-        // (their `#rust` bodies use the dense ABI), matching `nullable_vector_elem`.
-        if let Type::Unknown(was) = &elem
-            && *was != 0
-            && self.data.def(*was).source != crate::data::STD_SOURCE
-        {
-            let syn = self.data.nullable_enum_for(&mut self.lexer, *was);
-            return Type::Enum(syn, true, Deps::none());
-        }
-        let Type::Reference(struct_d, elem_deps) = &elem else {
-            // @PLN25 — a SCALAR nullable element (`vector<integer?>`, `vector<float?>`,
-            // `vector<text?>`, …) has no `__nullable<S>` synth (that's for a struct /
-            // enum ref); it rides the `Optional(τ)` marker instead, which shares the
-            // base scalar's dense inline storage + typed-sentinel null (element_size /
-            // element_align / type_elm all peel `Optional`). Wrapping here makes the
-            // element type nullable, so the index store-check allows `v[i] = null` and
-            // the read `v[i]` types as `τ?`. GATED on `pln25_optional_enabled` (unlike
-            // the struct `__nullable<S>` synth, which is the default-on vectors-half):
-            // gate-OFF a scalar `vector<τ?>` stays `== vector<τ>` (byte-identical),
-            // which is behaviourally fine there since a bare scalar vector is still
-            // nullable pre-DN1; the `?`↔non-null distinction only bites under DN1.
-            if crate::keys::pln25_optional_enabled()
-                && matches!(
-                    elem,
-                    Type::Integer(_)
-                        | Type::Float
-                        | Type::Single
-                        | Type::Boolean
-                        | Type::Character
-                        | Type::Text(_)
-                )
-            {
-                return Type::optional(elem);
-            }
-            // An ENUM element rides the `Optional` marker for the
-            // same reason a scalar does: absence already has a bit pattern in the bytes the
-            // slot occupies, so it needs no `__nullable<…>` tag and no extra storage — only
-            // for the TYPE to keep saying it may be absent.  Both enum kinds qualify, and
-            // each has its own reserved value: a STRUCT-enum slot is a four-byte record
-            // pointer whose in-band absent value is `0`, and a VALUE enum is one byte whose
-            // variants are numbered from 1 precisely because `0` and `255` are spent
-            // (`OpConvBoolFromEnum` reads `@v1 != 255 && @v1 != 0`).  `@FR-L-Null` covers
-            // every type that reserves a null value, and both do.
-            //
-            // Without the marker the `?` is lost AT THE DECLARATION: the element types as a
-            // bare `Shape` / `Color`, so the store refuses `null` while naming
-            // `vector<Color>` — a type the author did not write — and a loop binding over it
-            // cannot be asked `e == null` at all, because the type no longer admits the
-            // question.
-            if crate::keys::pln25_optional_enabled() && matches!(elem, Type::Enum(_, _, _)) {
-                return Type::optional(elem);
-            }
-            return elem;
-        };
-        let struct_d = *struct_d;
-        let pointer_marker = elem_deps.is_pointer_marker();
-        // @PLN25 E2 — a generic `vector<T>` must stay dense: `T` is an opaque
-        // type-variable stub (registered as a `DefType::Struct` so `parse_type`
-        // resolves it), not a real struct, and nullability is decided at
-        // instantiation by whatever concrete element type the caller's vector
-        // carries (monomorphization substitutes T's bound type directly — see
-        // `substitute_type`).  Rewriting here would bury T inside `__nullable<T>`
-        // and break the "T appears in the first parameter" check + the return
-        // type unification.
-        if self.is_header_type_var(struct_d) {
-            return elem;
-        }
-        // `@C182`, `@FR-L-OutOfLine` — the element of a struct on a size cycle is a link word,
-        // `0` when absent (`Data::element_is_link_word`: the vector is an `array`),
-        // so it rides the `Optional` marker as an enum element does: absence has its own bit
-        // pattern and needs no `__nullable<τ>` tag.
-        if !pointer_marker && self.data.element_is_link_word(struct_d) {
-            return Type::optional(elem);
-        }
-        // The eligibility (non-stdlib, non-synthetic struct) and the synth-enum
-        // lookup live in ONE home — `typedef::nullable_vector_elem` — shared with the
-        // deferred forward-ref resolver (`copy_unknown_fields`), so a `vector<S>`
-        // element resolves identically whether `S` was known here or only later.
-        // (A STDLIB struct stays DENSE even inside a consumer's collection — its
-        // `#rust` bodies write the dense ABI — which the helper's struct-source check
-        // enforces.)
-        match crate::typedef::nullable_vector_elem(&mut self.data, &mut self.lexer, struct_d) {
-            Some(syn) => Type::Enum(syn, true, Deps::none()),
-            None => elem,
-        }
+        self.data.nullable_element(&mut self.lexer, elem)
     }
 
     /// @PLN86 2.4 — does this field/index write LHS target HOST data (reject) vs
@@ -10984,7 +10870,16 @@ use a separate collection or add after the loop"
     /// ([`Self::addressing_has_effects`]) becomes an integer temp, set in source order, and the
     /// chain reads the temp.  `None` when an effect stands anywhere else — the chain's root, a
     /// keyed lookup's key — which only the element binding of `@PLN102 F2` keeps to one run.
-    fn lift_index_temps(&mut self, chain: &mut Value) -> Option<Vec<Value>> {
+    pub(crate) fn lift_index_temps(&mut self, chain: &mut Value) -> Option<Vec<Value>> {
+        self.lift_index_temps_where(chain, &|p, index| p.addressing_has_effects(index))
+    }
+
+    /// [`Self::lift_index_temps`] for the indices `lifts` picks.
+    fn lift_index_temps_where(
+        &mut self,
+        chain: &mut Value,
+        lifts: &dyn Fn(&Self, &Value) -> bool,
+    ) -> Option<Vec<Value>> {
         let target = match chain {
             Value::Span(b) => &mut b.1,
             other => other,
@@ -10993,16 +10888,16 @@ use a separate collection or add after the loop"
             return (!self.addressing_has_effects(target)).then(Vec::new);
         };
         let d = *d;
-        if !crate::use_analysis::is_projection_op(&self.data, d) {
+        if !crate::use_analysis::names_a_place(&self.data, d) {
             return (!self.addressing_has_effects(target)).then(Vec::new);
         }
-        let name = self.data.def(d).name().to_string();
-        let mut sets = self.lift_index_temps(args.first_mut()?)?;
+        let index_at = super::vectors::element_index_arg(self.data.def(d).name());
+        let mut sets = self.lift_index_temps_where(args.first_mut()?, lifts)?;
         for (k, arg) in args.iter_mut().enumerate().skip(1) {
-            if !self.addressing_has_effects(arg) {
+            if !lifts(self, arg) {
                 continue;
             }
-            if !(name == "OpGetVector" && k == 2) {
+            if Some(k) != index_at {
                 return None;
             }
             let tmp = self.create_unique("_index", &crate::data::I32);
@@ -11011,6 +10906,68 @@ use a separate collection or add after the loop"
             sets.push(v_set(tmp, index));
         }
         Some(sets)
+    }
+
+    /// `@FR-E-Asgn` — a record or struct-enum written into an element or a field of one
+    /// (`h.ps[next(h)] = made(h)`): the place's indices reduce first, then the value.  The copy
+    /// that writes a record reads its source before the place, so an index that runs code, or
+    /// that the value can change, is taken into a temp ahead of the write.  Answers the temps
+    /// and the place that reads them; `None` where the order cannot be told, or where a call
+    /// stands in the place outside an index.  `LOFT_NO_RECORD_PLACE_TURN=1` answers `None`.
+    pub(crate) fn record_place_turn(
+        &mut self,
+        to: &Value,
+        val: &Value,
+        f_type: &Type,
+    ) -> Option<(Vec<Value>, Value)> {
+        if !matches!(f_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
+            || !matches!(to.unspan(), Value::Call(..))
+            || self.is_null_source(val)
+            || crate::env_once!(std::env::var_os("LOFT_NO_RECORD_PLACE_TURN").is_some())
+        {
+            return None;
+        }
+        let mut place = to.clone();
+        let sets = self.lift_index_temps_where(&mut place, &|p, index| {
+            p.addressing_has_effects(index) && !p.addressing_only_reads(index)
+                || p.value_changes_index(val, index)
+        })?;
+        (!sets.is_empty()).then_some((sets, place))
+    }
+
+    /// Can evaluating `val` change what `index` reads?  A local by an assignment of it or its `&`
+    /// handed on; a record, a collection or a link by any call, which may write what it reaches,
+    /// and by a write in a block of `val` itself.
+    fn value_changes_index(&self, val: &Value, index: &Value) -> bool {
+        let runs_code = self.ir_has_user_call(val);
+        index.any_node(&mut |n| {
+            let Value::Var(x) = n else {
+                return false;
+            };
+            let tp = self.vars.tp(*x);
+            if crate::data::is_dbref(tp.base()) || matches!(tp.base(), Type::RefVar(_)) {
+                return runs_code || self.writes_through(val, *x);
+            }
+            val.any_node(&mut |m| match m {
+                Value::Set(y, _) => y == x,
+                Value::CallRef(..) => self.vars.is_captured(*x),
+                Value::Call(d, args) => {
+                    self.data.def(*d).name() == "OpCreateStack"
+                        && matches!(args.first().map(Value::unspan), Some(Value::Var(y)) if y == x)
+                }
+                _ => false,
+            })
+        })
+    }
+
+    /// Does an operator of `val` write a place reached from `x`?
+    fn writes_through(&self, val: &Value, x: u16) -> bool {
+        val.any_node(&mut |n| {
+            matches!(n, Value::Call(d, args)
+                if self.data.def(*d).name().starts_with("Op")
+                    && !crate::pure_reuse::reads_only(self.data.def(*d).name())
+                    && args.first().is_some_and(|a| ir_mentions_var(a, x)))
+        })
     }
 
     /// Does evaluating `v` only READ: every call an operator that reads its operands

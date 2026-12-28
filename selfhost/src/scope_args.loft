@@ -1153,15 +1153,19 @@ fn hoist_built_block(s: scope_scan::Scopes, block: ir::Node, absorb: integer, pr
 // loft#1105, the type to bind an argument the
 // store-lock bracket (@P290) cannot NAME to (a construction is hoisted instead: a work-ref still
 // null at bracket-emit time would read as covered while protecting nothing, loft#981): the callee's parameter shape carrying the deps borrowed.
-fn unnameable_borrow_source(b: ir::Bundle, ops: own::Ops, arg: ir::Node, callee: ir::Definition?, outer_call: integer, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
+fn unnameable_borrow_source(b: ir::Bundle, ops: own::Ops, arg: ir::Node, outer_call: integer, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
   // loft#2918, `@FR-O-Proxy` — asked as the source-free asks it, proxy OR oracle
   // (`binds::may_return_a_borrow`), for an answer that holds a store: a recursive join reads
   // `Join(base=?)` while its deps name only its buffer.  The oracle is asked last, once the
   // argument has passed every cheaper filter.  `LOFT_NO_ORACLE_BORROW_LIFT` asks the proxy alone.
-  if !borrows && (callee == null || !binds::loft_defined(b, outer_call)
-      || scope_fn::base(callee!.returned[0] ?? ir::TyVoid) is TyFunction
+  if outer_call < 0 || outer_call >= len(b.data.definitions) {
+    return null;
+  }
+  callee = &b.data.definitions[outer_call]!;
+  if !borrows && (!binds::loft_defined(b, outer_call)
+      || scope_fn::base(callee.returned[0] ?? ir::TyVoid) is TyFunction
       || env_variable("LOFT_NO_ORACLE_BORROW_LIFT") != null
-      || !scope_fn::is_dbref(scope_fn::base(callee!.returned[0] ?? ir::TyVoid))) {
+      || !scope_fn::is_dbref(scope_fn::base(callee.returned[0] ?? ir::TyVoid))) {
     return null;
   }
   if scope_fn::is_var(arg) {
@@ -1172,11 +1176,10 @@ fn unnameable_borrow_source(b: ir::Bundle, ops: own::Ops, arg: ir::Node, callee:
   if own::bracket_can_name(b, arg) && (env_variable("LOFT_NO_JOIN_ARG_LIFT") != null || !builds_into_tail(arg)) {
     return null;
   }
-  pa = callee!.attributes[arg_idx];
-  if pa == null {
+  if callee.attributes[arg_idx] == null {
     return null;
   }
-  tp = pa!.typedef[0] ?? ir::TyVoid;
+  tp = callee.attributes[arg_idx]!.typedef[0] ?? ir::TyVoid;
   if !scope_fn::is_dbref(scope_fn::base(tp)) {
     return null;
   }
@@ -2296,9 +2299,9 @@ pub fn opened_value_call(n: ir::Node) -> ir::Node {
 // `(preamble, ls, postamble)`: the three lists are the caller's, filled here.
 #long "inherited"
 pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function, outer_call: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) {
-  callee: ir::Definition? = if outer_call >= 0 { b.data.definitions[outer_call] } else { null };
-  borrows = callee != null && binds::loft_defined(b, outer_call) && returns_borrowed_view(callee!)
-    && !(scope_fn::base(callee!.returned[0] ?? ir::TyVoid) is TyFunction);
+  known = outer_call >= 0 && outer_call < len(b.data.definitions);
+  borrows = known && binds::loft_defined(b, outer_call) && returns_borrowed_view(b.data.definitions[outer_call]!)
+    && !(scope_fn::base(b.data.definitions[outer_call]!.returned[0] ?? ir::TyVoid) is TyFunction);
   moved_arg = moved_source_arg(b, outer_call, args);
   // The argument whose elements the call takes over: a copied record's, or the collection a whole
   // append or replace reads (`v += a(1)`, `H { v: a(1) }`, loft#2984).  -1 for none.
@@ -2435,7 +2438,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
         }
         // loft#1105 — an argument the bracket cannot name, bound to a temp that borrows what
         // the value borrows.
-        ut = unnameable_borrow_source(b, s.own_ops, scanned, callee, outer_call, arg_idx, borrows);
+        ut = unnameable_borrow_source(b, s.own_ops, scanned, outer_call, arg_idx, borrows);
         if ut != null {
           tmp = scope_scan::new_lift_var(s, f, ut!);
           preamble += [scope_fn::v_set(tmp, scanned)];

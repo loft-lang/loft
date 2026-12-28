@@ -1,0 +1,15 @@
+#cwd
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — writes the site and the reference document into `doc/`.  From the root of a checkout, with the
+// module paths of the command: `loft --lib selfhost/src … selfhost/front/gendoc.loft [<checkout>]`.
+use site;
+
+fn main() {
+  problem = site::write(arguments()[0] ?? ".");
+  if problem != "" {
+    eprintln("gendoc: {problem}");
+    exit(1);
+  }
+}

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-I-Replace`, `@FR-I-Write`, `@FR-I-Position` — walks against writes: a walk follows the
+// `@FR-I-Replace`, `@FR-I-Write`, `@FR-I-Position`, `@FR-I-Comp` — walks against writes: a walk follows the
 // writes INTO what it
 // walks, up to a whole replace of it (`c = …`, or of a place holding it), and from the replace on
 // it walks a copy of what it started with.

@@ -229,6 +229,7 @@ pub fn disarm_copied_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, gi
 // @P290 bracket: a callee that may hand back a parameter's store (the callee-side half of
 // `@FR-O-Move`, `returns_argument_view`) gives none away, so its minting arm leaks rather than
 // freeing what the caller still owns — the trade formal/ownership.md records.
+// loft#953: decline the give-away bit for a call answering the caller's hidden buffer.
 pub fn answers_caller_buffer(e: el::El, vars: el_vars::Vars?, def_nr: integer, args: vector<ir::Node>) -> boolean {
   if vars == null {
     return false;
@@ -481,8 +482,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       el_ir::v_set(tmp, sentinel),
       el_ir::v_if(present, ir::NdInsert { items: [el::cl(e, "OpDatabase", [ir::NdVar { n: tmp }, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: view }, ir::NdVar { n: tmp }, kt])] }, ir::NdNull)
     ];
+    back = el_ex_into::nullable_slot_write_from(e, vars, ns_enum, arg, tmp);
     vars.arg_posts += [
-      el_ex_into::nullable_slot_write_from(e, ns_enum, arg, tmp),
+      back,
       el::cl(e, "OpFreeRef", [ir::NdVar { n: tmp }]),
       el_ir::v_set(tmp, sentinel)
     ];
