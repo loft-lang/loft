@@ -2273,6 +2273,10 @@ that variable, field or element by its own name"
 
         self.vars
             .append(&mut self.data.definitions[d_nr as usize].variables);
+        // `@FR-O-Borrow-Final`: a lambda's pass 2 starts from clean lists, as a function's does.
+        if !self.first_pass {
+            self.vars.strip_carried_deps();
+        }
         for (a_nr, a) in arguments.iter().enumerate() {
             if self.first_pass {
                 let v_nr = self.create_var(a.var_name(), &a.typedef);
@@ -2840,6 +2844,10 @@ that variable, field or element by its own name"
 
         self.vars
             .append(&mut self.data.definitions[d_nr as usize].variables);
+        // `@FR-O-Borrow-Final`: a lambda's pass 2 starts from clean lists, as a function's does.
+        if !self.first_pass {
+            self.vars.strip_carried_deps();
+        }
         for (a_nr, a) in arguments.iter().enumerate() {
             if self.first_pass {
                 let v_nr = self.create_var(a.var_name(), &a.typedef);

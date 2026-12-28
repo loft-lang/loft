@@ -411,7 +411,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // whole literal is built apart, ahead of the clear, as `literal_part_may_write_destination`
   // has it.)
   gives_value = !e.first_pass && replaces && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_gv in items if gives_place_to_a_value(e, vars, it_gv, el_vars::name_of(vars, rec), place) { 1 }]) > 0;
-  if (by_other && push0 == "" && !keyed_kind(el_types::base(p.tp))) || writes_fld || gives_value {
+  // (A text item is built before its element is claimed, so it reads the field as it stood.)
+  if (by_other && push0 == "" && !(el_types::base(inner) is TyText) && !keyed_kind(el_types::base(p.tp))) || writes_fld || gives_value {
     built = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
     arow = el_ex_vector::append_row(e, inner);
     if arow < 0 {

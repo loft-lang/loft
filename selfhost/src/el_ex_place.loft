@@ -1142,57 +1142,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         }
         return ex(el::cl(e, "OpCopyRecord", [cx.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
       }
-      rmark = vars.work_ref;
-      rmark_p2 = vars.work_ref_p2;
-      vouter_place = vars.lit_place;
-      vouter_stage = vars.lit_stage;
-      vouter_notes = vars.lit_notes;
-      vouter_decl = vars.lit_declined;
-      vars.lit_place = [el_ir::unspan(p.code)];
-      vars.lit_stage = [];
-      vars.lit_notes = [];
-      vars.lit_declined = "";
-      lbody = el_ex_into::fields_at(e, vars, lroot, el_ir::unspan(p.code), lvd, lfs);
-      lvstage = vars.lit_stage;
-      lvnotes = vars.lit_notes;
-      lvdecl = vars.lit_declined;
-      vars.lit_place = vouter_place;
-      vars.lit_stage = vouter_stage;
-      vars.lit_notes = vouter_notes;
-      vars.lit_declined = vouter_decl;
-      if lvdecl != "" {
-        place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "decline_place:{lvdecl}");
-        rw = rmark;
-        #decreases vars.work_ref - rw
-        while rw < vars.work_ref {
-          rwv = el_vars::var(vars, "__ref_{rw + 1}", el_vars::Made);
-          if rwv >= 0 && !vars.vars[rwv].argument {
-            el_vars::set_skip_free(vars, rwv, "mark_skip_free_by_name");
-          }
-          rw += 1;
-        }
-        rp = rmark_p2;
-        #decreases vars.work_ref_p2 - rp
-        while rp < vars.work_ref_p2 {
-          rpv = el_vars::var(vars, "__ref_p2_{rp + 1}", el_vars::Made);
-          if rpv >= 0 && !vars.vars[rpv].argument {
-            el_vars::set_skip_free(vars, rpv, "mark_skip_free_by_name");
-          }
-          rp += 1;
-        }
-        rx = el_ex_assign::expression(e, vars, rhs);
-        if el_types::is_unknown(rx.tp) {
-          return ex(ir::NdNull, ir::TyVoid);
-        }
-        return ex(el::cl(e, "OpCopyRecord", [rx.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
-      }
-      place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "", notes: if len(lvnotes) == 0 { "" } else { ";{lvnotes.join(",")}" });
-      if lbody == null {
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      vreset = own::enum_place_reset(e.b, el_ir::unspan(p.code), el::def(e, lit_sed).known_type);
-      note_place_literal(e, vars, el_ir::unspan(p.code), lvd);
-      return ex(ir::NdInsert { items: lvstage + vreset + lbody! }, ir::TyVoid);
+      return variant_into_place(e, vars, el_ir::unspan(p.code), rhs, lroot, lvd, lfs, lit_sed);
     }
     place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "");
   }
@@ -2533,6 +2483,63 @@ fn note_place_literal(e: el::El, vars: el_vars::Vars, place: ir::Node, td: integ
     }
   }
   vars.vars[p.v].place_literals += [field, p.depth, row];
+}
+
+// A variant's literal written into a struct-enum `place` of enum `lit_sed`, rooted at `lroot`: the
+// fields staged where they read the place, the place reset to hold the variant, then written.  A
+// literal the place declines is built apart and copied in.
+pub fn variant_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs: integer, lroot: integer, lvd: integer, lfs: vector<integer>, lit_sed: integer) -> Ex {
+  rmark = vars.work_ref;
+  rmark_p2 = vars.work_ref_p2;
+  vouter_place = vars.lit_place;
+  vouter_stage = vars.lit_stage;
+  vouter_notes = vars.lit_notes;
+  vouter_decl = vars.lit_declined;
+  vars.lit_place = [place];
+  vars.lit_stage = [];
+  vars.lit_notes = [];
+  vars.lit_declined = "";
+  lbody = el_ex_into::fields_at(e, vars, lroot, place, lvd, lfs);
+  lvstage = vars.lit_stage;
+  lvnotes = vars.lit_notes;
+  lvdecl = vars.lit_declined;
+  vars.lit_place = vouter_place;
+  vars.lit_stage = vouter_stage;
+  vars.lit_notes = vouter_notes;
+  vars.lit_declined = vouter_decl;
+  if lvdecl != "" {
+    place_literal_route(e, vars, place, rhs, "decline_place:{lvdecl}");
+    rw = rmark;
+    #decreases vars.work_ref - rw
+    while rw < vars.work_ref {
+      rwv = el_vars::var(vars, "__ref_{rw + 1}", el_vars::Made);
+      if rwv >= 0 && !vars.vars[rwv].argument {
+        el_vars::set_skip_free(vars, rwv, "mark_skip_free_by_name");
+      }
+      rw += 1;
+    }
+    rp = rmark_p2;
+    #decreases vars.work_ref_p2 - rp
+    while rp < vars.work_ref_p2 {
+      rpv = el_vars::var(vars, "__ref_p2_{rp + 1}", el_vars::Made);
+      if rpv >= 0 && !vars.vars[rpv].argument {
+        el_vars::set_skip_free(vars, rpv, "mark_skip_free_by_name");
+      }
+      rp += 1;
+    }
+    rx = el_ex_assign::expression(e, vars, rhs);
+    if el_types::is_unknown(rx.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    return ex(el::cl(e, "OpCopyRecord", [rx.code, place, ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
+  }
+  place_literal_route(e, vars, place, rhs, "", notes: if len(lvnotes) == 0 { "" } else { ";{lvnotes.join(",")}" });
+  if lbody == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  vreset = own::enum_place_reset(e.b, place, el::def(e, lit_sed).known_type);
+  note_place_literal(e, vars, place, lvd);
+  ex(ir::NdInsert { items: lvstage + vreset + lbody! }, ir::TyVoid)
 }
 
 // (`in_place`: a shared capture's record, `OpGetDbRef(__closure, pos)`, built where it is rather

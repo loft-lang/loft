@@ -352,6 +352,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       if !el_types::is_equal(e, el_types::without_deps(lhs), el_types::without_deps(el_types::base(d.tp))) {
         return coalesce_mismatch(e, vars, d, lhs);
       }
+      // A call default of the viewing join gets its home (`join-arm-owner`), made before the holder.
+      kdf = if !e.first_pass && len(el_types::deps(lhs)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, lhs) } else { d.code };
       kheld = el_vars::create_unique(vars, "_ncc", lhs);
       // Handed off, never freed here: the consumer releases the store, and a holder freed at the
       // block's exit would be freed before that consumer reads it (`@FR-H-FreeAll`).
@@ -366,8 +368,6 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       }
       kh = ir::NdVar { n: kheld };
       kpresent = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [kh])]);
-      // A call default of the viewing join gets its home (`join-arm-owner`).
-      kdf = if len(el_types::deps(lhs)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, lhs) } else { d.code };
       return ex(el_ir::v_block([el_ir::v_set(kheld, if kcall { x.code } else { nullable_arith(e, x.code, true) }), el_ir::v_if(kpresent, kh, kdf)], lhs, "ncc"), lhs);
     }
     if !(el_ir::unspan(x.code) is NdVar) {

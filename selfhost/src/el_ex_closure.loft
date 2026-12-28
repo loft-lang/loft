@@ -1463,6 +1463,25 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
   }
   ft = el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid;
   srd = match el_types::base(ft) { TyReference { n: fn0, dep: fd0 } => if len(fd0) > 0 && el::def(e, fn0).def_type == el::DT_STRUCT { fn0 } else { -1 }, _ => -1 };
+  // (A struct-enum shared as a record is given a variant's literal the same way, its place reset
+  // to hold that variant first.)
+  if srd < 0 && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null && match el_types::base(ft) { TyReference { n: _, dep: fd1 } => len(fd1) > 0 && el_cell::cell_of(e, ft) < 0, _ => false } {
+    for c in e.captures {
+      if c.name == name && el_convert::struct_enum(el_types::base(c.tp)) {
+        ced = el_types::struct_enum_def(el_types::base(c.tp));
+        el_ex_place::unqualify_literal(e, rhs);
+        vd = el_ex_literal::variant_literal_def(e, rhs);
+        vfs = match e.p.nodes[rhs] { SStructLit { fields: vf0, base: vb0 } => if vb0 == null { vf0 } else { null }, _ => null };
+        if vd >= 0 && vfs != null && el::def(e, vd).parent == ced {
+          el_vars::in_use(vars, e.closure_var, true);
+          eplace = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
+          el_walk_replace::record_write(e, vars, eplace, op, c.tp);
+          el_ex_literal::name_fields(e, vd, vfs!);
+          return el_ex_place::variant_into_place(e, vars, eplace, rhs, e.closure_var, vd, vfs!, ced);
+        }
+      }
+    }
+  }
   if srd < 0 || struct_literal_def(e, rhs) != srd {
     return null;
   }
