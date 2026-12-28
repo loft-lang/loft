@@ -212,8 +212,8 @@ pub fn last_width_cast(e: el::El, n: integer) -> integer {
   r
 }
 
-// `Parser::append_elem_tp`: the row an append of `elem` elements copies by — a record's own,
-// any other element's content type (a narrow integer at its width); -1 where it has none.
+// `Parser::append_elem_tp` (`@FR-L-Narrow-Enc`): the row an append of `elem` elements copies by —
+// a record's own, any other element's content type (a narrow integer at its width); -1 where it has none.
 pub fn append_row(e: el::El, elem: ir::TypeT) -> integer {
   lwr = el_schema::link_word_row(e, elem);
   if lwr >= 0 {

@@ -75,3 +75,11 @@ fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
   s = checked("\"fn:f\"", "", "fn push(n: integer) -> integer {{ n }}\nfn f() -> integer {{ push(1) }}\n");
   assert(s.code == 1 && s.out.contains("\"fn:push\"") && s.out.contains("do NOT"), "a helper of its own: {s.out}");
 }
+
+// `@FR-F-Order`: a lambda defined inside `f` reports its capability refusal in source order ahead of a later call in `f`.
+fn test_lambda_refusal_is_in_source_order() {
+  s = checked("\"fn:f\"", "", "fn f() -> integer {{ g = fn() -> integer {{ mtime(\"x\") }}; g() + now() }}\n");
+  i_mt = s.out.find("`mtime`") ?? -1;
+  i_nw = s.out.find("`now`") ?? -1;
+  assert(s.code == 1 && i_mt >= 0 && i_nw > i_mt, "mtime before now: {s.out}");
+}

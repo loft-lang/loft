@@ -235,6 +235,7 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           }
         }
         if !e.first_pass {
+          check_field_vec_elem(e, t!, tn!);
           el_diag::reject_duplicate_index(e, d, fname, t!, e.p.nodes[f].at);
           // The second pass converts the default to the field (`set_attr_value`).
           cvx = field_computed(e, mods);
@@ -361,6 +362,18 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
     order_of_defaults(e, fills, circular_init(e, fills));
   }
   e.context = ctx;
+}
+
+// @C114, loft#923: a keyed collection cannot be a vector element in a declared struct field.
+fn check_field_vec_elem(e: el::El, tp: ir::TypeT, tn: integer) {
+  match el_types::base(tp) {
+    TyVector { inner } => if el_ex_base::keyed_kind(el_types::base(inner)) {
+      el_ex_base::refuse_keyed_element(e, el_types::base(inner), el::past_node(e, tn));
+    } else {
+      check_field_vec_elem(e, inner, tn);
+    },
+    _ => {}
+  }
 }
 
 // `Parser::parse_struct`'s `FieldFill`: one field in declaration order, with what fills it at a

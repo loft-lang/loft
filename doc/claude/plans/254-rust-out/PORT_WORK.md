@@ -353,6 +353,26 @@ Different: cure it, wrong answers and refusals first, then a warning whose negle
 then advice.  A line about a second operator table or another speed device of the interpreter stays, with
 the word "speed" in its reason.
 
+Done.  `selfhost/citations/owed.pin` is lowered from `126` to `78`: 48 closed or newly cured register rows
+are removed or pointed to their port keepers with the rules cited at their port sites (`@C182`, `@C63`,
+`@C114`, `@C161`, `@C213`, `@F106`, `@F126`, `@FR-B-Copy`, `@FR-E-Truthy-1`, `@FR-F-Order`, `@FR-H-FreeNull`,
+`@FR-I-Comp`, `@FR-I-Replace`, `@FR-L-Narrow-Enc`, `@FR-N-Coal`, `@FR-O-Buffer`, `@FR-O-ViewField`,
+`@FR-R-ValueLocal`, `@FR-R-ValueRecord`, `@FR-R-WriteBack`, `DIAGNOSTICS.md`, `loft#663`, `loft#850`,
+`loft#923`, `loft#926`, `loft#953`, `loft#989`, `loft#1003`, `loft#1094`, `loft#1227`, `loft#1593`,
+`loft#1742`, `loft#1828`, `loft#1837`, `loft#1888`, `loft#2393`, `loft#2832`, and the guard rows of
+`data.rs`, `parser/imports.rs` and `use_analysis.rs`).  Nine gaps found by probing were cured in the port:
+split-variable copy-rule materialisation (`@FR-B-Copy`), forward-declared integer vector element width
+adoption (`loft#663`), keyed collection element refusal on struct fields (`@C114`, `loft#923`), same-named
+type declaration hints on `else` / block arm mismatches (`loft#1094`), checked-narrowing exemption on
+`redundant-coalesce` (`loft#1593`), struct-literal `linked-group-double-fill` warning (`loft#926`),
+receiver method hints on bare unknown function calls (`loft#850`), field-capture-without-body refusal and
+cascade recovery after `is Variant` (`loft#1828`, `loft#989`), and source-order sorting of sandbox
+capability refusals (`@FR-F-Order`).  The 78 remaining owed lines are the 54 per-file / store-records rows,
+the 8 compile/interpreter speed rows (each naming `speed`), the 4 rows claimed elsewhere (`loft#3023`,
+`loft#3177`), and 12 verified structural or advice rows (`@C153`, `tests/issues.rs`, `@C67`, `loft#1806`,
+`api-copies-collection` / `api-redoes-per-field`, `loft#2227`, `@FR-Disp-World`, `loft#773`,
+`@FR-R-InlineLeaf`, `RUN_BOUNDS.md`).
+
 **Done when** each line left was run on both compilers, and says what a program shows.
 
 ## What others have in hand

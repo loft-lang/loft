@@ -83,6 +83,7 @@ pub fn check_omitted_fields(e: el::El, d: integer, fields: vector<integer>, at: 
   if len(omitted) == 0 {
     return;
   }
+  // DIAGNOSTICS.md: advise when a struct literal omits fields with no declared default.
   el::diag_past(e, diagnostics::DG_ADVICE, "omitted-field-zero", at + 1, "`{el::def(e, d).name}` literal omits the field{if len(omitted) == 1 { "" } else { "s" }} `{omitted.join("`, `")}`, which {if len(omitted) == 1 { "takes" } else { "take" }} the type's zero — nothing in the declaration chose that value");
   declared = [for a in el::def(e, d).attributes if a.name == omitted[0]! { el_convert::source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
   diagnostics::fix_last(e.diags, "declare the field's default on `{el::def(e, d).name}` (`{omitted[0]!}: {declared[0] ?? ""} = …`)", "the zero is not what an omitting caller should get — adding a default is additive, so existing callers keep working", "struct records · @F12");

@@ -1319,6 +1319,47 @@ fn check_reached_symbol(
   }
 }
 
+fn pad9(n: integer) -> text {
+  s = "{if n < 0 { 0 } else { n }}";
+  #decreases 9 - size(s)
+  while size(s) < 9 {
+    s = "0{s}";
+  }
+  s
+}
+
+// `@FR-F-Order`: sort reached-capability errors by reference position `(file, line, pos)` rather
+// than definition order so lambdas defined after headers report in source order.
+fn cap_sort_key(msg: text, idx: integer) -> text {
+  sp = msg.find(": sandboxed ") ?? -1;
+  head = if sp > 0 { msg[0..sp] } else { msg };
+  c2 = head.rfind(":") ?? -1;
+  if c2 <= 0 {
+    return "{head}\t{pad9(0)}\t{pad9(0)}\t{pad9(idx)}";
+  }
+  pre = head[0..c2];
+  c1 = pre.rfind(":") ?? -1;
+  if c1 <= 0 {
+    return "{head}\t{pad9(0)}\t{pad9(0)}\t{pad9(idx)}";
+  }
+  f = pre[0..c1];
+  ln = pre[c1 + 1..c2] as integer ?? 0;
+  col = head[c2 + 1..] as integer ?? 0;
+  "{f}\t{pad9(ln)}\t{pad9(col)}\t{pad9(idx)}"
+}
+
+fn sort_cap_errors(errs: vector<text>) -> vector<text> {
+  if len(errs) <= 1 {
+    return errs;
+  }
+  keyed: vector<text> = [for m in errs { "{cap_sort_key(m, m#index)}\n\t{m}" }];
+  sort(keyed);
+  [for k in keyed {
+    sep = k.find("\n\t") ?? -1;
+    if sep >= 0 { k[sep + 2..] } else { k }
+  }]
+}
+
 // Run `[sandbox]` admission over `e` + `b` when a `[sandbox]` policy is active, returning formatted
 // `"Sandbox admission: ..."` lines ready for `round_errors`.
 pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig, cap_info: SyntaxCapInfo) -> SandboxCheckResult {
@@ -1354,7 +1395,8 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
   }
 
   raw_errs: vector<text> = own_library_allowed(e, b, cfg, designated);
-  // 1. Check reachable call graph from each designated function (`@FR-Cap-Call`, `@FR-Cap-Trusted`).
+  cap_errs: vector<text> = [];
+  // 1. Check reachable call graph from each designated function (`@FR-Cap-Call`, `@FR-Cap-Trusted`, `@FR-F-Order`).
   for dfn in designated {
     pidx = find_profile(cfg, dfn.profile);
     has_prof = pidx >= 0;
@@ -1364,7 +1406,7 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
       SandboxProfile { name: dfn.profile, allow_libs: [], allow: [], native_ffi: false, max_input_n: 0, max_depth: 0, max_string_len: 0, data_budget: 0 }
     };
     def = b.data.definitions[dfn.def_nr]!;
-    pos_str = "{if def.position.file != "" { def.position.file } else { e.file }}:{def.position.line}:1";
+    pos_str = "{if def.position.file != "" { def.position.file } else { e.file }}:{def.position.line}:{if def.position.pos > 0 { def.position.pos } else { 1 }}";
 
     visited: vector<integer> = [dfn.def_nr];
     queue: vector<integer> = [dfn.def_nr];
@@ -1386,11 +1428,12 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
             queue += [sym_nr];
           }
         } else {
-          check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, cur_d, raw_errs);
+          check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, cur_d, cap_errs);
         }
       }
     }
   }
+  raw_errs += sort_cap_errors(cap_errs);
 
   raw_errs += sandbox_total::totality(e, b, judged);
 

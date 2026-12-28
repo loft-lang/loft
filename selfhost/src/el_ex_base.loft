@@ -3235,6 +3235,7 @@ pub fn refused_build() -> Built {
   Built { x: ex(ir::NdNull, ir::TyUnknown { n: 0 }), items: [], elem: ir::TyUnknown { n: 0 } }
 }
 
+// @C114, loft#923: a keyed collection cannot be a vector element.
 pub fn refuse_keyed_element(e: el::El, t: ir::TypeT, past: integer) {
   kind = match el_types::base(t) {
     TyHash { n: _ } => "hash",

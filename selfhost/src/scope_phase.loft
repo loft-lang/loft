@@ -213,7 +213,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   s.literal_moves = lm.moves;
   s.linked_moves = lm.linked;
   callref_join_bases_in(s, b, orig_code, s.callref_join_bases);
-  s.views_to_materialise = scope_view_walk::collect_views_on(vw, b, d_nr, orig_code, orig_vars);
+  s.views_to_materialise = scope_view_walk::collect_views_and_written_on(vw, b, d_nr, orig_code, orig_vars, s.views_written);
   // `LOFT_TRACE_DISTURB=1` — each view the walk copies, and the container a disturbance reached
   // it through (the `[materialise]` line the Rust walk prints, without its source positions).
   if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {

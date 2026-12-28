@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — two loop analyses the IR passes ask, under the Rust names:
-// `loop_buffers` (`@FR-R-LoopBuffer`, the per-site vector buffers a loop may keep) and
-// `invariant_literals` (`@FR-R-LitHoist`, the loop-body vector literals that build once), with
-// their helpers.  A set of variables is a `vector<integer>` of variable numbers.
+// `loop_buffers` (`@FR-R-LoopBuffer`, `@FR-O-ViewField`, `@FR-R-ValueRecord`, `@FR-R-ValueLocal`,
+// the per-site vector buffers a loop may keep) and `invariant_literals` (`@FR-R-LitHoist`, the
+// loop-body vector literals that build once), with their helpers.  A set of variables is a
+// `vector<integer>` of variable numbers.
 
 use ir;
 use scope_fn;

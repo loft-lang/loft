@@ -1069,7 +1069,11 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           t = if (t is TyOptional) || (result is TyOptional) { ir::TyOptional { inner: res_base } } else { res_base };
         } else {
           ctx_lbl = if context == "match_arm" { "a match arm" } else { context };
-          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {ctx_lbl}{el_convert::enum_number_cure(e, t, result)}");
+          at_tok = el_ex_null::node_start(e, stmts[-1] ?? n);
+          // loft#1094: tell two same-named definitions apart on an arm or block mismatch.
+          if !el_ex_call::report_same_named_pair(e, result, t, ctx_lbl, at_tok) {
+            el::diag_error(e, at_tok, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {ctx_lbl}{el_convert::enum_number_cure(e, t, result)}");
+          }
           t = result;
         }
       }
@@ -2448,7 +2452,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   el_ex_place_write::guard_const_write(e, vars, at, target, op, rhs);
   // loft#1840 — the program's own append into a collection or a text, recorded on the local
-  // the place is rooted at (`lhs_root_var`) for the `lost-write` lint (`mark_user_appended`).
+  // the place is rooted at (`lhs_root_var`) for the `lost-write` lint (`mark_user_appended`, loft#1837).
   if op == "+=" {
     pl = append_place(e, vars, target);
     // (`data::is_collection`: a `&` link is looked through to a vector only — `is_keyed` reads

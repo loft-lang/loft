@@ -2305,11 +2305,108 @@ pub fn int_alias_name(tp: ir::TypeT) -> text {
 // not take — a lambda's first bind (`is_var`), a definition another library holds (the
 // import cure and the importer's note), an operator form called by name, the registry's
 // packages — keep the refusal rather than answer differently.
+fn colons_in(t: text) -> integer {
+  n = 0;
+  i = 0;
+  #decreases len(t) - (i + 1)
+  while i + 1 < len(t) {
+    if t[i..i + 2] == "::" {
+      n += 1;
+    }
+    i += 1;
+  }
+  n
+}
+
+fn qualified_recv_name(e: el::El, d: integer) -> text {
+  def = el::def(e, d);
+  best = "";
+  for u in e.use_names {
+    if u.source != def.source || u.name == "" || u.name == "std" {
+      continue;
+    }
+    if best == "" || colons_in(u.name) > colons_in(best) || (colons_in(u.name) == colons_in(best) && u.name < best) {
+      best = u.name;
+    }
+  }
+  if best == "" { "src{def.source}::{def.name}" } else { "{best}::{def.name}" }
+}
+
+// loft#850: scan definitions for `t_<LEN><TypeName>_<name>` methods to steer a bare call.
+fn method_call_hint(e: el::El, name: text) -> text {
+  receivers: vector<text> = [];
+  all_stdlib = true;
+  for d in e.b.data.definitions {
+    dn = d.name;
+    if !dn.starts_with("t_") || dn.contains("__bound_") {
+      continue;
+    }
+    i = 2;
+    tlen = 0;
+    digits = 0;
+    #decreases size(dn) - i
+    while i < size(dn) {
+      b = dn.byte_at(i);
+      if b < 48 || b > 57 {
+        break;
+      }
+      tlen = tlen * 10 + (b - 48);
+      digits += 1;
+      i += 1;
+    }
+    if digits == 0 || tlen <= 0 || i + tlen >= size(dn) || dn[i + tlen..i + tlen + 1] != "_" || dn[i + tlen + 1..] != name {
+      continue;
+    }
+    type_name = dn[i..i + tlen];
+    recv_nr = if len(d.attributes) > 0 {
+      match el_types::base(el_types::peel_link(d.attributes[0]!.typedef[0] ?? ir::TyVoid)) {
+        TyReference { n: rn } => rn,
+        TyEnum { n: en } => en,
+        TyText { dep: _ } => el::source_nr(e, 0, "text"),
+        TyInteger { spec: _ } => el::source_nr(e, 0, "integer"),
+        TyFloat => el::source_nr(e, 0, "float"),
+        TySingle => el::source_nr(e, 0, "single"),
+        TyBoolean => el::source_nr(e, 0, "boolean"),
+        TyCharacter => el::source_nr(e, 0, "character"),
+        TyVector { inner: _ } => el::source_nr(e, 0, "vector"),
+        _ => -1
+      }
+    } else { -1 };
+    disp = if recv_nr < 0 {
+      type_name
+    } else if el::def(e, recv_nr).source == el::STD_SOURCE {
+      el::def(e, recv_nr).name
+    } else {
+      all_stdlib = false;
+      qualified_recv_name(e, recv_nr)
+    };
+    if !receivers.contains(disp) {
+      receivers += [disp];
+    }
+  }
+  if len(receivers) == 0 {
+    return "";
+  }
+  declared_by = if all_stdlib {
+    "stdlib declared `{name}` as a method"
+  } else {
+    "`{name}` is a method: `{name}(x, …)` reaches it for a receiver of that type once the name is in scope — a package's method is imported by name, `use <package>::({name})`"
+  };
+  "Unknown function {name} — did you mean the method `x.{name}(…)` on {receivers.join(\" / \")}? ({declared_by}; see LOFT_DATA.md § Methods and function calls)"
+}
+
 pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
   sm = el::lambda_self_use(e, name);
   if sm != "" {
     el::diag_error(e, at, sm);
     return;
+  }
+  if !is_var {
+    mh = method_call_hint(e, name);
+    if mh != "" {
+      el::diag_error(e, at, mh);
+      return;
+    }
   }
   // `Data::import_cure`'s first rung (`@C98`): a bare `use lib;` of a library that passes the
   // name on brings in only the `lib::` qualifier.
@@ -2816,6 +2913,7 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
             is_prim = btp is TyInteger || btp is TyFloat || btp is TySingle || btp is TyBoolean || btp is TyCharacter;
             mut_cap_p = len([for mc in el::def(e, d).scalars_to_box if mc.name == pnm { 1 }]) > 0 || len([for mc in el::def(e, d).mutated_captures if mc.name == pnm { 1 }]) > 0;
             if is_prim && !mut_cap_p && !fn_body_writes_var(e, body_node, p_nr) {
+              // loft#1003: warn on an unmodified `const` primitive parameter.
               el::diag_warn(e, "needless-const-parameter", pat, "Parameter '{pnm}' is const but is never modified; 'const' has no effect on an unmodified primitive parameter");
             }
           }

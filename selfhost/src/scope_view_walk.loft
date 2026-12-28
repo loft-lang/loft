@@ -265,17 +265,27 @@ pub fn disturbed_params(b: ir::Bundle, from: integer = 0) -> vector<opt_vr_distu
 // a disturbance of their container.  A short-term view holds still only while its container
 // takes no growth, removal or reordering (`@FR-H-ShortRef`); across one it gets its own copy.
 pub fn collect_views_on(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<integer> {
+  written_unused: vector<integer> = [];
+  collect_views_and_written_on(cache, b, d_nr, code, f, written_unused)
+}
+
+pub fn collect_views_and_written_on(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, written_out: &vector<integer>) -> vector<integer> {
   n = scope_fn::count(f);
   w = blank_vw(f);
   reset_walk(w, cache, b, d_nr, code, f, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", true);
   walk_root_id(w, cache, b, code, scope_link_reaim::empty_id_tree());
+  // `@FR-R-WriteBack`: spare binds written back whole whose copy nothing condemned.
   record_condemned_backs(w, scope_write_back::end_backs(w.wb));
   res: vector<integer> = [for _ in 0..n { -1 }];
   for o in w.out {
     v = o#index;
     nm = scope_fn::fn_label(f, v);
     if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") && !nm.starts_with("__ref_") {
-      res[v] = w.dists[w.out_c[v]!]!.container;
+      d = w.dists[w.out_c[v]!]!;
+      res[v] = d.container;
+      if (d.cause == WRITTEN || d.cause == WRITTEN_THROUGH) && !written_out.contains(v) {
+        written_out += [v];
+      }
     }
   }
   res

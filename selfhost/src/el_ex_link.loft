@@ -214,6 +214,7 @@ pub fn disarm_copied_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, gi
 // @P290 bracket: a callee that may hand back a parameter's store (the callee-side half of
 // `@FR-O-Move`, `returns_argument_view`) gives none away, so its minting arm leaks rather than
 // freeing what the caller still owns — the trade formal/ownership.md records.
+// loft#953: decline the give-away bit for a call answering the caller's hidden buffer.
 pub fn answers_caller_buffer(e: el::El, vars: el_vars::Vars?, def_nr: integer, args: vector<ir::Node>) -> boolean {
   if vars == null {
     return false;

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-R-Rebind`: `x = f(x, …)` hands the callee x's OWN
+// `@FR-R-Rebind`, `@FR-I-Replace`, `@FR-O-Buffer`: `x = f(x, …)` hands the callee x's OWN
 // record as its return buffer so the hidden buffer argument (`__ref_N`) becomes `x`.  Run by
 // `check` on the settled body after `literal_append`.  Admission reads the callee's settled
 // body when the callee has already been laid out, so a callee that was refused refuses the call

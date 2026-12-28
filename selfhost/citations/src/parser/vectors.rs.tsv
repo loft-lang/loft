@@ -52,6 +52,3 @@ registered	loft#1070	The port refuses a record member with no store type ("a tup
 registered	loft#2678	read as missing in the port (`field_append`'s plain branch), but its cell 2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft passes on both: no difference measured
 registered	loft#1170	a deferral counter for an operand pass 1 could not type; the port elaborates such an operand again on the second pass, so it needs no twin
 registered	tests/ownership_drop_gate.baseline	The port refuses a copy of a droppable member out of a live container in its post-scope lints (`copy-of-droppable`), so no tuple member copy of one is built.	selfhost/src/post_scope_lints.loft
-registered	loft#923	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
-registered	@C114	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
-registered	@FR-L-Narrow-Enc	the port owes it: the element write asking the one encoding home (`narrow.loft`'s `slot_of`) rather than its own width test; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

@@ -83,7 +83,9 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
         reads = true;
       }
     }
-    if reads {
+    // `@FR-B-Copy`: a copy-rule event is judged of the name and reaches every split; a
+    // container disturbance reaches only the split whose bind reads that container.
+    if reads || s.views_written.contains(ov) {
       f.variables[nv].materialised = true;
       scope_scan::put(s.views_to_materialise, nv, cause_c);
       scope_scan::vp_census_copy(s, ov, nv);

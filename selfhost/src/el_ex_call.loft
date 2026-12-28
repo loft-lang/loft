@@ -456,7 +456,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if def.def_type == el::DT_GENERIC && !(!e.first_pass && el_ex_instance::binds_to_itself(e, d, types)) {
     // (Rust predicts with the lexer past the call: a tuple record it closes is made there.)
     past = if vars.call_tok >= 0 { el::past_call(e, vars.call_tok) } else { -1 };
-    if el_ex_generic::overfilled_call(e, vars, def, given) {
+    // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.
+  if el_ex_generic::overfilled_call(e, vars, def, given) {
       p_ov = el_ex_generic::predict_template_return(e, d, types, at: past);
       return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
     }
@@ -507,6 +508,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     nwb = if wa.work_buffer { nwb + 1 } else { 0 };
   }
   n = if len(def.attributes) - nwb < len(given) { len(given) } else { len(def.attributes) - nwb };
+  // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.
   if el_ex_generic::overfilled_call(e, vars, def, given) {
     return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
   }
