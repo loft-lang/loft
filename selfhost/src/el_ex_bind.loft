@@ -1111,13 +1111,11 @@ pub fn rebuild_call_deps(e: el::El, vars: el_vars::Vars, v: integer, op: text, x
     return;
   }
   vars.rebuilt += [v];
-  // (A backing this pass minted is no guess of the first's, and nor is the holder of a `??`, which
-  // an earlier branch's value lies in, `@FR-B-Scope`: dropped, the holder is released at the end
-  // of that branch.)
+  // (A backing this pass minted is no guess of the first's.)
   kept: vector<integer> = [];
   for d in el_types::deps(cur) {
     nm = el_vars::label(vars, d);
-    if starts_with(nm, "__vdb_") || starts_with(nm, "__ncc_") {
+    if starts_with(nm, "__vdb_") {
       kept += [d];
     }
   }
