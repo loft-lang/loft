@@ -33,6 +33,7 @@ use el_ex_into;
 use ir_same_read;
 use ir_vr_shape;
 use el_ex_tail_view;
+use el_retpromo;
 
 // A returned call copied into the return buffer `rb` builds its answer in a buffer of this
 // frame's own, never in `rb`: handed `rb`, the copy
@@ -388,7 +389,7 @@ pub fn copy_source_may_be_absent(e: el::El, vars: el_vars::Vars, n: ir::Node) ->
   }
 }
 
-// The leaves of a branch tail that are locals viewing only parameters; -1 where a leaf is
+// The leaves of a branch tail that are locals viewing only parameters, or calls lent one; -1 where a leaf is
 // anything but a parameter, such a local, or a call of a function the program declares.
 pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: boolean) -> integer {
   match el_ir::unspan(n) {
@@ -443,7 +444,17 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
     },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if starts_with(nm, "n_") || starts_with(nm, "t_") || (len(args) == 0 && nm == "OpNullRefSentinel") { 0 } else { -1 }
+      if !starts_with(nm, "n_") && !starts_with(nm, "t_") {
+        return if len(args) == 0 && nm == "OpNullRefSentinel" { 0 } else { -1 };
+      }
+      // (A call that hands back the capture it was given, `Set { inner } => un(inner)`, answers a view
+      // of the parameter as the capture itself does.)
+      for cd in el_retpromo::call_result_deps(e, el_ir::unspan(n)) {
+        if !vars.vars[cd]!.argument && !starts_with(el_vars::label(vars, cd), "__") && views_an_argument(vars, cd) && !views_local(vars, cd) {
+          return 1;
+        }
+      }
+      0
     },
     // The first pass's `null` or unit-variant arm, before it answers its sentinel or record.
     NdNull => 0,
