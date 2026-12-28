@@ -434,6 +434,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     }
   }
   if !has_body(e, g) {
+    // (Rust fills it from the first pass's body until then, which asks the bound types' rows here.)
+    binding_rows(e, g, fb.vars, fb.types);
     e.stale += [el::StaleInstance { d: d, g: g, holders: fb.vars, bounds: fb.types }];
   } else if !fill_all(e, d, g, fb.vars, fb.types) {
     return -1;
