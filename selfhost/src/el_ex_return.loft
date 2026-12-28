@@ -161,6 +161,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // `parent_tp` is `Null` there: the literal's element temp takes no context's type.
     outer_expect_node = vars.expect_node;
     outer_expect = ex(ir::NdNull, vars.expect);
+    ret_chain = chain_literal(e, x!, result);
+    if ret_chain >= 0 {
+      vars.expect_node = ret_chain;
+      vars.expect = el_types::without_deps(el_types::base(result));
+    }
     if hinted {
       vars.expect_node = x!;
       vars.expect = if tup_ret_hint { th_ret } else { el_types::without_deps(el_types::base(result)) };
@@ -190,7 +195,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     };
     vars.wide_lit_ok = prev_ret_wlo;
     e.ret_site_unsettled = el::mark_site_unsettled(e, "{e.context}:ret:{jump_at}", ret_mark);
-    if hinted {
+    if hinted || ret_chain >= 0 {
       vars.expect_node = outer_expect_node;
       vars.expect = outer_expect.tp;
     }
