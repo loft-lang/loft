@@ -191,7 +191,10 @@ pub struct FnSources {
   pub named: vector<integer> = [],
   pub binds: integer = 0,
   pub plain: boolean = false,
-  pub unnamed: boolean = false
+  pub unnamed: boolean = false,
+  // The functions named or built, and whether the text does not say one: a call's answer, an element.
+  pub made: vector<integer> = [],
+  pub opaque: boolean = false
 }
 
 // A plain write of local `nr`: how often the local was read by then, and the token after it.
@@ -608,6 +611,11 @@ pub struct Vars {
   // (`set_amp_link`'s place) — the field's syntax, by local.
   // The empty `[]` tail of a vector body with early returns, built into a store of its own.
   pub empty_tail: integer = -1,
+  // The place of a `place! op= e` being read (`@FR-E-Asgn-Discharge`), by syntax node: it is there.
+  pub present_place: integer = -1,
+  // The place the last scalar `place op= e` read and wrote, as read, and its type.
+  pub compound_place: ir::Node = ir::NdNull,
+  pub compound_type: ir::TypeT = ir::TyVoid,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the
@@ -1223,6 +1231,28 @@ pub fn work_text(v: Vars) -> integer {
   v.work_text += 1;
   nr = add_variable(v, "__work_{v.work_text}", ir::TyText { dep: [] }, NameKind::Made);
   add_work_text(v, nr);
+  nr
+}
+
+// A text's own type, `text?` where it may be absent.
+pub fn text_as(absent: boolean) -> ir::TypeT {
+  if absent { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } }
+}
+
+// `Function::may_be_absent`: can `nr` hold an absent value — a `τ?`, a link to one, or the return
+// buffer a `text?` local became, whose type no longer says so (`nullable_buffer`)?
+pub fn may_be_absent(v: Vars, nr: integer) -> boolean {
+  el_types::link_nullable(tp(v, nr)) || v.vars[nr]!.nullable_buffer
+}
+
+// `Function::work_text_of`: `work_text` for a text built from what a PLACE holds: absent where the
+// place may be (`absent`), and typed so.  A write that is allowed only into a present text
+// (`@FR-R-FormatAppend`) reads the type.
+pub fn work_text_of(v: Vars, absent: boolean) -> integer {
+  nr = work_text(v);
+  if absent {
+    set_type(v, nr, text_as(true));
+  }
   nr
 }
 
@@ -2382,9 +2412,10 @@ pub fn minted_parameters(v: Vars) -> vector<RefSite> {
 // `Parser::promote_text_param`: a text PARAMETER that is written takes an owned local,
 // `__tp_<name>`, which its name reads as from here on (`@FR-F-ParamScalar`'s copy): the parameter
 // is the caller's text, passed borrowed.  It inherits the const mark; first pass only.
+// The copy may be absent where the parameter may be, and says so (`@FR-N-Shape`).
 pub fn promote_text_param(v: Vars, p: integer) -> integer {
   name = v.vars[p]!.name;
-  sh = new_var(v, "__tp_{name}", ir::TyText { dep: [] }, NameKind::Made);
+  sh = new_var(v, "__tp_{name}", text_as(may_be_absent(v, p)), NameKind::Made);
   v.vars[sh].value_const = v.vars[p]!.value_const;
   set_name(v, name, sh);
   v.promoted_params += [p];

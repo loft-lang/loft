@@ -3153,7 +3153,10 @@ fn unresolved_uses_read_and_ask_the_registry_index_once_per_run() {
         &reg_dir2.join("index.json"),
         r#"{"schema_version":1,"updated":"2026-05-01T00:00:00Z","packages":{}}"#,
     );
-    loft::registry_cache::stamp(&reg_dir2.join("index.json"), loft::registry_cache::now_secs());
+    loft::registry_cache::stamp(
+        &reg_dir2.join("index.json"),
+        loft::registry_cache::now_secs(),
+    );
 
     let _home = HomeGuard::set(&home2);
     let _reg = RegUrlGuard::set(&url);
@@ -3166,9 +3169,14 @@ fn unresolved_uses_read_and_ask_the_registry_index_once_per_run() {
     let reads_before = loft::registry_index::index_disk_reads();
     let mut run = loft::install::AutoInstallRun::default();
     for i in 1..=12 {
-        let ans =
-            loft::install::auto_install_for_run(&format!("zzmissing{i}"), None, &opts, None, &mut run)
-                .expect("unlisted package is Ok(None)");
+        let ans = loft::install::auto_install_for_run(
+            &format!("zzmissing{i}"),
+            None,
+            &opts,
+            None,
+            &mut run,
+        )
+        .expect("unlisted package is Ok(None)");
         assert!(ans.is_none(), "zzmissing{i} is not in catalog");
     }
     let _ = loft::registry_index::packages_exporting_fn("no_such_fn");

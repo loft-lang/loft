@@ -929,6 +929,16 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if el_types::base(result) is TyVector && (match el_ir::unspan(v.code) { NdCall { def_nr: rcd, args: rca } => el_ex_base::answers_own_store(e, rcd, len(rca)), _ => false } || el_ex_base::calls_without_a_buffer(e, vars, v.code) || el_ex_base::calls_through_a_value(vars, v.code) || el_ex_base::calls(e, v.code, "OpCoroutineNext")) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
+    // (A captured list, or a place in one, belongs to the frame that built the closure: it is
+    // copied into the buffer, as a tail reading it is, `@FR-F-Ret`.)
+    if el_types::base(result) is TyVector && el_ex_deliver_exit::closure_rooted(e, v.code) {
+      cbuf = vector_buffer(e, vars);
+      crow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+      if cbuf >= 0 && crow >= 0 {
+        cb = ir::NdVar { n: cbuf };
+        return ex(ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [cb, v.code, ir::NdInt { n: crow }]), ir::NdReturn { inner: cb }] }, ir::TyNever);
+      }
+    }
     if (!el_ex_call::scalar(el_types::base(result)) && !scalar_tuple) || result is TyVoid {
       el::refuse(e, "a `return` with a value of this type: {type_kind(result)}");
       return ex(ir::NdNull, ir::TyNever);

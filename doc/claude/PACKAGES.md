@@ -530,6 +530,13 @@ source = "~/.loft/lib/utils"
 Subsequent builds use `loft.lock` for reproducibility.  `loft update`
 re-resolves and rewrites the lock file.
 
+**Who writes it:** `loft install`, `loft update`, and running or testing a program, which records
+the versions it first ran with.  **A command that only looks changes nothing in the project**
+(`Parser::looks_only`): `--check`, `check`, `layout`, `introspect`, `--dump`, `sandbox-check` and the
+`--emit-*` and `--native-emit` writers resolve and download as a run does, bound by the lock, and
+leave the file alone.  `loft check` of a whole project keeps its build outputs and hands the
+commands it starts `LOFT_NO_LOCK_WRITE=1`.
+
 The lock is the RESOLVED form of the declarations, never a declaration of its own — cargo's
 rule.  So:
 

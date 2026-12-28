@@ -2754,12 +2754,16 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // A link to a text in a store — a record's field, a vector's element — is that place
     // (`OpGetField(r, pos)`, `OpGetVector(v, 4, i)`), typed as a text link borrowing the place's
     // root (the store kind of text link).
-    // (A nullable text field links as its dense twin: the slot holds the text's own null.)
+    // (A link to a `text?` place says so, `@FR-N-Shape`: the slot holds the text's own null.)
     if el_types::base(a.tp) is TyText && !(a.code is NdVar) {
       place = text_place(e, a.code);
       if place != null {
         root = amp_place_root(e, place!);
-        return ex(place!, ir::TyRefVar { inner: ir::TyText { dep: if root >= 0 { [root] } else { [] } } });
+        text_tp: ir::TypeT = ir::TyText { dep: if root >= 0 { [root] } else { [] } };
+        if el_types::link_nullable(a.tp) {
+          text_tp = ir::TyOptional { inner: text_tp };
+        }
+        return ex(place!, ir::TyRefVar { inner: text_tp });
       }
     }
     // A link to a scalar in a store — a vector's element, a record's field, nullable or not — is
@@ -3523,9 +3527,20 @@ pub fn append_text(e: el::El, vars: el_vars::Vars, first: Ex, parts: vector<Ex>)
 
 // `Parser::append_concat_operand`: a text appends as it is; any other value renders through its
 // format op (`append_data`), and on the second pass a null operand makes the concatenation null
-// (`@FR-E-NullArg`): the rendering is guarded by the operand's null test, and the whole step by
+// (`@FR-E-NullArg`, loft#3310): the rendering is guarded by the operand's null test, and the whole step by
 // the accumulator still being present.  An operand that is not a variable or a literal is bound
 // first in the Rust, which is refused by name here.
+// `text_append_ops`: the appends `place += x` makes on the work text `w` that holds what the place
+// holds — the one spelling a place, a tuple's text and a closure's text share (loft#3308).
+pub fn text_append_ops(e: el::El, vars: el_vars::Vars, w: integer, x: Ex) -> vector<ir::Node> {
+  if el_types::base(x.tp) is TyText {
+    return [el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code])];
+  }
+  out: vector<ir::Node> = [];
+  concat_operand(e, vars, out, w, x);
+  out
+}
+
 pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, acc: integer, x_in: Ex) {
   x = x_in;
   w = ir::NdVar { n: acc };

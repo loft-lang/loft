@@ -667,6 +667,7 @@ int64_t loft_crt_heap_peak(int64_t *out, int64_t n) {
 }
 
 /* What a signal asked of the profiler: 1 a report, 128 + the signal a report and the end. */
+#include <signal.h>
 static volatile sig_atomic_t loft_crt_asked = 0;
 
 #ifndef _WIN32
@@ -2318,6 +2319,17 @@ void loft_crt_refill_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, 
     if (!loft_crt_text_field_ok(cx, store, rec, pos, (uint32_t) fld)) { LOFT_CRT_END(cx); return; }
     loft_str v = loft_crt_str(cx, val, bytes);
     loft_refill_text(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, v);
+    LOFT_CRT_END(cx);
+}
+
+/* OpSetTextAppend: `val` written behind the text the field holds. */
+void loft_crt_append_field_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, const char *val,
+                                int64_t bytes, int64_t release) {
+    loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_text_field_ok(cx, store, rec, pos, (uint32_t) fld)) { LOFT_CRT_END(cx); return; }
+    loft_str v = loft_crt_str(cx, val, bytes);
+    loft_append_text(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, v, release != 0);
     LOFT_CRT_END(cx);
 }
 

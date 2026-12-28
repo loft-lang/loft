@@ -208,3 +208,7 @@ may hold closures of different owners (`kept_closure::Body::unowned`).  Guard
 `LOFT_NO_KEEP_MOVE=1` withholds: set both to see the defect everywhere.  Guards
 `L-CapOwn/2929x-one-name-for-a-closure-of-the-function-and-one-a-call-made.loft`,
 `H-Drop/2929-the-hook-of-what-a-closure-left-behind-captured-runs-where-the-value-ends.loft`.
+
+**`LOFT_NO_CHOSEN_CAPTURE_REFUSAL=1`** (`@FR-L-CapName`, BOTH backends) lets a choice hand out a closure that
+another closure captured (`kept_closure::Body::chosen_after_capture`).  Guard
+`L-CapName/3274-a-captured-closure-is-no-arm-of-a-choice-refused.loft`.

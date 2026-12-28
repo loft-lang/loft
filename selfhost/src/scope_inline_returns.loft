@@ -643,6 +643,31 @@ pub fn ncc_tail_arms(val: ir::Node, out: vector<ir::Node>) {
   }
 }
 
+// The answer of an arm whose call has its argument made beside it (`f() ?? same(g())`,
+// `{ __lift_1 = g(); same(__lift_1) }`, braced or not), or whose answer a lift already holds:
+// read whole, the arm was no call that may answer its argument, and its store was released twice.
+fn answer_beside_its_argument(a: ir::Node) -> ir::Node? {
+  match a {
+    NdInsert { items: ops } => {
+      n = len(ops);
+      if n > 0 { ops[n - 1] } else { null }
+    },
+    NdBlock { block } => {
+      n = len(block[0].operators);
+      if block[0].name != "block" || n == 0 {
+        return null;
+      }
+      l = block[0].operators[n - 1]!;
+      match scope_fn::unspan(l) {
+        NdCall => l,
+        NdCallRef => l,
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
 // A chain of `??` read arm by arm, never whole, which
 // looked owned (loft#2647): the arms in `out`, whether each is the block's
 // SUBJECT (its value standing in for the `__ncc_N` name) in `subj`.
@@ -675,6 +700,18 @@ fn ncc_flat_arms(ops: vector<ir::Node>, out: vector<ir::Node>, subj: vector<bool
       subj += [true];
       continue;
     }
+    dv = own::discharged_value(a);
+    if dv != null {
+      out += [dv!];
+      subj += [false];
+      continue;
+    }
+    made = answer_beside_its_argument(a);
+    if made != null {
+      out += [made!];
+      subj += [false];
+      continue;
+    }
     inner_ops: vector<ir::Node> = [];
     nested = false;
     match a {
@@ -698,6 +735,46 @@ fn ncc_flat_arms(ops: vector<ir::Node>, out: vector<ir::Node>, subj: vector<bool
   true
 }
 
+// A call that may hand back its argument's store (`f(a) ?? same(d)`): naming no variable itself,
+// it read as an owned arm, and the lift released `d` under it (`@FR-H-FreeTwice`).
+fn may_answer_an_argument(b: ir::Bundle, arm: ir::Node) -> boolean {
+  if env_set("LOFT_NO_NCC_ARGUMENT_ARM") {
+    return false;
+  }
+  match scope_fn::unspan(arm) {
+    NdCall { def_nr } => binds::loft_defined(b, def_nr) && own::returns_borrowed_view(b.data.definitions[def_nr]!),
+    _ => false
+  }
+}
+
+// `may_answer_an_argument` of a call through a function value: its function is known here, or its
+// type says which arguments the answer can share.
+fn value_arm_may_answer_an_argument(s: scope_scan::Scopes, b: ir::Bundle, arm: ir::Node) -> boolean {
+  if !(scope_fn::unspan(arm) is NdCallRef) || env_set("LOFT_NO_NCC_ARGUMENT_ARM") {
+    return false;
+  }
+  defs = scope_scan::defs(s, b);
+  known = binds::callee_of(b, defs, arm);
+  if known != null {
+    return own::returns_borrowed_view(b.data.definitions[known!]!);
+  }
+  if binds::value_call_signature(b, s.d_nr, arm) == null {
+    return false;
+  }
+  pra = binds::protectable_ref_args(b, s.d_nr, defs, arm);
+  len(pra.slots) > 0 || !pra.covers_all
+}
+
+// Does an arm of this `ncc` block answer through `value_arm_may_answer_an_argument`?
+fn ncc_value_arm_shares(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> boolean {
+  arms: vector<ir::Node> = [];
+  subj: vector<boolean> = [];
+  if !ncc_flat_arms(ops, arms, subj) {
+    return false;
+  }
+  len([for a in arms if value_arm_may_answer_an_argument(s, b, a) { 1 }]) > 0
+}
+
 // No arm is one the @P290 bracket can name,
 // a view of something a variable still holds.
 pub fn ncc_arms_are_all_owned(b: ir::Bundle, ops: vector<ir::Node>) -> boolean {
@@ -708,7 +785,7 @@ pub fn ncc_arms_are_all_owned(b: ir::Bundle, ops: vector<ir::Node>) -> boolean {
   }
   for a in arms {
     roots: vector<integer> = [];
-    if own::view_root_slots(b, a, roots) {
+    if own::view_root_slots(b, a, roots) || may_answer_an_argument(b, a) {
       return false;
     }
   }
@@ -787,7 +864,10 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
           if len(jops) > 0 {
             lw = match scope_fn::unspan(jops[len(jops) - 1]!) { NdVar { n } => n, _ => -1 };
             is_lit_buf = (block[0].name == "Object" || block[0].name == "EnumUnitLit") && lw >= 0 && lw < scope_fn::count(f) && scope_fn::is_compiler_generated(f, lw) && scope_fn::fn_label(f, lw).starts_with("__ref_") && !scope_fn::is_skip_free(f, lw);
-            if lw >= 0 && (block[0].name == "join-arm-owner" || (lw < scope_fn::count(f) && (binds::owns_literal_backing_store(scope_fn::fn_label(f, lw)) || is_lit_buf))) {
+            // (…and so is one the `!` that checks it holds, `f()!`, loft#3252.)
+            jds = scope_fn::depend(block[0].result[0] ?? ir::TyVoid);
+            is_checked_owner = block[0].name == "ncr" && len(jds) == 1 && jds[0]! == lw;
+            if lw >= 0 && (block[0].name == "join-arm-owner" || is_checked_owner || (lw < scope_fn::count(f) && (binds::owns_literal_backing_store(scope_fn::fn_label(f, lw)) || is_lit_buf))) {
               w = lw;
             }
           }
@@ -797,6 +877,17 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
     }
     if w >= 0 {
       add_base(bases, w);
+      continue;
+    }
+    // A default that may answer its argument's store: each argument is a base.
+    if may_answer_an_argument(b, a) || value_arm_may_answer_an_argument(s, b, a) {
+      pra = binds::protectable_ref_args(b, s.d_nr, scope_scan::defs(s, b), a);
+      if !pra.covers_all {
+        return null;
+      }
+      for pw in pra.slots {
+        add_base(bases, pw);
+      }
       continue;
     }
     if !arm_owned(s, b, a) {
@@ -830,6 +921,10 @@ pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
   arms: vector<ir::Node> = [];
   ncc_tail_arms(ops[k - 1]!, arms);
   for a in arms {
+    // `f()!` handed on holds nothing itself (loft#3252): the lift owns its answer.
+    if own::discharged_value(a) != null {
+      continue;
+    }
     v = match scope_fn::unspan(a) {
       NdVar { n } => n,
       NdBlock { block } => {
@@ -1066,7 +1161,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     }
   }
   // loft#1157 — a keyed `??` whose arms are all owned.
-  if bname == "ncc" && scope_fn::is_keyed(bres) && len(scope_fn::depend(bres)) == 0 && !subject_is_call_ref && ncc_arms_are_all_owned(b, bops) {
+  if bname == "ncc" && scope_fn::is_keyed(bres) && len(scope_fn::depend(bres)) == 0 && !subject_is_call_ref && ncc_arms_are_all_owned(b, bops) && !ncc_value_arm_shares(s, b, bops) {
     return scope_fn::without_deps(bres);
   }
   // loft#2643 — one whose borrowed arms are locals or projections: lifted with them as bases.

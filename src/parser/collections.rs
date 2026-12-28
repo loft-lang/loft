@@ -7740,12 +7740,29 @@ use #count instead"
                 && matches!(self.vars.tp(v).base(), Type::Reference(d, _)
                     if self.data.def(*d).name().starts_with("__cell_"))
         };
-        let Some(&(_, r)) = names
+        if let Some(&(_, r)) = names
             .iter()
             .find(|(n, _)| written.contains(n) || (runs_a_closure && is_cell(*n)))
-        else {
-            return;
-        };
+        {
+            let refusal = self.par_input_write(r, vec_expr);
+            diagnostic!(self.lexer, Level::Error, "{refusal}");
+        } else if runs_a_closure && !names.is_empty() {
+            let read = names
+                .iter()
+                .map(|&(n, r)| (n, self.par_input_write(r, vec_expr)))
+                .collect();
+            self.par_body_checks.push(super::par_input::ParBodyCheck {
+                def_nr: self.context,
+                body: body.clone(),
+                read,
+                at: *self.lexer.pos(),
+            });
+        }
+    }
+
+    /// The refusal of a `par` body that writes `r`, which its workers read off the source
+    /// `vec_expr` or a context argument.
+    fn par_input_write(&self, r: u16, vec_expr: &Value) -> String {
         let name = crate::variables::author_spelling(self.vars.written_name(r)).clone();
         let mut source = crate::fxhash::FxHashSet::default();
         super::closures::collect_vars_in(vec_expr, &mut source);
@@ -7758,13 +7775,11 @@ use #count instead"
         } else {
             "hand the workers the copy"
         };
-        diagnostic!(
-            self.lexer,
-            Level::Error,
+        format!(
             "the body of this `par` loop writes `{name}`, which its workers read: every worker \
              runs before the body, so none would see the write — copy it before the loop \
              (`{name}_start = {name}`) and {cure}"
-        );
+        )
     }
 
     // parallel_for IR builder; threads unrelated IR params alongside &mut self — no sensible grouping

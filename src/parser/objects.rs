@@ -253,6 +253,16 @@ impl Parser {
         if fits.len() == 1 {
             return Some(fits[0]);
         }
+        // `@FR-F-Default-Fit` — else the one that has the type by its defaults.
+        if fits.is_empty() {
+            let mut by_defaults = members
+                .iter()
+                .copied()
+                .filter(|&m| self.fits_by_defaults(m).is_some());
+            if let (Some(m), None) = (by_defaults.next(), by_defaults.next()) {
+                return Some(m);
+            }
+        }
         if !self.first_pass {
             let sigs: Vec<String> = members
                 .iter()
@@ -354,7 +364,7 @@ impl Parser {
         }
     }
 
-    fn fn_ref_arg_types(&self, fn_d_nr: u32) -> Vec<Type> {
+    pub(super) fn fn_ref_arg_types(&self, fn_d_nr: u32) -> Vec<Type> {
         self.fn_ref_visible_args(fn_d_nr)
             .into_iter()
             .map(|a| self.data.attr_type(fn_d_nr, a))
@@ -364,7 +374,7 @@ impl Parser {
     /// The `const` flags of [`Self::fn_ref_arg_types`]' parameters, in its order and under its
     /// filter: a function value says which parameters are read-only because its signature does
     /// (C124, formal/binding.md D-bind-45).
-    fn fn_ref_consts(&self, fn_d_nr: u32) -> crate::data::ConstParams {
+    pub(super) fn fn_ref_consts(&self, fn_d_nr: u32) -> crate::data::ConstParams {
         let def = self.data.def(fn_d_nr);
         crate::data::ConstParams::from_flags(
             self.fn_ref_visible_args(fn_d_nr)
@@ -374,7 +384,7 @@ impl Parser {
         .with_ret_ref(def.returned_ref, def.returned_const)
     }
 
-    fn fn_ref_visible_args(&self, fn_d_nr: u32) -> Vec<usize> {
+    pub(super) fn fn_ref_visible_args(&self, fn_d_nr: u32) -> Vec<usize> {
         let n_args = self.data.attributes(fn_d_nr);
         // The fn-ref TYPE is the VISIBLE parameters only.  Synthetic
         // return-buffers (struct/vector `__retbuf`, the text work-buffer) are
@@ -1262,21 +1272,7 @@ impl Parser {
                 if fn_d_nr != u32::MAX && matches!(self.data.def_type(fn_d_nr), DefType::Function) {
                     // Suppress "never read" warning on the pass-1 placeholder.
                     self.var_usages(index_var, true);
-                    let fn_d_nr = self.fn_value_def(fn_d_nr);
-                    *code = self.named_fn_value(fn_d_nr);
-                    self.data.def_used(fn_d_nr);
-                    self.record_sandbox_fn_ref(fn_d_nr);
-                    self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
-                    // A forward-declared value-returning fn re-resolved on pass 2
-                    // reaches here; same buffer-exclusion as the bare-name path.
-                    let arg_types = self.fn_ref_arg_types(fn_d_nr);
-                    let ret_type = self.fn_value_return(fn_d_nr);
-                    return Type::Function(
-                        arg_types,
-                        Box::new(ret_type),
-                        crate::data::Deps::none(),
-                        self.fn_ref_consts(fn_d_nr),
-                    );
+                    return self.named_function(code, fn_d_nr);
                 }
             }
             // @PLN115 S2 — record this occurrence as a read of the local
@@ -1328,6 +1324,12 @@ impl Parser {
                 self.var_usages(index_var, true);
                 *code = self.store_text_link_place(index_var);
                 t = Type::Text(crate::data::Deps::frame1(index_var));
+                // What the place holds may be absent (`@FR-N-Shape`), unless a guard proved it.
+                if self.vars.may_be_absent(index_var)
+                    && !self.narrowed_non_null.contains(&index_var)
+                {
+                    t = Type::optional(t);
+                }
             } else if let Value::Var(into) = code {
                 let v_nr = self.vars.var(crate::variables::VarName::written(name));
                 if matches!(self.vars.tp(v_nr), Type::Text(_)) {
@@ -1546,19 +1548,7 @@ impl Parser {
             let lib = name.to_string();
             match (fq != u32::MAX).then(|| self.data.def_type(fq)) {
                 Some(DefType::Function) => {
-                    let fq = self.fn_value_def(fq);
-                    *code = self.named_fn_value(fq);
-                    self.data.def_used(fq);
-                    self.record_sandbox_fn_ref(fq);
-                    self.refuse_breaking_fn_value(fq);
-                    let arg_types = self.fn_ref_arg_types(fq);
-                    let ret_type = self.fn_value_return(fq);
-                    t = Type::Function(
-                        arg_types,
-                        Box::new(ret_type),
-                        crate::data::Deps::none(),
-                        self.fn_ref_consts(fq),
-                    );
+                    t = self.named_function(code, fq);
                 }
                 Some(DefType::Generic) => {
                     if !self.first_pass {
@@ -1785,19 +1775,7 @@ impl Parser {
                     // (loft#1829).  As a value the name stands for the member whose
                     // signature the slot expects.
                     match self.overload_as_value(dnr, name) {
-                        Some(member) => {
-                            let member = self.fn_value_def(member);
-                            *code = self.named_fn_value(member);
-                            self.data.def_used(member);
-                            self.record_sandbox_fn_ref(member);
-                            self.refuse_breaking_fn_value(member);
-                            Type::Function(
-                                self.fn_ref_arg_types(member),
-                                Box::new(self.fn_value_return(member)),
-                                crate::data::Deps::none(),
-                                self.fn_ref_consts(member),
-                            )
-                        }
+                        Some(member) => self.named_function(code, member),
                         // Pass 1 leaves it undecided; pass 2 has reported it, and `Never`
                         // keeps the call check from adding a second error for one mistake.
                         None if self.first_pass => Type::Unknown(0),
@@ -1892,19 +1870,7 @@ impl Parser {
                 && matches!(self.data.def_type(fn_d_nr), DefType::Function)
                 && !self.at_binding_name()
             {
-                let fn_d_nr = self.fn_value_def(fn_d_nr);
-                *code = self.named_fn_value(fn_d_nr);
-                self.data.def_used(fn_d_nr);
-                self.record_sandbox_fn_ref(fn_d_nr);
-                self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
-                let arg_types = self.fn_ref_arg_types(fn_d_nr);
-                let ret_type = self.fn_value_return(fn_d_nr);
-                t = Type::Function(
-                    arg_types,
-                    Box::new(ret_type),
-                    crate::data::Deps::none(),
-                    self.fn_ref_consts(fn_d_nr),
-                );
+                t = self.named_function(code, fn_d_nr);
             } else {
                 // @PLN22 Phase 1 — a bare name that is a VARIANT of some enum,
                 // used with no type context, is the "needs qualification" error.
@@ -4545,6 +4511,9 @@ impl Parser {
     /// family's writes on the work text, so that renaming the target is the whole rewrite.
     /// A `for` hole (a loop, not a write), a part naming the work text anywhere but as its
     /// target, and a statement whose destination is not a text variable keep the buffer.
+    /// So does a destination that may be absent: an absent text stays absent (`@FR-E-NullArg`),
+    /// and only the append of the whole value asks — a formatted value is written whatever the
+    /// text holds, which made a text of the value alone (loft#3310).
     /// A `&text` destination (`stack`) takes each write's STACK twin
     /// (`text_calls::refvar_text_stack_variant`, the one home), as every other write
     /// the parser emits on such a target does — the store-text instance of the function
@@ -4573,12 +4542,10 @@ impl Parser {
         if var_nr == u16::MAX || !crate::keys::format_append_enabled() {
             return false;
         }
-        let Value::Block(b) = code.unspan() else {
-            return false;
+        let b = match code.unspan() {
+            Value::Block(b) if b.name == "Formatted string" => b,
+            _ => return false,
         };
-        if b.name != "Formatted string" {
-            return false;
-        }
         let ops = &b.operators;
         let n = ops.len();
         let (work, prefix) = match ops.first().map(Value::unspan) {
@@ -4592,7 +4559,10 @@ impl Parser {
             return false;
         }
         let mut parts = Vec::with_capacity(n);
-        let mut kept: Option<&'static str> = None;
+        let mut kept = self
+            .vars
+            .may_be_absent(var_nr)
+            .then_some("a destination that may be absent");
         for s in &ops[1..n - 1] {
             let Value::Call(d, args) = s.unspan() else {
                 kept = Some("a part that is not a write (a `for` hole)");

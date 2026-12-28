@@ -17,8 +17,12 @@ fn is_set(name: text) -> boolean {
   (env_variable(name) ?? "-") != "-"
 }
 
-// Who answers for a command line.
-pub fn registry() -> el_ask_registry::Registry {
+// Who answers for a command line; one that only looks at the program (`looks_only`) records nothing
+// in the lock that governs it, and nor does one a project's `loft check` started (`LOFT_NO_LOCK_WRITE`).
+pub fn registry(looks_only: boolean = false) -> el_ask_registry::Registry {
+  if looks_only || is_set("LOFT_NO_LOCK_WRITE") {
+    return el_ask_registry::Registry { install: look, advise: advise, kept: el_ask_registry::nothing_kept() };
+  }
   el_ask_registry::Registry { install: install, advise: advise, kept: el_ask_registry::nothing_kept() }
 }
 
@@ -27,6 +31,11 @@ fn install(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept) -> el_ask_reg
     return el_ask_registry::Answer {};
   }
   installed(ask, kept, lil_install::default_options(lil_install::running_version(LOFT_VERSION)))
+}
+
+fn look(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept) -> el_ask_registry::Answer {
+  ask.records = false;
+  install(ask, kept)
 }
 
 // `kept.index`, read at most once from disk and refreshed at most once from the registry in this

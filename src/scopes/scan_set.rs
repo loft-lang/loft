@@ -637,6 +637,14 @@ impl Scopes<'_> {
         // #316 — capture BEFORE put_scope below: an ownership-transition free
         // only applies to a REassignment.
         let was_in_scope = self.var_scope.contains_key(&v);
+        let lifts_in_scope: Vec<u16> = self
+            .lift_viewers
+            .get(&v)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|l| self.var_scope.contains_key(l))
+            .collect();
         // Read before the retirement below clears it: a generator handle moved into a
         // container (loft#1585) is the container's, and its rebind must not free it.
         let handle_moved = self.drop_transferred.contains(&v);
@@ -1984,8 +1992,10 @@ impl Scopes<'_> {
         let outer_hoists = std::mem::take(&mut self.value_hoists);
         // The `_place` temp a compound write binds its place to once (`@FR-E-Asgn-Compound`,
         // `vi[f(1)] += 3`) reads and writes through that place: the element call it binds
-        // addresses the live vector, as the write's own place does.
-        self.place_operand = function.is_place_temp(v) && matches!(value.unspan(), Value::Call(..));
+        // addresses the live vector, as the write's own place does.  So does a `&` link
+        // (`@FR-B-Ref-Write`), and the temp a `-> &T` body holds its answer in.
+        self.place_operand = function.names_a_place(v)
+            || data.def(self.d_nr).returned_ref && function.is_return_tail(v);
         let scanned = self.scan(value, function, data);
         self.place_operand = false;
         // `@FR-H-FreeTwice` — an arm of the value that reads a projection out of a lifted call
@@ -2466,6 +2476,16 @@ impl Scopes<'_> {
                     v_set(v, Value::Null),
                 )
             }));
+        }
+        // `@FR-H-Read` — the let-go below may read a lift that the value computed after it writes
+        // for the first time (`r = if c { make(1) ?? return … }`), a slot nothing has written: such
+        // a lift, in no scope yet, is null from its scope's head.
+        // `LOFT_NO_LET_GO_ENTRY_INIT=1` leaves the read as it was.
+        if transition_free.is_some()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LET_GO_ENTRY_INIT").is_some())
+        {
+            let unwritten = lifts.iter().filter(|l| !lifts_in_scope.contains(l));
+            self.entry_inits.extend(unwritten.copied());
         }
         // #316 — the ownership-transition free runs FIRST: before the dep
         // inits, the hoisted RHS preamble, and the Set itself, so the owned

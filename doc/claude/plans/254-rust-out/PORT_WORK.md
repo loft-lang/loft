@@ -581,10 +581,12 @@ Done: all fifteen unnamed programs under `tests/scripts/` moved to `rules/<chapt
 `loft-suite` with their formal rule in the header (`@FR-C-Only`, `@FR-Path-Inside`, `@FR-B-Copy`,
 `@FR-R-AppendTwin`, `@FR-I-For`, `@FR-Slice-KeyedIter`, `@FR-N-Decl`, `@FR-H-Stride`, `@FR-N-Present`,
 `@FR-Disp-Select`, `@FR-Col-Concat`, `@FR-E-Asgn-Compound`, `@FR-F-Spec`, `@FR-I-Join`) and full
-four-field falsification receipts (`CHANNEL`, `ARMED`, `WITNESS`, `HOLDS`), and the synthetic tracker
-tags in `selfhost/tests/lang_server_test.loft` are assembled at runtime so `scripts_named.py check`,
-`suite_curate.py uncited --check`, `falsify-review.py --check`, `doc_hygiene`, and `index_hygiene` are
-green and all fifteen moved cells pass on both halves.
+four-field falsification receipts (`CHANNEL`, `ARMED`, `WITNESS`, `HOLDS`), the synthetic tracker tags
+in `selfhost/tests/lang_server_test.loft` are assembled at runtime, and the eight missing
+`selfhost/tests/*_test.loft` entries (`components`, `debug_channel`, `debug_wire`, `fmt`, `lang_server`,
+`live_reload`, `program_end`, `serve`) are registered in `tests/selfhost.rs` so `scripts_named.py check`,
+`suite_curate.py uncited --check`, `falsify-review.py --check`, `doc_hygiene`, `index_hygiene`, and
+`cargo test --test selfhost` are green and all fifteen moved cells pass on both halves.
 
 Rows 1 to 6 stand on `refs/keep/next-pass`, joined from `532140acd2`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that

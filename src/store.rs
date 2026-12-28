@@ -6056,24 +6056,74 @@ impl Store {
         res
     }
 
-    #[inline]
-    pub fn append_str(&mut self, record: u32, val: &str) -> u32 {
+    /// `OpSetTextAppend` (`@FR-H-TextAppend`) — write `val` behind the text the slot at
+    /// `(rec, fld)` holds.  The bytes already there are never written, so a view of them stays
+    /// right.  A block without room is left for one with room for twice the text, so building a
+    /// text of n bytes copies O(n) of them; the old block is given back where `release` says that
+    /// no view of it is live.  Null on either side leaves the slot null.
+    pub fn append_str(&mut self, rec: u32, fld: u32, val: &str, release: bool) {
+        if self.is_locked() {
+            // Reported or discarded, as every text write is.
+            self.refill_str(rec, fld, val);
+            return;
+        }
+        if self.text_is_null(rec, fld) {
+            return;
+        }
+        if release && crate::text_null::is_null(val) {
+            self.refill_str(rec, fld, val);
+            return;
+        }
+        if crate::text_null::is_null(val) {
+            self.set_u32_raw(rec, fld, 0);
+            return;
+        }
+        if val.is_empty() {
+            return;
+        }
+        let old = self.get_u32_raw(rec, fld);
+        let len = self.get_u32_raw(old, 4) as usize;
+        let need = len + val.len();
+        let words = self.read::<i32>(old, 0);
+        let mut at = old;
+        if words <= 0 || need + 8 > words as usize * 8 {
+            if self.holds_bytes(val.as_ptr(), val.len()) {
+                let moved_out = val.to_owned();
+                self.append_str(rec, fld, &moved_out, release);
+                return;
+            }
+            let room = ((need * 2 + 15) / 8) as u32;
+            at = if release {
+                self.resize(old, room)
+            } else {
+                let new = self.claim(room);
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        self.ptr.offset(old as isize * 8 + 8),
+                        self.ptr.offset(new as isize * 8 + 8),
+                        len,
+                    );
+                }
+                new
+            };
+            if at != old {
+                self.set_u32_raw(rec, fld, at);
+            }
+        }
         #[cfg(feature = "op-census")]
         crate::op_census::moved(
             self.tap.as_deref(),
             crate::op_census::Moved::Text,
             val.len(),
         );
-        let prev = self.get_u32_raw(record, 4);
-        let result = self.resize(record, (prev as usize + val.len()).div_ceil(8) as u32);
         unsafe {
             std::ptr::copy_nonoverlapping(
                 val.as_ptr(),
-                self.ptr.offset(result as isize * 8 + 8 + prev as isize),
+                self.ptr.offset(at as isize * 8 + 8 + len as isize),
                 val.len(),
             );
         }
-        result
+        self.set_u32_raw(at, 4, need as u32);
     }
 
     #[inline]

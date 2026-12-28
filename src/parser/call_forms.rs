@@ -438,6 +438,11 @@ impl Parser {
                     }
                     return *ret_type;
                 }
+                if matches!(slot_tp.base(), Type::Function(..))
+                    && let Some(tp) = self.try_fn_ref_call(val, name, &[], &[], &[], name_pos)
+                {
+                    return tp;
+                }
             }
             if self.first_pass {
                 let mut def = std::mem::take(&mut self.call_def_name);
@@ -1410,6 +1415,11 @@ impl Parser {
         let Type::Function(param_types, ret_type, _, param_consts) = slot_tp.clone() else {
             return None;
         };
+        let filled =
+            self.fill_held_defaults(v_nr, name, param_types.len(), (list, types), name_pos);
+        let (list, types) = filled
+            .as_ref()
+            .map_or((list, types), |(l, t)| (l.as_slice(), t.as_slice()));
         // `@FR-B-Scope`, asked only once the name is known to BE a fn-ref slot: a name that is
         // no local's falls through to the ordinary call below, where the function's own
         // spelling decides.  The zero-argument twin asks the same question at its own site.
@@ -1766,10 +1776,12 @@ impl Parser {
                     // only the interpreter.  Only genuine by-VALUE
                     // captures (inline-bytes encoding, empty deps) need
                     // the write-back to observe their mutations.
-                    if matches!(
-                        self.data.attr_type(closure_rec_d, aid),
-                        Type::Reference(_, ref deps) if !deps.is_empty()
-                    ) {
+                    // Nor a captured function name (`@FR-L-CapOnce`): its closure is the one the
+                    // variable holds, and given back to it, it had two owners.
+                    let held = self.data.attr_type(closure_rec_d, aid);
+                    if matches!(held.base(), Type::Function(..))
+                        || matches!(held, Type::Reference(_, ref deps) if !deps.is_empty())
+                    {
                         continue;
                     }
                     // The binding may be no variable of THIS scope at all: the lambda being
@@ -2306,7 +2318,10 @@ impl Parser {
                     }
                 },
             ));
+            // `@FR-H-Alloc` — the mint reads the handle it fills (a null one is given a store), so it is
+            // null first: a generic's instance has no preamble that would make it so.
             let mut init_ops = vec![
+                v_set(vdb, self.cl("OpNullRefSentinel", &[])),
                 self.cl("OpDatabase", &[Value::Var(vdb), Value::Int(db_tp)]),
                 v_set(
                     acc_var,

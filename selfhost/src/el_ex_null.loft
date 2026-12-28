@@ -213,6 +213,13 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     if !(el_types::base(d.tp) is TyVector) {
       return coalesce_mismatch(e, vars, d, lhs);
     }
+    // `@FR-N-Coal` (loft#3253): a vector a discharge has already asked about is the value.  (A
+    // list written on the spot never comes here: `built_here`, syntax.loft.)
+    if el_ex_binary::is_never_absent(x.code) {
+      held_v = el_vars::create_unique(vars, "_ncc", lhs);
+      el_vars::set_skip_free(vars, held_v, "build_null_coalesce_default_inner");
+      return ex(x.code, lhs);
+    }
     // A call of a loft function answering through its hidden buffer is held in a `__ncc_N`
     // typed as it (never freed: what it holds is the buffer's), the "ncc" block answering it
     // where present and the default where not.  Any other subject is refused by name.
@@ -354,24 +361,27 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     return ex(el_ir::v_if(present, x.code, d.code), el_types::with_deps(vt, el_types::deps(lhs)));
   }
   // A keyed local (`h ?? []`, `h: hash<E[k]>?`): the collection where it is present
-  // (`coalesce_not_null`'s `OpVectorIsNull`), the default where not.  Any other keyed subject
-  // is refused by name.
+  // (`coalesce_not_null`'s `OpVectorIsNull`), the default where not.
   if keyed_kind(lhs) {
     // A field path (`self.tokens[l].possible ?? []`, a point lookup's field included) is held
     // in a `__ncc_N` viewing it, as a vector field is; the "ncc" block answers it where present.
     // (…and so is a loft function's answer, `pick(c) ?? []`: held in a `__ncc_N` as it comes.)
-    kcall = match el_ir::unspan(x.code) { NdCall { def_nr: kcd } => starts_with(el::def(e, kcd).name, "n_"), _ => false };
-    // (…and a field read through a nullable holder, `a.rooms[0].by_n ?? []` over a `vector<R?>`:
-    // `build_null_coalesce` hoists any subject that is no variable.)
-    kthrough = calls(e, el_ir::unspan(x.code), "OpGetField") && place_root(e, el_ir::unspan(x.code)) >= 0;
-    if !(el_ir::unspan(x.code) is NdVar) && (field_path(e, x.code) || keyed_field_read(e, x.code) || kcall || kthrough || el_ir::unspan(x.code) is NdTupleGet) {
+    kcall = match el_ir::unspan(x.code) { NdCall { def_nr: kcd } => starts_with(el::def(e, kcd).name, "n_"), NdCallRef => true, _ => false };
+    // `build_null_coalesce` hoists any subject that is no variable: a call through a function
+    // value (`p(a) ?? …`), a checked one (`f(a)! ?? …`), a field read through a nullable holder.
+    if !(el_ir::unspan(x.code) is NdVar) {
       if !el_types::is_equal(e, el_types::without_deps(lhs), el_types::without_deps(el_types::base(d.tp))) {
         return coalesce_mismatch(e, vars, d, lhs);
       }
+      kdc = hand_over_discharged(vars, d.code, view: len(el_types::deps(lhs)) > 0);
       kheld = el_vars::create_unique(vars, "_ncc", lhs);
       // Handed off, never freed here: the consumer releases the store, and a holder freed at the
       // block's exit would be freed before that consumer reads it (`@FR-H-FreeAll`).
       el_vars::set_skip_free(vars, kheld, "build_null_coalesce_default_inner");
+      // A collection present by its form (`f()! ?? g()`) is the value itself (`@FR-N-Coal`).
+      if el_ex_binary::is_never_absent(x.code) {
+        return ex(x.code, lhs);
+      }
       // (`build_null_coalesce_default_inner` marks a keyed hoist `skip_free` and only that: its
       // null init mints no store because a skip-free `__ncc_N` is an overwritten view
       // (`keyed_null_mints`), not because it is an inline ref.)
@@ -383,24 +393,21 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       kh = ir::NdVar { n: kheld };
       kpresent = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [kh])]);
       // A call default of the viewing join gets its home (`join-arm-owner`).
-      kdf = if len(el_types::deps(lhs)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, lhs) } else { d.code };
+      kdf = if len(el_types::deps(lhs)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, lhs) } else { kdc };
       return ex(el_ir::v_block([el_ir::v_set(kheld, if kcall { x.code } else { nullable_arith(e, x.code, true) }), el_ir::v_if(kpresent, kh, kdf)], lhs, "ncc"), lhs);
-    }
-    if !(el_ir::unspan(x.code) is NdVar) {
-      el::refuse(e, "a keyed `??` on something other than a local");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if !el_types::is_equal(e, el_types::without_deps(lhs), el_types::without_deps(el_types::base(d.tp))) {
       return coalesce_mismatch(e, vars, d, lhs);
     }
     kt = el_types::with_deps(el_types::without_deps(lhs), el_types::deps(lhs));
+    kdo = hand_over_discharged(vars, d.code, view: len(el_types::deps(kt)) > 0);
     if e.first_pass {
       return ex(ir::NdNull, kt);
     }
     kp = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [x.code])]);
     // `materialise_owned_call` (loft#1019, `joined_heap_value`): the join is a VIEW of the local,
     // so a call default gets a home in this frame (`join-arm-owner`), freed at scope exit.
-    kd = if len(el_types::deps(kt)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, kt) } else { d.code };
+    kd = if len(el_types::deps(kt)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, kt) } else { kdo };
     return ex(el_ir::v_if(kp, x.code, kd), kt);
   }
   // `@FR-T-Absent`: a tuple subject (stack `TyTuple`, or an element read unboxed to one) is
@@ -1379,6 +1386,49 @@ fn tuple_default_node(e: el::El, t: ir::TypeT) -> ir::Node? {
   null
 }
 
+// `done`, a compound assignment to a place, behind the halt of `present`, the read of that place
+// through `!` (`postfix`'s "ncr" block): the place is tested where it stands, through the `__place_N`
+// that `done` binds first where its addressing calls something, so it is addressed once.
+pub fn halts_before(e: el::El, vars: el_vars::Vars, present: Ex, done: ir::Node) -> ir::Node {
+  read = match present.code { NdBlock { block } => if block[0].name == "ncr" { block[0].operators } else { [] }, _ => [] };
+  if len(read) < 2 {
+    return done;
+  }
+  test = read[len(read) - 2]!;
+  parts: vector<ir::Node> = match done { NdInsert { items } => items, _ => [done] };
+  bound = 0;
+  place = -1;
+  for p in parts {
+    pv = match el_ir::unspan(p) { NdSet { var } => var, _ => -1 };
+    if pv < 0 || !el_vars::label(vars, pv).contains("_place_") { break; }
+    place = pv;
+    bound += 1;
+  }
+  match read[0]! {
+    NdSet { var: held, inner: at } => {
+      where = at;
+      if place >= 0 && (struct_ref(e, el_types::base(present.tp)) >= 0 || el_types::struct_enum_def(el_types::base(present.tp)) >= 0) {
+        // (A record's `__place_N` is the record, any other value's the holder it is read from.)
+        where = ir::NdVar { n: place };
+      } else {
+        match el_ir::unspan(at) {
+          NdCall { def_nr, args } => if place >= 0 && len(args) > 0 {
+            where = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: place }] + args[1..] };
+          },
+          _ => {}
+        }
+      }
+      if el_ex_into::any_user_call(e, [where]) {
+        el::refuse(e, "a compound assignment through a `!` on a place whose addressing calls something");
+        return done;
+      }
+      test = el_ir::replace_subtree(test, ir::NdVar { n: held }, where);
+    },
+    _ => {}
+  }
+  ir::NdInsert { items: parts[..bound] + [test] + parts[bound..] }
+}
+
 // The postfix discharges of a nullable scalar (`handle_default_fallback`, `handle_present`):
 // `x?` is `x ?? <the type's default>` — the default of the SUBJECT's type (`@FR-N-Default`,
 // @PLN116), not of the type the chain the `?` continues is read against
@@ -1667,8 +1717,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this
     // function made before its body is done already reads it as handing its argument back.
     bt1 = ncr_type(e, x.code, b, held1);
-    if record || el_convert::struct_enum(b) || b is TyVector {
-      ops1: vector<ir::Node> = if held1 >= 0 { [x.code, ir::NdVar { n: held1 }] } else { [x.code] };
+    if record || el_convert::struct_enum(b) || b is TyVector || keyed_kind(b) {
+      ops1: vector<ir::Node> = if held1 >= 0 && keyed_kind(b) { [el_ir::v_set(held1, x.code), ir::NdVar { n: held1 }] } else if held1 >= 0 { [x.code, ir::NdVar { n: held1 }] } else { [x.code] };
       return ex(el_ir::v_block(ops1, bt1, "ncr"), bt1);
     }
     return ex(ir::NdNull, bt1);
@@ -1753,6 +1803,58 @@ pub fn ncr_temp(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::TypeT)
     return w;
   }
   el_vars::create_unique(vars, "ncr", b)
+}
+
+// `@FR-H-Move` (loft#3252) — `f(2)!` as an arm of a `??` that borrows nothing is `f(2)`'s answer,
+// checked: a keyed collection of its own, which the `??` hands to whatever takes its value.  The
+// owner the `!` holds it in (`ncr_temp`) then releases nothing: a local of the block takes its
+// place.  Owned by both, the collection was released twice.  In a `??` that is a `view` of
+// something, an owner stays one; a `!` of a call that answers its argument is no owner in either.
+fn hand_over_discharged(vars: el_vars::Vars, arm: ir::Node, view: boolean) -> ir::Node {
+  if env_variable("LOFT_NO_KEYED_DISCHARGE_MOVE") != null {
+    return arm;
+  }
+  match el_ir::unspan(arm) {
+    NdIf { cond, t, f } => el_ir::v_if(cond, hand_over_discharged(vars, t, view), hand_over_discharged(vars, f, view)),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 0 {
+        return arm;
+      }
+      bt = block[0].result[0] ?? ir::TyVoid;
+      free_t = if view { bt } else { el_types::without_deps(bt) };
+      if !view && block[0].name == "join-arm-owner" {
+        // The buffer `g(3)` got because the `!` beside it had an owner
+        // (`if c { f(2)! } else { g(3) }`): none has one now.
+        match el_ir::unspan(ops[0]!) {
+          NdSet { var, inner } => {
+            el_vars::set_skip_free(vars, var, "hand_over_discharged");
+            return inner;
+          },
+          _ => { return arm; }
+        }
+      }
+      if block[0].name != "ncr" {
+        return el_ir::v_block(ops[..-1] + [hand_over_discharged(vars, ops[-1]!, view)], free_t, block[0].name);
+      }
+      // A local of the block, never the frame's owner: whoever takes the value releases it, and its
+      // null start mints no collection.
+      w = match el_ir::unspan(ops[-1]!) { NdVar { n } => n, _ => -1 };
+      held = match el_ir::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
+      ds = el_types::deps(bt);
+      if w >= 0 && held == w && !(view && len([for dw in ds if dw != w { dw }]) == 0) {
+        tmp = w;
+        if len(ds) == 1 && ds[0]! == w {
+          tmp = el_vars::create_unique(vars, "ncr", el_types::without_deps(bt));
+          ops = [for op in ops { el_ex_base::rename_var(op, w, tmp) }];
+        }
+        el_vars::set_skip_free(vars, tmp, "hand_over_discharged");
+        el_vars::mark_inline(vars, tmp, "hand_over_discharged");
+      }
+      el_ir::v_block(ops, free_t, "ncr")
+    },
+    _ => arm
+  }
 }
 
 // The work-ref a discharged keyed call (`f()![k]`) is held in, or -1 (`container_dep`).

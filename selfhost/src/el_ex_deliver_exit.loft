@@ -713,6 +713,12 @@ pub fn leaves_on_every_path(v: ir::Node) -> boolean {
   }
 }
 
+pub fn returns_in(n: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  returns_of(n, out);
+  out
+}
+
 // Every `return` value of `n`, in source order.
 fn returns_of(n: ir::Node, out: vector<ir::Node>) {
   // (Every node, as Rust's `Value::walk` visits them: a `return` met inside an assignment's

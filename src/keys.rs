@@ -1590,6 +1590,16 @@ pub fn pure_reuse_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PURE_REUSE"))
 }
 
+/// `o.s += t` writes only `t`, behind the text the field holds (`@FR-H-TextAppend`,
+/// `scopes::text_append`) — **DEFAULT ON**.  Opt OUT with `LOFT_NO_TEXT_APPEND` (read at the
+/// scope pass): the whole text is read, appended to and written back, the before-half of the
+/// A/B and the first bisect step for a wrong text after such an append.
+#[must_use]
+pub fn text_append_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_TEXT_APPEND"))
+}
+
 /// `LOFT_NO_BOUND_APPEND=1` — `k = f(…); …; dst += k` keeps the bind and the copy
 /// (`@FR-R-BoundAppend` off): the first bisect step for a wrong length or content of a vector
 /// built by appending call results bound first.

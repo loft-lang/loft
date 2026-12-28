@@ -1703,7 +1703,7 @@ impl Parser {
         {
             Type::Unknown(0)
         } else {
-            Self::arm_expectation(result_type)
+            self.arm_expectation(result_type)
         }
     }
 
