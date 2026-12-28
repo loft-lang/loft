@@ -322,7 +322,9 @@ pub(crate) fn named_assets(program_dir: &Path, c: &str) -> Vec<(String, PathBuf,
     }
     let of_the_build = |rel: &str| {
         let name = rel.rsplit('/').next().unwrap_or(rel);
-        name == "loft.toml" || name == "loft.lock" || name.ends_with(".loft")
+        name == "loft.toml"
+            || name == "loft.lock"
+            || name.rsplit_once('.').is_some_and(|(_, ext)| ext == "loft")
     };
     // A constant of the program names a file by its path relative to the program, or by that
     // path's tail after a directory built at run time (`"{dir}/theme.json"` leaves `/theme.json`).
