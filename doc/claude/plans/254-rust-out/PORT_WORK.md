@@ -39,6 +39,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 4 | [No test is left out](#4-no-test-is-left-out) | five programs are not checked, or listed as failing |
 | 5 | [Four older programs](#5-four-older-programs-the-port-answers-otherwise) | the port answers otherwise than Rust, and nothing lists them |
+| 6 | [A link parameter appended](#6-a-link-parameter-appended-to-a-list-in-a-field) | loft#3318: the port refuses what Rust takes |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -479,6 +480,15 @@ They stand in the suite's `attic/scripts`, the Rust loft runs each of them right
 elaborator and the middle step: other hands have those.
 
 **Done when** each passes both halves and has a cell in the suite's `rules/` where none covers it yet.
+
+### 6. A link parameter appended to a list in a field
+
+loft#3318: `k.all += [x]` with `x: &Spot` is refused by `selfhost/src/el_ex_append.loft` ("a vector item of
+another type than the field's"), where the Rust appends a copy.  Claim it first.  Look at both refusals in
+that file, and at the other places that take an element: `+=` of a list literal with several items, a
+`sorted`, `index` or `hash` in a field, and a record literal's list.
+
+**Done when** the program of the issue answers as Rust on both halves and is a cell in the suite.
 
 An issue goes by age: take the oldest one you hold first, and file what you find on the way without
 claiming it, unless the same commit cures it.
