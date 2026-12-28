@@ -769,7 +769,8 @@ struct Scopes<'s> {
     /// loft#2578 — the call `scan_args` enters next is the PLACE of a write, or a projection
     /// of one (`scan_args::place_operand`): it addresses the live vector, so
     /// `copy_written_vector_operands` leaves it in place.  Taken at `scan_args`' entry, so it
-    /// reaches that one call and no call inside it.
+    /// reaches that one call and no call inside it.  Set over a branch, a block or a `return` it
+    /// goes to the value that node answers (`scan_inner`), and to nothing else in it.
     place_operand: bool,
     /// loft#854 — the whole-function half of the ownership oracle, computed once
     /// for `d_nr` instead of once per question.

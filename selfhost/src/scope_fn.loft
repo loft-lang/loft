@@ -340,6 +340,19 @@ pub fn is_place_temp(f: ir::Function, v: integer) -> boolean {
   is_compiler_generated(f, v) && fn_label(f, v).starts_with("__place_")
 }
 
+// `@FR-B-Ref-Write` — is `v` bound to a PLACE, which a write through `v` must reach: a `&` link
+// the author wrote, the temp that carries a place to a `&` parameter, or a hoisted write place?
+// What it is bound to is then never read out of a copy.
+pub fn names_a_place(f: ir::Function, v: integer) -> boolean {
+  x = f.variables[v] ?? return false;
+  is_place_temp(f, v) || x.amp_link || x.amp_container_link || x.place_argument_link || is_place_link(f, v)
+}
+
+// The temp the elaborator holds a body's tail value in while the body's releases run.
+pub fn is_return_tail(f: ir::Function, v: integer) -> boolean {
+  is_compiler_generated(f, v) && fn_label(f, v).starts_with("__ret_tail_")
+}
+
 // `None` as -1.
 pub fn rebind_orig(f: ir::Function, v: integer) -> integer {
   x = f.variables[v];

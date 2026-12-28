@@ -352,6 +352,9 @@ impl Scopes<'_> {
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn scan_inner(&mut self, val: &Value, function: &mut Function, data: &Data) -> Value {
+        // `@FR-B-Ref-Write` — a place is the place of whatever answers it: the mark goes on to
+        // the arms of a branch, the tail of a block and the operand of a `return`.
+        let is_place = !matches!(val, Value::Call(..)) && std::mem::take(&mut self.place_operand);
         match val {
             // @PLN239 P4 S5 — a bound move's let-go (`variants::LET_GO`): the local handed its
             // store to the callee and lets it go with a bare null, which releases nothing in
@@ -568,7 +571,7 @@ impl Scopes<'_> {
                 self.pre_arm_loop_literal_buffers(lp, function, data);
                 self.pre_make_loop_arm_lifts(lp, function, data);
                 self.pre_home_loop_text_tails(lp, function);
-                let ls = self.convert(lp, function, data, false);
+                let ls = self.convert(lp, function, data, false, false);
                 // A local owned on entry to the loop AND at the end of its body is owned after
                 // it, whether the body ran no passes or many, so it keeps its entry — at the
                 // depth it had on entry.  Dropped for a body that REBOUND it (a changed depth),
@@ -601,7 +604,9 @@ impl Scopes<'_> {
                     var_size: 0,
                 }))
             }
-            Value::If(test, t_val, f_val) => self.scan_if(test, t_val, f_val, function, data),
+            Value::If(test, t_val, f_val) => {
+                self.scan_if(test, t_val, f_val, function, data, is_place)
+            }
             Value::Break(lv) => {
                 let mut ls = self.get_free_vars(
                     function,
@@ -639,6 +644,8 @@ impl Scopes<'_> {
             Value::Return(v) => {
                 let here = self.store_flow.at_return(self.returns_seen, v);
                 self.returns_seen += 1;
+                // `@FR-B-RefType-Return` — a `-> &T` function answers the place itself.
+                self.place_operand = data.def(self.d_nr).returned_ref;
                 let expr = self.scan(v, function, data);
                 let outer = std::mem::replace(&mut self.flow_here, here);
                 let ls = self.free_vars(
@@ -857,7 +864,13 @@ impl Scopes<'_> {
                 if let Some(w) = hoisted_ref {
                     self.var_scope.insert(w, scope);
                 }
-                let mut ls = self.convert(bl, function, data, is_body_return);
+                let mut ls = self.convert(
+                    bl,
+                    function,
+                    data,
+                    is_body_return,
+                    is_place || is_body_return && data.def(self.d_nr).returned_ref,
+                );
                 if is_read {
                     self.read_blocks.pop();
                 }
@@ -1208,7 +1221,12 @@ impl Scopes<'_> {
                 }
             }
             Value::Insert(ops) => {
-                Value::Insert(ops.iter().map(|v| self.scan(v, function, data)).collect())
+                let mut out = Vec::with_capacity(ops.len());
+                for (i, v) in ops.iter().enumerate() {
+                    self.place_operand = is_place && i + 1 == ops.len();
+                    out.push(self.scan(v, function, data));
+                }
+                Value::Insert(out)
             }
             Value::Drop(inner) => {
                 let mut opened = super::args::opened_value_call(inner);
@@ -1333,6 +1351,7 @@ impl Scopes<'_> {
             ),
             Value::Yield(inner) => Value::Yield(Box::new(self.scan(inner, function, data))),
             Value::Span(b) => {
+                self.place_operand = is_place;
                 let scanned = self.scan(&b.1, function, data);
                 // When scanning lifts an inline struct-returning-call argument, the
                 // result is `Insert([Set(__lift_N, …), final])` — a statement sequence

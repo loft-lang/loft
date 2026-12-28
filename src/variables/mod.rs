@@ -7700,6 +7700,24 @@ impl Function {
         self.is_compiler_generated(v) && self.label(v).starts_with("__place_")
     }
 
+    /// `@FR-B-Ref-Write` — is `v` bound to a PLACE, which a write through `v` must reach: a `&`
+    /// link the author wrote, the temp that carries a place to a `&` parameter, or a hoisted
+    /// write place?  What it is bound to is then never read out of a copy.
+    #[must_use]
+    pub fn names_a_place(&self, v: u16) -> bool {
+        self.is_place_temp(v)
+            || self.is_amp_link(v)
+            || self.is_amp_container_link(v)
+            || self.is_place_argument_link(v)
+            || (!self.is_argument(v) && matches!(self.tp(v).base(), Type::RefVar(_)))
+    }
+
+    /// The temp the parser holds a body's tail value in while the body's releases run.
+    #[must_use]
+    pub fn is_return_tail(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && self.label(v).starts_with("__ret_tail_")
+    }
+
     /// `@FR-T-Record` — does tuple variable `v`'s frame slot OWN its `text` members — each the
     /// tuple's own `String`, as a text local is?  A tuple the AUTHOR named and that is not a
     /// parameter does (`data::TUPLE_LOCAL_TEXT_OWNED`).  A by-value parameter borrows its

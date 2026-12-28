@@ -244,6 +244,7 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
         is_return: bool,
+        is_place: bool,
     ) -> Vec<Value> {
         let mut ls = Vec::new();
         // Releases owed at the END of the current statement: a statement's own parts arrive
@@ -371,6 +372,7 @@ impl Scopes<'_> {
                     _ => None,
                 }),
             );
+            self.place_operand = is_place && i + 1 == bl.operators.len();
             let sv = self.scan(v, function, data);
             self.pending_fkeep = outer_fkeep;
             self.keep_build_target = outer_target;

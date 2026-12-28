@@ -773,6 +773,12 @@ text that a closure writes crashed (#3308).
 **A formatted value added to an absent text leaves it absent.**  `t: text? = null; t += "{n}"` gave
 the number alone, where `t += "x"` and `t = t + "{n}"` gave null (#3310).
 
+**A `&` link reaches the list it names, whatever its index does.**  `p = &rows[f(0)]` was a link
+into a copy where `f` is a function value, or a function that writes `rows`: what you wrote through
+`p` was lost.  The same held for an argument taken by `&` and for a function that answers `-> &T`
+(#3305).  With a statement or a record literal inside the index, `p` was a plain copy, and a copy
+made in there was a link that changed the list it came from (#3315).
+
 **A link to a text field can be written with its type.**  `l: &text = &row.name` was refused with
 `Expect token ;`.  A link to a `text?` keeps its `?`, so a null stored through it no longer warns
 (#3311).
