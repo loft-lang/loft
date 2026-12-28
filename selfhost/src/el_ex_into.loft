@@ -3308,7 +3308,7 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
     return code;
   }
   if vars != null && el_ex_link::call_returns_enum_slot(e, vars, code) {
-    named_c = el_vars::work_ref(vars!, el_types::without_deps(el_types::base(tp)));
+    named_c = el_vars::work_ref(vars!, el_types::base(tp));
     el_vars::set_skip_free(vars!, named_c, "enum_slot_read");
     el_vars::mark_inline(vars!, named_c, "enum_slot_read");
     absent_c = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: named_c }]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: named_c }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
@@ -4204,6 +4204,11 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // `@FR-D-Enum`: an omitted BARE enum field takes the variant its enum defaults to.
   omitted_enum = match ft { TyEnum { n: oen } => if (at.value[0] ?? ir::NdNull) is NdNull && el_default::declared_enum(e, oen) { oen } else { -1 }, _ => -1 };
   omitted_variant = if omitted_enum >= 0 { el_default::default_variant(e, omitted_enum) } else { -1 };
+  // (An omitted struct-enum `E?` field is its four-byte child slot holding no record,
+  // out of line or not: `OpSetInt4(r, pos, 0)`.)
+  if ft is TyOptional && match el_types::base(ft) { TyEnum { is_ref } => is_ref, _ => false } && base == 0 && (at.value[0] ?? ir::NdNull) is NdNull {
+    return [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }])];
+  }
   // An omitted out-of-line field holds its default as its child, and one with none no child:
   // `OpSetChildRec` of the null sentinel.
   if el_schema::out_of_line(e, d, a) && !(omitted_enum >= 0 && omitted_variant < 0) {
@@ -4228,11 +4233,6 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // discriminant 0.
   if is_nullable_wrapper(e, ft) {
     return [];
-  }
-  // (…and an omitted struct-enum `E?` field is its four-byte child slot holding no record:
-  // `OpSetInt4(r, pos, 0)`.)
-  if ft is TyOptional && match el_types::base(ft) { TyEnum { is_ref } => is_ref, _ => false } && base == 0 && (at.value[0] ?? ir::NdNull) is NdNull {
-    return [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }])];
   }
   if el_types::is_collection(ft) {
     z = el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]);

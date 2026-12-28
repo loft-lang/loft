@@ -1881,7 +1881,8 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
   }
   ux = el_ir::unspan(x);
   if el_ex_link::call_returns_enum_slot(e, vars, ux) {
-    w_es = el_vars::work_ref(vars, el_types::without_deps(vb));
+    // (Typed as the call is, with what it borrows: a borrow lives in the test's own block.)
+    w_es = el_vars::work_ref(vars, vb);
     el_vars::set_skip_free(vars, w_es, "enum_null_test");
     el_vars::mark_inline(vars, w_es, "enum_null_test");
     w_empty = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: w_es }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);

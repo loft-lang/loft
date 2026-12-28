@@ -799,6 +799,15 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             irc_w = el_types::deps(v.tp)[0] ?? -1;
             irc_buf = vector_buffer(e, vars);
             irc_ba = attr_nr(el::def(e, e.context), "__retbuf");
+            irc_row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+            if irc_w >= 0 && irc_buf >= 0 && irc_ba >= 0 && irc_row >= 0 && !(result is TyOptional) {
+              // (The record is copied into a work ref of its own and the list out of that: the
+              // buffer is filled, never minted over, so a caller may hand in the place itself.)
+              irc_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [irc_buf]);
+              e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::without_deps(el_types::base(el::def(e, e.context).returned[0] ?? result)), [irc_ba])];
+              irc_b = ir::NdVar { n: irc_buf };
+              return ex(ir::NdReturn { inner: el_ir::v_block(copy_view_into(e, irc_b, v.code, irc_row) + [irc_b], irc_own, "one_buffer_vec_copy") }, ir::TyNever);
+            }
             if irc_w >= 0 && irc_buf >= 0 && irc_ba >= 0 {
               el_trace::retpromo(e, vars, irc_w, "Bind");
               irc_ret = el::def(e, e.context).returned[0] ?? result;

@@ -760,7 +760,8 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 // A literal has no code yet on this pass; it is one by its type, which borrows nothing.
 fn owned_join_ahead(e: el::El, vars: el_vars::Vars, held: integer, d: Ex, tp: ir::TypeT) -> ir::Node {
   fresh = match el_ir::unspan(d.code) {
-    NdNull => d.tp is TyNull || len(el_types::deps(d.tp)) == 0,
+    // (So is an inner `??` no bind takes: its type borrows its own holder, an owned join.)
+    NdNull => d.tp is TyNull || len([for dd in el_types::deps(d.tp) if !el_vars::is_owned_join(vars, dd) { 1 }]) == 0,
     NdInsert { items: _ } => true,
     _ => default_is_owned(e, vars, d.code)
   };
