@@ -1533,6 +1533,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         return ex(ir::NdInsert { items: el_ex_into::clear_vector_at(e, vars, rd_place, pb) + [el::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: -1 }])] }, ir::TyVoid);
       }
     }
+    if op == "=" && struct_ref(e, pb) >= 0 && struct_ref(e, el_types::base(x.tp)) >= 0 {
+      rd_place = el_ir::unspan(record_place_turn(e, vars, rd_place, x));
+    }
     // A record into a vector's record element is copied into the element (`copy_ref`), whatever
     // the index proves: the place is the element read (`OpGetVector`), a record there or a fault.
     // A literal is written field by field into the element instead: refused below.
@@ -1890,6 +1893,9 @@ fn lift_index_temps_where(e: el::El, vars: el_vars::Vars, chain: ir::Node, val: 
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if projection_op(nm) && len(args) > 0 {
+        // Where the element read takes its index; a `!` and a linked element type read by other
+        // operators than a plain element does.
+        index_at = if nm == "OpGetVector" || nm == "OpGetVectorNullable" { 2 } else if nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 1 } else { 0 };
         first = lift_index_temps_where(e, vars, args[0]!, val);
         if first == null {
           return null;
@@ -1901,7 +1907,7 @@ fn lift_index_temps_where(e: el::El, vars: el_vars::Vars, chain: ir::Node, val: 
             out += [a];
             continue;
           }
-          if !(nm == "OpGetVector" && k == 2) {
+          if k != index_at {
             return null;
           }
           t = el_vars::create_unique(vars, "_index", ir::TyInteger { spec: i32_spec() });
@@ -2695,8 +2701,9 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   }
   covers = !in_place && calls(e, place, "OpGetField") && covers_a_capture(e, vars, rd);
   has_proj = !covers && aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
-  in_place_dest = in_place || (calls(e, place, "OpGetField") && !covers) || builds_into_element(e, vars, place, rd);
-  if !in_place_dest && !covers && !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef")) {
+  // (A place that runs code is addressed once: the literal is built apart for it, `is_repeatable_place`.)
+  in_place_dest = in_place || (calls(e, place, "OpGetField") && !covers && el_ex_name::repeatable_place(e, place)) || builds_into_element(e, vars, place, rd);
+  if !in_place_dest && !covers && !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || calls(e, place, "OpGetField")) {
     el::refuse(e, "a record literal written into a field or an element: a place it is built apart for");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2744,7 +2751,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     if el_types::is_unknown(rec2.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    return ex(el::cl(e, "OpCopyRecord", [rec2.code, place, ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid);
+    return ex(el::cl(e, "OpCopyRecord", [rec2.code, record_place_turn(e, vars, place, rec2), ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid);
   }
   if has_proj {
     place_literal_route(e, vars, place, rhs, "", notes: if len(lnotes) == 0 { "" } else { ";{lnotes.join(",")}" });
@@ -2770,7 +2777,8 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   if len(lstage) > 0 {
     rcode = match rec.code { NdBlock { block: ob } => { obl = ob[0]; obl.operators = lstage + obl.operators; ir::NdBlock { block: [obl] } }, _ => rec.code };
   }
-  ex(el::cl(e, "OpCopyRecord", [rcode, place, ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid)
+  // (Built apart, the literal is a record written into the place: the place's turn comes first.)
+  ex(el::cl(e, "OpCopyRecord", [rcode, record_place_turn(e, vars, place, ex(rcode, rec.tp)), ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid)
 }
 
 struct DisplacedClosure {
