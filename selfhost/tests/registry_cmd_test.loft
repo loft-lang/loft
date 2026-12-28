@@ -12,6 +12,7 @@ use lil_registry_cmd;
 use lil_registry_cache;
 use lil_install;
 use lil_integrity;
+use lil_lock;
 use lil_manifest;
 use lil_advisory;
 use lil_auto_install;
@@ -251,6 +252,24 @@ fn test_a_manifest_is_read_in_every_shape_a_dependency_has() {
   got = [for d in m.dependencies { "{d.name}|{lil_manifest::path_of(d.value)}|{lil_manifest::range_of(d.value)}" }];
   assert(got == ["a||^0.1", "b|../b|>=0.2", "c|/c|1.0", "d||0.3"], got.join(" "));
   assert(lil_manifest::read("[package]\nversion = \"1\"\n").name == "", "a missing name is missing");
+  libs = lil_manifest::read("[native]\ncomponent = \"net\"\nruntime-libs = \"libGL.so.1, libasound.so.2\"\n").runtime_libs;
+  assert(libs == ["libGL.so.1", "libasound.so.2"], "{libs}");
+  assert(len(m.runtime_libs) == 0, "none is none");
+}
+
+fn test_a_report_names_what_was_brought_and_what_was_there() {
+  s = lil_install::report_text(lil_install::Report { installed: ["crypto 0.1.0"], there: ["web 0.1.0"] });
+  assert(s == "Installed:\n  crypto 0.1.0\nAlready cached (skipped):\n  web 0.1.0\n2 package(s) total\n", s);
+  s = lil_install::report_text(lil_install::Report {});
+  assert(s == "Nothing to do.\n", s);
+}
+
+fn test_a_project_without_a_lock_has_all_it_declares_to_bring() {
+  m = lil_manifest::read("[dependencies]\na = \"*\"\nb = \">=2\"\nc = {{ path = \"../c\" }}\n");
+  none = lil_install::read_lock("{temp_dir() ?? "."}/loft-no-such-directory/loft.lock");
+  assert(none.problem == "" && len(none.packages) == 0, "no lock is an empty one: {none.problem}");
+  got = [for w in lil_registry_cmd::worklist(lil_lock::Lock {}, m) { "{w.name}|{w.held}" }];
+  assert(got == ["a|", "b|"], got.join(" "));
 }
 
 fn test_a_declaration_keeps_the_rest_of_the_manifest() {

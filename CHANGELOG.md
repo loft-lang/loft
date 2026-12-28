@@ -27,6 +27,12 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
+`12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
+digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` still answers the nearest `float`;
+`as_long()` answers null when no `integer` holds the number, where it answered the largest one.
+`{v}`, which shows the variant and its fields, shows one field more, `digits` (loft#3359).
+
 **A built page carries only the files the program names.**  A page (`--html`), an Android app and an ESP
 app took `loft.toml` along with every program, and the program's source when it logged a line or held an
 `assert`; a file that `loft.toml` names could follow.  They now go in only when the program names them itself,
@@ -1175,6 +1181,14 @@ call answered (`s2 = if p { s1 } else { outer }; s2`) (#3254).
 
 **A closure over a record read out of a tuple.**  `t = (made(4), 1); k = t.0; g = fn() -> integer { k.n };`
 stopped with "a store was freed twice" (#3074).
+
+**A part of a tuple inside a tuple binds as a copy.**  After `t = ((L { n: 3 }, 2), 1); k = t.0.0;`
+a write `k.n = 9` changed `t` as well, and so did one through `m = t.0` or `(m, z) = t`; an unpacked call
+in a loop could stop with "a store was freed twice".  To write into the tuple, name the place:
+`t.0.0.n = 9;` (#3129).
+
+**A tuple read off a call runs the call once.**  `m = made(4).t;`, `made(4).0` of a tuple in a tuple and
+`v[next()]!.t` ran the function once for every member of the tuple, with nothing said (#3339).
 
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing

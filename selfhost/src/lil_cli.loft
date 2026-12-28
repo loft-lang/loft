@@ -49,6 +49,7 @@ use test_target;
 use lang_server;
 use lil_dap;
 use lil_interactive;
+use loft_root;
 use loft_version::LOFT_VERSION;
 
 fn is_output_path(s: text) -> boolean {
@@ -60,39 +61,15 @@ fn env_on(name: text) -> boolean {
   v == "1" || v == "true"
 }
 
-// Climb from `start` up to 8 parents looking for `<root>/default/01_code.loft`.  An installed loft is
-// `<prefix>/bin/loft` and has `default/`, `src/c/` and `index/` in `<prefix>/share/loft`.
-fn find_repo_root_from(start: text) -> text {
-  cur = lil_test_run::canonical_path(start);
-  for _ in 0..8 {
-    if cur == "" {
-      break;
-    }
-    shared = if cur == "/" { "/share/loft" } else { "{cur}/share/loft" };
-    if exists("{shared}/default/01_code.loft") {
-      return shared;
-    }
-    d0 = if cur == "/" { "/default/01_code.loft" } else { "{cur}/default/01_code.loft" };
-    if exists(d0) {
-      return cur;
-    }
-    if cur == "/" {
-      break;
-    }
-    cur = lil_test_run::parent_dir(cur);
-  }
-  ""
-}
-
 pub fn discover_loft_root(path_dir: text, path_given: boolean) -> text {
   if path_given {
     return lil_test_run::canonical_path(path_dir);
   }
-  by_exe = find_repo_root_from(program_directory());
+  by_exe = loft_root::above(lil_test_run::canonical_path(program_directory()));
   if by_exe != "" {
     return by_exe;
   }
-  by_pwd = find_repo_root_from(env_variable("PWD") ?? ".");
+  by_pwd = loft_root::above(lil_test_run::canonical_path(env_variable("PWD") ?? "."));
   if by_pwd != "" {
     return by_pwd;
   }
@@ -110,7 +87,7 @@ pub fn resolve_runtime_dir(root: text) -> text {
   if root != "" && exists("{root}/src/c/loft_rt.h") {
     return "{root}/src/c";
   }
-  by_exe = find_repo_root_from(program_directory());
+  by_exe = loft_root::above(lil_test_run::canonical_path(program_directory()));
   if by_exe != "" && exists("{by_exe}/src/c/loft_rt.h") {
     return "{by_exe}/src/c";
   }

@@ -1855,6 +1855,7 @@ static void loft_jv_exact(loft_cx *cx, loft_text *out, const loft_jv *v) {
     case LOFT_JV_BOOL: loft_push_cstr(cx, out, v->b ? "true" : "false"); return;
     case LOFT_JV_INT: loft_push_i64(cx, out, v->i); return;
     case LOFT_JV_NUMBER: {
+        if (v->s.len) { loft_text_append(cx, out, loft_view(cx, &v->s)); return; }
         if (!isfinite(v->n)) { loft_push_cstr(cx, out, "null"); return; }
         size_t from = out->len;
         loft_push_shortest(cx, out, v->n, 0);

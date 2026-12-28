@@ -35,8 +35,9 @@ typedef struct loft_jv {
     int b;
     double n;
     int64_t i;
-    loft_text s;          /* a string, an identifier, a constructor's tag */
-    size_t off;           /* a constructor's tag offset */
+    loft_text s;          /* a string, an identifier, a constructor's tag, a number's `digits` */
+    size_t off;           /* a constructor's tag offset; the length of `src` */
+    const uint8_t *src;   /* a number just read: where the document spells it */
     struct loft_jv *kids; /* an array's items, an object's member values, a constructor's body */
     loft_text *keys;      /* an object's member names */
     size_t *key_offs;     /* an object's member key offsets */
@@ -573,12 +574,16 @@ static int loft_jp_scan_number(loft_cx *cx, const loft_jp *p, size_t start, loft
         }
         if (ok && acc <= (neg ? UINT64_C(9223372036854775808) : UINT64_C(9223372036854775807))) {
             v->kind = LOFT_JV_INT;
+            v->src = b + start;
+            v->off = i - start;
             v->i = neg ? (int64_t) ((uint64_t) 0 - acc) : (int64_t) acc;
             *end = i;
             return 1;
         }
     }
     v->kind = LOFT_JV_NUMBER;
+    v->src = b + start;
+    v->off = i - start;
     v->n = loft_float_of_text(cx, (loft_str) { (const char *) b + start, i - start });
     *end = i;
     return 1;
@@ -976,6 +981,112 @@ static uint8_t loft_jd(loft_cx *cx, loft_ref v) {
     return *loft_at(cx, loft_store_of(cx, v), v.rec, v.pos);
 }
 
+/* A decimal number's text as what it is worth: its digits from the first that is no zero (at `d`) to the
+ * last such one, `nd` of them with a `.` among them not counted, and the power of ten of the first. */
+typedef struct loft_dec { const char *d; size_t nd; int64_t exp; int neg; } loft_dec;
+
+static loft_dec loft_dec_of(loft_str t) {
+    loft_dec r = { t.p, 0, 0, 0 };
+    size_t i = 0, digits = 0, first = 0, whole = 0;
+    int point = 0;
+    if (i < t.len && t.p[i] == '-') { r.neg = 1; i++; }
+    for (; i < t.len && t.p[i] != 'e' && t.p[i] != 'E'; i++) {
+        if (t.p[i] == '.') { point = 1; continue; }
+        if (t.p[i] != '0') {
+            if (!r.nd) { r.d = t.p + i; first = digits; }
+            r.nd = digits - first + 1;
+        }
+        digits++;
+        if (!point) whole++;
+    }
+    int64_t e = 0;
+    int down = 0;
+    if (i < t.len) i++;
+    if (i < t.len && (t.p[i] == '+' || t.p[i] == '-')) down = t.p[i++] == '-';
+    for (; i < t.len; i++) if (e < INT64_C(1000000000000)) e = e * 10 + (t.p[i] - '0');
+    r.exp = (int64_t) whole - 1 - (int64_t) first + (down ? -e : e);
+    return r;
+}
+
+/* Is the number `a` spells the one `b` spells, to the last digit?  Zero has no sign. */
+static int loft_dec_same(loft_str a, loft_str b) {
+    loft_dec x = loft_dec_of(a), y = loft_dec_of(b);
+    if (x.nd != y.nd) return 0;
+    if (!x.nd) return 1;
+    if (x.neg != y.neg || x.exp != y.exp) return 0;
+    const char *p = x.d, *q = y.d;
+    for (size_t k = 0; k < x.nd; k++, p++, q++) {
+        if (*p == '.') p++;
+        if (*q == '.') q++;
+        if (*p != *q) return 0;
+    }
+    return 1;
+}
+
+/* The whole part of the number `t` spells, digit for digit; 0 where no `integer` holds it. */
+static int loft_dec_whole(loft_str t, int64_t *out) {
+    loft_dec d = loft_dec_of(t);
+    *out = 0;
+    if (!d.nd || d.exp < 0) return 1;
+    if (d.exp > 18) return 0;
+    uint64_t acc = 0;
+    const char *p = d.d;
+    for (size_t k = 0; k <= (size_t) d.exp; k++) {
+        unsigned at = 0;
+        if (k < d.nd) {
+            if (*p == '.') p++;
+            at = (unsigned) (*p++ - '0');
+        }
+        acc = acc * 10 + at;
+    }
+    if (acc > UINT64_C(9223372036854775807)) return 0;
+    *out = d.neg ? -(int64_t) acc : (int64_t) acc;
+    return 1;
+}
+
+/* `@FR-N-Json`: does the document's own text say more than the double `n` read from it does, once that is
+ * written?  Fifteen digits come back as they were from any double of an ordinary size. */
+static int loft_jv_says_more(loft_cx *cx, loft_str t, double n) {
+    if (!isfinite(n)) return 1;
+    loft_dec d = loft_dec_of(t);
+    if (!d.nd || (d.nd <= 15 && d.exp > -300 && d.exp < 300)) return 0;
+    loft_text w = { 0, 0, 0 };
+    loft_push_shortest(cx, &w, n, 0);
+    int same = loft_dec_same(t, loft_view(cx, &w));
+    loft_text_free(cx, &w);
+    return !same;
+}
+
+/* The digits `t` keeps for the number `n`: `t` when it is a JSON number that reads as `n`, and nothing for
+ * a text that is not, such as one a program left there when it gave the number another value. */
+static int loft_jv_digits_ok(loft_cx *cx, loft_str t, double n, loft_jv *v) {
+    if (loft_str_is_null(cx, t) || !t.len) return 0;
+    loft_jp p;
+    loft_jfault f;
+    size_t end = 0;
+    memset(&p, 0, sizeof p);
+    p.b = (const uint8_t *) t.p;
+    p.len = t.len;
+    memset(v, 0, sizeof *v);
+    if (!loft_jp_scan_number(cx, &p, 0, v, &end, &f) || end != t.len) return 0;
+    return (v->kind == LOFT_JV_INT ? (double) v->i : v->n) == n;
+}
+
+/* A number's own spelling where its double says less, else a text of no length. */
+static loft_str loft_jv_digits(loft_cx *cx, const loft_jv *v) {
+    loft_str none = { "", 0 };
+    if (v->kind == LOFT_JV_NUMBER && v->s.len) return loft_view(cx, &v->s);
+    if (!v->src) return none;
+    loft_str t = { (const char *) v->src, v->off };
+    if (v->kind == LOFT_JV_INT) return v->i == INT64_MIN ? t : none;
+    return v->kind == LOFT_JV_NUMBER && loft_jv_says_more(cx, t, v->n) ? t : none;
+}
+
+static void loft_jv_set_digits(loft_cx *cx, loft_ref slot, loft_str t) {
+    if (t.len) loft_set_text(cx, slot, LOFT_JV_DIGITS, t);
+    else loft_set_u32(cx, loft_store_of(cx, slot), slot.rec, slot.pos + LOFT_JV_DIGITS, 0);
+}
+
 /* `materialise_primitive_into`: tree `v` written at `slot`. */
 static void loft_jv_into(loft_cx *cx, loft_ref slot, const loft_jv *v) {
     switch (v->kind) {
@@ -987,8 +1098,16 @@ static void loft_jv_into(loft_cx *cx, loft_ref slot, const loft_jv *v) {
     case LOFT_JV_NUMBER:
         loft_set_byte(cx, slot, 0, LOFT_JD_NUMBER);
         loft_set_float(cx, slot, LOFT_JV_NUMBER_VALUE, v->n);
+        loft_jv_set_digits(cx, slot, loft_jv_digits(cx, v));
         break;
     case LOFT_JV_INT:
+        if (v->i == INT64_MIN) {
+            /* The least `integer` is the null: the number that lies there is held by its digits. */
+            loft_set_byte(cx, slot, 0, LOFT_JD_NUMBER);
+            loft_set_float(cx, slot, LOFT_JV_NUMBER_VALUE, -9223372036854775808.0);
+            loft_jv_set_digits(cx, slot, loft_lit(cx, "-9223372036854775808", 20));
+            break;
+        }
         loft_set_byte(cx, slot, 0, LOFT_JD_INT);
         loft_set_int(cx, slot, LOFT_JV_INT_VALUE, v->i);
         break;
@@ -1205,12 +1324,13 @@ static int64_t loft_jv_as_long(loft_cx *cx, loft_ref v) {
     uint8_t d = loft_jd(cx, v);
     if (d == LOFT_JD_INT) return loft_get_int(cx, v, LOFT_JV_INT_VALUE);
     if (d == LOFT_JD_NUMBER) {
-        /* Rust's `as i64`: saturating, NaN to 0. */
-        double x = trunc(loft_get_float(cx, v, LOFT_JV_NUMBER_VALUE));
-        if (x != x) return 0;
-        if (x >= 9223372036854775807.0) return INT64_MAX;
-        if (x <= -9223372036854775808.0) return INT64_MIN;
-        return (int64_t) x;
+        double x = loft_get_float(cx, v, LOFT_JV_NUMBER_VALUE);
+        loft_str t = loft_get_text(cx, v, LOFT_JV_DIGITS);
+        loft_jv of;
+        int64_t n;
+        if (loft_jv_digits_ok(cx, t, x, &of)) return loft_dec_whole(t, &n) ? n : LOFT_NULL;
+        x = trunc(x);
+        return x > -9223372036854775808.0 && x < 9223372036854775808.0 ? (int64_t) x : LOFT_NULL;
     }
     return LOFT_NULL;
 }
@@ -1251,7 +1371,11 @@ static void loft_jv_render(loft_cx *cx, loft_text *out, loft_ref v, int pretty, 
         return;
     case LOFT_JD_NUMBER: {
         double n = loft_get_float(cx, v, LOFT_JV_NUMBER_VALUE);
-        if (isfinite(n)) loft_push_shortest(cx, out, n, 0); else loft_push_cstr(cx, out, "null");
+        loft_jv of;
+        loft_str t = loft_get_text(cx, v, LOFT_JV_DIGITS);
+        if (loft_jv_digits_ok(cx, t, n, &of)) loft_text_append(cx, out, t);
+        else if (isfinite(n)) loft_push_shortest(cx, out, n, 0);
+        else loft_push_cstr(cx, out, "null");
         return;
     }
     case LOFT_JD_INT: loft_push_i64(cx, out, loft_get_int(cx, v, LOFT_JV_INT_VALUE)); return;
@@ -1299,7 +1423,18 @@ static void loft_jv_read(loft_cx *cx, loft_ref src, loft_jv *v) {
         v->kind = LOFT_JV_BOOL;
         v->b = *loft_at(cx, loft_store_of(cx, src), src.rec, src.pos + LOFT_JV_BOOL_VALUE) != 0;
         return;
-    case LOFT_JD_NUMBER: v->kind = LOFT_JV_NUMBER; v->n = loft_get_float(cx, src, LOFT_JV_NUMBER_VALUE); return;
+    case LOFT_JD_NUMBER: {
+        double n = loft_get_float(cx, src, LOFT_JV_NUMBER_VALUE);
+        loft_str t = loft_get_text(cx, src, LOFT_JV_DIGITS);
+        int kept = loft_jv_digits_ok(cx, t, n, v);
+        /* Digits that would be read as a `JInteger` say no more than the number does. */
+        if (kept && v->kind == LOFT_JV_INT && v->i != INT64_MIN) kept = 0;
+        memset(v, 0, sizeof *v);
+        v->kind = LOFT_JV_NUMBER;
+        v->n = n;
+        if (kept) v->s = loft_text_own(cx, t);
+        return;
+    }
     case LOFT_JD_INT: v->kind = LOFT_JV_INT; v->i = loft_get_int(cx, src, LOFT_JV_INT_VALUE); return;
     case LOFT_JD_STRING:
         v->kind = LOFT_JV_STR;

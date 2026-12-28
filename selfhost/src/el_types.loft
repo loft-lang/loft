@@ -10,6 +10,7 @@ use narrow;
 use el_ir;
 use el_ex_substitute;
 use el_dispatch;
+use type_key;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
 // marker (`Deps::is_pointer_marker`).
@@ -86,30 +87,9 @@ pub fn enum_context(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
-// `Type::has_unknown`: an unresolved stub anywhere in the type — under a `?`, a link, a tuple
-// member or a vector's element — not the top alone as `is_unknown` asks.
-pub fn has_unknown(t: ir::TypeT) -> boolean {
-  if is_unknown(t) {
-    return true;
-  }
-  match t {
-    TyOptional { inner } => has_unknown(inner),
-    TyRefVar { inner } => has_unknown(inner),
-    TyVector { inner } => has_unknown(inner),
-    TyTuple { elems } => len([for x in elems if has_unknown(x) { 1 }]) > 0,
-    _ => false
-  }
-}
+pub fn is_unknown(t: ir::TypeT) -> boolean { type_key::is_unknown(t) }
 
-pub fn is_unknown(t: ir::TypeT) -> boolean {
-  // `Type::is_unknown`: a vector of an unknown element, and the placeholder `Reference(0)`, too.
-  match t {
-    TyUnknown { n: _ } => true,
-    TyVector { inner } => is_unknown(inner),
-    TyReference { n } => n == 0,
-    _ => false
-  }
-}
+pub fn has_unknown(t: ir::TypeT) -> boolean { type_key::has_unknown(t) }
 
 // `Type::is_same`: one type, ignoring dependencies (the shapes compared, not the stores).
 pub fn is_same(a: ir::TypeT, b: ir::TypeT) -> boolean {
@@ -765,7 +745,6 @@ pub fn is_pointer(t: ir::TypeT) -> boolean {
   }
 }
 
-
 // A template's type variable: its field-less placeholder struct, which answers itself — the
 // definition number, or -1 for any other type.
 pub fn type_var(e: el::El, t: ir::TypeT) -> integer {
@@ -1103,7 +1082,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           el::diag_error(e, at, "`?` (nullable element) is only valid on `vector` — `iterator` elements are always dense");
           return ir::TyIterator { step: ir::TyUnknown { n: 0 }, inner: ir::TyNull, keeps: keeps };
         }
-        if !(e.first_pass && is_unknown(step!)) && !carried_step(step!) {
+        if !(e.first_pass && type_key::is_unknown(step!)) && !carried_step(step!) {
           // Refused, but answered as Rust answers it — the iterator of that element — so the
           // calls and matches over it register what Rust registers (register, then refuse).
           el::refuse(e, "an iterator of an element other than a plain scalar, a text, a record or a tuple of those");
@@ -2103,24 +2082,13 @@ pub fn key_name(e: el::El, t: ir::TypeT) -> text {
     TyRefVar { inner } => "&{key_name(e, inner)}",
     TyEnum { n } => def_key_name(e, n),
     TyReference { n } => def_key_name(e, n),
-    TyText { dep: _ } => "text",
-    TyVector { inner } => if inner is TyUnknown { "vector" } else { "vector<{key_name(e, inner)}>" },
-    TySorted { n, keys } => "sorted<{el::def(e, n).name},{sort_keys_debug(keys)}>",
-    TyIndex { n, keys } => "index<{el::def(e, n).name},{sort_keys_debug(keys)}>",
-    TyHash { n, names } => "hash<{el::def(e, n).name},{name_refs_debug(names)}>",
-    TyRadix { n, names } => "spatial<{el::def(e, n).name},{name_refs_debug(names)}>",
+    TyVector { inner } => type_key::vector_of(inner, key_name(e, inner)),
+    TySorted { n, keys } => "sorted<{el::def(e, n).name},{type_key::sort_keys(keys)}>",
+    TyIndex { n, keys } => "index<{el::def(e, n).name},{type_key::sort_keys(keys)}>",
+    TyHash { n, names } => "hash<{el::def(e, n).name},{type_key::names(names)}>",
+    TyRadix { n, names } => "spatial<{el::def(e, n).name},{type_key::names(names)}>",
     TyTrie { n, key } => "trie<{el::def(e, n).name}[{key}]>",
     TyRoutine { n } => "fn {el::def(e, n).name}[{n}]",
-    TyUnknown { n: _ } => "unknown",
-    TyNull => "null",
-    TyVoid => "void",
-    TyNever => "never",
-    TyBoolean => "boolean",
-    TyFloat => "float",
-    TySingle => "single",
-    TyCharacter => "character",
-    TyInteger { spec } => integer_key_name(spec),
-    TyKeys => "keys",
     TyIterator { step } => "iterator<{key_name(e, step)}>",
     TyTuple { elems } => "({join([for m in elems { key_name(e, m) }], ", ")})",
     TyFunction { args, result, consts } => {
@@ -2130,7 +2098,8 @@ pub fn key_name(e: el::El, t: ir::TypeT) -> text {
       r_peeled = if ret_ref { match result { TyRefVar { inner: rvi } => rvi, _ => result } } else { result };
       r_pref = "{if ret_const { \"const \" } else { \"\" }}{if ret_ref { \"&\" } else { \"\" }}";
       if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {r_pref}{key_name(e, r_peeled)}" }
-    }
+    },
+    _ => type_key::plain(t)
   }
 }
 
@@ -2138,27 +2107,6 @@ pub fn key_name(e: el::El, t: ir::TypeT) -> text {
 // (`TYPEVAR_ROW_PREFIX`) its runtime type is minted under.
 fn def_key_name(e: el::El, n: integer) -> text {
   if is_type_var_placeholder(e, n) { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name }
-}
-
-// `IntegerSpec::source_name`, else the explicit range.
-fn integer_key_name(spec: ir::IntegerSpec) -> text {
-  if spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
-    "integer"
-  } else if spec.min == 0 && spec.max == 256 {
-    "byte"
-  } else {
-    "integer({spec.min}, {spec.max})"
-  }
-}
-
-// A sort key list as Rust's `{:?}` writes a `Vec<(String, bool)>`: `[("id", true)]`.
-fn sort_keys_debug(keys: vector<ir::SortKey>) -> text {
-  "[{join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")}]"
-}
-
-// A key name list as Rust's `{:?}` writes a `Vec<String>`: `["id"]`.
-fn name_refs_debug(names: vector<ir::NameRef>) -> text {
-  "[{join([for k in names { "\"{k.name}\"" }], ", ")}]"
 }
 
 // The definition a tuple type is stored as, or -1 where none is made yet.
@@ -2410,7 +2358,7 @@ pub fn type_key_name(e: el::El, t: ir::TypeT) -> text {
     // (A variant's record is no key here: a literal of variants may still join to its enum.)
     TyReference { n } => if n >= 0 && type_var(e, t) < 0 && el::def(e, n).def_type != el::DT_ENUM_VALUE { el::def(e, n).name } else { "" },
     TyEnum { n } => if n >= 0 && type_var(e, t) < 0 { el::def(e, n).name } else { "" },
-    TyVector { inner } => if is_unknown(inner) { "vector" } else { n = type_key_name(e, inner); if n == "" { "" } else { "vector<{n}>" } },
+    TyVector { inner } => if type_key::is_unknown(inner) { "vector" } else { n = type_key_name(e, inner); if n == "" { "" } else { "vector<{n}>" } },
     TyIterator { step } => { n = type_key_name(e, step); if n == "" { "" } else { "iterator<{n}>" } },
     TyTuple { elems } => {
       parts: vector<text> = [];
@@ -2456,7 +2404,7 @@ pub fn identity_spelling(e: el::El, t: ir::TypeT) -> text {
       s = identity_spelling(e, inner);
       if s == "" { "" } else { "&{s}" }
     },
-    TyVector { inner } => if is_unknown(inner) { key_name(e, t) } else { 
+    TyVector { inner } => if type_key::is_unknown(inner) { key_name(e, t) } else { 
       s = identity_spelling(e, inner);
       if s == "" { "" } else { "vector<{s}>" }
     },

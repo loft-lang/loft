@@ -5,6 +5,7 @@
 // variables in creation order and the name each spelling currently means.  What the image
 // keeps of it is `ir::Function`; `Vars` adds the working state the parser asks while it reads
 // the body.  A variable's number is its index, as in the Rust table.
+use type_key;
 use ir;
 use el;
 use el_types;
@@ -208,6 +209,13 @@ pub struct PlainWrite {
 pub struct WriteState {
   pub writes: vector<PlainWrite>,
   pub count: integer
+}
+
+// The record `base` a tuple field was read off, where the tuple lies in it, and its members.
+pub struct TupleRead {
+  pub base: ir::Node,
+  pub pos: integer,
+  pub elems: vector<ir::TypeT>
 }
 
 pub struct Vars {
@@ -575,6 +583,8 @@ pub struct Vars {
   pub self_stage: vector<ir::Node> = [],
   // The node whose tuple FIELD read is taken member by member (`x.f.0`, `x.f = …`): no copy.
   pub tuple_raw: integer = -1,
+  // The tuple read last off a record that may be evaluated only once; empty for none.
+  pub tuple_read: vector<TupleRead> = [],
   // The capturing lambda `closure_value` read last, and the body node it was read at.
   // The type the body last read answered at its tail (`parse_code`).
   pub tail_tp: vector<ir::TypeT> = [],
@@ -2659,15 +2669,7 @@ pub fn stored(v: Vars) -> ir::Function {
   f
 }
 
-pub fn is_unknown(t: ir::TypeT) -> boolean {
-  // `Type::is_unknown`: a vector of an unknown element, and the placeholder `Reference(0)`, too.
-  match t {
-    TyUnknown { n: _ } => true,
-    TyVector { inner } => is_unknown(inner),
-    TyReference { n } => n == 0,
-    _ => false
-  }
-}
+pub fn is_unknown(t: ir::TypeT) -> boolean { type_key::is_unknown(t) }
 
 // A loop over `lv` opens (`Function::start_loop`).
 pub fn push_loop(v: Vars, lv: integer) {
