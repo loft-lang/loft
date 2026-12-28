@@ -618,6 +618,8 @@ pub struct Vars {
   // `literal_exits_into_buffer` built the arms of the branch tail into the return buffer, their
   // reads still to be staged (`stage_exits`).
   pub tail_arms_built: boolean = false,
+  // The return buffer the tail call was handed in place of a work ref of another number, or -1.
+  pub moved_tail_buffer: integer = -1,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the

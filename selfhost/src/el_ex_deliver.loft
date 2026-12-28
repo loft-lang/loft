@@ -307,8 +307,31 @@ fn deliver_apart(e: el::El, vars: el_vars::Vars, bl_in: ir::Block, rb: integer, 
 // A vector result delivered through the return buffer: its type takes the buffer's deps through
 // `with_deps`, which keeps the declared `?` — the deps belong to the storage, the `?` to the value,
 // so the pass that delivers and the pass that does not publish one type (loft#1347).
+pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
+  vars.moved_tail_buffer = -1;
+  out = vector_returned(e, vars, code, rb, result);
+  buf = vars.moved_tail_buffer;
+  if buf < 0 {
+    return out;
+  }
+  // (A tail call handed the buffer under another number answers it by name, `chain_site_set_shape`.)
+  match out {
+    NdBlock { block } => {
+      bl = block[0]!;
+      last = bl.operators[-1] ?? ir::NdNull;
+      if match el_ir::unspan(last) { NdCall { args: la } => match el_ir::unspan(la[-1] ?? ir::NdNull) { NdVar { n: lv } => lv == buf, _ => false }, _ => false } {
+        ret = if result is TyOptional { el::def(e, e.context).returned[0] ?? result } else { el_types::base(result) };
+        bl.operators[-1] = el_ir::respan(last, el_ex_return::buffer_chain(e, el_ir::unspan(last), buf, ret));
+        return ir::NdBlock { block: [bl] };
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
 #long "inherited"
-pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
+fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
   code = code_in;
   // A literal tail is read against the result's element (`-> vector<u8> { [104, 101] }` holds
   // bytes): a tail built at another element than the result names is not carried.
@@ -379,6 +402,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     if moved >= 0 {
       held_buf = el_ex_return::vector_buffer(e, vars);
       el_vars::unregister_work_ref(vars, moved);
+      vars.moved_tail_buffer = held_buf;
       tail = el_ex_base::rename_var(tail, moved, held_buf);
       bl.operators[-1] = el_ir::respan(bl.operators[-1]!, tail);
       code = ir::NdBlock { block: [bl] };
