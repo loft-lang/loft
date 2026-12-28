@@ -807,6 +807,17 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   wrap_rows: vector<integer> = [];
   boxed_fns: vector<integer> = [];
   vbinds = [el_types::TypeBinding { holder: h, bound: bound }];
+  // (The variables from `h` on: this round's and those a later round binds.)
+  left_hs: vector<integer> = [h];
+  left_bounds: vector<ir::TypeT> = [bound];
+  passed = false;
+  for ah in all_hs {
+    if passed {
+      left_hs += [ah];
+      left_bounds += [all_bounds[ah#index] ?? ir::TyVoid];
+    }
+    passed = passed || ah == h;
+  }
   for v in tv.variables {
     orig_deps = el_types::deps(v.type_def[0] ?? ir::TyVoid);
     t0 = el_ex_generic::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound);
@@ -816,7 +827,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
     wd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: wn } => if el::def(e, wn).name.starts_with("main_vector<") && el_ex_substitute::type_mentions(el::def(e, wn).attributes[0]!.typedef[0] ?? ir::TyVoid, h) { wn } else { -1 }, _ => -1 };
     if wd >= 0 {
-      wmd = el_ex_generic::remap_instance_vector_wrapper(e, g, wd, h, bound, vbinds, wrap_rows);
+      wmd = el_ex_generic::remap_instance_vector_wrapper(e, g, wd, left_hs, left_bounds, wrap_rows);
       if wmd < 0 {
         mint_nested_of_refused(e, g, h, bound, closing);
         el::refuse(e, "a generic local over the type variable in another shape or of a function type");
@@ -860,9 +871,6 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     c = v;
     c.type_def = [t];
     f.variables += [c];
-  }
-  if has_fn_var && closing && !e.first_pass {
-    _ = el_schema::int_store(e, 0, false);
   }
   for n in tv.names {
     f.names += [ir::NameNr { name: n.name, nr: n.nr, made: n.made }];
@@ -1028,6 +1036,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   pv = el_vars::load(f);
   code = el_ex_instance_rewrite::instance_preallocs(e, pv, code);
   f = el_vars::stored(pv);
+  // (`retarget_parametric_type_rows` asks the row of each variable built over the type variable,
+  // a function value's among them: after the body's lambdas have their closure records.)
+  if has_fn_var && closing && !e.first_pass {
+    _ = el_schema::int_store(e, 0, false);
+  }
   if rows_known && stale_row != fresh_row {
     code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row);
   }

@@ -1245,6 +1245,13 @@ pub fn is_projection_op(b: ir::Bundle, d: integer) -> boolean {
   n == "OpGetField" || n == "OpGetVector" || n == "OpVectorRef" || n == "OpGetRecord" || n == "OpRefFromChildRec" || n == "OpWalkVec"
 }
 
+// Is op `d` one of `projection_ops`: does it answer a view into its argument's store?  Wider than
+// the root-naming list above, by the nullable element reads and `OpGetDbRef`.
+pub fn is_store_view_op(b: ir::Bundle, d: integer) -> boolean {
+  n = def_name(b, d);
+  n == "OpGetField" || n == "OpGetVector" || n == "OpGetVectorNullable" || n == "OpVectorRef" || n == "OpVectorRefNullable" || n == "OpGetRecord" || n == "OpGetDbRef" || n == "OpWalkVec"
+}
+
 // Can the @P290 store-lock bracket name the store
 // `arg` lies in?  It names a store through a variable, so an argument rooted at none is unnamed.
 pub fn bracket_can_name(b: ir::Bundle, arg: ir::Node) -> boolean {

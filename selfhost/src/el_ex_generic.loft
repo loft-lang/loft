@@ -766,9 +766,13 @@ pub fn is_template_lambda(e: el::El, d: integer) -> boolean {
   d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_GENERIC && starts_with(ir::def_label(el::def(e, d)), "n___lambda_")
 }
 
-pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, h: integer, bound: ir::TypeT, vbinds: vector<el_types::TypeBinding>, wrap_rows: &vector<integer>) -> integer {
-  welem = el_types::without_deps(match el_types::base(substitute_var(el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, h, bound)) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
-  welem = el_types::close_open(e, welem, vbinds);
+// `instance_vector_wrapper` (loft#2156): the wrapper of an instance's own element for a vector
+// backing over the variable.  `hs` and `bounds` are the variables still to bind, `h` the first of
+// them: a wrapper over more than one of them (`vector<(A, B)>`) goes to its final element at
+// once, so no wrapper of a half-bound element is made.
+pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vector<integer>, bounds: vector<ir::TypeT>, wrap_rows: &vector<integer>) -> integer {
+  whole = substitute_many(e, el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, hs, bounds);
+  welem = el_types::without_deps(match el_types::base(whole) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
   if !e.first_pass {
     el_types::refuse_closure_carrying_collection(e, welem, e.at);
   }

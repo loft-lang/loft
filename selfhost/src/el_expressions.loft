@@ -911,7 +911,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   ts = el_ex_deliver::tail_syntax(e, vars.body);
   coalesce_tail = ts >= 0 && match e.p.nodes[ts] { SBin { op: top } => top == "??", _ => false };
   if rb >= 0 && ((el_types::base(result) is TyReference) || el_convert::struct_enum(el_types::base(result))) {
-    ps0 = el_ex_copy::if_tail_params(e, vars, code);
+    // (A tail handing up, on some arm, the record a stored reference names is copied whole into the
+    // buffer, `MaterializeView`: the result borrows no parameter, loft#1977.)
+    ps0 = if el_ex_tail_view::reads_stored_reference(e, el_ex_tail_view::raw_tail(code), []) { null } else { el_ex_copy::if_tail_params(e, vars, code) };
     cdv = if coalesce_tail { el_ex_tail_view::coalesce_default_var(el_ir::unspan(body_tail(code))) } else { -1 };
     ps: vector<integer>? = if ps0 == null { null } else { [for pp in ps0! if pp != cdv { pp }] };
     // (A `match` whose arms call beside the ones handing back a parameter, after a `return` took

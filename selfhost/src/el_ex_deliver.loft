@@ -1415,6 +1415,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   if e.first_pass {
     if local >= 0 {
       el_trace::retpromo(e, vars, local, "Bind");
+      copied_in_row(e, result);
     }
     // (A field of a local record at the tail: `Bind` on the record, copied in at the end.)
     if field_tail && local < 0 {
@@ -1528,6 +1529,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           if !vars.vars[n].argument && (el_expressions::buffer_bound(e) || (e.first_pass && e.owed_buffer.contains(d)) || bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || proj_bind || views_arg || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
             // `Bind`: the local is copied into the buffer at the tail, which the result borrows.
             el_trace::retpromo(e, vars, n, "Bind");
+            copied_in_row(e, result);
             if !el_types::deps(ret).contains(ba) {
               e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
             }
@@ -1811,6 +1813,18 @@ fn syn_is_projection(e: el::El, n: integer) -> boolean {
     STupleGet { index: _ } => true,
     SParen { e: pe } => pe != null && syn_is_projection(e, pe!),
     _ => false
+  }
+}
+
+// `append_elem_tp` in `materialize_vector_return_into`: a vector copied into the buffer at the
+// tail is appended by its element's row, which a narrow element makes there on the first pass.
+fn copied_in_row(e: el::El, result: ir::TypeT) {
+  match el_types::base(result) {
+    TyVector { inner } => match el_types::base(inner) {
+      TyInteger { spec: _ } => { _ = el_schema::content_type(e, inner); },
+      _ => {}
+    },
+    _ => {}
   }
 }
 

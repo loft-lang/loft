@@ -754,10 +754,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   if ei >= 0 && el::def(e, ei).instance_of == template && el_types::is_open_instance(e, ei) && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC) {
     ei = -1;
   }
-  if ei >= 0 && el::def(e, ei).instance_of == template {
-    el_dispatch::check_named_instance(e, ei, e.at);
-    return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
-  }
+  // (The values are read once for their types also where the expected instance names the
+  // literal's: that read registers the types it meets, `vector<E>` for a `[E { … }]`.)
   probe_vars = el_vars::Vars { ..vars };
   probe_vars.expect_node = -1;
   probe_vars.expect = ir::TyUnknown { n: 0 };
