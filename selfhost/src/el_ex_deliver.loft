@@ -2771,8 +2771,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   param = match ptail0 { NdVar { n } => vars.vars[n]!.argument && !hidden_param(e, vars, n) && el_types::base(el_vars::tp(vars, n)) is TyVector, _ => false };
   // A vector field of a parameter is copied in as a whole vector parameter is.
   if !param && calls(e, ptail0, "OpGetField") {
-    pr = place_root(e, ptail0);
-    param = pr >= 0 && vars.vars[pr]!.argument && !hidden_param(e, vars, pr);
+    param = el_ex_base::param_root(e, vars, ptail0) >= 0;
   }
   // (A `null` arm of a nullable vector result — a match's `_ => null` — is the reference null
   // sentinel, as the match's join to the result makes it.)
@@ -2920,7 +2919,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   // first pass — `fn keep(x) -> vector<T> { x }` answers `["x"]` there — the buffer alone on the
   // second, the tail copied in.)
   if param {
-    proot = match ptail0 { NdVar { n: ptn } => ptn, _ => place_root(e, ptail0) };
+    proot = match ptail0 { NdVar { n: ptn } => ptn, _ => el_ex_base::param_root(e, vars, ptail0) };
     if proot >= 0 && vars.vars[proot].argument {
       pleaves = [proot];
     }
@@ -2977,7 +2976,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       bl.result = [ir::TyOptional { inner: bl.result[0] ?? ir::TyVoid }];
     }
     // A nullable result's body borrows the parameter its tail reads, as the dense twin's does.
-    troot = match ptail0 { NdVar { n: tn } => tn, _ => place_root(e, ptail0) };
+    troot = match ptail0 { NdVar { n: tn } => tn, _ => el_ex_base::param_root(e, vars, ptail0) };
     if result is TyOptional && troot >= 0 {
       bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [troot]) }];
     }

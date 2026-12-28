@@ -731,7 +731,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           rfn = el::def(e, rfd).name;
           // (A record held in a work ref, `return boxed(i)!.w`, is that work ref.)
           held_root = el_ex_base::held_record_root(e, v.code);
-          froot = if held_root >= 0 { held_root } else { place_root(e, el_ir::unspan(v.code)) };
+          vroot = place_root(e, el_ir::unspan(v.code));
+          froot = if held_root >= 0 { held_root } else if vroot >= 0 { vroot } else { el_ex_base::param_root(e, vars, v.code) };
           // (A constant — loft#2585's option 1, loft30-gate c56adea85 — is copied as a
           // parameter's field is: the caller gets its own store.)
           fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => el_ex_base::held_discharge(rfa[0]!) };
