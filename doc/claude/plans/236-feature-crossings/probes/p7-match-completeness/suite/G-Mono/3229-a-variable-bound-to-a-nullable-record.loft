@@ -1,0 +1,464 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3229: a type variable bound to `S?` is `S?` at every place its template names it
+// (`@FR-G-Mono`): a list built, read, written, folded or handed on inside a generic holds each
+// record behind its tag, as the same program written out holds it (`@FR-L-Null-Tag`), and an
+// absent element is null to the callback that takes it.  Recursive records, enums and `S?` of a
+// scalar, a text and a list are here too, each stored in a form of its own.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 3 -> 0, native-c exit 3 -> 0: `app_a1` binds T to two
+//   types; row by row, 28 of the 77 are refused, wrong or crash there.
+fn check(what: text, got: text, want: text) { assert(got == want, "{what}: {got}, not {want}"); }
+
+
+struct RA1 { a: integer }
+fn app_a1<T, U>(v: vector<T>, f: fn(T) -> U) -> vector<U> { [for x in v { f(x) }] }
+fn appl_a1<T, U>(v: vector<T>, f: fn(T) -> U) -> vector<U> { r: vector<U> = []; for x in v { r += [f(x)]; } r }
+fn appi_a1<T, U>(v: vector<T>, f: fn(T) -> U) -> U { f(v[1]!) }
+fn two_a1<T>(x: T) -> vector<T> { [x, x] }
+fn addl_a1<T>(x: T, y: T) -> vector<T> { r: vector<T> = [x]; r += [y]; r }
+fn setl_a1<T>(v: vector<T>, x: T) -> vector<T> { r = v; r[0] = x; r }
+fn mapu_a1<U>(k: integer, f: fn(integer) -> U) -> vector<U> { [for i in 0..k { f(i) }] }
+fn firstu_a1<U>(k: integer, f: fn(integer) -> U) -> U { r = [for i in 0..k { f(i) }]; r[1]! }
+fn mk_a1(i: integer) -> RA1? { if i == 1 { null } else { RA1 { a: i + 10 } } }
+fn pick_a1(e: RA1?) -> RA1? { e }
+fn one_a1(e: RA1?) -> integer { if e == null { -1 } else { e.a } }
+fn row_a1_0() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 0", "{app_a1(n, |e| { if e == null { 5 } else { e.a } })}", "[1,5,2]");
+}
+fn row_a1_1() {
+  check("a1 1", "{app_a1([1, 2], |e| { mk_a1(e) })}", "[null,{{a:12}}]");
+}
+fn row_a1_2() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 2", "{two_a1(n[1])}", "[null,null]");
+}
+fn row_a1_3() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 3", "{two_a1(n[2])}", "[{{a:2}},{{a:2}}]");
+}
+fn row_a1_4() {
+  check("a1 4", "{two_a1(mk_a1(1))}", "[null,null]");
+}
+fn row_a1_5() {
+  check("a1 5", "{two_a1(mk_a1(2))}", "[{{a:12}},{{a:12}}]");
+}
+fn row_a1_6() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 6", "{addl_a1(n[0], n[1])}", "[{{a:1}},null]");
+}
+fn row_a1_7() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 7", "{setl_a1(n, mk_a1(1))}", "[null,null,{{a:2}}]");
+}
+fn row_a1_8() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 8", "{setl_a1(n, n[1])}", "[null,null,{{a:2}}]");
+}
+fn row_a1_9() {
+  check("a1 9", "{mapu_a1(3, |i| { mk_a1(i) })}", "[{{a:10}},null,{{a:12}}]");
+}
+fn row_a1_10() {
+  check("a1 10", "{mapu_a1(3, mk_a1)}", "[{{a:10}},null,{{a:12}}]");
+}
+fn row_a1_11() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 11", "{app_a1(n, one_a1)}", "[1,-1,2]");
+}
+fn row_a1_12() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 12", "{app_a1(n, fn(e: RA1?) -> integer { one_a1(e) })}", "[1,-1,2]");
+}
+fn row_a1_13() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 13", "{map(n, pick_a1)}", "[{{a:1}},null,{{a:2}}]");
+}
+fn row_a1_14() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 14", "{map(n, one_a1)}", "[1,-1,2]");
+}
+fn row_a1_15() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 15", "{map(n, fn(e: RA1?) -> RA1? { e })}", "[{{a:1}},null,{{a:2}}]");
+}
+fn row_a1_16() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 16", "{filter(n, |e| { e != null })}", "[{{a:1}},{{a:2}}]");
+}
+fn row_a1_17() {
+  n: vector<RA1?> = [RA1 { a: 1 }, null, RA1 { a: 2 }];
+  check("a1 17", "{filter(n, fn(e: RA1?) -> boolean { e != null })}", "[{{a:1}},{{a:2}}]");
+}
+fn row_a1_18() {
+  check("a1 18", "{map([1, 2], mk_a1)}", "[null,{{a:12}}]");
+}
+
+struct RB1 { a: integer, t: text }
+struct TreeB1 { k: integer, l: TreeB1?, r: TreeB1? }
+enum ShB1 { Ci { r: integer }, Sq { s: integer } }
+struct BxB1<T> { v: vector<T>, one: T }
+struct HB1 { l: vector<RB1?> }
+fn r_b1(i: integer) -> RB1 { RB1 { a: i, t: "t{i}" } }
+fn mk_b1(i: integer) -> RB1? { if i == 1 { null } else { r_b1(i) } }
+fn tr_b1(i: integer) -> TreeB1? { if i == 1 { null } else { TreeB1 { k: i, l: null, r: null } } }
+fn sh_b1(i: integer) -> ShB1? { if i == 1 { null } else { Ci { r: i } } }
+fn app_b1<T, U>(v: vector<T>, f: fn(T) -> U) -> vector<U> { [for x in v { f(x) }] }
+fn nest_b1<T>(v: vector<T>) -> vector<T> { app_b1(v, |x| { x }) }
+fn same_b1<T>(v: vector<T>) -> vector<T> { v }
+fn lastof_b1<T>(v: vector<T>) -> T? { v[-1] }
+fn at_b1<T>(v: vector<T>, i: integer) -> T { v[i]! }
+fn cat_b1<T>(v: vector<T>, w: vector<T>) -> vector<T> { r = v; r += w; r }
+fn put_b1<T>(v: vector<T>, i: integer, x: T) { v[i] = x; }
+fn add_b1<T>(v: &vector<T>, x: T) { v += [x]; }
+fn cut_b1<T>(v: vector<T>) -> vector<T> { v[1..3] }
+fn rot_b1<T>(v: vector<T>) -> vector<T> { r: vector<T> = []; for x in rev(v) { r += [x]; } r }
+fn keep_b1<T>(v: vector<T>, f: fn(T) -> boolean) -> vector<T> { [for x in v if f(x) { x }] }
+fn box_b1<T>(v: vector<T>, x: T) -> BxB1<T> { BxB1 { v: v, one: x } }
+fn pair_b1<T>(v: vector<T>) -> (T, integer) { (v[1]!, len(v)) }
+fn two_b1<T>(x: T) -> vector<vector<T>> { [[x], [x, x]] }
+fn swap_b1<T>(v: vector<T>) { t = v[0]!; v[0] = v[2]!; v[2] = t; }
+fn selfput_b1<T>(v: vector<T>, i: integer) { v[i] = v[i]!; }
+fn alt_b1<T>(v: vector<T>, d: T) { v[0] = v[7] ?? d; v[1] = v[2] ?? d; }
+fn take_b1<T>(v: vector<T>) { v[0] = v[2] ?? return; }
+fn row_b1_0() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 0", "{[for x in n.map(|e| { e }) { x?.a }]}", "[5,0,3]");
+}
+fn row_b1_1() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 1", "{same_b1(n)}", "[{{a:5,t:\"t5\"}},null,{{a:3,t:\"t3\"}}]");
+}
+fn row_b1_2() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 2", "{lastof_b1(n)}", "{{a:3,t:\"t3\"}}");
+}
+fn row_b1_3() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 3", "{at_b1(n, 2)}", "{{a:3,t:\"t3\"}}");
+}
+fn row_b1_4() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 4", "{cat_b1(n, n)}", "[{{a:5,t:\"t5\"}},null,{{a:3,t:\"t3\"}},{{a:5,t:\"t5\"}},null,{{a:3,t:\"t3\"}}]");
+}
+fn row_b1_5() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)]; put_b1(n, 0, null); put_b1(n, 1, r_b1(9));
+  check("b1 5", "{n}", "[null,{{a:9,t:\"t9\"}},{{a:3,t:\"t3\"}}]");
+}
+fn row_b1_6() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)]; add_b1(n, mk_b1(1)); add_b1(n, mk_b1(2));
+  check("b1 6", "{n}", "[{{a:5,t:\"t5\"}},null,{{a:3,t:\"t3\"}},null,{{a:2,t:\"t2\"}}]");
+}
+fn row_b1_7() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 7", "{cut_b1(n)}", "[null,{{a:3,t:\"t3\"}}]");
+}
+fn row_b1_8() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 8", "{rot_b1(n)}", "[{{a:3,t:\"t3\"}},null,{{a:5,t:\"t5\"}}]");
+}
+fn row_b1_9() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 9", "{keep_b1(n, |e| { e == null })}", "[null]");
+}
+fn row_b1_10() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 10", "{box_b1(n, mk_b1(1))}", "{{v:[{{a:5,t:\"t5\"}},null,{{a:3,t:\"t3\"}}],one:null}}");
+}
+fn row_b1_11() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 11", "{box_b1(n, mk_b1(4)).one}", "{{a:4,t:\"t4\"}}");
+}
+fn row_b1_12() {
+  p = pair_b1([r_b1(1), r_b1(2)] );
+  check("b1 12", "{p.0} {p.1}", "{{a:2,t:\"t2\"}} 2");
+}
+fn row_b1_13() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)]; selfput_b1(n, 2);
+  check("b1 13", "{n}", "[{{a:5,t:\"t5\"}},null,{{a:3,t:\"t3\"}}]");
+}
+fn row_b1_14() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)]; alt_b1(n, r_b1(8));
+  check("b1 14", "{n}", "[{{a:8,t:\"t8\"}},{{a:3,t:\"t3\"}},{{a:3,t:\"t3\"}}]");
+}
+fn row_b1_15() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)]; take_b1(n);
+  check("b1 15", "{n}", "[{{a:3,t:\"t3\"}},null,{{a:3,t:\"t3\"}}]");
+}
+fn row_b1_16() {
+  check("b1 16", "{two_b1(mk_b1(1))}", "[[null],[null,null]]");
+}
+fn row_b1_17() {
+  check("b1 17", "{two_b1(mk_b1(2))}", "[[{{a:2,t:\"t2\"}}],[{{a:2,t:\"t2\"}},{{a:2,t:\"t2\"}}]]");
+}
+fn row_b1_18() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)]; swap_b1(n);
+  check("b1 18", "{n}", "[{{a:3,t:\"t3\"}},null,{{a:5,t:\"t5\"}}]");
+}
+fn row_b1_19() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 19", "{n.filter(|e| { e != null })}", "[{{a:5,t:\"t5\"}},{{a:3,t:\"t3\"}}]");
+}
+fn row_b1_20() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 20", "{reduce(n, 0, |s, e| { s + (e?.a) })}", "8");
+}
+fn row_b1_21() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)];
+  check("b1 21", "{any(n, |e| { e == null })} {all(n, |e| { e == null })}", "true false");
+}
+fn row_b1_22() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)]; n.sort_by(|e| { e?.a });
+  check("b1 22", "{n}", "[null,{{a:3,t:\"t3\"}},{{a:5,t:\"t5\"}}]");
+}
+fn row_b1_23() {
+  n: vector<RB1?> = [r_b1(5), null, r_b1(3)]; n.reverse();
+  check("b1 23", "{n}", "[{{a:3,t:\"t3\"}},null,{{a:5,t:\"t5\"}}]");
+}
+fn row_b1_24() {
+  t: vector<TreeB1?> = [tr_b1(0), null];
+  check("b1 24", "{app_b1(t, |e| { e == null })}", "[false,true]");
+}
+fn row_b1_25() {
+  t3: vector<TreeB1?> = [TreeB1 { k: 7, l: TreeB1 { k: 9 }, r: null }, null];
+  check("b1 25", "{rot_b1(t3)} {app_b1(t3, |e| { e?.k })}", "[null,{{k:7,l:{{k:9,l:null,r:null}},r:null}}] [7,0]");
+}
+fn row_b1_26() {
+  t4: vector<TreeB1?> = [TreeB1 { k: 7 }, null, TreeB1 { k: 6 }]; swap_b1(t4); put_b1(t4, 1, TreeB1 { k: 5 }); put_b1(t4, 2, null);
+  check("b1 26", "{t4}", "[{{k:6,l:null,r:null}},{{k:5,l:null,r:null}},null]");
+}
+fn row_b1_27() {
+  s4: vector<ShB1?> = [sh_b1(0), null, sh_b1(4)]; swap_b1(s4); put_b1(s4, 1, sh_b1(5)); put_b1(s4, 2, null);
+  check("b1 27", "{s4} {rot_b1(s4)}", "[Ci {{r:4}},Ci {{r:5}},null] [null,Ci {{r:5}},Ci {{r:4}}]");
+}
+fn row_b1_28() {
+  i: vector<integer?> = [1, null];
+  check("b1 28", "{app_b1(i, |e| { e })}", "[1,null]");
+}
+fn row_b1_29() {
+  x: vector<text?> = ["a", null];
+  check("b1 29", "{app_b1(x, |e| { e })}", "[\"a\",null]");
+}
+fn row_b1_30() {
+  b: vector<boolean?> = [true, null];
+  check("b1 30", "{app_b1(b, |e| { e })}", "[true,null]");
+}
+
+struct RCH { a: integer, t: text }
+fn mk_ch(i: integer) -> RCH? { if i == 1 { null } else { RCH { a: i + 10, t: "t{i}" } } }
+fn one_ch(x: RCH?) -> integer { x?.a ?? 0 }
+fn row_ch_0() {
+  o = ""; for x in [0, 1, 2].map(mk_ch) { o += "{x?.a},"; }
+  check("ch 0", o, "10,0,12,");
+}
+fn row_ch_1() {
+  o = ""; for x in [0, 1, 2].map(mk_ch) { if x == null { o += "-"; } else { o += x.t; } }
+  check("ch 1", o, "t0-t2");
+}
+fn row_ch_2() {
+  o = ""; for x in [0, 1, 2].map(mk_ch) { y = x; o += "{one_ch(y)} {one_ch(x)},"; }
+  check("ch 2", o, "10 10,0 0,12 12,");
+}
+fn row_ch_3() {
+  o = ""; for x in [0, 1, 2].map(mk_ch) { g = fn() -> integer { x?.a }; o += "{g()},"; }
+  check("ch 3", o, "10,0,12,");
+}
+fn row_ch_4() {
+  n: vector<RCH?> = [mk_ch(0), null, mk_ch(2)]; o = ""; for x in n.filter(|e| { e != null }) { o += "{x?.t}"; }
+  check("ch 4", o, "t0t2");
+}
+fn row_ch_5() {
+  n: vector<RCH?> = [mk_ch(0), null, mk_ch(2)]; o = ""; for x in n.filter(|e| { e == null || e.a == 12 }) { g = fn() -> text { x?.t }; o += "{g()};"; }
+  check("ch 5", o, ";t2;");
+}
+fn row_ch_6() {
+  n: vector<RCH?> = [mk_ch(0), null, mk_ch(2)];
+  check("ch 6", "{[for x in n.filter(|e| { e?.a > 0 }) { x?.t }]:j}", "[\"t0\",\"t2\"]");
+}
+fn row_ch_7() {
+  n: vector<RCH?> = [mk_ch(0), null, mk_ch(2)];
+  check("ch 7", "{n.map(|e| { e?.a }).filter(|i| { i > 0 }).reduce(0, |s, i| { s + i })}", "22");
+}
+fn row_ch_8() {
+  n: vector<RCH?> = [mk_ch(0), null, mk_ch(2)];
+  check("ch 8", "{n.filter(|e| { e != null }).map(|e| { e?.a })}", "[10,12]");
+}
+fn row_ch_9() {
+  n: vector<RCH?> = [mk_ch(0), null, mk_ch(2)];
+  check("ch 9", "{count_if(n, |e| { e == null })} {any(n, |e| { e?.a == 12 })} {all(n, |e| { e != null })}", "1 true false");
+}
+fn row_ch_10() {
+  n: vector<RCH?> = [mk_ch(0), null, mk_ch(2)]; m = n.filter(|e| { e != null });
+  check("ch 10", "{len(m)} {m[1]?.t} {m}", "2 t2 [{{a:10,t:\"t0\"}},{{a:12,t:\"t2\"}}]");
+}
+fn row_ch_11() {
+  n: vector<RCH?> = [mk_ch(0), null, mk_ch(2)]; k = 0; n.filter(|e| { if e == null { k += 1; } true });
+  check("ch 11", "{k}", "1");
+}
+
+enum ShE { Ci { r: integer }, Sq { s: integer } }
+fn at_e<T>(v: vector<T>, i: integer) -> T? { v[i] }
+fn atb_e<T>(v: vector<T>, i: integer) -> T { v[i]! }
+fn bnd_e<T>(v: vector<T>, i: integer) -> boolean { x = v[i]; x == null }
+fn alt_e<T>(v: vector<T>, i: integer, d: T) -> T { v[i] ?? d }
+fn row_e_0() {
+  s: vector<ShE?> = [Ci { r: 1 }, null, Sq { s: 4 }];
+  check("e 0", "{at_e(s, 0)} {at_e(s, 1)} {at_e(s, 2)} {at_e(s, 5)}", "Ci {{r:1}} null Sq {{s:4}} null");
+}
+fn row_e_1() {
+  s: vector<ShE?> = [Ci { r: 1 }, null, Sq { s: 4 }];
+  check("e 1", "{atb_e(s, 0)} {atb_e(s, 2)}", "Ci {{r:1}} Sq {{s:4}}");
+}
+fn row_e_2() {
+  s: vector<ShE?> = [Ci { r: 1 }, null, Sq { s: 4 }];
+  check("e 2", "{bnd_e(s, 0)} {bnd_e(s, 1)}", "false true");
+}
+fn row_e_3() {
+  s: vector<ShE?> = [Ci { r: 1 }, null, Sq { s: 4 }];
+  check("e 3", "{alt_e(s, 1, Ci { r: 9 })} {alt_e(s, 2, Ci { r: 9 })}", "Ci {{r:9}} Sq {{s:4}}");
+}
+fn row_e_4() {
+  s: vector<vector<integer>?> = [[1], null, []];
+  check("e 4", "{at_e(s, 0)} {at_e(s, 1)} {at_e(s, 2)}", "[1] null []");
+}
+fn row_e_5() {
+  s: vector<vector<integer>?> = [[1], null, []];
+  check("e 5", "{atb_e(s, 0)} {bnd_e(s, 1)} {alt_e(s, 1, [7])}", "[1] true [7]");
+}
+
+struct RNT { a: integer }
+fn cnt_nt<T>(v: vector<T?>) -> integer { v.reduce(0, |n, e| { if e == null { n } else { n + 1 } }) }
+fn app_nt<T>(v: vector<T>, f: fn(T) -> integer) -> integer { s = 0; for x in v { s += f(x); } s }
+fn capp_nt<T>(v: vector<T?>) -> integer { app_nt(v, |e| { if e == null { 10 } else { 1 } }) }
+fn dup_nt<T>(v: vector<T>) -> vector<T> { r: vector<T> = []; for x in v { r += [x]; r += [x]; } r }
+fn cdup_nt<T>(v: vector<T?>) -> vector<T?> { dup_nt(v) }
+fn cdup2_nt<T>(v: vector<T?>) -> integer { w = dup_nt(v); s = 0; for x in w { if x == null { s += 1; } } s * 100 + len(w) }
+fn fst_nt<T>(v: vector<T>, i: integer) -> T? { v[i] }
+fn r_nt(i: integer) -> RNT { RNT { a: i } }
+fn row_nt_0() {
+  n: vector<RNT?> = [r_nt(1), null, r_nt(3)];
+  check("nt 0", "{cnt_nt(n)}", "2");
+}
+fn row_nt_1() {
+  n: vector<RNT?> = [r_nt(1), null, r_nt(3)];
+  check("nt 1", "{capp_nt(n)}", "12");
+}
+fn row_nt_2() {
+  n: vector<RNT?> = [r_nt(1), null, r_nt(3)];
+  check("nt 2", "{cdup_nt(n)}", "[{{a:1}},{{a:1}},null,null,{{a:3}},{{a:3}}]");
+}
+fn row_nt_3() {
+  n: vector<RNT?> = [r_nt(1), null, r_nt(3)];
+  check("nt 3", "{cdup2_nt(n)}", "206");
+}
+fn row_nt_4() {
+  m: vector<integer?> = [1, null, 3];
+  check("nt 4", "{cnt_nt(m)} {capp_nt(m)} {cdup_nt(m)} {cdup2_nt(m)}", "2 12 [1,1,null,null,3,3] 206");
+}
+fn row_nt_5() {
+  t: vector<text?> = ["a", null];
+  check("nt 5", "{cnt_nt(t)} {capp_nt(t)} {cdup_nt(t)} {cdup2_nt(t)}", "1 11 [\"a\",\"a\",null,null] 204");
+}
+
+enum ShapeF { Ci { r: integer }, Bo { w: integer, t: text }, Dot }
+fn isn_f<T>(v: vector<T?>, i: integer) -> boolean { v[i] == null }
+fn nn_f<T>(v: vector<T?>, i: integer) -> boolean { v[i] != null }
+fn ism_f<T>(v: vector<T>, i: integer) -> boolean { v[i] == null }
+fn mt_f<T>(v: vector<T?>, i: integer) -> text { match v[i] { null => "-", _ => "+" } }
+fn cn_f<T>(v: vector<T>, f: fn(T) -> boolean) -> integer { n = 0; for x in v { if f(x) { n += 1; } } n }
+fn cntn_f<T>(v: vector<T?>) -> integer { cn_f(v, |e| { e == null }) }
+fn row_f_0() {
+  s: vector<ShapeF?> = [Dot, null, Ci { r: 4 }, Bo { w: 2, t: "q" }];
+  check("f 0", "{isn_f(s, 0)} {isn_f(s, 1)} {isn_f(s, 2)} {nn_f(s, 1)} {nn_f(s, 3)} {ism_f(s, 1)} {ism_f(s, 3)}", "false true false false true true false");
+}
+fn row_f_1() {
+  s: vector<ShapeF?> = [Dot, null, Ci { r: 4 }, Bo { w: 2, t: "q" }];
+  check("f 1", "{mt_f(s, 0)}{mt_f(s, 1)}{mt_f(s, 2)}{mt_f(s, 9)}", "+-+-");
+}
+fn row_f_2() {
+  s: vector<ShapeF?> = [Dot, null, Ci { r: 4 }, Bo { w: 2, t: "q" }];
+  check("f 2", "{cn_f(s, |e| { e == null })} {cntn_f(s)} {cn_f(s, |e| { match e { Bo { w } => w == 2, _ => false } })}", "1 1 1");
+}
+
+fn main() {
+  row_a1_0();
+  row_a1_1();
+  row_a1_2();
+  row_a1_3();
+  row_a1_4();
+  row_a1_5();
+  row_a1_6();
+  row_a1_7();
+  row_a1_8();
+  row_a1_9();
+  row_a1_10();
+  row_a1_11();
+  row_a1_12();
+  row_a1_13();
+  row_a1_14();
+  row_a1_15();
+  row_a1_16();
+  row_a1_17();
+  row_a1_18();
+  row_b1_0();
+  row_b1_1();
+  row_b1_2();
+  row_b1_3();
+  row_b1_4();
+  row_b1_5();
+  row_b1_6();
+  row_b1_7();
+  row_b1_8();
+  row_b1_9();
+  row_b1_10();
+  row_b1_11();
+  row_b1_12();
+  row_b1_13();
+  row_b1_14();
+  row_b1_15();
+  row_b1_16();
+  row_b1_17();
+  row_b1_18();
+  row_b1_19();
+  row_b1_20();
+  row_b1_21();
+  row_b1_22();
+  row_b1_23();
+  row_b1_24();
+  row_b1_25();
+  row_b1_26();
+  row_b1_27();
+  row_b1_28();
+  row_b1_29();
+  row_b1_30();
+  row_ch_0();
+  row_ch_1();
+  row_ch_2();
+  row_ch_3();
+  row_ch_4();
+  row_ch_5();
+  row_ch_6();
+  row_ch_7();
+  row_ch_8();
+  row_ch_9();
+  row_ch_10();
+  row_ch_11();
+  row_e_0();
+  row_e_1();
+  row_e_2();
+  row_e_3();
+  row_e_4();
+  row_e_5();
+  row_nt_0();
+  row_nt_1();
+  row_nt_2();
+  row_nt_3();
+  row_nt_4();
+  row_nt_5();
+  row_f_0();
+  row_f_1();
+  row_f_2();
+}
+

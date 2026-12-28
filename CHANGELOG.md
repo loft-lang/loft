@@ -946,6 +946,12 @@ could refuse to build.  Each instance now stores and reads what `vector<integer?
 `vector<vector<integer>?>` does (#3216).  An enum with fields written into such a list is whole (#3243),
 and a list that no variable holds, `"{two(x)}"`, prints its elements (#3251).
 
+**A generic takes a list of records that may be absent.**  `app(v, one)` with `v: vector<R?>` and
+`fn one(e: R?)` was refused, because the list and the function named `T` as two types, and
+`two(x)`, `rot(v)` or `put(v, i, null)` lost which elements were there.  `T` is `R?` at every place
+the generic names it, for a record, an enum and a struct that holds itself; `map`, `filter` and
+`reduce` over such a list take a named function, a typed or a short lambda alike (#3229).
+
 **A comprehension fills a declared `vector<R?>` whole.**  `r: vector<R?> = [for e in v { e }]` left out
 that the element was there; into `vector<vector<integer>?>` it stopped with "a store was freed twice", and
 into a list of a struct that holds itself it wrote garbage (#3241, #3256, #3257).
