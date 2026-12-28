@@ -1302,9 +1302,14 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
           NdVar { n: pv } => { if !p1.contains(pv) { p1 += [pv]; } },
           // (A temporary handed in borrows what it is built in — a literal's own store,
           // `s: vector<integer>["__vdb_1"]?` — else the buffer handed alongside it.)
+          // (A part of a local, `same(b.xs)`, lends that local on either pass.)
           _ => {
-            if !e.first_pass {
-              pr = el_ex_base::place_root(e, el_ir::unspan(list[pi]!));
+            pr = el_ex_base::place_root(e, el_ir::unspan(list[pi]!));
+            if e.first_pass {
+              if pr >= 0 && !p1.contains(pr) {
+                p1 += [pr];
+              }
+            } else {
               tds = if pr >= 0 { [pr] } else { match el_ir::unspan(list[pi]!) { NdBlock { block: tab } => el_types::deps(tab[0].result[0] ?? ir::TyVoid), _ => [] } };
               if len(tds) == 0 {
                 tds = [buf];
