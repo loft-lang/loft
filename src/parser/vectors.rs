@@ -7589,7 +7589,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// `@FR-E-Asgn-Compound` — may a call in `parts` change the collection `dest` through a name
     /// this function does not see: the caller's closure behind a function value, or another
     /// argument that holds the same collection?  An element made in its place before such a call
-    /// is written where the collection no longer is.  Only a destination the caller can reach (an
+    /// is written into a block the collection has left.  Only a destination the caller can reach (an
     /// argument, a capture, a view) has another name, and only an element that is a record of its
     /// own is made first: a number or a text is evaluated before it is pushed.
     fn written_by_another_name(

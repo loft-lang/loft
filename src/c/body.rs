@@ -12520,7 +12520,7 @@ impl FnWriter<'_> {
         }
     }
 
-    /// The enum and text fields of a record.
+    /// The enum and float fields of a record.
     fn field_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
         match (name, args) {
             ("OpGetEnum", [r, fld]) => {
@@ -12539,6 +12539,49 @@ impl FnWriter<'_> {
                     &[as_ref(r)?, fld.to_string(), as_enum(val)?],
                 ))
             }
+            ("OpGetFloat" | "OpGetSingle", [r, fld]) => {
+                let fld = Self::literal(fld, "field")?;
+                let r = self.expr(r, ind)?;
+                let (f, k) = if name == "OpGetFloat" {
+                    ("loft_get_float", K::Float)
+                } else {
+                    ("loft_get_single", K::Single)
+                };
+                Ok(E::new(format!("{f}(cx, {}, {fld})", as_ref(r)?), k))
+            }
+            ("OpSetFloat" | "OpSetSingle", [r, fld, val]) => {
+                let fld = Self::literal(fld, "field")?;
+                let (r, val) = self.two(name, &[r, val], ind)?;
+                let (f, v) = if name == "OpSetFloat" {
+                    ("loft_set_float_at", as_float(val)?)
+                } else {
+                    ("loft_set_single_at", as_single(val)?)
+                };
+                Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), v]))
+            }
+            ("OpPushBoolean", [v, val]) => {
+                let (v, val) = self.two(name, &[v, val], ind)?;
+                Ok(E::new(
+                    format!("loft_vec_push_byte(cx, {}, {})", as_ref(v)?, as_bool(val)?),
+                    K::Void,
+                ))
+            }
+            ("OpPushFloat" | "OpPushSingle", [v, val]) => {
+                let (v, val) = self.two(name, &[v, val], ind)?;
+                let (f, x) = if name == "OpPushFloat" {
+                    ("loft_vec_push_float", as_float(val)?)
+                } else {
+                    ("loft_vec_push_single", as_single(val)?)
+                };
+                Ok(E::new(format!("{f}(cx, {}, {x})", as_ref(v)?), K::Void))
+            }
+            _ => self.text_field_operator(name, args, ind),
+        }
+    }
+
+    /// The text fields of a record: read, replaced and appended to.
+    fn text_field_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
+        match (name, args) {
             ("OpGetText", [r, fld]) => {
                 let fld = Self::literal(fld, "field")?;
                 let view = std::mem::take(&mut self.field_view);
@@ -12590,42 +12633,6 @@ impl FnWriter<'_> {
                         release.to_string(),
                     ],
                 ))
-            }
-            ("OpGetFloat" | "OpGetSingle", [r, fld]) => {
-                let fld = Self::literal(fld, "field")?;
-                let r = self.expr(r, ind)?;
-                let (f, k) = if name == "OpGetFloat" {
-                    ("loft_get_float", K::Float)
-                } else {
-                    ("loft_get_single", K::Single)
-                };
-                Ok(E::new(format!("{f}(cx, {}, {fld})", as_ref(r)?), k))
-            }
-            ("OpSetFloat" | "OpSetSingle", [r, fld, val]) => {
-                let fld = Self::literal(fld, "field")?;
-                let (r, val) = self.two(name, &[r, val], ind)?;
-                let (f, v) = if name == "OpSetFloat" {
-                    ("loft_set_float_at", as_float(val)?)
-                } else {
-                    ("loft_set_single_at", as_single(val)?)
-                };
-                Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), v]))
-            }
-            ("OpPushBoolean", [v, val]) => {
-                let (v, val) = self.two(name, &[v, val], ind)?;
-                Ok(E::new(
-                    format!("loft_vec_push_byte(cx, {}, {})", as_ref(v)?, as_bool(val)?),
-                    K::Void,
-                ))
-            }
-            ("OpPushFloat" | "OpPushSingle", [v, val]) => {
-                let (v, val) = self.two(name, &[v, val], ind)?;
-                let (f, x) = if name == "OpPushFloat" {
-                    ("loft_vec_push_float", as_float(val)?)
-                } else {
-                    ("loft_vec_push_single", as_single(val)?)
-                };
-                Ok(E::new(format!("{f}(cx, {}, {x})", as_ref(v)?), K::Void))
             }
             _ => self.narrow_operator(name, args, ind),
         }
