@@ -4144,6 +4144,19 @@ impl Function {
         }
     }
 
+    /// The local that holds the vector a slice reads out of a call, named for its SITE as
+    /// [`Self::site_temp`] names a temp.  `slice#source1` starts with no `_`: it stands for a
+    /// local the program could have written (`v = made(); v[0..2]`), and owns as one does.
+    pub fn slice_source(&mut self, site: (u32, u32), tp: &Type, lexer: &mut Lexer) -> u16 {
+        const FAMILY: &str = "slice#source";
+        let count = self.subject_sites.keys().filter(|k| k.0 == FAMILY).count() as u16;
+        let nr = *self
+            .subject_sites
+            .entry((FAMILY, site.0, site.1))
+            .or_insert(count + 1);
+        self.add_variable(VarName::written(&format!("{FAMILY}{nr}")), tp, lexer)
+    }
+
     /// loft#2326 — `v` is a match capture pass 1 bound at `Unknown` (its subject's enum not
     /// declared yet); pass 2 types it by its field ([`Self::unique`]).
     pub fn mark_blind_capture(&mut self, v: u16) {

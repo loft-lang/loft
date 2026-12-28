@@ -101,7 +101,10 @@ impl Refusal {
                  argument, or build a new value here"
             ),
             Self::Container(_) => {
-                let owner = who.map_or_else(|| "the container".to_string(), |n| format!("`{n}`"));
+                // A container the compiler named (`slice#source1`) has no name to show.
+                let owner = who
+                    .filter(|n| !n.contains('#'))
+                    .map_or_else(|| "the container".to_string(), |n| format!("`{n}`"));
                 format!(
                     "cannot copy a member of {owner} here — {owner} still owns that member and \
                      releases it when it goes, {twice}. Read it where it lives, or build a new \
