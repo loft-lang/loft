@@ -36,6 +36,8 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 |---|---|---|
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 7 | [A library that is not found](#7-a-library-that-is-not-found-is-looked-up-once) | loft#3321: every unresolved `use` reads the registry index again |
+| 8 | [A variable named like a temporary](#8-a-variable-named-like-a-compiler-temporary) | loft#3329: the port refuses what Rust takes |
+| 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -559,7 +561,16 @@ refuses it ("cannot change type"); the Rust accepts it.  Claim it first.
 **Done when** both halves accept the program of the issue and answer as the Rust does, with a cell that
 holds one name of each family the port makes.
 
-Rows 1 to 5 stand on `refs/keep/next-pass`, joined from `02163c122f`.  One line of it was put back: in
+### 9. A link stored into a nullable slot
+
+loft#3338, which you found: a `&Record` appended to a `vector<Record?>`, or stored in a nullable field, is
+copied over the tag of the slot by the Rust; the port refuses it.  Both halves are yours here, as you
+named the place (`Parser::needs_nullable_wrap`).  Claim it first.
+
+**Done when** both halves store the record the link names, on both backends, with a cell under
+`@FR-B-Ref-Uniform` that holds a list, a field and an absent `&Record?`.
+
+Rows 1 to 6 stand on `refs/keep/next-pass`, joined from `532140acd2`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
 replaces the place through its link must be seen; the bind itself is taken by the cure in
 `el_walk_replace.loft`.  Merge that ref before the next offer.
