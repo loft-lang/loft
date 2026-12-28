@@ -1165,8 +1165,9 @@ fn slot_literal(e: el::El, vars: el_vars::Vars, op: text, lt: ir::TypeT, r: inte
   if some == null {
     return null;
   }
-  tp = match some! { NdBlock { block } => block[0].result[0] ?? lt, _ => el_types::without_deps(lt) };
-  ex(some!, tp)
+  tp = match some! { NdBlock { block } => block[0].result[0] ?? lt, _ => lt };
+  // (A fresh record: its type borrows nothing.)
+  ex(some!, el_types::without_deps(tp))
 }
 
 fn is_comparison(op: text) -> boolean {

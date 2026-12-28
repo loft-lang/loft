@@ -859,6 +859,77 @@ fn unboxed_item(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems, force_p1: true)
 }
 
+// The writes of one tuple literal item's members into the element made for it (`at`), each at its
+// offset in the `__tuple<…>` record `td`, as a record literal's fields are written.  Null where a
+// member has no such write, reported.
+pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, td: integer, at: ir::Node, parts: vector<ir::Node>, tp: ir::TypeT) -> vector<ir::Node>? {
+  ls: vector<ir::Node> = [];
+  fs = el_schema::struct_fields(e, el::def(e, td).known_type);
+  xts = match tp { TyTuple { elems: xe } => xe, _ => [] };
+  for m in parts {
+    // A tuple member is written FLATTENED at its own offsets in the element
+    // (`tuple_field_set`), a block of its own.
+    match elems[m#index] ?? ir::TyVoid {
+      TyTuple { elems: ine } => {
+        tfs = el_ex_object::tuple_field_set(e, vars, ine, at, fs[m#index]!.position, m, xts[m#index] ?? ir::TyVoid, "tuple_field_set");
+        if tfs == null {
+          el::refuse(e, "a vector of tuples with a tuple member of this shape");
+          return null;
+        }
+        ls += [tfs!];
+        continue;
+      },
+      _ => {}
+    }
+    // A record member is copied into its slot of the element (`set_field`), a vector member
+    // appended into its field.
+    mt_el = elems[m#index] ?? ir::TyVoid;
+    m_val = m;
+    ta_tp = el::def(e, td).attributes[m#index]!.typedef[0] ?? ir::TyVoid;
+    if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, mt_el) {
+      nsyn = el_types::struct_enum_def(ta_tp);
+      nslot = el::cl(e, "OpGetField", [at, ir::NdInt { n: fs[m#index]!.position }, ir::NdInt { n: el::def(e, nsyn).known_type }]);
+      ls += el_ex_into::nullable_slot_write(e, vars, nsyn, nslot, m_val, fresh: true);
+      continue;
+    }
+    if (mt_el is TyOptional) && (el_ir::unspan(m) is NdNull) {
+      mt_b = el_types::base(mt_el);
+      if mt_b is TyText {
+        m_val = el::cl(e, "OpConvTextFromNull", []);
+      } else if (mt_b is TyEnum) && !el_convert::struct_enum(mt_b) {
+        pen_e = match mt_b { TyEnum { n: pen_n } => pen_n, _ => -1 };
+        if pen_e >= 0 {
+          m_val = ir::NdEnum { ord: 0, tp: el::def(e, pen_e).known_type };
+        }
+      } else {
+        mnl_e = el_convert::null_of(e, mt_b);
+        if mnl_e != null {
+          m_val = mnl_e!;
+        }
+      }
+    }
+    if el_types::base(mt_el) is TyFunction && !(el_ir::unspan(m) is NdNull) {
+      fmw = el_ex_object::fn_member_write(e, vars, at, ir::NdInt { n: fs[m#index]!.position }, m_val, mt_el);
+      if fmw == null {
+        el::refuse(e, "a vector of tuples with a function member of this shape");
+        return null;
+      }
+      ls += [fmw!];
+      continue;
+    }
+    // (A four-byte member — `i32`, `u32` — is written at its width too, `OpSetInt4`: the
+    // eight-byte `OpSetInt` spilled over the members packed behind it.)
+    narrow = match el_types::base(mt_el) { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0 || ns.forced_size == 4, _ => false };
+    // (A generator handle member is its 12-byte `DbRef`, `OpSetDbRef` through the field write.)
+    if struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
+      ls += [el_ex_object::set_field(e, td, m#index, at, m_val)];
+    } else {
+      ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];
+    }
+  }
+  ls
+}
+
 // The `___fn_ref_tmp_N` a function value that is no local takes on the first pass, as an item of
 // a vector literal and as a member of a tuple item; a tuple inside that item (`nested`) takes its
 // own on the second.
@@ -2176,68 +2247,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
-      xts = match x.tp { TyTuple { elems: xe } => xe, _ => [] };
-      for m in parts {
-        // A tuple member is written FLATTENED at its own offsets in the element
-        // (`tuple_field_set`), a block of its own.
-        match elems[m#index] ?? ir::TyVoid {
-          TyTuple { elems: ine } => {
-            tfs = el_ex_object::tuple_field_set(e, vars, ine, at, fs[m#index]!.position, m, xts[m#index] ?? ir::TyVoid, "tuple_field_set");
-            if tfs == null {
-              el::refuse(e, "a vector of tuples with a tuple member of this shape");
-              return refused_build();
-            }
-            ls += [tfs!];
-            continue;
-          },
-          _ => {}
-        }
-        // A record member is copied into its slot of the element (`set_field`), a vector member
-        // appended into its field.
-        mt_el = elems[m#index] ?? ir::TyVoid;
-        m_val = m;
-        ta_tp = el::def(e, td).attributes[m#index]!.typedef[0] ?? ir::TyVoid;
-        if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, mt_el) {
-          nsyn = el_types::struct_enum_def(ta_tp);
-          nslot = el::cl(e, "OpGetField", [at, ir::NdInt { n: fs[m#index]!.position }, ir::NdInt { n: el::def(e, nsyn).known_type }]);
-          ls += el_ex_into::nullable_slot_write(e, vars, nsyn, nslot, m_val, fresh: true);
-          continue;
-        }
-        if (mt_el is TyOptional) && (el_ir::unspan(m) is NdNull) {
-          mt_b = el_types::base(mt_el);
-          if mt_b is TyText {
-            m_val = el::cl(e, "OpConvTextFromNull", []);
-          } else if (mt_b is TyEnum) && !el_convert::struct_enum(mt_b) {
-            pen_e = match mt_b { TyEnum { n: pen_n } => pen_n, _ => -1 };
-            if pen_e >= 0 {
-              m_val = ir::NdEnum { ord: 0, tp: el::def(e, pen_e).known_type };
-            }
-          } else {
-            mnl_e = el_convert::null_of(e, mt_b);
-            if mnl_e != null {
-              m_val = mnl_e!;
-            }
-          }
-        }
-        if el_types::base(mt_el) is TyFunction && !(el_ir::unspan(m) is NdNull) {
-          fmw = el_ex_object::fn_member_write(e, vars, at, ir::NdInt { n: fs[m#index]!.position }, m_val, mt_el);
-          if fmw == null {
-            el::refuse(e, "a vector of tuples with a function member of this shape");
-            return refused_build();
-          }
-          ls += [fmw!];
-          continue;
-        }
-        // (A four-byte member — `i32`, `u32` — is written at its width too, `OpSetInt4`: the
-        // eight-byte `OpSetInt` spilled over the members packed behind it.)
-        narrow = match el_types::base(mt_el) { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0 || ns.forced_size == 4, _ => false };
-        // (A generator handle member is its 12-byte `DbRef`, `OpSetDbRef` through the field write.)
-        if struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
-          ls += [el_ex_object::set_field(e, td, m#index, at, m_val)];
-        } else {
-          ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];
-        }
+      written = tuple_literal_writes(e, vars, elems, td, at, parts, x.tp);
+      if written == null {
+        return refused_build();
       }
+      ls += written!;
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
     }
     xs = [];

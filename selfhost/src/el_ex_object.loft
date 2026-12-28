@@ -443,7 +443,23 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       built += [true];
       continue;
     }
+    // (`tuple_hint_type`: a tuple literal reads the declared element as its expected type, so an
+    // empty or a keyed `[…]` member knows what it builds, as an item of a plain vector does.)
+    keep_ten = vars.expect_node;
+    keep_tex = ex(ir::NdNull, vars.expect);
+    if el_types::base(inner) is TyTuple && e.p.nodes[it] is STupleLit {
+      vars.expect_node = it;
+      vars.expect = el_types::base(inner);
+    }
     x = el_ex_assign::expression(e, vars, it);
+    vars.expect_node = keep_ten;
+    vars.expect = keep_tex.tp;
+    if !e.first_pass && (el_types::base(inner) is TyTuple) && (x.tp is TyTuple) && !el_types::is_equal(e, el_types::adopted(e, inner), x.tp) {
+      declared_x = el_ex_closure::tuple_declared(e, vars, x, match el_types::base(inner) { TyTuple { elems: dte } => dte, _ => [] });
+      if declared_x != null {
+        x = ex(declared_x!, el_types::adopted(e, inner));
+      }
+    }
     in_ad = el_types::adopted(e, inner);
     if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, in_ad, x.tp) {
       if (el_convert::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && x.tp is TyNull {
@@ -623,6 +639,18 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     } else if el_types::base(inner) is TyTuple {
       tel = match el_types::base(inner) { TyTuple { elems: te0 } => te0, _ => [] };
       at = ir::NdVar { n: elm };
+      // (A tuple LITERAL is written member by member, as a record literal's fields are.)
+      ttd = el_types::tuple_def_of(e, [for te1 in tel { el_types::without_deps(te1) }]);
+      tparts = match el_ir::unspan(x.code) { NdTuple { items: tpi } => tpi, _ => [] };
+      if ttd >= 0 && len(tparts) == len(tel) && !el_types::is_open_instance(e, ttd) {
+        lwrites = el_ex_literal::tuple_literal_writes(e, vars, tel, ttd, at, tparts, x.tp);
+        if lwrites == null {
+          return null;
+        }
+        out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + lwrites!;
+        out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+        continue;
+      }
       tf = tuple_field_set(e, vars, tel, at, 0, x.code, x.tp, "tuple_elem_set");
       if tf == null {
         el::refuse(e, "a vector field of records written from a literal: an item that is no literal");
