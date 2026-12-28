@@ -754,6 +754,20 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// The first pass's "ncc" block over an owned subject held in `held`: the holder is marked an owned
+// join where the default is owned too, so a bind of it takes the store on this pass as on the
+// second (`bind_moves_owned_join`), and a function returning that local names it as its buffer.
+// A literal has no code yet on this pass; it is one by its type, which borrows nothing.
+fn owned_join_ahead(e: el::El, vars: el_vars::Vars, held: integer, d: Ex, tp: ir::TypeT) -> ir::Node {
+  fresh = match el_ir::unspan(d.code) {
+    NdNull => d.tp is TyNull || len(el_types::deps(d.tp)) == 0,
+    NdInsert { items: _ } => true,
+    _ => default_is_owned(e, vars, d.code)
+  };
+  el_vars::set_owned_join(vars, held, fresh);
+  el_ir::v_block([el_ir::v_set(held, ir::NdNull), el_ir::v_if(ir::NdNull, ir::NdVar { n: held }, d.code)], tp, "ncc")
+}
+
 // `build_null_coalesce_default_inner`'s holder of a record or a struct-enum subject: never freed
 // unless it owns the record (`owned_record_subject`), then freed — the mark cleared, as the flags
 // are cumulative across passes.  A call's record is owned on every arm (`@FR-O-Complete`); any
@@ -861,7 +875,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
       return ex(el_ir::v_block([ir::NdNull], res_base, "ncc"), if dtp is TyOptional { ir::TyOptional { inner: res_base } } else { res_base });
     }
     p1t = el_types::with_deps(el_types::without_deps(res_base), [held]);
-    return ex(ir::NdNull, if dtp is TyOptional { ir::TyOptional { inner: p1t } } else { p1t });
+    return ex(owned_join_ahead(e, vars, held, d, p1t), if dtp is TyOptional { ir::TyOptional { inner: p1t } } else { p1t });
   }
   // It borrows what the subject borrows — on this pass, which mints an inline container the
   // first did not; a call's record borrows what its arguments lend it, not its own buffer.
@@ -1000,7 +1014,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   holder_free(e, vars, held, x.code);
   rt = if owned { el_types::with_deps(el_types::without_deps(lhs), [held]) } else { lhs };
   if e.first_pass {
-    return ex(if owned { ir::NdNull } else { el_ir::v_block([ir::NdNull], rt, "ncc") }, rt);
+    return ex(if owned { owned_join_ahead(e, vars, held, d, rt) } else { el_ir::v_block([ir::NdNull], rt, "ncc") }, rt);
   }
   el_vars::set_var_type(vars, held, if owned { el_types::without_deps(lhs) } else { lhs });
   h = ir::NdVar { n: held };
