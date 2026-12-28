@@ -320,6 +320,34 @@ static int64_t loft_win_take_interrupt(void) {
     return 0;
 }
 
+/* One-shot console control handler for profiled servers on Windows (`loft_crt_profile_signals`,
+ * matching POSIX `SIGINT` / `SIGTERM` with `SA_RESETHAND`): first Ctrl-C / Ctrl-Break / console
+ * close sets `*loft_win_prof_asked` to `130` (`128 + 2`) or `143` (`128 + 15`) and removes itself
+ * so a second Ctrl-C terminates an idle blocking read immediately. */
+static volatile int *loft_win_prof_asked = 0;
+static int loft_win_prof_ctrl_armed = 0;
+
+static BOOL WINAPI loft_win_prof_ctrl_handler(DWORD ctrl_type) {
+    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
+        if (loft_win_prof_asked) {
+            *loft_win_prof_asked = (ctrl_type == CTRL_C_EVENT) ? 130 : 143;
+        }
+        (void) SetConsoleCtrlHandler(loft_win_prof_ctrl_handler, FALSE);
+        loft_win_prof_ctrl_armed = 0;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void loft_win_profile_signals(volatile int *asked_slot) {
+    loft_win_prof_asked = asked_slot;
+    if (!loft_win_prof_ctrl_armed) {
+        if (SetConsoleCtrlHandler(loft_win_prof_ctrl_handler, TRUE)) {
+            loft_win_prof_ctrl_armed = 1;
+        }
+    }
+}
+
 #endif /* _WIN32 || LOFT_WIN_CONSOLE_MOCK */
 
 #endif /* LOFT_CRT_WIN_CONSOLE_H */

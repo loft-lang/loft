@@ -20,6 +20,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef LOFT_OP_MOVED_COPY
+#define LOFT_OP_MOVED_COPY(n) ((void) 0)
+#endif
+#ifndef LOFT_OP_MOVED_TEXT
+#define LOFT_OP_MOVED_TEXT(n) ((void) 0)
+#endif
+
 /* `LOFT_FAULT_LOG=<file>` — each store fault as one JSON line, the Rust runtime's
  * `fault_log` in the same format (`"backend":"c"`), beside the message printed anyway. */
 LOFT_STATE int loft_fs_loft_fault_file_once LOFT_INIT(0);
@@ -4789,6 +4796,7 @@ static void loft_set_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v) {
         v = loft_view(cx, &copy);
     }
     uint32_t srec = loft_st_claim(cx, s, (uint32_t) ((v.len + 15) / 8));
+    LOFT_OP_MOVED_TEXT(v.len);
     loft_set_u32(cx, s, srec, 4, (uint32_t) v.len);
     if (v.len) memcpy(loft_at(cx, s, srec, 8), v.p, v.len);
     loft_set_u32(cx, s, r.rec, r.pos + fld, srec);
@@ -4816,6 +4824,7 @@ static void loft_refill_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v) 
     if (old != 0) {
         int32_t words = loft_st_i32(cx, s, old, 0);
         if (words > 0 && v.len + 8 <= (size_t) words * 8) {
+            LOFT_OP_MOVED_TEXT(v.len);
             loft_set_u32(cx, s, old, 4, (uint32_t) v.len);
             if (v.len) memcpy(loft_at(cx, s, old, 8), v.p, v.len);
             loft_text_free(cx, &copy);
@@ -4824,6 +4833,7 @@ static void loft_refill_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v) 
         loft_st_delete(cx, s, old);
     }
     uint32_t srec = loft_st_claim(cx, s, (uint32_t) ((v.len + 15) / 8));
+    LOFT_OP_MOVED_TEXT(v.len);
     loft_set_u32(cx, s, srec, 4, (uint32_t) v.len);
     if (v.len) memcpy(loft_at(cx, s, srec, 8), v.p, v.len);
     loft_set_u32(cx, s, r.rec, r.pos + fld, srec);
@@ -4863,6 +4873,7 @@ static void loft_append_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v, 
         }
         if (at != old) loft_set_u32(cx, s, r.rec, r.pos + fld, at);
     }
+    LOFT_OP_MOVED_TEXT(v.len);
     memcpy((char *) loft_at(cx, s, at, 8) + len, v.p, v.len);
     loft_set_u32(cx, s, at, 4, (uint32_t) need);
     loft_text_free(cx, &copy);
@@ -4939,6 +4950,7 @@ static void loft_copy_bytes(loft_cx *cx, loft_ref to, uint32_t to_off, loft_ref 
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, to))) return;
     loft_within(loft_store_of(cx, to), to.rec, to.pos + to_off, n);
     loft_within(loft_store_of(cx, from), from.rec, from.pos + from_off, n);
+    LOFT_OP_MOVED_COPY(n);
     memmove(loft_at(cx, loft_store_of(cx, to), to.rec, to.pos + to_off),
             loft_at(cx, loft_store_of(cx, from), from.rec, from.pos + from_off), n);
 }
@@ -5008,6 +5020,7 @@ static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, 
         uint32_t len = loft_u32(cx, fs, cur, 4);
         loft_store_t *ts = loft_store_of(cx, to);
         uint32_t srec = loft_st_claim(cx, ts, (uint32_t) (((uint64_t) len + 15) / 8));
+        LOFT_OP_MOVED_TEXT(len);
         loft_set_u32(cx, ts, srec, 4, len);
         if (len) memcpy(loft_at(cx, ts, srec, 8), loft_at(cx, loft_store_of(cx, from), cur, 8), len);
         loft_set_u32(cx, ts, to.rec, to.pos, srec);
@@ -5383,6 +5396,7 @@ LOFT_HOT_INLINE void loft_copy_flat(loft_cx *cx, const loft_tdesc *T, uint16_t t
     }
     loft_store_t *ds = loft_store_of(cx, dst);
     if (LOFT_WRITE_REFUSED(ds)) return;
+    LOFT_OP_MOVED_COPY(size);
     memmove(loft_at(cx, ds, dst.rec, dst.pos), loft_at(cx, loft_store_of(cx, src), src.rec, src.pos), size);
 }
 
@@ -5442,9 +5456,11 @@ static loft_ref loft_vec_insert(loft_cx *cx, loft_ref v, uint32_t size, int64_t 
             loft_walk_rekey(cx, v.store_nr, r, nr);
             r = nr;
         }
-        if (len > real)
+        if (len > real) {
+            LOFT_OP_MOVED_COPY((size_t) (len - real) * size);
             memmove(loft_at(cx, s, r, 8 + (uint32_t) (real + 1) * size), loft_at(cx, s, r, 8 + (uint32_t) real * size),
                     (size_t) (len - real) * size);
+        }
     }
     loft_set_u32(cx, s, r, 4, nl);
     loft_walk_inserted(cx, v, real, 1, size);
@@ -5891,7 +5907,10 @@ static void loft_vec_keep_range(loft_cx *cx, loft_ref v, int64_t lo, int64_t hi,
         return;
     }
 #endif
-    if (bytes) memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), bytes);
+    if (bytes) {
+        LOFT_OP_MOVED_COPY(bytes);
+        memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), bytes);
+    }
     loft_set_u32(cx, s, r, 4, (uint32_t) (hi - lo));
     loft_walk_keep_range(cx, v, lo, hi - lo);
 }
@@ -5923,6 +5942,7 @@ static int loft_vec_remove(loft_cx *cx, loft_ref v, uint32_t size, int64_t index
     int64_t i = index < 0 ? index + len : index;
     if (i >= len || i < 0 || r == 0) return 0;
     if (len - i > 1) {
+        LOFT_OP_MOVED_COPY((size_t) (len - i - 1) * size);
         memmove(loft_at(cx, s, r, 8 + (uint32_t) i * size), loft_at(cx, s, r, 8 + (uint32_t) (i + 1) * size),
                 (size_t) (len - i - 1) * size);
     }
@@ -6725,7 +6745,10 @@ static void loft_keep_vector_range(loft_cx *cx, const loft_tdesc *T, uint16_t tp
         r = loft_collection_rec(cx, s, v.rec, v.pos);
     }
     uint32_t kept = (uint32_t) (hi - lo);
-    if (lo > 0 && kept > 0) memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), (size_t) kept * size);
+    if (lo > 0 && kept > 0) {
+        LOFT_OP_MOVED_COPY((size_t) kept * size);
+        memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), (size_t) kept * size);
+    }
     loft_set_u32(cx, s, r, 4, kept);
     loft_walk_keep_range(cx, v, lo, (loft_word) kept);
 }
@@ -8893,6 +8916,7 @@ static void loft_start(loft_cx *cx, int argc, char **argv) {
     loft_heap_read_limit(cx);
     loft_seed_keys(cx);
     loft_arm_timeout(cx);
+    loft_net_prof_arm_atexit();
 #if defined(LOFT_POSIX_HOST)
     signal(SIGPIPE, SIG_IGN);
 #endif
