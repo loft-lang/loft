@@ -10782,7 +10782,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// Does `test` hold for what an arm of `v` ends in?  A parser temporary a block binds and
     /// answers (`y.sub[0]!` is `{ _ncr_1 = y.sub[0]; …; _ncr_1 }`, `a ?? b` binds `__ncc_1`)
     /// stands for the value it was bound to.
-    fn an_arm_answers(
+    pub(super) fn an_arm_answers(
         &self,
         v: &Value,
         temps: &[(u16, &Value)],
