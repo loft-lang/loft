@@ -119,7 +119,7 @@ fn flag(n: ir::Node) -> ir::Node {
       }
     },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: t, f: flag(f) },
-    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { if scope_fn::unspan(o) is NdLine { o } else { flag(o) } }])] },
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { if (scope_fn::unspan(o) is NdLine) { o } else { flag(o) } }])] },
     _ => n
   }
 }
