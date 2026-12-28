@@ -165,9 +165,17 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             if uwrites == null || judged == null {
               return ex(ir::NdNull, ir::TyNever);
             }
+            // A VALUE that reads the destination, or a variable viewing its store: the writes
+            // themselves always name it.  A function value may read it unseen.
+            seen_by = [el_vars::name_of(vars, v)] + [for sw in el_ex_copy::store_viewers(vars, v) { el_vars::name_of(vars, sw) }];
             reads_dest = false;
+            for ufi in ufs {
+              for sn in seen_by {
+                if el_ex_closure::mentions_name(e, ufi, sn) { reads_dest = true; }
+              }
+            }
             for uw0 in uwrites! {
-              if el_ir::reads_var(uw0, v) { reads_dest = true; }
+              if runs_a_function_value(uw0) { reads_dest = true; }
             }
             if !reads_dest && !(el_ir::unspan(bx.code) is NdVar) && !(bx.tp is TyRefVar) && len(el_types::deps(bx.tp)) > 0 {
               vw = el_vars::work_ref_p2(vars, bx.tp);
@@ -184,6 +192,15 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               }
               uops = [el_ir::v_set(vw, bx.code), el_ir::v_set(v, ir::NdVar { n: vw })] + uwrites!;
               return ex(ir::NdInsert { items: uops }, ir::TyRewritten { inner: uret });
+            }
+            // A base that is a value of its own (a call's answer, a literal) is bound as it is.
+            owned_base = match el_ir::unspan(bx.code) {
+              NdVar { n: _ } => false,
+              NdBlock { block: obk } => obk[0].name == "Object",
+              _ => len(el_types::deps(bx.tp)) == 0
+            };
+            if !reads_dest && owned_base && !(bx.tp is TyRefVar) {
+              return ex(ir::NdInsert { items: [el_ir::v_set(v, bx.code)] + uwrites! }, ir::TyRewritten { inner: uret });
             }
             // Fall back to `update_value` (mints a fresh copy from any base expression).
             rw_u = ref_mark_u;
@@ -4854,7 +4871,9 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
   if writes == null || judged == null {
     return ex(ir::NdNull, ir::TyNever);
   }
-  ops = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wr, kt]), el::cl(e, "OpCopyRecord", [b.code, wr, kt])] + writes! + [wr];
+  // `copy_ref`: a call that answers a record of its own gives it away to the copy.
+  give = if (el_ir::unspan(b.code) is NdCall) && el_ex_link::gives_away_its_store(e, b.code) { 32768 } else { 0 };
+  ops = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wr, kt]), el::cl(e, "OpCopyRecord", [b.code, wr, ir::NdInt { n: el::def(e, d).known_type + give }])] + writes! + [wr];
   tp = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [w] } } else { ir::TyReference { n: d, dep: [w] } };
   ex(el_ir::v_block(ops, tp, "Object"), tp)
 }
