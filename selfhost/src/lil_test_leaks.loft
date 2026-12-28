@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F89 — Test runner (`#test`, loft --tests)
 //
 // What the tests of one file left behind when they returned (`@FR-H-FreeAll`: every store is
 // freed exactly once by exit).
