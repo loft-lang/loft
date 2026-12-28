@@ -781,7 +781,9 @@ pub fn retarget_trim(n: ir::Node, from: integer, to: integer, max_args: integer,
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_trim(inner, from, to, max_args, dropped) },
     NdCall { def_nr, args } => {
       ra = retarget_all_trim(args, from, to, max_args, dropped);
-      if def_nr == from && max_args >= 0 && len(ra) > max_args {
+      // (A plain buffer variable is retired; a text's `default ref` block stays, which the
+      // instance takes once its body is filled.)
+      if def_nr == from && max_args >= 0 && len(ra) > max_args && len([for xa in ra[max_args..len(ra)] if !(el_ir::unspan(xa) is NdVar) { 1 }]) == 0 {
         for da in ra[max_args..len(ra)] {
           match el_ir::unspan(da) {
             NdVar { n: bv } => if !dropped.contains(bv) { dropped += [bv]; },
