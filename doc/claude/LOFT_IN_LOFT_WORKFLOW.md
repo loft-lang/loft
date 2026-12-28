@@ -66,11 +66,12 @@ first word tells the kind:
 An assertion that fails in loft in loft and holds in Rust also reads as `fault`, although it is a
 wrong answer.  Read the message before you call it a crash.
 
-**Where a pass shows it.**  The job `loft-in-loft programs with the offered tools` checks the
-programs that changed since `integration-ready` and a fixed fortieth of the corpus: its `FAIL`
-lines are as above.  The report on the C is on the page of the checks that follow
-(`ready-checks.yml`).  The whole corpus runs in
-`loft-in-loft.yml`, on a pull request and on `main`, not in a pass.
+**Where a pass shows it.**  The job `loft-in-loft programs with the offered tools` checks
+a fixed fortieth of the corpus, enough to say that the offered tools work: its `FAIL` lines are as
+above.  The report on the C is on the page of the checks that follow
+(`ready-checks.yml`).  The whole corpus, the
+changed programs too, runs in `ready-round.yml` once `integration-ready` has moved, and in
+`loft-in-loft.yml` on a pull request and on `main`.
 
 **Where the known ones are listed.**
 
