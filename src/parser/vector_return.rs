@@ -882,7 +882,7 @@ impl Parser {
         let buf_tp = Type::Vector(Box::new(elm_ty.clone()), Deps::frame1(buf_var));
         *last = crate::data::v_block(ops, buf_tp, "borrow_tail_copy_104");
         if let Some(view) = absent {
-            let is_null = self.cl("OpVectorIsNull", &[view.clone()]);
+            let is_null = self.cl("OpVectorIsNull", std::slice::from_ref(&view));
             let copied = std::mem::replace(last, Value::Null);
             *last = crate::data::v_if(is_null, view, copied);
         }

@@ -6505,7 +6505,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         self.settle_vector_literal(&aliases);
-        if open.is_some() && in_t.is_unknown() && res.iter().any(|v| *v == Value::Null) {
+        if open.is_some() && in_t.is_unknown() && res.contains(&Value::Null) {
             *in_t = Type::Null;
         }
         None

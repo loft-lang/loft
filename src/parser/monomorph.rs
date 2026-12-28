@@ -273,6 +273,18 @@ impl Parser {
         self.data.definitions[d_nr as usize].code = code;
     }
 
+    /// Row `stale` of the template is row `fresh` of the instance.
+    fn note_row(rows: &mut Vec<(i32, i32)>, stale: i32, fresh: i32) {
+        let none = i32::from(u16::MAX);
+        if stale != fresh
+            && stale != none
+            && fresh != none
+            && !rows.iter().any(|(s, _)| *s == stale)
+        {
+            rows.push((stale, fresh));
+        }
+    }
+
     /// The stale and fresh rows of the lists over a type variable that no variable holds: what a
     /// call answers (`"{two(x)}"`), and the inner lists of a nested one (`"{vv[0]}"`).
     fn unnamed_vector_rows(
@@ -345,16 +357,6 @@ impl Parser {
         bindings: &[(u32, Type)],
         tmpl_vars: &Function,
     ) {
-        fn note(rows: &mut Vec<(i32, i32)>, stale: i32, fresh: i32) {
-            let none = i32::from(u16::MAX);
-            if stale != fresh
-                && stale != none
-                && fresh != none
-                && !rows.iter().any(|(s, _)| *s == stale)
-            {
-                rows.push((stale, fresh));
-            }
-        }
         // stale row -> fresh row: one entry per bound type variable, then one per type in the
         // template's variable table that is built over one.
         let mut rows: Vec<(i32, i32)> = Vec::new();
@@ -368,7 +370,7 @@ impl Parser {
                 }
                 other => self.append_elem_tp(other),
             };
-            note(&mut rows, stale, fresh);
+            Self::note_row(&mut rows, stale, fresh);
         }
         for v in 0..tmpl_vars.count() {
             let tmpl_tp = tmpl_vars.tp(v).clone();
@@ -384,7 +386,7 @@ impl Parser {
             {
                 let stale = i32::from(self.data.def(*stale_w).known_type());
                 let fresh = i32::from(self.data.def(*fresh_w).known_type());
-                note(&mut rows, stale, fresh);
+                Self::note_row(&mut rows, stale, fresh);
                 continue;
             }
             let over_a_variable = bindings
@@ -397,10 +399,10 @@ impl Parser {
             }
             let stale = i32::from(self.get_type(&tmpl_tp));
             let fresh = i32::from(self.get_type(&Self::substitute_all(tmpl_tp, bindings)));
-            note(&mut rows, stale, fresh);
+            Self::note_row(&mut rows, stale, fresh);
         }
         for (stale, fresh) in self.unnamed_vector_rows(d_nr, bindings, tmpl_vars) {
-            note(&mut rows, stale, fresh);
+            Self::note_row(&mut rows, stale, fresh);
         }
         // @PLN165 D5 — the rows of the open instances this monomorph closes: none may survive
         // the rewrite below, or the instance would build a fieldless record where its twin
