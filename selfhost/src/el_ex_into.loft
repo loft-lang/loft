@@ -125,7 +125,14 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           }
         }
         // Dest = Some(v).
-        if vars.bind_declares {
+        rebinds = !vars.bind_declares && rebinds_in_place(e, vars, v, ud0);
+        if rebinds {
+          st0 = staged_self_update(e, vars, v, ud0, ufs, ub!);
+          if st0 != null {
+            return st0!;
+          }
+        }
+        if vars.bind_declares || rebinds {
           ud = ud0;
           if !el_ex_object::literal_def(e, ud) {
             uli = el_ex_object::literal_instance(e, vars, ud, ufs, expected: if v >= 0 { el_vars::tp(vars, v) } else { ir::TyUnknown { n: 0 } }, base: ub);
@@ -148,12 +155,16 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
                 fvw = el_vars::work_ref_p2(vars, fbx.tp);
                 el_vars::set_defined(vars, fvw);
               }
-              _ = el_vars::change_var_type(e, vars, v, uret);
+              if !rebinds {
+                _ = el_vars::change_var_type(e, vars, v, uret);
+              }
               return ex(ir::NdNull, ir::TyRewritten { inner: uret });
             }
             ref_mark_u = vars.work_ref;
             p2_mark_u = vars.work_ref_p2;
-            _ = el_vars::change_var_type(e, vars, v, uret);
+            if !rebinds {
+              _ = el_vars::change_var_type(e, vars, v, uret);
+            }
             uwrites = update_writes(e, vars, ir::NdVar { n: v }, ud, ufs, dest_var: v);
             // `@FR-E-Record` — the base is reduced before the field values written ahead of it.
             bx = el_ex_proof::update_base(e, vars, u_opened, ub!);
@@ -177,7 +188,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             for uw0 in uwrites! {
               if runs_a_function_value(uw0) { reads_dest = true; }
             }
-            if !reads_dest && !(el_ir::unspan(bx.code) is NdVar) && !(bx.tp is TyRefVar) && len(el_types::deps(bx.tp)) > 0 {
+            built_base = match el_ir::unspan(bx.code) { NdBlock { block: obk } => obk[0].name == "Object", _ => false };
+            // (A base that IS the destination, `d = S { f: e, ..d }`, binds nothing: the named
+            // fields are written over the record `d` holds.)
+            if !reads_dest && match el_ir::unspan(bx.code) { NdVar { n: sbv } => sbv == v, _ => false } {
+              return ex(ir::NdInsert { items: uwrites! }, ir::TyRewritten { inner: uret });
+            }
+            if !reads_dest && !built_base && !(el_ir::unspan(bx.code) is NdVar) && !(bx.tp is TyRefVar) && len(el_types::deps(bx.tp)) > 0 {
               vw = el_vars::work_ref_p2(vars, bx.tp);
               el_vars::set_defined(vars, vw);
               uproj = match el_ir::unspan(bx.code) {
@@ -193,11 +210,11 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               uops = [el_ir::v_set(vw, bx.code), el_ir::v_set(v, ir::NdVar { n: vw })] + uwrites!;
               return ex(ir::NdInsert { items: uops }, ir::TyRewritten { inner: uret });
             }
-            // A base that is a value of its own (a call's answer, a literal) is bound as it is.
+            // A base that is a value of its own (a call's answer, a literal) is bound as it is, and
+            // so is a local: a plain bind of a whole value copies.
             owned_base = match el_ir::unspan(bx.code) {
-              NdVar { n: _ } => false,
-              NdBlock { block: obk } => obk[0].name == "Object",
-              _ => len(el_types::deps(bx.tp)) == 0
+              NdVar { n: obv } => !vars.amp_places.contains(obv),
+              _ => built_base || len(el_types::deps(bx.tp)) == 0
             };
             if !reads_dest && owned_base && !(bx.tp is TyRefVar) {
               return ex(ir::NdInsert { items: [el_ir::v_set(v, bx.code)] + uwrites! }, ir::TyRewritten { inner: uret });
@@ -4820,6 +4837,20 @@ fn runs_a_function_value(n: ir::Node) -> boolean {
     }
   }
   false
+}
+
+// Is an update of `d` assigned to the local `v`, which holds a record already, written into it —
+// `v = base`, then the named fields?  A `&` parameter's record is its caller's: its update is
+// built apart and copied in whole (`@FR-B-Ref-Write`).
+fn rebinds_in_place(e: el::El, vars: el_vars::Vars, v: integer, d: integer) -> boolean {
+  if v < 0 || d < 0 || el_vars::tp(vars, v) is TyRefVar || vars.amp_places.contains(v) {
+    return false;
+  }
+  match el_types::base(el_vars::tp(vars, v)) {
+    TyReference { n } => n == d,
+    TyEnum { n } => el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent == n,
+    _ => false
+  }
 }
 
 // `S { f: v, ..base }` as a value: the base copied into a store of its own, never bound as the
