@@ -698,6 +698,11 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
       _ => true
     };
   }
+  // (A number read off a list, a record or a text the default builds, `len([1, 2])`: what it
+  // builds stands in a temporary of the default's own.)
+  if el_convert::plain_scalar(el_types::base(t)) && builds_temporary(e, init) {
+    return true;
+  }
   // (A nullable record field, `p: P? = mk(6)`, takes the record a call answers.)
   if el_ex_base::is_nullable_wrapper(e, t) && e.p.nodes[init] is SCall {
     return true;
@@ -777,6 +782,25 @@ pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean 
   }
   for c in el_length::children(e, n) {
     if calls_undeclared(e, c, known) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the syntax under `n` build a list, a record or a text, or run a loop?
+fn builds_temporary(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SLambda { at: _ } => { return false; },
+    SVecLit { at: _ } => { return true; },
+    SStructLit { at: _ } => { return true; },
+    SComprehension { binds: _ } => { return true; },
+    SFor { binds: _ } => { return true; },
+    SString { parts } => { if len([for p in parts if e.p.nodes[p] is SHole { 1 }]) > 0 { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if builds_temporary(e, c) {
       return true;
     }
   }

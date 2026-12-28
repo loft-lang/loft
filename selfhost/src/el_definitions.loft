@@ -115,6 +115,8 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
   entry_source = e.source;
   if !e.default && env_variable("LOFT_NO_HEADER_SWEEP") == null {
     e.header_sweep = 1;
+    e.lambda_roots = [];
+    e.lambda_next = [];
     e.swept_fns = [];
     e.forward_constants = [];
     e.bodied_ahead = [];
@@ -241,8 +243,12 @@ fn opens_file(e: el::El, items: vector<integer>, k: integer) -> boolean {
 pub fn elab_file(e: el::El, file: integer) {
   start_def = len(e.b.data.definitions);
   worked_on = per_file::work_on(e.placed, e.file);
-  e.lambda_roots = [];
-  e.lambda_next = [];
+  // (The body sweep numbers its lambdas on from the header sweep's: a parameter's lambda default
+  // is read in both, each time a definition of its own.)
+  if e.header_sweep == 0 {
+    e.lambda_roots = [];
+    e.lambda_next = [];
+  }
   if e.first_pass && e.header_sweep <= 1 && (env_variable("LOFT_WIDTH") ?? "") == "32" && e.file != "" && !e.width32_files.contains(e.file) {
     e.width32_files += [e.file];
   }
