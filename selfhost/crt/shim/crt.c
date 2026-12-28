@@ -1894,6 +1894,29 @@ void loft_crt_lock_constant(int64_t store) {
     s->read_only = 1;
 }
 
+/* A store of its own for a constant (`Stores::database_defined`): every byte of it defined —
+ * zeroed here and on each growth — since the C generator writes its words into the unit as they
+ * are, and a byte an earlier store left would make the unit differ run to run.  Its first word
+ * carries no signature, as `Store::new_defined`'s does not. */
+int64_t loft_crt_database_defined(int64_t *io, int64_t n, int64_t bytes, int64_t tp) {
+    loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, 0);
+    loft_ref r = { 0, LOFT_ST_PRIMARY, 8, 0 };
+    r.store_nr = (uint16_t) loft_store_new(cx);
+    loft_store_t *s = &cx->stores[r.store_nr];
+    memset(s->buf, 0, (size_t) s->size * 8);
+    loft_st_init(cx, s);
+    memset(s->buf, 0, 8);
+    s->defined = 1;
+    r.rec = loft_st_claim(cx, s, (uint32_t) (bytes + 15) / 8);
+    LOFT_SET_KNOWN(*s, (uint16_t) tp);
+    loft_set_u32(cx, s, r.rec, 4, loft_tp_out(cx, (uint16_t) tp));
+    loft_crt_check_store_limit(cx, r.store_nr);
+    loft_crt_put_ref(cx, io, n, r);
+    LOFT_CRT_END(cx);
+    return 0;
+}
+
 /* A constant's store released by the run that built it: unpinned and writable first, as the
  * stack store is. */
 void loft_crt_free_constant(int64_t store) {
@@ -1901,6 +1924,7 @@ void loft_crt_free_constant(int64_t store) {
     loft_store_t *s = &cx->stores[store];
     s->pinned = 0;
     s->read_only = 0;
+    s->defined = 0;
     loft_free_ref(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
 }
 

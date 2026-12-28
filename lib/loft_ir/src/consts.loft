@@ -372,7 +372,7 @@ fn build_one(b: ir::Bundle, lit: Literal) -> integer {
     return NULL_STORE;
   }
   io: vector<integer> = [NULL_STORE, 0, 0];
-  crt::database(io, types::enum_parent_size(b.types, lit.wrapper), lit.wrapper);
+  crt::database_defined(io, types::enum_parent_size(b.types, lit.wrapper), lit.wrapper);
   store = io[0] ?? NULL_STORE;
   crt::fill(store, 1, 8, types::default_image(b.types, lit.wrapper));
   size = b.types[elem!]!.size;
