@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I70 — Database subsystem: the names of what a store upgrade runs
 
 //! The calls that load a whole store, and the names of the functions the compiler makes for them:
 //! what fills a field with the default the program computes, and what calls an `upgrade` routine.
