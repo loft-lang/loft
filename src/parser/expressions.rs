@@ -998,7 +998,9 @@ impl Parser {
                 // same position insert higher var_nr first so lower var_nr lands first.
                 insertions.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
                 for (pos, r) in insertions {
-                    ls.insert(pos, v_set(r, Value::Null));
+                    if !self.declared_in_its_block(ls, r) {
+                        ls.insert(pos, v_set(r, Value::Null));
+                    }
                 }
             }
             // Auto-lock the stores for every const Reference/Vector argument at the very
