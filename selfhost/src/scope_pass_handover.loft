@@ -26,6 +26,7 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use own;
 use scope_fn;
 use scope_scan;
 use scope_handles;
@@ -36,7 +37,6 @@ use scope_capture_adoption;
 use scope_capture_builds;
 use opt_vr_leaves;
 use ir_pass_tree;
-use ir_tail_frame;
 
 // One capture a closure record's build writes, the slot the closure reads it from (-1: not known),
 // and the innermost loop around the build (0: none).
@@ -662,7 +662,7 @@ fn only_reads(w: Found, b: ir::Bundle, record: integer) -> boolean {
   for x in w.lambdas {
     if x.record == record {
       answer = b.data.definitions[x.lambda]!.returned[0] ?? ir::TyVoid;
-      return (ir_tail_frame::is_scalar(answer) || scope_fn::base(answer) is TyText) && scope_call_writes::only_reads_captures(b, x.lambda);
+      return (own::is_scalar(answer) || scope_fn::base(answer) is TyText) && scope_call_writes::only_reads_captures(b, x.lambda);
     }
   }
   false

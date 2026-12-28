@@ -24,7 +24,6 @@ use scope_handoff;
 use scope_move_elide;
 use opt_names;
 use opt_lease;
-use opt_writes;
 use lower;
 use scope_handoff;
 use scope_backings;
@@ -1952,7 +1951,7 @@ fn callee_writes_vector(b: ir::Bundle, d: integer, k: integer, depth: integer) -
 
 fn scalar_param(b: ir::Bundle, d: integer, k: integer) -> boolean {
   p = b.data.definitions[d]!.attributes[k];
-  p != null && opt_writes::is_scalar(p!.typedef[0] ?? ir::TyVoid)
+  p != null && own::is_scalar(p!.typedef[0] ?? ir::TyVoid)
 }
 
 // The answer a header carries for `d` (`vector_writes`): each parameter `k` whose vector the body

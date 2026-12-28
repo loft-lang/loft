@@ -19,6 +19,7 @@
 // the closure captures that (loft#3055, loft#3139).  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use walk_view;
 use opt_vr_leaves;
 use lower;
 use scope_fn;
@@ -803,7 +804,7 @@ fn copy_into(b: ir::Bundle, to: integer, from: integer, t: ir::TypeT, row: ir::N
       scope_fn::op(b, "OpAppendVector", [own, source, kt(b, scope_place_result::type_def_nr(b, inner))])
     ],
     _ => {
-      d = kt(b, scope_place_result::heap_def_nr(t));
+      d = kt(b, walk_view::heap_def_nr(t));
       [scope_fn::op(b, "OpDatabase", [own, d]), scope_fn::op(b, "OpCopyRecord", [source, own, d])]
     }
   };

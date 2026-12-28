@@ -104,19 +104,6 @@ pub fn in_place_set(name: text) -> boolean {
   false
 }
 
-// `is_scalar`: a value stored in its own width (`τ?` as `τ`).
-pub fn is_scalar(t: ir::TypeT) -> boolean {
-  match cgen_types::base(t) {
-    TyInteger { spec: _ } => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyBoolean => true,
-    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
-    _ => false,
-  }
-}
-
 fn is_text(t: ir::TypeT) -> boolean {
   match cgen_types::base(t) {
     TyText { dep: _ } => true,
@@ -135,7 +122,7 @@ pub fn native_op_is_store_free(def: ir::Definition) -> boolean {
     return false;
   }
   for a in def.attributes {
-    if a.constant || !(is_scalar(a.typedef[0]!) || is_text(a.typedef[0]!)) {
+    if a.constant || !(own::is_scalar(a.typedef[0]!) || is_text(a.typedef[0]!)) {
       return false;
     }
   }
@@ -143,7 +130,7 @@ pub fn native_op_is_store_free(def: ir::Definition) -> boolean {
     return true;
   }
   r = def.returned[0]!;
-  r == ir::TypeT.TyVoid || is_scalar(r) || is_text(r)
+  r == ir::TypeT.TyVoid || own::is_scalar(r) || is_text(r)
 }
 
 // The variable `args[0]` names, -1 for none.
@@ -375,7 +362,7 @@ pub fn scalar_ref_param(d: ir::Definition, v: integer) -> boolean {
     return false;
   }
   match cgen_types::base(d.variables.variables[v]!.type_def[0] ?? ir::TyVoid) {
-    TyRefVar { inner } => is_scalar(inner),
+    TyRefVar { inner } => own::is_scalar(inner),
     _ => false,
   }
 }
@@ -397,7 +384,7 @@ pub fn all_scalar_record(b: ir::Bundle, rec: integer) -> boolean {
       TyRoutine { n: _ } => true,
       _ => false,
     };
-    if !(a.constant || routine || is_scalar(a.typedef[0]!)) {
+    if !(a.constant || routine || own::is_scalar(a.typedef[0]!)) {
       return false;
     }
   }
@@ -539,7 +526,7 @@ fn scalar_stack_ref(d: ir::Definition, name: text, args: vector<ir::Node>) -> bo
     return false;
   }
   v = first_var(args);
-  v >= 0 && v < len(d.variables.variables) && is_scalar(d.variables.variables[v]!.type_def[0]!)
+  v >= 0 && v < len(d.variables.variables) && own::is_scalar(d.variables.variables[v]!.type_def[0]!)
 }
 
 fn any_not_in_place(b: ir::Bundle, w: Writes, d: integer, nodes: vector<ir::Node>) -> boolean {
@@ -935,7 +922,7 @@ fn scalar_element(b: ir::Bundle, def: ir::Definition, rec: ir::Node) -> boolean 
       v = loop_shape::var_of(loop_shape::unspan(args[0]!));
       if v >= 0 {
         return v < len(def.variables.variables) && match cgen_types::base(def.variables.variables[v]!.type_def[0] ?? ir::TyVoid) {
-          TyVector { inner, dep: _ } => is_scalar(inner),
+          TyVector { inner, dep: _ } => own::is_scalar(inner),
           _ => false,
         };
       }

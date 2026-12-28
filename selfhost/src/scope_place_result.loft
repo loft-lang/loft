@@ -21,6 +21,7 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use walk_view;
 use scope_fn;
 use binds;
 use own;
@@ -219,15 +220,6 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
     }
   }
   u
-}
-
-// `Type::heap_def_nr` — through `base()`, -1 for none.
-pub fn heap_def_nr(t: ir::TypeT) -> integer {
-  match scope_fn::base(t) {
-    TyReference { n } => n,
-    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-    _ => -1
-  }
 }
 
 // `Data::source_nr(0, name)`.
@@ -1289,7 +1281,7 @@ fn find_loop_binds(b: ir::Bundle, bs: Bodies, node0: ir::Node, ops: Ops, path: v
 // `v`'s record has one heap-owning field, of runtime
 // type `ftp`, every other field scalar.
 fn one_heap_field(b: ir::Bundle, f: ir::Function, v: integer, ftp: integer) -> boolean {
-  td = heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
+  td = walk_view::heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
   if td < 0 || td >= defs_len(b) {
     return false;
   }
