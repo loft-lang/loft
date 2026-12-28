@@ -1062,6 +1062,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // a value (`ref_return` renamed nothing on the first pass, when the lambda had no buffer).
   // (The buffer a lambda grew on the first pass, for its `MaterializeView` below.)
   lam_rb = if lambda { rb } else { -1 };
+  // (A template lambda's vector join is delivered arm by arm, as any template's is below; its
+  // other exits in each instance.)
+  if tmpl_lam && rb >= 0 && !e.first_pass && el_types::base(result) is TyVector {
+    code = el_ex_deliver::template_join(e, vars, code, rb, result);
+  }
   if lambda {
     rb = -1;
   }
