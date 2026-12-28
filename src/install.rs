@@ -1527,13 +1527,7 @@ pub fn auto_install_if_in_catalog(
     opts: &InstallOptions,
     line: Option<&str>,
 ) -> Result<Option<InstallReport>, AutoInstallFailure> {
-    auto_install_for_run(
-        name,
-        constraint,
-        opts,
-        line,
-        &mut AutoInstallRun::default(),
-    )
+    auto_install_for_run(name, constraint, opts, line, &mut AutoInstallRun::default())
 }
 
 /// [`auto_install_if_in_catalog`] sharing `run` across every `use` probe of one compilation
@@ -1556,7 +1550,10 @@ pub fn auto_install_for_run(
     // re-reading, re-verifying, or re-parsing `index.json` (loft#3321).  `load_index`
     // honours `opts.offline` — if true, only uses cached index.
     let (from_cache, mut index) = if let Some(existing) = &run.index {
-        (!opts.offline && !opts.refresh && !run.answered, existing.clone())
+        (
+            !opts.offline && !opts.refresh && !run.answered,
+            existing.clone(),
+        )
     } else {
         let (idx_path, _, _) = registry_index::index_paths();
         let from_cache = !opts.offline && !opts.refresh && !index_stale(&idx_path);
