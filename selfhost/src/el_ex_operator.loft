@@ -549,10 +549,13 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     // (Two values of a `value struct` compare field by field in Rust's image — each field's
     // own test, a literal operand held in a `___veq_N` — not through `OpEqContent`: not
     // carried, refused by name.)
-    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && e.value_structs.contains(ad) && !e.first_pass {
+    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && e.value_structs.contains(ad) {
       vse = value_struct_eq(e, vars, op, ad, lhs, rhs);
       if vse == null {
-        el::refuse(e, "a comparison of two value structs (field by field)");
+        // (The first pass has minted the held operands, and has no field layout to compare by.)
+        if !e.first_pass {
+          el::refuse(e, "a comparison of two value structs (field by field)");
+        }
         return ex(ir::NdNull, ir::TyBoolean);
       }
       return vse!;

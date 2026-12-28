@@ -462,9 +462,8 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
         a = if d >= 0 { attr_nr(el::def(e, d), fname) } else { -1 };
         at = if a >= 0 { el::def(e, d).attributes[a]!.typedef[0] } else { ir::TyVoid };
         vars.enum_hint = if el_types::enum_context(e, at) >= 0 { el_types::enum_context(e, at) } else { keep_fhint };
-        // (A nullable KEYED field's literal fills it as the dense twin's does: no vector of its own.)
-        opt_keyed = at is TyOptional && el_types::is_collection(el_types::base(at)) && !(el_types::base(at) is TyVector);
-        if (el_types::is_collection(at) || opt_keyed) && e.p.nodes[fe!] is SVecLit {
+        // (A nullable field's literal fills it as the dense twin's does: no vector of its own.)
+        if el_types::is_collection(el_types::base(at)) && e.p.nodes[fe!] is SVecLit {
           match e.p.nodes[fe!] {
             SVecLit { items } => {
               if len(items) == 0 && (el_types::is_open_instance(e, d) || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent))) && el_types::base(at) is TyVector {
@@ -479,12 +478,12 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
                 // (`is_field`: a reference into the field's store, never freed itself.)
                 // (Typed by the field's element, `unique_elm_var`'s `parent_tp.content()`: a
                 // struct enum's `ref(T)`, the bare reference for a scalar.)
-                fet = empty_elm_type(e, at, holder);
+                fet = empty_elm_type(e, el_types::base(at), holder);
                 fpe = el_vars::create_unique(vars, "elm", el_types::with_deps(fet, if holder >= 0 { [holder] } else { [] }));
                 el_vars::set_skip_free(vars, fpe, "parse_vector_inner");
                 // (A literal that fills the field names its vector's row on this pass, ahead
                 // of the struct that holds it; an empty one names nothing.)
-                match at {
+                match el_types::base(at) {
                   TyVector { inner: fvi } => { el_schema::pushed_vector_row(e, fvi); },
                   _ => {}
                 }
