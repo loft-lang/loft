@@ -1441,6 +1441,21 @@ pub fn place_collection_append(e: el::El, vars: el_vars::Vars, p: Ex, x0: Ex, is
       el::refuse(e, "a vector append of this element type: {type_kind(elem)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
+    // (A comprehension appended to an open instance's field: the vector it builds stands for the
+    // field first, as a literal's does.)
+    if is_tvfield {
+      match x.code {
+        NdBlock { block: cvb } => {
+          cvbl = cvb[0]!;
+          cvv = if cvbl.name == "Vector comprehension" && len(cvbl.operators) > 0 { match el_ir::unspan(cvbl.operators[-1]!) { NdVar { n: cvn } => cvn, _ => -1 } } else { -1 };
+          if cvv >= 0 {
+            cvbl.operators = [el_ir::v_set(cvv, el_ir::unspan(p.code))] + cvbl.operators;
+            x = ex(ir::NdBlock { block: [cvbl] }, x.tp);
+          }
+        },
+        _ => {}
+      }
+    }
     return ex(ir::NdInsert { items: el_ex_into::group_reindexed_append(e, vars, el_ir::unspan(p.code), el::cl(e, "OpAppendVector", [el_ir::unspan(p.code), x.code, ir::NdInt { n: row }])) }, ir::TyVoid);
   }
   if keyed_kind(dest) && !(dest is TyVector) && (el_types::base(el_types::peel_link(x.tp)) is TyVector) {

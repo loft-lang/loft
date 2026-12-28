@@ -1522,7 +1522,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, xd);
     }
     if op == "=" && is_tvfield {
-      w_tvn = place_write(e, el_ir::unspan(p.code), x.code);
+      w_tvn = open_field_write(e, vars, p, x);
       if w_tvn != null {
         return ex(w_tvn!, ir::TyVoid);
       }
@@ -1537,7 +1537,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     return ex(ir::NdNull, ir::TyVoid);
   }
   if op == "=" && is_tvfield {
-    w_tv = place_write(e, el_ir::unspan(p.code), x.code);
+    w_tv = open_field_write(e, vars, p, x);
     // (A vector value into a keyed field says so: `lower_open_field_set`'s mode 3.)
     if w_tv != null && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && el_types::base(x.tp) is TyVector {
       w_tv = match w_tv! { NdBlock { block: wtb } => el_ir::v_block(wtb[0].operators + [ir::NdInt { n: 3 }], ir::TyVoid, "tvfieldset"), _ => w_tv };
@@ -2172,7 +2172,7 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   src_code = if e.first_pass { x.code } else { staged_place_source(e, vars, place, x.code, rd, kt) };
   dst_place = if e.first_pass { place } else { release_displaced_closures(e, vars, raw_place, place, pt) };
   // (The place keeps its own line: where the record is built in it, its writes stand on other lines.)
-  at_place = if e.first_pass || dst_place is NdSpan { dst_place } else { el_ex_deliver::respan(raw_place, dst_place) };
+  at_place = if e.first_pass || (dst_place is NdSpan) { dst_place } else { el_ex_deliver::respan(raw_place, dst_place) };
   ex(el::cl(e, "OpCopyRecord", [src_code, at_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
 }
 
@@ -3336,6 +3336,22 @@ pub fn place_read(e: el::El, read: ir::Node) -> text {
     NdCall { def_nr } => el::def(e, def_nr).name,
     _ => "{read}"[..20]
   }
+}
+
+// A whole write of a field of an OPEN instance, deferred with its value's type: each instance
+// makes the write its twin makes (`lower_open_field_set`).  A slice is built into a vector of
+// its own first, which is what the write then takes.
+fn open_field_write(e: el::El, vars: el_vars::Vars, p: Ex, x: Ex) -> ir::Node? {
+  inner = match el_types::base(p.tp) { TyVector { inner: i } => i, _ => ir::TyVoid };
+  if !e.first_pass && !(inner is TyVoid) && el_ir::unspan(x.code) is NdIter {
+    vt = ir::TyVector { inner: inner, dep: [] };
+    tmp = el_vars::create_unique(vars, "__p287_tmp", vt);
+    el_vars::set_defined(vars, tmp);
+    copy = el_ex_vector::slice_copy(e, vars, tmp, ex(el_ir::unspan(x.code), ir::TyIterator { step: inner, inner: ir::TyNull })) ?? return null;
+    write = place_write(e, el_ir::unspan(p.code), el_ir::v_block([ir::NdVar { n: tmp }], vt, "tvselectarg")) ?? return null;
+    return ir::NdInsert { items: [copy, write] };
+  }
+  place_write(e, el_ir::unspan(p.code), el_ir::v_block([x.code], x.tp, "tvselectarg"))
 }
 
 // `place_write`: a byte-stored boolean is written in its u8 form, 0/1/255 (`OpSetBoolean`,

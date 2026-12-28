@@ -278,6 +278,19 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     }
     out += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }])];
     skip = 2;
+    // (`[x; n]`: the copies are made by the same row, `@FR-B-Copy` — an element that owns heap is
+    // copied with what it owns.)
+    if i + 3 < len(ops) {
+      match el_ir::unspan(ops[i + 3]!) {
+        NdCall { def_nr: rd, args: ra } => {
+          if el::def(e, rd).name == "OpAppendCopy" && len(ra) == 3 && el_ir::unspan(ra[0]!) == place {
+            out += [el::cl(e, "OpAppendCopy", [ra[0]!, ra[1]!, ir::NdInt { n: vec_tp }])];
+            skip = 3;
+          }
+        },
+        _ => {}
+      }
+    }
   }
   out
 }
@@ -302,6 +315,24 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
                 row = el_schema::content_type(e, el_types::without_deps(pin));
                 if row >= 0 && row < len(e.b.types) {
                   a2[2] = ir::NdInt { n: e.b.types[row]!.size };
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+      // (…and the copies of a repeat literal, whose element may own heap in the instance.)
+      if el::def(e, def_nr).name == "OpAppendCopy" && len(a2) == 3 {
+        match el_ir::unspan(a2[0]!) {
+          NdVar { n: rpv } => {
+            match el_types::base(el_vars::tp(vars, rpv)) {
+              TyVector { inner: rpin } => {
+                rperow = el_schema::content_type(e, el_types::without_deps(rpin));
+                rpvrow = if rperow >= 0 { el_schema::vector_type(e, rperow) } else { -1 };
+                if rpvrow >= 0 {
+                  a2[2] = ir::NdInt { n: rpvrow };
                 }
               },
               _ => {}
