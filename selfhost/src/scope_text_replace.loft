@@ -15,6 +15,7 @@ use scope_fn;
 use scope_args;
 use scope_scan_set;
 use scope_text_append;
+use ir_vr_shape;
 
 struct CallRec {
   callee: integer,
@@ -150,7 +151,7 @@ fn visit(b: ir::Bundle, n: ir::Node, u: boolean, at: Site, f: ir::Function) -> i
         out += [visit(b, a, held, at, f)];
         held = held || borrows_text(b, a, f);
       }
-      if (def_nr == at.replace || def_nr == at.set) && len(args) == 3 && scope_fn::unspan(args[2]!) is NdVar { n: w } && at.tails.contains(w) {
+      if (def_nr == at.replace || def_nr == at.set) && len(args) == 3 && at.tails.contains(ir_vr_shape::var_of(args[2]!)) {
         ir::NdCall { def_nr: at.append, args: out + [ir::NdBoolean { b: d == at.replace }] }
       } else {
         ir::NdCall { def_nr: d, args: out }

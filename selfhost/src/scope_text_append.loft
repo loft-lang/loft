@@ -19,6 +19,7 @@ use scope_fn;
 use scope_pure;
 use scope_pure_reuse;
 use scope_text_replace;
+use ir_vr_shape;
 
 // What one function's body is walked for: `holder` is the owner of the field's record at a site,
 // -1 while a callee's body is walked; `place` holds the variables the field's place reads.
@@ -157,7 +158,7 @@ fn mentions(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
     },
     _ => {}
   }
-  count = if n is NdSet { var } && var == v { 1 } else { 0 };
+  count = match n { NdSet { var } if var == v => 1, _ => 0 };
   for c in scope_fn::children(n) {
     count += mentions(b, c, v);
   }
@@ -171,7 +172,7 @@ fn appends_to(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
     NdCall { def_nr, args } => {
       nm = name_of(b, def_nr);
       if (nm.starts_with("OpAppend") || nm.starts_with("OpFormat") || nm == "OpConvBoolFromText") && len(args) > 0 {
-        if scope_fn::unspan(args[0]!) is NdVar { n: x } && x == v {
+        if ir_vr_shape::is_var(args[0]!, v) {
           count = 1;
         }
       }
@@ -239,18 +240,18 @@ fn walk(b: ir::Bundle, n: ir::Node, at: Ask, quiet: &vector<boolean>, out: &vect
 fn list(b: ir::Bundle, ops: vector<ir::Node>, at: Ask, quiet: &vector<boolean>, out: &vector<integer>) {
   for op in ops {
     i = op#index;
-    if scope_fn::unspan(op) is not NdSet { var: w, inner } {
+    if scope_fn::unspan(op) is not NdSet { var, inner } {
       continue;
     }
     if scope_fn::unspan(inner) is not NdCall { def_nr, args } {
       continue;
     }
-    if def_nr != at.read || len(args) != 2 || !is_text_var(at.f, w) || scope_fn::is_argument(at.f, w) {
+    if def_nr != at.read || len(args) != 2 || !is_text_var(at.f, var) || scope_fn::is_argument(at.f, var) {
       continue;
     }
-    j = write_back(ops, i, w, args, at);
-    if j >= 0 && holds(b, ops, i, j, w, args, at, quiet) {
-      out += [w];
+    j = write_back(ops, i, var, args, at);
+    if j >= 0 && holds(b, ops, i, j, var, args, at, quiet) {
+      out += [var];
     }
   }
 }
@@ -261,7 +262,7 @@ fn write_back(ops: vector<ir::Node>, i: integer, w: integer, from: vector<ir::No
     if scope_fn::unspan(ops[j]!) is not NdCall { def_nr, args } {
       continue;
     }
-    if (def_nr == at.replace || def_nr == at.set) && len(args) == 3 && scope_fn::unspan(args[2]!) is NdVar { n } && n == w {
+    if (def_nr == at.replace || def_nr == at.set) && len(args) == 3 && ir_vr_shape::is_var(args[2]!, w) {
       return if args[0]! == from[0]! && args[1]! == from[1]! { j } else { -1 };
     }
   }
@@ -302,8 +303,10 @@ fn holds(b: ir::Bundle, ops: vector<ir::Node>, i: integer, j: integer, w: intege
 }
 
 fn calls_a_function(b: ir::Bundle, n: ir::Node) -> boolean {
-  if n is NdCall { def_nr } && has_body(b, def_nr) {
-    return true;
+  if n is NdCall { def_nr } {
+    if has_body(b, def_nr) {
+      return true;
+    }
   }
   for c in scope_fn::children(n) {
     if calls_a_function(b, c) {
