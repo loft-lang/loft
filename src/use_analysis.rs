@@ -6894,6 +6894,9 @@ pub(crate) struct SpanMemo {
     /// offset, the other record) — `scopes::reshape_refusals::place_holds`, asked of every
     /// place a callee disturbs at every call a walk judges.  A fact of types alone.
     holds: HashMap<(u32, u32, u32), bool>,
+    /// Whether a value of the record owns something with a drop hook, at any depth
+    /// ([`Data::type_owns_droppable_anywhere`]).  A fact of types alone.
+    droppable: HashMap<u32, bool>,
 }
 
 /// A `param_dead_at_disturbance` question: the callee, the place, the parameter, and the
@@ -6953,7 +6956,26 @@ pub(crate) fn ownership_memo_scope(data: &Data) -> OwnershipMemoScope {
         reassigned: HashMap::default(),
         dead: HashMap::default(),
         holds: HashMap::default(),
+        droppable: HashMap::default(),
     })
+}
+
+/// The open span's answer for record `d` ([`SpanMemo::droppable`]), else `walk`'s, kept where a
+/// span is open.  `walk` runs outside the span's lock.
+pub(crate) fn span_droppable(data: &Data, d: u32, walk: impl Fn() -> bool) -> bool {
+    if let Some(known) = data
+        .span_memo
+        .with(|m: Option<&mut SpanMemo>| m.as_ref()?.droppable.get(&d).copied())
+    {
+        return known;
+    }
+    let owns = walk();
+    data.span_memo.with(|m: Option<&mut SpanMemo>| {
+        if let Some(s) = m {
+            s.droppable.insert(d, owns);
+        }
+    });
+    owns
 }
 
 fn span_return_class(data: &Data, d_nr: u32) -> Option<Own> {
