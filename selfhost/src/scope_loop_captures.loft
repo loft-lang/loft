@@ -471,7 +471,7 @@ fn after(b: ir::Bundle, n: ir::Node, x: integer, s: Seek) -> integer {
 fn binds(n: ir::Node, x: integer) -> boolean {
   u = scope_fn::unspan(n);
   match u {
-    NdSet { var, inner } => if var == x && !(scope_fn::unspan(inner) is NdNull) { return true; },
+    NdSet { var, inner } => if var == x && !(scope_fn::is_null(inner)) { return true; },
     _ => {}
   }
   for c in scope_fn::children(u) {
@@ -537,7 +537,7 @@ fn field_lambda(n: ir::Node) -> integer {
 // The local a capture write `OpSetDbRef(record, slot, x)` hands to the record, -1 for another node.
 fn captured(n: ir::Node, set_op: integer) -> integer {
   match scope_fn::unspan(n) {
-    NdCall { def_nr, args } => if def_nr == set_op && len(args) > 2 && (scope_fn::unspan(args[1]!) is NdInt) { ir_pass_tree::var_of(args[2]!) ?? -1 } else { -1 },
+    NdCall { def_nr, args } => if def_nr == set_op && len(args) > 2 && (scope_fn::is_int(args[1]!)) { ir_pass_tree::var_of(args[2]!) ?? -1 } else { -1 },
     _ => -1
   }
 }
@@ -565,7 +565,7 @@ fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Wa
   match u {
     NdSet { var, inner } => {
       w.sets += 1;
-      if !(scope_fn::unspan(inner) is NdNull) {
+      if !(scope_fn::is_null(inner)) {
         w.fills += [Fill { x: var, loops: loops }];
       }
     },
@@ -669,7 +669,7 @@ fn leave_out(b: ir::Bundle, steps: vector<ir::Node>, xs: vector<integer>) -> vec
         },
         _ => {}
       }
-    } else if !(scope_fn::unspan(s) is NdIf) || !reads_a_copied(s, named) {
+    } else if !(scope_fn::is_if(s)) || !reads_a_copied(s, named) {
       out += [s];
     }
   }
@@ -688,7 +688,7 @@ fn read_the_copies(b: ir::Bundle, steps: vector<ir::Node>, named: vector<Named>,
     c = copy_of(named, x);
     if c < 0 {
       // The build's own release of what a slot held named the outer value.
-      if fresh || !(scope_fn::unspan(s) is NdIf) || !reads_a_copied(s, named) {
+      if fresh || !(scope_fn::is_if(s)) || !reads_a_copied(s, named) {
         kept += [s];
       }
       continue;
@@ -783,7 +783,7 @@ fn split_bind(b: ir::Bundle, n: ir::Node, x: integer, view: integer, t: ir::Type
 // What statement `n` binds `x` to, where it does.
 fn bound_value(n: ir::Node, x: integer) -> ir::Node? {
   match scope_fn::unspan(n) {
-    NdSet { var, inner } => if var == x && !(scope_fn::unspan(inner) is NdNull) { inner } else { null },
+    NdSet { var, inner } => if var == x && !(scope_fn::is_null(inner)) { inner } else { null },
     _ => null
   }
 }

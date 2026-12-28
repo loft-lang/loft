@@ -42,16 +42,31 @@ fn find(b: ir::Bundle, n: ir::Node, f: ir::Function, sites: vector<integer>, len
     NdLoop { block } => find_in(b, block[0]!.operators, f, sites, lens),
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    find(b, c, f, sites, lens);
+  match n {
+    NdSpan { inner: sub } => { find(b, sub, f, sites, lens); },
+    NdCall { args: kids } => for kid in kids { find(b, kid, f, sites, lens); },
+    NdCallRef { args: kids } => for kid in kids { find(b, kid, f, sites, lens); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(b, kid, f, sites, lens); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(b, kid, f, sites, lens); },
+    NdInsert { items: kids } => for kid in kids { find(b, kid, f, sites, lens); },
+    NdTuple { items: kids } => for kid in kids { find(b, kid, f, sites, lens); },
+    NdParallel { arms: kids } => for kid in kids { find(b, kid, f, sites, lens); },
+    NdSet { inner: sub } => { find(b, sub, f, sites, lens); },
+    NdReturn { inner: sub } => { find(b, sub, f, sites, lens); },
+    NdDrop { inner: sub } => { find(b, sub, f, sites, lens); },
+    NdYield { inner: sub } => { find(b, sub, f, sites, lens); },
+    NdTuplePut { inner: sub } => { find(b, sub, f, sites, lens); },
+    NdIf { cond: when, t: yes, f: no } => { find(b, when, f, sites, lens); find(b, yes, f, sites, lens); find(b, no, f, sites, lens); },
+    NdIter { create: made, next: walked, init: start } => { find(b, made, f, sites, lens); find(b, walked, f, sites, lens); find(b, start, f, sites, lens); },
+    _ => {}
   }
 }
 
 fn find_in(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, sites: vector<integer>, lens: vector<integer>) {
   for at in 0..len(ops) {
-    // `admit` answers none unless the run opens with `L = null` (asked first: the run is read
-    // off a copy of the rest of the list).
-    if !starts_null_set(ops[at]!) {
+    // `admit` answers none unless the run opens with `L = null` and a mint (asked first: the run is
+    // read off a copy of the rest of the list).
+    if !starts_null_set(ops[at]!) || !mints_next(b, ops, at + 1) {
       continue;
     }
     r = admit(b, ops[at..], f);
@@ -69,8 +84,23 @@ fn mentions(n: ir::Node, x: integer) -> integer {
     NdSet { var: y } => if y == x { 1 } else { 0 },
     _ => 0
   };
-  for c in scope_fn::children(n) {
-    k += mentions(c, x);
+  match n {
+    NdSpan { inner: sub } => { k += mentions(sub, x); },
+    NdCall { args: kids } => for kid in kids { k += mentions(kid, x); },
+    NdCallRef { args: kids } => for kid in kids { k += mentions(kid, x); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, x); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, x); },
+    NdInsert { items: kids } => for kid in kids { k += mentions(kid, x); },
+    NdTuple { items: kids } => for kid in kids { k += mentions(kid, x); },
+    NdParallel { arms: kids } => for kid in kids { k += mentions(kid, x); },
+    NdSet { inner: sub } => { k += mentions(sub, x); },
+    NdReturn { inner: sub } => { k += mentions(sub, x); },
+    NdDrop { inner: sub } => { k += mentions(sub, x); },
+    NdYield { inner: sub } => { k += mentions(sub, x); },
+    NdTuplePut { inner: sub } => { k += mentions(sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { k += mentions(when, x); k += mentions(yes, x); k += mentions(no, x); },
+    NdIter { create: made, next: walked, init: start } => { k += mentions(made, x); k += mentions(walked, x); k += mentions(start, x); },
+    _ => {}
   }
   k
 }
@@ -152,7 +182,7 @@ struct Site {
 fn admit(b: ir::Bundle, all: vector<ir::Node>, f: ir::Function) -> Site? {
   ops: vector<ir::Node> = [];
   for o in all {
-    if !(scope_fn::unspan(o) is NdLine) {
+    if !(scope_fn::is_line(o)) {
       ops += [o];
     }
   }
@@ -162,7 +192,7 @@ fn admit(b: ir::Bundle, all: vector<ir::Node>, f: ir::Function) -> Site? {
   l = -1;
   match scope_fn::unspan(ops[0]!) {
     NdSet { var, inner } => {
-      if !(scope_fn::unspan(inner) is NdNull) {
+      if !(scope_fn::is_null(inner)) {
         return null;
       }
       l = var;
@@ -247,16 +277,34 @@ fn admit(b: ir::Bundle, all: vector<ir::Node>, f: ir::Function) -> Site? {
   Site { l: l, n: k + 4 }
 }
 
+fn mints_next(b: ir::Bundle, ops: vector<ir::Node>, from: integer) -> boolean {
+  for i in from..len(ops) {
+    if !scope_fn::is_line(ops[i]!) {
+      return is_call_of(b, ops[i]!, "OpDatabase");
+    }
+  }
+  false
+}
+
+fn is_call_of(b: ir::Bundle, n: ir::Node, name: text) -> boolean {
+  match n {
+    NdSpan { inner } => is_call_of(b, inner, name),
+    NdCall { def_nr } => ir_pass_tree::def_name(b, def_nr) == name,
+    _ => false
+  }
+}
+
 fn starts_null_set(op: ir::Node) -> boolean {
-  match scope_fn::unspan(op) {
-    NdSet { inner } => scope_fn::unspan(inner) is NdNull,
+  match op {
+    NdSpan { inner } => starts_null_set(inner),
+    NdSet { inner } => scope_fn::is_null(inner),
     _ => false
   }
 }
 
 fn starts_run(op: ir::Node, l: integer) -> boolean {
   match scope_fn::unspan(op) {
-    NdSet { var, inner } => var == l && scope_fn::unspan(inner) is NdNull,
+    NdSet { var, inner } => var == l && scope_fn::is_null(inner),
     _ => false
   }
 }
@@ -294,7 +342,7 @@ fn applied(ops: vector<ir::Node>, l: integer) -> vector<ir::Node> {
 fn apply(ops: vector<ir::Node>, at: integer, l: integer) -> vector<ir::Node> {
   idx: vector<integer> = [];
   for i in at..len(ops) {
-    if !(scope_fn::unspan(ops[i]!) is NdLine) {
+    if !(scope_fn::is_line(ops[i]!)) {
       idx += [i];
     }
   }
@@ -313,7 +361,7 @@ fn apply(ops: vector<ir::Node>, at: integer, l: integer) -> vector<ir::Node> {
   last = idx[k + 3];
   run: vector<ir::Node> = [];
   for i in at..last + 1 {
-    if scope_fn::unspan(ops[i]!) is NdLine {
+    if scope_fn::is_line(ops[i]!) {
       run += [ops[i]!];
     }
   }

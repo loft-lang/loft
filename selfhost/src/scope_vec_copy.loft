@@ -303,7 +303,7 @@ fn break_if(v: ir::Node) -> ir::Node? {
         _ => {}
       }
       is_brk = match scope_fn::unspan(brk) { NdBreak { n } => n == 0, _ => false };
-      if is_brk && (scope_fn::unspan(f) is NdNull) { cond } else { null }
+      if is_brk && (scope_fn::is_null(f)) { cond } else { null }
     },
     _ => null
   }
@@ -447,7 +447,7 @@ fn match_copy(v: ir::Node, o: Ops, d: ir::Definition, f: ir::Function, whole: ir
 
 fn binds_of(n: ir::Node, t: integer, out: vector<ir::Node>) {
   match n {
-    NdSet { var, inner } => if var == t && !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var, inner } => if var == t && !(scope_fn::is_null(inner)) {
       out += [inner];
     },
     _ => {}

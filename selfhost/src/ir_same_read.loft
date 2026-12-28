@@ -343,7 +343,7 @@ fn computed(b: ir::Bundle, v: ir::Node, out: vector<ir::Node>) {
     NdCall { args } => {
       not_lit = false;
       for a in args {
-        if !(scope_fn::unspan(a) is NdInt) {
+        if !(scope_fn::is_int(a)) {
           not_lit = true;
         }
       }
@@ -520,7 +520,7 @@ fn replace_in_set(s: ir::Node, e: ir::Node, t: integer, c: Count) -> ir::Node {
 fn absent_read(b: ir::Bundle, v: ir::Node) -> ir::Node {
   match scope_fn::unspan(v) {
     NdIf { cond, t: then_arm, f: else_arm } => {
-      if !empty_arm(else_arm) || !(scope_fn::unspan(then_arm) is NdBlock) {
+      if !empty_arm(else_arm) || !(scope_fn::is_block(then_arm)) {
         return ir::NdNull;
       }
       match scope_fn::unspan(cond) {
@@ -612,7 +612,7 @@ fn bind_get_or_insert(b: ir::Bundle, ops: vector<ir::Node>) -> Rewritten {
     arm = match scope_fn::unspan(ops[at]!) { NdIf { t } => t, _ => ir::NdNull };
     // The assigned variable itself is bound before the `if`, so it must not be read or written
     // by the condition or the arm.
-    if !(scope_fn::unspan(arm) is NdBlock) || names_var(arm, bv) || names_var(ops[at]!, bv) {
+    if !(scope_fn::is_block(arm)) || names_var(arm, bv) || names_var(ops[at]!, bv) {
       out += [ops[at]!];
       at += 1;
       continue;
@@ -728,7 +728,7 @@ fn step(b: ir::Bundle, s: ir::Node) -> Step {
           is_set = true;
         }
       }
-      if is_set && len(args) > 1 && (scope_fn::unspan(args[1]!) is NdInt) {
+      if is_set && len(args) > 1 && (scope_fn::is_int(args[1]!)) {
         rest = args[1..len(args)];
         all = true;
         for a in rest {
@@ -1047,7 +1047,7 @@ struct Proved {
 fn elem_read(b: ir::Bundle, v: ir::Node, subject: integer) -> Proved? {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => {
-      if len(args) != 3 || !(args[1]! is NdInt) || ir_pass_tree::def_name(b, def_nr) != "OpGetVector" || (ir_pass_tree::var_of(args[0]!) ?? -1) != subject || !(scope_fn::unspan(args[0]!) is NdVar) {
+      if len(args) != 3 || !(args[1]! is NdInt) || ir_pass_tree::def_name(b, def_nr) != "OpGetVector" || (ir_pass_tree::var_of(args[0]!) ?? -1) != subject || !(scope_fn::is_var(args[0]!)) {
         return null;
       }
       index_of(b, args[2]!)
@@ -1075,7 +1075,7 @@ fn index_of(b: ir::Bundle, idx: ir::Node) -> Proved? {
 // Is `v` `len(subject)`?
 fn is_len(b: ir::Bundle, v: ir::Node, subject: integer) -> boolean {
   match scope_fn::unspan(v) {
-    NdCall { def_nr, args } => ir_pass_tree::def_name(b, def_nr) == "OpLengthVector" && len(args) == 1 && (scope_fn::unspan(args[0]!) is NdVar) && (ir_pass_tree::var_of(args[0]!) ?? -1) == subject,
+    NdCall { def_nr, args } => ir_pass_tree::def_name(b, def_nr) == "OpLengthVector" && len(args) == 1 && (scope_fn::is_var(args[0]!)) && (ir_pass_tree::var_of(args[0]!) ?? -1) == subject,
     _ => false,
   }
 }
@@ -1268,7 +1268,7 @@ fn bind_match_reads(b: ir::Bundle, f: ir::Function, block: ir::Block) -> Rewritt
       if first < 0 {
         first = o#index;
       }
-      if scope_fn::unspan(o) is NdIf {
+      if scope_fn::is_if(o) {
         last = o#index;
       }
     }

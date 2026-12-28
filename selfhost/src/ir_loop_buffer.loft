@@ -109,7 +109,7 @@ fn declaration(stmts: vector<ir::Node>, at: integer, buffers: vector<integer>, o
   }
   gu = scope_fn::unspan(gf);
   gargs = ir_pass_tree::args_of(gu);
-  if !ir_pass_tree::is_call(gu, ops.get_field) || len(gargs) < 2 || (ir_pass_tree::var_of(gargs[0]!) ?? -1) != vdb || !(scope_fn::unspan(gargs[1]!) is NdInt) || (ir_pass_tree::int_of(gargs[1]!) ?? -1) != 0 {
+  if !ir_pass_tree::is_call(gu, ops.get_field) || len(gargs) < 2 || (ir_pass_tree::var_of(gargs[0]!) ?? -1) != vdb || !(scope_fn::is_int(gargs[1]!)) || (ir_pass_tree::int_of(gargs[1]!) ?? -1) != 0 {
     out += [stmt];
     return 1;
   }

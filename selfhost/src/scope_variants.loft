@@ -672,8 +672,23 @@ fn adopt_captured(b: ir::Bundle, f: ir::Function, n: ir::Node, own_v: integer, p
 
 fn count_sets(n: ir::Node) -> integer {
   c = if n is NdSet { 1 } else { 0 };
-  for k in scope_fn::children(n) {
-    c += count_sets(k);
+  match n {
+    NdSpan { inner: sub } => { c += count_sets(sub); },
+    NdCall { args: kids } => for kid in kids { c += count_sets(kid); },
+    NdCallRef { args: kids } => for kid in kids { c += count_sets(kid); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { c += count_sets(kid); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { c += count_sets(kid); },
+    NdInsert { items: kids } => for kid in kids { c += count_sets(kid); },
+    NdTuple { items: kids } => for kid in kids { c += count_sets(kid); },
+    NdParallel { arms: kids } => for kid in kids { c += count_sets(kid); },
+    NdSet { inner: sub } => { c += count_sets(sub); },
+    NdReturn { inner: sub } => { c += count_sets(sub); },
+    NdDrop { inner: sub } => { c += count_sets(sub); },
+    NdYield { inner: sub } => { c += count_sets(sub); },
+    NdTuplePut { inner: sub } => { c += count_sets(sub); },
+    NdIf { cond: when, t: yes, f: no } => { c += count_sets(when); c += count_sets(yes); c += count_sets(no); },
+    NdIter { create: made, next: walked, init: start } => { c += count_sets(made); c += count_sets(walked); c += count_sets(start); },
+    _ => {}
   }
   c
 }
@@ -851,7 +866,7 @@ fn retarget(b: ir::Bundle, node: ir::Node, targets: vector<integer>, let_go: vec
         nargs: vector<ir::Node> = [];
         for a in args {
           na = a;
-          if scope_fn::unspan(a) is NdCall {
+          if scope_fn::is_call(a) {
             t = targets[rt.k] ?? -1;
             if t >= 0 {
               na = retarget_call(a, t);
@@ -877,7 +892,7 @@ fn retarget(b: ir::Bundle, node: ir::Node, targets: vector<integer>, let_go: vec
       at = rt.k;
       nop = retarget(b, op, targets, let_go, rt);
       out += [nop];
-      if scope_fn::unspan(nop) is NdSet {
+      if scope_fn::is_set(nop) {
         g = let_go[at] ?? [];
         if (targets[at] ?? -1) >= 0 && len(g) > 0 {
           sets: vector<ir::Node> = [for t in g { scope_fn::v_set(t, ir::NdNull) }];
@@ -2076,10 +2091,23 @@ fn binds_from_join(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
     NdSet { var: x, inner: val } => if x == v && match last_value(val) { NdIf { t, f } => !is_null(b, t) && !is_null(b, f), _ => false } { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if binds_from_join(b, c, v) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if binds_from_join(b, sub, v) { return true; } },
+    NdCall { args: kids } => for kid in kids { if binds_from_join(b, kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if binds_from_join(b, kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if binds_from_join(b, kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if binds_from_join(b, kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if binds_from_join(b, kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if binds_from_join(b, kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if binds_from_join(b, kid, v) { return true; } },
+    NdSet { inner: sub } => { if binds_from_join(b, sub, v) { return true; } },
+    NdReturn { inner: sub } => { if binds_from_join(b, sub, v) { return true; } },
+    NdDrop { inner: sub } => { if binds_from_join(b, sub, v) { return true; } },
+    NdYield { inner: sub } => { if binds_from_join(b, sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if binds_from_join(b, sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_from_join(b, when, v) { return true; } if binds_from_join(b, yes, v) { return true; } if binds_from_join(b, no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if binds_from_join(b, made, v) { return true; } if binds_from_join(b, walked, v) { return true; } if binds_from_join(b, start, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2089,10 +2117,23 @@ fn binds_from_if(n: ir::Node, v: integer) -> boolean {
     NdSet { var: x, inner: val } => if x == v && last_value(val) is NdIf { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if binds_from_if(c, v) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if binds_from_if(sub, v) { return true; } },
+    NdCall { args: kids } => for kid in kids { if binds_from_if(kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if binds_from_if(kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if binds_from_if(kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if binds_from_if(kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if binds_from_if(kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if binds_from_if(kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if binds_from_if(kid, v) { return true; } },
+    NdSet { inner: sub } => { if binds_from_if(sub, v) { return true; } },
+    NdReturn { inner: sub } => { if binds_from_if(sub, v) { return true; } },
+    NdDrop { inner: sub } => { if binds_from_if(sub, v) { return true; } },
+    NdYield { inner: sub } => { if binds_from_if(sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if binds_from_if(sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_from_if(when, v) { return true; } if binds_from_if(yes, v) { return true; } if binds_from_if(no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if binds_from_if(made, v) { return true; } if binds_from_if(walked, v) { return true; } if binds_from_if(start, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2110,10 +2151,23 @@ fn binds_var(n: ir::Node, v: integer) -> boolean {
     NdSet { var: x } => if x == v { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if binds_var(c, v) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdCall { args: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if binds_var(kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if binds_var(kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdSet { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdReturn { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdDrop { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdYield { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_var(when, v) { return true; } if binds_var(yes, v) { return true; } if binds_var(no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if binds_var(made, v) { return true; } if binds_var(walked, v) { return true; } if binds_var(start, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2397,10 +2451,23 @@ fn join_sets_answer(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, n: ir:
     NdSet { var: x, inner: val } => if x == j && !join_arms(b, ops, g, lv, val) { return false; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if !join_sets_answer(b, ops, g, lv, c, j) {
-      return false;
-    }
+  match n {
+    NdSpan { inner: sub } => { if !join_sets_answer(b, ops, g, lv, sub, j) { return false; } },
+    NdCall { args: kids } => for kid in kids { if !join_sets_answer(b, ops, g, lv, kid, j) { return false; } },
+    NdCallRef { args: kids } => for kid in kids { if !join_sets_answer(b, ops, g, lv, kid, j) { return false; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if !join_sets_answer(b, ops, g, lv, kid, j) { return false; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if !join_sets_answer(b, ops, g, lv, kid, j) { return false; } },
+    NdInsert { items: kids } => for kid in kids { if !join_sets_answer(b, ops, g, lv, kid, j) { return false; } },
+    NdTuple { items: kids } => for kid in kids { if !join_sets_answer(b, ops, g, lv, kid, j) { return false; } },
+    NdParallel { arms: kids } => for kid in kids { if !join_sets_answer(b, ops, g, lv, kid, j) { return false; } },
+    NdSet { inner: sub } => { if !join_sets_answer(b, ops, g, lv, sub, j) { return false; } },
+    NdReturn { inner: sub } => { if !join_sets_answer(b, ops, g, lv, sub, j) { return false; } },
+    NdDrop { inner: sub } => { if !join_sets_answer(b, ops, g, lv, sub, j) { return false; } },
+    NdYield { inner: sub } => { if !join_sets_answer(b, ops, g, lv, sub, j) { return false; } },
+    NdTuplePut { inner: sub } => { if !join_sets_answer(b, ops, g, lv, sub, j) { return false; } },
+    NdIf { cond: when, t: yes, f: no } => { if !join_sets_answer(b, ops, g, lv, when, j) { return false; } if !join_sets_answer(b, ops, g, lv, yes, j) { return false; } if !join_sets_answer(b, ops, g, lv, no, j) { return false; } },
+    NdIter { create: made, next: walked, init: start } => { if !join_sets_answer(b, ops, g, lv, made, j) { return false; } if !join_sets_answer(b, ops, g, lv, walked, j) { return false; } if !join_sets_answer(b, ops, g, lv, start, j) { return false; } },
+    _ => {}
   }
   true
 }

@@ -451,7 +451,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // frees at reassignment and scope exit.
   if scope_fn::base(scope_fn::tp(f, v)) is TyTuple {
     joined: scope_tuple_members::BranchMints? = null;
-    if scope_fn::unspan(value) is NdIf || (env_variable("LOFT_NO_MATCH_TUPLE_JOIN") == null && ends_in_branch(value)) {
+    if scope_fn::is_if(value) || (env_variable("LOFT_NO_MATCH_TUPLE_JOIN") == null && ends_in_branch(value)) {
       joined = scope_tuple_members::branch_tuple_call_mints(b, value, f, s.ops.null_ref_sentinel);
     } else {
       plain = scope_tuple_members::tuple_call_mints(b, value, f);
@@ -2717,7 +2717,9 @@ fn derived_locals(f: ir::Function, code: ir::Node, seeds: vector<integer>) -> ve
   #ends "a fixpoint: reach only grows, by derived variables not in it yet, and a round that adds none ends it"
   while grew {
     grew = false;
-    for x in derive_add(f, code, reach) {
+    added: vector<integer> = [];
+    derive_add(f, code, reach, added);
+    for x in added {
       if !scope_fn::has(reach, x) {
         reach += [x];
         grew = true;
@@ -2730,25 +2732,43 @@ fn derived_locals(f: ir::Function, code: ir::Node, seeds: vector<integer>) -> ve
 // One pass: a `Set` / `TuplePut` whose value reads a member adds its target; a call or an
 // iteration that reads a member adds every variable it names.  Only a variable that carries a
 // store joins (`scope_alias_partition::carries_store`).
-fn derive_add(f: ir::Function, n: ir::Node, reach: vector<integer>) -> vector<integer> {
-  out: vector<integer> = [];
-  if n is NdSet || n is NdTuplePut {
-    t = binds::var_named_here(n);
-    inner = binds::children(n)[0];
-    if t != null && !scope_fn::has(reach, t!) && scope_alias_partition::carries_store(f, t!) && inner != null && names_any(inner!, reach) {
-      out += [t!];
-    }
-  } else if (n is NdCall || n is NdIter) && names_any(n, reach) {
+fn derive_add(f: ir::Function, n: ir::Node, reach: vector<integer>, out: vector<integer>) {
+  match n {
+    NdSet { var: t, inner } => { derived_target(f, t, inner, reach, out); },
+    NdTuplePut { var: t, inner } => { derived_target(f, t, inner, reach, out); },
+    _ => {}
+  }
+  if (n is NdCall || n is NdIter) && names_any(n, reach) {
     for w in named_vars(n) {
       if scope_alias_partition::carries_store(f, w) {
         out += [w];
       }
     }
   }
-  for c in binds::children(n) {
-    out += derive_add(f, c, reach);
+  match n {
+    NdSpan { inner: sub } => { derive_add(f, sub, reach, out); },
+    NdCall { args: kids } => for kid in kids { derive_add(f, kid, reach, out); },
+    NdCallRef { args: kids } => for kid in kids { derive_add(f, kid, reach, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { derive_add(f, kid, reach, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { derive_add(f, kid, reach, out); },
+    NdInsert { items: kids } => for kid in kids { derive_add(f, kid, reach, out); },
+    NdTuple { items: kids } => for kid in kids { derive_add(f, kid, reach, out); },
+    NdParallel { arms: kids } => for kid in kids { derive_add(f, kid, reach, out); },
+    NdSet { inner: sub } => { derive_add(f, sub, reach, out); },
+    NdReturn { inner: sub } => { derive_add(f, sub, reach, out); },
+    NdDrop { inner: sub } => { derive_add(f, sub, reach, out); },
+    NdYield { inner: sub } => { derive_add(f, sub, reach, out); },
+    NdTuplePut { inner: sub } => { derive_add(f, sub, reach, out); },
+    NdIf { cond: when, t: yes, f: no } => { derive_add(f, when, reach, out); derive_add(f, yes, reach, out); derive_add(f, no, reach, out); },
+    NdIter { create: made, next: walked, init: start } => { derive_add(f, made, reach, out); derive_add(f, walked, reach, out); derive_add(f, start, reach, out); },
+    _ => {}
   }
-  out
+}
+
+fn derived_target(f: ir::Function, t: integer, inner: ir::Node, reach: vector<integer>, out: vector<integer>) {
+  if !scope_fn::has(reach, t) && scope_alias_partition::carries_store(f, t) && names_any(inner, reach) {
+    out += [t];
+  }
 }
 
 // Does `n` (itself or below) name a member of `reach`?
@@ -2757,10 +2777,23 @@ fn names_any(n: ir::Node, reach: vector<integer>) -> boolean {
   if x != null && scope_fn::has(reach, x!) {
     return true;
   }
-  for c in binds::children(n) {
-    if names_any(c, reach) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if names_any(sub, reach) { return true; } },
+    NdCall { args: kids } => for kid in kids { if names_any(kid, reach) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if names_any(kid, reach) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if names_any(kid, reach) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if names_any(kid, reach) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if names_any(kid, reach) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if names_any(kid, reach) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if names_any(kid, reach) { return true; } },
+    NdSet { inner: sub } => { if names_any(sub, reach) { return true; } },
+    NdReturn { inner: sub } => { if names_any(sub, reach) { return true; } },
+    NdDrop { inner: sub } => { if names_any(sub, reach) { return true; } },
+    NdYield { inner: sub } => { if names_any(sub, reach) { return true; } },
+    NdTuplePut { inner: sub } => { if names_any(sub, reach) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if names_any(when, reach) { return true; } if names_any(yes, reach) { return true; } if names_any(no, reach) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if names_any(made, reach) { return true; } if names_any(walked, reach) { return true; } if names_any(start, reach) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2772,8 +2805,23 @@ fn named_vars(n: ir::Node) -> vector<integer> {
   if x != null {
     out += [x!];
   }
-  for c in binds::children(n) {
-    out += named_vars(c);
+  match n {
+    NdSpan { inner: sub } => { out += named_vars(sub); },
+    NdCall { args: kids } => for kid in kids { out += named_vars(kid); },
+    NdCallRef { args: kids } => for kid in kids { out += named_vars(kid); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { out += named_vars(kid); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { out += named_vars(kid); },
+    NdInsert { items: kids } => for kid in kids { out += named_vars(kid); },
+    NdTuple { items: kids } => for kid in kids { out += named_vars(kid); },
+    NdParallel { arms: kids } => for kid in kids { out += named_vars(kid); },
+    NdSet { inner: sub } => { out += named_vars(sub); },
+    NdReturn { inner: sub } => { out += named_vars(sub); },
+    NdDrop { inner: sub } => { out += named_vars(sub); },
+    NdYield { inner: sub } => { out += named_vars(sub); },
+    NdTuplePut { inner: sub } => { out += named_vars(sub); },
+    NdIf { cond: when, t: yes, f: no } => { out += named_vars(when); out += named_vars(yes); out += named_vars(no); },
+    NdIter { create: made, next: walked, init: start } => { out += named_vars(made); out += named_vars(walked); out += named_vars(start); },
+    _ => {}
   }
   out
 }
@@ -2783,10 +2831,23 @@ fn has_fn_value(n: ir::Node) -> boolean {
   if n is NdFnRef || n is NdFnRefDnr || n is NdCallRef {
     return true;
   }
-  for c in binds::children(n) {
-    if has_fn_value(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if has_fn_value(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if has_fn_value(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_fn_value(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_fn_value(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_fn_value(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_fn_value(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_fn_value(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_fn_value(kid) { return true; } },
+    NdSet { inner: sub } => { if has_fn_value(sub) { return true; } },
+    NdReturn { inner: sub } => { if has_fn_value(sub) { return true; } },
+    NdDrop { inner: sub } => { if has_fn_value(sub) { return true; } },
+    NdYield { inner: sub } => { if has_fn_value(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if has_fn_value(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_fn_value(when) { return true; } if has_fn_value(yes) { return true; } if has_fn_value(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_fn_value(made) { return true; } if has_fn_value(walked) { return true; } if has_fn_value(start) { return true; } },
+    _ => {}
   }
   false
 }

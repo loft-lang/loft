@@ -49,13 +49,13 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
   void_block = (bl.result[0] ?? ir::TyVoid) is TyVoid;
   for v in ops {
     i = v#index;
-    if scope_fn::unspan(v) is NdLine {
+    if scope_fn::is_line(v) {
       ls += at_end;
       at_end = [];
     }
     // loft#1156 — a local a loop or a statement block first assigns that something after reads.
     hoist: vector<integer> = [];
-    locals_read_after(s, v, ops[i + 1..], f, hoist);
+    locals_read_after(s, v, ops, i + 1, f, hoist);
     for h in hoist {
       scope_scan::register_binding(s, h, f);
       // The pre-init holds nothing, and every later pass reaches the binding holding what the
@@ -387,8 +387,8 @@ fn respan(stmt: ir::Node, n: ir::Node) -> ir::Node {
 // variable is read after the loop routinely (LOFT.md) and is never taken (loft#1135); a later
 // region that assigns `v` before reading it is a binding of its own, and hoisting the two
 // together would join their ownership facts (loft#1332).
-fn locals_read_after(s: scope_scan::Scopes, op: ir::Node, rest: vector<ir::Node>, f: ir::Function, out: vector<integer>) {
-  if len(rest) == 0 {
+fn locals_read_after(s: scope_scan::Scopes, op: ir::Node, ops: vector<ir::Node>, from: integer, f: ir::Function, out: vector<integer>) {
+  if from >= len(ops) {
     return;
   }
   assigned: vector<integer> = [];
@@ -416,14 +416,14 @@ fn locals_read_after(s: scope_scan::Scopes, op: ir::Node, rest: vector<ir::Node>
     if !all_ready {
       continue;
     }
-    if first_use_in_seq(rest, v) == 1 {
+    if first_use_from(ops, from, v) == 1 {
       out += [v];
     }
   }
 }
 
 fn contains_loop(n: ir::Node) -> boolean {
-  if scope_fn::unspan(n) is NdLoop {
+  if n is NdLoop {
     return true;
   }
   match n {
@@ -509,7 +509,8 @@ pub fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>)
 
 // How `n` first uses `v`: 1 a read, 2 a write, 0 none.
 fn first_use_of(n: ir::Node, v: integer) -> integer {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return first_use_of(inner, v); }, _ => {} }
+  match n {
     NdSet { var: t, inner } => {
       r = first_use_of(inner, v);
       if r != 0 {
@@ -547,11 +548,22 @@ fn first_use_of(n: ir::Node, v: integer) -> integer {
     NdFnRefDnr { n: x } => if x == v { 1 } else { 0 },
     NdFnRef { var: x } => if x == v { 1 } else { 0 },
     _ => {
-      for c in scope_fn::children(scope_fn::unspan(n)) {
-        r = first_use_of(c, v);
-        if r != 0 {
-          return r;
-        }
+      match n {
+        NdCall { args: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdCallRef { args: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdInsert { items: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdTuple { items: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdParallel { arms: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdSet { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdReturn { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdDrop { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdYield { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdTuplePut { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdIf { cond: when, t: yes, f: no } => { r = first_use_of(when, v); if r != 0 { return r; } r = first_use_of(yes, v); if r != 0 { return r; } r = first_use_of(no, v); if r != 0 { return r; } },
+        NdIter { create: made, next: walked, init: start } => { r = first_use_of(made, v); if r != 0 { return r; } r = first_use_of(walked, v); if r != 0 { return r; } r = first_use_of(start, v); if r != 0 { return r; } },
+        _ => {}
       }
       0
     }
@@ -559,8 +571,12 @@ fn first_use_of(n: ir::Node, v: integer) -> integer {
 }
 
 fn first_use_in_seq(ops: vector<ir::Node>, v: integer) -> integer {
-  for op in ops {
-    r = first_use_of(op, v);
+  first_use_from(ops, 0, v)
+}
+
+fn first_use_from(ops: vector<ir::Node>, from: integer, v: integer) -> integer {
+  for i in from..len(ops) {
+    r = first_use_of(ops[i]!, v);
     if r != 0 {
       return r;
     }
@@ -584,7 +600,7 @@ fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
             if nm.starts_with("__vdb") || nm.starts_with("__kvb") {
               for op in ops {
                 match scope_fn::unspan(op) {
-                  NdSet { var: t, inner } => if t == acc && !(scope_fn::unspan(inner) is NdNull) {
+                  NdSet { var: t, inner } => if t == acc && !(scope_fn::is_null(inner)) {
                     return acc;
                   },
                   _ => {}
@@ -598,11 +614,22 @@ fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    r = repointed_literal_accumulator(c, f);
-    if r >= 0 {
-      return r;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdCallRef { args: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdInsert { items: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdTuple { items: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdParallel { arms: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdSet { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdReturn { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdDrop { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdYield { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdTuplePut { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdIf { cond: when, t: yes, f: no } => { r = repointed_literal_accumulator(when, f); if r >= 0 { return r; } r = repointed_literal_accumulator(yes, f); if r >= 0 { return r; } r = repointed_literal_accumulator(no, f); if r >= 0 { return r; } },
+    NdIter { create: made, next: walked, init: start } => { r = repointed_literal_accumulator(made, f); if r >= 0 { return r; } r = repointed_literal_accumulator(walked, f); if r >= 0 { return r; } r = repointed_literal_accumulator(start, f); if r >= 0 { return r; } },
+    _ => {}
   }
   -1
 }

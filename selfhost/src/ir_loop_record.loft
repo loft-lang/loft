@@ -394,7 +394,7 @@ fn statement(stmt: ir::Node, scope: integer, recs: vector<Rec>, ops: Ops, out: v
     // The per-pass declaration, in the block that declared the record.
     NdSet { var, inner } => {
       ri = rec_of(recs, var);
-      if (scope_fn::unspan(inner) is NdNull) && ri >= 0 && recs[ri]!.lr.decl_block == scope {
+      if (scope_fn::is_null(inner)) && ri >= 0 && recs[ri]!.lr.decl_block == scope {
         return;
       }
     },
@@ -582,7 +582,7 @@ fn lit_children(b: ir::Bundle, l: Lit, n: ir::Node, in_loop: boolean, ops: Ops) 
 }
 
 fn is_return(n: ir::Node) -> boolean {
-  scope_fn::unspan(n) is NdReturn
+  scope_fn::is_return(n)
 }
 
 // port: Lit::check — every mention under `n`, judged by its parent.
@@ -635,7 +635,7 @@ fn lit_check(b: ir::Bundle, l: Lit, n: ir::Node, in_loop: boolean, ops: Ops) {
         ok = false;
         is_alias = alias_root(l, x) >= 0;
         if x == r {
-          ok = (scope_fn::unspan(rhs) is NdNull) && !in_loop;
+          ok = (scope_fn::is_null(rhs)) && !in_loop;
         } else if is_alias {
           ok = literal_of(rhs, ops) == r;
         } else {

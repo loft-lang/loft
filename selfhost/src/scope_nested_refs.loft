@@ -238,7 +238,7 @@ fn whole_written_ref_params(b: ir::Bundle) -> hash<WholeEntry[key]> {
   rows: hash<WholeEntry[key]> = [];
   edges: vector<WholeEdge> = [];
   for def in b.data.definitions {
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
       continue;
     }
     collect_whole_in_node(b, def#index, def.variables, def.code[0]!, rows, edges);
@@ -268,7 +268,7 @@ fn collect_single_binds_walk(f: ir::Function, node: ir::Node, rows: &vector<Bind
   u = scope_fn::unspan(node);
   match u {
     NdSet { var, inner } => {
-      if (scope_fn::is_compiler_generated(f, var) || is_link_local(f, var)) && !(scope_fn::unspan(inner) is NdNull) {
+      if (scope_fn::is_compiler_generated(f, var) || is_link_local(f, var)) && !(scope_fn::is_null(inner)) {
         found = false;
         for r in rows {
           if r.v == var {
@@ -991,7 +991,7 @@ pub fn nested_ref_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_resh
   written = whole_written_ref_params(b);
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
       continue;
     }
     f = def.variables;
