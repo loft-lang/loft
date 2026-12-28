@@ -917,6 +917,16 @@ pub fn copy_view_into(e: el::El, to: ir::Node, view: ir::Node, row: integer) -> 
   [el::cl(e, "OpClearVector", [to]), el::cl(e, "OpAppendVector", [to, view, ir::NdInt { n: row }])]
 }
 
+// The tail `view` copied into the return buffer `to`, typed `own` (`copy_borrow_tail_into_retbuf`).
+// `LOFT_NO_ABSENT_VIEW_COPY=1` answers an absent element as it stands, naming the list it lies in.
+pub fn view_tail(e: el::El, to: ir::Node, view: ir::Node, row: integer, own: ir::TypeT) -> ir::Node {
+  copied = el_ir::v_block(copy_view_into(e, to, view, row) + [to], own, "borrow_tail_copy_104");
+  if (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional && env_variable("LOFT_NO_ABSENT_VIEW_COPY") != null {
+    return el_ir::v_if(el::cl(e, "OpVectorIsNull", [view]), view, copied);
+  }
+  copied
+}
+
 // `Parser::views_a_parameter`: is `n` a by-value parameter the source names, or a member read
 // out of one?
 pub fn views_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
@@ -934,6 +944,35 @@ pub fn nullable_vector_param(e: el::El, vars: el_vars::Vars, v: integer) -> bool
   v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyOptional && el_types::base(el_vars::tp(vars, v)) is TyVector
 }
 
+// Is `n` a call of a loft function that answers a vector in a store of its own and takes no buffer
+// for it?  An instance of a generic is one.
+pub fn calls_without_a_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 {
+        return false;
+      }
+      d = el::def(e, def_nr);
+      if !(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVector) || returns_argument_view(d) || (binds::hidden_return_buffer_attr(d) ?? -1) >= 0 {
+        return false;
+      }
+      !takes_hidden_buffer(vars, args)
+    },
+    _ => false
+  }
+}
+
+// `answers_caller_buffer`: is one of `args` a buffer this frame made for the call's answer?
+pub fn takes_hidden_buffer(vars: el_vars::Vars, args: vector<ir::Node>) -> boolean {
+  for a in args {
+    match el_ir::unspan(a) {
+      NdVar { n: v } => if v >= 0 && v < len(vars.vars) && vars.vars[v].caller_hidden_buf { return true; },
+      _ => {}
+    }
+  }
+  false
+}
+
 pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
@@ -942,7 +981,7 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
       // under its capability's `?` too) never writes the buffer: its answer is bound to a local
       // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).
       // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
-      _ if (match el_ir::unspan(inner) { NdCall { def_nr: fcd, args: fca } => answers_own_store(e, fcd, len(fca)), _ => false } || calls_through_a_value(vars, inner)) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
+      _ if (match el_ir::unspan(inner) { NdCall { def_nr: fcd, args: fca } => answers_own_store(e, fcd, len(fca)), _ => false } || calls_without_a_buffer(e, vars, inner) || calls_through_a_value(vars, inner)) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
         // (Typed by the function's own element, the buffer's: a cast answers a bare `vector`.)
         fwd_elm = match el_types::base(el_vars::tp(vars, buf)) { TyVector { inner: fwe } => fwe, _ => ir::TyVoid };
         fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fwd_elm, dep: [] }, el_vars::Made);

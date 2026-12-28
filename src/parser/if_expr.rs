@@ -878,7 +878,7 @@ impl Parser {
         self.operand_fact = self.produced.clone().unwrap_or_default();
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
-        self.own_joined_call_arms(code, &result_tp);
+        self.own_joined_call_arms(code, &mut result_tp);
         result_tp
     }
 }

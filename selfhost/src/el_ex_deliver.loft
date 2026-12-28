@@ -1823,7 +1823,7 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
   }
   b = ir::NdVar { n: rb };
   own_tp = el_types::with_deps(bare, [rb]);
-  bl.operators[-1] = el_ir::v_block(el_ex_base::copy_view_into(e, b, tail, row) + [b], own_tp, "borrow_tail_copy_104");
+  bl.operators[-1] = el_ex_base::view_tail(e, b, tail, row, own_tp);
   bl.result = [ir::TyOptional { inner: el_types::with_deps(bare, el_types::deps(result)) }];
   // (The answer is the buffer's alone: a copy borrows nothing of the record the cursor lies in.)
   ret = el::def(e, e.context).returned[0] ?? result;
@@ -1879,7 +1879,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     if troot >= 0 && orec >= 0 && !e.first_pass {
       ob = ir::NdVar { n: rb };
       oown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-      bl.operators[-1] = el_ir::v_block(el_ex_base::copy_view_into(e, ob, otail, orec) + [ob], oown, "borrow_tail_copy_104");
+      bl.operators[-1] = el_ex_base::view_tail(e, ob, otail, orec, oown);
       bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [troot]) }];
       oba = attr_nr(el::def(e, e.context), "__retbuf");
       oret = el::def(e, e.context).returned[0];
@@ -2582,7 +2582,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
     // (A NULLABLE answer hands its absence over in the buffer, `@FR-L-Null`: the absent value
     // itself still names the store it lies in, which a caller that owns the answer would release.)
-    copy_in = el_ir::v_block(el_ex_base::copy_view_into(e, b, tail, rec) + [b], own, "borrow_tail_copy_104");
+    copy_in = el_ex_base::view_tail(e, b, tail, rec, own);
     bl.operators[-1] = copy_in;
     if result is TyOptional && !((bl.result[0] ?? ir::TyVoid) is TyOptional) {
       bl.result = [ir::TyOptional { inner: bl.result[0] ?? ir::TyVoid }];

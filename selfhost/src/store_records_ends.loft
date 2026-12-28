@@ -1273,6 +1273,27 @@ pub fn buffer_answer(r: Run) {
   }
 }
 
+// `Run::parameter_answer` (`@FR-F-Ret`, `@FR-O-Buffer`): a function that delivers its vector into
+// the caller's buffer answers that buffer or null, never a list a parameter brought in: the caller
+// releases what comes back.  A signature that names the parameter says the answer is a view.
+// `LOFT_RECORDS_NO_PARAMETER_ANSWER=1` stays silent.
+pub fn parameter_answer(r: Run, pts: vector<Pt>) {
+  def = r.b.data.definitions[r.d_nr]!;
+  if binds::hidden_return_buffer_attr(def) == null || !(binds::base(def.returned[0] ?? ir::TyVoid) is TyVector) || own::returns_borrowed_view(def) || env_variable("LOFT_RECORDS_NO_PARAMETER_ANSWER") != null {
+    return;
+  }
+  for p in pts {
+    if p.kind == PT_PARAM || p.kind == PT_SLOT {
+      for a in def.attributes {
+        if !a.hidden && scope_fn::var(def.variables, a.name) == p.param {
+          add_finding(r, "parameter-answer", -1, "a return answers a list of the parameter `{var_name(r, p.param)}` where the function delivers into its buffer: the caller releases it");
+          return;
+        }
+      }
+    }
+  }
+}
+
 // The name of the record a heap type names, "" for none.
 fn rec_name(r: Run, t: ir::TypeT) -> text {
   d = match binds::base(t) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };

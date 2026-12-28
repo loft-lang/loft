@@ -584,7 +584,18 @@ impl Scopes<'_> {
                 // the same reason as the directly-owned case above.
                 let backs_return_source = return_sources
                     .iter()
-                    .any(|&src| src != v && function.tp(src).depend().contains(&v));
+                    .any(|&src| src != v && function.tp(src).depend().contains(&v))
+                    // A returned vector local bound to a `??` views the subject's temp, and holds
+                    // the default's store on the path that took it (`Function::join_owners`).
+                    || return_sources.iter().any(|&src| {
+                        !function.is_argument(src)
+                            && matches!(function.tp(src).base(), Type::Vector(_, _))
+                            && function
+                                .tp(src)
+                                .depend()
+                                .iter()
+                                .any(|&t| function.join_owners(t).contains(&v))
+                    });
                 // `leaves_frame` is really *"does `v` leave this frame"*, and until loft#1443 the
                 // return was the only way out — a `&fn(…)` parameter did not compile.  Now it
                 // does, and a closure record written through one is delivered to the caller,

@@ -133,7 +133,8 @@ pub fn owned_store_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16
                 return false;
             }
             let tp = vars.tp(v);
-            let heap = crate::data::is_dbref(tp) || matches!(tp.base(), Type::Iterator(..));
+            // `@FR-N-Shape` — a `τ?` local holds its store as a `τ` one does.
+            let heap = crate::data::is_dbref(tp.base()) || matches!(tp.base(), Type::Iterator(..));
             let flagged = vars.owns_store(v) && !vars.is_captured(v);
             if vars.is_argument(v) {
                 return matches!(tp.base(), Type::Iterator(..)) && heap && flagged;

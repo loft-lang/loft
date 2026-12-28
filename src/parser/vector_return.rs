@@ -873,10 +873,19 @@ impl Parser {
         // loft#2585 — a NULLABLE answer (`-> vector<T>? { v[i] }`, `{ s.v }` of an `s: S?`) hands
         // its absence over in the buffer (`@FR-L-Null`): the absent element itself still names the
         // store it lies in, which a caller that owns the answer would release.
+        // `LOFT_NO_ABSENT_VIEW_COPY=1` answers that element.
+        let absent = (matches!(self.data.def(self.context).returned(), Type::Optional(_))
+            && crate::env_once!(std::env::var_os("LOFT_NO_ABSENT_VIEW_COPY").is_some()))
+        .then(|| orig.clone());
         let mut ops = self.copy_view_into(buf_var, orig, &elm_ty);
         ops.push(Value::Var(buf_var));
         let buf_tp = Type::Vector(Box::new(elm_ty.clone()), Deps::frame1(buf_var));
         *last = crate::data::v_block(ops, buf_tp, "borrow_tail_copy_104");
+        if let Some(view) = absent {
+            let is_null = self.cl("OpVectorIsNull", &[view.clone()]);
+            let copied = std::mem::replace(last, Value::Null);
+            *last = crate::data::v_if(is_null, view, copied);
+        }
         // Every return delivers once the function is buffer-bound — the sibling of the
         // forwarder leg's delivery (loft#2443).
         let tail = l.len() - 1;
@@ -1113,6 +1122,22 @@ impl Parser {
         }
     }
 
+    /// Is `v` a call of a loft function that answers a vector in a store of its own and takes no
+    /// buffer for it?  An instance of a generic is one.
+    fn calls_without_a_buffer(&self, v: &Value) -> bool {
+        let Value::Call(d, args) = v.unspan() else {
+            return false;
+        };
+        let def = self.data.def(*d);
+        self.data.loft_defined(*d)
+            && matches!(def.returned().base(), Type::Vector(_, _))
+            && !def.returns_borrowed_view()
+            && def.hidden_return_buffer_attr().is_none()
+            && !args.iter().any(
+                |a| matches!(a.unspan(), Value::Var(w) if self.vars.is_caller_hidden_buf(*w)),
+            )
+    }
+
     fn deliver_mid_vector_walk(&mut self, elm: &Type, op: &mut Value, buf_var: u16) {
         match op {
             Value::Return(inner) => {
@@ -1150,6 +1175,7 @@ impl Parser {
                     self.materialize_vector_arms_into(elm, inner.unspan_mut(), buf_var);
                 } else if !self.is_null_value(inner)
                     && (Self::call_answers_own_store(inner, &self.data, true)
+                        || self.calls_without_a_buffer(inner)
                         || self.tail_calls_through_a_value(inner))
                     && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
                 {

@@ -209,6 +209,13 @@ again: the caller reads the buffer and the call's store is left to the run-time 
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
 
+**An absent list handed back is null in the buffer (`@FR-L-Null`, `@FR-O-Buffer`, default-ON,
+parse time, both backends).**  A tail that views a list of a parameter (`{ e }`, `{ v[i] }` for a
+result `vector<T>?`) is copied with its absence by `OpReplaceVector`.  **`LOFT_NO_ABSENT_VIEW_COPY=1`**
+answers the absent element itself, which still names the list it lies in: a caller through a
+function value releases that list.  Guard
+`loft-suite/rules/layout/L-Null/an-absent-element-handed-back-names-no-store.loft`.
+
 **An explicit record return through a fn-ref parameter is copied into the buffer
 (`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value
 parameter answers a store of its own, or the capture of the closure the caller passed, never the

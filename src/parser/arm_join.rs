@@ -1145,7 +1145,16 @@ impl Parser {
     pub(super) fn join_arm_into(&self, so_far: &Type, arm: &Value, tp: &Type) -> Type {
         let fitted = self.arm_fits_named_width(so_far, arm, tp);
         let tp = fitted.as_ref().unwrap_or(tp);
-        let joined = so_far.joined_deps(&self.arm_join_type(arm, tp));
+        // `@FR-H-FreeTwice` — beside an arm that answers a list of its own (a generic's call), a
+        // literal's list keeps its marker: its buffer releases it, so the join is a view and the
+        // first arm takes a home (`own_joined_call_arms`).  Dropped, the join read as the owner
+        // of both lists and released the literal's a second time.
+        let owner_so_far = matches!(so_far.base(), Type::Vector(_, d) if d.is_empty());
+        let joined = if owner_so_far {
+            so_far.joined_deps(tp)
+        } else {
+            so_far.joined_deps(&self.arm_join_type(arm, tp))
+        };
         // `@FR-I-Join` — two integer arms join to the UNION of their ranges: `joined_deps`
         // keeps the first arm's, which an arithmetic arm (`@FR-N-Arith`) makes narrower.
         let joined = self.integer_arm_union(&joined, tp).unwrap_or(joined);

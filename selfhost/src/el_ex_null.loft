@@ -309,6 +309,13 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         // The result is whichever arm ran, so the default's store is a join owner of the holder,
         // which a capture of the result reads (loft#1721).
         el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
+        // `@FR-O-Complete` — the join views the holder, so a default that answers a list of its
+        // own (a generic's call, which takes no buffer) has a home too.
+        homed = el_ex_if::own_join_arm(e, vars, d.code, el_types::without_deps(lhs));
+        homes: vector<integer> = [];
+        el_ex_if::arm_homes(homed, homes);
+        el_vars::add_join_owners(vars, held, homes);
+        d = ex(homed, d.tp);
       } else {
         el_ex_binary::view_holder(vars, held);
       }

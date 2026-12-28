@@ -1316,7 +1316,7 @@ impl Parser {
         // takes (`@FR-M-Total`); the scalar result is widened by the caller
         // (`dn1_widen_branch_null`).
         let hole = !has_wildcard && !bool_exhaustive;
-        let result_type = if (has_null_arm || hole)
+        let mut result_type = if (has_null_arm || hole)
             && crate::keys::pln25_dn1_enabled()
             && !Self::is_non_null_scalar(&result_type)
             && Self::null_arm_widens(&result_type)
@@ -1332,7 +1332,7 @@ impl Parser {
         );
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
-        self.own_joined_call_arms(code, &result_type);
+        self.own_joined_call_arms(code, &mut result_type);
         result_type
     }
 

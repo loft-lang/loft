@@ -1023,6 +1023,44 @@ impl Run<'_> {
         self.capture_answer(pts);
         self.value_answer(pts);
         self.buffer_answer();
+        self.parameter_answer(pts);
+    }
+
+    /// `@FR-F-Ret`, `@FR-O-Buffer` — a function that delivers its vector into the caller's buffer
+    /// answers that buffer or null, never a list a parameter brought in: the caller releases what
+    /// comes back, and an absent element answered as it stands still names the list it lies in.
+    /// A signature that names the parameter says the answer is a view.
+    /// `LOFT_RECORDS_NO_PARAMETER_ANSWER=1` stays silent.
+    fn parameter_answer(&mut self, pts: &Pts) {
+        let def = self.data.def(self.d_nr);
+        if def.hidden_return_buffer_attr().is_none()
+            || !matches!(def.returned.base(), crate::data::Type::Vector(_, _))
+            || def.returns_borrowed_view()
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PARAMETER_ANSWER").is_some())
+        {
+            return;
+        }
+        let declared: Vec<u16> = def
+            .attributes()
+            .iter()
+            .filter(|p| !p.hidden)
+            .map(|p| def.variables.var(p.var_name()))
+            .collect();
+        let Some(x) = pts.iter().find_map(|p| match p {
+            Pt::Param(x) | Pt::Slot(x, _) if declared.contains(x) => Some(*x),
+            _ => None,
+        }) else {
+            return;
+        };
+        let name = self.var_name(x);
+        self.find(
+            "parameter-answer",
+            u32::MAX,
+            format!(
+                "a return answers a list of the parameter `{name}` where the function delivers into \
+                 its buffer: the caller releases it"
+            ),
+        );
     }
 
     /// `@FR-F-Ret`, `@FR-O-Buffer` — a function's hidden return buffer is the caller's store of

@@ -921,7 +921,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
         ds += [x];
       }
     }
-    return ex(el_ir::v_if(c.code, t.code, f.code), el_types::with_deps(t.tp, ds));
+    return own_vector_join(e, vars, ex(el_ir::v_if(c.code, t.code, f.code), el_types::with_deps(t.tp, ds)));
   }
   // A keyed join (`if b { mks(c) } else { ws[0].items }`) borrows what either arm does; where
   // that is a VIEW its owning call arms get a home (`materialise_owned_call`, loft#1019).
@@ -972,7 +972,55 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   if !e.first_pass && t.tp is TyOptional && f.tp is TyOptional && len(el_types::deps(jt_end)) > 0 && el_types::is_heap_record(el_types::base(jt_end)) {
     return ex(own_join_arm(e, vars, el_ir::v_if(c.code, t.code, f.code), jt_end), jt_end);
   }
-  ex(el_ir::v_if(c.code, t.code, f.code), jt_end)
+  own_vector_join(e, vars, ex(el_ir::v_if(c.code, t.code, f.code), jt_end))
+}
+
+// `own_joined_call_arms` for a vector: where the join borrows, an arm whose call answers a list of
+// its own (an instance of a generic takes no buffer) gets a home in this frame, and the join
+// borrows from that home as it does from a sibling literal's store, so a local bound to it and
+// returned keeps the store of the arm that ran.
+pub fn own_vector_join(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  if e.first_pass || !(el_types::base(x.tp) is TyVector) || len(el_types::deps(x.tp)) == 0 {
+    return x;
+  }
+  code = own_join_arm(e, vars, x.code, x.tp);
+  deps = el_types::deps(x.tp);
+  homes: vector<integer> = [];
+  arm_homes(code, homes);
+  for h in homes {
+    if !deps.contains(h) {
+      deps += [h];
+    }
+  }
+  tp = el_types::with_deps(x.tp, deps);
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      bl.result = [tp];
+      ex(ir::NdBlock { block: [bl] }, tp)
+    },
+    _ => ex(code, tp)
+  }
+}
+
+// The variables that hold the answers of the arms `own_join_arm` gave a home.
+pub fn arm_homes(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSpan { inner } => arm_homes(inner, out),
+    NdIf { cond: _, t, f } => {
+      arm_homes(t, out);
+      arm_homes(f, out);
+    },
+    NdBlock { block } => {
+      last = block[0].operators[-1] ?? ir::NdNull;
+      if block[0].name == "join-arm-owner" {
+        match last { NdVar { n: h } => { if !out.contains(h) { out += [h]; } }, _ => {} }
+      } else {
+        arm_homes(last, out);
+      }
+    },
+    _ => {}
+  }
 }
 
 // `Parser::own_joined_call_arms` (loft#1019): a record join that borrows gives each arm whose
@@ -996,7 +1044,11 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
       // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
-      if d.name != "OpCoroutineNext" && (!(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
+      if d.name != "OpCoroutineNext" && (!(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
+        return arm;
+      }
+      // (A vector call that delivers into this frame's buffer has its home there.)
+      if el_types::base(tp) is TyVector && el_ex_base::takes_hidden_buffer(vars, args) {
         return arm;
       }
       buf = hidden_ref_arg(vars, args);

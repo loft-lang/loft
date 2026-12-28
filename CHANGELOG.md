@@ -52,6 +52,12 @@ test` stops at the nearest `loft.toml` too, where it went on to one further up (
 relative paths read and wrote beside the program that started it, over a file of the same name there.
 A program that relied on that now names the other directory itself (loft#3178).
 
+**A generic that takes `vector<T?>` is held to what `vector<integer?>` is.**  A `vector<integer>` handed to
+`fn blank<T>(v: vector<T?>)` was accepted, and a `null` the generic wrote stayed in a list that promises
+none.  It is refused now, as for the function written for `integer`: declare the list `vector<integer?>`,
+or fill such a list with `[for x in list { x }]`.  A literal at the call is still taken, a `null` in it
+included.  A list of tuples is refused there as a written `vector<(integer, text)?>` is (#3216).
+
 **A generic is refused at a type its own spelling could not take.**  A field `d: T?` at a tuple is
 refused as a written `d: (integer, text)?` is: the interpreter read a `null` there as a value.  Make the
 members nullable, or give the tuple a struct.  A `vector<T>` at a `hash`, `sorted`, `index`, `spatial` or
@@ -853,6 +859,36 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A generic with `vector<T?>` keeps an absent element apart from a present one.**  `v[i] = null` and
+`v += [null]` in it wrote a zero, a record of zeros or bytes of another element, and a compiled program
+could refuse to build.  Each instance now stores and reads what `vector<integer?>`, `vector<R?>` or
+`vector<vector<integer>?>` does (#3216).  An enum with fields written into such a list is whole (#3243),
+and a list that no variable holds, `"{two(x)}"`, prints its elements (#3251).
+
+**A comprehension fills a declared `vector<R?>` whole.**  `r: vector<R?> = [for e in v { e }]` left out
+that the element was there; into `vector<vector<integer>?>` it stopped with "a store was freed twice", and
+into a list of a struct that holds itself it wrote garbage (#3241, #3256, #3257).
+
+**A generic answers an element as a value of its own.**  `v[0] ?? d`, or `return e` in a loop over the
+list, handed back the list's own record: a write to the answer changed the list, which was then released
+twice (#3255, #3265).
+
+**A stream runs its callback once for each item.**  `map` over a stream, and a generator of your own
+with `yield f(x)`, called `f` twice for every item where `f` may answer `null` and did not (#3266).
+
+**A function that hands on an absent list element answers `null` alone.**  Called through a function
+value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller release the list.
+
+**A list from a generic is released once, in whichever arm it stands.**  `v = if c { two(7) } else { [1] }`,
+where the generic `two<T>` answers a list, never released it; as an arm of a `match` beside a literal it was
+released twice, and `v = may(x) ?? [x]; v` inside a generic could crash (#3267, #3268).
+
+**A generator left early releases a local that may be null.**  A `break` out of the loop over it left the
+value of a local such as `x: R?` in memory (#3269).
+
+**An early return of a field of a call releases each value once.**  `b = if c { made(i) } else { o };
+return built(i, b).x;` stopped with "a store was freed twice" (#3264).
 
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing

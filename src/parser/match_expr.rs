@@ -1640,7 +1640,7 @@ impl Parser {
         };
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
-        self.own_joined_call_arms(code, &result_type);
+        self.own_joined_call_arms(code, &mut result_type);
         result_type
     }
 
