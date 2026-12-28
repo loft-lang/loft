@@ -992,6 +992,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A call of a function that a text left out goes on.**  After `b = "{{\"n\":3}}" as Button;`, where `Button`
+also has a function field, `b.click()` stopped the interpreter with a memory fault or ran another function.
+It answers null now, as the compiled program does (#3334).
+
 **A library's own type may have a name the standard library uses, wherever it is named.**  In a library,
 `fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
 Euler's number.  The same text as a program was accepted, and now the library is too.
