@@ -3366,7 +3366,7 @@ pub fn link_word_elem_def(e: el::El, inner: ir::TypeT) -> integer {
   }
 }
 
-pub fn link_word_push_item(e: el::El, vars: el_vars::Vars, vec_expr: ir::Node, lwd: integer, it: integer) -> vector<ir::Node>? {
+pub fn link_word_push_item(e: el::El, vars: el_vars::Vars, vec_expr: ir::Node, lwd: integer, it: integer, elm: integer) -> vector<ir::Node>? {
   if e.first_pass {
     if !(e.p.nodes[it] is SNull) {
       _ = out_of_line_set(e, vars, ir::NdNull, 65535, lwd, it);
@@ -3379,7 +3379,7 @@ pub fn link_word_push_item(e: el::El, vars: el_vars::Vars, vec_expr: ir::Node, l
     lw_last = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [vec_expr]), ir::NdInt { n: 1 }]);
     lw_slot = el::cl(e, "OpGetVector", [vec_expr, ir::NdInt { n: 4 }, lw_last]);
     lw_field = el::cl(e, "OpGetField", [lw_slot, ir::NdInt { n: 0 }, ir::NdInt { n: lkt }]);
-    lw_set = out_of_line_set(e, vars, lw_field, lkt, lwd, it);
+    lw_set = out_of_line_set(e, vars, lw_field, lkt, lwd, it, elm: elm);
     if lw_set == null {
       return null;
     }
@@ -3553,7 +3553,7 @@ fn place_demote(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: integer, va
 }
 
 #long "inherited"
-pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: integer, sd: integer, fe: integer, init: boolean = false, owner_d: integer = -1, fname: text = "") -> ir::Node? {
+pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: integer, sd: integer, fe: integer, init: boolean = false, owner_d: integer = -1, fname: text = "", elm: integer = -1) -> ir::Node? {
   k = ir::NdInt { n: kt };
   if e.p.nodes[fe] is SNull {
     return el::cl(e, "OpSetChildRec", [field, el::cl(e, "OpNullRefSentinel", []), k]);
@@ -3570,7 +3570,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   saved_ld = vars.lit_declined;
   saved_en = vars.expect_node;
   saved_ex = ex(ir::NdNull, vars.expect);
-  froot_ol = if !init && literal && !e.first_pass && calls(e, field, "OpGetField") { place_root(e, field) } else { -1 };
+  froot_ol = if !init && elm < 0 && literal && !e.first_pass && calls(e, field, "OpGetField") { place_root(e, field) } else { -1 };
   arm_ol_place = froot_ol >= 0 && froot_ol < len(vars.vars) && !el_vars::is_compiler_generated(vars, froot_ol);
   ol_rmark = vars.work_ref;
   ol_rmark_p2 = vars.work_ref_p2;
@@ -3743,7 +3743,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     el::refuse(e, "an out-of-line field given a value that is no literal, local or fresh call of its record");
     return null;
   }
-  if !init {
+  if !init && elm < 0 {
     pd = place_demote(e, vars, field, kt, x.code);
     if pd != null {
       return pd;
@@ -3761,6 +3761,20 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
       },
       _ => {}
     }
+  }
+  // An element of a list (`build_vector_list`'s link-word arm): the literal writes its fields into
+  // the element temp `elm`, the record the slot is filled with, and mints no work ref.
+  if elm >= 0 && bl.name == "Object" && w >= 0 && made >= 0 {
+    steps: vector<ir::Node> = [];
+    for op in bl.operators {
+      if op#index == made {
+        steps += [el_ir::v_set(elm, el::cl(e, "OpChildRecInPlace", [field, k]))];
+      } else if op#index + 1 < len(bl.operators) {
+        steps += [el_ex_base::rename_var(op, w, elm)];
+      }
+    }
+    el_vars::unregister_work_ref(vars, w);
+    return ir::NdInsert { items: steps };
   }
   plain = bl.name == "Object" && w >= 0 && made >= 0;
   for op in bl.operators {

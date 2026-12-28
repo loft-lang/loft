@@ -2197,7 +2197,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         lw_last = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [w]), ir::NdInt { n: 1 }]);
         lw_slot = el::cl(e, "OpGetVector", [w, ir::NdInt { n: 4 }, lw_last]);
         lw_field = el::cl(e, "OpGetField", [lw_slot, ir::NdInt { n: 0 }, ir::NdInt { n: lkt }]);
-        lw_set = el_ex_into::out_of_line_set(e, vars, lw_field, lkt, lwd, it);
+        lw_set = el_ex_into::out_of_line_set(e, vars, lw_field, lkt, lwd, it, elm: elm);
         if lw_set != null {
           ls += [lw_set!];
         }
