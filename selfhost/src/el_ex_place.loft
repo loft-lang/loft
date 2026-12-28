@@ -159,7 +159,12 @@ pub fn place_assignment(e: el::El, vars: el_vars::Vars, op: text, target: intege
   kept_place_hint = vars.enum_hint;
   kept_fc = vars.field_check_at;
   vars.field_check_at = [];
+  // An assignment inside the right side of another leaves the outer one its place.
+  kept_place = vars.last_place;
+  kept_setup = vars.place_setup;
   r = place_assignment_inner(e, vars, op, target, rhs);
+  vars.last_place = kept_place;
+  vars.place_setup = kept_setup;
   fc = vars.field_check_at;
   vars.field_check_at = kept_fc;
   vars.read_target = kept_read.tp;
@@ -3612,13 +3617,13 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   }
   // A link into a store appends through a `_field_N` local that takes the text it names and is
   // written back whole (`assign_var_nr`'s text arm).
-  if stack && bin == "+" && el_ex_vector::store_text_link(vars, v) && (el_types::base(x.tp) is TyText || el_types::is_unknown(x.tp)) {
+  if stack && bin == "+" && el_ex_vector::store_text_link(vars, v) {
     f = el_vars::create_unique(vars, "field", el_vars::text_as(stack_opt));
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
     at = el::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
-    return ex(ir::NdInsert { items: [el_ir::v_set(f, el::cl(e, "OpGetText", [at, ir::NdInt { n: 0 }])), el::cl(e, "OpAppendText", [ir::NdVar { n: f }, x.code]), el::cl(e, "OpSetTextReplace", [at, ir::NdInt { n: 0 }, ir::NdVar { n: f }])] }, ir::TyVoid);
+    return ex(ir::NdInsert { items: [el_ir::v_set(f, el::cl(e, "OpGetText", [at, ir::NdInt { n: 0 }]))] + el_ex_vector::text_append_ops(e, vars, f, x) + [el::cl(e, "OpSetTextReplace", [at, ir::NdInt { n: 0 }, ir::NdVar { n: f }])] }, ir::TyVoid);
   }
   // (A `text?` local appends as a text one does: `OpAppendText`, the local keeping its `?`.)
   if stack || el_types::base(vt) is TyText {

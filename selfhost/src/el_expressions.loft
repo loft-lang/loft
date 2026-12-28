@@ -980,6 +980,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       e.b.data.definitions[e.context].returned = [el_types::with_deps(lr, el_types::deps(lr) + [lpa])];
     }
   }
+  if lambda && !tmpl_lam && !e.first_pass && el_types::base(result) is TyVector {
+    code = el_ex_deliver::lambda_early_exits(e, vars, code, result);
+  }
   lam_done = false;
   if lam_param >= 0 && !e.first_pass && rb >= 0 && !tmpl_lam {
     lba = attr_nr(el::def(e, e.context), "__retbuf");
