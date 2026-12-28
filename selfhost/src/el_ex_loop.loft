@@ -1116,7 +1116,8 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
     el_yield_fn::refuse_yielded_closure_holder(e, vars, fv, step);
     return ex(ir::NdYield { inner: el_yield_fn::yield_owned_closure(e, vars, fv) }, ir::TyVoid);
   }
-  if step is TyReference || el_types::struct_enum_def(step) >= 0 || step is TyVector || step is TyTuple {
+  handed = el_types::base(step);
+  if handed is TyReference || el_types::struct_enum_def(handed) >= 0 || handed is TyVector || handed is TyTuple {
     owned = yield_owned_item(e, vars, v!, x.tp, step);
     if owned == null {
       return ex(ir::NdNull, ir::TyVoid);
@@ -1129,6 +1130,9 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
 // (`exists` — an instance settling a copy its template made: whether the value is fresh was decided
 // there, where its type still named the place it was read from.)
 pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT, exists: boolean = false) -> ir::Node? {
+  if step is TyOptional {
+    return yield_owned_item(e, vars, v, tp, el_types::base(step), exists);
+  }
   if step is TyReference || el_types::struct_enum_def(step) >= 0 {
     return yield_owned_record(e, vars, v, tp, step, exists);
   }
@@ -1151,8 +1155,15 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
     o = el_vars::create_unique(vars, "yieldcopy", el_types::without_deps(step));
     el_vars::set_defined(vars, o);
     ops = el_ex_literal::literal_store(e, vars, o, rows!);
+    own_vec = ir::TyVector { inner: elm, dep: [o] };
+    // (An absent vector stays absent: appended, it would become the empty one.  The replace
+    // carries the absence over and reads the source once, `@FR-L-Null`.)
+    if tp is TyOptional {
+      ops += [el::cl(e, "OpReplaceVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
+      return el_ir::v_block(ops, ir::TyOptional { inner: own_vec }, "yield_copy");
+    }
     ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
-    return el_ir::v_block(ops, ir::TyVector { inner: elm, dep: [o] }, "yield_copy");
+    return el_ir::v_block(ops, own_vec, "yield_copy");
   }
   if step is TyTuple {
     elems = match el_types::base(step) { TyTuple { elems: te } => te, _ => [] };

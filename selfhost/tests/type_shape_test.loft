@@ -10,10 +10,7 @@
 use ir;
 use own;
 use walk_view;
-use opt_writes;
-use ir_tail_frame;
 use scope_fn;
-use scope_place_result;
 use store_records_state;
 
 struct Shape {
@@ -56,12 +53,12 @@ fn shapes() -> vector<Shape> {
 fn test_every_question_is_answered_alike_for_a_nullable_type() {
   for s in shapes() {
     for t in [s.tp, scope_fn::optional(s.tp)] {
-      scalar = [opt_writes::is_scalar(t), ir_tail_frame::is_scalar(t), store_records_state::is_scalar_tp(t)];
-      assert(scalar == [s.scalar, s.scalar, s.scalar], "is {s.name} a scalar: {scalar} of {t}");
+      scalar = [own::is_scalar(t), store_records_state::is_scalar_tp(t)];
+      assert(scalar == [s.scalar, s.scalar], "is {s.name} a scalar: {scalar} of {t}");
       heap = [own::has_heap_dep(t), walk_view::has_heap_dep(t)];
       assert(heap == [s.handle, s.handle], "is {s.name} in a store: {heap} of {t}");
-      record = [own::heap_def_nr(t) ?? -1, walk_view::heap_def_nr(t), scope_place_result::heap_def_nr(t)];
-      assert(record == [s.record, s.record, s.record], "the record of {s.name}: {record} of {t}");
+      record = [own::heap_def_nr(t) ?? -1, walk_view::heap_def_nr(t)];
+      assert(record == [s.record, s.record], "the record of {s.name}: {record} of {t}");
       borrows = scope_fn::depend(t);
       assert(borrows == (if s.scalar { [] } else { [3] }), "what {s.name} borrows: {borrows} of {t}");
       assert(scope_fn::has_no_deps(t) == s.scalar, "whether {s.name} borrows, of {t}");
@@ -74,10 +71,10 @@ fn test_every_question_is_answered_alike_for_a_nullable_type() {
 fn test_a_handle_is_asked_of_the_type_as_it_stands() {
   for s in shapes() {
     o = scope_fn::optional(s.tp);
-    bare = [own::is_dbref(s.tp), ir_tail_frame::is_dbref(s.tp), scope_fn::is_dbref(s.tp)];
-    assert(bare == [s.handle, s.handle, s.handle], "is {s.name} a handle: {bare}");
-    nullable = [own::is_dbref(o), ir_tail_frame::is_dbref(o), scope_fn::is_dbref(o)];
-    assert(nullable == [false, false, false], "and `{s.name}?`: {nullable}");
+    bare = [own::is_dbref(s.tp), scope_fn::is_dbref(s.tp)];
+    assert(bare == [s.handle, s.handle], "is {s.name} a handle: {bare}");
+    nullable = [own::is_dbref(o), scope_fn::is_dbref(o)];
+    assert(nullable == [false, false], "and `{s.name}?`: {nullable}");
   }
 }
 

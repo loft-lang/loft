@@ -11,6 +11,7 @@
 // and the function is reported `unscoped: <fn>: <the first refusal>`.
 
 use ir;
+use type_hooks;
 use scope_copy_events;
 use ir_pass_tree;
 use scope_variants;
@@ -27,7 +28,6 @@ use scope_inline_returns;
 use scope_free_vars;
 use scope_get_free_vars;
 use scope_tuple_members;
-use opt_names;
 use opt_vr_disturb;
 use scope_drops;
 use scope_witness;
@@ -121,7 +121,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
 fn vec_cascades(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 6 && opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE {
+    if d.def_type == 6 && type_hooks::drop_cascade_nr(b, d#index) != type_hooks::NONE {
       out += [d#index];
     }
   }
@@ -139,7 +139,7 @@ fn drop_hooks(b: ir::Bundle) -> vector<boolean> {
 fn any_closure_drop(b: ir::Bundle) -> boolean {
   for d in b.data.definitions {
     r = d.closure_record;
-    if r >= 0 && r < len(b.data.definitions) && opt_names::drop_cascade_nr(b, r) != opt_names::NONE {
+    if r >= 0 && r < len(b.data.definitions) && type_hooks::drop_cascade_nr(b, r) != type_hooks::NONE {
       return true;
     }
   }
@@ -1354,7 +1354,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       // adopts that store.  `LOFT_NO_DELIVERED_FIRST_ADOPT=1` hoists it again.
       delivered = len(env_variable("LOFT_NO_DELIVERED_FIRST_ADOPT")) == 0 && scope_backings::delivered_work_ref(b, inner, f) >= 0;
       bound_t: vector<integer> = [];
-      bound_ncc_temps(inner, bound_t);
+      bound_ncc_temps(b, inner, bound_t);
       // A first bind inside a nested block owns its `??`'s stores there; at the function's own
       // scope the head already is (loft#2743).
       owner_v = if first && s.scope > 1 { mapped(s, ov) } else { 65535 };
@@ -1880,7 +1880,8 @@ fn home_match_subjects(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function)
 
 // The `match` subjects bound from a call in `n`.
 fn called_subjects(b: ir::Bundle, f: ir::Function, n: ir::Node, out: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { called_subjects(b, f, inner, out); return; }, _ => {} }
+  match n {
     NdSet { var, inner } => if scope_fn::fn_label(f, var).starts_with("_match_subj") {
       by_call = match scope_fn::unspan(inner) {
         NdCall { def_nr } => !(b.data.definitions[def_nr]!.name.starts_with("Op")),
@@ -1893,7 +1894,23 @@ fn called_subjects(b: ir::Bundle, f: ir::Function, n: ir::Node, out: vector<inte
     },
     _ => {}
   }
-  for kid in scope_fn::children(n) { called_subjects(b, f, kid, out); }
+  match n {
+    NdCall { args: kids } => for kid in kids { called_subjects(b, f, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { called_subjects(b, f, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { called_subjects(b, f, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { called_subjects(b, f, kid, out); },
+    NdInsert { items: kids } => for kid in kids { called_subjects(b, f, kid, out); },
+    NdTuple { items: kids } => for kid in kids { called_subjects(b, f, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { called_subjects(b, f, kid, out); },
+    NdSet { inner: sub } => { called_subjects(b, f, sub, out); },
+    NdReturn { inner: sub } => { called_subjects(b, f, sub, out); },
+    NdDrop { inner: sub } => { called_subjects(b, f, sub, out); },
+    NdYield { inner: sub } => { called_subjects(b, f, sub, out); },
+    NdTuplePut { inner: sub } => { called_subjects(b, f, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { called_subjects(b, f, when, out); called_subjects(b, f, yes, out); called_subjects(b, f, no, out); },
+    NdIter { create: made, next: walked, init: start } => { called_subjects(b, f, made, out); called_subjects(b, f, walked, out); called_subjects(b, f, start, out); },
+    _ => {}
+  }
 }
 
 // A record, a payload enum or a plain vector: what a value block hands out as a view.
@@ -2191,9 +2208,10 @@ pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
 
 // The same, asked with the operators alone.
 pub fn freed_var(o: Ops, n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return freed_var(o, inner); }, _ => {} }
+  match n {
     NdIf { cond, t, f } => {
-      if scope_fn::unspan(f) is NdNull && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
+      if scope_fn::is_null(f) && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
         gv = match scope_fn::unspan(cond) {
           NdCall { def_nr: gd, args: ga } => if gd == o.distinct_store { match scope_fn::unspan(ga[0] ?? ir::NdNull) { NdVar { n: gw } => gw, _ => -1 } } else { -1 },
           _ => -1
@@ -2201,7 +2219,7 @@ pub fn freed_var(o: Ops, n: ir::Node) -> integer {
         if gv >= 0 && freed_var(o, t) == gv {
           return gv;
         }
-      } else if scope_fn::unspan(t) is NdNull {
+      } else if scope_fn::is_null(t) {
         // The frame's release of a store a closure record may hold, the drop hook ahead of it
         // included.  Read as a value block's value, the block lost the value, and a temp the value
         // reads was released in the block and where the value ends (loft#3055).
@@ -2233,7 +2251,7 @@ fn hooks_a_local(o: Ops, n: ir::Node) -> boolean {
     NdIf { cond, t, f } => {
       asked = match scope_fn::unspan(cond) { NdCall { def_nr, args } => if def_nr == o.conv_bool_from_ref { match scope_fn::unspan(args[0] ?? ir::NdNull) { NdVar { n: w } => w, _ => -1 } } else { -1 }, _ => -1 };
       hooked = match scope_fn::unspan(t) { NdCall { def_nr, args } => if is_free_op(o, def_nr) { -1 } else { match scope_fn::unspan(args[0] ?? ir::NdNull) { NdVar { n: w } => w, _ => -1 } }, _ => -1 };
-      asked >= 0 && asked == hooked && scope_fn::unspan(f) is NdNull
+      asked >= 0 && asked == hooked && scope_fn::is_null(f)
     },
     _ => false
   }
@@ -2259,7 +2277,7 @@ pub fn is_emptying(o: Ops, n: ir::Node) -> boolean {
   match scope_fn::unspan(n) {
     NdCall { def_nr } => def_nr == o.clear_vector,
     NdIf { cond: _, t, f } => {
-      if !(scope_fn::unspan(f) is NdNull) {
+      if !(scope_fn::is_null(f)) {
         return false;
       }
       match scope_fn::unspan(t) {
@@ -2501,14 +2519,14 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
 
 // Collects the temps of the `??` blocks `val` answers with: through `if` arms, a block's tail and
 // each `??`'s own arms.
-fn bound_ncc_temps(val: ir::Node, out: vector<integer>) {
+fn bound_ncc_temps(b: ir::Bundle, val: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(val) {
     NdIf { t, f } => {
-      bound_ncc_temps(t, out);
-      bound_ncc_temps(f, out);
+      bound_ncc_temps(b, t, out);
+      bound_ncc_temps(b, f, out);
     },
     NdInsert { items } => if len(items) > 0 {
-      bound_ncc_temps(items[len(items) - 1]!, out);
+      bound_ncc_temps(b, items[len(items) - 1]!, out);
     },
     NdBlock { block } => {
       bl = block[0]!;
@@ -2519,8 +2537,15 @@ fn bound_ncc_temps(val: ir::Node, out: vector<integer>) {
         }
       }
       if len(bl.operators) > 0 {
-        bound_ncc_temps(bl.operators[len(bl.operators) - 1]!, out);
+        bound_ncc_temps(b, bl.operators[len(bl.operators) - 1]!, out);
       }
+    },
+    // `@FR-B-Scope` — a field of a `??` (`o = (f() ?? d).r`) lies in the store its temp or its
+    // default's holder keeps, so the binding receives that `??` as a whole value's does.  Read off
+    // the local's borrows instead, a later bind of the same local took the holder from the list,
+    // and the holder died with its branch (loft#3276).
+    NdCall { def_nr: op, args } => if len(args) > 0 && own::is_projection_op(b, op) {
+      bound_ncc_temps(b, args[0]!, out);
     },
     _ => {}
   }
@@ -2665,7 +2690,7 @@ fn pre_home_loop_text_tails(s: Scopes, lp: ir::Block, f: ir::Function) {
 }
 
 fn holds_return(n: ir::Node) -> boolean {
-  if scope_fn::unspan(n) is NdReturn {
+  if scope_fn::is_return(n) {
     return true;
   }
   for c in scope_fn::children(n) { if holds_return(c) { return true; } }
@@ -2889,7 +2914,7 @@ pub fn lift_store_leaves(b: ir::Bundle, n: ir::Node, lv: vector<integer>, lr: ve
   x = binds::var_named_here(u);
   if u is NdVar && x != null {
     for i in 0..len(lv) {
-      if lv[i] == x! && !(scope_fn::unspan(lr[i]!) is NdNull) {
+      if lv[i] == x! && !(scope_fn::is_null(lr[i]!)) {
         return lift_store_leaves(b, lr[i]!, lv, lr);
       }
     }
@@ -2939,7 +2964,7 @@ fn writes_of(b: ir::Bundle, n: ir::Node, x: integer) -> integer {
   dn = match u { NdCall { def_nr } => def_nr, _ => -1 };
   if dn >= 0 && b.data.definitions[dn]!.name == "OpDatabase" {
     a = binds::children(u)[0];
-    if a != null && scope_fn::unspan(a!) is NdVar && binds::var_named_here(scope_fn::unspan(a!)) == x {
+    if a != null && scope_fn::is_var(a!) && binds::var_named_here(scope_fn::unspan(a!)) == x {
       c += 1;
     }
   }
@@ -2962,7 +2987,7 @@ fn prologue_reservations(body: ir::Node, x: integer) -> integer {
     if o is NdLine {
       continue;
     }
-    if !(o is NdSet) || !(scope_fn::unspan(binds::children(o)[0]!) is NdNull) {
+    if !(o is NdSet) || !(scope_fn::is_null(binds::children(o)[0]!)) {
       return c;
     }
     if binds::var_named_here(o) == x {

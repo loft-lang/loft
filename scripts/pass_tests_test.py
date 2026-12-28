@@ -78,6 +78,33 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.jobs("tools-build.yml") & self.jobs("ready-checks.yml"), {"timings"})
 
 
+class Windows(unittest.TestCase):
+    """The one Windows machine: what the change names first, and in turn every other binary."""
+
+    def names(self):
+        return sorted(set(ci_shards.all_binaries()) - ci_shards.excluded_binaries())
+
+    def test_the_binaries_the_change_names_go_first(self):
+        named = ["btree", "c_emit"]
+        for turn in range(4):
+            flags = pass_tests.windows_leg(self.names(), named, turn)[0]
+            self.assertTrue({"btree", "c_emit"} <= set(flags.replace("--test ", "").split()), turn)
+
+    def test_what_does_not_fit_is_named_and_comes_up_later(self):
+        names, seen = self.names(), set()
+        for turn in range(3 * pass_tests.MOST):
+            flags, secs, left = pass_tests.windows_leg(names, [], turn)
+            self.assertLessEqual(secs, pass_tests.WINDOWS_SECONDS)
+            self.assertEqual(len(flags.replace("--test ", "").replace("--bin ", "").split()), len(names) - len(left))
+            seen |= set(names) - set(left)
+        self.assertEqual(seen, set(names))
+        self.assertIn(f"{len(left)} of the {len(names)}", pass_tests.windows_left(names, left))
+
+    def test_a_small_choice_leaves_nothing_out(self):
+        self.assertEqual(pass_tests.windows_leg(["btree"], ["btree"], 7)[2], [])
+        self.assertEqual(pass_tests.windows_left(["btree"], []), "")
+
+
 class Base(unittest.TestCase):
     """From which commit the change is measured: HEAD~1 and HEAD~2 stand for ready commits."""
 

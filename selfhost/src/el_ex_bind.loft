@@ -1332,7 +1332,13 @@ fn bind_moves_owned_join(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::No
   }
   temps = owned_join_temps(vars, rhs);
   if len(temps) == 0 {
-    return;
+    // An `if` with such a join in an arm: the local owns what every arm hands it, unless one of
+    // them lends (loft#3291).
+    arms = arm_join_temps(vars, rhs);
+    if arms == null || len(arms!) == 0 || len([for d in el_types::deps(vt) if !arms!.contains(d) { d }]) > 0 {
+      return;
+    }
+    temps = arms!;
   }
   kept: vector<integer> = [for d in el_types::deps(vt) if !temps.contains(d) { d }];
   for d in el_vars::earlier_views_of(vars, v) {
@@ -1384,6 +1390,31 @@ fn owned_join_temps(vars: el_vars::Vars, rhs: ir::Node) -> vector<integer> {
     },
     _ => []
   }
+}
+
+// `Parser::arm_join_temps`: the temps of every owned-join `??` an arm of the `if` `n` ends in; null
+// when one of those joins borrows.
+fn arm_join_temps(vars: el_vars::Vars, n: ir::Node) -> vector<integer>? {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => {
+      a = arm_join_temps(vars, t);
+      b = arm_join_temps(vars, f);
+      return if a == null || b == null { null } else { a! + b! };
+    },
+    NdBlock { block } => {
+      if block[0].name == "ncc" {
+        own = owned_join_temps(vars, n);
+        return if len(own) == 0 { null } else { own };
+      }
+      return if len(block[0].operators) == 0 { [] } else { arm_join_temps(vars, block[0].operators[-1]!) };
+    },
+    NdInsert { items } => {
+      return if len(items) == 0 { [] } else { arm_join_temps(vars, items[-1]!) };
+    },
+    // (Any other tail holds no join of its own; what it lends is in the local's type.)
+    _ => {}
+  }
+  []
 }
 
 // `Parser::note_earlier_views`: the stores this bind left local `v` viewing that it does not own

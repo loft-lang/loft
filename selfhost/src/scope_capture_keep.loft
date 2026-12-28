@@ -115,7 +115,7 @@ fn bound_after(n: ir::Node, v: integer, bound: boolean, seen: Seen) -> Bound {
     NdBoolean { b } => Bound { yes: bound || !b, no: bound || b },
     NdSet { var, inner } => {
       after = bound_in_order([inner], v, bound, seen);
-      if var == v && !(scope_fn::unspan(inner) is NdNull) {
+      if var == v && !(scope_fn::is_null(inner)) {
         seen.binds = true;
         after = true;
       }
@@ -234,8 +234,23 @@ fn mark_kept(n: ir::Node, f: ir::Function, out: &vector<boolean>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    mark_kept(c, f, out);
+  match n {
+    NdSpan { inner: sub } => { mark_kept(sub, f, out); },
+    NdCall { args: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { mark_kept(kid, f, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { mark_kept(kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdSet { inner: sub } => { mark_kept(sub, f, out); },
+    NdReturn { inner: sub } => { mark_kept(sub, f, out); },
+    NdDrop { inner: sub } => { mark_kept(sub, f, out); },
+    NdYield { inner: sub } => { mark_kept(sub, f, out); },
+    NdTuplePut { inner: sub } => { mark_kept(sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { mark_kept(when, f, out); mark_kept(yes, f, out); mark_kept(no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { mark_kept(made, f, out); mark_kept(walked, f, out); mark_kept(start, f, out); },
+    _ => {}
   }
 }
 

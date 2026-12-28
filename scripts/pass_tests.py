@@ -35,6 +35,8 @@ REPO = "loft-lang/loft"
 MOST = 6
 # Test seconds one machine takes: six of them hold every binary, about 10400.
 PER_MACHINE = 1800
+# …and the one Windows machine: its build takes 6 to 17 minutes and its tests about 0.6 of these seconds.
+WINDOWS_SECONDS = 1800
 
 # The steps of `after.py`, and the job that answers each: `loft` of tools-build.yml, any other of
 # ready-checks.yml.
@@ -89,7 +91,8 @@ def steps_of(base):
 
 
 def choose(since):
-    """The binaries to run, why these, whether the allocation pins are due, and the base."""
+    """The binaries to run, why these, whether the allocation pins are due, the base, and which of
+    the binaries the change itself names."""
     base, whole = base_of(since)
     steps = {s.name: s for s in steps_of(base)}
     unknown = [n for n in steps if n not in ANSWERED]
@@ -97,7 +100,7 @@ def choose(since):
         sys.exit(f"pass_tests: after.py has a step no job of ready-checks.yml runs: {', '.join(unknown)} "
                  "(give it a job, and name that in ANSWERED)")
     if not steps and not whole:
-        return [], "nothing changed", False, base
+        return [], "nothing changed", False, base, []
     expr, why = (None, whole) if whole else after.tests_pick(base)
     if expr is None:
         ci_shards.curated = True
@@ -112,11 +115,12 @@ def choose(since):
         if "ownership-drop-gate" in steps:
             names.append("ownership_drop_gate")
         skip = ci_shards.excluded_binaries()
+    named = [] if expr is None else sorted(set(names) - skip - OWN_JOB)
     if whole or "cargo check" in steps:
         names = [*names, ci_shards.CORPUS_BINARY, *ci_shards.heavy_of_a_push()]
         skip = skip - ci_shards.heavy_of_a_push()
     chosen = sorted(set(names) - skip - OWN_JOB)
-    return chosen, why, bool(whole) or "allocation pins" in steps, base
+    return chosen, why, bool(whole) or "allocation pins" in steps, base, named
 
 
 def deal(names):
@@ -128,20 +132,51 @@ def deal(names):
             for i, (secs, leg) in enumerate(legs, 1)]
 
 
+def windows_leg(names, named, turn):
+    """What one Windows machine runs of `names`: those the change itself names, then as many of the
+    others as its time holds, from another place in their order each `turn`.  Returns the flags, the
+    test seconds, and the binaries left out."""
+    weight = ci_shards.weigh(names)
+    others = [b for b in names if b not in named]
+    # A step of a third of what fits a machine: every binary comes up within a few turns.  One that
+    # fills most of a machine fits only in front, which it is every fourth turn.
+    at = turn * max(1, len(others) // (3 * MOST)) % len(others) if others else 0
+    big = [b for b in others if weight[b] > WINDOWS_SECONDS / 3]
+    front = [big[turn // 4 % len(big)]] if big and turn % 4 == 3 else []
+    take, secs = [], 0.0
+    for b in sorted(named, key=lambda b: weight[b]) + front + [b for b in others[at:] + others[:at] if b not in front]:
+        if not take or secs + weight[b] <= WINDOWS_SECONDS:
+            take.append(b)
+            secs += weight[b]
+    return " ".join(ci_shards.target_flag(b) for b in sorted(take)), round(secs), sorted(set(names) - set(take))
+
+
+def windows_left(names, left):
+    """One line for the state of the commit, or nothing."""
+    if not left:
+        return ""
+    first = ", ".join(sorted(left, key=lambda b: -ci_shards.weigh(left)[b])[:6])
+    return f"{len(left)} of the {len(names)} test binaries of this change on Windows, {first} among them"
+
+
 def cmd_plan(a):
-    names, why, pins, base = choose(a.since)
+    names, why, pins, base, named = choose(a.since)
     legs = deal(names)
     text = [f"Rust tests of what changed since {base[:12]} — {why}",
             f"{len(names)} test binaries on {len(legs)} machine(s); "
             f"the allocation pins are {'due' if pins else 'not due'}"]
     text += [f"  {leg}  about {secs} test seconds: {flags}" for leg, flags, secs in legs]
+    turn = int(os.environ.get("GITHUB_RUN_NUMBER") or 0)
+    win, win_secs, left = windows_leg(names, named, turn) if names else ("", 0, [])
+    text.append(f"on Windows {len(names) - len(left)} of them, about {win_secs} test seconds: {win}")
     print("\n".join(text))
     if a.github:
         short = why.removeprefix("the ").split(":")[0] if why.startswith("the whole") else why
         rows = [{"leg": leg, "args": flags, "what": short if len(short) <= 60 else short[:59] + "…"}
                 for leg, flags, _ in legs]
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write(f"legs={json.dumps(rows)}\npins={'yes' if pins else 'no'}\n")
+            f.write(f"legs={json.dumps(rows)}\npins={'yes' if pins else 'no'}\nwindows={win}\n"
+                    f"windows_left={windows_left(names, left)}\n")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write("### Rust tests of this commit\n\n```\n" + "\n".join(text) + "\n```\n")
     return 0

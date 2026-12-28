@@ -507,6 +507,9 @@ pub fn resolve_place_links(place: ReplacePlace, links: vector<LinkEntry>) -> Rep
   if !place.valid {
     return no_place();
   }
+  if place.binds_link {
+    return place;
+  }
   cur = place;
   for _ in 0..8 {
     base = lookup_link(links, cur.root);

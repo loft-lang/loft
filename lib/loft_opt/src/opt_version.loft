@@ -332,7 +332,6 @@ fn add_key(k: integer, out: vector<integer>) {
 // ---- the walk -----------------------------------------------------------------------------
 
 struct VWalk {
-  b: ir::Bundle,
   // The definition being walked, its variables' kinds in `env_k` (0 unknown, 1 a linear value
   // `env_l`, 2 a header input `env_hp`/`env_ho`), its plain-integer parameters, and inside a
   // called leaf the caller's record each record parameter names (`alias`).
@@ -446,7 +445,7 @@ fn key_of(w: VWalk, v: ir::Node) -> integer {
 }
 
 // `lin`: `x` as a linear expression on the fast path; `ok` false for none.
-fn lin(w: VWalk, x: ir::Node, ok: &boolean) -> Lin {
+fn lin(bundle: ir::Bundle, w: VWalk, x: ir::Node, ok: &boolean) -> Lin {
   ok = false;
   match loop_shape::unspan(x) {
     NdInt { n } => { ok = true; Lin::LConst { k: n } },
@@ -464,12 +463,12 @@ fn lin(w: VWalk, x: ir::Node, ok: &boolean) -> Lin {
     },
     NdCall { def_nr, args } => {
       at = key_of(w, x);
-      name = def_name(w.b, def_nr);
+      name = def_name(bundle, def_nr);
       if len(args) == 2 && (name == "OpAddInt" || name == "OpAddIntNullable" || name == "OpMinInt" || name == "OpMinIntNullable" || name == "OpMulInt" || name == "OpMulIntNullable") {
         ok_a = false;
-        a = lin(w, args[0]!, ok_a);
+        a = lin(bundle, w, args[0]!, ok_a);
         ok_b = false;
-        b2 = lin(w, args[1]!, ok_b);
+        b2 = lin(bundle, w, args[1]!, ok_b);
         if !ok_a || !ok_b {
           return Lin::LConst { k: 0 };
         }
@@ -484,7 +483,7 @@ fn lin(w: VWalk, x: ir::Node, ok: &boolean) -> Lin {
       }
       if len(args) == 1 && name == "OpMinSingleInt" {
         ok_a = false;
-        a = lin(w, args[0]!, ok_a);
+        a = lin(bundle, w, args[0]!, ok_a);
         if !ok_a {
           return Lin::LConst { k: 0 };
         }
@@ -512,7 +511,7 @@ fn lin(w: VWalk, x: ir::Node, ok: &boolean) -> Lin {
       }
       if len(args) == 1 && (name == "OpLengthVector" || name == "t_6vector_len") {
         hp = -1;
-        ho = header(w, args[0]!, hp);
+        ho = header(bundle, w, args[0]!, hp);
         if hp >= 0 {
           ok = true;
           return Lin::LLen { p: hp, offs: ho };
@@ -526,7 +525,7 @@ fn lin(w: VWalk, x: ir::Node, ok: &boolean) -> Lin {
 
 // `header`: the header input a vector expression is, on the fast path — its parameter in `p`
 // (-1 for none) and its offsets.
-fn header(w: VWalk, x: ir::Node, p: &integer) -> text {
+fn header(bundle: ir::Bundle, w: VWalk, x: ir::Node, p: &integer) -> text {
   p = -1;
   match loop_shape::unspan(x) {
     NdVar { n } => {
@@ -537,7 +536,7 @@ fn header(w: VWalk, x: ir::Node, p: &integer) -> text {
       ""
     },
     NdCall { def_nr, args } => {
-      if len(args) != 3 || def_name(w.b, def_nr) != "OpGetField" {
+      if len(args) != 3 || def_name(bundle, def_nr) != "OpGetField" {
         return "";
       }
       v = var_of(args[0]!);
@@ -565,15 +564,15 @@ fn header(w: VWalk, x: ir::Node, p: &integer) -> text {
 
 // `tests`: the tests that make condition `cond` answer `want`; `ok` false where it cannot be
 // decided.
-fn tests(w: VWalk, cond: ir::Node, want: boolean, ok: &boolean) -> vector<Test> {
+fn tests(bundle: ir::Bundle, w: VWalk, cond: ir::Node, want: boolean, ok: &boolean) -> vector<Test> {
   ok = false;
   out: vector<Test> = [];
   match loop_shape::unspan(cond) {
     NdCall { def_nr, args } => {
-      name = def_name(w.b, def_nr);
+      name = def_name(bundle, def_nr);
       if len(args) == 1 && name == "OpNot" {
         sub = false;
-        r = tests(w, args[0]!, !want, sub);
+        r = tests(bundle, w, args[0]!, !want, sub);
         ok = sub;
         return r;
       }
@@ -581,9 +580,9 @@ fn tests(w: VWalk, cond: ir::Node, want: boolean, ok: &boolean) -> vector<Test> 
         return out;
       }
       ok_a = false;
-      lo = lin(w, args[0]!, ok_a);
+      lo = lin(bundle, w, args[0]!, ok_a);
       ok_b = false;
-      hi = lin(w, args[1]!, ok_b);
+      hi = lin(bundle, w, args[1]!, ok_b);
       if !ok_a || !ok_b {
         return out;
       }
@@ -608,12 +607,12 @@ fn tests(w: VWalk, cond: ir::Node, want: boolean, ok: &boolean) -> vector<Test> 
       and_form = match loop_shape::unspan(second) { NdBoolean { b: on } => !on, _ => false } && want;
       if or_form {
         o1 = false;
-        r1 = tests(w, first, false, o1);
+        r1 = tests(bundle, w, first, false, o1);
         if !o1 {
           return out;
         }
         o2 = false;
-        r2 = tests(w, second, false, o2);
+        r2 = tests(bundle, w, second, false, o2);
         if !o2 {
           return out;
         }
@@ -624,12 +623,12 @@ fn tests(w: VWalk, cond: ir::Node, want: boolean, ok: &boolean) -> vector<Test> 
       }
       if and_form {
         o1 = false;
-        r1 = tests(w, first, true, o1);
+        r1 = tests(bundle, w, first, true, o1);
         if !o1 {
           return out;
         }
         o2 = false;
-        r2 = tests(w, yes, true, o2);
+        r2 = tests(bundle, w, yes, true, o2);
         if !o2 {
           return out;
         }
@@ -645,7 +644,7 @@ fn tests(w: VWalk, cond: ir::Node, want: boolean, ok: &boolean) -> vector<Test> 
 
 // `access`: an element read or write at a linear index of a header input — its tests and its
 // node, by key `at`.
-fn access(w: VWalk, name: text, args: vector<ir::Node>, at: integer) {
+fn access(bundle: ir::Bundle, w: VWalk, name: text, args: vector<ir::Node>, at: integer) {
   two = name == "OpGetInt" || name == "OpGetFloat" || name == "OpGetBoolean" || name == "OpGetSingle" || name == "OpGetEnum" || name == "OpGetInt4" || name == "OpGetInt4Raw" || name == "OpGetInt4Full";
   three = name == "OpGetByte" || name == "OpGetByteNullable" || name == "OpGetShort" || name == "OpGetShortRaw" || name == "OpGetShortFull" || name == "OpSetInt" || name == "OpSetFloat" || name == "OpSetBoolean" || name == "OpSetInt4Raw" || name == "OpSetSingle";
   if !((two && len(args) == 2) || (three && len(args) == 3)) {
@@ -653,7 +652,7 @@ fn access(w: VWalk, name: text, args: vector<ir::Node>, at: integer) {
   }
   match loop_shape::unspan(args[0]!) {
     NdCall { def_nr, args: ga } => {
-      gn = def_name(w.b, def_nr);
+      gn = def_name(bundle, def_nr);
       if len(ga) != 3 || (gn != "OpGetVector" && gn != "OpGetVectorNullable") {
         return;
       }
@@ -661,9 +660,9 @@ fn access(w: VWalk, name: text, args: vector<ir::Node>, at: integer) {
         return;
       }
       hp = -1;
-      ho = header(w, ga[0]!, hp);
+      ho = header(bundle, w, ga[0]!, hp);
       ok = false;
-      idx = lin(w, ga[2]!, ok);
+      idx = lin(bundle, w, ga[2]!, ok);
       if hp < 0 || !ok {
         return;
       }
@@ -695,9 +694,9 @@ fn fail(w: VWalk, why: text) {
 // arguments, its decisions and accesses joining the plan.  The value it answers as a linear
 // expression in `ok`/the result.  One level: a callee calls nothing.
 #long "inherited"
-fn call_leaf(w: VWalk, d: integer, args: vector<ir::Node>, ok: &boolean) -> Lin {
+fn call_leaf(bundle: ir::Bundle, w: VWalk, d: integer, args: vector<ir::Node>, ok: &boolean) -> Lin {
   ok = false;
-  def = w.b.data.definitions[d]!;
+  def = bundle.data.definitions[d]!;
   if w.callee {
     fail(w, "calls {def.name} from a called leaf");
     return Lin::LConst { k: 0 };
@@ -730,14 +729,14 @@ fn call_leaf(w: VWalk, d: integer, args: vector<ir::Node>, ok: &boolean) -> Lin 
       continue;
     }
     lok = false;
-    l = lin(w, arg, lok);
+    l = lin(bundle, w, arg, lok);
     if lok {
       env_k[p] = 1;
       env_l[p] = l;
       continue;
     }
     hp = -1;
-    ho = header(w, arg, hp);
+    ho = header(bundle, w, arg, hp);
     if hp >= 0 {
       env_k[p] = 2;
       env_hp[p] = hp;
@@ -769,7 +768,7 @@ fn call_leaf(w: VWalk, d: integer, args: vector<ir::Node>, ok: &boolean) -> Lin 
   w.callee = true;
   c = Counter { n: 0 };
   numbered = number(code, c);
-  walk(w, numbered);
+  walk(bundle, w, numbered);
   value = Lin::LConst { k: 0 };
   vok = false;
   if w.err == "" {
@@ -781,11 +780,11 @@ fn call_leaf(w: VWalk, d: integer, args: vector<ir::Node>, ok: &boolean) -> Lin 
             continue;
           }
           last = ops[i]!;
-          value = match loop_shape::unspan(last) { NdReturn { inner } => lin(w, inner, vok), _ => lin(w, last, vok) };
+          value = match loop_shape::unspan(last) { NdReturn { inner } => lin(bundle, w, inner, vok), _ => lin(bundle, w, last, vok) };
           break;
         }
       },
-      _ => { value = lin(w, numbered, vok); },
+      _ => { value = lin(bundle, w, numbered, vok); },
     }
   }
   w.callee = false;
@@ -812,7 +811,7 @@ fn call_leaf(w: VWalk, d: integer, args: vector<ir::Node>, ok: &boolean) -> Lin 
   value
 }
 
-fn walk_list(w: VWalk, ops: vector<ir::Node>) {
+fn walk_list(bundle: ir::Bundle, w: VWalk, ops: vector<ir::Node>) {
   outer = w.follows;
   for op in ops {
     if w.err != "" {
@@ -820,18 +819,18 @@ fn walk_list(w: VWalk, ops: vector<ir::Node>) {
     }
     after = false;
     for o in ops {
-      if o#index > op#index && has_access(w.b, o) {
+      if o#index > op#index && has_access(bundle, o) {
         after = true;
       }
     }
     w.follows = outer || after;
-    walk(w, op);
+    walk(bundle, w, op);
   }
   w.follows = outer;
 }
 
 fn copy_env(w: VWalk) -> VWalk {
-  VWalk { b: w.b, cur: w.cur, params: w.params, env_k: [for k in w.env_k { k }], env_l: [for l in w.env_l { l }], env_hp: [for p in w.env_hp { p }], env_ho: [for o in w.env_ho { o }], alias: w.alias, callee: w.callee, follows: w.follows, sc_p: w.sc_p, sc_f: w.sc_f, hd_p: w.hd_p, hd_o: w.hd_o, leaf: w.leaf, err: w.err }
+  VWalk { cur: w.cur, params: w.params, env_k: [for k in w.env_k { k }], env_l: [for l in w.env_l { l }], env_hp: [for p in w.env_hp { p }], env_ho: [for o in w.env_ho { o }], alias: w.alias, callee: w.callee, follows: w.follows, sc_p: w.sc_p, sc_f: w.sc_f, hd_p: w.hd_p, hd_o: w.hd_o, leaf: w.leaf, err: w.err }
 }
 
 fn restore_env(w: VWalk, from: VWalk) {
@@ -842,30 +841,30 @@ fn restore_env(w: VWalk, from: VWalk) {
 }
 
 // The walk of a statement's one operand.
-fn walk_part(w: VWalk, v: ir::Node) {
-  walk(w, v);
+fn walk_part(bundle: ir::Bundle, w: VWalk, v: ir::Node) {
+  walk(bundle, w, v);
 }
 
 // `walk`: `v` in evaluation order; `w.err` where the function is no leaf.
 #long "inherited"
-fn walk(w: VWalk, v: ir::Node) {
+fn walk(bundle: ir::Bundle, w: VWalk, v: ir::Node) {
   if w.err != "" {
     return;
   }
   match loop_shape::unspan(v) {
-    NdBlock { block } => walk_list(w, block[0].operators),
-    NdInsert { items } => walk_list(w, items),
+    NdBlock { block } => walk_list(bundle, w, block[0].operators),
+    NdInsert { items } => walk_list(bundle, w, items),
     NdSet { var, inner } => {
       e = loop_shape::unspan(inner);
       match e {
         NdCall { def_nr, args } => {
-          name = def_name(w.b, def_nr);
+          name = def_name(bundle, def_nr);
           if !name.starts_with("Op") && name != "t_6vector_len" {
             for a in args {
-              walk(w, a);
+              walk(bundle, w, a);
             }
             cok = false;
-            l = call_leaf(w, def_nr, args, cok);
+            l = call_leaf(bundle, w, def_nr, args, cok);
             if cok {
               set_env(w, var, 1, l, -1, "");
             } else {
@@ -876,26 +875,26 @@ fn walk(w: VWalk, v: ir::Node) {
         },
         _ => {},
       }
-      walk(w, inner);
+      walk(bundle, w, inner);
       lok = false;
-      l = lin(w, inner, lok);
+      l = lin(bundle, w, inner, lok);
       if lok {
         set_env(w, var, 1, l, -1, "");
         return;
       }
       hp = -1;
-      ho = header(w, inner, hp);
+      ho = header(bundle, w, inner, hp);
       if hp >= 0 {
         set_env(w, var, 2, Lin::LConst { k: 0 }, hp, ho);
       } else {
         set_env(w, var, 0, Lin::LConst { k: 0 }, -1, "");
       }
     },
-    NdReturn { inner } => walk_part(w, inner),
-    NdDrop { inner } => walk_part(w, inner),
+    NdReturn { inner } => walk_part(bundle, w, inner),
+    NdDrop { inner } => walk_part(bundle, w, inner),
     NdIf { cond, t, f } => {
-      at = has_access(w.b, t);
-      ae = has_access(w.b, f);
+      at = has_access(bundle, t);
+      ae = has_access(bundle, f);
       want = -1;
       if at && !ae {
         want = 1;
@@ -908,22 +907,22 @@ fn walk(w: VWalk, v: ir::Node) {
       }
       if want >= 0 {
         tok = false;
-        ts = tests(w, cond, want == 1, tok);
+        ts = tests(bundle, w, cond, want == 1, tok);
         if tok {
           for t2 in ts {
             w.leaf.tests += [t2];
           }
           w.leaf.dec_key += [key_of(w, cond)];
           w.leaf.dec_val += [want == 1];
-          walk(w, if want == 1 { t } else { f });
+          walk(bundle, w, if want == 1 { t } else { f });
           return;
         }
       }
-      walk(w, cond);
+      walk(bundle, w, cond);
       saved = copy_env(w);
-      walk(w, t);
+      walk(bundle, w, t);
       restore_env(w, saved);
-      walk(w, f);
+      walk(bundle, w, f);
       restore_env(w, saved);
       set: vector<boolean> = [for _ in 0..len(w.env_k) { false }];
       assigned(t, set);
@@ -935,19 +934,19 @@ fn walk(w: VWalk, v: ir::Node) {
       }
     },
     NdCall { def_nr, args } => {
-      name = def_name(w.b, def_nr);
+      name = def_name(bundle, def_nr);
       if !name.starts_with("Op") && name != "t_6vector_len" {
         for a in args {
-          walk(w, a);
+          walk(bundle, w, a);
         }
         cok = false;
-        _ = call_leaf(w, def_nr, args, cok);
+        _ = call_leaf(bundle, w, def_nr, args, cok);
         return;
       }
       for a in args {
-        walk(w, a);
+        walk(bundle, w, a);
       }
-      access(w, name, args, key_of(w, v));
+      access(bundle, w, name, args, key_of(w, v));
     },
     NdLoop { block: _ } => fail(w, "a loop"),
     NdIter { var: _, create: _, next: _, init: _ } => fail(w, "a loop"),
@@ -979,9 +978,9 @@ pub fn leaf(b: ir::Bundle, d: integer, sc_p: vector<integer>, sc_f: vector<integ
       params[p] = true;
     }
   }
-  w = VWalk { b: b, cur: d, params: params, env_k: [for _ in 0..count { 0 }], env_l: [for _ in 0..count { Lin::LConst { k: 0 } }], env_hp: [for _ in 0..count { -1 }], env_ho: [for _ in 0..count { "" }], alias: [for _ in 0..count { -1 }], callee: false, follows: false, sc_p: sc_p, sc_f: sc_f, hd_p: hd_p, hd_o: hd_o, leaf: no_leaf(), err: "" };
+  w = VWalk { cur: d, params: params, env_k: [for _ in 0..count { 0 }], env_l: [for _ in 0..count { Lin::LConst { k: 0 } }], env_hp: [for _ in 0..count { -1 }], env_ho: [for _ in 0..count { "" }], alias: [for _ in 0..count { -1 }], callee: false, follows: false, sc_p: sc_p, sc_f: sc_f, hd_p: hd_p, hd_o: hd_o, leaf: no_leaf(), err: "" };
   c = Counter { n: 0 };
-  walk(w, number(code, c));
+  walk(b, w, number(code, c));
   if w.err != "" {
     if trace() {
       println("[version] {def.name}: no leaf: {w.err}");

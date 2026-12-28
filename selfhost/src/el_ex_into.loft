@@ -1770,6 +1770,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 list += nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
+            } else if el_types::struct_enum_def(el_types::base(x.tp)) == sed {
+              // (Another `S?` slot, `t: x!.f`, is the same record, absent or not: one copy.)
+              if !e.first_pass {
+                list += [el::cl(e, "OpCopyRecord", [x.code, slot_ref, kt])];
+              }
             } else {
               if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
                 return null;
@@ -4213,7 +4218,8 @@ fn appendable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, null_ok: bool
     NdIf { cond: _, t, f } => appendable_arms(e, vars, t, null_ok) && appendable_arms(e, vars, f, null_ok),
     NdNull => null_ok,
     // (Beside a typed arm the null is lowered to the vector's own already.)
-    NdCall { def_nr } => if el::def(e, def_nr).name == "OpNullRefSentinel" { null_ok } else { !starts_with(el::def(e, def_nr).name, "Op") },
+    // (…and a place read whole, `if c { b.par } else { a.par }`, is copied from where it lies.)
+    NdCall { def_nr } => if el::def(e, def_nr).name == "OpNullRefSentinel" { null_ok } else { !starts_with(el::def(e, def_nr).name, "Op") || el::def(e, def_nr).name == "OpGetField" || copies_whole_vector(e, vars, code) },
     _ => false
   }
 }
@@ -4828,6 +4834,8 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
               out += [nullable_set_null(e, sed, slot_ref)];
             } else if struct_ref(e, el_types::base(nx.tp)) == nullable_payload(e, sed) {
               out += nullable_slot_write(e, vars, sed, slot_ref, nx.code);
+            } else if el_types::struct_enum_def(el_types::base(nx.tp)) == sed {
+              out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
             } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
               return null;
             } else {

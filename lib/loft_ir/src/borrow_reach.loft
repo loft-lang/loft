@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which variables a chain of borrows can come by, for a caller that has to know a dear fact of each.
+// Part of the scope & lifetime tracker (`@I60`).
+use ir;
+use own;
+
+// The variables `own::viewed_values` of one of `from` can come by: those that they borrow from, and what
+// these borrow from.  Only of these does it ask whether they own a droppable.
+pub fn borrow_reach(vars: vector<ir::Variable>, from: vector<integer>) -> vector<boolean> {
+  reached = [for _ in vars { false }];
+  work = [for v in from if v >= 0 && v < len(vars) { v }];
+  #ends "each variable is followed once, and only following one adds to the work"
+  while len(work) > 0 {
+    v = work[len(work) - 1]!;
+    work.remove(len(work) - 1);
+    if reached[v]! {
+      continue;
+    }
+    reached[v] = true;
+    for d in own::depend_of(vars[v]!.type_def[0] ?? ir::TyVoid) {
+      if d >= 0 && d < len(vars) {
+        work += [d];
+      }
+    }
+  }
+  reached
+}

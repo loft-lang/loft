@@ -3722,6 +3722,14 @@ impl Scopes<'_> {
                 if at_bind {
                     self.moved_buffer = Some((ov, av));
                 }
+            } else if (self.literal_moves.contains(&ov) || self.literal_moves.contains(&v))
+                && arm_builds_literal(unspanned, av, function)
+            {
+                // loft#3293 — the same move out of an ARM's literal, where the bind stays one
+                // choice: the buffer of an arm that did not run holds nothing, so each is reset.
+                if at_bind && !self.moved_temps.contains(&(ov, av)) {
+                    self.moved_temps.push((ov, av));
+                }
             } else {
                 let buffers = self.witness_buffer.entry(v).or_default();
                 if !buffers.contains(&av) {
@@ -3734,6 +3742,21 @@ impl Scopes<'_> {
                 function.mark_buffer_witnessed(v);
             }
         }
+    }
+}
+
+/// Does an arm of the choice `value` end in a literal built in the work-ref `av`?
+fn arm_builds_literal(value: &Value, av: u16, function: &Function) -> bool {
+    match value.unspan() {
+        Value::If(_, t, f) => {
+            arm_builds_literal(t, av, function) || arm_builds_literal(f, av, function)
+        }
+        n if construction_work_ref(n, function) == Some(av) => true,
+        Value::Block(b) if b.name != "ncc" => b
+            .operators
+            .last()
+            .is_some_and(|tail| arm_builds_literal(tail, av, function)),
+        _ => false,
     }
 }
 
@@ -3956,18 +3979,24 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
 }
 
 pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
-    fn walk(val: &Value, function: &Function, out: &mut Vec<u16>) {
+    fn walk(val: &Value, function: &Function, out: &mut Vec<u16>, arms: &mut Vec<u16>) {
         match val.unspan() {
             Value::If(_, t, f) => {
-                walk(t, function, out);
-                walk(f, function, out);
+                walk(t, function, out, arms);
+                walk(f, function, out, arms);
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last() {
-                    walk(last, function, out);
+                    walk(last, function, out, arms);
                 }
             }
             Value::Block(b) => {
+                if b.name == crate::parser::Parser::JOIN_ARM_OWNER
+                    && let Some(&Value::Var(h)) = b.operators.last().map(Value::unspan)
+                    && !function.is_skip_free(h)
+                {
+                    arms.push(h);
+                }
                 if b.name == "ncc"
                     && let Some(t) = super::witness::coalesce_holder(b)
                     && function.is_join_moved(t)
@@ -3991,17 +4020,29 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16>
                         });
                     }
                     out.extend(holders.into_iter().filter(|&h| {
-                        function.label(h).starts_with("__") && !function.is_skip_free(h)
+                        // `_ncr_N` holds the answer a default `b()!` checked (loft#3295).
+                        let label = function.label(h);
+                        (label.starts_with("__") || label.starts_with("_ncr_"))
+                            && !function.is_skip_free(h)
                     }));
                 }
                 if let Some(last) = b.operators.last() {
-                    walk(last, function, out);
+                    walk(last, function, out, arms);
                 }
             }
             _ => {}
         }
     }
-    let mut out = Vec::new();
-    walk(value, function, &mut out);
+    let (mut out, mut arms) = (Vec::new(), Vec::new());
+    walk(value, function, &mut out, &mut arms);
+    // The local that took a join owns what the arms beside it answer too: a call's owner there
+    // is reset with the join's temps (loft#3291).
+    if !out.is_empty() {
+        for h in arms {
+            if !out.contains(&h) {
+                out.push(h);
+            }
+        }
+    }
     out
 }

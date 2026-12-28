@@ -15,10 +15,10 @@
 // hands them over, and is left alone.
 
 use ir;
+use type_hooks;
 use binds;
 use own;
 use ir_pass_tree;
-use opt_names;
 use scope_fn;
 use scope_scan;
 use scope_drops;
@@ -53,7 +53,7 @@ pub fn name_read_answers(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f:
 
 fn droppable_vector(nm: Namer, b: ir::Bundle, t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
-    TyVector { inner } => scope_drops::vector_cascade_of(b, nm.cascades, inner) != opt_names::NONE,
+    TyVector { inner } => scope_drops::vector_cascade_of(b, nm.cascades, inner) != type_hooks::NONE,
     _ => false
   }
 }

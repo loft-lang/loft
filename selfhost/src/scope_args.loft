@@ -11,6 +11,7 @@
 // dependency/lifetime tracker (@I60).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_scan;
 use binds;
@@ -22,9 +23,7 @@ use own;
 use scope_scan_set;
 use scope_handoff;
 use scope_move_elide;
-use opt_names;
 use opt_lease;
-use opt_writes;
 use lower;
 use scope_handoff;
 use scope_backings;
@@ -64,8 +63,7 @@ pub fn def_returned(b: ir::Bundle, d: integer) -> ir::TypeT {
 
 // The name of definition `d`, "" for none.
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x!.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // A value no release is ever owed for, nor a store: a scalar, or a text.
@@ -430,7 +428,7 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
   // `LOFT_NO_LENT_ANSWER_COPY=1` copies it.
   if d!.returned_ref && env_variable("LOFT_NO_LENT_ANSWER_COPY") == null {
     r = match t { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
-    if r >= 0 && opt_names::drop_cascade_nr(b, r) != opt_names::NONE && !opt_lease::leases_whole(b, r) {
+    if r >= 0 && type_hooks::drop_cascade_nr(b, r) != type_hooks::NONE && !opt_lease::leases_whole(b, r) {
       return no_bind();
     }
   }
@@ -624,7 +622,7 @@ pub fn lifts_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v:
   local_tail = match scope_fn::unspan(value) {
     NdBlock { block } => {
       k = len(block[0].operators);
-      k > 0 && scope_fn::unspan(block[0].operators[k - 1]!) is NdVar && own::heap_def_nr(block[0].result[0] ?? ir::TyVoid) != null
+      k > 0 && scope_fn::is_var(block[0].operators[k - 1]!) && own::heap_def_nr(block[0].result[0] ?? ir::TyVoid) != null
     },
     _ => false
   };
@@ -660,7 +658,8 @@ pub fn pre_make_loop_arm_lifts(s: scope_scan::Scopes, b: ir::Bundle, lp: ir::Blo
 }
 
 fn walk_pre_lift(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, f: ir::Function) {
-  match scope_fn::unspan(node) {
+  match node { NdSpan { inner } => { walk_pre_lift(s, b, inner, f); return; }, _ => {} }
+  match node {
     NdSet { var: ov, inner: rhs } => {
       v = scope_scan::mapped(s, ov);
       home = scope_scan::get(s.var_scope, v);
@@ -683,8 +682,22 @@ fn walk_pre_lift(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, f: ir::Fu
     },
     _ => {}
   }
-  for c in scope_fn::children(node) {
-    walk_pre_lift(s, b, c, f);
+  match node {
+    NdCall { args: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdCallRef { args: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_pre_lift(s, b, kid, f); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_pre_lift(s, b, kid, f); },
+    NdInsert { items: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdTuple { items: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdParallel { arms: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdSet { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdReturn { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdDrop { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdYield { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdTuplePut { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdIf { cond: when, t: yes, f: no } => { walk_pre_lift(s, b, when, f); walk_pre_lift(s, b, yes, f); walk_pre_lift(s, b, no, f); },
+    NdIter { create: made, next: walked, init: start } => { walk_pre_lift(s, b, made, f); walk_pre_lift(s, b, walked, f); walk_pre_lift(s, b, start, f); },
+    _ => {}
   }
 }
 
@@ -1151,7 +1164,7 @@ fn unnameable_borrow_source(b: ir::Bundle, ops: own::Ops, arg: ir::Node, callee:
       || !scope_fn::is_dbref(scope_fn::base(callee!.returned[0] ?? ir::TyVoid))) {
     return null;
   }
-  if scope_fn::unspan(arg) is NdVar {
+  if scope_fn::is_var(arg) {
     return null;
   }
   // A join one of whose arms builds a store in a buffer the caller frees is bound even where
@@ -1181,7 +1194,7 @@ fn unnameable_borrow_source(b: ir::Bundle, ops: own::Ops, arg: ir::Node, callee:
 fn builds_into_tail(n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   hit = match u {
-    NdBlock { block } => len(block[0]!.operators) > 1 && scope_fn::unspan(block[0]!.operators[len(block[0]!.operators) - 1]!) is NdVar,
+    NdBlock { block } => len(block[0]!.operators) > 1 && scope_fn::is_var(block[0]!.operators[len(block[0]!.operators) - 1]!),
     _ => false
   };
   if hit {
@@ -1357,7 +1370,7 @@ fn is_ref_materialisation(b: ir::Bundle, v: ir::Node, f: ir::Function) -> boolea
 
 fn sets_var(n: ir::Node, v: integer) -> boolean {
   match n {
-    NdSet { var, inner } => if var == v && !(scope_fn::unspan(inner) is NdNull) { return true; },
+    NdSet { var, inner } => if var == v && !(scope_fn::is_null(inner)) { return true; },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -1462,8 +1475,8 @@ fn lift_owned_coalesce_arm(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, 
     },
     _ => { return null; }
   }
-  lift_then = scope_fn::unspan(then) is NdCall && scope_fn::unspan(els) is NdVar;
-  if !lift_then && !(scope_fn::unspan(then) is NdVar && scope_fn::unspan(els) is NdCall) {
+  lift_then = scope_fn::is_call(then) && scope_fn::is_var(els);
+  if !lift_then && !(scope_fn::is_var(then) && scope_fn::is_call(els)) {
     return null;
   }
   call = if lift_then { then } else { els };
@@ -1604,7 +1617,7 @@ fn reads_no_state(s: scope_scan::Scopes, b: ir::Bundle, operand: ir::Node, hoist
       d = b.data.definitions[def_nr]!;
       nm = d.name;
       if nm == "OpCreateStack" {
-        return len(args) > 0 && scope_fn::unspan(args[0]!) is NdVar;
+        return len(args) > 0 && scope_fn::is_var(args[0]!);
       }
       value_operator = nm.starts_with("Op") && !binds::has_code(d) && value_type_of(d.returned[0] ?? ir::TyVoid)
         && (len(d.attributes) > 0 || nm.ends_with("FromNull"));
@@ -1938,12 +1951,12 @@ fn callee_writes_vector(b: ir::Bundle, d: integer, k: integer, depth: integer) -
     return false;
   }
   code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
-  scope_fn::unspan(code) is NdNull || writes_vector_at(b, code, k, depth)
+  scope_fn::is_null(code) || writes_vector_at(b, code, k, depth)
 }
 
 fn scalar_param(b: ir::Bundle, d: integer, k: integer) -> boolean {
   p = b.data.definitions[d]!.attributes[k];
-  p != null && opt_writes::is_scalar(p!.typedef[0] ?? ir::TyVoid)
+  p != null && own::is_scalar(p!.typedef[0] ?? ir::TyVoid)
 }
 
 // The answer a header carries for `d` (`vector_writes`): each parameter `k` whose vector the body
@@ -2144,7 +2157,7 @@ fn remints_var(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
 // Does `n` rebind variable `x` to a value other than null?
 fn rebinds_var(n: ir::Node, x: integer) -> boolean {
   match n {
-    NdSet { var, inner } => if var == x && !(scope_fn::unspan(inner) is NdNull) { return true; },
+    NdSet { var, inner } => if var == x && !(scope_fn::is_null(inner)) { return true; },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -2297,7 +2310,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     -1
   };
   has_create_stack_receiver = len(args) > 0 && match scope_fn::unspan(args[0]!) {
-    NdCall { def_nr, args: ca } => def_nr == s.ops.create_stack && len(ca) > 0 && scope_fn::unspan(ca[0]!) is NdVar,
+    NdCall { def_nr, args: ca } => def_nr == s.ops.create_stack && len(ca) > 0 && scope_fn::is_var(ca[0]!),
     _ => false
   };
   hoisted_from: vector<integer> = [];

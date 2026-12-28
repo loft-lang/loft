@@ -23,6 +23,16 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
+value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
+ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep
+the value longer, give it a name outside the block: `t = may(k) ?? mk(7);` (#3276).
+
+**An `operator drop` runs earlier for a call's answer that no name holds.**  In `if c { r = shelf(1).v[0]!; … }`
+nothing names the shelf itself, and its hooks ran when the function ended.  They now run at the block's `}`,
+in a loop at the end of each pass, and for `for x in shelf(1).v[0]!.l { … }` once the walk is done.  Each hook
+still runs once.  To keep the answer longer, give it a name outside the block: `s = shelf(1);` (#3288).
+
 **A file is not made beside one that differs only in case, under `#cwd` too.**  With `Kept.txt` in the
 working directory, writing `kept.TXT` made a second file on Linux, and would have written over the
 first on Windows.  It answers `FileResult.Other` and says which name is there, as it already did for
@@ -883,6 +893,34 @@ release refuses it and says so, rather than reading it wrong.
 `fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
 Euler's number.  The same text as a program was accepted, and now the library is too.
 
+**A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
+mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was
+made next (#3276).
+
+**A field of a `??` is copied where the call in it took a value made in place.**  `o = (f(mk(1)) ?? d).r`, for an
+`o` that another branch binds too, stopped with "a store was freed twice" (#3300).
+
+**A function that hands on an absent list element answers `null` alone.**  Called through a function
+value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller release the list (#3299).
+
+**A generic generator over a list whose elements may be absent hands over copies.**  `for x in l { yield x; }`
+in an `each<T>`, over a `vector<vector<integer>?>`, handed over the list's own element, and the program
+stopped with "a store was freed twice".  An absent element arrives as `null` (#3298).
+
+**A local bound to an `if` owns the record its arm makes.**  `x = if c { null } else { find(1) ?? find(2) }`
+followed by a new value for `x`, or by an early `return`, stopped with "a store was freed twice" (#3291).
+
+**A local bound to `find(1) ?? find(2)!` owns the record.**  A new value for the local stopped with "a store was freed
+twice"; with the default `find(2)`, without the `!`, it was right (#3295).
+
+**A `match` on a call, in one arm of an `if` or a `match`, leaves the other arms alone.**  Where the matched value came
+out of a local that the same arm gave a new value (`match last(at.ops) { Run { parts } => { at = parts[0]; } … }`), a
+run through another arm could crash the interpreter, or stop it with "a store was freed twice" (#3313).
+
+**In a loop, a nullable local owns the record that an arm of its `if` builds.**  With `x: R? = if c { R { id: 1 } }
+else { find(2) }`, binding `x` that way a second time stopped with "a store was freed twice".  Where the record has an
+`operator drop`, the loop kept the memory of the replaced record on every pass (#3293).
+
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
 
@@ -1036,6 +1074,10 @@ stopped the compiler. Each is an error now that names the type (loft#3187).
 **A page waits for the answer of a fetch.** A `--html` page went on at the next frame whether the
 server had answered or not, so a store loaded by its URL was refused as having no layout sidecar beside
 it. Rebuild a page that loads one (loft#3191).
+
+**A `--html` page runs in a browser without WebGL.** A program that opened no window stopped at its first frame there
+(`Cannot read properties of null`), and one that asked for a window stopped at the question. The frame is yielded, and
+the window is answered `false`. Rebuild the page to get this (loft#3191).
 
 **A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
 the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.

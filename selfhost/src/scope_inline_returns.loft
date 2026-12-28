@@ -69,8 +69,7 @@ pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
 }
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x!.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 fn has_attr(d: ir::Definition, nm: text) -> boolean {
@@ -122,8 +121,23 @@ fn collect_returns(n: ir::Node, out: vector<ir::Node>) {
     NdReturn { inner } => { out += [inner]; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_returns(c, out);
+  match n {
+    NdSpan { inner: sub } => { collect_returns(sub, out); },
+    NdCall { args: kids } => for kid in kids { collect_returns(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_returns(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_returns(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_returns(kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_returns(kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_returns(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_returns(kid, out); },
+    NdSet { inner: sub } => { collect_returns(sub, out); },
+    NdReturn { inner: sub } => { collect_returns(sub, out); },
+    NdDrop { inner: sub } => { collect_returns(sub, out); },
+    NdYield { inner: sub } => { collect_returns(sub, out); },
+    NdTuplePut { inner: sub } => { collect_returns(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_returns(when, out); collect_returns(yes, out); collect_returns(no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_returns(made, out); collect_returns(walked, out); collect_returns(start, out); },
+    _ => {}
   }
 }
 
@@ -666,7 +680,7 @@ fn ncc_flat_arms(ops: vector<ir::Node>, out: vector<ir::Node>, subj: vector<bool
   sval = ir::NdNull;
   for op in ops {
     match scope_fn::unspan(op) {
-      NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) {
+      NdSet { var, inner } => if !(scope_fn::is_null(inner)) {
         sv = var;
         sval = inner;
         break;
@@ -931,7 +945,17 @@ pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
 // a bind took (`is_join_moved`): the subject temp and the temps its defaults are held in.
 pub fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
-  moved_join_walk(value, f, out);
+  arms: vector<integer> = [];
+  moved_join_walk(value, f, out, arms);
+  // The local that took a join owns what the arms beside it answer too: a call's owner there is
+  // reset with the join's temps (loft#3291).
+  if len(out) > 0 {
+    for h in arms {
+      if !out.contains(h) {
+        out += [h];
+      }
+    }
+  }
   out
 }
 
@@ -955,17 +979,23 @@ fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
   }
 }
 
-fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
+fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>, arms: vector<integer>) {
   match scope_fn::unspan(val) {
     NdIf { t, f: e } => {
-      moved_join_walk(t, f, out);
-      moved_join_walk(e, f, out);
+      moved_join_walk(t, f, out, arms);
+      moved_join_walk(e, f, out, arms);
     },
     NdInsert { items } => if len(items) > 0 {
-      moved_join_walk(items[len(items) - 1]!, f, out);
+      moved_join_walk(items[len(items) - 1]!, f, out, arms);
     },
     NdBlock { block } => {
       bl = block[0]!;
+      if bl.name == "join-arm-owner" && len(bl.operators) > 0 {
+        match scope_fn::unspan(bl.operators[-1]!) {
+          NdVar { n: h } => if !scope_fn::is_skip_free(f, h) { arms += [h]; },
+          _ => {}
+        }
+      }
       if bl.name == "ncc" && len(bl.operators) > 0 {
         jt = binds::coalesce_holder(bl.operators);
         if jt >= 0 && scope_fn::is_join_moved(f, jt) {
@@ -977,14 +1007,16 @@ fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
             arm_holders(op, jt, holders);
           }
           for h in holders {
-            if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
+            // (`_ncr_N` holds the answer a default `b()!` checked, loft#3295.)
+            label = scope_fn::fn_label(f, h);
+            if (label.starts_with("__") || label.starts_with("_ncr_")) && !scope_fn::is_skip_free(f, h) {
               out += [h];
             }
           }
         }
       }
       if len(bl.operators) > 0 {
-        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out);
+        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out, arms);
       }
     },
     _ => {}

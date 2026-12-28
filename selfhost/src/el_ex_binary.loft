@@ -729,6 +729,14 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
         }
         return len(ds) > 0;
       }
+      // loft#3295 — a checked call (`b()!`): its holder has the call's own store.  A check of a name
+      // (`p!`) binds no holder, and borrows.
+      if bn == "ncr" && len(block[0].operators) > 0 {
+        return match el_ir::unspan(block[0].operators[0]!) {
+          NdSet { inner } => every_tail_is_an_owned_call(e, inner),
+          _ => false
+        };
+      }
       owned_subject(e, n)
     },
     _ => owned_subject(e, n)

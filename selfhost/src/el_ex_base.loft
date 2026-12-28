@@ -917,6 +917,16 @@ pub fn copy_view_into(e: el::El, to: ir::Node, view: ir::Node, row: integer) -> 
   [el::cl(e, "OpClearVector", [to]), el::cl(e, "OpAppendVector", [to, view, ir::NdInt { n: row }])]
 }
 
+// The tail `view` copied into the return buffer `to`, typed `own` (`copy_borrow_tail_into_retbuf`).
+// `LOFT_NO_ABSENT_VIEW_COPY=1` answers an absent element as it stands, naming the list it lies in.
+pub fn view_tail(e: el::El, to: ir::Node, view: ir::Node, row: integer, own: ir::TypeT) -> ir::Node {
+  copied = el_ir::v_block(copy_view_into(e, to, view, row) + [to], own, "borrow_tail_copy_104");
+  if (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional && env_variable("LOFT_NO_ABSENT_VIEW_COPY") != null {
+    return el_ir::v_if(el::cl(e, "OpVectorIsNull", [view]), view, copied);
+  }
+  copied
+}
+
 // `Parser::views_a_parameter`: is `n` a by-value parameter the source names, or a member read
 // out of one?
 pub fn views_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
@@ -2606,7 +2616,7 @@ pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_
         }
         if base_d >= 0 && off >= 0 {
           for fa in el::def(e, base_d).attributes {
-            if !fa.hidden && field_position(e, base_d, fa.name) == off && fa.value_const {
+            if fa.value_const && !fa.hidden && field_position(e, base_d, fa.name) == off {
               if el::def(e, base_d).name.starts_with("__closure_") {
                 return "closure:{fa.name}";
               }

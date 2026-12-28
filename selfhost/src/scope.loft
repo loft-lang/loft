@@ -849,8 +849,23 @@ fn collect_loops(n: ir::Node, out: &vector<ir::Block>) {
     NdLoop { block } => { out += [block[0]]; },
     _ => {}
   }
-  for c in children(n) {
-    collect_loops(c, out);
+  match n {
+    NdSpan { inner } => collect_loops(inner, out),
+    NdSet { inner } => collect_loops(inner, out),
+    NdReturn { inner } => collect_loops(inner, out),
+    NdDrop { inner } => collect_loops(inner, out),
+    NdYield { inner } => collect_loops(inner, out),
+    NdTuplePut { inner } => collect_loops(inner, out),
+    NdIf { cond, t, f: e } => { collect_loops(cond, out); collect_loops(t, out); collect_loops(e, out); },
+    NdIter { create, next, init } => { collect_loops(create, out); collect_loops(next, out); collect_loops(init, out); },
+    NdCall { args } => { for ch in args { collect_loops(ch, out); } },
+    NdCallRef { args } => { for ch in args { collect_loops(ch, out); } },
+    NdInsert { items } => { for ch in items { collect_loops(ch, out); } },
+    NdTuple { items } => { for ch in items { collect_loops(ch, out); } },
+    NdParallel { arms } => { for ch in arms { collect_loops(ch, out); } },
+    NdBlock { block } => { for ch in block[0]!.operators { collect_loops(ch, out); } },
+    NdLoop { block } => { for ch in block[0]!.operators { collect_loops(ch, out); } },
+    _ => {}
   }
 }
 
@@ -869,9 +884,23 @@ fn census(n: ir::Node, v: integer, under_addr: boolean, ops: Ops, c: Census) {
     NdFnRef { var } => if var == v { c.other = true; },
     _ => {}
   }
-  addr = match n { NdCall { def_nr } => def_nr == ops.create_stack, NdSpan => under_addr, _ => false };
-  for ch in children(n) {
-    census(ch, v, addr, ops, c);
+  match n {
+    NdSpan { inner } => census(inner, v, under_addr, ops, c),
+    NdSet { inner } => census(inner, v, false, ops, c),
+    NdReturn { inner } => census(inner, v, false, ops, c),
+    NdDrop { inner } => census(inner, v, false, ops, c),
+    NdYield { inner } => census(inner, v, false, ops, c),
+    NdTuplePut { inner } => census(inner, v, false, ops, c),
+    NdIf { cond, t, f: e } => { census(cond, v, false, ops, c); census(t, v, false, ops, c); census(e, v, false, ops, c); },
+    NdIter { create, next, init } => { census(create, v, false, ops, c); census(next, v, false, ops, c); census(init, v, false, ops, c); },
+    NdCall { def_nr, args } => { for ch in args { census(ch, v, def_nr == ops.create_stack, ops, c); } },
+    NdCallRef { args } => { for ch in args { census(ch, v, false, ops, c); } },
+    NdInsert { items } => { for ch in items { census(ch, v, false, ops, c); } },
+    NdTuple { items } => { for ch in items { census(ch, v, false, ops, c); } },
+    NdParallel { arms } => { for ch in arms { census(ch, v, false, ops, c); } },
+    NdBlock { block } => { for ch in block[0]!.operators { census(ch, v, false, ops, c); } },
+    NdLoop { block } => { for ch in block[0]!.operators { census(ch, v, false, ops, c); } },
+    _ => {}
   }
 }
 
@@ -880,33 +909,23 @@ fn sets_var(n: ir::Node, v: integer) -> boolean {
     NdSet { var } => if var == v { return true; },
     _ => {}
   }
-  for ch in children(n) {
-    if sets_var(ch, v) {
-      return true;
-    }
-  }
-  false
-}
-
-// The direct child nodes of `n`, in order (`Value::for_each_child`).
-fn children(n: ir::Node) -> vector<ir::Node> {
   match n {
-    NdSpan { inner } => [inner],
-    NdCall { args } => args,
-    NdCallRef { args } => args,
-    NdBlock { block } => block[0].operators,
-    NdLoop { block } => block[0].operators,
-    NdInsert { items } => items,
-    NdTuple { items } => items,
-    NdSet { inner } => [inner],
-    NdReturn { inner } => [inner],
-    NdDrop { inner } => [inner],
-    NdYield { inner } => [inner],
-    NdIf { cond, t, f } => [cond, t, f],
-    NdIter { create, next, init } => [create, next, init],
-    NdTuplePut { inner } => [inner],
-    NdParallel { arms } => arms,
-    _ => []
+    NdSpan { inner } => sets_var(inner, v),
+    NdSet { inner } => sets_var(inner, v),
+    NdReturn { inner } => sets_var(inner, v),
+    NdDrop { inner } => sets_var(inner, v),
+    NdYield { inner } => sets_var(inner, v),
+    NdTuplePut { inner } => sets_var(inner, v),
+    NdIf { cond, t, f } => sets_var(cond, v) || sets_var(t, v) || sets_var(f, v),
+    NdIter { create, next, init } => sets_var(create, v) || sets_var(next, v) || sets_var(init, v),
+    NdCall { args } => { for c in args { if sets_var(c, v) { return true; } } false },
+    NdCallRef { args } => { for c in args { if sets_var(c, v) { return true; } } false },
+    NdInsert { items } => { for c in items { if sets_var(c, v) { return true; } } false },
+    NdTuple { items } => { for c in items { if sets_var(c, v) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if sets_var(c, v) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if sets_var(c, v) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if sets_var(c, v) { return true; } } false },
+    _ => false
   }
 }
 

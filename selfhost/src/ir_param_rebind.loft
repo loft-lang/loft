@@ -81,8 +81,23 @@ fn collect_entry_witnesses(n: ir::Node, f: ir::Function, ops: Ops, out: &vector<
     },
     _ => {}
   }
-  for ch in scope_fn::children(n) {
-    collect_entry_witnesses(ch, f, ops, out);
+  match n {
+    NdSpan { inner: sub } => { collect_entry_witnesses(sub, f, ops, out); },
+    NdCall { args: kids } => for kid in kids { collect_entry_witnesses(kid, f, ops, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_entry_witnesses(kid, f, ops, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_entry_witnesses(kid, f, ops, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_entry_witnesses(kid, f, ops, out); },
+    NdInsert { items: kids } => for kid in kids { collect_entry_witnesses(kid, f, ops, out); },
+    NdTuple { items: kids } => for kid in kids { collect_entry_witnesses(kid, f, ops, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_entry_witnesses(kid, f, ops, out); },
+    NdSet { inner: sub } => { collect_entry_witnesses(sub, f, ops, out); },
+    NdReturn { inner: sub } => { collect_entry_witnesses(sub, f, ops, out); },
+    NdDrop { inner: sub } => { collect_entry_witnesses(sub, f, ops, out); },
+    NdYield { inner: sub } => { collect_entry_witnesses(sub, f, ops, out); },
+    NdTuplePut { inner: sub } => { collect_entry_witnesses(sub, f, ops, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_entry_witnesses(when, f, ops, out); collect_entry_witnesses(yes, f, ops, out); collect_entry_witnesses(no, f, ops, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_entry_witnesses(made, f, ops, out); collect_entry_witnesses(walked, f, ops, out); collect_entry_witnesses(start, f, ops, out); },
+    _ => {}
   }
 }
 
@@ -96,7 +111,7 @@ fn walk_fresh_buffer(b: ir::Bundle, n: ir::Node, buf: integer, free_op: integer,
   }
   match n {
     NdSet { var: x, inner: val } => if x == buf {
-      if !(scope_fn::unspan(val) is NdNull) {
+      if !(scope_fn::is_null(val)) {
         st.ok = false;
       }
     },
@@ -154,17 +169,30 @@ fn list_ops(n: ir::Node) -> vector<ir::Node>? {
 
 fn walk_minted_only(b: ir::Bundle, n: ir::Node, x: integer, mint: integer) -> boolean {
   bad = match n {
-    NdSet { var: y, inner: val } => y == x && !(scope_fn::unspan(val) is NdNull),
+    NdSet { var: y, inner: val } => y == x && !(scope_fn::is_null(val)),
     NdCall { def_nr: g, args: a } => g != mint && len(a) > 0 && var_is(a[0]!, x) && binds::writes_slot_here(b, n, x, true),
     _ => false
   };
   if bad {
     return true;
   }
-  for ch in scope_fn::children(n) {
-    if walk_minted_only(b, ch, x, mint) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if walk_minted_only(b, sub, x, mint) { return true; } },
+    NdCall { args: kids } => for kid in kids { if walk_minted_only(b, kid, x, mint) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if walk_minted_only(b, kid, x, mint) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if walk_minted_only(b, kid, x, mint) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if walk_minted_only(b, kid, x, mint) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if walk_minted_only(b, kid, x, mint) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if walk_minted_only(b, kid, x, mint) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if walk_minted_only(b, kid, x, mint) { return true; } },
+    NdSet { inner: sub } => { if walk_minted_only(b, sub, x, mint) { return true; } },
+    NdReturn { inner: sub } => { if walk_minted_only(b, sub, x, mint) { return true; } },
+    NdDrop { inner: sub } => { if walk_minted_only(b, sub, x, mint) { return true; } },
+    NdYield { inner: sub } => { if walk_minted_only(b, sub, x, mint) { return true; } },
+    NdTuplePut { inner: sub } => { if walk_minted_only(b, sub, x, mint) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if walk_minted_only(b, when, x, mint) { return true; } if walk_minted_only(b, yes, x, mint) { return true; } if walk_minted_only(b, no, x, mint) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if walk_minted_only(b, made, x, mint) { return true; } if walk_minted_only(b, walked, x, mint) { return true; } if walk_minted_only(b, start, x, mint) { return true; } },
+    _ => {}
   }
   false
 }
@@ -297,7 +325,7 @@ struct KeepScan {
 fn walk_keep_uses(n: ir::Node, keep: integer, st: KeepScan) {
   match n {
     NdVar { n: y } => if y == keep { st.named += 1; },
-    NdSet { var: sy, inner: val } => if sy == keep && !(scope_fn::unspan(val) is NdNull) { st.other = true; },
+    NdSet { var: sy, inner: val } => if sy == keep && !(scope_fn::is_null(val)) { st.other = true; },
     NdIter { var: iy } => if iy == keep { st.other = true; },
     NdTupleGet { var: gy } => if gy == keep { st.other = true; },
     NdTuplePut { var: py } => if py == keep { st.other = true; },
@@ -421,7 +449,7 @@ struct VerdictScan {
 fn walk_verdict_uses(b: ir::Bundle, n: ir::Node, c: integer, w: integer, ops: Ops, st: VerdictScan) {
   match n {
     NdVar { n: x } => if x == w { st.uses += 1; },
-    NdSet { var: sx, inner: val } => if sx == w && !(scope_fn::unspan(val) is NdNull) { st.bad_init = true; },
+    NdSet { var: sx, inner: val } => if sx == w && !(scope_fn::is_null(val)) { st.bad_init = true; },
     NdIter { var: ix } => if ix == w { st.bad_init = true; },
     NdTupleGet { var: gx } => if gx == w { st.bad_init = true; },
     NdTuplePut { var: px } => if px == w { st.bad_init = true; },
@@ -479,8 +507,23 @@ fn walk_verdict_uses(b: ir::Bundle, n: ir::Node, c: integer, w: integer, ops: Op
     },
     _ => {}
   }
-  for ch in scope_fn::children(n) {
-    walk_verdict_uses(b, ch, c, w, ops, st);
+  match n {
+    NdSpan { inner: sub } => { walk_verdict_uses(b, sub, c, w, ops, st); },
+    NdCall { args: kids } => for kid in kids { walk_verdict_uses(b, kid, c, w, ops, st); },
+    NdCallRef { args: kids } => for kid in kids { walk_verdict_uses(b, kid, c, w, ops, st); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_verdict_uses(b, kid, c, w, ops, st); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_verdict_uses(b, kid, c, w, ops, st); },
+    NdInsert { items: kids } => for kid in kids { walk_verdict_uses(b, kid, c, w, ops, st); },
+    NdTuple { items: kids } => for kid in kids { walk_verdict_uses(b, kid, c, w, ops, st); },
+    NdParallel { arms: kids } => for kid in kids { walk_verdict_uses(b, kid, c, w, ops, st); },
+    NdSet { inner: sub } => { walk_verdict_uses(b, sub, c, w, ops, st); },
+    NdReturn { inner: sub } => { walk_verdict_uses(b, sub, c, w, ops, st); },
+    NdDrop { inner: sub } => { walk_verdict_uses(b, sub, c, w, ops, st); },
+    NdYield { inner: sub } => { walk_verdict_uses(b, sub, c, w, ops, st); },
+    NdTuplePut { inner: sub } => { walk_verdict_uses(b, sub, c, w, ops, st); },
+    NdIf { cond: when, t: yes, f: no } => { walk_verdict_uses(b, when, c, w, ops, st); walk_verdict_uses(b, yes, c, w, ops, st); walk_verdict_uses(b, no, c, w, ops, st); },
+    NdIter { create: made, next: walked, init: start } => { walk_verdict_uses(b, made, c, w, ops, st); walk_verdict_uses(b, walked, c, w, ops, st); walk_verdict_uses(b, start, c, w, ops, st); },
+    _ => {}
   }
 }
 
@@ -525,8 +568,23 @@ fn walk_verdict_lists(b: ir::Bundle, code: ir::Node, d: integer, n: ir::Node, is
       }
     }
   }
-  for ch in scope_fn::children(n) {
-    walk_verdict_lists(b, code, d, ch, false, c, w, ops, st);
+  match n {
+    NdSpan { inner: sub } => { walk_verdict_lists(b, code, d, sub, false, c, w, ops, st); },
+    NdCall { args: kids } => for kid in kids { walk_verdict_lists(b, code, d, kid, false, c, w, ops, st); },
+    NdCallRef { args: kids } => for kid in kids { walk_verdict_lists(b, code, d, kid, false, c, w, ops, st); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_verdict_lists(b, code, d, kid, false, c, w, ops, st); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_verdict_lists(b, code, d, kid, false, c, w, ops, st); },
+    NdInsert { items: kids } => for kid in kids { walk_verdict_lists(b, code, d, kid, false, c, w, ops, st); },
+    NdTuple { items: kids } => for kid in kids { walk_verdict_lists(b, code, d, kid, false, c, w, ops, st); },
+    NdParallel { arms: kids } => for kid in kids { walk_verdict_lists(b, code, d, kid, false, c, w, ops, st); },
+    NdSet { inner: sub } => { walk_verdict_lists(b, code, d, sub, false, c, w, ops, st); },
+    NdReturn { inner: sub } => { walk_verdict_lists(b, code, d, sub, false, c, w, ops, st); },
+    NdDrop { inner: sub } => { walk_verdict_lists(b, code, d, sub, false, c, w, ops, st); },
+    NdYield { inner: sub } => { walk_verdict_lists(b, code, d, sub, false, c, w, ops, st); },
+    NdTuplePut { inner: sub } => { walk_verdict_lists(b, code, d, sub, false, c, w, ops, st); },
+    NdIf { cond: when, t: yes, f: no } => { walk_verdict_lists(b, code, d, when, false, c, w, ops, st); walk_verdict_lists(b, code, d, yes, false, c, w, ops, st); walk_verdict_lists(b, code, d, no, false, c, w, ops, st); },
+    NdIter { create: made, next: walked, init: start } => { walk_verdict_lists(b, code, d, made, false, c, w, ops, st); walk_verdict_lists(b, code, d, walked, false, c, w, ops, st); walk_verdict_lists(b, code, d, start, false, c, w, ops, st); },
+    _ => {}
   }
 }
 
@@ -722,10 +780,23 @@ fn has_write_slot(b: ir::Bundle, n: ir::Node, w: integer) -> boolean {
   if binds::writes_slot_here(b, n, w, false) {
     return true;
   }
-  for ch in scope_fn::children(n) {
-    if has_write_slot(b, ch, w) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if has_write_slot(b, sub, w) { return true; } },
+    NdCall { args: kids } => for kid in kids { if has_write_slot(b, kid, w) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_write_slot(b, kid, w) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_write_slot(b, kid, w) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_write_slot(b, kid, w) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_write_slot(b, kid, w) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_write_slot(b, kid, w) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_write_slot(b, kid, w) { return true; } },
+    NdSet { inner: sub } => { if has_write_slot(b, sub, w) { return true; } },
+    NdReturn { inner: sub } => { if has_write_slot(b, sub, w) { return true; } },
+    NdDrop { inner: sub } => { if has_write_slot(b, sub, w) { return true; } },
+    NdYield { inner: sub } => { if has_write_slot(b, sub, w) { return true; } },
+    NdTuplePut { inner: sub } => { if has_write_slot(b, sub, w) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_write_slot(b, when, w) { return true; } if has_write_slot(b, yes, w) { return true; } if has_write_slot(b, no, w) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_write_slot(b, made, w) { return true; } if has_write_slot(b, walked, w) { return true; } if has_write_slot(b, start, w) { return true; } },
+    _ => {}
   }
   false
 }
@@ -746,7 +817,7 @@ fn fold_compares_stmts(stmts: vector<ir::Node>, c: integer, w: integer, ops: Ops
   out: vector<ir::Node> = [];
   for s in stmts {
     drop = match scope_fn::unspan(s) {
-      NdIf { cond, t: _, f: other } => is_compare(cond, c, w, ops) && (scope_fn::unspan(other) is NdNull),
+      NdIf { cond, t: _, f: other } => is_compare(cond, c, w, ops) && (scope_fn::is_null(other)),
       _ => false
     };
     if drop {
@@ -818,7 +889,7 @@ fn fold_kept_params(b: ir::Bundle, ops: Ops, report: boolean) -> integer {
           compares_before = true;
         }
         null_init = match scope_fn::unspan(op) {
-          NdSet { var: x, inner: v } => x == cand.w && (scope_fn::unspan(v) is NdNull),
+          NdSet { var: x, inner: v } => x == cand.w && (scope_fn::is_null(v)),
           _ => false
         };
         if at != cand.at && !(at < cand.at && null_init) && has_write_slot(b, op, cand.w) {

@@ -1817,8 +1817,8 @@ pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return false;
   }
-  df = el::def(e, d);
-  df.def_type == el::DT_STRUCT && len(df.attributes) == 0 && match df.returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
+  el::def(e, d).def_type == el::DT_STRUCT && len(el::def(e, d).attributes) == 0
+    && match el::def(e, d).returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
 }
 
 // An instance of a generic struct, or a tuple record, whose arguments still name a type variable.
@@ -1826,18 +1826,20 @@ pub fn is_open_instance(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return false;
   }
-  df = el::def(e, d);
-  if df.def_type == el::DT_ENUM_VALUE && df.instance_of < 0 {
-    return df.parent >= 0 && el::def(e, df.parent).def_type == el::DT_ENUM && is_open_instance(e, df.parent);
+  // (Read in place: a local bound to a definition is a copy of it, its body included.)
+  instance_of = el::def(e, d).instance_of;
+  if el::def(e, d).def_type == el::DT_ENUM_VALUE && instance_of < 0 {
+    parent = el::def(e, d).parent;
+    return parent >= 0 && el::def(e, parent).def_type == el::DT_ENUM && is_open_instance(e, parent);
   }
   // `is_tuple_def`: told by its Tuple field group (kind 0), never by its name.
   tuple_record = false;
-  for g in df.field_groups {
+  for g in el::def(e, d).field_groups {
     if g.kind == 0 {
       tuple_record = true;
     }
   }
-  (df.instance_of >= 0 || tuple_record) && any_names_type_var(e, df.instance_args)
+  (instance_of >= 0 || tuple_record) && any_names_type_var(e, el::def(e, d).instance_args)
 }
 
 // A member's width on the eval stack: an integer 8 bytes whatever its range, a text the `Str`

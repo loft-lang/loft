@@ -530,10 +530,7 @@ impl Run<'_> {
             }
             Value::If(cond, then_v, else_v) => {
                 let (s, _) = self.eval(cond, st)?;
-                let arms = s
-                    .shapes
-                    .active()
-                    .then(|| self.shapes_split(cond, &s.shapes));
+                let arms = s.shapes.active().then(|| self.shapes_split(cond, &s));
                 let pre = arms.is_some().then(|| s.clone());
                 let (mut then_st, mut else_st) = self.decide(cond, s);
                 // The arms the records rule out where a graph runs (`shapes_shadow`).

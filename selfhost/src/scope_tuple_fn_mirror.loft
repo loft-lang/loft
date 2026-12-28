@@ -32,13 +32,28 @@ pub fn mirrors_of(f: ir::Function, t: integer) -> vector<integer> {
 
 // `code.walk` pre-order: the locals a `Set` or `TuplePut` writes, first write first.
 fn written(n: ir::Node, out: &vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { written(inner, out); return; }, _ => {} }
+  match n {
     NdSet { var } => if !scope_fn::has(out, var) { out += [var]; },
     NdTuplePut { var } => if !scope_fn::has(out, var) { out += [var]; },
     _ => {}
   }
-  for c in scope_fn::children(scope_fn::unspan(n)) {
-    written(c, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { written(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { written(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { written(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { written(kid, out); },
+    NdInsert { items: kids } => for kid in kids { written(kid, out); },
+    NdTuple { items: kids } => for kid in kids { written(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { written(kid, out); },
+    NdSet { inner: sub } => { written(sub, out); },
+    NdReturn { inner: sub } => { written(sub, out); },
+    NdDrop { inner: sub } => { written(sub, out); },
+    NdYield { inner: sub } => { written(sub, out); },
+    NdTuplePut { inner: sub } => { written(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { written(when, out); written(yes, out); written(no, out); },
+    NdIter { create: made, next: walked, init: start } => { written(made, out); written(walked, out); written(start, out); },
+    _ => {}
   }
 }
 
@@ -164,7 +179,7 @@ struct Write { node: ir::Node, after: vector<ir::Node> }
 fn mirrored_write(node: ir::Node, ms: vector<Mirror>, f: ir::Function) -> Write? {
   match scope_fn::unspan(node) {
     NdSet { var: t, inner: rhs } => {
-      if scope_fn::unspan(rhs) is NdNull || !mirrors_tuple(ms, t) {
+      if scope_fn::is_null(rhs) || !mirrors_tuple(ms, t) {
         return null;
       }
       out = node;

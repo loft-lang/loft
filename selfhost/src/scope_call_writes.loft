@@ -10,7 +10,7 @@
 // views.
 
 use ir;
-use opt_vr_leaves;
+use type_hooks;
 use own;
 use scope_args;
 use scope_fn;
@@ -96,7 +96,7 @@ fn names_reach_their_places(b: ir::Bundle, f: ir::Function, code: ir::Node, writ
 // The links of `n` with the variables each is bound into, pairwise; one written whole is `written`.
 fn bound_links(b: ir::Bundle, f: ir::Function, n: ir::Node, link: vector<integer>, root: vector<integer>, written: vector<integer>) {
   match n {
-    NdSet { var, inner } => if scope_fn::is_place_link(f, var) && !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var, inner } => if scope_fn::is_place_link(f, var) && !(scope_fn::is_null(inner)) {
       if scope_fn::link_set_repoints(b, f, var, inner) {
         for r in arg_roots(b, inner) {
           link += [var];
@@ -116,6 +116,9 @@ fn bound_links(b: ir::Bundle, f: ir::Function, n: ir::Node, link: vector<integer
 // What the calls of a program do with what they are handed, asked per callee once: `[callee]`
 // answers `callee_written_mask` and `[definitions + callee]` `hands_on`, so half its length is the
 // number of definitions it was made for.
+//
+// A memo is handed on as the parameter it came in as: a plain bind of it is a copy (`@FR-B-Copy`),
+// and what is filled in there is walked again by the next question.
 pub fn memo_done(b: ir::Bundle) -> vector<boolean> {
   [for _ in 0..2 * len(b.data.definitions) { false }]
 }
@@ -130,8 +133,8 @@ fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, cp: integer, env: Env, depth:
   if depth > 16 {
     return;
   }
-  u = scope_fn::unspan(arg);
-  match u {
+  match arg { NdSpan { inner } => { collect_arg_roots(b, inner, cp, env, depth, out); return; }, _ => {} }
+  match arg {
     NdVar { n: v } => {
       k = len(env.vars) - 1;
       while k >= 0 {
@@ -417,11 +420,18 @@ fn hands_on(b: ir::Bundle, callee: integer, i: integer, cw_done: vector<boolean>
   if callee >= nd || i >= 60 {
     return hands_to_a_value_call(b, callee, i, []);
   }
-  if !cw_done[nd]! {
+  memo_ready(b, cw_done, cw_mask);
+  ((cw_mask[nd + callee]! >> i) & 1) != 0
+}
+
+// Fills the program's hand-ons in a memo that has none yet.  Asked before a memo is copied into a
+// walk's own record, so that no walk fills them again.
+pub fn memo_ready(b: ir::Bundle, cw_done: vector<boolean>, cw_mask: vector<integer>) {
+  nd = len(cw_mask) / 2;
+  if nd > 0 && !cw_done[nd]! {
     fill_hand_ons(b, nd, cw_mask);
     cw_done[nd] = true;
   }
-  ((cw_mask[nd + callee]! >> i) & 1) != 0
 }
 
 // The answer a header gives for `callee`, whose body is not here.
@@ -555,10 +565,10 @@ fn call_written_args(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_ma
 
 pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written: vector<integer> = [];
-  u = scope_fn::unspan(n);
-  at = call_written_args(b, u, cw_done, cw_mask);
+  match n { NdSpan { inner } => { return call_written_roots(b, inner, cw_done, cw_mask); }, _ => {} }
+  at = call_written_args(b, n, cw_done, cw_mask);
   if len(at) > 0 {
-    args = scope_fn::children(u);
+    args = scope_fn::children(n);
     for i in at {
       for r in arg_roots(b, args[i]!) {
         if !scope_fn::has(written, r) {
@@ -592,10 +602,10 @@ pub fn writes_a_capture(b: ir::Bundle, n: ir::Node, cp: integer, cw_done: vector
 // `use_analysis::written_through_locals` as the scope pass reads it for a frame: the locals written
 // through, and a local returned bare (it is handed to code this walk does not read).
 pub fn frame_written_through(b: ir::Bundle, body: ir::Node, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<integer> {
-  nd = len(b.data.definitions);
-  cd = if len(cw_done) >= 2 * nd { cw_done } else { memo_done(b) };
-  cm = if len(cw_mask) >= 2 * nd { cw_mask } else { memo_mask(b) };
-  written = written_through_locals(b, body, cd, cm);
+  if len(cw_done) == 0 {
+    return frame_written_through(b, body, memo_done(b), memo_mask(b));
+  }
+  written = written_through_locals(b, body, cw_done, cw_mask);
   bare_returns(body, written);
   written
 }
@@ -634,11 +644,12 @@ fn bare_returns(n: ir::Node, written: vector<integer>) {
 }
 
 pub fn written_through_locals(b: ir::Bundle, body: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
-  cd = if len(cw_done) > 0 { cw_done } else { memo_done(b) };
-  cm = if len(cw_mask) > 0 { cw_mask } else { memo_mask(b) };
+  if len(cw_done) == 0 {
+    return written_through_locals(b, body, memo_done(b), memo_mask(b));
+  }
   written: vector<integer> = [];
   scope_value_struct::find_field_written_vars(b, body, written);
-  walk_written_calls(b, body, cd, cm, written);
+  walk_written_calls(b, body, cw_done, cw_mask, written);
   written
 }
 
@@ -850,17 +861,35 @@ fn written_names_of_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, cp: in
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    written_names_of_captures(b, f, c, cp, names, written);
+  match n {
+    NdSpan { inner: sub } => { written_names_of_captures(b, f, sub, cp, names, written); },
+    NdCall { args: kids } => for kid in kids { written_names_of_captures(b, f, kid, cp, names, written); },
+    NdCallRef { args: kids } => for kid in kids { written_names_of_captures(b, f, kid, cp, names, written); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { written_names_of_captures(b, f, kid, cp, names, written); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { written_names_of_captures(b, f, kid, cp, names, written); },
+    NdInsert { items: kids } => for kid in kids { written_names_of_captures(b, f, kid, cp, names, written); },
+    NdTuple { items: kids } => for kid in kids { written_names_of_captures(b, f, kid, cp, names, written); },
+    NdParallel { arms: kids } => for kid in kids { written_names_of_captures(b, f, kid, cp, names, written); },
+    NdSet { inner: sub } => { written_names_of_captures(b, f, sub, cp, names, written); },
+    NdReturn { inner: sub } => { written_names_of_captures(b, f, sub, cp, names, written); },
+    NdDrop { inner: sub } => { written_names_of_captures(b, f, sub, cp, names, written); },
+    NdYield { inner: sub } => { written_names_of_captures(b, f, sub, cp, names, written); },
+    NdTuplePut { inner: sub } => { written_names_of_captures(b, f, sub, cp, names, written); },
+    NdIf { cond: when, t: yes, f: no } => { written_names_of_captures(b, f, when, cp, names, written); written_names_of_captures(b, f, yes, cp, names, written); written_names_of_captures(b, f, no, cp, names, written); },
+    NdIter { create: made, next: walked, init: start } => { written_names_of_captures(b, f, made, cp, names, written); written_names_of_captures(b, f, walked, cp, names, written); written_names_of_captures(b, f, start, cp, names, written); },
+    _ => {}
   }
 }
 
 // Does lambda `d_nr` write through the capture at record offset `at`, or hand it to code that may?
 pub fn lambda_writes_capture(b: ir::Bundle, d_nr: integer, at: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
   nd = len(b.data.definitions);
-  cd: vector<boolean> = if len(cw_done) >= nd { cw_done } else { [for i in 0..nd { cw_done[i] ?? false }] };
-  cm: vector<integer> = if len(cw_mask) >= nd { cw_mask } else { [for i in 0..nd { cw_mask[i] ?? 0 }] };
-  scope_fn::has(lambda_written_fields(b, d_nr, cd, cm, []), at)
+  if len(cw_done) < nd {
+    cd = [for i in 0..nd { cw_done[i] ?? false }];
+    cm = [for i in 0..nd { cw_mask[i] ?? 0 }];
+    return scope_fn::has(lambda_written_fields(b, d_nr, cd, cm, []), at);
+  }
+  scope_fn::has(lambda_written_fields(b, d_nr, cw_done, cw_mask, []), at)
 }
 
 // Does lambda `d_nr` read the capture at record offset `at`?  A body that hands its closure record
@@ -906,9 +935,11 @@ fn reads_field(n: ir::Node, cp: integer, at: integer, get: integer) -> boolean {
 }
 
 pub fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {
-  cd = if len(cw_done) > 0 { cw_done } else { memo_done(b) };
-  cm = if len(cw_mask) > 0 { cw_mask } else { memo_mask(b) };
-  closure_written_captures_in(b, n, cd, cm, written);
+  if len(cw_done) == 0 {
+    closure_written_captures_in(b, n, memo_done(b), memo_mask(b), written);
+  } else {
+    closure_written_captures_in(b, n, cw_done, cw_mask, written);
+  }
 }
 
 fn closure_written_captures_in(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {
@@ -974,7 +1005,7 @@ pub fn kept_plain_captures(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ve
     }
   }
   links_reach_their_places(f, kept);
-  [for v in kept if v >= 0 && v < scope_fn::count(f) && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) && !views_a_parameter(f, v) { v }]
+  [for v in kept if v >= 0 && v < scope_fn::count(f) && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) && !views_a_parameter(f, v) { v }]
 }
 
 fn captured_view(f: ir::Function, v: integer) -> boolean {
@@ -1118,8 +1149,8 @@ fn built_record(n: ir::Node) -> integer {
 }
 
 fn note_builds(b: ir::Bundle, n: ir::Node, f: ir::Function, k: KeptBuilds) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { note_builds(b, inner, f, k); return; }, _ => {} }
+  match n {
     NdVar { n: v } => if v >= 0 && v < len(k.named) { k.named[v] = true; },
     NdSet { var: v, inner } => {
       w = built_record(inner);
@@ -1153,8 +1184,22 @@ fn note_builds(b: ir::Bundle, n: ir::Node, f: ir::Function, k: KeptBuilds) {
     },
     _ => {}
   }
-  for ch in scope_fn::children(u) {
-    note_builds(b, ch, f, k);
+  match n {
+    NdCall { args: kids } => for kid in kids { note_builds(b, kid, f, k); },
+    NdCallRef { args: kids } => for kid in kids { note_builds(b, kid, f, k); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { note_builds(b, kid, f, k); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { note_builds(b, kid, f, k); },
+    NdInsert { items: kids } => for kid in kids { note_builds(b, kid, f, k); },
+    NdTuple { items: kids } => for kid in kids { note_builds(b, kid, f, k); },
+    NdParallel { arms: kids } => for kid in kids { note_builds(b, kid, f, k); },
+    NdSet { inner: sub } => { note_builds(b, sub, f, k); },
+    NdReturn { inner: sub } => { note_builds(b, sub, f, k); },
+    NdDrop { inner: sub } => { note_builds(b, sub, f, k); },
+    NdYield { inner: sub } => { note_builds(b, sub, f, k); },
+    NdTuplePut { inner: sub } => { note_builds(b, sub, f, k); },
+    NdIf { cond: when, t: yes, f: no } => { note_builds(b, when, f, k); note_builds(b, yes, f, k); note_builds(b, no, f, k); },
+    NdIter { create: made, next: walked, init: start } => { note_builds(b, made, f, k); note_builds(b, walked, f, k); note_builds(b, start, f, k); },
+    _ => {}
   }
 }
 

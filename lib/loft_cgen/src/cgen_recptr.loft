@@ -298,11 +298,15 @@ pub fn bind_record_ptr(x: Cx, w: W, ops: vector<ir::Node>, at: integer, ind: int
   if last < 0 {
     return;
   }
-  remainder: vector<ir::Node> = ops[0..last + 1];
+  // The bind first, then the statements it is judged over.
+  remainder: vector<ir::Node> = ops[at..last + 1];
   // The text clause: an element of a held vector serves its text field reads through the
   // address — a record element's texts are records of its vector's store.
-  texts = (env_variable("LOFT_NO_TEXT_FIELD") ?? "0") == "0" && held_element_bind(x, w, ops[at]!).header != "" && opt_view::reads_text_field(x.b, remainder, at + 1, r);
-  if !opt_view::record_view_ok(x.b, x.writes, w.facts, w.index, opt_view::apart_calls(x.b, w.facts, w.index, r, remainder, at), at, texts) {
+  texts = (env_variable("LOFT_NO_TEXT_FIELD") ?? "0") == "0" && held_element_bind(x, w, ops[at]!).header != "" && opt_view::reads_text_field(x.b, remainder, 1, r);
+  if opt_view::viewed(x.b, w.index, ops[at]!) < 0 {
+    return;
+  }
+  if !opt_view::record_view_ok(x.b, x.writes, w.facts, w.index, opt_view::apart_calls(x.b, w.facts, w.index, r, remainder, 0), 0, texts) {
     return;
   }
   bind(x, w, r, ops, at + 1, ind, texts);

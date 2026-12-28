@@ -182,6 +182,9 @@ fn c_strict_count() -> integer;
 fn c_strict_take(out: vector<integer>) -> integer;
 #c "loft_crt_strict_take" "int64_t(int64_t*, int64_t)"
 
+fn c_constant_database(io: vector<integer>, bytes: integer, tp: integer) -> integer;
+#c "loft_crt_constant_database" "int64_t(int64_t*, int64_t, int64_t, int64_t)"
+
 fn c_lock_constant(store: integer);
 #c "loft_crt_lock_constant" "void(int64_t)"
 
@@ -461,6 +464,12 @@ pub STRICT_PARTS = 7;
 // The oldest use of a freed store not told yet, into `out`; false when there is none.
 pub fn strict_take(out: vector<integer>) -> boolean {
   c_strict_take(out) != 0
+}
+
+// `database` for a constant's store (`consts.loft`): a store of its own whose every word is zero
+// until it is written, since a compiled program carries its words (`@C154`).
+pub fn constant_database(io: vector<integer>, bytes: integer, tp: integer) {
+  c_constant_database(io, bytes, tp);
 }
 
 // A constant's store (`consts.loft`) pinned and read-only, as `Store::lock_constant` leaves it.

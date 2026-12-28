@@ -19,6 +19,7 @@
 // (`unspan`, `fn_body_tail`, `through_null_arm`), the port matches through the span instead, and
 // the definitions the Rust CLONES (`Defs.rhs`, the early returns) are copied here too.
 use ir;
+use binds;
 use walk_view;
 
 // ── `Own` ──
@@ -128,8 +129,7 @@ pub fn def_nr(b: ir::Bundle, name: text) -> integer {
 }
 
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // The name of variable `v`; `??` out of range.
@@ -319,6 +319,19 @@ pub fn is_dbref(t: ir::TypeT) -> boolean {
     TyTrie { n: _, key: _, dep: _ } => true,
     TyEnum { n: _, is_ref, dep: _ } => is_ref,
     _ => false,
+  }
+}
+
+// `data::is_scalar`: a value stored in its own width (`τ?` as `τ`).
+pub fn is_scalar(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyBoolean => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
   }
 }
 
@@ -1543,7 +1556,8 @@ fn remove_value(v: vector<integer>, x: integer) {
 // spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
 // contract is stated over this notion.
 pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
-  match bare(op) {
+  match op {
+    NdSpan { pos: _, inner } => is_release_statement(b, inner),
     NdCall { def_nr: d, args: _ } => {
       if d < 0 || d >= len(b.data.definitions) {
         return false;
@@ -1575,9 +1589,10 @@ pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
 
 // The call a `place_ref_call` or `place_ref_ret` block binds, else null (`@FR-B-RefType-Return`).
 pub fn place_ref_call_inner(n: ir::Node) -> ir::Node? {
-  match bare(n) {
+  match n {
+    NdSpan { inner } => place_ref_call_inner(inner),
     NdBlock { block } => {
-      bl = block[0]!;
+      bl = &block[0]!;
       if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
         return null;
       }
@@ -3365,6 +3380,39 @@ pub fn answers_a_store(answer: ir::TypeT) -> boolean {
   }
 }
 
+// Flat CSR parent-to-variant (`def_type == 4`) index over `b.data.definitions`:
+// for `0 <= d < n`, `idx[d]..idx[d + 1]` names the slice in `idx` holding `d`'s variant definitions.
+pub fn variant_index(b: ir::Bundle) -> vector<integer> {
+  n = len(b.data.definitions);
+  counts: vector<integer> = [for _ in 0..n { 0 }];
+  total = 0;
+  for c in b.data.definitions {
+    if c.def_type == 4 && c.parent >= 0 && c.parent < n {
+      counts[c.parent] += 1;
+      total += 1;
+    }
+  }
+  base = n + 1;
+  idx: vector<integer> = [for _ in 0..base + total { 0 }];
+  acc = base;
+  for i in 0..n {
+    cnt = counts[i]!;
+    idx[i] = acc;
+    counts[i] = acc;
+    acc += cnt;
+  }
+  idx[n] = acc;
+  for c in b.data.definitions {
+    if c.def_type == 4 && c.parent >= 0 && c.parent < n {
+      p = c.parent;
+      at = counts[p]!;
+      idx[at] = c#index;
+      counts[p] = at + 1;
+    }
+  }
+  idx
+}
+
 // `type_reaches`: can a value of type `t` hold a record of definition `target`, at any depth?
 // A type this walk does not know answers yes.
 pub fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<integer>) -> boolean {
@@ -3378,20 +3426,35 @@ pub fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<i
     TyNull => false,
     TyVoid => false,
     TyNever => false,
-    TyEnum { n, is_ref, dep: _ } => is_ref && def_reaches(b, n, target, seen),
-    TyReference { n, dep: _ } => def_reaches(b, n, target, seen),
-    TySorted { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyIndex { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyRadix { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyTrie { n, key: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyHash { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
-    TyVector { inner, dep: _ } => type_reaches(b, inner, target, seen),
-    TyOptional { inner } => type_reaches(b, inner, target, seen),
-    TyRefVar { inner } => type_reaches(b, inner, target, seen),
-    TyRewritten { inner } => type_reaches(b, inner, target, seen),
+    _ => type_reaches_indexed(b, variant_index(b), t, target, seen),
+  }
+}
+
+pub fn type_reaches_indexed(b: ir::Bundle, idx: vector<integer>, t: ir::TypeT, target: integer, seen: vector<integer>) -> boolean {
+  match t {
+    TyInteger { spec: _ } => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText { dep: _ } => false,
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    TyEnum { n, is_ref, dep: _ } => is_ref && def_reaches(b, idx, n, target, seen),
+    TyReference { n, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TySorted { n, keys: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyIndex { n, keys: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyRadix { n, names: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyTrie { n, key: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyHash { n, names: _, dep: _ } => def_reaches(b, idx, n, target, seen),
+    TyVector { inner, dep: _ } => type_reaches_indexed(b, idx, inner, target, seen),
+    TyOptional { inner } => type_reaches_indexed(b, idx, inner, target, seen),
+    TyRefVar { inner } => type_reaches_indexed(b, idx, inner, target, seen),
+    TyRewritten { inner } => type_reaches_indexed(b, idx, inner, target, seen),
     TyTuple { elems } => {
       for e in elems {
-        if type_reaches(b, e, target, seen) {
+        if type_reaches_indexed(b, idx, e, target, seen) {
           return true;
         }
       }
@@ -3401,7 +3464,7 @@ pub fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<i
   }
 }
 
-fn def_reaches(b: ir::Bundle, d: integer, target: integer, seen: vector<integer>) -> boolean {
+fn def_reaches(b: ir::Bundle, idx: vector<integer>, d: integer, target: integer, seen: vector<integer>) -> boolean {
   if d == target || d < 0 || d >= len(b.data.definitions) {
     return true;
   }
@@ -3410,12 +3473,12 @@ fn def_reaches(b: ir::Bundle, d: integer, target: integer, seen: vector<integer>
   }
   seen += [d];
   for a in b.data.definitions[d]!.attributes {
-    if len(a.typedef) > 0 && type_reaches(b, a.typedef[0]!, target, seen) {
+    if len(a.typedef) > 0 && type_reaches_indexed(b, idx, a.typedef[0]!, target, seen) {
       return true;
     }
   }
-  for c in b.data.definitions {
-    if c.parent == d && c.def_type == 4 && def_reaches(b, c#index, target, seen) {
+  for k in idx[d]!..idx[d + 1]! {
+    if def_reaches(b, idx, idx[k]!, target, seen) {
       return true;
     }
   }

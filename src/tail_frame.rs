@@ -409,7 +409,7 @@ pub(crate) fn last_value(ops: &[Value]) -> Option<usize> {
 /// `___acc_N` / `___tret_N` — which is any variable whose name the compiler minted (`__…`)?  A
 /// user local promoted to the buffer keeps its own name, so `t = f(…); t` stays the bound
 /// spelling that keeps a call, whatever the result's type.
-fn is_delivery_place(x: u16, vars: &Function) -> bool {
+pub(crate) fn is_delivery_place(x: u16, vars: &Function) -> bool {
     x < vars.count() && vars.label(x).starts_with("__")
 }
 
@@ -422,7 +422,8 @@ fn is_delivery_place(x: u16, vars: &Function) -> bool {
 /// releases as the epilogue a jump must run.  Answers `(m, j, x)`.  Where that statement is the
 /// second step of a two-step delivery (`tmp = E; x = tmp`: a text result's buffer written from
 /// the call's temporary, which is released after), the first step is the delivery: answers
-/// `(m - 1, j, tmp)`, `E` in value position.
+/// `(k, j, tmp)`, `E` in value position.  There `x` may be the author's own local, which the
+/// parser made the result's buffer: the temporary says that a `return` wrote it.
 pub(crate) fn delivery(
     ops: &[Value],
     vars: &Function,
@@ -438,9 +439,6 @@ pub(crate) fn delivery(
     let Value::Var(x) = e else {
         return None;
     };
-    if !is_delivery_place(*x, vars) {
-        return None;
-    }
     let mut m = j;
     while m > 0 && (is_release(data, &ops[m - 1]) || is_line(&ops[m - 1])) {
         m -= 1;
@@ -452,25 +450,35 @@ pub(crate) fn delivery(
     if !writes_place(&ops[m], *x) {
         return None;
     }
-    if let Some(k) = ops[..m].iter().rposition(|op| !is_line(op))
-        && let Some(tmp) = two_step(ops, k, *x, vars)
+    if let Some(k) = ops[..m]
+        .iter()
+        .rposition(|op| !is_line(op) && !is_release(data, op))
+        && let Some(tmp) = two_step(ops, k, *x, vars, data)
     {
         return Some((k, j, tmp));
     }
-    Some((m, j, *x))
+    is_delivery_place(*x, vars).then_some((m, j, *x))
 }
 
 /// The join lowering delivers in two steps — `tmp = E; x = tmp`, `tmp` a compiler
 /// temporary: at `ops[i]` the first step whose second follows at the next operator (line
-/// markers aside), so `E` is in value position.  Answers `(i, tmp)`.
-pub(crate) fn two_step(ops: &[Value], i: usize, x: u16, vars: &Function) -> Option<u16> {
+/// markers and releases of what `E` read aside), so `E` is in value position.  Answers `tmp`.
+pub(crate) fn two_step(
+    ops: &[Value],
+    i: usize,
+    x: u16,
+    vars: &Function,
+    data: &Data,
+) -> Option<u16> {
     let Value::Set(tmp, _) = ops[i].unspan() else {
         return None;
     };
     if *tmp == x || !is_delivery_place(*tmp, vars) {
         return None;
     }
-    let next = ops[i + 1..].iter().find(|op| !is_line(op))?;
+    let next = ops[i + 1..]
+        .iter()
+        .find(|op| !is_line(op) && !is_release(data, op))?;
     matches!(next.unspan(), Value::Set(y, e) if *y == x && matches!(e.unspan(), Value::Var(z) if z == tmp))
         .then_some(*tmp)
 }
@@ -610,7 +618,7 @@ impl Finder<'_> {
             Value::Block(bl) => {
                 let ops = &bl.operators;
                 for (i, op) in ops.iter().enumerate() {
-                    if two_step(ops, i, x, self.vars).is_some()
+                    if two_step(ops, i, x, self.vars, self.data).is_some()
                         && let Value::Set(_, e) = op.unspan()
                     {
                         self.value(e, at, out);

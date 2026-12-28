@@ -2597,7 +2597,7 @@ impl Run<'_> {
         }
         let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
         self.buffer_handed(summary, args, &mut s);
-        let val = match summary {
+        let mut val = match summary {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
             Summary::Fresh => {
@@ -2824,6 +2824,17 @@ impl Run<'_> {
                 }
             }
         };
+        // A `-> T?` callee with a return that answers null does so whichever store it answers
+        // otherwise: its summary names the stores alone.  Read as never null, the default of a `??` over the call was
+        // an arm that cannot run, and what that arm released was followed by nothing (loft#3276).
+        // `LOFT_RECORDS_NO_NULL_ANSWER=1` adds the null to a store the callee made only.
+        if matches!(def.returned(), crate::data::Type::Optional(_))
+            && self.nulls.contains(&d)
+            && !val.pts.contains(&Pt::Unknown)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_NULL_ANSWER").is_some())
+        {
+            val.pts.insert(Pt::Null);
+        }
         self.held_by_answer(&mut s, node, d, &val);
         // A callee that fills a hidden buffer gives the store it answers new content, with a
         // lease of its own: a hook run on the value it held before settles nothing now.

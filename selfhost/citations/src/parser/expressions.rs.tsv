@@ -17,6 +17,7 @@ port	selfhost/src/el_refhome.loft
 port	selfhost/src/el_ex_frame_release.loft
 port	selfhost/src/el_diag.loft
 port	selfhost/src/el_ex_place_write.loft
+port	selfhost/src/el_ex_bind.loft
 registered	@FR-N-Dense	the port asks an appended item in the routine every record item passes	selfhost/src/el_ex_into.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
@@ -43,7 +44,6 @@ registered	@FR-I-Resume	The port resumes a keyed walk by key in `step_key_last_e
 registered	@FR-I-Snapshot	The port's walk snapshot is taken where the instance is filled (`fill_instance`).	selfhost/src/el_ex_instance.loft
 registered	@FR-L-Tuple	The port lays a tuple out as a record where its bytecode writer sizes it.	lib/loft_bgen/src/bgen_tuple.loft
 registered	@FR-N-Coal	The port lowers `v ?? d` and bounds it in `int_range`.	selfhost/src/el_convert.loft
-registered	@FR-N-Default	A discharge through a slot takes the slot's default in the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
 registered	@FR-N-Domain	The port gives an index read its `?` in `index`.	selfhost/src/el_ex_vector.loft
 registered	@FR-O-Latest	The port's scope pass learns a reassignment from the `Set` nodes it scans (`scan_set`).	selfhost/src/scope_scan_set.loft
 registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, in the scope check.	selfhost/src/scope_check.loft

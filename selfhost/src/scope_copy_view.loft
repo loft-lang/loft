@@ -37,7 +37,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
   if env_variable("LOFT_NO_COPY_VIEW") != null {
     return code;
   }
-  if !(scope_fn::unspan(code) is NdBlock) {
+  if !(scope_fn::is_block(code)) {
     return returned_walk(b, f, d_nr, code);
   }
   cx = walk_view::new_cx(b);
@@ -77,12 +77,12 @@ fn returned_walk(b: ir::Bundle, f: ir::Function, d_nr: integer, code: ir::Node) 
     _ => return code
   };
   n = len(items);
-  if n == 0 || !(scope_fn::unspan(items[n - 1]!) is NdBlock) {
+  if n == 0 || !(scope_fn::is_block(items[n - 1]!)) {
     return code;
   }
   for p in items {
     if p#index + 1 < n {
-      null_init = match scope_fn::unspan(p) { NdSet { inner } => scope_fn::unspan(inner) is NdNull, _ => false };
+      null_init = match scope_fn::unspan(p) { NdSet { inner } => scope_fn::is_null(inner), _ => false };
       if !null_init {
         return code;
       }
@@ -136,8 +136,23 @@ fn candidates(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, ts
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    candidates(b, f, cx, c, ts, shapes);
+  match n {
+    NdSpan { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdCall { args: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdCallRef { args: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { candidates(b, f, cx, kid, ts, shapes); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { candidates(b, f, cx, kid, ts, shapes); },
+    NdInsert { items: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdTuple { items: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdParallel { arms: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdSet { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdReturn { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdDrop { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdYield { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdTuplePut { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdIf { cond: when, t: yes, f: no } => { candidates(b, f, cx, when, ts, shapes); candidates(b, f, cx, yes, ts, shapes); candidates(b, f, cx, no, ts, shapes); },
+    NdIter { create: made, next: walked, init: start } => { candidates(b, f, cx, made, ts, shapes); candidates(b, f, cx, walked, ts, shapes); candidates(b, f, cx, start, ts, shapes); },
+    _ => {}
   }
 }
 
@@ -275,11 +290,26 @@ fn admit(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, code: ir::Node, t: i
 // How many times `n` sets `v`, a null init not counted.
 fn set_count(n: ir::Node, v: integer) -> integer {
   k = match n {
-    NdSet { var, inner } => if var == v && !(scope_fn::unspan(inner) is NdNull) { 1 } else { 0 },
+    NdSet { var, inner } => if var == v && !(scope_fn::is_null(inner)) { 1 } else { 0 },
     _ => 0
   };
-  for c in scope_fn::children(n) {
-    k += set_count(c, v);
+  match n {
+    NdSpan { inner: sub } => { k += set_count(sub, v); },
+    NdCall { args: kids } => for kid in kids { k += set_count(kid, v); },
+    NdCallRef { args: kids } => for kid in kids { k += set_count(kid, v); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { k += set_count(kid, v); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { k += set_count(kid, v); },
+    NdInsert { items: kids } => for kid in kids { k += set_count(kid, v); },
+    NdTuple { items: kids } => for kid in kids { k += set_count(kid, v); },
+    NdParallel { arms: kids } => for kid in kids { k += set_count(kid, v); },
+    NdSet { inner: sub } => { k += set_count(sub, v); },
+    NdReturn { inner: sub } => { k += set_count(sub, v); },
+    NdDrop { inner: sub } => { k += set_count(sub, v); },
+    NdYield { inner: sub } => { k += set_count(sub, v); },
+    NdTuplePut { inner: sub } => { k += set_count(sub, v); },
+    NdIf { cond: when, t: yes, f: no } => { k += set_count(when, v); k += set_count(yes, v); k += set_count(no, v); },
+    NdIter { create: made, next: walked, init: start } => { k += set_count(made, v); k += set_count(walked, v); k += set_count(start, v); },
+    _ => {}
   }
   k
 }
@@ -287,8 +317,8 @@ fn set_count(n: ir::Node, v: integer) -> integer {
 // Is every mention of `t` a read (the first operand of a scalar getter, possibly through field
 // projections) or an operand of a free the rewrite removes?
 fn only_read(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, node: ir::Node, t: integer, under: boolean) -> boolean {
-  u = scope_fn::unspan(node);
-  match u {
+  match node { NdSpan { inner } => { return only_read(b, f, cx, inner, t, under); }, _ => {} }
+  match node {
     NdVar { n: x } => if x == t { return under; },
     NdCall { def_nr, args } => {
       if scope_fn::has(cx.frees, def_nr) {
@@ -308,10 +338,22 @@ fn only_read(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, node: ir::Node, 
     NdSet { inner } => return only_read(b, f, cx, inner, t, false),
     _ => {}
   }
-  for c in scope_fn::children(node) {
-    if !only_read(b, f, cx, c, t, false) {
-      return false;
-    }
+  match node {
+    NdCall { args: kids } => for kid in kids { if !only_read(b, f, cx, kid, t, false) { return false; } },
+    NdCallRef { args: kids } => for kid in kids { if !only_read(b, f, cx, kid, t, false) { return false; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if !only_read(b, f, cx, kid, t, false) { return false; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if !only_read(b, f, cx, kid, t, false) { return false; } },
+    NdInsert { items: kids } => for kid in kids { if !only_read(b, f, cx, kid, t, false) { return false; } },
+    NdTuple { items: kids } => for kid in kids { if !only_read(b, f, cx, kid, t, false) { return false; } },
+    NdParallel { arms: kids } => for kid in kids { if !only_read(b, f, cx, kid, t, false) { return false; } },
+    NdSet { inner: sub } => { if !only_read(b, f, cx, sub, t, false) { return false; } },
+    NdReturn { inner: sub } => { if !only_read(b, f, cx, sub, t, false) { return false; } },
+    NdDrop { inner: sub } => { if !only_read(b, f, cx, sub, t, false) { return false; } },
+    NdYield { inner: sub } => { if !only_read(b, f, cx, sub, t, false) { return false; } },
+    NdTuplePut { inner: sub } => { if !only_read(b, f, cx, sub, t, false) { return false; } },
+    NdIf { cond: when, t: yes, f: no } => { if !only_read(b, f, cx, when, t, false) { return false; } if !only_read(b, f, cx, yes, t, false) { return false; } if !only_read(b, f, cx, no, t, false) { return false; } },
+    NdIter { create: made, next: walked, init: start } => { if !only_read(b, f, cx, made, t, false) { return false; } if !only_read(b, f, cx, walked, t, false) { return false; } if !only_read(b, f, cx, start, t, false) { return false; } },
+    _ => {}
   }
   true
 }
@@ -366,7 +408,7 @@ fn view_bind(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, t: 
     return n;
   }
   match scope_fn::unspan(n) {
-    NdSet { var: x, inner: rhs } => if x == t && !(scope_fn::unspan(rhs) is NdNull) {
+    NdSet { var: x, inner: rhs } => if x == t && !(scope_fn::is_null(rhs)) {
       done[0] = true;
       nv = if shape.plain >= 0 {
         ir::NdCall { def_nr: cx.get_field, args: [ir::NdVar { n: shape.plain }, ir::NdInt { n: 0 }, ir::NdInt { n: tp_nr }] }
@@ -443,7 +485,7 @@ fn strip(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, dead: v
 fn is_dead(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, op: ir::Node, dead: vector<integer>) -> boolean {
   match scope_fn::unspan(op) {
     NdCall { def_nr, args } => scope_fn::has(cx.frees, def_nr) && len(args) > 0 && match scope_fn::unspan(args[0]!) { NdVar { n: x } => scope_fn::has(dead, x), _ => false },
-    NdSet { var: x, inner } => scope_fn::has(dead, x) && scope_fn::unspan(inner) is NdNull,
+    NdSet { var: x, inner } => scope_fn::has(dead, x) && scope_fn::is_null(inner),
     _ => false
   }
 }
@@ -503,8 +545,23 @@ fn walk_cands(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, ca
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    walk_cands(b, f, cx, c, cands);
+  match n {
+    NdSpan { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdCall { args: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdCallRef { args: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_cands(b, f, cx, kid, cands); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_cands(b, f, cx, kid, cands); },
+    NdInsert { items: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdTuple { items: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdParallel { arms: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdSet { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdReturn { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdDrop { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdYield { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdTuplePut { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdIf { cond: when, t: yes, f: no } => { walk_cands(b, f, cx, when, cands); walk_cands(b, f, cx, yes, cands); walk_cands(b, f, cx, no, cands); },
+    NdIter { create: made, next: walked, init: start } => { walk_cands(b, f, cx, made, cands); walk_cands(b, f, cx, walked, cands); walk_cands(b, f, cx, start, cands); },
+    _ => {}
   }
 }
 

@@ -87,12 +87,12 @@ pub fn source_escapes(within: vector<ir::Node>, src: integer, co: ConstructOps) 
 
 // The appends that move `src`; -1 once it is read.
 fn source_copies(n: ir::Node, src: integer, co: ConstructOps) -> integer {
-  u = scope_fn::unspan(n);
-  if is_source(u, src) {
+  match n { NdSpan { inner } => { return source_copies(inner, src, co); }, _ => {} }
+  if is_source(n, src) {
     return -1;
   }
   found = 0;
-  match u {
+  match n {
     NdCall { def_nr: d, args } => {
       for i in 0..len(args) {
         mine = is_source(scope_fn::unspan(args[i]!), src);
@@ -107,12 +107,22 @@ fn source_copies(n: ir::Node, src: integer, co: ConstructOps) -> integer {
       }
     },
     _ => {
-      for c in scope_fn::children(u) {
-        more = source_copies(c, src, co);
-        if more < 0 {
-          return -1;
-        }
-        found += more;
+      match n {
+        NdCall { args: kids } => for kid in kids { more = source_copies(kid, src, co); if more < 0 { return -1; } found += more; },
+        NdCallRef { args: kids } => for kid in kids { more = source_copies(kid, src, co); if more < 0 { return -1; } found += more; },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { more = source_copies(kid, src, co); if more < 0 { return -1; } found += more; },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { more = source_copies(kid, src, co); if more < 0 { return -1; } found += more; },
+        NdInsert { items: kids } => for kid in kids { more = source_copies(kid, src, co); if more < 0 { return -1; } found += more; },
+        NdTuple { items: kids } => for kid in kids { more = source_copies(kid, src, co); if more < 0 { return -1; } found += more; },
+        NdParallel { arms: kids } => for kid in kids { more = source_copies(kid, src, co); if more < 0 { return -1; } found += more; },
+        NdSet { inner: sub } => { more = source_copies(sub, src, co); if more < 0 { return -1; } found += more; },
+        NdReturn { inner: sub } => { more = source_copies(sub, src, co); if more < 0 { return -1; } found += more; },
+        NdDrop { inner: sub } => { more = source_copies(sub, src, co); if more < 0 { return -1; } found += more; },
+        NdYield { inner: sub } => { more = source_copies(sub, src, co); if more < 0 { return -1; } found += more; },
+        NdTuplePut { inner: sub } => { more = source_copies(sub, src, co); if more < 0 { return -1; } found += more; },
+        NdIf { cond: when, t: yes, f: no } => { more = source_copies(when, src, co); if more < 0 { return -1; } found += more; more = source_copies(yes, src, co); if more < 0 { return -1; } found += more; more = source_copies(no, src, co); if more < 0 { return -1; } found += more; },
+        NdIter { create: made, next: walked, init: start } => { more = source_copies(made, src, co); if more < 0 { return -1; } found += more; more = source_copies(walked, src, co); if more < 0 { return -1; } found += more; more = source_copies(start, src, co); if more < 0 { return -1; } found += more; },
+        _ => {}
       }
     }
   }
@@ -601,14 +611,27 @@ fn refs_var(n: ir::Node, v: integer) -> boolean {
 }
 
 fn binds_var(n: ir::Node, v: integer) -> boolean {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return binds_var(inner, v); }, _ => {} }
+  match n {
     NdSet { var } => if var == v { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if binds_var(c, v) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if binds_var(kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if binds_var(kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if binds_var(kid, v) { return true; } },
+    NdSet { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdReturn { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdDrop { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdYield { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if binds_var(sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_var(when, v) { return true; } if binds_var(yes, v) { return true; } if binds_var(no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if binds_var(made, v) { return true; } if binds_var(walked, v) { return true; } if binds_var(start, v) { return true; } },
+    _ => {}
   }
   false
 }

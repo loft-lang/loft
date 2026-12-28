@@ -61,7 +61,7 @@ fn offset(elems: vector<ir::TypeT>, idx: integer, own: boolean) -> integer {
 pub fn linked_members(g: bgen::Gen, n: ir::Node, out: vector<integer>) {
   match bgen::unspan(n) {
     NdCall { def_nr, args } => {
-      if bgen::def_of(g, def_nr).name == "OpCreateStack" && len(args) > 0 {
+      if g.b.data.definitions[def_nr]!.name == "OpCreateStack" && len(args) > 0 {
         match bgen::unspan(args[0]!) {
           NdTupleGet { var, idx } => {
             elems = elems_of(bgen::var_of(g, var).type_def[0] ?? ir::TyVoid);

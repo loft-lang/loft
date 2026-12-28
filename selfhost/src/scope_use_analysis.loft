@@ -144,10 +144,10 @@ fn is_hook_release(o: Ops, v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
     NdCall { def_nr } => scope_fn::has(o.drops, def_nr),
     NdIf { t, f } => {
-      if scope_fn::unspan(t) is NdNull {
+      if scope_fn::is_null(t) {
         return is_hook_release(o, f);
       }
-      if scope_fn::unspan(f) is NdNull {
+      if scope_fn::is_null(f) {
         return is_hook_release(o, t);
       }
       false
@@ -208,7 +208,7 @@ fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
       match r {
         NdCall { def_nr, args } => if def_nr == o.get_field && len(args) > 0 {
           x = var_of(args[0]!);
-          if x >= 0 && scope_fn::unspan(args[0]!) is NdVar {
+          if x >= 0 && scope_fn::is_var(args[0]!) {
             u.def_vdb[v] = x;
           }
         },
@@ -248,7 +248,7 @@ fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
           if cc {
             rec = base_var(args[0]!, o.get_field);
             src = if len(args) > 1 { base_var(args[1]!, o.get_field) } else { -1 };
-            projection = len(args) > 1 && !(scope_fn::unspan(args[1]!) is NdVar);
+            projection = len(args) > 1 && !(scope_fn::is_var(args[1]!));
             u.construct_copy += [CopySite { dest: rec, src: src, end: u.pos, projection: projection }];
           }
         }
@@ -262,7 +262,7 @@ fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
       }
       if d == o.op_copy_record {
         src = if len(args) > 0 { base_var(args[0]!, o.get_field) } else { -1 };
-        projection = len(args) > 0 && !(scope_fn::unspan(args[0]!) is NdVar);
+        projection = len(args) > 0 && !(scope_fn::is_var(args[0]!));
         dest = if len(args) > 1 { base_var(args[1]!, o.get_field) } else { -1 };
         record = !(dest >= 0 && dest == src);
         c = !scope_fn::has(o.value_readers, d);
@@ -317,10 +317,23 @@ fn opaque(n: ir::Node) -> boolean {
   if n is NdCallRef || n is NdFnRef || n is NdFnRefDnr || n is NdYield || n is NdParallel {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if opaque(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if opaque(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if opaque(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if opaque(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdSet { inner: sub } => { if opaque(sub) { return true; } },
+    NdReturn { inner: sub } => { if opaque(sub) { return true; } },
+    NdDrop { inner: sub } => { if opaque(sub) { return true; } },
+    NdYield { inner: sub } => { if opaque(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if opaque(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if opaque(when) { return true; } if opaque(yes) { return true; } if opaque(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if opaque(made) { return true; } if opaque(walked) { return true; } if opaque(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -337,8 +350,23 @@ fn handed_vars(b: ir::Bundle, n: ir::Node, out: vector<boolean>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    handed_vars(b, c, out);
+  match n {
+    NdSpan { inner: sub } => { handed_vars(b, sub, out); },
+    NdCall { args: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { handed_vars(b, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { handed_vars(b, kid, out); },
+    NdInsert { items: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdTuple { items: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdSet { inner: sub } => { handed_vars(b, sub, out); },
+    NdReturn { inner: sub } => { handed_vars(b, sub, out); },
+    NdDrop { inner: sub } => { handed_vars(b, sub, out); },
+    NdYield { inner: sub } => { handed_vars(b, sub, out); },
+    NdTuplePut { inner: sub } => { handed_vars(b, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { handed_vars(b, when, out); handed_vars(b, yes, out); handed_vars(b, no, out); },
+    NdIter { create: made, next: walked, init: start } => { handed_vars(b, made, out); handed_vars(b, walked, out); handed_vars(b, start, out); },
+    _ => {}
   }
 }
 

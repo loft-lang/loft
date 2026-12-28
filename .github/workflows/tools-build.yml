@@ -239,18 +239,9 @@ jobs:
             [ "$attempt" = 3 ] || sleep 70
           done
           exit 1
-      - name: The programs changed since integration-ready
-        shell: bash
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          base=$(git rev-parse --verify -q origin/integration-ready || echo "$BEFORE")
-          pin=$(git show "$(git merge-base "$base" HEAD):tests/loft-suite.pin")
-          git -C loft-suite fetch -q --depth 1 origin "$pin"
-          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --changed "$base" \
-            --shard ${{ matrix.part }}/4 --timings-tsv times/changed.tsv
       # A program's part is a hash of its path, so a new cell moves no other program in or out.
       # The sample is shard 1/40 of the corpus; each part takes a quarter of it, shard 1+40K of 160.
+      # Only that the offered tools work: every program, the changed ones too, runs in ready-round.yml.
       - name: A fixed sample of the corpus
         run: |
           mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt

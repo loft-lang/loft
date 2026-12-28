@@ -12,8 +12,8 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use own;
-use opt_vr_leaves;
 use scope_backings;
 use scope_fn;
 use scope_capture_copy;
@@ -94,7 +94,7 @@ fn how_split(b: ir::Bundle, f: ir::Function, v: integer, per_loop: boolean, per_
   if is_fn(scope_fn::tp(f, v)) {
     return if per_loop { SPLIT_LOOP } else { SPLIT_NONE };
   }
-  if per_block && !scope_fn::is_compiler_generated(f, v) && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) { SPLIT_BLOCK } else { SPLIT_NONE }
+  if per_block && !scope_fn::is_compiler_generated(f, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v)) { SPLIT_BLOCK } else { SPLIT_NONE }
 }
 
 fn is_fn(t: ir::TypeT) -> boolean {
@@ -311,13 +311,13 @@ fn views_of_value(b: ir::Bundle, value: ir::Node, f: ir::Function) -> vector<int
 }
 
 fn find(n: ir::Node, f: ir::Function, around: vector<Around>, found: Found) {
-  u = scope_fn::unspan(n);
-  v = mentioned(u);
+  match n { NdSpan { inner } => { find(inner, f, around, found); return; }, _ => {} }
+  v = mentioned(n);
   split = if v >= 0 { found.split[v] ?? SPLIT_NONE } else { SPLIT_NONE };
   if split != SPLIT_NONE {
     m = Mention { within: [for a in around if a.is_loop || split == SPLIT_BLOCK { a.nr }], binds: false, leads: false, record: -1, backing: -1, reads: [], views: [], captured: false };
-    match u {
-      NdSet { inner } => if scope_fn::unspan(inner) is NdNull {
+    match n {
+      NdSet { inner } => if scope_fn::is_null(inner) {
         m.leads = true;
       } else {
         m.binds = true;
@@ -348,22 +348,36 @@ fn find(n: ir::Node, f: ir::Function, around: vector<Around>, found: Found) {
   }
   // `d = S { … }` is lowered to a `null` and the record's construction in place: that `null` is the
   // bind, where an author's `d = null` is none.
-  built = call_on(u, found.database, 0);
+  built = call_on(n, found.database, 0);
   for g in found.names {
     if g.v == built && len(g.mentions) > 0 && g.mentions[-1]!.leads {
       g.mentions[len(g.mentions) - 1].binds = true;
     }
   }
-  within = if is_scope(u) {
+  within = if is_scope(n) {
     found.scopes += 1;
-    around + [Around { nr: found.scopes, is_loop: u is NdLoop }]
+    around + [Around { nr: found.scopes, is_loop: n is NdLoop }]
   } else {
     around
   };
-  for c in scope_fn::children(u) {
-    find(c, f, within, found);
+  match n {
+    NdCall { args: kids } => for kid in kids { find(kid, f, within, found); },
+    NdCallRef { args: kids } => for kid in kids { find(kid, f, within, found); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(kid, f, within, found); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(kid, f, within, found); },
+    NdInsert { items: kids } => for kid in kids { find(kid, f, within, found); },
+    NdTuple { items: kids } => for kid in kids { find(kid, f, within, found); },
+    NdParallel { arms: kids } => for kid in kids { find(kid, f, within, found); },
+    NdSet { inner: sub } => { find(sub, f, within, found); },
+    NdReturn { inner: sub } => { find(sub, f, within, found); },
+    NdDrop { inner: sub } => { find(sub, f, within, found); },
+    NdYield { inner: sub } => { find(sub, f, within, found); },
+    NdTuplePut { inner: sub } => { find(sub, f, within, found); },
+    NdIf { cond: when, t: yes, f: no } => { find(when, f, within, found); find(yes, f, within, found); find(no, f, within, found); },
+    NdIter { create: made, next: walked, init: start } => { find(made, f, within, found); find(walked, f, within, found); find(start, f, within, found); },
+    _ => {}
   }
-  taken = call_on(u, found.capture, 2);
+  taken = call_on(n, found.capture, 2);
   for g in found.names {
     if g.v == taken && len(g.mentions) > 0 {
       g.mentions[len(g.mentions) - 1].captured = true;
