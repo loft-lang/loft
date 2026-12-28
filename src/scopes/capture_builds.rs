@@ -434,6 +434,10 @@ pub(crate) fn capture_build_backings(
     captures_rebound_in_a_loop(code, set_dbref, fn_closure, &mut out.rebound_in_loop);
     out.pass_confined = pass_confined_records(data, function, code);
     out.handed_host = super::capture_adoption::handed_host_records(data, function, code);
+    out.named_beside_a_call = super::mixed_names::frame_builds(data, function, code)
+        .into_iter()
+        .map(|(_, record)| record)
+        .collect();
     captures_built_conditionally(
         code,
         set_dbref,

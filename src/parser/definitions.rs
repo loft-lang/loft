@@ -9,17 +9,6 @@ use super::{
 use crate::data::AliasFact;
 use crate::variables::VarName;
 
-/// @PLN196 — the functions that load a store image, by key: a call of one is wrapped in the
-/// upgrade drain (`Parser::synth_upgrade_drain`).  By name in every source: `swap_world` is
-/// declared by the `engine_host` library, which `def_nr` (this source and the stdlib) does not
-/// search.
-pub(crate) const STORE_LOADS: [&str; 4] = [
-    "n_store_load",
-    "n_store_load_url",
-    "n_store_load_url_trusted",
-    "n_swap_world",
-];
-
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.
 ///
 /// Two halves, because they reach different arms.  A VISIBLE parameter is one the author wrote
@@ -1336,6 +1325,7 @@ impl Parser {
             d_nr = self.data.add_def(&type_name, pos, DefType::Enum);
         } else if self.first_pass && self.data.def_type(d_nr) == DefType::Unknown {
             self.data.definitions[d_nr as usize].def_type = DefType::Enum;
+            self.data.note_kind(d_nr);
             self.data.definitions[d_nr as usize].position = *self.lexer.pos();
             self.data.note_stub_adopted(d_nr);
         } else if self.first_pass {
@@ -5152,6 +5142,7 @@ impl Parser {
                 let unresolved_before = self.unresolved_names;
                 let unresolved_types_before = self.unresolved_types;
                 let unplaced_fields_before = self.unplaced_fields;
+                let fitted_names_before = self.fitted_names;
                 // Parsed as a VALUE (`Null`), not into the slot `Var(arguments.len())`: no variable
                 // occupies that number while the default is parsed, so a literal building
                 // "into" it met its own element temporary minted at the same number, and a
@@ -5273,6 +5264,8 @@ impl Parser {
                 // the read is in a body, which pass 2 reads with the layout.
                 let reads_a_field =
                     self.first_pass && self.unplaced_fields != unplaced_fields_before;
+                let names_a_fitted_function =
+                    self.first_pass && self.fitted_names != fitted_names_before;
                 let hoisted_in_pass_1 =
                     !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
                 // A default meeting a nullable narrow parameter takes the checked narrowing
@@ -5302,6 +5295,7 @@ impl Parser {
                     named_a_forward_reference
                         || typed_against_a_forward_declaration
                         || reads_a_field
+                        || names_a_fitted_function
                         || checked_narrow_in_pass_2
                         || unit_record_in_pass_2
                         || !default_replayable_in_place(&t, site)
@@ -10695,31 +10689,8 @@ impl Parser {
         }
     }
 
-    /// @PLN196 — the name of the function that fills field `a_nr` of `d_nr` with its default, for a
-    /// store upgrade: `__fill_<Struct>__<field>`, `__fill_<Enum>_<Variant>__<field>`, called by name
-    /// through the host API (`n_` is the key every plain function is registered under).
-    #[must_use]
-    pub fn upgrade_fill_name(data: &crate::data::Data, d_nr: u32, a_nr: usize) -> String {
-        let clean = |s: &str| -> String {
-            s.chars()
-                .map(|c| if c.is_alphanumeric() { c } else { '_' })
-                .collect()
-        };
-        let def = data.def(d_nr);
-        let owner = if def.def_type() == DefType::EnumValue {
-            format!("{}_", clean(data.def(def.parent).name()))
-        } else {
-            String::new()
-        };
-        format!(
-            "__fill_{owner}{}__{}",
-            clean(def.name()),
-            clean(&def.attributes()[a_nr].name)
-        )
-    }
-
-    /// Every upgrade fill function ([`Parser::upgrade_fill_name`]) and routine wrapper
-    /// ([`Parser::upgrade_routine_name`]) the program holds.  Only the upgrade drain calls one,
+    /// Every upgrade fill function ([`crate::upgrade_names::fill_name`]) and routine wrapper
+    /// ([`crate::upgrade_names::routine_name`]) the program holds.  Only the upgrade drain calls one,
     /// and the drain is the program's (@PLN249 B10: the link unit), so a per-file build writes
     /// each with the file that declares its struct or its routine.
     #[must_use]
@@ -10730,7 +10701,7 @@ impl Parser {
                 continue;
             }
             for a_nr in 0..data.def(d_nr).attributes().len() {
-                let name = Self::upgrade_fill_name(data, d_nr, a_nr);
+                let name = crate::upgrade_names::fill_name(data, d_nr, a_nr);
                 let f = data.def_nr(&format!("n_{name}"));
                 if f != u32::MAX {
                     out.push(f);
@@ -10738,7 +10709,10 @@ impl Parser {
             }
         }
         for r in Self::upgrade_routine_defs(data) {
-            let f = data.def_nr(&format!("n_{}", Self::upgrade_routine_name(data, r.item)));
+            let f = data.def_nr(&format!(
+                "n_{}",
+                crate::upgrade_names::routine_name(data, r.item)
+            ));
             if f != u32::MAX {
                 out.push(f);
             }
@@ -10780,7 +10754,7 @@ impl Parser {
 
     /// One fill function — see [`Self::synth_upgrade_fills`].
     fn synth_upgrade_fill(&mut self, d_nr: u32, a_nr: usize) {
-        let name = Self::upgrade_fill_name(&self.data, d_nr, a_nr);
+        let name = crate::upgrade_names::fill_name(&self.data, d_nr, a_nr);
         let key = format!("n_{name}");
         if self.data.def_nr(&key) != u32::MAX {
             return;
@@ -10897,27 +10871,14 @@ impl Parser {
                     crate::database::Routine {
                         old: kt(r.old),
                         version: kt(r.version),
-                        name: Self::upgrade_routine_name(data, r.item),
+                        name: crate::upgrade_names::routine_name(data, r.item),
                     },
                 )
             })
             .collect()
     }
 
-    /// The function an `upgrade` routine for struct `item` is called through:
-    /// `__upgrade_<Struct>`, by name through the host API as a fill function is.
-    #[must_use]
-    pub fn upgrade_routine_name(data: &crate::data::Data, item: u32) -> String {
-        let clean: String = data
-            .def(item)
-            .name()
-            .chars()
-            .map(|c| if c.is_alphanumeric() { c } else { '_' })
-            .collect();
-        format!("__upgrade_{clean}")
-    }
-
-    /// Give each `upgrade` routine its wrapper ([`Self::upgrade_routine_name`]), which takes
+    /// Give each `upgrade` routine its wrapper ([`crate::upgrade_names::routine_name`]), which takes
     /// the three records as the drain and the host hand them over and calls the routine.
     pub(crate) fn synth_upgrade_routines(&mut self) {
         for r in Self::upgrade_routine_defs(&self.data) {
@@ -10926,7 +10887,7 @@ impl Parser {
     }
 
     fn synth_upgrade_routine(&mut self, r: &UpgradeRoutineDef) {
-        let name = Self::upgrade_routine_name(&self.data, r.item);
+        let name = crate::upgrade_names::routine_name(&self.data, r.item);
         let key = format!("n_{name}");
         if self.data.def_nr(&key) != u32::MAX {
             return;
@@ -11001,7 +10962,7 @@ impl Parser {
         let loads: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| {
                 self.data.def_type(d) == DefType::Function
-                    && STORE_LOADS.contains(&self.data.def(d).name())
+                    && crate::upgrade_names::STORE_LOADS.contains(&self.data.def(d).name())
             })
             .collect();
         if loads.is_empty() {
@@ -11122,7 +11083,7 @@ impl Parser {
         for r in Self::upgrade_routine_defs(&self.data) {
             let wrapper = self.data.def_nr(&format!(
                 "n_{}",
-                Self::upgrade_routine_name(&self.data, r.item)
+                crate::upgrade_names::routine_name(&self.data, r.item)
             ));
             let key = crate::database::routine_key(self.data.def(r.item).known_type());
             let lit = i32::try_from(key).map_or(Value::Long(key), Value::Int);
@@ -11177,7 +11138,7 @@ impl Parser {
             for a_nr in 0..self.data.def(d_nr).attributes().len() {
                 let fill = self.data.def_nr(&format!(
                     "n_{}",
-                    Self::upgrade_fill_name(&self.data, d_nr, a_nr)
+                    crate::upgrade_names::fill_name(&self.data, d_nr, a_nr)
                 ));
                 let name = &self.data.def(d_nr).attributes()[a_nr].name;
                 if fill == u32::MAX {

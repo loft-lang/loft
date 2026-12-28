@@ -490,6 +490,8 @@ pub fn run_test(p: const Plan, t: const Test, tool: text, force: boolean) -> Out
 
 // `loft check` in a project: the build, and then the declared tests, whether or not it went well.
 pub fn check(p: const Plan, asked: const vector<text>, entry: text, tool: text, force: boolean) -> boolean {
+  // What it starts only looks at the project: no library is recorded in its lock.
+  crt::set_env("LOFT_NO_LOCK_WRITE", "1");
   built = build(p, asked, entry, tool, force, false);
   if len(p.tests) == 0 { return built; }
   eprintln("loft check: running {len(p.tests)} declared test(s) …");

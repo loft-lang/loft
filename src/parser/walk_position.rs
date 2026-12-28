@@ -538,6 +538,7 @@ impl Parser {
         let one = |s: &PlaceStep| ReplacePlace {
             root: pa.root,
             steps: vec![s.clone()],
+            binds_link: false,
         };
         if one(sa).replaces(&one(sb), &self.database) || one(sb).replaces(&one(sa), &self.database)
         {
@@ -546,6 +547,7 @@ impl Parser {
         let record = ReplacePlace {
             root: pa.root,
             steps: pa.steps[..k].to_vec(),
+            binds_link: false,
         };
         self.place_types_in(vars, &record)
             .is_some_and(|tps| !tps.is_empty() && tps.iter().all(|t| self.is_plain_struct(t)))
@@ -971,6 +973,7 @@ impl Parser {
                                 Some(ReplacePlace {
                                     root,
                                     steps: self.steps_of(steps),
+                                    binds_link: false,
                                 })
                             })
                             .collect();
@@ -1281,6 +1284,7 @@ impl Parser {
                 let pl = ReplacePlace {
                     root: self_var,
                     steps: Vec::new(),
+                    binds_link: false,
                 };
                 record_param_or_capture_effect(
                     d_nr,
@@ -4302,6 +4306,7 @@ impl PlaceSuffixExt for ReplacePlace {
         ReplacePlace {
             root: self.root,
             steps,
+            binds_link: self.binds_link,
         }
     }
 }

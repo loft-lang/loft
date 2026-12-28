@@ -469,14 +469,17 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         }
       } else if in_ad is TyOptional && el_types::struct_enum_def(el_types::base(in_ad)) >= 0 && (x.tp is TyNull || match el_types::base(x.tp) { TyReference { n: vn } => el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == el_types::struct_enum_def(el_types::base(in_ad)), _ => false }) {
       } else if (el_convert::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && el_types::is_equal(e, el_types::without_deps(el_types::base(in_ad)), el_types::without_deps(el_types::base(x.tp))) {
-        if !e.first_pass && x.tp is TyOptional && !(in_ad is TyOptional) {
+        if !e.first_pass && el_types::peel_link(x.tp) is TyOptional && !(in_ad is TyOptional) {
           ew_fv = "element {it#index} of this vector literal";
           ecure_fv = el_convert::null_cure(e, vars, x.code, ew_fv, el_convert::source_type_name(e, el_types::base(x.tp)), false);
           _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_ad, ew_fv, e.at, cure_for: ecure_fv, never_error: true);
         }
         x = ex(x.code, in_ad);
       } else {
+        prev_nwhat_fv = e.nstore_what;
+        e.nstore_what = "element {it#index} of this vector literal";
         fcx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_ad) ?? ir::NdNull };
+        e.nstore_what = prev_nwhat_fv;
         if !e.first_pass && el_ir::is_null(fcx) {
           el::refuse(e, "a vector item of another type than the field's: {display_type_name(e, inner)} then {display_type_name(e, x.tp)}");
           return null;
@@ -2575,7 +2578,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
 // `Parser::parse_var` for the name a binding writes: on the first pass a name that is not a
 // local yet becomes one, untyped (`create_var`); a known local counts a use; on the second
 // pass the assignment marks it defined.
-pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
+pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text, made: boolean = false) -> integer {
   // `_` is a slot of its own at each assignment (`_discard_N`), so one discard takes any type
   // and no `_` is ever read back (loft#795).  Any other binding name makes a local whatever
   // function, the standard library's or a library's, shares the word: values and functions
@@ -2586,19 +2589,22 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
     el_vars::in_use(vars, d, true);
     return d;
   }
-  v = el_vars::var(vars, name);
+  kind = el_vars::node_kind(made);
+  v = el_vars::var(vars, name, kind);
   if v < 0 {
     if !e.first_pass {
       el::refuse(e, "a binding the first pass did not see");
       return -1;
     }
-    v = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 }, el_vars::Written);
-    el_vars::mark_user_named(vars, v, "parse_var_inner");
+    v = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 }, kind);
+    if !made {
+      el_vars::mark_user_named(vars, v, "parse_var_inner");
+    }
     return v;
   }
   // (Only where the variable IS the name written — a match binding's `_mv_n_1`, a rebound
   // capture's `n#1` stay the compiler's.)
-  if el_vars::name_of(vars, v) == name {
+  if !made && el_vars::name_of(vars, v) == name {
     el_vars::mark_user_named(vars, v, "parse_var_inner");
   }
   el_vars::in_use(vars, v, true);

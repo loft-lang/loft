@@ -15,6 +15,7 @@ use ir;
 use el_ir;
 use cgen::(Cx);
 use loop_shape;
+use cgen_types;
 use cgen_win;
 use cgen_lazy;
 use cgen_apart;
@@ -87,10 +88,30 @@ fn reads_any(node: ir::Node, v: integer, others: vector<integer>) -> boolean {
   hit[0]!
 }
 
+// Can the text `dest` names be absent: a `text?`, a link to one, the return buffer a `text?` local
+// became, or such a member of a tuple (`Function::may_be_absent`)?
+fn dest_may_be_absent(x: Cx, w: W, dest: ir::Node) -> boolean {
+  vars = x.b.data.definitions[w.index]!.variables.variables;
+  match loop_shape::unspan(dest) {
+    NdVar { n } => {
+      match vars[n]!.type_def[0] ?? ir::TyVoid {
+        TyOptional => true,
+        TyRefVar { inner } => inner is TyOptional || vars[n]!.nullable_buffer,
+        _ => vars[n]!.nullable_buffer,
+      }
+    },
+    NdTupleGet { var, idx } => match cgen_types::base(vars[var]!.type_def[0] ?? ir::TyVoid) {
+      TyTuple { elems } => idx >= len(elems) || elems[idx]! is TyOptional,
+      _ => true,
+    },
+    _ => false,
+  }
+}
+
 // `format_into_dest`: `@FR-R-FormatAppend` at emission — `dest += "{…}"` whose formatted value
 // is a block `{ w = ""; writes…; w }`: the writes go straight into `dest`, the work text never
-// filled.  Answers whether it wrote
-// the statement.
+// filled.  Answers whether it wrote the statement.  Not into a `dest` that may be absent, which
+// only the append of the whole value leaves absent (loft#3310).
 fn format_into_dest(x: Cx, w: W, dest: ir::Node, val: ir::Node, ind: integer) -> boolean {
   if (env_variable("LOFT_NO_FORMAT_INTO") ?? "0") != "0" {
     return false;
@@ -111,6 +132,9 @@ fn format_into_dest(x: Cx, w: W, dest: ir::Node, val: ir::Node, ind: integer) ->
     _ => false,
   };
   if !cleared {
+    return false;
+  }
+  if dest_may_be_absent(x, w, dest) {
     return false;
   }
   dest_vars: vector<integer> = [];

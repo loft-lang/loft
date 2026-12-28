@@ -114,7 +114,10 @@ use sha2::{Digest, Sha256};
 /// 28 — a program manifest names the places its `use`s looked at (`seen`).
 ///
 /// 29 — a field's row says whether the program computes its default (`computed` at byte 42).
-const CACHE_FORMAT_VERSION: u8 = 29;
+///
+/// 30 — `Variable` carries `nullable_buffer` (loft#3310): a warm load without it wrote a format's
+/// parts into an absent text, which made a text of the value alone.
+const CACHE_FORMAT_VERSION: u8 = 30;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

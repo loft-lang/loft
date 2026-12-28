@@ -1496,6 +1496,11 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         sp_text -= 1;
         crt::refill_text(ints[sp_int] ?? 65535, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, op.a, texts[sp_text]);
       }
+      AppendFieldText => {
+        sp_int -= 3;
+        sp_text -= 1;
+        crt::append_field_text(ints[sp_int] ?? 65535, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, op.a, texts[sp_text], op.b == 1);
+      }
       // The null tests, as the C generator writes them: no store, and no record.
       RefIsNull => {
         sp_int -= 3;

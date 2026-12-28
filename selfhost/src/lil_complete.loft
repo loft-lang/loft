@@ -1,0 +1,47 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F49 — what the word under the cursor of an interactive session can be.
+
+// What may follow the `.` behind `name`: a variable's fields and methods, an enum's variants.
+pub struct Members { pub name: text, pub all: vector<text> }
+
+pub struct Names {
+  pub names: vector<text>,
+  pub members: vector<Members>,
+}
+
+pub struct Word {
+  // The byte the word starts at.
+  pub from: integer,
+  pub all: vector<text>,
+}
+
+const COMMANDS = ["api", "break", "bytecode", "doc", "features", "fns", "help", "libs", "ops", "quit", "reset", "slots", "trace", "type", "vars"];
+
+fn in_word(c: integer) -> boolean { c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c >= 128 }
+
+fn word_before(t: text, at: integer) -> integer {
+  i = at;
+  #decreases i
+  while i > 0 && in_word(t.byte_at(i - 1)) { i -= 1; }
+  i
+}
+
+fn starting(all: const vector<text>, with: text) -> vector<text> { [for a in all if a.starts_with(with) { a }] }
+
+// A command behind the `:` of a line; behind a `.` the members of the name before it, and nothing when
+// that is not a name or not known; any other word a name.  No word is no question, but for the `.`.
+pub fn word_at(m: const Names, line: text, at: integer) -> Word {
+  head = line[0..at];
+  from = word_before(head, at);
+  part = head[from..at];
+  if from == 1 && head.starts_with(":") { return Word { from: 1, all: starting(COMMANDS, part) }; }
+  if from > 0 && head.byte_at(from - 1) == 46 {
+    name = head[word_before(head, from - 1)..from - 1];
+    for x in m.members { if x.name == name { return Word { from: from, all: starting(x.all, part) }; } }
+    return Word { from: from, all: [] };
+  }
+  Word { from: from, all: if part == "" { [] } else { starting(m.names, part) } }
+}

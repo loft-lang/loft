@@ -194,6 +194,20 @@ first bisect step for a store released twice, or cleared under another owner, ou
 branch's literal arm.  The store timeline (`LOFT_STORES=timeline`, more frees than
 allocations) and `LOFT_STRICT_STORES=1` are the falsifiers.
 
+**A displaced free asks the container its new value is read from (`@FR-O-Owner`, default-ON,
+the interpreter's pre-`Set` free):** where an owning local is bound to a projection, the free of
+the store it held spares the container's own.  **`LOFT_NO_DISPLACED_WITNESS=1`** makes the free
+unconditional; it is the first bisect step for a leak or a use after free at such a local.
+No program is known that needs it: the local it was written for owns a copy now.
+The search, so that a removal can be judged without repeating it: `loft introspect` with the
+switch on and off, `LOFT_NO_BUFFER_DETACH=1` set, over the suite's rules and attic and
+`tests/scripts` (4149 programs, without the expected refusals and the `#native` ones; `lib/`
+not read) differs in 35, and `LOFT_STRICT_STORES=1 loft --interpret` reports no use after free
+in any of them with either or both defences off.  In the three whose bytecode was read, the
+local takes a copy into a fresh store.  Of 43 shapes written for it, five carry the witness and
+none needs it.  Two of them, and `tests/scripts/1523-…`, do report on a build whose
+releases still read a rebuilt store, so the method finds the defect where it is.
+
 **A reduction loop as one kernel call (@PLN180 § Kernels, `@FR-R-BoundedNest`'s reduction
 clause, default-ON, both backends, scope pass):** `acc = acc + v[i]` over `0..v.len()` of an
 integer vector — the stdlib `sum` over integers — is one call of the loop kernel
@@ -245,6 +259,10 @@ recursion written as a loop, and the way to see the `MAX_CALL_DEPTH` cliff it re
 **`LOFT_TAIL_JUMP_SKIPS_BLOCK=1`** leaves off that jump what the block around the call releases
 after it writes the result, so each pass leaks it (the bisect step for a recursion that answers a
 text and grows);
+**`LOFT_TAIL_CALL_IN_NAMED_BUFFER=1`** writes a tail self-call's text straight into the author's own
+local that a `return` made the result's buffer, where the jump cannot tell it from a written bind,
+so the call stays one (the bisect step for a wrong text out of a recursion that also returns a
+local);
 **`LOFT_TRACE_INLINE_LEAF=1`** names every inlined call, every declined leaf
 and every reduction, per function.
 

@@ -36,6 +36,8 @@ pub struct World {
   pub layouts: vector<ir_vr_shape::Layout>,
   pub cands: vector<Callee>,
   pub params: vector<integer>,
+  // Has definition `d` a row in `params`?  (The pass only takes rows away.)
+  pub received: vector<boolean>,
   pub lendable: vector<integer>,
   // `World::value_locals`: per function asked, its value locals (key per variable, -1 none).
   pub vl_d: vector<integer>,
@@ -86,7 +88,27 @@ pub fn cand(w: World, d: integer) -> integer {
 
 // The key parameter `(d, idx)` is received as, -1 none.
 pub fn param_key(w: World, d: integer, idx: integer) -> integer {
-  triple_get(w.params, d, idx)
+  if w.received[d] ?? false { triple_get(w.params, d, idx) } else { -1 }
+}
+
+// `triple_get` of a table whose rows stand in the order of their definitions, as the lendable
+// parameters do: found by halving.
+pub fn sorted_triple_get(t: vector<integer>, d: integer, idx: integer) -> integer {
+  low = 0;
+  high = len(t) / 3;
+  #decreases high - low
+  while low < high {
+    mid = (low + high) / 2;
+    if t[mid * 3]! < d { low = mid + 1; } else { high = mid; }
+  }
+  #decreases len(t) / 3 - low
+  while low < len(t) / 3 && t[low * 3]! == d {
+    if t[low * 3 + 1]! == idx {
+      return t[low * 3 + 2]!;
+    }
+    low += 1;
+  }
+  -1
 }
 
 pub fn triple_get(t: vector<integer>, d: integer, idx: integer) -> integer {
@@ -526,35 +548,24 @@ fn scan_args(b: ir::Bundle, d: integer, a: vector<ir::Node>, upto: integer, w: W
     if i >= upto {
       break;
     }
+    v = ir_vr_shape::var_of(x);
     if param_key(w, d, i) >= 0 {
-      u = scope_fn::unspan(x);
-      match u {
-        NdVar { n: v } => {
-          s.h_x += [v];
-          s.h_d += [d];
-          s.h_i += [i];
-          continue;
-        },
-        _ => {}
+      if v >= 0 {
+        s.h_x += [v];
+        s.h_d += [d];
+        s.h_i += [i];
+        continue;
       }
       if !ir_vr_shape::pure_place(x, w.ops) || len(ir_vr_shape::place_of(x, w.ops)) == 0 {
         add_pair(s.unserved, d, i);
       } else {
         s.reads_place = true;
       }
-    } else {
-      u = scope_fn::unspan(x);
-      match u {
-        NdVar { n: v } => {
-          if triple_get(w.lendable, d, i) >= 0 {
-            s.l_x += [v];
-            s.l_d += [d];
-            s.l_i += [i];
-            continue;
-          }
-        },
-        _ => {}
-      }
+    } else if v >= 0 && sorted_triple_get(w.lendable, d, i) >= 0 {
+      s.l_x += [v];
+      s.l_d += [d];
+      s.l_i += [i];
+      continue;
     }
     scan(b, x, false, w, s);
   }
@@ -602,9 +613,9 @@ fn tuple_var(n: ir::Node) -> integer {
 #long "inherited"
 fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
   ops = w.ops;
-  u = scope_fn::unspan(n);
+  match n { NdSpan { inner } => { scan(b, inner, stmt, w, s); return; }, _ => {} }
   if s.own_buf >= 0 {
-    lit = ir_vr_shape::literal(b, u, s.own_buf, layout(w, s.own_rec), ops);
+    lit = ir_vr_shape::literal(b, n, s.own_buf, layout(w, s.own_rec), ops);
     if lit != null {
       for part in lit!.parts {
         match part {
@@ -615,7 +626,7 @@ fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
                 NdIf { cond, t, f } => {
                   c = scope_fn::unspan(cond);
                   ca = ir_vr_shape::args(c);
-                  if ir_vr_shape::call_of(c, ops.bool_from_ref) && len(ca) == 1 && scope_fn::unspan(ca[0]!) is NdVar {
+                  if ir_vr_shape::call_of(c, ops.bool_from_ref) && len(ca) == 1 && scope_fn::is_var(ca[0]!) {
                     scan(b, t, false, w, s);
                     scan(b, f, false, w, s);
                     copy_arm = true;
@@ -641,7 +652,7 @@ fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
       return;
     }
   }
-  match u {
+  match n {
     NdSet { var: v, inner } => {
       iu = scope_fn::unspan(inner);
       match iu {
@@ -671,7 +682,7 @@ fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
       }
       if stmt && ir_vr_shape::call_of(iu, ops.ref_alias) {
         a = ir_vr_shape::args(iu);
-        if len(a) == 1 && scope_fn::unspan(a[0]!) is NdVar {
+        if len(a) == 1 && scope_fn::is_var(a[0]!) {
           s.al_w += [v];
           s.al_b += [ir_vr_shape::var_of(a[0]!)];
           return;
@@ -682,7 +693,7 @@ fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
     },
     NdCall { def_nr: op, args: a } => {
       if op == ops.get_field {
-        p = ir_vr_shape::place_of(u, ops);
+        p = ir_vr_shape::place_of(n, ops);
         if len(p) == 2 {
           s.r_v += [p[0]!];
           s.r_off += [p[1]!];
@@ -712,11 +723,11 @@ fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
           return;
         }
       }
-      if stmt && op == ops.free_ref && len(a) == 1 && scope_fn::unspan(a[0]!) is NdVar {
+      if stmt && op == ops.free_ref && len(a) == 1 && scope_fn::is_var(a[0]!) {
         ir_vr_shape::add(s.frees, ir_vr_shape::var_of(a[0]!));
         return;
       }
-      if stmt && op == ops.free_if_distinct && len(a) == 2 && scope_fn::unspan(a[0]!) is NdVar && scope_fn::unspan(a[1]!) is NdVar {
+      if stmt && op == ops.free_if_distinct && len(a) == 2 && scope_fn::is_var(a[0]!) && scope_fn::is_var(a[1]!) {
         fa = ir_vr_shape::var_of(a[0]!);
         fb = ir_vr_shape::var_of(a[1]!);
         if (s.own_buf >= 0 && s.own_buf == fb) || scope_fn::has(s.own_results, fb) {
@@ -727,13 +738,13 @@ fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
         }
         return;
       }
-      if stmt && op == ops.copy_record && len(a) == 3 && ir_vr_shape::raw_int(a[2]!) != null && scope_fn::unspan(a[0]!) is NdVar {
+      if stmt && op == ops.copy_record && len(a) == 3 && ir_vr_shape::raw_int(a[2]!) != null && scope_fn::is_var(a[0]!) {
         s.cp_v += [ir_vr_shape::var_of(a[0]!)];
         s.cp_tp += [ir_vr_shape::raw_int(a[2]!)! & ir_vr_shape::COPY_TP_MASK];
         scan(b, a[1]!, false, w, s);
         return;
       }
-      if (op == ops.bool_from_ref || op == ops.ref_is_null) && len(a) == 1 && scope_fn::unspan(a[0]!) is NdVar {
+      if (op == ops.bool_from_ref || op == ops.ref_is_null) && len(a) == 1 && scope_fn::is_var(a[0]!) {
         s.tests += [ir_vr_shape::var_of(a[0]!)];
         return;
       }
@@ -760,36 +771,50 @@ fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
       }
     },
     _ => {
-      if stmt && u is NdIf {
-        pc = ir_vr_shape::place_copy(u, ops);
+      if stmt && n is NdIf {
+        pc = ir_vr_shape::place_copy(n, ops);
         if len(pc) == 2 {
           s.pb_x += [pc[0]!];
           s.pb_p += [pc[1]!];
           return;
         }
-        cond = match u { NdIf { cond: c } => scope_fn::unspan(c), _ => ir::NdNull };
+        cond = match n { NdIf { cond: c } => scope_fn::unspan(c), _ => ir::NdNull };
         ca = ir_vr_shape::args(cond);
         if cond is NdCall && len(ca) > 0 {
           bv = match scope_fn::unspan(ca[0]!) { NdVar { n: x } => x, _ => -1 };
-          if bv >= 0 && ir_vr_shape::is_buffer_guard(u, bv, ops) {
+          if bv >= 0 && ir_vr_shape::is_buffer_guard(n, bv, ops) {
             s.guards += [bv];
             return;
           }
         }
         if ir_vr_shape::call_of(cond, ops.ref_is_null) && len(ca) == 1 {
           r = match ca[0]! { NdVar { n: x } => x, _ => -1 };
-          if r >= 0 && ir_vr_shape::is_header(u, r, ops) {
+          if r >= 0 && ir_vr_shape::is_header(n, r, ops) {
             s.mints += [r];
             return;
           }
         }
       }
-      x = tuple_var(u);
+      x = tuple_var(n);
       if x >= 0 {
         ir_vr_shape::add(s.other, x);
       }
-      for c in scope_fn::children(u) {
-        scan(b, c, false, w, s);
+      match n {
+        NdCall { args: kids } => for kid in kids { scan(b, kid, false, w, s); },
+        NdCallRef { args: kids } => for kid in kids { scan(b, kid, false, w, s); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { scan(b, kid, false, w, s); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { scan(b, kid, false, w, s); },
+        NdInsert { items: kids } => for kid in kids { scan(b, kid, false, w, s); },
+        NdTuple { items: kids } => for kid in kids { scan(b, kid, false, w, s); },
+        NdParallel { arms: kids } => for kid in kids { scan(b, kid, false, w, s); },
+        NdSet { inner: sub } => { scan(b, sub, false, w, s); },
+        NdReturn { inner: sub } => { scan(b, sub, false, w, s); },
+        NdDrop { inner: sub } => { scan(b, sub, false, w, s); },
+        NdYield { inner: sub } => { scan(b, sub, false, w, s); },
+        NdTuplePut { inner: sub } => { scan(b, sub, false, w, s); },
+        NdIf { cond: when, t: yes, f: no } => { scan(b, when, false, w, s); scan(b, yes, false, w, s); scan(b, no, false, w, s); },
+        NdIter { create: made, next: walked, init: start } => { scan(b, made, false, w, s); scan(b, walked, false, w, s); scan(b, start, false, w, s); },
+        _ => {}
       }
     }
   }
@@ -1213,7 +1238,7 @@ fn lent_unserved(w: World, s: Scan, l: integer, record: integer) -> boolean {
       continue;
     }
     i = x#index;
-    if triple_get(w.lendable, s.l_d[i]!, s.l_i[i]!) != ir_vr_shape::rec_of(record) || scope_fn::has(s.returns, l) || ir_vr_shape::has_views(layout(w, record)) {
+    if sorted_triple_get(w.lendable, s.l_d[i]!, s.l_i[i]!) != ir_vr_shape::rec_of(record) || scope_fn::has(s.returns, l) || ir_vr_shape::has_views(layout(w, record)) {
       return true;
     }
   }

@@ -1,0 +1,200 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — the components loft ships beside its program (@PLN205): prebuilt shared libraries behind a
+// package's `[native] component = "<name>"`, such as `libloft_net`, the C behind the web, server and ssh
+// libraries.  Here is where one is looked for, how one is opened for an interpreted program, and how
+// `loft-components` builds one: the C runtime's own HTTP, WebSocket, TLS and SSH code, the text a
+// compiled program pastes, so the two cannot drift apart.  A run never builds one.
+//
+// A library is taken only from a directory whose stamp (`STAMP`) is the hash of this loft's own
+// `loft_ffi.h`: the calls are made by that header.
+use ir;
+use component_rows;
+use opt_names;
+use crt;
+use lil_shim;
+use lil_tls;
+
+STAMP = ".loft-ffi-abi";
+
+// The components loft knows how to build.
+pub const NAMES = ["net"];
+
+// The runtime's sources of `libloft_net`, its own file first.
+NET = ["components/net.c", "loft_os.h", "loft_width.h", "loft_cc.h", "loft_cx.h", "loft_text.h", "loft_sock.h", "loft_https.h", "loft_web.h", "loft_server.h", "loft_ssh.h"];
+
+// What a component exports, where the linker is told each (macOS).
+EXPORTED = ["n_*", "loft_register_*", "loft_cx_*"];
+
+pub fn file_name(name: text) -> text { lil_shim::library_file("loft_{name}") }
+
+// The directory beside the one this program lies in: where an installation or a build keeps the components.
+fn prefix() -> text { program_directory().dir() }
+
+fn listed(variable: text) -> vector<text> {
+  [for d in (env_variable(variable) ?? "").split(if crt::windows() { ';' } else { ':' }) if d != "" { d }]
+}
+
+// Where a component is looked for, in order: `LOFT_COMPONENTS`, the installed prefix, a build's own
+// directory, and `components/` in every directory a compiled program looks for its libraries in.
+pub fn dirs() -> vector<text> {
+  out = listed("LOFT_COMPONENTS") + ["{prefix()}/lib/loft/components", "{prefix()}/components"];
+  for d in listed("LOFT_LIB_PATH") { out += ["{d}/components"]; }
+  out += ["{program_directory()}/components"];
+  home = env_variable("LOFT_HOME") ?? env_variable("HOME") ?? env_variable("USERPROFILE") ?? "";
+  if home != "" { out += ["{home}/.loft/lib/components"]; }
+  out + ["/usr/local/lib/loft/components"]
+}
+
+// What the calls of a component are made by, "" where the header cannot be read.
+fn abi(runtime_dir: text) -> text {
+  header = file("{lil_shim::abi_dir(runtime_dir)}/loft_ffi.h").content() ?? return "";
+  lil_shim::key_of([header])
+}
+
+// The library of component `name`, "" where no directory holds one that takes this loft's calls.
+pub fn path(name: text) -> text {
+  own = abi(lil_shim::runtime_dir());
+  for d in dirs() {
+    at = "{d}/{file_name(name)}";
+    if exists(at) && own != "" && (file("{d}/{STAMP}").content() ?? "") == own { return at; }
+  }
+  ""
+}
+
+pub fn missing(name: text) -> text {
+  "loft's component `{name}` ({file_name(name)}) is not installed: looked in {dirs().join(", ")}"
+}
+
+// Fill in the row at `at` of the program's C libraries: the library that serves it, or why none does.
+pub fn resolve(b: ir::Bundle, at: integer) {
+  name = b.c_libraries[at]!.name;
+  found = path(name);
+  b.c_libraries[at].shipped = found;
+  b.c_libraries[at].variants = if found == "" { missing(name) } else { "" };
+}
+
+// Give the interpreter the C of program `b` (`lil_shim::load`) and the components its packages name.
+// A component that is missing stops the program that calls it before it starts, and no other.
+pub fn load(b: ir::Bundle) -> text {
+  why = lil_shim::load(b);
+  if why != "" { return why; }
+  lost = false;
+  for i in 0..len(b.c_libraries) {
+    if component_rows::is_row(b.c_libraries[i]!) {
+      resolve(b, i);
+      row = b.c_libraries[i]!;
+      crt::component(row.name, row.shipped, row.variants);
+      lost = lost || row.shipped == "";
+    }
+  }
+  if lost { refusal(b) } else { "" }
+}
+
+// What `main` calls that nothing implements, "" for nothing.
+fn refusal(b: ir::Bundle) -> text {
+  roots = [for d in b.data.definitions if d.name == "n_main" { d#index }];
+  if len(roots) == 0 { return ""; }
+  reached = opt_names::reachable_functions(b, roots);
+  whys: vector<text> = [];
+  calls: vector<text> = [];
+  for d in b.data.definitions {
+    at = if reached[d#index] ?? false { component_rows::row_of(b, d#index) } else { -1 };
+    if at >= 0 && b.c_libraries[at]!.shipped == "" {
+      calls += ["`{if d.native.starts_with("n_") { d.native[2..] } else { d.native }}`"];
+      why = b.c_libraries[at]!.variants;
+      if !whys.contains(why) { whys += [why]; }
+    }
+  }
+  if len(calls) == 0 { return ""; }
+  "{whys.join("; ")}\nloft: this program calls {calls.join(", ")} with no implementation.  Refusing to start rather than stop partway through."
+}
+
+// `loft-components`: build component `name` into `out_dir`, or keep the one there that was made from the same.
+// "" when it is there, else why not.
+pub fn build(name: text, out_dir: text) -> text {
+  if !NAMES.contains(name) { return "no component `{name}` (known: {NAMES.join(", ")})"; }
+  runtime = lil_shim::runtime_dir();
+  own = abi(runtime);
+  cc = lil_shim::compiler();
+  if own == "" { return "component `{name}`: the C runtime's sources are not at {runtime}"; }
+  if cc == "" { return "component `{name}` needs a C compiler, and there is none (set LOFT_CC or CC)"; }
+  why = "";
+  tls = lil_tls::ensure_archive(runtime, cc, why);
+  if tls == "" { return "component `{name}`: the TLS client did not build: {why}"; }
+  lib = file_name(name);
+  parts = [cc, lil_shim::identity(cc), tls, own] + EXPORTED;
+  for s in NET {
+    parts += [s, file("{runtime}/{s}").content() ?? return "component `{name}`: cannot read {runtime}/{s}"];
+  }
+  key = lil_shim::key_of(parts);
+  current = exists("{out_dir}/{lib}") && (file("{out_dir}/.{lib}.key").content() ?? "") == key;
+  if current && (file("{out_dir}/{STAMP}").content() ?? "") == own { return ""; }
+  // Made in a directory of its own and moved, so a program that opens it sees the whole library or none.
+  stage = "{out_dir}/.stage-{name}.{now()}.{ticks()}";
+  if !mkdir_all(stage).ok() { return "cannot create {stage}"; }
+  // (An undeclared function would only be missed where the library is opened.)
+  args = ["-O2", "-fPIC", "-shared", "-fvisibility=hidden", "-Werror=implicit-function-declaration", "-I{runtime}", "-I{lil_shim::abi_dir(runtime)}", "-o", "{stage}/{lib}"];
+  if lil_shim::mac() { args += ["-Wl,-install_name,@rpath/{lib}"]; }
+  args += ["{runtime}/{NET[0]!}", tls];
+  // The archive's own symbols stay inside the library.
+  if lil_shim::mac() {
+    for e in EXPORTED { args += ["-Wl,-exported_symbol,_{e}"]; }
+  } else {
+    args += ["-Wl,--exclude-libs,ALL"];
+  }
+  args += if crt::windows() { ["-static-libgcc", "-lws2_32", "-lcrypt32", "-ladvapi32"] } else { ["-pthread", "-lm"] };
+  r = lil_shim::command(cc, args).run(timeout: 300000);
+  if r.ok && exists("{stage}/{lib}") { _ = delete("{out_dir}/{lib}"); }
+  said = if !r.ok || !exists("{stage}/{lib}") {
+    "component `{name}` did not compile.\n{r.stderr.trim()}"
+  } else if !move("{stage}/{lib}", "{out_dir}/{lib}").ok() {
+    "cannot publish `{out_dir}/{lib}`"
+  } else if !file("{out_dir}/.{lib}.key").write(key).ok() || !file("{out_dir}/{STAMP}").write(own).ok() {
+    "cannot write beside `{out_dir}/{lib}`"
+  } else {
+    ""
+  };
+  lil_shim::clear(stage);
+  said
+}
+
+// The command: `loft-components [--out DIR] [NAME…]`.
+pub fn run(args: vector<text>) -> integer {
+  out = "";
+  names: vector<text> = [];
+  i = 0;
+  #decreases len(args) - i
+  while i < len(args) {
+    a = args[i]!;
+    i += 1;
+    if a == "--out" {
+      out = args[i] ?? "";
+      i += 1;
+      if out == "" {
+        eprintln("loft-components: --out needs a directory");
+        return 2;
+      }
+    } else if a == "-h" || a == "--help" {
+      println("usage: loft-components [--out DIR] [NAME…]\nBuilds loft's components (known: {NAMES.join(", ")}) into DIR, by default\n<this binary>/../components.");
+      return 0;
+    } else if a.starts_with("-") {
+      eprintln("loft-components: unknown option {a}");
+      return 2;
+    } else {
+      names += [a];
+    }
+  }
+  if out == "" { out = "{prefix()}/components"; }
+  failed = 0;
+  for name in if len(names) == 0 { NAMES } else { names } {
+    why = build(name, out);
+    if why != "" {
+      eprintln("loft-components: {why}");
+      failed = 1;
+    }
+  }
+  failed
+}

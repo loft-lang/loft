@@ -15,6 +15,7 @@
 // own operator, so its overflow and null are the language's by definition.  What the
 // interpreter does not carry yet is refused by name, never guessed.
 use ir;
+use type_names;
 use types;
 use show;
 use own;
@@ -111,6 +112,8 @@ pub enum Code {
   GetText,
   SetText,
   RefillText,
+  // `a` the field, `b` 1 where the block the text outgrows is released.
+  AppendFieldText,
   RefIsNull,
   RefBool,
   Bind,
@@ -884,6 +887,7 @@ fn effect(code: Code, b: integer) -> integer {
     SetInt => -2,
     SetText => -2,
     RefillText => -2,
+    AppendFieldText => -2,
     RefIsNull => 0,
     RefBool => 0,
     Bind => -1,
@@ -1533,6 +1537,10 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     } else {
       emit(l, GetText, KText, fld, 0);
     }
+  } else if name == "OpSetTextAppend" {
+    value(l, b, args[0]!, KRef);
+    value(l, b, args[2]!, KText);
+    emit(l, AppendFieldText, KText, literal(l, args[1]!), match args[3]! { NdBoolean { b: rel } if rel => 1, _ => 0 });
   } else if name == "OpSetInt" || name == "OpSetText" || name == "OpSetTextReplace" {
     value(l, b, args[0]!, KRef);
     fld = literal(l, args[1]!);
@@ -2359,7 +2367,7 @@ fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &
         seen += [d];
         de = b.data.definitions[d]!;
         owner = if de.def_type == 4 && de.parent >= 0 { "{b.data.definitions[de.parent]!.name}::" } else { "" };
-        out += "#{owner}{declared_identity(b, d) ?? dnm}";
+        out += "#{owner}{type_names::declared_identity(b, d) ?? dnm}";
       }
       return;
     }
@@ -2379,7 +2387,7 @@ fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &
 }
 
 pub fn wrapper_name_of(b: ir::Bundle, inner: ir::TypeT) -> text {
-  out = "main_vector<{type_name(b, inner)}>";
+  out = "main_vector<{type_names::type_name(b, inner)}>";
   seen: vector<integer> = [];
   wrapper_disambig(b, inner, seen, out);
   out
@@ -2430,180 +2438,6 @@ pub fn par_packed_type(b: ir::Bundle, d: integer) -> integer {
   kt
 }
 
-// `Type::name`: the type as the definition table keys it (`render` with `source` false), or
-// null for a keyed collection, whose key spells its key list as a Rust value.
-pub fn type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
-  match t {
-    TyOptional { inner } => {
-      k = type_key(b, inner);
-      if k == null { null } else { "{k}?" }
-    }
-    TyRewritten { inner } => type_key(b, inner),
-    TyRefVar { inner } => {
-      k = type_key(b, inner);
-      if k == null { null } else { "&{k}" }
-    }
-    TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.name,
-    TyReference { n, dep: _ } => b.data.definitions[n]?.name,
-    TyText { dep: _ } => "text",
-    TyVector { inner, dep: _ } => if inner is TyUnknown {
-      "vector"
-    } else {
-      k = type_key(b, inner);
-      if k == null { null } else { "vector<{k}>" }
-    },
-    TyInteger { spec } => integer_key(spec),
-    TyBoolean => "boolean",
-    TyFloat => "float",
-    TySingle => "single",
-    TyCharacter => "character",
-    TyKeys => "keys",
-    TyIterator { step, inner: _ } => {
-      k = type_key(b, step);
-      if k == null { null } else { "iterator<{k}>" }
-    }
-    TyTuple { elems } => {
-      r = "";
-      for e in elems {
-        k = type_key(b, e);
-        if k == null {
-          return null;
-        }
-        r += if e#index > 0 { ", {k}" } else { k! };
-      }
-      "({r})"
-    }
-    _ => null,
-  }
-}
-
-// `Type::name`: the name a definition built from types is keyed by, as the `__tuple<…>` of a tuple
-// shape or the `main_vector<…>` of a list.  It differs from the reader's spelling at an integer
-// range, a keyed collection's keys and a type variable.
-pub fn type_name(b: ir::Bundle, t: ir::TypeT) -> text {
-  match t {
-    TyOptional { inner } => "{type_name(b, inner)}?",
-    TyRewritten { inner } => type_name(b, inner),
-    TyRefVar { inner } => "&{type_name(b, inner)}",
-    TyEnum { n } => record_name(b, n),
-    TyReference { n } => record_name(b, n),
-    TyText { dep: _ } => "text",
-    TyVector { inner } => if inner is TyUnknown { "vector" } else { "vector<{type_name(b, inner)}>" },
-    TySorted { n, keys } => "sorted<{def_name(b, n)},{directed_keys(keys)}>",
-    TyIndex { n, keys } => "index<{def_name(b, n)},{directed_keys(keys)}>",
-    TyHash { n, names } => "hash<{def_name(b, n)},{plain_keys(names)}>",
-    TyRadix { n, names } => "spatial<{def_name(b, n)},{plain_keys(names)}>",
-    TyTrie { n, key } => "trie<{def_name(b, n)}[{key}]>",
-    TyRoutine { n } => "fn {def_name(b, n)}[{n}]",
-    TyUnknown { n: _ } => "unknown",
-    TyNull => "null",
-    TyVoid => "void",
-    TyNever => "never",
-    TyBoolean => "boolean",
-    TyFloat => "float",
-    TySingle => "single",
-    TyCharacter => "character",
-    TyInteger { spec } => integer_key(spec),
-    TyKeys => "keys",
-    TyIterator { step } => "iterator<{type_name(b, step)}>",
-    TyTuple { elems } => {
-      names = [for m in elems { type_name(b, m) }];
-      "({names.join(", ")})"
-    },
-    TyFunction { args, result, consts } => {
-      names = [for a in args { if ((consts >> a#index) & 1) == 1 { "const {type_name(b, a)}" } else { type_name(b, a) } }];
-      ps = names.join(", ");
-      ret_ref = ((consts >> 32) & 1) == 1;
-      ret_const = ((consts >> 33) & 1) == 1;
-      peeled = if ret_ref { match result { TyRefVar { inner: rvi } => rvi, _ => result } } else { result };
-      pref = "{if ret_const { \"const \" } else { \"\" }}{if ret_ref { \"&\" } else { \"\" }}";
-      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {pref}{type_name(b, peeled)}" }
-    }
-  }
-}
-
-fn def_name(b: ir::Bundle, n: integer) -> text {
-  b.data.definitions[n]?.name ?? ""
-}
-
-// A struct or enum by its name; a type variable's placeholder by the `__typevar_` row
-// (`TYPEVAR_ROW_PREFIX`) its runtime type is minted under.
-fn record_name(b: ir::Bundle, n: integer) -> text {
-  d = b.data.definitions[n];
-  if d != null && is_type_placeholder(d!, n) { "__typevar_{d!.name}" } else { def_name(b, n) }
-}
-
-// A sort key list as Rust's `{:?}` writes a `Vec<(String, bool)>`: `[("id", true)]`.
-fn directed_keys(keys: vector<ir::SortKey>) -> text {
-  names = [for k in keys { "(\"{k.name}\", {k.asc})" }];
-  "[{names.join(", ")}]"
-}
-
-// A key name list as Rust's `{:?}` writes a `Vec<String>`: `["id"]`.
-fn plain_keys(keys: vector<ir::NameRef>) -> text {
-  names = [for k in keys { "\"{k.name}\"" }];
-  "[{names.join(", ")}]"
-}
-
-// `@FR-G-Key`, `Data::tuple_key`: the name a tuple shape's record is registered under.  A member that names a
-// library's record or enum (itself, behind `?` or `&`, or as a vector's element) spells it
-// `lib::Name`, so two libraries' types of one name give two records; every other member keeps
-// its key name (loft#2933).  Null where a member has no key name.
-pub fn tuple_key(b: ir::Bundle, elems: vector<ir::TypeT>) -> text? {
-  names: vector<text> = [];
-  for e in elems {
-    k = tuple_member_key(b, e);
-    if k == null {
-      return null;
-    }
-    names += [k!];
-  }
-  "__tuple<{names.join(",")}>"
-}
-
-fn tuple_member_key(b: ir::Bundle, t: ir::TypeT) -> text? {
-  match t {
-    TyOptional { inner } => {
-      k = tuple_member_key(b, inner);
-      if k == null { null } else { "{k}?" }
-    }
-    TyRewritten { inner } => tuple_member_key(b, inner),
-    TyRefVar { inner } => {
-      k = tuple_member_key(b, inner);
-      if k == null { null } else { "&{k}" }
-    }
-    TyVector { inner, dep: _ } => if inner is TyUnknown {
-      type_key(b, t)
-    } else {
-      k = tuple_member_key(b, inner);
-      if k == null { null } else { "vector<{k}>" }
-    },
-    TyEnum { n, is_ref: _, dep: _ } => declared_identity(b, n),
-    TyReference { n, dep: _ } => declared_identity(b, n),
-    _ => type_key(b, t),
-  }
-}
-
-// `Data::declared_identity` for a tuple member: a library's type by `lib::Name`; a type of the
-// standard library or the program, an instance (`<`) or a placeholder by its key name.
-fn declared_identity(b: ir::Bundle, n: integer) -> text? {
-  d = b.data.definitions[n];
-  if d == null {
-    return null;
-  }
-  df = d!;
-  if binds::is_type_var_placeholder(b, n) || df.source == 0 || df.source == 1 || df.name.contains("<") || df.name.contains("#") {
-    return df.name;
-  }
-  label = "#{df.source}";
-  for u in b.data.source_labels {
-    if u.source == df.source {
-      label = u.name;
-    }
-  }
-  "{label}::{df.name}"
-}
-
 // `Cx::root_type`: the store type a value of type `t` is minted as — a record's or struct enum's
 // own, a vector's `main_vector<T>` wrapper — or null for any other.
 fn root_type(b: ir::Bundle, t: ir::TypeT) -> integer? {
@@ -2635,18 +2469,6 @@ fn scalar_element(b: ir::Bundle, tp: integer) -> boolean {
     // A plain enum, one byte with no record (`@FR-Slice-Value`): no value names a record.
     PtEnum { values } => len([for pv in values if pv.nr != 65535 { 1 }]) == 0,
     _ => false,
-  }
-}
-
-// `IntegerSpec::source_name`, else `integer(min, max)`: the plain and the wide template are
-// `integer`, the `0..256` range `byte`.
-fn integer_key(s: ir::IntegerSpec) -> text {
-  if s.min == -2147483647 && (s.max == 2147483647 || s.max == 4294967295) {
-    "integer"
-  } else if s.min == 0 && s.max == 256 {
-    "byte"
-  } else {
-    "integer({s.min}, {s.max})"
   }
 }
 
@@ -2976,9 +2798,9 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // B1 — the facts (`re_bind`), each once.
   s1 = binds::s1_substituted(b, var, x);
   reads_v = binds::reads_var(x, var);
-  own = own::ownership_of(b, l.own_ops, l.def_nr, x);
+  own = own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs);
   rhs_base = own::base_of(own);
-  rhs_may_alias_v = binds::rhs_may_alias_v(b, l.own_ops, l.def_nr, f, var, x);
+  rhs_may_alias_v = binds::rhs_may_alias_v(b, l.own_ops, l.defs, l.def_nr, f, var, x);
   entry_w = binds::entry_witness(f, var);
   owned_ref = binds::owned_ref(b, l.own_ops, l.def_nr, f, var, x);
   // An ARGUMENT frees what it displaces only with an entry witness (`@FR-O-Buffer`): a rebound
@@ -3395,7 +3217,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   sd2 = own::heap_def_nr_bare(shape);
   callee = binds::callee_of(b, l.defs, x);
   if sd2 != null && callee != null && binds::loft_defined(b, callee!) {
-    jb = own::named_join_base(own::ownership_of(b, l.own_ops, l.def_nr, x));
+    jb = own::named_join_base(own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs));
     if binds::join_record(shape) != null && !v.view_elided && jb != null {
       note_first(l, b, f, var, x, "base={trace_var(f, jb)}", "F9a");
       value(l, b, x, KRef);
@@ -3770,7 +3592,7 @@ fn plain_set(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     // the place held: kept by value before the write, released after it unless the place
     // still names it (`amp_owned_writeback`) — a self-reading value keeps the
     // old store live while it is built.
-    displaces = inner == KRef && own::ownership_of(b, l.own_ops, l.def_nr, x) is Owned;
+    displaces = inner == KRef && own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs) is Owned;
     if displaces {
       emit(l, Load, KRef, slot_of(l, var), 0);
       emit(l, Deref, KRef, 0, 0);

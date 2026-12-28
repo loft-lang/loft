@@ -44,7 +44,7 @@ pub mod live_dispatch {
 /// Reloading a running program's code when its source changes.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod live_reload {
-    pub use crate::live_reload::install;
+    pub use crate::live_reload::{asked, install};
 }
 
 /// Adopting a library's compiled artifact.

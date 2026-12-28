@@ -171,7 +171,7 @@ fn emit_struct(x: Cx, g: integer, done: vector<boolean>, out: &text) {
 // `tr_typedefs`: the struct of every group a twin names, a group held by value written before
 // the struct that holds it; the narrow-field zeroers; the seals.
 pub fn typedefs(x: Cx) -> text {
-  if x.tr.protos == "" {
+  if len(x.tr.protos) == 0 {
     return "";
   }
   ensure_types(x);
@@ -668,10 +668,23 @@ fn holds_a_value(x: Cx, caller: integer, n: ir::Node, bv: integer) -> boolean {
       false
     },
     _ => {
-      for c in el_ir::children(u) {
-        if holds_a_value(x, caller, c, bv) {
-          return true;
-        }
+      match u {
+        NdSpan { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdCall { args: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdCallRef { args: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdInsert { items: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdTuple { items: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdParallel { arms: kids } => for kid in kids { if holds_a_value(x, caller, kid, bv) { return true; } },
+        NdSet { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdReturn { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdDrop { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdYield { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdTuplePut { inner: sub } => { if holds_a_value(x, caller, sub, bv) { return true; } },
+        NdIf { cond: when, t: yes, f: no } => { if holds_a_value(x, caller, when, bv) { return true; } if holds_a_value(x, caller, yes, bv) { return true; } if holds_a_value(x, caller, no, bv) { return true; } },
+        NdIter { create: made, next: walked, init: start } => { if holds_a_value(x, caller, made, bv) { return true; } if holds_a_value(x, caller, walked, bv) { return true; } if holds_a_value(x, caller, start, bv) { return true; } },
+        _ => {}
       }
       false
     },
@@ -1060,10 +1073,10 @@ pub fn twin(x: Cx, d: integer, params: integer, result: boolean) -> text {
   written = write_twin(x, d, params, result, name, why);
   if why == "" {
     if written.inner != "" {
-      x.tr.protos += "{written.inner};\n";
+      x.tr.protos += ["{written.inner};\n"];
     }
-    x.tr.protos += "{written.sig};\n";
-    x.tr.bodies += "\n{written.sig} {{\n{written.body}}}\n";
+    x.tr.protos += ["{written.sig};\n"];
+    x.tr.bodies += ["\n{written.sig} {{\n{written.body}}}\n"];
     return name;
   }
   x.tr.protos = x.tr.protos[0..protos];

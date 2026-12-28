@@ -169,7 +169,7 @@ pub fn pre(x: Cx, d: integer) -> text {
     out += "    {{ int64_t l = {pre_expr(t.lo, lv)}, h = {pre_expr(t.hi, lv)}; if (!ok || !(l {op} h)) return 0; }}\n";
   }
   out += "    return ok;\n}}\n";
-  x.gen_decls += out;
+  x.gen_decls += [out];
   name
 }
 

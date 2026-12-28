@@ -89,7 +89,7 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<t
       }
       niv = scope::intervals_seeded(d.code[0]!, d.variables, sops, ps, pst, pen);
       ivs[i] = niv;
-      scope::assign_slots(d.variables, niv, scope::range_aliases(d.code[0]!, d.variables, sops), scope::local_start(d.variables));
+      scope::assign_slots(d.variables, niv, scope::range_aliases(d.code[0]!, d.variables, sops), scope::local_start(d.variables), b.open_world);
     }
   }
 }
@@ -117,7 +117,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
   s0 = snap_codes(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, s0, non_node, false, ivs);
   sg = snap_codes(b, upto); ng = snap_nodes(b, upto); _ = ir_gen_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sg, ng, true, ivs);
   s1 = snap_codes(b, upto); _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, s1, non_node, false, ivs);
-  s2 = snap_codes(b, upto); refused += ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
+  s2 = snap_codes(b, upto); ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
   _ = ir_buffer_guards::rewrite_program(b);
   _ = ir_param_rebind::rewrite_program(b);
   ir_prebuild_guards::rewrite_program(b);
@@ -191,7 +191,7 @@ pub fn close_program(b: ir::Bundle, observes_entries: boolean = false, filled: v
   // bodies) — after the value records, so a leaf it inlines is final.
   _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries);
   // `@FR-R-TailSelf` — a self-call in tail position of a function is a jump to its entry.
-  refused += ir_tail_self::rewrite_program(b);
+  ir_tail_self::rewrite_program(b);
   // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one answer.
   _ = ir_buffer_guards::rewrite_program(b);
   // @PLN239 P4 S2 — a rebound parameter's store, owned by its entry witness.

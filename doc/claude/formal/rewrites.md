@@ -826,7 +826,8 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  `size(h)` reports the representation, so it answers the reserved
                  table (@C150).
                  THE TEXT CLAUSE: a loop the gate declines only for its TEXT SETS —
-                 a text field or element assigned (`OpSetText`, `OpSetTextReplace`),
+                 a text field or element assigned (`OpSetText`, `OpSetTextReplace`,
+                 `OpSetTextAppend`),
                  its target and value still judged as any operand — holds its
                  headers all the same: a text set claims the new text's record and
                  frees the old one, which changes no vector's record or length.  It
@@ -3419,7 +3420,9 @@ in `Output::output_set`, the guard in the `Loop` arm of `Output::output_code_inn
                  the literal prefix, every literal and every hole appended to it, and
                  the work text appended to x — is the same appends made to x directly,
                  in order, PROVIDED no hole reads x (`x += "{x}!"` reads the text as it
-                 stood before the statement, which only the work text gives it) and
+                 stood before the statement, which only the work text gives it), x is
+                 not one that may be absent (a `text?`: an absent text stays absent, and
+                 only the append of the whole value asks) and
                  every part is a write of the format family on the work text (an
                  append of a text or a character, a formatted number, text or record).
                  A `for` hole, a part naming the work text anywhere but as its
@@ -7108,7 +7111,8 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  value on the jump's path, so nothing of it is released there.  A result held
                  in a store is DELIVERED as the call would deliver it: through the place the
                  scope pass hands to the `return` — the `&text` buffer, the return buffer,
-                 the `__ret_N` temporary, the join's two-step `tmp = E; x = tmp` — which the
+                 the `__ret_N` temporary, the join's two-step `tmp = E; x = tmp`, where `x`
+                 may be the author's own text local that a `return x` made the buffer — which the
                  final arm writes, while the jump's path writes nothing (a `Set` on such a
                  place would release what it holds).  An ORDINARY CALL, with
                  `warning[tail-call-not-jumped]` (@C155) at the call — and for a generic at
@@ -7121,7 +7125,9 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  copy the jump cannot hand on (a tuple's, which brings its own backings), a
                  `&` local, a result of
                  another kind (a tuple holding a tuple or a closure, a closure), a
-                 generator, a `parallel` block or a closure in the body.  It is never left a call silently.  A self-call whose value is
+                 generator, a `parallel` block or a closure in the body.  It is never left a call silently: a
+                 lowered body the jump cannot read keeps the call with the same warning, at
+                 the function.  A self-call whose value is
                  bound to a local before it is returned (`r = f(…); r`) is not in tail
                  position: a call.  Two readers of a body learn the loop: `(O-Oracle)` reads
                  the jump's pointer writes as definitions (a parameter swapped there is one

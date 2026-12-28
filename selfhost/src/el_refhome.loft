@@ -22,7 +22,6 @@ use scope_fn;
 use own;
 use binds;
 use opt_length;
-use scope_fn;
 use scope_place_result;
 use diagnostics;
 

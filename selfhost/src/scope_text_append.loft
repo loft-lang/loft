@@ -1,0 +1,318 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@FR-H-TextAppend`, which `o.s += t`
+// writes only `t`, behind the text the field holds.
+//
+// The elaborator spells `o.s += t` as a read of the whole field into a work text, the appends on
+// that work text and a write of it back.  Here a work text is ACCEPTED when it may start empty and
+// so collect `t` alone, for `OpSetTextAppend` to write behind the field's own text.  That is the
+// same answer only where evaluating `t` cannot change what the field holds or which place it is:
+// the old spelling reads the field before `t` runs, the new one after it.
+//
+// `scope_text_replace` asks this on the settled bodies and rewrites the accepted sites.  Part of
+// the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_pure;
+use scope_pure_reuse;
+use scope_scan_set;
+use scope_text_replace;
+use ir_vr_shape;
+
+// What one function's body is walked for: `holder` is the owner of the field's record at a site,
+// -1 while a callee's body is walked; `place` holds the variables the field's place reads.
+struct Walk {
+  f: ir::Function,
+  quiet: vector<boolean>,
+  holder: integer,
+  place: vector<integer>
+}
+
+fn name_of(b: ir::Bundle, d: integer) -> text {
+  x = b.data.definitions[d];
+  if x == null { "" } else { x!.name }
+}
+
+fn has_body(b: ir::Bundle, d: integer) -> boolean {
+  x = b.data.definitions[d];
+  x != null && x!.def_type == 1 && len(x!.code) > 0 && !(x!.code[0]! is NdNull)
+}
+
+fn is_text_var(f: ir::Function, v: integer) -> boolean {
+  scope_fn::is_text(scope_fn::tp(f, v))
+}
+
+// May the code write what `v` names without touching anything the field's holder can see: a
+// text of its own, a buffer the caller handed in for the answer, a record a local owns.
+fn own_target(w: Walk, v: integer) -> boolean {
+  if v < 0 {
+    return false;
+  }
+  if is_text_var(w.f, v) || scope_fn::fn_label(w.f, v).starts_with("__") {
+    return true;
+  }
+  if scope_fn::tp(w.f, v) is TyRefVar {
+    return false;
+  }
+  o = scope_text_replace::owner_of(w.f, v);
+  o >= 0 && o != w.holder && (!scope_fn::is_argument(w.f, o) || scope_fn::fn_label(w.f, o).starts_with("__"))
+}
+
+// Can evaluating `n` do more than answer a value and fill what is its own?  Every form not
+// named answers yes, which keeps the old spelling.
+fn noisy(b: ir::Bundle, n: ir::Node, w: Walk) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      nm = name_of(b, def_nr);
+      if nm == "OpCreateStack" {
+        v = scope_pure::root(b, args[0] ?? ir::NdNull);
+        if v < 0 || w.place.contains(v) {
+          return true;
+        }
+      } else if has_body(b, def_nr) {
+        if !(w.quiet[def_nr] ?? false) {
+          return true;
+        }
+        // What the callee fills is this body's own to give.
+        for a in b.data.definitions[def_nr]!.attributes {
+          if a.name.starts_with("__") && a#index < len(args) && !own_target(w, stack_root(b, args[a#index]!)) {
+            return true;
+          }
+        }
+      } else if nm == "OpGetFile" || nm == "OpGetDir" || nm == "OpGetFileText" {
+        return true;
+      } else if !scope_pure::reads_only(nm) && !scope_pure_reuse::pure_native(b, def_nr) && !nm.starts_with("OpFree") {
+        t = if nm == "OpAdoptVector" { -1 } else { scope_pure::text_write_target(nm) };
+        if t < 0 || t >= len(args) || !own_target(w, scope_pure::root(b, args[t]!)) {
+          return true;
+        }
+      }
+    },
+    NdSet { var } => if w.place.contains(var) || (scope_fn::tp(w.f, var) is TyRefVar && !scope_fn::fn_label(w.f, var).starts_with("__")) {
+      return true;
+    },
+    NdTuplePut { var } => if w.place.contains(var) {
+      return true;
+    },
+    NdCallRef => { return true; },
+    NdYield => { return true; },
+    NdParallel => { return true; },
+    NdIter => { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if noisy(b, c, w) {
+      return true;
+    }
+  }
+  false
+}
+
+// The variable an argument names, through the stack reference a `&` hand-over makes.
+fn stack_root(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if name_of(b, def_nr) == "OpCreateStack" && len(args) > 0 {
+      return scope_pure::root(b, args[0]!);
+    },
+    _ => {}
+  }
+  scope_pure::root(b, n)
+}
+
+// The functions a call of which changes nothing its caller can see but its answer: the greatest
+// fixpoint, so a recursive one holds when its own calls keep the property.  A function that
+// takes a `&` of the program's own is none.
+fn quiet_functions(b: ir::Bundle) -> vector<boolean> {
+  quiet: vector<boolean> = [for d in b.data.definitions { has_body(b, d#index) && !takes_a_link(d) }];
+  changed = true;
+  #ends "a fixpoint: each round that goes on turns one more quiet entry false, and none turns back"
+  while changed {
+    changed = false;
+    for d in b.data.definitions {
+      if quiet[d#index]! && noisy(b, d.code[0]!, Walk { f: d.variables, quiet: quiet, holder: -1, place: [] }) {
+        quiet[d#index] = false;
+        changed = true;
+      }
+    }
+  }
+  quiet
+}
+
+fn takes_a_link(d: ir::Definition) -> boolean {
+  for a in d.attributes {
+    if (a.typedef[0] ?? ir::TyVoid) is TyRefVar && !a.name.starts_with("__") {
+      return true;
+    }
+  }
+  false
+}
+
+// How often `v` is named in `n`; a release of it is not counted.
+fn mentions(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
+  match n {
+    NdVar { n: x } => { return if x == v { 1 } else { 0 }; },
+    NdCall { def_nr } => if name_of(b, def_nr) == "OpFreeText" {
+      return 0;
+    },
+    _ => {}
+  }
+  count = match n { NdSet { var } if var == v => 1, _ => 0 };
+  for c in scope_fn::children(n) {
+    count += mentions(b, c, v);
+  }
+  count
+}
+
+// How often `n` names `v` as the text it appends to, or asks whether it is null.
+fn appends_to(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
+  count = 0;
+  match n {
+    NdCall { def_nr, args } => {
+      nm = name_of(b, def_nr);
+      if (nm.starts_with("OpAppend") || nm.starts_with("OpFormat") || nm == "OpConvBoolFromText") && len(args) > 0 {
+        if ir_vr_shape::is_var(args[0]!, v) {
+          count = 1;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    count += appends_to(b, c, v);
+  }
+  count
+}
+
+// Is the place read by plain reads alone, its variables added to `out`?
+fn plain_place(b: ir::Bundle, n: ir::Node, out: &vector<integer>) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => { out += [x]; true },
+    NdInt => true,
+    NdLong => true,
+    NdCall { def_nr, args } => {
+      nm = name_of(b, def_nr);
+      if !nm.starts_with("Op") || !scope_pure::reads_only(nm) {
+        return false;
+      }
+      for a in args {
+        if !plain_place(b, a, out) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+struct Ask {
+  read: integer,
+  replace: integer,
+  set: integer,
+  body: ir::Node,
+  f: ir::Function
+}
+
+// The work texts of `d` that may start empty; `quiet` is filled at the first site that needs it.
+pub fn accepted(b: ir::Bundle, d: integer, read: integer, replace: integer, set: integer, quiet: &vector<boolean>) -> vector<integer> {
+  out: vector<integer> = [];
+  def = b.data.definitions[d]!;
+  body = def.code[0] ?? ir::NdNull;
+  walk(b, body, Ask { read: read, replace: replace, set: set, body: body, f: def.variables }, quiet, out);
+  out
+}
+
+fn walk(b: ir::Bundle, n: ir::Node, at: Ask, quiet: &vector<boolean>, out: &vector<integer>) {
+  match n {
+    NdBlock { block } => list(b, block[0].operators, at, quiet, out),
+    NdLoop { block } => list(b, block[0].operators, at, quiet, out),
+    NdInsert { items } => list(b, items, at, quiet, out),
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk(b, c, at, quiet, out);
+  }
+}
+
+// The sites whose three steps are statements of one list.
+fn list(b: ir::Bundle, ops: vector<ir::Node>, at: Ask, quiet: &vector<boolean>, out: &vector<integer>) {
+  for op in ops {
+    i = op#index;
+    if scope_fn::unspan(op) is not NdSet { var, inner } {
+      continue;
+    }
+    if scope_fn::unspan(inner) is not NdCall { def_nr, args } {
+      continue;
+    }
+    if def_nr != at.read || len(args) != 2 || !is_text_var(at.f, var) || scope_fn::is_argument(at.f, var) {
+      continue;
+    }
+    j = write_back(ops, i, var, args, at);
+    if j >= 0 && holds(b, ops, i, j, var, args, at, quiet) {
+      out += [var];
+    }
+  }
+}
+
+// The statement that writes `w` back to the place it was read from; -1 for none.
+fn write_back(ops: vector<ir::Node>, i: integer, w: integer, from: vector<ir::Node>, at: Ask) -> integer {
+  for j in i + 1..len(ops) {
+    if scope_fn::unspan(ops[j]!) is not NdCall { def_nr, args } {
+      continue;
+    }
+    if (def_nr == at.replace || def_nr == at.set) && len(args) == 3 && ir_vr_shape::is_var(args[2]!, w) {
+      return if args[0]! == from[0]! && args[1]! == from[1]! { j } else { -1 };
+    }
+  }
+  -1
+}
+
+fn holds(b: ir::Bundle, ops: vector<ir::Node>, i: integer, j: integer, w: integer, from: vector<ir::Node>, at: Ask, quiet: &vector<boolean>) -> boolean {
+  place: vector<integer> = [];
+  if !plain_place(b, from[0]!, place) {
+    return false;
+  }
+  root = scope_scan_set::place_root_var(b, from[0]!);
+  holder = if root < 0 { -1 } else { scope_text_replace::owner_of(at.f, root) };
+  if holder < 0 {
+    return false;
+  }
+  // Every other mention of the work text is one of the appends between the two.
+  middle = 0;
+  for k in i + 1..j {
+    named = mentions(b, ops[k]!, w);
+    if named != appends_to(b, ops[k]!, w) {
+      return false;
+    }
+    middle += named;
+  }
+  if mentions(b, at.body, w) != middle + 2 {
+    return false;
+  }
+  for k in i + 1..j {
+    if len(quiet) == 0 && calls_a_function(b, ops[k]!) {
+      quiet = quiet_functions(b);
+    }
+    if noisy(b, ops[k]!, Walk { f: at.f, quiet: quiet, holder: holder, place: place }) {
+      return false;
+    }
+  }
+  true
+}
+
+fn calls_a_function(b: ir::Bundle, n: ir::Node) -> boolean {
+  if n is NdCall { def_nr } {
+    if has_body(b, def_nr) {
+      return true;
+    }
+  }
+  for c in scope_fn::children(n) {
+    if calls_a_function(b, c) {
+      return true;
+    }
+  }
+  false
+}

@@ -455,6 +455,8 @@ pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks
   for le in vars.link_edges {
     lbinds += [le.link, le.target];
   }
+  // (The function a debugger makes of an edit links every local the edit names, written or not.)
+  if dd.name == "n_{el::ASKED}" { return; }
   fnref_mut: vector<text> = [];
   collect_fnref_mutated(e, body, fnref_mut);
   for a in dd.attributes {

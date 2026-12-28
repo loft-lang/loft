@@ -558,6 +558,13 @@ const PAGE_FS_SRC: &str = r#"fn main() {
     empty = file("empty.txt");
     empty += "";
     println("empty_is_null={file("empty.txt").content() == null} absent_is_null={file("nope.txt").content() == null}");
+    mkdir("e");
+    println("rmdir={rmdir("e")} left={is_dir("e")} full={rmdir("d")} none={rmdir("nodir")}");
+    println("orphan={mkdir("no/parent")} deldir={delete("d")} dirmove={move("d", "empty.txt", over: true)}");
+    n = file("new.bin");
+    n += "new";
+    println("kept={move("new.bin", "blob.bin")} over={move("new.bin", "blob.bin", over: true)}");
+    println("self={move("blob.bin", "blob.bin", over: true)} now={file("blob.bin").content() ?? "<null>"}");
 }
 "#;
 const PAGE_FS_WANT: &[&str] = &[
@@ -566,6 +573,10 @@ const PAGE_FS_WANT: &[&str] = &[
     r#"dir=true list=["inner.txt"]"#,
     "gone=false still=true",
     "empty_is_null=false absent_is_null=true",
+    "rmdir=Ok left=false full=NotEmpty none=NotFound",
+    "orphan=NotFound deldir=IsDirectory dirmove=Other",
+    "kept=Other over=Ok",
+    "self=Ok now=new",
 ];
 
 /// The page filesystem's per-path cursor, and the lines it prints (loft#851).
@@ -848,7 +859,7 @@ fn parallel_html_builds_do_not_cross_contaminate() {
 // ── WASM library CI gate ─────────────────────────────────────────────────────
 //
 // `tests/wrap.rs::library_suite` (interpreter) and
-// `tests/native.rs::native_library_suite` (native) gate every
+// `tests/native.rs::native_library_suite_N` (native) gate every
 // `lib/<pkg>/tests/*.loft`.  This is the missing third backend: run those
 // package tests through WebAssembly under whatever runtime is available —
 // Node (the browser `feature="wasm"` flavour, via `--html` +

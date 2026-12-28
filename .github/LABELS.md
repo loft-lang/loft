@@ -36,6 +36,9 @@ Editing the description re-runs the guard, so a missed label is one edit away an
 `needs:labels` clears itself. Only the values listed on this page are ever
 applied — an unknown one is ignored rather than created.
 
+The formal rule an issue breaks is no label but the last line of its body, `Rules: L-CapOwn`
+([ISSUE_TRACKING.md § Look at the set first](../doc/claude/ISSUE_TRACKING.md#look-at-the-set-first)).
+
 Two things it will not guess. `sev:` and `wa:` are single-choice, so naming more
 than one leaves the category unset (prose that mentions all three severities
 labels none of them — issue #626 was labelled with six mutually exclusive tokens

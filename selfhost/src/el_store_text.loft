@@ -286,7 +286,7 @@ fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
   for a in el::def(e, nd).attributes {
     i = a#index;
     if i < 64 && ((mask >> i) & 1) != 0 {
-      v = el_vars::var(vars, a.name);
+      v = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
       if v >= 0 && !links.contains(v) {
         links += [v];
       }

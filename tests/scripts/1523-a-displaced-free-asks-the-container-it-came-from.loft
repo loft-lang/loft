@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: default
 // @ARMED: LOFT_STRICT_STORES=1
-// @ARMED_FAIL: --interpret-only LOFT_NO_DISPLACED_WITNESS=1 LOFT_NO_BUFFER_DETACH=1 LOFT_STRICT_STORES=1 -- USE AFTER FREE
+// @ARMED: LOFT_NO_DISPLACED_WITNESS=1 LOFT_NO_BUFFER_DETACH=1 LOFT_STRICT_STORES=1
 //
 // The pre-`Set` displaced-store free asks the CONTAINER whether the store it is about to release
 // is the container's own.
@@ -28,10 +29,10 @@
 // anyway.  `tests/store_lifetime_1523.rs` arms that channel per test, because the scripts corpus
 // does not.
 //
-// @falsified-at: 8157e98b9 — interpret exit 0 -> 1 under `LOFT_STRICT_STORES=1`, and the switch
-//   makes the receipt re-runnable on THIS build:
-//     LOFT_NO_DISPLACED_WITNESS=1 LOFT_STRICT_STORES=1 loft --interpret <this file>
-//   reports `USE AFTER FREE (write) … main_vector<integer>` and exits 1; without it, nothing.
+// @falsified-at: 8157e98b9 — interpret exit 0 -> 1 under `LOFT_STRICT_STORES=1`: `USE AFTER FREE
+//   (write) … main_vector<integer>`.  Later builds stopped that free with the container witness and
+//   the buffer detach; since loft#3133 the default list of a `??` has one owner, so the free is not
+//   made at all and this file is clean with both switched off (the second `@ARMED` line).
 //   `--native` is silent either way — its `if _old.store_nr != new.store_nr` has asked this
 //   runtime question all along, which is what made the interpreter's unguarded free a
 //   @FR-O-NoDiverge gap rather than a missing mechanism.

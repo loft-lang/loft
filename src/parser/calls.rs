@@ -159,8 +159,10 @@ impl Parser {
                     // types, but the set may cover every variant tuple of the enum-held
                     // positions — then the dispatcher is total and the call is covered; a
                     // tuple it does not cover is refused naming that tuple, and the ladder
-                    // answers for a name that is no dynamic site at all.
-                    match self.dynamic_dispatcher(source, name, &routed, None) {
+                    // answers for a name that is no dynamic site at all.  Asked of the types as
+                    // the call holds them: an enum beside a nullable argument is no less dense.
+                    let held = self.data.held_types(types);
+                    match self.dynamic_dispatcher(source, name, &held, None) {
                         Some(dd) => dd,
                         None if !self.first_pass && self.reported_dynamic_refusal => {
                             self.reported_dynamic_refusal = false;

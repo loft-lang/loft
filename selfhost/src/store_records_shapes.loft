@@ -981,8 +981,33 @@ fn join_witness(r: Run, nid: integer, x: integer, val: ir::Node) -> integer? {
   null
 }
 
-fn reduce_allowed(has_sites: boolean, sites: vector<integer>, params: vector<integer>, g: Graph, t: integer) -> integer {
-  if !has_sites || !is_node_tgt(t) || t >= len(g.nodes) {
+// What the records let a local name, from its points-to: the sites of its stores (none where they
+// cannot say) and the parameters whose store it may be.
+struct Allowed {
+  has_sites: boolean,
+  sites: vector<integer>,
+  params: vector<integer>,
+}
+
+fn allowed_of(pts: vector<Pt>) -> Allowed {
+  has_sites = !pts_has(pts, pt_unknown()) && !env_on("LOFT_RECORDS_SHAPES_NO_REDUCE");
+  sites: vector<integer> = [];
+  if has_sites {
+    for sk in stores_of(pts) {
+      sites = iset_add(sites, skey_site(sk));
+    }
+  }
+  params: vector<integer> = [];
+  for p in pts {
+    if p.kind == PT_PARAM || p.kind == PT_SLOT {
+      params = iset_add(params, p.param);
+    }
+  }
+  Allowed { has_sites: has_sites, sites: sites, params: params }
+}
+
+fn reduce_allowed(al: Allowed, g: Graph, t: integer) -> integer {
+  if !al.has_sites || !is_node_tgt(t) || t >= len(g.nodes) {
     return t;
   }
   nd = g.nodes[t]!;
@@ -990,7 +1015,7 @@ fn reduce_allowed(has_sites: boolean, sites: vector<integer>, params: vector<int
   if nd.hosted != 0 {
     return t;
   }
-  if (nd.site != UMAX && !iset_has(sites, nd.site)) || (nd.param != VMAX && !iset_has(params, nd.param)) {
+  if (nd.site != UMAX && !iset_has(al.sites, nd.site)) || (nd.param != VMAX && !iset_has(al.params, nd.param)) {
     return TGT_UNKNOWN;
   }
   t
@@ -1184,19 +1209,7 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
   }
   xname = var_name(r, x);
   bound_pts = state_pts(st, x);
-  has_sites = !pts_has(bound_pts, pt_unknown()) && !env_on("LOFT_RECORDS_SHAPES_NO_REDUCE");
-  allowed_sites: vector<integer> = [];
-  if has_sites {
-    for sk in stores_of(bound_pts) {
-      allowed_sites = iset_add(allowed_sites, skey_site(sk));
-    }
-  }
-  allowed_params: vector<integer> = [];
-  for p in bound_pts {
-    if p.kind == PT_PARAM || p.kind == PT_SLOT {
-      allowed_params = iset_add(allowed_params, p.param);
-    }
-  }
+  allowed = allowed_of(bound_pts);
   alone = if alone_before != null && !pts_has(bound_pts, pt_param(alone_before!)) && !pts_has(bound_pts, pt_unknown()) {
     alone_before
   } else {
@@ -1240,7 +1253,7 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
       if bt == null {
         continue;
       }
-      t = host_record(r, g, val, reduce_allowed(has_sites, allowed_sites, allowed_params, g, bt!));
+      t = host_record(r, g, val, reduce_allowed(allowed, g, bt!));
       old = g_get(g, x);
       if stash && is_node_tgt(old) && (is_node_tgt(t) || t == TGT_NULL) && old != t {
         op = g.nodes[old]!.param;
@@ -1619,7 +1632,7 @@ pub fn shapes_answer(r: Run, st: State, call_node: ir::Node, call_nid: integer, 
   has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
   sum = if has_sum { r.summaries[d]! } else { sum_unknown() };
   ret_opt = d >= 0 && d < len(r.b.data.definitions) && ((r.b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyOptional);
-  may_null = ret_opt && !env_on("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER");
+  may_null = ret_opt && d >= 0 && d < len(r.nulls) && r.nulls[d]! && !env_on("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER");
 
   // A node an alternative did not answer was made on another path: it ends in this copy
   // (`LOFT_RECORDS_SHAPES_NO_ALT_MINT_END=1` keeps it in every alternative).
@@ -1723,8 +1736,22 @@ fn set_var_in_graph(g: Graph, v: ir::Node, tgt: integer) -> Graph {
   h
 }
 
+// The SAME arm of an identity test with one side unknown: that local names the other's store,
+// unless the records rule the store out for it.  A buffer forgotten past the cap never names
+// another buffer's store: learned as naming it, one store had two owners and two frees.
+// `LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED=1` learns it either way.
+fn learn_target(st: State, g: Graph, v: ir::Node, tgt: integer) -> Graph {
+  t = tgt;
+  xv = first_var([v], 0);
+  if xv != null && !env_on("LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED") {
+    al = allowed_of(state_pts(st, xv!));
+    t = reduce_allowed(al, g, t);
+  }
+  set_var_in_graph(g, v, t)
+}
+
 #long "inherited"
-fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
+fn split_one_graph(r: Run, cond: ir::Node, g: Graph, st: State) -> SplitPair {
   u = binds::unspan_node(cond);
   match u {
     NdBoolean { b: v } => {
@@ -1734,16 +1761,16 @@ fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
       return SplitPair { t_items: [], f_items: [SplitItem { g: g, sure: true }] };
     }
     NdIf { cond: c, t: tv, f: fv } => {
-      cp = split_one_graph(r, c, g);
+      cp = split_one_graph(r, c, g, st);
       t_out: vector<SplitItem> = [];
       f_out: vector<SplitItem> = [];
       for it in cp.t_items {
-        ap = split_one_graph(r, tv, it.g);
+        ap = split_one_graph(r, tv, it.g, st);
         for a in ap.t_items { t_out += [SplitItem { g: a.g, sure: it.sure && a.sure }]; }
         for b in ap.f_items { f_out += [SplitItem { g: b.g, sure: it.sure && b.sure }]; }
       }
       for it in cp.f_items {
-        bp = split_one_graph(r, fv, it.g);
+        bp = split_one_graph(r, fv, it.g, st);
         for a in bp.t_items { t_out += [SplitItem { g: a.g, sure: it.sure && a.sure }]; }
         for b in bp.f_items { f_out += [SplitItem { g: b.g, sure: it.sure && b.sure }]; }
       }
@@ -1752,7 +1779,7 @@ fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
     NdCall { def_nr, args } => {
       nm = if def_nr >= 0 && def_nr < len(r.b.data.definitions) { r.b.data.definitions[def_nr]!.name } else { "" };
       if nm == "OpNot" && len(args) == 1 {
-        sp = split_one_graph(r, args[0]!, g);
+        sp = split_one_graph(r, args[0]!, g, st);
         return SplitPair { t_items: sp.f_items, f_items: sp.t_items };
       }
       a0 = if len(args) > 0 { operand_tgt(r, g, args[0]!) } else { TGT_UNKNOWN };
@@ -1836,9 +1863,9 @@ fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
         same_g = if a0 == TGT_UNKNOWN && a1 == TGT_UNKNOWN {
           clone_graph(g)
         } else if a0 == TGT_UNKNOWN {
-          set_var_in_graph(g, args[0]!, a1)
+          learn_target(st, g, args[0]!, a1)
         } else {
-          set_var_in_graph(g, args[1]!, a0)
+          learn_target(st, g, args[1]!, a0)
         };
         return SplitPair {
           t_items: [SplitItem { g: g, sure: false }],
@@ -1854,7 +1881,8 @@ fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
   }
 }
 
-pub fn shapes_split(r: Run, cond: ir::Node, sh: Shapes) -> SplitArms {
+pub fn shapes_split(r: Run, cond: ir::Node, st: State) -> SplitArms {
+  sh = st.shapes;
   if sh.mode != SHAPES_SET {
     off = Shapes { mode: SHAPES_OFF, gs: [] };
     return SplitArms { t_all: clone_shapes(sh), t_sure: off, f_all: clone_shapes(sh), f_sure: clone_shapes(off) };
@@ -1866,7 +1894,7 @@ pub fn shapes_split(r: Run, cond: ir::Node, sh: Shapes) -> SplitArms {
   f_all_v: vector<Graph> = [];
   f_sure_v: vector<Graph> = [];
   for g in sh.gs {
-    sp = split_one_graph(r, cond, clone_graph(g));
+    sp = split_one_graph(r, cond, clone_graph(g), st);
     for it in sp.t_items {
       suf = if it.sure { "" } else { " (not read)" };
       note_step(r, it.g, main, "`{txt}` holds{suf}");
@@ -2061,6 +2089,18 @@ pub fn shapes_walk_bind(r: Run, st: State, x: integer, val: ir::Node) {
   shapes_finish(r, st, out);
 }
 
+// May an argument after a replace's type name the store `from`?  The replace leaves such a store
+// alone (`f() ?? d`: the source may be `d` itself), so only one told apart from each is freed.
+fn held_by_later(g: Graph, args: vector<ir::Node>, from: integer) -> boolean {
+  for i in 3..len(args) {
+    match binds::unspan_node(args[i]!) {
+      NdVar { n: h } => if same_tgt(g, from, g_get(g, h)) ?? true { return true; },
+      _ => return true
+    }
+  }
+  false
+}
+
 // A read through a walk's hold or iteration state: where the collection was replaced since the
 // walk began, or freed, the walk reads what it did not start with (`@FR-I-Replace`).
 fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
@@ -2240,11 +2280,21 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     cv = if len(args) > 1 { root_var(args[1]!, r.ops.get_field) } else { null };
     if cv == null { return; }
     cause = "`{var_name(r, cv!)}` was replaced";
+    // The type's `0x8000` bit frees the source collection after the replace, as a record copy's
+    // does: without that end the graphs saw one free of a store the records had freed twice, and
+    // vetoed the finding (loft#3252).
+    frees = var0 != null && len(args) > 2 && ((const_offset(args, 2) ?? 0) & 32768) != 0;
     out: vector<Graph> = [];
     for g0 in st.shapes.gs {
       g = clone_graph(g0);
       wt = walk_node_of(r, g, cv!);
       replace_walked(r, g, wt, cause);
+      if frees {
+        from = g_get(g, var0!);
+        if is_node_tgt(from) && g.nodes[from]!.param == VMAX && !held_by_later(g, args, from) {
+          shape_free(r, g, from, "the replace's free of its source `{var_name(r, var0!)}`", end_cause(r, g, var0!));
+        }
+      }
       out += [g];
     }
     shapes_finish(r, st, out);

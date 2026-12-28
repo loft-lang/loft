@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: record copies, casts and `match` (`parse_match`).
+// Expression elaboration, part: record copies, casts and `match` (`parse_match`, `@C161`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -219,7 +219,7 @@ pub fn site_temp(e: el::El, vars: el_vars::Vars, family: text, site: integer, t:
     if k == key && site >= 0 && (e.subject_names[k#index] ?? "").starts_with("_{family}_") {
       // `@FR-O-Borrow-Final`: the site's temporary adopts pass 2's borrows at the same shape.
       full = e.subject_names[k#index] ?? "";
-      el_vars::adopt_remint_deps(vars, full, t);
+      el_vars::adopt_remint_deps(vars, full, t, el_vars::Made);
       return el_vars::add_variable(vars, full, t, el_vars::Made);
     }
   }
@@ -268,7 +268,7 @@ fn check_arm_separators(e: el::El, arms: vector<integer>) {
       "the arms of a `match` are separated by a comma — write `,` after this arm"
     };
     if said != "" {
-      el::diag_past(e, diagnostics::DG_ERROR, "", next, said);
+      el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, body), said);
     }
   }
 }
@@ -958,7 +958,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         tj_cand = if tuple_open_join || tuple_diff_join { el_ex_if::join_tuple_arms(e, result, b.tp) } else { null };
         if tuple_open_join && tj_cand == null {
           if !e.first_pass {
-            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on a match arm");
+            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on a match arm{el_convert::present_list_cure(e, b.tp, result)}");
           }
         } else if tj_cand != null {
           result = tj_cand!;
@@ -980,7 +980,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           result = ir::TyOptional { inner: result };
         }
         result = join_fn_arm(result, b);
-        result = join_int_arm(e, vars, result, b);
+        result = join_int_arm(e, vars, result, b, body ?? node);
         // `merge_dependencies` (`joined_deps`): a text result borrows what any arm's text does,
         // since every arm can deliver the match's value (loft#978).
         if el_types::base(result) is TyText && el_types::base(b.tp) is TyText {
@@ -1018,7 +1018,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // argument, `call_dependencies`.)
         if el_types::base(result) is TyVector && el_types::base(b.tp) is TyVector {
           vjoined = el_types::deps(result);
-          for vx in outside_deps(e, b.code, el_types::deps(b.tp)) {
+          // `@FR-H-FreeTwice` — beside an arm that answers a list of its own (a generic's call), a
+          // literal's list keeps its marker: its buffer releases it, so the join is a view and the
+          // first arm takes a home (`own_vector_join`).
+          varm = if len(vjoined) == 0 { el_types::deps(b.tp) } else { outside_deps(e, b.code, el_types::deps(b.tp)) };
+          for vx in varm {
             // (The first pass joins the arms' borrows of program locals and parameters only — a
             // call's own hidden buffer, `__ref_N`, keeps the first arm's.)
             if !vjoined.contains(vx) && (!e.first_pass || vx >= 0 && vx < len(vars.vars) && !starts_with(el_vars::label(vars, vx), "_")) {
@@ -1569,7 +1573,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
           result = ir::TyOptional { inner: result };
         }
         result = join_fn_arm(result, b);
-        result = join_int_arm(e, vars, result, b);
+        result = join_int_arm(e, vars, result, b, body);
         if el_types::base(result) is TyVector && el_types::base(b.tp) is TyVector {
           tvj = el_types::deps(result);
           for tvx in outside_deps(e, b.code, el_types::deps(b.tp)) {
@@ -1746,6 +1750,9 @@ fn slot_beside_record(e: el::El, result: ir::TypeT, b: Ex) -> ir::TypeT? {
 // `own_joined_call_arms` (loft#1019) for a `match`: where the merged record or keyed
 // collection borrows, an arm whose value is a call answering a fresh one is given a home in this frame (`own_join_arm`).
 pub fn own_match_arms(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  if el_types::base(x.tp) is TyVector {
+    return el_ex_if::own_vector_join(e, vars, x);
+  }
   if e.first_pass || !(el_types::is_heap_record(el_types::base(x.tp)) || keyed_kind(el_types::base(x.tp))) || len(el_types::deps(x.tp)) == 0 {
     return x;
   }
@@ -2092,7 +2099,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           result = b.tp;
         }
         result = join_fn_arm(result, b);
-        result = join_int_arm(e, vars, result, b);
+        result = join_int_arm(e, vars, result, b, body);
         wild = e.p.nodes[spats[0]!] is PWild;
         is_null_pat = len([for sp0 in spats if pat_is_null(e, sp0) { 1 }]) > 0;
         if guard == null && wild {
@@ -2265,7 +2272,20 @@ pub fn match_borrow_source(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integ
 // `join_arm_into`'s integer half (`@FR-I-Join`): two integer arms join to the UNION of their
 // ranges — unless the arm provably fits a NAMED-width sibling (`arm_fits_named_width`: a
 // constant, a narrower width), which then answers in that width.
-pub fn join_int_arm(e: el::El, vars: el_vars::Vars, result: ir::TypeT, arm: Ex) -> ir::TypeT {
+pub fn join_int_arm(e: el::El, vars: el_vars::Vars, result: ir::TypeT, arm: Ex, body: integer) -> ir::TypeT {
+  if !unsettled(result) && el_ex_if::misfits_named_width(result, arm.tp) {
+    if !e.first_pass {
+      el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, arm.tp)} on a match arm{el_convert::enum_number_cure(e, arm.tp, result)}");
+    }
+    return result;
+  }
+  if !e.first_pass && !vars.stmt_construct && !unsettled(result) && el_ex_if::named_width(result) && arm.tp is TyVoid && !el_ex_if::ends_in_halt(e, arm.code) {
+    el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, result)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
+    return result;
+  }
+  if !unsettled(result) && el_ex_if::named_width(result) && arm.tp is TyCharacter {
+    return el_ex_if::character_join(result);
+  }
   nj = if unsettled(result) { null } else { el_ex_if::numeric_arm_join(result, arm.tp) };
   if nj != null {
     return nj!;
@@ -2318,7 +2338,7 @@ pub fn arm_block_deps(n: ir::Node) -> vector<integer> {
 // and another element type are refused by name.
 // `Parser::materialise_stream` + `parse_vector_match`: a match over an ITERATOR pulls the whole
 // stream into a buffer vector of its own (`_stream_buf_N`, bounded by `max_lookahead`), then
-// matches the buffer as a vector.  Carried for a plain integer element; any other is refused.
+// matches the buffer as a vector.
 // The pull stops with a defined error past `max_lookahead` elements (`@FR-P-IterBound`,
 // loft#1678), so an endless source cannot hang the match.
 #long "inherited"
@@ -2328,10 +2348,11 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   }
   void = ex(ir::NdNull, ir::TyUnknown { n: 0 });
   elem = match el_types::base(x.tp) { TyIterator { step } => el_types::without_deps(step), _ => ir::TyVoid };
-  plain_int = match elem { TyInteger { spec } => el_types::narrow_width(spec) == 0 && spec.forced_size == 0, _ => false };
-  plain_stream = plain_int || elem is TyFloat || elem is TyBoolean || elem is TyText;
+  plain_stream = elem is TyInteger || elem is TyFloat || elem is TySingle || elem is TyBoolean || elem is TyText;
   at = if node >= 0 { match e.p.nodes[node] { SMatch { at: ma } => ma, _ => -1 } } else { -1 };
   nm = el_types::elem_name(e, elem);
+  // (The library has the plain integer's rows; any other's are made here.)
+  plain_int = elem is TyInteger && nm == "integer";
   md = el_schema::wrapper_def_of(e, elem, nm);
   ops = el_ex_loop::step_operands(e, elem);
   // A struct enum's element is the consumer's (`@FR-G-Own`): it moves into the buffer, the copy
@@ -2416,7 +2437,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     // The buffer views the store minted for it, and its type says so (`@FR-B-View`): the match
     // subject typed from it is no second owner of that store.
     el_vars::set_var_type(vars, buf, ir::TyVector { inner: elem, dep: [db] });
-    vk = ir::NdInt { n: r.vec_known };
+    vk = ir::NdInt { n: el_ex_base::made_row(e, r) };
     pos = el::pos_at(e, at);
     // (The element's write by kind, `append_element_ops`: a record handed over is MOVED,
     // `COPY_FREE_SOURCE` 0x8000, into the fresh slot, `COPY_FRESH_DEST` 0x4000.)
@@ -2446,7 +2467,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     ], ir::TyVoid, "stream bounded append");
     setup = [
       el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
-      el_ir::v_set(buf, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, vk])),
+      el_ir::v_set(buf, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: r.vec_known }])),
       el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
       el_ir::v_set(gen, x.code),
       el_ir::v_set(done, ir::NdBoolean { b: false }),
@@ -2865,7 +2886,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               result = avjt!;
             }
             result = join_fn_arm(result, ab);
-            result = join_int_arm(e, vars, result, ab);
+            result = join_int_arm(e, vars, result, ab, body);
           }
           for anm in rev(arm_names) {
             el_vars::restore_name(vars, anm.name, anm.nr);
@@ -3003,7 +3024,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             result = vjt!;
           }
           result = join_fn_arm(result, b);
-          result = join_int_arm(e, vars, result, b);
+          result = join_int_arm(e, vars, result, b, body);
         }
         for nm in rev(names) {
           el_vars::restore_name(vars, nm.name, nm.nr);
@@ -3487,7 +3508,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
   cur = vars.cursor;
   sed = el_types::struct_enum_def(elm);
   es = if sed >= 0 { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
-  named_t = if sed >= 0 { el_types::with_deps(elm, [src]) } else { elm };
+  named_t = el_types::element_type(e, if sed >= 0 { el_types::with_deps(elm, [src]) } else { elm });
   ln = el::cl(e, "OpLengthVector", [ir::NdVar { n: sv }]);
   base = cur[3]!;
   cond: ir::Node? = null;
@@ -3700,7 +3721,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
         ];
         rpresent = if int_rule { el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: rx }]) } else { el::cl(e, "OpNeRef", [ir::NdVar { n: rx }, el::cl(e, "OpNullRefSentinel", [])]) };
         taken = el_ir::v_if(rpresent, el::cl(e, "OpLtInt", [ir::NdVar { n: osg }, rnow!]), ir::NdBoolean { b: false });
-        vk = ir::NdInt { n: vr.vec_known };
+        vk = ir::NdInt { n: el_ex_base::made_row(e, vr) };
         // An owned record answer: freed where the run stops, copied into its element as a
         // source the copy frees.
         stop = if int_rule { ir::NdBreak { n: 0 } } else { ir::NdInsert { items: [el::cl(e, "OpFreeRefIfDistinct", [ir::NdVar { n: rx }, el::cl(e, "OpNullRefSentinel", [])]), ir::NdBreak { n: 0 }] } };

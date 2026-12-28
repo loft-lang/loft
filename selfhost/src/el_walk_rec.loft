@@ -17,7 +17,10 @@ pub struct PlaceStep {
 pub struct ReplacePlace {
   pub valid: boolean,
   pub root: integer,
-  pub steps: vector<PlaceStep>
+  pub steps: vector<PlaceStep>,
+  // The written place of `l = &x`, which gives the name `l` a link and writes nothing at `x`
+  // (`@FR-B-Ref-Repoint`): `resolve_place_links` keeps it the name.
+  pub binds_link: boolean
 }
 
 pub const RW_NONE = 0;

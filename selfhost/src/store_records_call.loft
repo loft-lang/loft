@@ -8,12 +8,10 @@
 // dependency/lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use own;
 use binds;
 use held;
-use opt_names;
-use opt_lease;
-use opt_vr_layout;
 use scope_fn;
 use store_records_types::*;
 use store_records_state::*;
@@ -242,7 +240,7 @@ fn hand_offs_emptied(r: Run, cleared: vector<integer>, st: State) {
 // the other lease checks.
 fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if d < 0 || d >= len(r.b.data.definitions)
-      || !opt_vr_layout::is_drop_function(r.b.data.definitions[d]!)
+      || !type_hooks::is_drop_function(r.b.data.definitions[d]!)
       || !lease_on() {
     return;
   }
@@ -324,8 +322,8 @@ fn element_shares_a_lease(r: Run, x: integer) -> boolean {
     return false;
   }
   tp = f.variables[x]!.type_def[0] ?? ir::TyVoid;
-  cr = opt_lease::copy_reach(r.b, tp);
-  cr.refused && !cr.leases && store_records_unbuilt::release_cascade_nr(r.b, tp) != opt_names::NONE
+  cr = type_hooks::copy_reach(r.b, tp);
+  cr.refused && !cr.leases && store_records_unbuilt::release_cascade_nr(r.b, tp) != type_hooks::NONE
 }
 
 // One value an append may take, and whether a branch chooses it.
@@ -394,7 +392,7 @@ fn reads_no_element(name: text, args: vector<ir::Node>) -> boolean {
 fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if d != r.ops.free_ref
       || !any_drop_hook_of(r.b)
-      || opt_vr_layout::is_drop_function(r.b.data.definitions[r.d_nr]!)
+      || type_hooks::is_drop_function(r.b.data.definitions[r.d_nr]!)
       || !lease_on() {
     return;
   }
@@ -417,8 +415,8 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if collection && env_on("LOFT_RECORDS_NO_COLLECTION_HOOK") {
     return;
   }
-  cr = opt_lease::copy_reach(r.b, tp);
-  if !(cr.refused || cr.leases) || store_records_unbuilt::release_cascade_nr(r.b, tp) == opt_names::NONE {
+  cr = type_hooks::copy_reach(r.b, tp);
+  if !(cr.refused || cr.leases) || store_records_unbuilt::release_cascade_nr(r.b, tp) == type_hooks::NONE {
     return;
   }
   fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
@@ -2281,7 +2279,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         ok = if wnm == "__closure" {
           !env_on("LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM")
         } else {
-          !opt_vr_layout::is_drop_function(r.b.data.definitions[r.d_nr]!) && !env_on("LOFT_RECORDS_NO_STORED_REF_PARAM")
+          !type_hooks::is_drop_function(r.b.data.definitions[r.d_nr]!) && !env_on("LOFT_RECORDS_NO_STORED_REF_PARAM")
         };
         if ok { relayed = wv; }
       }
@@ -2476,6 +2474,12 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts, corr: [nk] }
     }
   };
+  // A `-> T?` callee with a return that answers null does so whichever store it answers
+  // otherwise: its summary names the stores alone.  Read as never null, the default of a `??` over the call was an arm that
+  // cannot run, and what that arm released was followed by nothing (loft#3276).
+  if ret_opt && d >= 0 && d < len(r.nulls) && r.nulls[d]! && !pts_has(val.pts, pt_unknown()) && !env_on("LOFT_RECORDS_NO_NULL_ANSWER") {
+    val = Val { pts: pts_add(val.pts, pt_null()), corr: val.corr };
+  }
   // A buffer's store stays a placeholder only through a callee that answers a store of its own;
   // one that may answer the buffer, or answers what is not followed, fills it.
   fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
@@ -2525,13 +2529,14 @@ fn held_by_answer(r: Run, st: State, nid: integer, d: integer, val: Val) {
 // at its exit, which is the leak.  A VECTOR through a function value (`@FR-O-Opaque`'s vector
 // exception, loft#2922): the buffer the call hands its target, a store of its own and never an
 // argument's — a lambda forwarding another copies that one's answer in (@PLN239 P4 S7 step 4a) —
-// so the caller frees it, whatever the value's type says it borrows; a place return stays
+// so the caller frees it, whatever the value's type says it borrows.  A RECORD is read the same
+// way (loft#3362): a value body copies the exit that answered a parameter.  A place return stays
 // unknown.  A call whose target is known (`callee_of`) is lowered from that target's own answer
 // and stays unknown, as anything else does.
 // `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
 pub fn value_call_answer(r: Run, v: ir::Node, nid: integer, g: integer, vals: vector<Val>, st: State) -> Val {
   keyed = binds::keyed_value_call(r.b, r.d_nr, v) != null;
-  if env_variable("LOFT_RECORDS_NO_VALUE_CALL_FRESH") != null || binds::callee_of(r.b, r.defs, v) != null || !keyed && !vector_value_call(r, g) {
+  if env_variable("LOFT_RECORDS_NO_VALUE_CALL_FRESH") != null || binds::callee_of(r.b, r.defs, v) != null || !keyed && !fresh_value_call(r, g) {
     return val_unknown();
   }
   site = add_site(r, nid, OR_VALUE_CALL, g);
@@ -2550,15 +2555,15 @@ pub fn value_call_answer(r: Run, v: ir::Node, nid: integer, g: integer, vals: ve
   Val { pts: pts, corr: [k] }
 }
 
-// `Run::vector_value_call`: does a call through `g`, a function value, answer a vector in the
-// buffer it hands (no place return)?
-fn vector_value_call(r: Run, g: integer) -> boolean {
+// `Run::fresh_value_call`: does a call through `g`, a function value, answer a store of its own
+// (no place return): a vector in the buffer it hands, or a record?
+fn fresh_value_call(r: Run, g: integer) -> boolean {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if g < 0 || g >= len(f.variables) {
     return false;
   }
   match scope_fn::base(f.variables[g]!.type_def[0] ?? ir::TyVoid) {
-    TyFunction { result, consts } => scope_fn::base(result) is TyVector && (consts & (1 << 32)) == 0,
+    TyFunction { result, consts } => (consts & (1 << 32)) == 0 && (scope_fn::base(result) is TyVector || own::answers_a_store(result)),
     _ => false
   }
 }

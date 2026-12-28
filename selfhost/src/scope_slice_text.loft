@@ -99,8 +99,23 @@ fn find_sites(n: ir::Node, f: ir::Function, o: Ops, sites: vector<Site>) {
       sites += [a.site];
     }
   }
-  for c in scope_fn::children(n) {
-    find_sites(c, f, o, sites);
+  match n {
+    NdSpan { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdCall { args: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdCallRef { args: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find_sites(kid, f, o, sites); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find_sites(kid, f, o, sites); },
+    NdInsert { items: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdTuple { items: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdParallel { arms: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdSet { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdReturn { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdDrop { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdYield { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdTuplePut { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdIf { cond: when, t: yes, f: no } => { find_sites(when, f, o, sites); find_sites(yes, f, o, sites); find_sites(no, f, o, sites); },
+    NdIter { create: made, next: walked, init: start } => { find_sites(made, f, o, sites); find_sites(walked, f, o, sites); find_sites(start, f, o, sites); },
+    _ => {}
   }
 }
 
@@ -223,7 +238,7 @@ fn declared_target(op: ir::Node, declares: vector<integer>, o: Ops) -> integer {
 fn host(n: ir::Node, o: Ops) -> ir::Block? {
   match n {
     NdSet { inner } => slice_call(inner, o),
-    NdCall { def_nr, args } => if def_nr == o.append_text && len(args) == 2 && scope_fn::unspan(args[0]!) is NdVar {
+    NdCall { def_nr, args } => if def_nr == o.append_text && len(args) == 2 && scope_fn::is_var(args[0]!) {
       slice_call(args[1]!, o)
     } else {
       null
@@ -311,7 +326,7 @@ pub fn admit(bl: ir::Block, f: ir::Function, o: BlockOps) -> Admit {
   if tmp < 0 {
     return refused("its value is not the temporary");
   }
-  if !scope_fn::name(f, tmp).contains("__iter_vec") {
+  if !scope_fn::fn_label(f, tmp).contains("__iter_vec") {
     return refused("its value is no slice temporary");
   }
   deps = scope_fn::deps(f, tmp);
@@ -434,7 +449,7 @@ fn mentions_walk(n: ir::Node, s: Site, o: BlockOps, c: vector<integer>) {
     NdCall { def_nr, args } => if scope_fn::has(o.frees, def_nr) && first_var(args) == s.store {
       c[2] = c[2] + 1;
     },
-    NdSet { var: x, inner } => if x == s.store && !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var: x, inner } => if x == s.store && !(scope_fn::is_null(inner)) {
       c[3] = c[3] + 1;
     },
     NdBlock { block } => {

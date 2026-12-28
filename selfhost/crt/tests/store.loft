@@ -455,3 +455,51 @@ fn test_a_freed_store_reads_poison() {
   crt::watch(false, false);
   assert(seen == -2401053088876216593, "the freed bytes read {seen}");
 }
+
+// `@C154`: the words of a constant's store are written into a compiled program, so a word nothing
+// wrote is zero, whatever the store's slot held before.  Eight stores are filled with `~` and
+// freed, so any slot the next store takes held them; then an 8-byte root and one 16-byte element.
+#test
+fn test_a_constants_store_is_zero_where_nothing_was_written() {
+  old = "";
+  for _ in 0..700 {
+    old += "~";
+  }
+  refs: vector<integer> = [];
+  for _ in 0..8 {
+    r = crt::null_ref();
+    crt::database(r, 24, 100);
+    crt::set_text(r[0]!, r[1]!, r[2]!, 16, old);
+    refs += [r[0]!, r[1]!, r[2]!];
+  }
+  for i in 0..8 {
+    crt::free_ref(refs[3 * i]!, refs[3 * i + 1]!, refs[3 * i + 2]!);
+  }
+  c = crt::null_ref();
+  crt::constant_database(c, 8, 100);
+  e = crt::null_ref();
+  crt::vec_append(e, c[0]!, 1, 8, 16);
+  crt::set_int(e[0]!, e[1]!, e[2]!, 0, 41);
+  crt::set_int(e[0]!, e[1]!, e[2]!, 8, 42);
+  crt::vec_finish(c[0]!, 1, 8);
+  bytes = crt::store_bytes(c[0]!);
+  assert(len(bytes) == 800, "a constant's store has the size of a new one: {len(bytes)}");
+  left = 0;
+  for b in bytes {
+    if b == 126 {
+      left += 1;
+    }
+  }
+  assert(left == 0, "{left} bytes of an earlier store");
+  // The signature (5 bytes that are not 0), three record headers, the root's type and its vector's
+  // record, the vector's length and the two values: every other byte is 0.
+  written = 0;
+  for b in bytes {
+    if b != 0 {
+      written += 1;
+    }
+  }
+  assert(written <= 24, "{written} bytes are not zero");
+  crt::lock_constant(c[0]!);
+  crt::free_constant(c[0]!);
+}

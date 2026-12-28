@@ -159,7 +159,7 @@ fn element_target(b: ir::Bundle, d: ir::Definition, vector: ir::Node, chain: vec
     NdVar { n: v } => {
       match opt_names::peel_link(var_tp(d, v)) {
         TyVector { inner, dep: _ } => {
-          if opt_writes::is_scalar(inner) {
+          if own::is_scalar(inner) {
             return NO_RECORD;
           }
           tp = plain_tp(b, inner);

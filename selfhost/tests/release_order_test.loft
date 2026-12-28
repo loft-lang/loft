@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I60 — a release that reads another local runs before that local's own release (`@FR-H-FreeTwice`,
-// `scope_get_free_vars::readers_before_their_witnesses`).  After it the witness is null in a compiled
+// `scope_release_order::readers_before_their_witnesses`).  After it the witness is null in a compiled
 // program and the old store under the interpreter: one store freed twice, and only one of the two says so.
 // @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
 // CHANNEL: the assertions, on the order of a sweep built by hand.
 use ir;
-use scope_scan;
-use scope_get_free_vars;
+use scope_release_order;
 
 const FREE = 0;
 const FREE_IF = 1;
@@ -28,11 +27,9 @@ fn free_if(v: integer, w: integer) -> ir::Node { call(FREE_IF, [read(v), read(w)
 fn hook(v: integer) -> ir::Node { ir::NdIf { cond: call(PRESENT, [read(v)]), t: call(HOOK, [read(v)]), f: ir::NdNull } }
 
 fn becomes(sweep: vector<ir::Node>, want: vector<ir::Node>) {
-  names = ["OpFreeRef", "OpFreeRefIfDistinct", "OpDistinctStore", "OpConvBoolFromRef", "t_3Res_#drop"];
-  b = ir::Bundle { data: ir::Data { definitions: [for n in names { ir::Definition { name: n, def_type: 1 } }], source: 1 } };
-  s = scope_scan::Scopes { ops: scope_scan::ops_of(b), orig_code: ir::NdNull, def_code: ir::NdNull };
+  s = scope_release_order::ReleaseOps { free_ref: FREE, free_if_distinct: FREE_IF, distinct_store: DISTINCT, conv_bool_from_ref: PRESENT };
   got = [for op in sweep { op }];
-  scope_get_free_vars::readers_before_their_witnesses(s, got);
+  scope_release_order::readers_before_their_witnesses(s, got);
   assert(got == want, "{got}\nnot\n{want}");
 }
 

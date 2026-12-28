@@ -871,7 +871,10 @@ impl Parser {
                             u32::MAX,
                         );
                     }
-                    let mut tp = *vtp.clone();
+                    if let Some((read, _)) = self.element_value(ref_expr.clone(), vtp) {
+                        ref_expr = read;
+                    }
+                    let mut tp = self.element_type(*vtp.clone());
                     if matches!(tp, Type::Tuple(_)) {
                         // keep block type aligned with for_type's RefVar(Tuple)
                         // — the next-expression yields a 12-byte DbRef.
@@ -907,7 +910,7 @@ impl Parser {
                         let tuple_d = self.data.tuple_def(&mut self.lexer, &elems_clone);
                         Type::Reference(tuple_d, crate::data::Deps::none())
                     } else {
-                        *vtp.clone()
+                        self.element_type(*vtp.clone())
                     };
                     let next =
                         v_block(vec![v_set(iter_var, step), ref_expr], block_tp, "iter next");
@@ -1641,7 +1644,11 @@ impl Parser {
     /// A call that gives its store away leaves the name OWNING it, so the frame frees it once
     /// the copy is made; any other source stays a borrow.  Marked a borrow, the call's record
     /// was never freed (one store per write, both backends; `LOFT_NO_MAYBE_SOURCE_OWNS=1`).
-    fn name_maybe_absent_source(&mut self, val: &Value, src_tp: &Type) -> (Option<Value>, Value) {
+    pub(super) fn name_maybe_absent_source(
+        &mut self,
+        val: &Value,
+        src_tp: &Type,
+    ) -> (Option<Value>, Value) {
         if Self::is_repeatable_place(&self.data, val) {
             return (None, val.clone());
         }
@@ -5257,13 +5264,93 @@ use #count instead"
                 return None;
             }
         }
-        let var = self.create_var(crate::variables::VarName::written(&name), in_type);
+        let source_tp = self.viewing_its_holder(expr, in_type.clone());
+        let var = self.create_var(crate::variables::VarName::written(&name), &source_tp);
         if !self.first_pass {
-            self.vars.set_type(var, in_type.clone());
+            self.vars.set_type(var, source_tp);
         }
         self.vars.defined(var);
         *in_type = in_type.without_deps().depending(var);
         Some(v_set(var, std::mem::replace(expr, Value::Var(var))))
+    }
+
+    /// The type of the local that names `value`, of type `tp`.  A field read out of what a `!` or a
+    /// `??` holds (`maybe(1)!.l`) is in that record's store, and its type names no holder: the
+    /// holder is read off the value, or the local would free the store beside it (`@FR-B-View`,
+    /// `@FR-H-FreeTwice`).
+    fn viewing_its_holder(&self, value: &Value, tp: Type) -> Type {
+        let projection = matches!(value.unspan(), Value::Call(d, _)
+            if crate::use_analysis::is_projection_op(&self.data, *d));
+        if !projection || !tp.depend().is_empty() {
+            return tp;
+        }
+        let mut roots = Vec::new();
+        crate::scopes::projection_roots(value, &self.data, true, &mut roots);
+        if roots.is_empty() {
+            return tp;
+        }
+        tp.with_deps(&crate::data::Deps::frame(roots))
+    }
+
+    /// `@FR-H-Drop` for the source of a slice, `data` of type `tp`, that no local names:
+    /// `for x in made()[0..2]` is `v = made(); for x in v[0..2]`, for every source
+    /// [`Self::name_loop_source`] names in a loop over the whole vector.  The elements' hooks are
+    /// run through the local that names the vector, so one a borrowing work ref held was released
+    /// with none of them run.  What a function value answers is named whatever its elements are
+    /// (`f()[0..2]`): no buffer of this frame holds it, so the local is its one owner
+    /// (`@FR-O-Owner`), where the work ref leaked it or an element's own release freed it.
+    /// `LOFT_NO_SLICE_SOURCE=1` leaves the work ref.
+    pub(crate) fn names_slice_source(&self, data: &Value, tp: &Type) -> bool {
+        crate::keys::slice_source()
+            && *data != Value::Null
+            && matches!(tp.base(), Type::Vector(..))
+            && !Self::is_source_place(data, &self.data)
+            && (Self::of_a_function_value(data) || self.data.type_owns_droppable_anywhere(tp))
+    }
+
+    /// Does a function value answer `data`, directly or under the `!` or `??` that discharges it?
+    /// Any other node answers through a buffer or a local, which has its own release.
+    fn of_a_function_value(data: &Value) -> bool {
+        match data.unspan() {
+            Value::CallRef(..) => true,
+            Value::Block(bl) => {
+                bl.name == "fn_call_tmp"
+                    || matches!(bl.name, "ncr" | "ncc")
+                        && bl.operators.iter().any(|op| {
+                            matches!(op.unspan(), Value::Set(_, v) if Self::of_a_function_value(v))
+                        })
+            }
+            _ => false,
+        }
+    }
+
+    /// The local of [`Self::names_slice_source`], named for its site so that both passes name it
+    /// alike.  Answers the bind and leaves `data` naming the local.
+    pub(crate) fn name_slice_source(&mut self, data: &mut Value, tp: &Type) -> Value {
+        let (mut value, mut tp) = (std::mem::replace(data, Value::Null), tp.base().clone());
+        // A call held in its container (`{ w = made(); w }`): the local takes the container's
+        // place, so that the vector has one owner.
+        if let Value::Block(bl) = value.unspan()
+            && bl.name == "inline_container"
+            && let [bind, _] = &bl.operators[..]
+            && let Value::Set(container, call) = bind.unspan()
+        {
+            let container = *container;
+            tp = self.vars.tp(container).clone();
+            value = (**call).clone();
+            self.vars.set_type(container, tp.without_deps());
+        }
+        tp = self.viewing_its_holder(&value, tp);
+        let at = *self.lexer.pos();
+        let var = self
+            .vars
+            .slice_source((at.line, at.pos), &tp, &mut self.lexer);
+        if !self.first_pass {
+            self.vars.set_type(var, tp);
+        }
+        self.vars.defined(var);
+        *data = Value::Var(var);
+        v_set(var, value)
     }
 
     /// `@FR-I-For` — a loop's source is evaluated ONCE (iteration.md), whichever spelling walks
@@ -7658,12 +7745,29 @@ use #count instead"
                 && matches!(self.vars.tp(v).base(), Type::Reference(d, _)
                     if self.data.def(*d).name().starts_with("__cell_"))
         };
-        let Some(&(_, r)) = names
+        if let Some(&(_, r)) = names
             .iter()
             .find(|(n, _)| written.contains(n) || (runs_a_closure && is_cell(*n)))
-        else {
-            return;
-        };
+        {
+            let refusal = self.par_input_write(r, vec_expr);
+            diagnostic!(self.lexer, Level::Error, "{refusal}");
+        } else if runs_a_closure && !names.is_empty() {
+            let read = names
+                .iter()
+                .map(|&(n, r)| (n, self.par_input_write(r, vec_expr)))
+                .collect();
+            self.par_body_checks.push(super::par_input::ParBodyCheck {
+                def_nr: self.context,
+                body: body.clone(),
+                read,
+                at: *self.lexer.pos(),
+            });
+        }
+    }
+
+    /// The refusal of a `par` body that writes `r`, which its workers read off the source
+    /// `vec_expr` or a context argument.
+    fn par_input_write(&self, r: u16, vec_expr: &Value) -> String {
         let name = crate::variables::author_spelling(self.vars.written_name(r)).clone();
         let mut source = crate::fxhash::FxHashSet::default();
         super::closures::collect_vars_in(vec_expr, &mut source);
@@ -7676,13 +7780,11 @@ use #count instead"
         } else {
             "hand the workers the copy"
         };
-        diagnostic!(
-            self.lexer,
-            Level::Error,
+        format!(
             "the body of this `par` loop writes `{name}`, which its workers read: every worker \
              runs before the body, so none would see the write — copy it before the loop \
              (`{name}_start = {name}`) and {cure}"
-        );
+        )
     }
 
     // parallel_for IR builder; threads unrelated IR params alongside &mut self — no sensible grouping
@@ -9242,6 +9344,19 @@ use #count instead"
         self.lexer.has_identifier();
         *expr = stage;
         Some(stage_tp)
+    }
+
+    /// What the next stage of a chain is handed, when `src` is the vector the last `map` or
+    /// `filter` collected ([`Self::collected_cursor`]): the item its cursor yields.  A
+    /// `vector<S?>` stores that item tagged (`@FR-L-Null-Tag`), a form the cursor never made.
+    pub(crate) fn collected_item(&self, src: &Value) -> Option<Type> {
+        let (made, _, tp) = self.collected_chain.as_ref()?;
+        match tp.base() {
+            Type::Iterator(item, ..) if made == src.unspan() && !item.is_unknown() => {
+                Some((**item).clone())
+            }
+            _ => None,
+        }
     }
 
     /// The cursor of the stage `src` is, when `src` is the vector the last `map` or `filter`

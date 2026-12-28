@@ -19,8 +19,8 @@ use scope_placed_facts;
 use scope_closure_keep;
 use type_json;
 use type_rows;
-use el_dispatch;
 use el_def_package;
+use el_dispatch;
 use el_ex_instance;
 use header_write;
 use scope_fn;
@@ -980,6 +980,7 @@ pub fn try_place_library(
   el::key_source(e, placed_src, eff_label);
   per_file::set_source_label(e.placed, placed_src, eff_label);
   per_file::set_source_path(e.placed, placed_src, canon);
+  el_def_package::register_package_c_libraries(e, canon);
   if !e.placed.placed_sources.contains(placed_src) {
     e.placed.placed_sources += [placed_src];
   }

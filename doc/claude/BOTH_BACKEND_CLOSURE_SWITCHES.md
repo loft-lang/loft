@@ -187,9 +187,15 @@ store and the closure's record and `x`'s owner both release it (`bind_lowering::
 `L-CapHeap/a-captured-local-that-a-default-read-first-holds-its-own-copy.loft`.
 **`LOFT_NO_CAPTOR_LEAVER=1`** (`@FR-L-CapOne`, the scope pass, BOTH backends) decides at compile time which
 of two closures of one name owns the capture they share, where that name leaves inside a closure that
-captured it (`capture_adoption::leaver_slots`): on the run that kept the other closure the returned one
-reads a capture the frame released.  Guard
-`L-CapOne/3073-a-capture-two-closures-share-leaves-with-the-one-the-returned-closure-holds.loft`.
+captured it (`capture_adoption::leaver_slots`), or where a name given either closure is what leaves
+(`capture_adoption::a_name_decides_the_leaver`): on the run that kept the other closure the returned one
+reads a capture the frame released.  Guards
+`L-CapOne/3073-a-capture-two-closures-share-leaves-with-the-one-the-returned-closure-holds.loft` and
+`L-CapOne/3254-a-name-that-may-hold-one-of-two-closures-over-one-value.loft`.
+**`LOFT_NO_MIXED_NAME_RELEASE=1`** (`@FR-L-CapKeep`, the scope pass, BOTH backends) takes a return's
+release of the frame's closure for the release of a name that holds a call's closure on that run
+(`free_vars::name_outlives_arm_release`), and keeps one exit for the arms that answer such a name
+(`held_answer::answer_chosen_apart`): the call's closure leaks.  Guard: the second one above.
 **`LOFT_NO_BUILT_RECORD_LEAVES=1`** (`@FR-L-CapKeep`, the scope pass, BOTH backends) lets a function's exit
 release the record of the closure its own returned value builds (`free_vars::built_records`).  Guard
 `L-CapKeep/3010d-a-closure-returned-as-it-is-built-is-not-released-by-the-frame.loft`.
@@ -200,3 +206,21 @@ another closure captured, or one that holds a closure over a closure, be given a
 **`LOFT_NO_MIXED_CLOSURE_REFUSAL=1`** (`@FR-L-CapName`, BOTH backends) lets a closure capture a name that
 may hold closures of different owners (`kept_closure::Body::unowned`).  Guard
 `L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`.
+
+**`LOFT_NO_MIXED_NAME_BORROW=1`** (`@FR-L-CapOwn`, `@FR-H-FreeTwice`, BOTH backends) leaves the record of
+`f = fn() { k }; if c { f = made(2) }` with its record local, beside `f`, which releases what it holds
+(`scopes::mixed_names`).  Without the switch the record is `f`'s from the build on and borrows what it captured, where
+`f` stays in the frame.  A name that is returned moves its record by `closure_keep::binds_all_move`, which
+`LOFT_NO_KEEP_MOVE=1` withholds: set both to see the defect everywhere.  Guards
+`L-CapOwn/2929x-one-name-for-a-closure-of-the-function-and-one-a-call-made.loft`,
+`H-Drop/2929-the-hook-of-what-a-closure-left-behind-captured-runs-where-the-value-ends.loft`.
+
+**`LOFT_NO_CHOSEN_CAPTURE_REFUSAL=1`** (`@FR-L-CapName`, BOTH backends) lets a choice hand out a closure that
+another closure captured (`kept_closure::Body::chosen_after_capture`).  Guard
+`L-CapName/3274-a-captured-closure-is-no-arm-of-a-choice-refused.loft`.
+
+**`LOFT_NO_TUPLE_FN_HOIST=1`** (`@FR-L-CapOwn`, `@FR-T-Ret`, BOTH backends) computes a tuple with a closure in it
+after the frame's releases, where a bare closure is computed ahead of them (`returns::answers_a_function`).
+**`LOFT_NO_TUPLE_ARM_DELIVERY=1`** takes an arm that answers a tuple to hand out every record of the frame, whichever
+closure is in it (`capture_adoption::arm_value_delivers_record`), so the arm's own releases are left out.  Guard for
+both: `L-CapOwn/3260-a-tuple-with-a-closure-in-it-is-answered-before-the-releases.loft`.

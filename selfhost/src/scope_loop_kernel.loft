@@ -44,7 +44,7 @@ fn ops_of(b: ir::Bundle) -> Ops {
 // A statement list without its line markers,
 // unwrapped.
 fn statements(list: vector<ir::Node>) -> vector<ir::Node> {
-  [for o in list if !(scope_fn::unspan(o) is NdLine) { scope_fn::unspan(o) }]
+  [for o in list if !(scope_fn::is_line(o)) { scope_fn::unspan(o) }]
 }
 
 fn is_var(n: ir::Node, v: integer) -> boolean {
@@ -73,7 +73,7 @@ fn is_counting_step(iter: ir::Node, idx: integer, end: integer, o: Ops) -> boole
     NdIf { cond, t: th, f: other } => match scope_fn::unspan(cond) {
       NdCall { def_nr, args } => def_nr == o.le_int && len(args) == 2 && is_var(args[0]!, end) && is_var(args[1]!, idx),
       _ => false
-    } && match scope_fn::unspan(th) { NdBreak { n } => n == 0, _ => false } && scope_fn::unspan(other) is NdNull,
+    } && match scope_fn::unspan(th) { NdBreak { n } => n == 0, _ => false } && scope_fn::is_null(other),
     _ => false
   };
   inc_ok && test_ok && is_var(steps[2]!, idx)
@@ -261,7 +261,7 @@ fn break_condition(v: ir::Node) -> ir::Node {
         },
         _ => false
       };
-      if breaks && (scope_fn::unspan(f) is NdNull) { cond } else { ir::NdNull }
+      if breaks && (scope_fn::is_null(f)) { cond } else { ir::NdNull }
     },
     _ => ir::NdNull
   }
@@ -377,12 +377,24 @@ fn contains_reduction(n: ir::Node, whole: ir::Node, o: Ops) -> boolean {
   if reduction(n, whole, o) != null {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if contains_reduction(c, whole, o) {
-      return true;
-    }
+  match n {
+    NdSpan { inner } => contains_reduction(inner, whole, o),
+    NdSet { inner } => contains_reduction(inner, whole, o),
+    NdReturn { inner } => contains_reduction(inner, whole, o),
+    NdDrop { inner } => contains_reduction(inner, whole, o),
+    NdYield { inner } => contains_reduction(inner, whole, o),
+    NdTuplePut { inner } => contains_reduction(inner, whole, o),
+    NdIf { cond, t, f } => contains_reduction(cond, whole, o) || contains_reduction(t, whole, o) || contains_reduction(f, whole, o),
+    NdIter { create, next, init } => contains_reduction(create, whole, o) || contains_reduction(next, whole, o) || contains_reduction(init, whole, o),
+    NdCall { args } => { for c in args { if contains_reduction(c, whole, o) { return true; } } false },
+    NdCallRef { args } => { for c in args { if contains_reduction(c, whole, o) { return true; } } false },
+    NdInsert { items } => { for c in items { if contains_reduction(c, whole, o) { return true; } } false },
+    NdTuple { items } => { for c in items { if contains_reduction(c, whole, o) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if contains_reduction(c, whole, o) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if contains_reduction(c, whole, o) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if contains_reduction(c, whole, o) { return true; } } false },
+    _ => false
   }
-  false
 }
 
 fn replace_loops(n: ir::Node, whole: ir::Node, o: Ops) -> ir::Node {
@@ -434,7 +446,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
       continue;
     }
     code = d.code[0]!;
-    if !contains_reduction(code, code, o) {
+    if !scope_fn::has_loop(code) || !contains_reduction(code, code, o) {
       continue;
     }
     d_nr = d#index;

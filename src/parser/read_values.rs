@@ -451,3 +451,76 @@ impl Parser {
         }
     }
 }
+
+impl Parser {
+    /// `@FR-H-Drop` (loft#3288) — declares `r`, which holds what a call answers while a part of it is
+    /// read, in the innermost block that has every use of it, and answers whether there was one.
+    /// The value lives as long as the name that borrows from it, so a hook it runs is run where that
+    /// block ends.  Asked only of a type that runs a hook: nothing else shows where a value dies.
+    pub(super) fn declared_in_its_block(&self, ls: &mut [Value], r: u16) -> bool {
+        if self.first_pass || !self.data.type_owns_droppable_anywhere(self.vars.tp(r)) {
+            return false;
+        }
+        // Whatever views the answer dies no later than it does.
+        let mut names = vec![r];
+        let mut at = 0;
+        while at < names.len() {
+            for v in 0..self.vars.next_var() {
+                if !names.contains(&v) && self.vars.tp(v).depend().contains(&names[at]) {
+                    names.push(v);
+                }
+            }
+            at += 1;
+        }
+        declare_inside(ls, &names, r)
+    }
+}
+
+/// Does `n` name one of `names`, itself or below?
+fn names_any(n: &Value, names: &[u16]) -> bool {
+    n.any_node(&mut |c| names.iter().any(|&v| c.names_var_here(v)))
+}
+
+/// Puts `r = null` in the innermost statement block under `ls` that names all of `names`; `false`
+/// where only `ls` itself does.
+fn declare_inside(ls: &mut [Value], names: &[u16], r: u16) -> bool {
+    let mut users = ls.iter_mut().filter(|op| names_any(op, names));
+    let (Some(only), None) = (users.next(), users.next()) else {
+        return false;
+    };
+    declare_under(only, names, r)
+}
+
+fn declare_under(n: &mut Value, names: &[u16], r: u16) -> bool {
+    match n {
+        Value::Span(b) => declare_under(&mut b.1, names, r),
+        Value::Block(bl) => {
+            if declare_inside(&mut bl.operators, names, r) {
+                return true;
+            }
+            if bl.result != Type::Void {
+                return false;
+            }
+            let first = bl.operators.iter().position(|op| names_any(op, names));
+            bl.operators
+                .insert(first.unwrap_or(0), v_set(r, Value::Null));
+            true
+        }
+        Value::Loop(bl) => declare_inside(&mut bl.operators, names, r),
+        Value::Insert(ops) | Value::Call(_, ops) => declare_inside(ops, names, r),
+        Value::CallRef(v, ops) => !names.contains(v) && declare_inside(ops, names, r),
+        Value::Set(v, inner) => !names.contains(v) && declare_under(inner, names, r),
+        Value::Return(inner) | Value::Drop(inner) => declare_under(inner, names, r),
+        Value::If(test, t, f) => {
+            let mut users = [test, t, f]
+                .into_iter()
+                .filter(|part| names_any(part, names));
+            let (Some(only), None) = (users.next(), users.next()) else {
+                return false;
+            };
+            declare_under(only, names, r)
+        }
+        // No statement block with an answer's holder stands in any other node.
+        _ => false,
+    }
+}

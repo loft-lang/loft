@@ -4267,9 +4267,11 @@ fn a_test_local_name_shadowing_a_library_fn_compiles_natively_878() -> std::io::
 /// `--native`, skipping the packages and files `LIB_*_NATIVE_SKIP` lists.  Shells out
 /// `cd lib/<pkg> && loft --native test <stem>` so it reuses the CLI's package resolution and
 /// library linkage.  Holds `native_suite_lock` so it serialises with the other native suites.
-// @speed 2.5
-#[test]
-fn native_library_suite() -> std::io::Result<()> {
+///
+/// CHUNKED as the scripts are ([`native_scripts_chunk`]): each part takes every
+/// [`NATIVE_LIBRARY_CHUNKS`]-th file of the sorted list, so that no part outgrows the duration gate
+/// on the slowest host.  Nearly all of a part's time is the C compiler's, on units of a few megabytes.
+fn run_native_library_chunk(chunk: usize) -> std::io::Result<()> {
     let _guard = native_suite_lock()
         .lock()
         .unwrap_or_else(|p| p.into_inner());
@@ -4295,7 +4297,7 @@ fn native_library_suite() -> std::io::Result<()> {
     files.sort();
     let mut failures: Vec<String> = Vec::new();
     let mut ran = 0;
-    for entry in files {
+    for entry in files.into_iter().skip(chunk).step_by(NATIVE_LIBRARY_CHUNKS) {
         if native_lib_test_skipped(&entry) {
             println!("skip {entry:?} (LIB_*_NATIVE_SKIP — @P321)");
             continue;
@@ -4329,8 +4331,32 @@ fn native_library_suite() -> std::io::Result<()> {
             failures.join("\n  ")
         )));
     }
-    println!("native_library_suite: {ran} native library tests passed");
+    println!("native_library_suite_{chunk}: {ran} native library tests passed");
     Ok(())
+}
+
+/// The parts [`run_native_library_chunk`] cuts the library tests in; one test each, below.
+const NATIVE_LIBRARY_CHUNKS: usize = 5;
+
+macro_rules! native_library_chunks {
+    ($($name:ident = $chunk:expr),+ $(,)?) => {
+        $(
+            #[test]
+            fn $name() -> std::io::Result<()> {
+                run_native_library_chunk($chunk)
+            }
+        )+
+        // A part no test takes is a library test nobody runs.
+        const _: () = assert!([$($chunk),+].len() == NATIVE_LIBRARY_CHUNKS);
+    };
+}
+
+native_library_chunks! {
+    native_library_suite_0 = 0,
+    native_library_suite_1 = 1,
+    native_library_suite_2 = 2,
+    native_library_suite_3 = 3,
+    native_library_suite_4 = 4,
 }
 
 /// A package's native part, called from a program on every backend: the `[c] shim` of
@@ -4345,12 +4371,15 @@ fn native_crate_package_links_and_runs_via_cabi() -> std::io::Result<()> {
         .lock()
         .unwrap_or_else(|p| p.into_inner());
     let loft_bin = env!("CARGO_BIN_EXE_loft");
-    let cells: [(&str, &[&str]); 2] = [
-        ("tests/lib/c_scalar_pkg", &["--native"]),
-        ("tests/lib/c_scalar_pkg", &["--interpret"]),
+    // `narrow`: a C `short` and `signed char` keep their sign (`@FR-C-Num`).
+    let cells: [(&str, &str, &[&str]); 4] = [
+        ("tests/lib/c_scalar_pkg", "answer", &["--native"]),
+        ("tests/lib/c_scalar_pkg", "answer", &["--interpret"]),
+        ("tests/lib/c_scalar_pkg", "narrow", &["--native"]),
+        ("tests/lib/c_scalar_pkg", "narrow", &["--interpret"]),
     ];
-    for (pkg, mode) in cells {
-        let out = run_lib_test_in_temp_cwd(loft_bin, Path::new(pkg), "answer", mode)?;
+    for (pkg, test, mode) in cells {
+        let out = run_lib_test_in_temp_cwd(loft_bin, Path::new(pkg), test, mode)?;
         let combined = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
@@ -4358,11 +4387,11 @@ fn native_crate_package_links_and_runs_via_cabi() -> std::io::Result<()> {
         );
         assert!(
             !combined.contains("no implementation"),
-            "{pkg} {mode:?}: the native symbol was not linked:\n{combined}"
+            "{pkg} {test} {mode:?}: the native symbol was not linked:\n{combined}"
         );
         assert!(
             combined.contains("test result: ok"),
-            "{pkg} {mode:?}: the package's test did not pass:\n{combined}"
+            "{pkg} {test} {mode:?}: the package's test did not pass:\n{combined}"
         );
     }
     Ok(())

@@ -11,6 +11,7 @@
 // read.
 
 use ir;
+use type_hooks;
 use own;
 use scope_fn;
 use scope_scan;
@@ -18,9 +19,7 @@ use scope_args;
 use scope_backings;
 use scope_drops;
 use scope_witness;
-use opt_names;
 use opt_lease;
-use opt_vr_leaves;
 use scope_join_rewrite;
 use scope_handles;
 
@@ -57,7 +56,7 @@ pub fn copy_carries_drop(b: ir::Bundle, f: ir::Function, v: integer, src_tp: ir:
   if d == null || sd == null {
     return false;
   }
-  own::copies_as(b, d!, sd!) && opt_names::drop_cascade_nr(b, d!) != opt_names::NONE
+  own::copies_as(b, d!, sd!) && type_hooks::drop_cascade_nr(b, d!) != type_hooks::NONE
 }
 
 // The `(destination, source)` pairs of whole-value
@@ -69,30 +68,58 @@ pub fn per_path_handoffs(code: ir::Node) -> vector<integer> {
 }
 
 fn per_path_walk(n: ir::Node, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { per_path_walk(inner, out); return; }, _ => {} }
+  match n {
     NdIf { t, f: e } => {
       arm_copies(t, out);
       arm_copies(e, out);
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    per_path_walk(c, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { per_path_walk(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { per_path_walk(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { per_path_walk(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { per_path_walk(kid, out); },
+    NdInsert { items: kids } => for kid in kids { per_path_walk(kid, out); },
+    NdTuple { items: kids } => for kid in kids { per_path_walk(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { per_path_walk(kid, out); },
+    NdSet { inner: sub } => { per_path_walk(sub, out); },
+    NdReturn { inner: sub } => { per_path_walk(sub, out); },
+    NdDrop { inner: sub } => { per_path_walk(sub, out); },
+    NdYield { inner: sub } => { per_path_walk(sub, out); },
+    NdTuplePut { inner: sub } => { per_path_walk(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { per_path_walk(when, out); per_path_walk(yes, out); per_path_walk(no, out); },
+    NdIter { create: made, next: walked, init: start } => { per_path_walk(made, out); per_path_walk(walked, out); per_path_walk(start, out); },
+    _ => {}
   }
 }
 
 fn arm_copies(a: ir::Node, out: vector<integer>) {
-  u = scope_fn::unspan(a);
-  match u {
+  match a { NdSpan { inner } => { arm_copies(inner, out); return; }, _ => {} }
+  match a {
     NdSet { var: v, inner } => match scope_fn::unspan(inner) {
       NdVar { n: src } => scope_scan::set_add(out, pair(v, src)),
       _ => {}
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    arm_copies(c, out);
+  match a {
+    NdCall { args } => for kid in args { arm_copies(kid, out); },
+    NdCallRef { args } => for kid in args { arm_copies(kid, out); },
+    NdBlock { block } => for kid in block[0]!.operators { arm_copies(kid, out); },
+    NdLoop { block } => for kid in block[0]!.operators { arm_copies(kid, out); },
+    NdInsert { items } => for kid in items { arm_copies(kid, out); },
+    NdTuple { items } => for kid in items { arm_copies(kid, out); },
+    NdParallel { arms } => for kid in arms { arm_copies(kid, out); },
+    NdSet { inner } => { arm_copies(inner, out); },
+    NdReturn { inner } => { arm_copies(inner, out); },
+    NdDrop { inner } => { arm_copies(inner, out); },
+    NdYield { inner } => { arm_copies(inner, out); },
+    NdTuplePut { inner } => { arm_copies(inner, out); },
+    NdIf { cond: when, t: yes, f: no } => { arm_copies(when, out); arm_copies(yes, out); arm_copies(no, out); },
+    NdIter { create, next, init } => { arm_copies(create, out); arm_copies(next, out); arm_copies(init, out); },
+    _ => {}
   }
 }
 
@@ -105,15 +132,29 @@ pub fn loop_self_stopping_copies(s: scope_scan::Scopes, b: ir::Bundle, code: ir:
 }
 
 fn loop_copies_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { loop_copies_walk(s, b, inner, f, out); return; }, _ => {} }
+  match n {
     NdLoop { block } => for op in block[0].operators {
       self_stopping_in(s, b, op, f, out);
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    loop_copies_walk(s, b, c, f, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { loop_copies_walk(s, b, kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { loop_copies_walk(s, b, kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { loop_copies_walk(s, b, kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { loop_copies_walk(s, b, kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { loop_copies_walk(s, b, kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { loop_copies_walk(s, b, kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { loop_copies_walk(s, b, kid, f, out); },
+    NdSet { inner: sub } => { loop_copies_walk(s, b, sub, f, out); },
+    NdReturn { inner: sub } => { loop_copies_walk(s, b, sub, f, out); },
+    NdDrop { inner: sub } => { loop_copies_walk(s, b, sub, f, out); },
+    NdYield { inner: sub } => { loop_copies_walk(s, b, sub, f, out); },
+    NdTuplePut { inner: sub } => { loop_copies_walk(s, b, sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { loop_copies_walk(s, b, when, f, out); loop_copies_walk(s, b, yes, f, out); loop_copies_walk(s, b, no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { loop_copies_walk(s, b, made, f, out); loop_copies_walk(s, b, walked, f, out); loop_copies_walk(s, b, start, f, out); },
+    _ => {}
   }
 }
 
@@ -268,15 +309,29 @@ pub fn collection_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node,
 }
 
 fn collection_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { collection_walk(s, b, inner, f, out); return; }, _ => {} }
+  match n {
     NdCall { def_nr, args } => for bk in collection_copy_backings(s, b, def_nr, args, f) {
       scope_scan::set_add(out, bk);
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    collection_walk(s, b, c, f, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { collection_walk(s, b, kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { collection_walk(s, b, kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collection_walk(s, b, kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collection_walk(s, b, kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { collection_walk(s, b, kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { collection_walk(s, b, kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { collection_walk(s, b, kid, f, out); },
+    NdSet { inner: sub } => { collection_walk(s, b, sub, f, out); },
+    NdReturn { inner: sub } => { collection_walk(s, b, sub, f, out); },
+    NdDrop { inner: sub } => { collection_walk(s, b, sub, f, out); },
+    NdYield { inner: sub } => { collection_walk(s, b, sub, f, out); },
+    NdTuplePut { inner: sub } => { collection_walk(s, b, sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { collection_walk(s, b, when, f, out); collection_walk(s, b, yes, f, out); collection_walk(s, b, no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { collection_walk(s, b, made, f, out); collection_walk(s, b, walked, f, out); collection_walk(s, b, start, f, out); },
+    _ => {}
   }
 }
 
@@ -289,27 +344,41 @@ pub fn arm_container_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::No
 }
 
 fn arm_container_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { arm_container_walk(s, b, inner, f, out); return; }, _ => {} }
+  match n {
     NdIf { t, f: e } => {
       arm_container_copies(s, b, t, f, out);
       arm_container_copies(s, b, e, f, out);
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    arm_container_walk(s, b, c, f, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { arm_container_walk(s, b, kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { arm_container_walk(s, b, kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { arm_container_walk(s, b, kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { arm_container_walk(s, b, kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { arm_container_walk(s, b, kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { arm_container_walk(s, b, kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { arm_container_walk(s, b, kid, f, out); },
+    NdSet { inner: sub } => { arm_container_walk(s, b, sub, f, out); },
+    NdReturn { inner: sub } => { arm_container_walk(s, b, sub, f, out); },
+    NdDrop { inner: sub } => { arm_container_walk(s, b, sub, f, out); },
+    NdYield { inner: sub } => { arm_container_walk(s, b, sub, f, out); },
+    NdTuplePut { inner: sub } => { arm_container_walk(s, b, sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { arm_container_walk(s, b, when, f, out); arm_container_walk(s, b, yes, f, out); arm_container_walk(s, b, no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { arm_container_walk(s, b, made, f, out); arm_container_walk(s, b, walked, f, out); arm_container_walk(s, b, start, f, out); },
+    _ => {}
   }
 }
 
 fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir::Function, out: vector<integer>) {
-  u = scope_fn::unspan(a);
-  match u {
+  match a { NdSpan { inner } => { arm_container_copies(s, b, inner, f, out); return; }, _ => {} }
+  match a {
     NdCall { def_nr, args } => {
       src = -1;
       if def_nr == s.ops.copy_record && len(args) >= 3 {
         h = copy_record_handoff(s, b, args, f);
-        if h >= 0 && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, h)) {
+        if h >= 0 && type_hooks::owns_droppable(b, scope_fn::tp(f, h)) {
           src = h;
         }
       } else {
@@ -321,8 +390,22 @@ fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    arm_container_copies(s, b, c, f, out);
+  match a {
+    NdCall { args } => for kid in args { arm_container_copies(s, b, kid, f, out); },
+    NdCallRef { args } => for kid in args { arm_container_copies(s, b, kid, f, out); },
+    NdBlock { block } => for kid in block[0]!.operators { arm_container_copies(s, b, kid, f, out); },
+    NdLoop { block } => for kid in block[0]!.operators { arm_container_copies(s, b, kid, f, out); },
+    NdInsert { items } => for kid in items { arm_container_copies(s, b, kid, f, out); },
+    NdTuple { items } => for kid in items { arm_container_copies(s, b, kid, f, out); },
+    NdParallel { arms } => for kid in arms { arm_container_copies(s, b, kid, f, out); },
+    NdSet { inner } => { arm_container_copies(s, b, inner, f, out); },
+    NdReturn { inner } => { arm_container_copies(s, b, inner, f, out); },
+    NdDrop { inner } => { arm_container_copies(s, b, inner, f, out); },
+    NdYield { inner } => { arm_container_copies(s, b, inner, f, out); },
+    NdTuplePut { inner } => { arm_container_copies(s, b, inner, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { arm_container_copies(s, b, when, f, out); arm_container_copies(s, b, yes, f, out); arm_container_copies(s, b, no, f, out); },
+    NdIter { create, next, init } => { arm_container_copies(s, b, create, f, out); arm_container_copies(s, b, next, f, out); arm_container_copies(s, b, init, f, out); },
+    _ => {}
   }
 }
 
@@ -391,8 +474,8 @@ fn caller_record_candidate(b: ir::Bundle, f: ir::Function, v: integer, disqualif
 }
 
 fn caller_record_walk(b: ir::Bundle, n: ir::Node, copies: vector<integer>, disqualified: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { caller_record_walk(b, inner, copies, disqualified); return; }, _ => {} }
+  match n {
     NdSet { var: t, inner } => match scope_fn::unspan(inner) {
       NdVar { n: src } => { copies += [pair(t, src)]; },
       _ => if !scope_witness::holds_no_store(b, inner) {
@@ -430,8 +513,22 @@ fn caller_record_walk(b: ir::Bundle, n: ir::Node, copies: vector<integer>, disqu
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    caller_record_walk(b, c, copies, disqualified);
+  match n {
+    NdCall { args: kids } => for kid in kids { caller_record_walk(b, kid, copies, disqualified); },
+    NdCallRef { args: kids } => for kid in kids { caller_record_walk(b, kid, copies, disqualified); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { caller_record_walk(b, kid, copies, disqualified); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { caller_record_walk(b, kid, copies, disqualified); },
+    NdInsert { items: kids } => for kid in kids { caller_record_walk(b, kid, copies, disqualified); },
+    NdTuple { items: kids } => for kid in kids { caller_record_walk(b, kid, copies, disqualified); },
+    NdParallel { arms: kids } => for kid in kids { caller_record_walk(b, kid, copies, disqualified); },
+    NdSet { inner: sub } => { caller_record_walk(b, sub, copies, disqualified); },
+    NdReturn { inner: sub } => { caller_record_walk(b, sub, copies, disqualified); },
+    NdDrop { inner: sub } => { caller_record_walk(b, sub, copies, disqualified); },
+    NdYield { inner: sub } => { caller_record_walk(b, sub, copies, disqualified); },
+    NdTuplePut { inner: sub } => { caller_record_walk(b, sub, copies, disqualified); },
+    NdIf { cond: when, t: yes, f: no } => { caller_record_walk(b, when, copies, disqualified); caller_record_walk(b, yes, copies, disqualified); caller_record_walk(b, no, copies, disqualified); },
+    NdIter { create: made, next: walked, init: start } => { caller_record_walk(b, made, copies, disqualified); caller_record_walk(b, walked, copies, disqualified); caller_record_walk(b, start, copies, disqualified); },
+    _ => {}
   }
 }
 
@@ -444,8 +541,8 @@ pub fn local_copy_pairs(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vecto
 }
 
 fn local_copy_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { local_copy_walk(b, inner, f, out); return; }, _ => {} }
+  match n {
     NdSet { var: dst, inner } => match scope_fn::unspan(inner) {
       NdVar { n: src } => if dst != src && dst < scope_fn::count(f) && src < scope_fn::count(f)
         && !scope_fn::fn_label(f, dst).starts_with("__") && !scope_fn::is_argument(f, dst)
@@ -457,16 +554,30 @@ fn local_copy_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    local_copy_walk(b, c, f, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { local_copy_walk(b, kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { local_copy_walk(b, kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { local_copy_walk(b, kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { local_copy_walk(b, kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { local_copy_walk(b, kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { local_copy_walk(b, kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { local_copy_walk(b, kid, f, out); },
+    NdSet { inner: sub } => { local_copy_walk(b, sub, f, out); },
+    NdReturn { inner: sub } => { local_copy_walk(b, sub, f, out); },
+    NdDrop { inner: sub } => { local_copy_walk(b, sub, f, out); },
+    NdYield { inner: sub } => { local_copy_walk(b, sub, f, out); },
+    NdTuplePut { inner: sub } => { local_copy_walk(b, sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { local_copy_walk(b, when, f, out); local_copy_walk(b, yes, f, out); local_copy_walk(b, no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { local_copy_walk(b, made, f, out); local_copy_walk(b, walked, f, out); local_copy_walk(b, start, f, out); },
+    _ => {}
   }
 }
 
 // Is `v` assigned, anywhere in `code`, a
 // whole-value copy that stops `v` itself (a copy off a PARAMETER)?
 pub fn assigns_a_self_stopping_copy(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, v: integer) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { return assigns_a_self_stopping_copy(s, b, inner, f, v); }, _ => {} }
+  match n {
     NdSet { var: t, inner } => if t == v {
       match scope_fn::unspan(inner) {
         NdVar { n: src } => if per_path_stops(s, b, f, v, src) == v {
@@ -477,10 +588,22 @@ pub fn assigns_a_self_stopping_copy(s: scope_scan::Scopes, b: ir::Bundle, n: ir:
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if assigns_a_self_stopping_copy(s, b, c, f, v) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if assigns_a_self_stopping_copy(s, b, kid, f, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if assigns_a_self_stopping_copy(s, b, kid, f, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if assigns_a_self_stopping_copy(s, b, kid, f, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if assigns_a_self_stopping_copy(s, b, kid, f, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if assigns_a_self_stopping_copy(s, b, kid, f, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if assigns_a_self_stopping_copy(s, b, kid, f, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if assigns_a_self_stopping_copy(s, b, kid, f, v) { return true; } },
+    NdSet { inner: sub } => { if assigns_a_self_stopping_copy(s, b, sub, f, v) { return true; } },
+    NdReturn { inner: sub } => { if assigns_a_self_stopping_copy(s, b, sub, f, v) { return true; } },
+    NdDrop { inner: sub } => { if assigns_a_self_stopping_copy(s, b, sub, f, v) { return true; } },
+    NdYield { inner: sub } => { if assigns_a_self_stopping_copy(s, b, sub, f, v) { return true; } },
+    NdTuplePut { inner: sub } => { if assigns_a_self_stopping_copy(s, b, sub, f, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if assigns_a_self_stopping_copy(s, b, when, f, v) { return true; } if assigns_a_self_stopping_copy(s, b, yes, f, v) { return true; } if assigns_a_self_stopping_copy(s, b, no, f, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if assigns_a_self_stopping_copy(s, b, made, f, v) { return true; } if assigns_a_self_stopping_copy(s, b, walked, f, v) { return true; } if assigns_a_self_stopping_copy(s, b, start, f, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -506,10 +629,24 @@ pub fn collect_drop_transferred(s: scope_scan::Scopes, b: ir::Bundle, code: ir::
 // `v.walk(|n| drop_handoff_node(n, …))` — the hand-offs every node of `n` makes, into `out`;
 // `per_path` the arm lift temps.
 pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>, per_path: vector<integer>) {
-  u = scope_fn::unspan(n);
-  drop_handoff_node(s, b, u, f, out, per_path);
-  for c in scope_fn::children(u) {
-    drop_handoff_walk(s, b, c, f, out, per_path);
+  match n { NdSpan { inner } => { drop_handoff_walk(s, b, inner, f, out, per_path); return; }, _ => {} }
+  drop_handoff_node(s, b, n, f, out, per_path);
+  match n {
+    NdCall { args } => for kid in args { drop_handoff_walk(s, b, kid, f, out, per_path); },
+    NdCallRef { args } => for kid in args { drop_handoff_walk(s, b, kid, f, out, per_path); },
+    NdBlock { block } => for kid in block[0]!.operators { drop_handoff_walk(s, b, kid, f, out, per_path); },
+    NdLoop { block } => for kid in block[0]!.operators { drop_handoff_walk(s, b, kid, f, out, per_path); },
+    NdInsert { items } => for kid in items { drop_handoff_walk(s, b, kid, f, out, per_path); },
+    NdTuple { items } => for kid in items { drop_handoff_walk(s, b, kid, f, out, per_path); },
+    NdParallel { arms } => for kid in arms { drop_handoff_walk(s, b, kid, f, out, per_path); },
+    NdSet { inner } => { drop_handoff_walk(s, b, inner, f, out, per_path); },
+    NdReturn { inner } => { drop_handoff_walk(s, b, inner, f, out, per_path); },
+    NdDrop { inner } => { drop_handoff_walk(s, b, inner, f, out, per_path); },
+    NdYield { inner } => { drop_handoff_walk(s, b, inner, f, out, per_path); },
+    NdTuplePut { inner } => { drop_handoff_walk(s, b, inner, f, out, per_path); },
+    NdIf { cond: when, t: yes, f: no } => { drop_handoff_walk(s, b, when, f, out, per_path); drop_handoff_walk(s, b, yes, f, out, per_path); drop_handoff_walk(s, b, no, f, out, per_path); },
+    NdIter { create, next, init } => { drop_handoff_walk(s, b, create, f, out, per_path); drop_handoff_walk(s, b, next, f, out, per_path); drop_handoff_walk(s, b, init, f, out, per_path); },
+    _ => {}
   }
 }
 

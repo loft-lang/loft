@@ -63,7 +63,7 @@ pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> in
   if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || td < 0 || td != heap_def(def.returned[0] ?? ir::TyVoid) || !fully_written_by_literal(e, td) {
     return -1;
   }
-  w = el_vars::var(vars, a.name);
+  w = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
   if w < 0 || !vars.vars[w].argument {
     return -1;
   }
@@ -229,6 +229,7 @@ pub fn disarm_copied_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, gi
 // @P290 bracket: a callee that may hand back a parameter's store (the callee-side half of
 // `@FR-O-Move`, `returns_argument_view`) gives none away, so its minting arm leaks rather than
 // freeing what the caller still owns — the trade formal/ownership.md records.
+// loft#953: decline the give-away bit for a call answering the caller's hidden buffer.
 pub fn answers_caller_buffer(e: el::El, vars: el_vars::Vars?, def_nr: integer, args: vector<ir::Node>) -> boolean {
   if vars == null {
     return false;
@@ -412,7 +413,8 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
 // together, the buffer the lambda answers in had another name on each pass, and the call it ends in was
 // handed one of its own, freed before the caller read it (loft#3180).
 fn link_carrier(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
-  if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") { el_vars::work_ref_p2(vars, t) } else { el_vars::work_ref(vars, t) }
+  // (A constant of the file is read outside every definition.)
+  if e.context >= 0 && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") { el_vars::work_ref_p2(vars, t) } else { el_vars::work_ref(vars, t) }
 }
 
 // The link to a record place no local holds: a carrier that borrows it, and the link to the carrier.
@@ -886,6 +888,11 @@ pub fn record_forward_ref_tuple_links(e: el::El) {
   e.pending_tuple_args = [];
   for p in pending {
     d = el::def_nr(e, p.callee);
+    if d < 0 {
+      // (A name with several definitions: one that links the argument is enough, since the choice
+      // between them may be made at run time, loft#3259.)
+      d = linking_member(e, el::def_nr(e, p.callee[2..]), p.index);
+    }
     if d < 0 || p.index >= len(el::def(e, d).attributes) {
       continue;
     }
@@ -914,6 +921,20 @@ pub fn record_forward_ref_tuple_links(e: el::El) {
       e.ref_tuple_links += [el::StepOver { d: p.d, name: p.local, site: -1 }];
     }
   }
+}
+
+// The member of overload set `set` that declares parameter `i` as a `&`, or -1.
+fn linking_member(e: el::El, set: integer, i: integer) -> integer {
+  if set < 0 {
+    return -1;
+  }
+  for a in el::def(e, set).attributes {
+    m = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => rn, _ => -1 };
+    if m >= 0 && i < len(el::def(e, m).attributes) && el_types::base(el::def(e, m).attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar {
+      return m;
+    }
+  }
+  -1
 }
 
 // The members of local `local` of definition

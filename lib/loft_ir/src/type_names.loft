@@ -1,0 +1,195 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The name a type is registered under: of any type as the definition table keys it, and of a
+// tuple's record, whose members say which library their types are of (`@FR-G-Key`).  Asked by the
+// bytecode and C writers and by the store-record checker, so it stands apart from all three.
+// @I64 — the analyses every backend asks.
+
+use ir;
+use binds;
+
+// `Type::name`: the type as the definition table keys it (`render` with `source` false), or
+// null for a keyed collection, whose key spells its key list as a Rust value.
+pub fn type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
+  match t {
+    TyOptional { inner } => {
+      k = type_key(b, inner);
+      if k == null { null } else { "{k}?" }
+    }
+    TyRewritten { inner } => type_key(b, inner),
+    TyRefVar { inner } => {
+      k = type_key(b, inner);
+      if k == null { null } else { "&{k}" }
+    }
+    TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.name,
+    TyReference { n, dep: _ } => b.data.definitions[n]?.name,
+    TyText { dep: _ } => "text",
+    TyVector { inner, dep: _ } => if inner is TyUnknown {
+      "vector"
+    } else {
+      k = type_key(b, inner);
+      if k == null { null } else { "vector<{k}>" }
+    },
+    TyInteger { spec } => integer_key(spec),
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyKeys => "keys",
+    TyIterator { step, inner: _ } => {
+      k = type_key(b, step);
+      if k == null { null } else { "iterator<{k}>" }
+    }
+    TyTuple { elems } => {
+      r = "";
+      for e in elems {
+        k = type_key(b, e);
+        if k == null {
+          return null;
+        }
+        r += if e#index > 0 { ", {k}" } else { k! };
+      }
+      "({r})"
+    }
+    _ => null,
+  }
+}
+
+// `Type::name`: the name a definition built from types is keyed by, as the `__tuple<…>` of a tuple
+// shape or the `main_vector<…>` of a list.  It differs from the reader's spelling at an integer
+// range, a keyed collection's keys and a type variable.
+pub fn type_name(b: ir::Bundle, t: ir::TypeT) -> text {
+  match t {
+    TyOptional { inner } => "{type_name(b, inner)}?",
+    TyRewritten { inner } => type_name(b, inner),
+    TyRefVar { inner } => "&{type_name(b, inner)}",
+    TyEnum { n } => record_name(b, n),
+    TyReference { n } => record_name(b, n),
+    TyText { dep: _ } => "text",
+    TyVector { inner } => if inner is TyUnknown { "vector" } else { "vector<{type_name(b, inner)}>" },
+    TySorted { n, keys } => "sorted<{def_name(b, n)},{directed_keys(keys)}>",
+    TyIndex { n, keys } => "index<{def_name(b, n)},{directed_keys(keys)}>",
+    TyHash { n, names } => "hash<{def_name(b, n)},{plain_keys(names)}>",
+    TyRadix { n, names } => "spatial<{def_name(b, n)},{plain_keys(names)}>",
+    TyTrie { n, key } => "trie<{def_name(b, n)}[{key}]>",
+    TyRoutine { n } => "fn {def_name(b, n)}[{n}]",
+    TyUnknown { n: _ } => "unknown",
+    TyNull => "null",
+    TyVoid => "void",
+    TyNever => "never",
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyInteger { spec } => integer_key(spec),
+    TyKeys => "keys",
+    TyIterator { step } => "iterator<{type_name(b, step)}>",
+    TyTuple { elems } => {
+      names = [for m in elems { type_name(b, m) }];
+      "({names.join(", ")})"
+    },
+    TyFunction { args, result, consts } => {
+      names = [for a in args { if ((consts >> a#index) & 1) == 1 { "const {type_name(b, a)}" } else { type_name(b, a) } }];
+      ps = names.join(", ");
+      ret_ref = ((consts >> 32) & 1) == 1;
+      ret_const = ((consts >> 33) & 1) == 1;
+      peeled = if ret_ref { match result { TyRefVar { inner: rvi } => rvi, _ => result } } else { result };
+      pref = "{if ret_const { \"const \" } else { \"\" }}{if ret_ref { \"&\" } else { \"\" }}";
+      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {pref}{type_name(b, peeled)}" }
+    }
+  }
+}
+
+fn def_name(b: ir::Bundle, n: integer) -> text {
+  b.data.definitions[n]?.name ?? ""
+}
+
+// A struct or enum by its name; a type variable's placeholder by the `__typevar_` row
+// (`TYPEVAR_ROW_PREFIX`) its runtime type is minted under.
+fn record_name(b: ir::Bundle, n: integer) -> text {
+  if binds::is_type_var_placeholder(b, n) { "__typevar_{def_name(b, n)}" } else { def_name(b, n) }
+}
+
+// A sort key list as Rust's `{:?}` writes a `Vec<(String, bool)>`: `[("id", true)]`.
+fn directed_keys(keys: vector<ir::SortKey>) -> text {
+  names = [for k in keys { "(\"{k.name}\", {k.asc})" }];
+  "[{names.join(", ")}]"
+}
+
+// A key name list as Rust's `{:?}` writes a `Vec<String>`: `["id"]`.
+fn plain_keys(keys: vector<ir::NameRef>) -> text {
+  names = [for k in keys { "\"{k.name}\"" }];
+  "[{names.join(", ")}]"
+}
+
+// `@FR-G-Key`, `Data::tuple_key`: the name a tuple shape's record is registered under.  A member that names a
+// library's record or enum (itself, behind `?` or `&`, or as a vector's element) spells it
+// `lib::Name`, so two libraries' types of one name give two records; every other member keeps
+// its key name (loft#2933).  Null where a member has no key name.
+pub fn tuple_key(b: ir::Bundle, elems: vector<ir::TypeT>) -> text? {
+  names: vector<text> = [];
+  for e in elems {
+    k = tuple_member_key(b, e);
+    if k == null {
+      return null;
+    }
+    names += [k!];
+  }
+  "__tuple<{names.join(",")}>"
+}
+
+fn tuple_member_key(b: ir::Bundle, t: ir::TypeT) -> text? {
+  match t {
+    TyOptional { inner } => {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "{k}?" }
+    }
+    TyRewritten { inner } => tuple_member_key(b, inner),
+    TyRefVar { inner } => {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "&{k}" }
+    }
+    TyVector { inner, dep: _ } => if inner is TyUnknown {
+      type_key(b, t)
+    } else {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "vector<{k}>" }
+    },
+    TyEnum { n, is_ref: _, dep: _ } => declared_identity(b, n),
+    TyReference { n, dep: _ } => declared_identity(b, n),
+    _ => type_key(b, t),
+  }
+}
+
+// `Data::declared_identity`: a library's type by `lib::Name`; a type of the
+// standard library or the program, an instance (`<`) or a placeholder by its key name.
+pub fn declared_identity(b: ir::Bundle, n: integer) -> text? {
+  d = b.data.definitions[n];
+  if d == null {
+    return null;
+  }
+  df = d!;
+  if binds::is_type_var_placeholder(b, n) || df.source == 0 || df.source == 1 || df.name.contains("<") || df.name.contains("#") {
+    return df.name;
+  }
+  label = "#{df.source}";
+  for u in b.data.source_labels {
+    if u.source == df.source {
+      label = u.name;
+    }
+  }
+  "{label}::{df.name}"
+}
+
+// `IntegerSpec::source_name`, else `integer(min, max)`: the plain and the wide template are
+// `integer`, the `0..256` range `byte`.
+fn integer_key(s: ir::IntegerSpec) -> text {
+  if s.min == -2147483647 && (s.max == 2147483647 || s.max == 4294967295) {
+    "integer"
+  } else if s.min == 0 && s.max == 256 {
+    "byte"
+  } else {
+    "integer({s.min}, {s.max})"
+  }
+}

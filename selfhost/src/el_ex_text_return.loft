@@ -47,8 +47,12 @@ pub fn copy_bound(e: el::El, code: ir::Node, v: integer) -> boolean {
 // `Parser::format_append_in_place` (`@FR-R-FormatAppend`): `t += "…{x}…"` writes the format's
 // parts into `t` — its leading text appended, each write retargeted — where every part is a write
 // of the format family into the work text that reads neither `t` nor the work text.  Null where
-// the format keeps its buffer.
-pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean) -> ir::Node? {
+// the format keeps its buffer, as it does for a `t` that may be absent (`absent`): an absent text
+// stays absent, and only the append of the whole value asks (loft#3310).
+pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean, absent: boolean) -> ir::Node? {
+  if absent {
+    return null;
+  }
   ops: vector<ir::Node> = [];
   match el_ir::unspan(code) {
     NdBlock { block } => {
@@ -161,6 +165,9 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       if at.hidden && (at.typedef[0]) is TyRefVar {
         el_vars::become_argument(vars, v);
         el_vars::set_var_type(vars, v, stack);
+        if len([for ntb1 in e.nullable_text_bufs if ntb1.d == d && ntb1.name == nm { 1 }]) > 0 {
+          vars.vars[v].nullable_buffer = true;
+        }
       }
     } else if el_types::base(el_vars::tp(vars, v)) is TyText {
       // (`classify_text_dep`'s `SkipCaptured`: a captured text is read from the closure record —
@@ -203,6 +210,9 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       dep += [len(el::def(e, d).attributes) - 1];
       if el_vars::tp(vars, v) is TyOptional && len([for ntb0 in e.nullable_text_bufs if ntb0.d == d && ntb0.name == nm { 1 }]) == 0 {
         e.nullable_text_bufs += [el::StepOver { d: d, name: nm, site: 0 }];
+      }
+      if el_vars::tp(vars, v) is TyOptional {
+        vars.vars[v].nullable_buffer = true;
       }
       el_vars::set_var_type(vars, v, stack);
     }

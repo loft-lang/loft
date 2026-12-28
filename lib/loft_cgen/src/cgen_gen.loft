@@ -11,7 +11,7 @@
 // Part of the coroutine runtime (`@I84`).
 
 use ir;
-use lower;
+use type_names;
 use cgen::(Cx);
 use cgen_w::*;
 use cgen_fn;
@@ -333,7 +333,7 @@ fn handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<int
 }
 
 pub fn stored_tuple_offsets(x: Cx, elems: vector<ir::TypeT>) -> vector<integer>? {
-  key = lower::tuple_key(x.b, elems);
+  key = type_names::tuple_key(x.b, elems);
   if key == null {
     return null;
   }

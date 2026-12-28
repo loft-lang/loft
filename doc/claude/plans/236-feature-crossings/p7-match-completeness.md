@@ -48,6 +48,8 @@ that is not right carries its answer of today on a `// TODAY:` line.
 | `present/` — generated | 34 | nine sets of arms over eight kinds of subject, every rotation of the arms, the answers worked out by `(M-Match)` in `present_matrix.py` | 33 right; the other is P7-D5 |
 | `absent/` — generated | 36 | P7-R1: six kinds of subject by six forms of the arms, the answers worked out from the ruling by `absent_matrix.py` | 29 as ruled today (§ P7-R1's matrix) |
 
+The choices the cures made, for the owner to confirm: [p7-questions.md](p7-questions.md).
+
 ## What holds
 
 The plan's two sentences hold as written.  `[]` with `[x, ..rest]`, an exact arm for each

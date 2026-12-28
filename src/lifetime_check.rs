@@ -39,6 +39,7 @@ fn rule_of(kind: &str) -> &'static str {
         "use-after-end" => "@FR-H-Read",
         "out-of-scope" => "@FR-B-Scope",
         "unwritten-free" => "@FR-H-Free",
+        "unwritten-read" => "@FR-H-Read",
         "copied-lease" => "@FR-H-Lease",
         "reset-read" => "@FR-O-Detach",
         // A double end and a wrong end both break the single owner's one release.
@@ -98,6 +99,17 @@ fn collect_rows(data: &Data) -> Vec<Row> {
             line: u.line,
             kind: "unwritten-free".to_string(),
             rule: rule_of("unwritten-free"),
+            reason: u.reason(&def.variables),
+        });
+    }
+    for (d, u) in crate::scope_check::unwritten_read_findings(data) {
+        let def = data.def(d);
+        rows.push(Row {
+            file: def.variables.file.clone(),
+            function: def.name().to_string(),
+            line: u.line,
+            kind: "unwritten-read".to_string(),
+            rule: rule_of("unwritten-read"),
             reason: u.reason(&def.variables),
         });
     }

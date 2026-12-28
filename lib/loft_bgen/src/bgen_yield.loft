@@ -91,7 +91,7 @@ fn holds(out: vector<integer>, v: integer) -> boolean {
 // `yield_handed_temps`: the temps a yield of `val` hands to the consumer, in the Rust order.
 pub fn handed_temps(g: bgen::Gen, val: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  def = bgen::def_of(g, g.d);
+  def = g.b.data.definitions[g.d]!;
   gives = match def.returned[0] ?? ir::TyVoid {
     TyIterator { step, inner: _ } => handed_over(step) || is_function(bgen::base(step)),
     _ => false,
@@ -134,7 +134,7 @@ fn walk(g: bgen::Gen, f: ir::Function, val: ir::Node, out: vector<integer>) {
           for op in b.operators {
             match bgen::unspan(op) {
               NdCall { def_nr, args } => {
-                if bgen::def_of(g, def_nr).name == "OpSetDbRef" && len(args) >= 3
+                if g.b.data.definitions[def_nr]!.name == "OpSetDbRef" && len(args) >= 3
                   && own::var_of(args[0]!) == w {
                   c = own::var_of(args[2]!);
                   if c >= 0 && temp(f, c) {
@@ -193,7 +193,7 @@ fn walk(g: bgen::Gen, f: ir::Function, val: ir::Node, out: vector<integer>) {
       }
     }
     NdCall { def_nr, args } => {
-      attrs = bgen::def_of(g, def_nr).attributes;
+      attrs = g.b.data.definitions[def_nr]!.attributes;
       for a in args {
         at = a#index;
         x = own::var_of(a);
@@ -238,7 +238,7 @@ pub fn forget(g: bgen::Gen, val: ir::Node) {
   }
   inner: vector<integer> = [];
   scopes_in(val, inner);
-  f = bgen::def_of(g, g.d).variables;
+  f = g.b.data.definitions[g.d]!.variables;
   for t in handed {
     if holds(inner, f.variables[t]!.scope) {
       continue;

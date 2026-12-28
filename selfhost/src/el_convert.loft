@@ -430,6 +430,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
         },
         _ => { return null; }
       }
+      cancel_narrowing_coalesce_warn(e, vars, held, should);
       wide = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
       bl.operators = [el_ir::v_set(held, dn4_cast(e, vars, subject, wide, should)), pick];
       return ir::NdBlock { block: [bl] };
@@ -449,6 +450,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
                 } else if !default_fits_slot(e, vars, f, should) {
                   default_misfit(e, vars, f, should);
                 }
+                cancel_narrowing_coalesce_warn(e, vars, v, should);
                 bwide = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
                 barm = dn4_cast(e, vars, t, bwide, should);
                 btest = dn4_cast(e, vars, t, bwide, should);
@@ -463,6 +465,32 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
       return null;
     },
     _ => null
+  }
+}
+
+// loft#1593: into a narrow integer destination the LHS does not provably fit, `?? d` is the
+// checked narrowing's fallback rather than a redundant null discharge.
+fn cancel_narrowing_coalesce_warn(e: el::El, vars: el_vars::Vars, v: integer, should: ir::TypeT) {
+  for k in 0..len(vars.ncc_warn_var) {
+    if vars.ncc_warn_var[k]! == v {
+      vars.ncc_warn_var[k] = -1;
+      if narrowing_int(el_types::base(vars.ncc_warn_tp[k]!), el_types::base(should)) {
+        didx = vars.ncc_warn_diag[k]!;
+        if didx >= 0 && didx < len(e.diags.entries) && e.diags.entries[didx]!.code == "redundant-coalesce" {
+          e.diags.entries = e.diags.entries[..didx] + e.diags.entries[didx + 1..];
+          mx = 0;
+          for de in e.diags.entries {
+            if de.level > mx { mx = de.level; }
+          }
+          e.diags.max_level = mx;
+          for j in 0..len(vars.ncc_warn_diag) {
+            if vars.ncc_warn_diag[j]! > didx {
+              vars.ncc_warn_diag[j] = vars.ncc_warn_diag[j]! - 1;
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -673,6 +701,11 @@ pub fn variable_widening(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir
 // conversion (`convert_value`), then the range guard of a store into a
 // slot that declares one — a `??` in the value is guarded inside instead.
 pub fn convert(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, explicit: boolean) -> ir::Node? {
+  // `@FR-G-Mono` — a value is stored into the element of a template's `vector<T?>` as the `T?` it
+  // is: how the slot holds it is the instance's to say (`nullable_element_write`).
+  if el_types::stores_nullable(e, should) && !el_types::stores_nullable(e, src) {
+    return convert(e, vars, code, src, el_types::element_type(e, should), explicit);
+  }
   if !explicit && !e.first_pass {
     g = guard_discharge(e, vars, code, should);
     if g != null {
@@ -1243,7 +1276,11 @@ pub fn operator_form_written(e: el::El, form: text, m: integer) -> text {
 
 // `Parser::enum_number_cure` (`@FR-Op-EnumNum`): the cure a refusal appends when a plain enum
 // stands where a number is expected — `as` the number type, which takes the variant number.
+// For a function value, `fewer_parameters_cure`.
 pub fn enum_number_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  if el_types::base(from) is TyFunction {
+    return fewer_parameters_cure(e, from, to);
+  }
   f = el_types::peel_link(from);
   tb = el_types::base(to);
   if !plain_enum(f) || !(tb is TyInteger || tb is TyFloat || tb is TySingle) {
@@ -1251,6 +1288,32 @@ pub fn enum_number_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
   }
   n = if tb is TyInteger { source_type_name(e, tb) } else { "integer" };
   " — a `{source_type_name(e, f)}` is an enum, not a number: write `as {n}` for its variant number (the first variant is 1)"
+}
+
+// `Data::fewer_parameters_cure` (`@FR-F-Default-Fit`): the cure a refusal appends when a function value
+// stands where a function type naming only its first parameters is written — the small function that
+// calls it.  Empty for any other pair.
+pub fn fewer_parameters_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  match el_types::base(from) {
+    TyFunction { args: have, result: ret } => match el_types::base(to) {
+      TyFunction { args: want, result: want_ret } => {
+        if len(have) <= len(want) || !el_types::is_equal(e, ret, want_ret) {
+          return "";
+        }
+        params: vector<text> = [];
+        for w in want {
+          if !el_types::is_equal(e, have[w#index]!, w) {
+            return "";
+          }
+          params += ["{"abcdefghijklmnopqrstuvwxyz"[w#index] ?? 'z'}: {source_type_name(e, w)}"];
+        }
+        answers = if want_ret is TyVoid { "" } else { " -> {source_type_name(e, want_ret)}" };
+        " — it has {len(have)} parameters and {len(want)} are given: write a function that calls it, `fn({join(params, ", ")}){answers} {{ … }}`"
+      },
+      _ => ""
+    },
+    _ => ""
+  }
 }
 
 // loft#1786: a type as its author writes it back, a keyed collection with its keys (`hash<Elm[name]>`).
@@ -1294,11 +1357,14 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
       dnm = el::def(e, n).name;
       if dnm.starts_with("__tuple<") {
         "({[for a in el::def(e, n).attributes { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ")})"
+      } else if dnm.starts_with("__nullable<") {
+        "{el_ex_base::instance_display(e, el_ex_into::nullable_payload(e, n))}?"
       } else {
         el_ex_base::instance_display(e, n)
       }
     } else { "reference" },
-    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { el_ex_base::instance_display(e, n) } else { "enum" },
+    // (`__nullable<R>` is how a list or a field stores the `R?` the author wrote.)
+    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { if starts_with(el::def(e, n).name, "__nullable<") { "{el_ex_base::instance_display(e, el_ex_into::nullable_payload(e, n))}?" } else { el_ex_base::instance_display(e, n) } } else { "enum" },
     TyHash { n, names } => {
       nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
       ks = [for nr in names { nr.name }];
@@ -1410,7 +1476,7 @@ pub fn apart(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
   if hk >= 3 && hk <= 5 {
     hd = declared_of(e, hb);
     wd = declared_of(e, wb);
-    return hd >= 0 && wd >= 0 && hd != wd;
+    return hd >= 0 && wd >= 0 && (hd != wd || another_variant(e, hb, wb));
   }
   if hk == 6 {
     ht = tuple_members(e, hb);
@@ -1421,6 +1487,16 @@ pub fn apart(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
     return match hb { TyVector { inner: hi } => match wb { TyVector { inner: wi } => apart(e, hi, wi), _ => false }, _ => false };
   }
   hk >= 10 && !el_types::is_equal(e, el_types::without_deps(hb), el_types::without_deps(wb))
+}
+
+// A place declared as one variant of an enum holds that variant alone: a value of the whole enum, or of
+// another variant, is not one.
+pub fn another_variant(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
+  w = match want { TyReference { n } => n, _ => return false };
+  if el::def(e, w).def_type != el::DT_ENUM_VALUE {
+    return false;
+  }
+  match have { TyReference { n } => n != w, TyEnum { n: _ } => true, _ => false }
 }
 
 // Two scalars with no conversion from the one to the other, as members of a tuple: nothing asks them
@@ -1505,8 +1581,19 @@ pub fn refuse_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, what: text, at:
   if el_ex_call::report_same_named_pair(e, want, have, what, at) {
     return true;
   }
-  el::diag_error(e, at, "expected {source_type_name(e, want)}, got {source_type_name(e, have)} on {what}{enum_number_cure(e, have, want)}");
+  el::diag_error(e, at, "expected {source_type_name(e, want)}, got {source_type_name(e, have)} on {what}{enum_number_cure(e, have, want)}{present_list_cure(e, have, want)}");
   true
+}
+
+// `Parser::present_list_cure` (`@FR-T-Chk-Vec`): the cure where a list whose elements are always
+// there is given for one whose elements may be absent.
+pub fn present_list_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  have = match el_types::base(from) { TyVector { inner } => inner, _ => return "" };
+  want = match el_types::base(to) { TyVector { inner } => inner, _ => return "" };
+  if el_types::is_unknown(have) || have is TyOptional || el_ex_base::is_nullable_wrapper(e, have) || !(want is TyOptional || el_ex_base::is_nullable_wrapper(e, want)) {
+    return "";
+  }
+  " — a `null` stored through the one would stand in the other: declare the list `{source_type_name(e, el_types::base(to))}`, or fill such a list with `[for x in list {{ x }}]`"
 }
 
 // A local given a value of another type (`change_var_type` said no): the program's error where the two
@@ -1599,13 +1686,13 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
 // scalar or a heap slot holds the null and warns; a narrow integer width is refused.  The heap
 // half is `@FR-N-Opt`, written for every `τ`: a reference, a collection or an enum warns as a
 // scalar does, and never escalates.
-pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer) -> boolean {
+pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer, never_error: boolean = false) -> boolean {
   if !nstore_asked(e, should) {
     return false;
   }
   nm = source_type_name(e, should);
   narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
-  if narrow_int {
+  if narrow_int && !never_error {
     el::diag_error(e, at, "`null` cannot be stored into {what} of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
     return true;
   }
@@ -1633,7 +1720,8 @@ fn tuple_members(e: el::El, tp: ir::TypeT) -> vector<ir::TypeT> {
 // `convert_store`: a tuple member by member, a `τ?` value, a bare `null`.  Answers whether the
 // store was refused.
 pub fn n_store_violation(e: el::El, value_tp: ir::TypeT, target_tp: ir::TypeT, what: text, at: integer) -> boolean {
-  if e.first_pass {
+  // (The element of a template's `vector<T?>` holds absence by its declaration.)
+  if e.first_pass || el_types::stores_nullable(e, target_tp) {
     return false;
   }
   vm = tuple_members(e, value_tp);
@@ -2131,6 +2219,9 @@ pub fn asks_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
 // as it is.
 #long "inherited"
 pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, quiet: boolean = false) -> ir::Node? {
+  if el_types::stores_nullable(e, should) && !el_types::stores_nullable(e, src) {
+    return convert_store(e, vars, code, src, el_types::element_type(e, should), quiet);
+  }
   if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
     sb = el_types::base(should);
     lnl = if sb is TyVector || struct_enum(sb) { null_of(e, ir::TyReference { n: 0, dep: [] }) } else { null_of(e, el_types::without_deps(sb)) };
@@ -2147,6 +2238,14 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   // declared further down has not yet said which of its parameters are `const`.
   if !e.first_pass && !el_types::fn_stands_for(el_types::base(src), el_types::base(should)) {
     return null;
+  }
+  // `@FR-B-Ref-Uniform`: a `&τ` value is read as its `τ` — reading a link reads its
+  // referent (`convert`'s `RefVar` source arm, `@FR-C-Ref`).
+  match src {
+    TyRefVar { inner } => if !(should is TyRefVar) {
+      return convert_store(e, vars, code, inner, should, quiet: quiet);
+    },
+    _ => {}
   }
   match should {
     TyOptional { inner } => {
@@ -2260,6 +2359,13 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   // (a numeric widening) is not carried here.
   match should {
     TyTuple { elems: want } => {
+      ubtd_cs = if e.first_pass { -1 } else { match src { TyReference { n: ubn } => if starts_with(el::def(e, ubn).name, "__tuple<") { ubn } else { -1 }, _ => -1 } };
+      if ubtd_cs >= 0 {
+        ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, want);
+        if ub_cs != null {
+          return convert_store(e, vars, ub_cs!.code, ub_cs!.tp, should, quiet: quiet);
+        }
+      }
       have = match src { TyTuple { elems: h } => h, _ => [] };
       if len(have) == len(want) && len(want) > 0 {
         as_is = true;
@@ -2317,13 +2423,6 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         return null;
       }
       return convert_store(e, vars, code, inner, should, quiet: true);
-    },
-    // `@FR-B-Ref-Uniform`: a `&τ` value is read as its `τ` — reading a link reads its
-    // referent (`convert`'s `RefVar` source arm, `@FR-C-Ref`).
-    TyRefVar { inner } => {
-      if !(should is TyRefVar) {
-        return convert_store(e, vars, code, inner, should, quiet: quiet);
-      }
     },
     _ => {}
   }
@@ -2532,6 +2631,11 @@ pub fn reject_retype(e: el::El, vars: el_vars::Vars, var_nr: integer, var_tp: ir
   if vars.annotated.contains(var_nr) && var_scalar && td_scalar {
     declared = source_type_name(e, vt0);
     el::diag_error(e, at, "Variable '{nm}' cannot change type from {declared} to {source_type_name(e, td0)}; it is declared `{declared}` — cast the value with `as {declared}`");
+    return;
+  }
+  cure = fewer_parameters_cure(e, td0, vt0);
+  if cure != "" {
+    el::diag_error(e, at, "Variable '{nm}' cannot change type from {source_type_name(e, vt0)} to {source_type_name(e, td0)}{cure}");
     return;
   }
   el::diag_error(e, at, "Variable '{nm}' cannot change type from {source_type_name(e, vt0)} to {source_type_name(e, td0)}; use a new variable name or cast with 'as'");

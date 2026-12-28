@@ -14,6 +14,7 @@ use scope_par_safety;
 use el_ex_compound;
 use scope_par_writes;
 use el_ex_place_write;
+use el_par_input;
 
 pub fn record_guard(e: el::El, guard_node: integer, guard_code: ir::Node) {
   if !e.first_pass && e.context >= 0 && len(e.match_subject_roots) > 0 && e.match_subject_roots[-1]! >= 0 {
@@ -398,6 +399,7 @@ fn check_subrule_wellformedness(e: el::El) {
 
 pub fn check_match_post_pass2(e: el::El) {
   check_match_guards(e);
+  el_par_input::check_par_bodies(e);
   el_ex_compound::check_compound_writes(e);
   el_ex_place_write::check_key_writes(e);
   check_subrule_wellformedness(e);

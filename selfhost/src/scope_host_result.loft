@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-R-HostStore`'s RESULT clause (`host_result.rs`): a recursion that answers the results of
+// `@FR-R-HostStore`'s RESULT clause: a recursion that answers the results of
 // its own calls builds them all in one store.  `rewrite_one` splits the answered local, places each
 // result and literal in the store and lets go of what a field adopted; `split_store_body` then
 // moves that body into `f@hs`, which is only ever handed a live store, and leaves `f` the body
@@ -287,7 +287,7 @@ fn tails(v: ir::Node, out: vector<ir::Node>) {
 
 // The operators of a block that are not line marks.
 fn body_of(bl: ir::Block) -> vector<ir::Node> {
-  [for o in bl.operators if !(scope_fn::unspan(o) is NdLine) { o }]
+  [for o in bl.operators if !(scope_fn::is_line(o)) { o }]
 }
 
 // A literal block `{ OpDatabase(w, tp); …; w }`: `w`.
@@ -390,8 +390,8 @@ struct Scan {
 }
 
 fn count_walk(n: ir::Node, f: ir::Function, st: Scan) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { count_walk(inner, f, st); return; }, _ => {} }
+  match n {
     NdCall { def_nr } => if def_nr == st.d_nr { st.calls += 1; },
     NdSet { var: l, inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr, args } => if def_nr == st.d_nr {
@@ -412,8 +412,22 @@ fn count_walk(n: ir::Node, f: ir::Function, st: Scan) {
     NdReturn { inner } => tails(inner, st.answers),
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    count_walk(c, f, st);
+  match n {
+    NdCall { args: kids } => for kid in kids { count_walk(kid, f, st); },
+    NdCallRef { args: kids } => for kid in kids { count_walk(kid, f, st); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count_walk(kid, f, st); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count_walk(kid, f, st); },
+    NdInsert { items: kids } => for kid in kids { count_walk(kid, f, st); },
+    NdTuple { items: kids } => for kid in kids { count_walk(kid, f, st); },
+    NdParallel { arms: kids } => for kid in kids { count_walk(kid, f, st); },
+    NdSet { inner: sub } => { count_walk(sub, f, st); },
+    NdReturn { inner: sub } => { count_walk(sub, f, st); },
+    NdDrop { inner: sub } => { count_walk(sub, f, st); },
+    NdYield { inner: sub } => { count_walk(sub, f, st); },
+    NdTuplePut { inner: sub } => { count_walk(sub, f, st); },
+    NdIf { cond: when, t: yes, f: no } => { count_walk(when, f, st); count_walk(yes, f, st); count_walk(no, f, st); },
+    NdIter { create: made, next: walked, init: start } => { count_walk(made, f, st); count_walk(walked, f, st); count_walk(start, f, st); },
+    _ => {}
   }
 }
 
@@ -497,7 +511,7 @@ fn calls_self(n: ir::Node, d_nr: integer) -> boolean {
 fn ret_binds(n: ir::Node, r: integer, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
-    NdSet { var: x, inner } => if x == r && !(scope_fn::unspan(inner) is NdNull) { tails(inner, out); },
+    NdSet { var: x, inner } => if x == r && !(scope_fn::is_null(inner)) { tails(inner, out); },
     _ => {}
   }
   for c in scope_fn::children(u) {
@@ -728,7 +742,7 @@ fn place_node(v: ir::Node, shape: Shape, ops: Ops, dom0: vector<integer>) -> ir:
         po = place_node(o, shape, ops, dom);
         out += [po];
         match scope_fn::unspan(po) {
-          NdSet { var: l, inner: rhs } => if scope_fn::has(shape.results, l) && (scope_fn::unspan(rhs) is NdCall) && !scope_fn::has(dom, l) {
+          NdSet { var: l, inner: rhs } => if scope_fn::has(shape.results, l) && (scope_fn::is_call(rhs)) && !scope_fn::has(dom, l) {
             dom += [l];
           },
           _ => {}
@@ -894,7 +908,7 @@ fn valid(cx: Check, v: ir::Node) -> boolean {
       }
     },
     NdIf { cond, t, f } => if distinct_store_guard(cx, cond, t) {
-      return scope_fn::unspan(f) is NdNull;
+      return scope_fn::is_null(f);
     },
     NdBlock { block } => if block[0]!.name == "materialized_view_return" {
       return view_return_local(u, cx.buf, ops) >= 0;

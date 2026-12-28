@@ -11,8 +11,9 @@ use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 fn put(at: text, what: text) {

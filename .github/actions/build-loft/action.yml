@@ -1,0 +1,53 @@
+# `loft` for Linux x86_64 at target/release/loft of the tree in the workspace, and one program run
+# with it on both backends.  Shared by `tools-build.yml`, which offers what it builds, and
+# `offer-batch.yml`, which offers nothing.
+name: Build loft for the tree in the workspace
+description: Builds loft unless GitHub offers one for these sources already
+inputs:
+  get:
+    description: Fetch the one that is offered already, instead of leaving the place empty
+    required: false
+    default: 'no'
+outputs:
+  offered:
+    description: "`yes` where GitHub offered it already"
+    value: ${{ steps.have.outputs.loft }}
+runs:
+  using: composite
+  steps:
+    - name: Is this loft offered already
+      id: have
+      shell: bash
+      run: |
+        if python3 scripts/lil_tools_publish.py --offered loft; then
+          echo "loft=yes" >> "$GITHUB_OUTPUT"
+          [ '${{ inputs.get }}' != yes ] || python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+        fi
+    - name: Restore cargo registry (read-only)
+      if: steps.have.outputs.loft != 'yes'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          ~/.loft/build-cache
+        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+          ${{ runner.os }}-cargo-
+    - name: Build loft
+      if: steps.have.outputs.loft != 'yes'
+      shell: bash
+      run: |
+        rustup update --no-self-update stable && rustup default stable
+        cargo build --release --locked --bin loft
+    - name: Run a program with it
+      if: steps.have.outputs.loft != 'yes'
+      shell: bash
+      run: |
+        printf 'fn main() { println("built {6 * 7}"); }\n' > /tmp/built.loft
+        cp target/release/loft /tmp/loft
+        for mode in --interpret --native; do
+          test "$(cd /tmp && ./loft $mode built.loft)" = "built 42"
+        done

@@ -19,6 +19,7 @@ use per_file;
 use cgen_names;
 use el;
 use lil_test_run;
+use lil_components;
 use lil_c_driver;
 use program_layouts;
 use env_key;
@@ -169,7 +170,8 @@ fn unit_prefix(units_dir: text, path: text) -> text {
 }
 
 fn unit_inputs() -> text {
-  lil_c_driver::fnv_hex([env_key::unit_signature()])
+  // A unit names the component it calls by where it was found, or says that it was not.
+  lil_c_driver::fnv_hex([env_key::unit_signature(), [for n in lil_components::NAMES { lil_components::path(n) }].join(" ")])
 }
 
 fn unit_file(units_dir: text, path: text) -> text {

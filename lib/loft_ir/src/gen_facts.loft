@@ -72,7 +72,8 @@ pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
     }
     t = v.type_def[0] ?? ir::TyVoid;
     iterator = peel(t) is TyIterator;
-    if !(own::is_dbref(t) || iterator) {
+    // `@FR-N-Shape` — a `τ?` local holds its store as a `τ` one does.
+    if !(own::is_dbref(peel(t)) || iterator) {
       continue;
     }
     flagged = owns_store(f, i) && !binds::is_captured(f, i);

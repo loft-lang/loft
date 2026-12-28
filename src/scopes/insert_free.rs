@@ -5,7 +5,9 @@
 //! Placing the releases around a block's VALUE: frees go before a tail that does not read what
 //! they free, into the arms of a branch, and copied text sources are released after the copy.
 
-use super::returns::{collect_return_sources, is_argument_text_view, is_value_return_type};
+use super::returns::{
+    answers_a_function, collect_return_sources, is_argument_text_view, is_value_return_type,
+};
 use super::{Scopes, call};
 use crate::data::{Block, Data, Type, Value, v_set};
 use crate::fxhash::FxHashSet as HashSet;
@@ -88,6 +90,12 @@ pub(super) fn any_text_return_buffer(function: &Function, data: &Data, d_nr: u32
 /// HIDDEN buffer qualifies; a user-written `&text` parameter is the caller's variable, and
 /// a return must not overwrite it.  `None` = the function has no buffer to deliver
 /// through, which is the `__ret_N` residual.
+///
+/// `@FR-R-TailSelf` — a buffer that is the author's own local (`return w` made it one) is not
+/// written by a tail self-call directly: `w = f(…); return w` is also what a WRITTEN bind of
+/// the call lowers to, which stays a call, so the jump could not tell the two apart.  Such a
+/// value is staged (`tmp = f(…); w = tmp`).  `LOFT_TAIL_CALL_IN_NAMED_BUFFER=1` writes it
+/// directly.
 pub(super) fn text_return_buffer_for(
     expr: &Value,
     function: &Function,
@@ -100,6 +108,11 @@ pub(super) fn text_return_buffer_for(
             read.insert(*x);
         }
     });
+    let jumps = data.tail_self_admitted.contains(&d_nr)
+        && !crate::keys::tail_call_in_named_buffer()
+        && super::buffers::tail_calls(expr)
+            .iter()
+            .any(|c| matches!(c, Value::Call(d, _) if *d == d_nr));
     data.def(d_nr)
         .attributes()
         .iter()
@@ -107,7 +120,11 @@ pub(super) fn text_return_buffer_for(
             a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
         })
         .map(|a| function.var(a.var_name()))
-        .find(|&v| v != u16::MAX && !read.contains(&v))
+        .find(|&v| {
+            v != u16::MAX
+                && !read.contains(&v)
+                && (!jumps || crate::tail_frame::is_delivery_place(v, function))
+        })
 }
 
 /// If `op` is a scope-exit free (`OpFreeRef` / `OpFreeText` /
@@ -429,7 +446,7 @@ impl Scopes<'_> {
                     // bytes of uninitialised stack as the closure half.  The `if` spelling of
                     // the identical choice is correct precisely because it IS hoisted, which
                     // gives both arms a `fn`-typed destination to be padded against.
-                    let is_fnref_result = matches!(block.result.base(), Type::Function(..));
+                    let is_fnref_result = answers_a_function(&block.result);
                     let mut hoist_tmp: Option<u16> = None;
                     // The text of a `??` temp goes through the caller's buffer though nothing
                     // else is freed here: returned as it stands, nobody frees it (loft#3144).

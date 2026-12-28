@@ -382,6 +382,9 @@ impl Scopes<'_> {
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn scan_inner(&mut self, val: &Value, function: &mut Function, data: &Data) -> Value {
+        // `@FR-B-Ref-Write` — a place is the place of whatever answers it: the mark goes on to
+        // the arms of a branch, the tail of a block and the operand of a `return`.
+        let is_place = !matches!(val, Value::Call(..)) && std::mem::take(&mut self.place_operand);
         match val {
             // @PLN239 P4 S5 — a bound move's let-go (`variants::LET_GO`): the local handed its
             // store to the callee and lets it go with a bare null, which releases nothing in
@@ -451,6 +454,17 @@ impl Scopes<'_> {
                 }
                 Value::Null
             }
+            // `@FR-L-Null` — a local whose type is `null` has one value and so no place in the frame:
+            // a read of it is that value.  Read as a variable it asked for a slot that is not there,
+            // which stopped the compiler at `y = null; y;`.
+            Value::Var(ov) if matches!(function.tp(*ov).base(), Type::Null) => Value::Null,
+            // And a bind of one keeps nothing: a branch or a block it is bound from is only run.
+            Value::Set(ov, value)
+                if matches!(function.tp(*ov).base(), Type::Null)
+                    && matches!(value.unspan(), Value::If(..) | Value::Block(_)) =>
+            {
+                self.scan(&Value::Drop(value.clone()), function, data)
+            }
             Value::Var(ov) => Value::Var(*self.var_mapping.get(ov).unwrap_or(ov)),
             // @FR-B-View with @FR-Col-Group — a write through a group-member binding is spelled
             // against the origin field so it reaches the group's siblings; where the binding is
@@ -481,7 +495,7 @@ impl Scopes<'_> {
                 let delivered = crate::keys::delivered_first_adopt()
                     && super::backings::delivered_work_ref(value, function, data).is_some();
                 let mut bound = Vec::new();
-                Self::bound_ncc_temps(value, &mut bound);
+                Self::bound_ncc_temps(data, value, &mut bound);
                 // A first bind inside a nested block (an `if` arm, a loop body) owns its `??`'s
                 // stores there (loft#2743); at the function's own scope the head already is.
                 let owner =
@@ -598,7 +612,7 @@ impl Scopes<'_> {
                 self.pre_arm_loop_literal_buffers(lp, function, data);
                 self.pre_make_loop_arm_lifts(lp, function, data);
                 self.pre_home_loop_text_tails(lp, function);
-                let ls = self.convert(lp, function, data, false);
+                let ls = self.convert(lp, function, data, false, false);
                 // A local owned on entry to the loop AND at the end of its body is owned after
                 // it, whether the body ran no passes or many, so it keeps its entry — at the
                 // depth it had on entry.  Dropped for a body that REBOUND it (a changed depth),
@@ -631,7 +645,9 @@ impl Scopes<'_> {
                     var_size: 0,
                 }))
             }
-            Value::If(test, t_val, f_val) => self.scan_if(test, t_val, f_val, function, data),
+            Value::If(test, t_val, f_val) => {
+                self.scan_if(test, t_val, f_val, function, data, is_place)
+            }
             Value::Break(lv) => {
                 let mut ls = self.get_free_vars(
                     function,
@@ -669,6 +685,8 @@ impl Scopes<'_> {
             Value::Return(v) => {
                 let here = self.store_flow.at_return(self.returns_seen, v);
                 self.returns_seen += 1;
+                // `@FR-B-RefType-Return` — a `-> &T` function answers the place itself.
+                self.place_operand = data.def(self.d_nr).returned_ref;
                 let expr = self.scan(v, function, data);
                 let outer = std::mem::replace(&mut self.flow_here, here);
                 let ls = self.free_vars(
@@ -887,7 +905,13 @@ impl Scopes<'_> {
                 if let Some(w) = hoisted_ref {
                     self.var_scope.insert(w, scope);
                 }
-                let mut ls = self.convert(bl, function, data, is_body_return);
+                let mut ls = self.convert(
+                    bl,
+                    function,
+                    data,
+                    is_body_return,
+                    is_place || is_body_return && data.def(self.d_nr).returned_ref,
+                );
                 if is_read {
                     self.read_blocks.pop();
                 }
@@ -946,7 +970,14 @@ impl Scopes<'_> {
                     let borrowed = if is_read && crate::data::is_scalar(&bl.result) {
                         HashSet::default()
                     } else {
-                        Self::result_borrow_roots(&ls, data)
+                        Self::result_borrow_roots(
+                            &ls,
+                            crate::parser::vectors::is_keyed(bl.result.base())
+                                && !crate::env_once!(
+                                    std::env::var_os("LOFT_NO_KEYED_ARGUMENT_HOIST").is_some()
+                                ),
+                            data,
+                        )
                     };
                     // A `??` temp whose home lies further out (a `read` block's) is carried
                     // out whether or not this block's result borrows it.
@@ -1083,6 +1114,9 @@ impl Scopes<'_> {
                         .label(*self.var_mapping.get(rec).unwrap_or(rec))
                         .starts_with("___clos_")
                     && let Some(&cw) = self.owner_witness.get(self.var_mapping.get(c).unwrap_or(c))
+                    // A record that only borrows the capture leaves the store with the witness.
+                    && !matches!(function.tp(*rec).base(), Type::Reference(r, _)
+                        if self.capture_build_backing.stays_beside_a_leaver.contains(&(*r, *c)))
                 {
                     let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);
                     ops.push(Value::Call(*d_nr, ls));
@@ -1238,7 +1272,12 @@ impl Scopes<'_> {
                 }
             }
             Value::Insert(ops) => {
-                Value::Insert(ops.iter().map(|v| self.scan(v, function, data)).collect())
+                let mut out = Vec::with_capacity(ops.len());
+                for (i, v) in ops.iter().enumerate() {
+                    self.place_operand = is_place && i + 1 == ops.len();
+                    out.push(self.scan(v, function, data));
+                }
+                Value::Insert(out)
             }
             Value::Drop(inner) => {
                 let mut opened = super::args::opened_value_call(inner);
@@ -1363,6 +1402,7 @@ impl Scopes<'_> {
             ),
             Value::Yield(inner) => Value::Yield(Box::new(self.scan(inner, function, data))),
             Value::Span(b) => {
+                self.place_operand = is_place;
                 let scanned = self.scan(&b.1, function, data);
                 // When scanning lifts an inline struct-returning-call argument, the
                 // result is `Insert([Set(__lift_N, …), final])` — a statement sequence
@@ -1549,15 +1589,15 @@ impl Scopes<'_> {
     /// The temps of the `??` blocks `val` answers with: through `if` arms, a block's tail, and
     /// each `??`'s own arms (a chain's inner `??` is the outer's answer, even where the outer's
     /// subject is a borrowed local with no temp of its own).
-    fn bound_ncc_temps(val: &Value, out: &mut Vec<u16>) {
+    fn bound_ncc_temps(data: &Data, val: &Value, out: &mut Vec<u16>) {
         match val.unspan() {
             Value::If(_, t, f) => {
-                Self::bound_ncc_temps(t, out);
-                Self::bound_ncc_temps(f, out);
+                Self::bound_ncc_temps(data, t, out);
+                Self::bound_ncc_temps(data, f, out);
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last() {
-                    Self::bound_ncc_temps(last, out);
+                    Self::bound_ncc_temps(data, last, out);
                 }
             }
             Value::Block(b) => {
@@ -1567,7 +1607,16 @@ impl Scopes<'_> {
                     out.push(*t);
                 }
                 if let Some(last) = b.operators.last() {
-                    Self::bound_ncc_temps(last, out);
+                    Self::bound_ncc_temps(data, last, out);
+                }
+            }
+            // `@FR-B-Scope` — a field of a `??` (`o = (f() ?? d).r`) lies in the store its temp or
+            // its default's holder keeps, so the binding receives that `??` as a whole value's
+            // does.  Read off the local's borrows instead, a later bind of the same local took
+            // the holder from the list, and the holder died with its branch (loft#3276).
+            Value::Call(op, args) if crate::use_analysis::is_projection_op(data, *op) => {
+                if let Some(base) = args.first() {
+                    Self::bound_ncc_temps(data, base, out);
                 }
             }
             _ => {}
@@ -1993,7 +2042,7 @@ impl Scopes<'_> {
     /// (`__ncc_N = OpGetVectorNullable(OpGetField(tmp, …))`), so a var is resolved
     /// through its in-block assignment before being reported.  Assigned a branch, it may point
     /// into what any arm delivers (`__ncc_N = if … { __lift_N = e; __lift_N } else { null }`).
-    fn result_borrow_roots(ops: &[Value], data: &Data) -> HashSet<u16> {
+    fn result_borrow_roots(ops: &[Value], keyed: bool, data: &Data) -> HashSet<u16> {
         // var -> what its assignment points into, for Sets seen in this block.
         let mut from: HashMap<u16, Vec<u16>> = HashMap::default();
         for op in ops {
@@ -2002,7 +2051,14 @@ impl Scopes<'_> {
                 super::witness::value_tails(rhs, &mut tails);
                 let into: Vec<u16> = tails
                     .into_iter()
-                    .filter_map(|t| Self::borrow_root(t, data))
+                    .flat_map(|t| {
+                        let answered = if keyed {
+                            Self::keyed_arguments_answered(t, data)
+                        } else {
+                            Vec::new()
+                        };
+                        answered.into_iter().chain(Self::borrow_root(t, data))
+                    })
                     .collect();
                 if !into.is_empty() {
                     from.insert(*v, into);
@@ -2048,6 +2104,32 @@ impl Scopes<'_> {
             }
         });
         roots
+    }
+
+    /// The variables a call may answer as its own keyed collection (`w = same(__lift_1)`, `same`
+    /// returning its argument): `w` then IS that argument's collection, and the block's exit
+    /// released the lift under its reader (`@FR-H-FreeAll`: a release follows the last read).
+    /// Through a function value every variable argument may be the one.
+    /// `LOFT_NO_KEYED_ARGUMENT_HOIST=1` leaves the lift to the block.
+    fn keyed_arguments_answered(val: &Value, data: &Data) -> Vec<u16> {
+        let named = |a: &Value| match a.unspan() {
+            Value::Var(v) => Some(*v),
+            _ => None,
+        };
+        match val.unspan() {
+            Value::Call(d, args)
+                if data.loft_defined(*d)
+                    && crate::parser::vectors::is_keyed(data.def(*d).returned().base())
+                    && data.def(*d).returns_borrowed_view() =>
+            {
+                let deps = data.def(*d).returned().depend();
+                deps.iter()
+                    .filter_map(|&i| args.get(usize::from(i)).and_then(named))
+                    .collect()
+            }
+            Value::CallRef(_, args) => args.iter().filter_map(named).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The variable a value points INTO, following getter chains; `None` when it

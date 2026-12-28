@@ -242,7 +242,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       backed = scope_capture_views::own_backing_per_copy(b, vw, d_nr, apart, vars, ops);
       // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.
       homed = scope_capture_home::one_backing_per_capture(backed, vars, ops);
-      jr = scope_join_rewrite::write_out_joined_copies(b, homed, vars);
+      // …and a struct the closures of two structs share lives as long as those structs.
+      lasting = scope_capture_home::live_as_long_as_the_holders(b, homed, vars, ops);
+      jr = scope_join_rewrite::write_out_joined_copies(b, lasting, vars);
       // `@FR-H-Drop` — a vector a call answers, read where it stands, has a name to be released by.
       named_reads = scope_unnamed_vectors::name_read_answers(b, ops, jr, vars);
       orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, named_reads, vars);
@@ -433,7 +435,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       iv = scope::intervals(code, f, iops);
       ivs_out[d_nr] = iv;
-      scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f));
+      scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f), b.open_world);
       zcode = scope::zero_var_size(code);
       b.data.definitions[d_nr].code = [zcode];
       scope_view_walk::clear_pd_memo(vw);
@@ -646,6 +648,6 @@ fn relayout_host_result(b: ir::Bundle, d_nr: integer, ivs_out: &vector<scope::In
   if d_nr < len(ivs_out) {
     ivs_out[d_nr] = hiv;
   }
-  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf));
+  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf), b.open_world);
   b.data.definitions[d_nr].code = [scope::zero_var_size(hcode)];
 }

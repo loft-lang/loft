@@ -15,10 +15,10 @@
 // hands them over, and is left alone.
 
 use ir;
+use type_hooks;
 use binds;
 use own;
 use ir_pass_tree;
-use opt_names;
 use scope_fn;
 use scope_scan;
 use scope_drops;
@@ -28,6 +28,11 @@ use scope_inline_returns;
 
 // The operators that answer a place inside their first argument.
 const PROJECTIONS = ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"];
+
+// `projection_ops`: does operator `name` answer a place inside its first argument?
+pub fn answers_a_place(name: text) -> boolean {
+  len([for p in PROJECTIONS if p == name { p }]) > 0
+}
 
 struct Namer {
   cascades: vector<integer>,
@@ -53,7 +58,7 @@ pub fn name_read_answers(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f:
 
 fn droppable_vector(nm: Namer, b: ir::Bundle, t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
-    TyVector { inner } => scope_drops::vector_cascade_of(b, nm.cascades, inner) != opt_names::NONE,
+    TyVector { inner } => scope_drops::vector_cascade_of(b, nm.cascades, inner) != type_hooks::NONE,
     _ => false
   }
 }
@@ -234,7 +239,7 @@ fn name_arg(nm: &Namer, b: ir::Bundle, f: ir::Function, arg: ir::Node, inside: b
   reads_on = match scope_fn::unspan(arg) {
     NdCall { def_nr } => {
       name = ir_pass_tree::def_name(b, def_nr);
-      name == "OpGetText" || binds::loft_defined(b, def_nr) || len([for p in PROJECTIONS if p == name { p }]) > 0
+      name == "OpGetText" || binds::loft_defined(b, def_nr) || answers_a_place(name)
     },
     NdCallRef => true,
     NdIf => true,
@@ -262,7 +267,9 @@ fn buffers_of(b: ir::Bundle, f: ir::Function, value: ir::Node, out: &vector<inte
   match scope_fn::unspan(value) {
     NdCall { def_nr } => {
       buffer = scope_backings::call_buffer_of(value, f);
-      if buffer < 0 || own::returns_borrowed_view(b.data.definitions[def_nr]!) {
+      // (A read of the buffer, `OpLengthVector(__ref_1)`, is handed it as well.)
+      ret = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
+      if buffer < 0 || !(scope_fn::base(ret) is TyVector) || own::returns_borrowed_view(b.data.definitions[def_nr]!) {
         return false;
       }
       out += [buffer];

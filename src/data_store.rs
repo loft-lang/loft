@@ -347,6 +347,10 @@ pub(crate) const VAR_JOIN_MOVED: u32 = 87;
 /// `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
 /// the loft port's link re-aim follows a `&` vector-field link by it (@C191).
 pub(crate) const VAR_AMP_CONTAINER_LINK: u32 = 88;
+/// `@FR-N-Shape` — a `text?` local promoted to the return buffer
+/// (`Function::is_nullable_text_buffer`): it may be absent though its type is a plain `text`.
+/// Both C writers read it (loft#3310).
+pub(crate) const VAR_NULLABLE_BUFFER: u32 = 89;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -714,9 +718,13 @@ pub(crate) const RUNIMG_LINES: u32 = 92;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_CNATIVES: u32 = 96;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNIMG_CWD: u32 = 100;
+pub(crate) const RUNIMG_UPGRADES: u32 = 100;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNIMG_STRIDE: u32 = 104;
+pub(crate) const RUNIMG_VERSION: u32 = 104;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNIMG_CWD: u32 = 108;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNIMG_STRIDE: u32 = 112;
 /// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer>, work: integer }` — a call through a function
 /// reference's shape.
 #[cfg(any(feature = "mmap", test))]
@@ -1911,6 +1919,7 @@ mod tests {
             pos(ids.variable, "amp_container_link"),
             VAR_AMP_CONTAINER_LINK
         );
+        assert_eq!(pos(ids.variable, "nullable_buffer"), VAR_NULLABLE_BUFFER);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
         assert_eq!(pos(ids.variable, "place_literals"), VAR_PLACE_LITERALS);
@@ -2231,6 +2240,8 @@ mod tests {
         assert_eq!(pos(ids.run_image, "files"), RUNIMG_FILES);
         assert_eq!(pos(ids.run_image, "lines"), RUNIMG_LINES);
         assert_eq!(pos(ids.run_image, "cnatives"), RUNIMG_CNATIVES);
+        assert_eq!(pos(ids.run_image, "upgrades"), RUNIMG_UPGRADES);
+        assert_eq!(pos(ids.run_image, "version"), RUNIMG_VERSION);
         assert_eq!(u32::from(stores.size(ids.run_sidecar)), RUNSIDECAR_STRIDE);
         assert_eq!(pos(ids.run_sidecar, "tp"), RUNSIDECAR_TP);
         assert_eq!(pos(ids.run_sidecar, "hash"), RUNSIDECAR_HASH);

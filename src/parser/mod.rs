@@ -685,6 +685,8 @@ pub struct Parser {
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
     pub(crate) absent_subject_matches: Vec<crate::lexer::Position>,
     pub(crate) guard_checks: Vec<match_arms::GuardCheck>,
+    /// `@FR-C-ParInput` — the `par` bodies that run a closure (`check_par_bodies`).
+    pub(crate) par_body_checks: Vec<par_input::ParBodyCheck>,
     /// `@FR-E-Asgn-Compound` — the assignments whose right side is being parsed, innermost last.
     pub(crate) open_assigns: Vec<compound_writes::OpenAssign>,
     /// `@FR-E-Asgn-Compound` — the compound assignments whose right side hands their place to a
@@ -924,6 +926,9 @@ pub struct Parser {
     /// their head), moves it to the front and puts the `=` clear after it (P17-D10).  `None`
     /// when no element reads the destination.
     pub(crate) keyed_stage_end: Option<(u16, u16)>,
+    /// The literal being built takes its elements' values ahead of the first element
+    /// (`written_by_another_name`): set by `parse_vector`, taken by `new_record`.
+    pub(crate) stage_before_elements: bool,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -1067,6 +1072,12 @@ pub struct Parser {
     /// must resolve the same file, and re-deciding gives them two chances not to.
     #[cfg(feature = "registry")]
     auto_installed: std::collections::HashMap<String, Option<String>>,
+    /// This parse only looks at the program (`loft --check`, `loft introspect`): a library a
+    /// `use` names is resolved and fetched as for a run, and no `loft.lock` is written.
+    pub looks_only: bool,
+    /// Per-run registry refresh and load state shared across `probe_auto_install` calls (loft#3321).
+    #[cfg(feature = "registry")]
+    auto_install_run: crate::install::AutoInstallRun,
     /// Per published library (`name@version`), the versions its declared ranges resolve to
     /// together (`install::declared_set`), or `None` where they did not: every `use` inside
     /// the library lands on that one set (@C166, loft#2866).
@@ -1294,6 +1305,9 @@ pub struct Parser {
     /// may repeat: a repeated body starts from it, so it lowers as it did on pass 2.  Only the
     /// bodies pass 2 parses (the main file's), so the stdlib's definitions cost nothing.
     pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
+    /// `@FR-F-Default-Fit` — the small function made for a function named where a type with
+    /// this many parameters is written.
+    pub(crate) fitted: crate::fxhash::FxHashMap<(u32, usize), u32>,
     /// `@FR-O-Borrow-Final` — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
     pub(crate) pass2_repeating: bool,
     /// `@FR-O-Borrow-Final` — the functions whose pass-1 body has ended: a call to one of them
@@ -1512,6 +1526,9 @@ pub struct Parser {
     /// destination.  Keyed by the variable alone, `b: vector<integer> = []` lost its
     /// declared type on pass 2 because a LATER `b = [1, 2][0..1]` was a receiver (loft#1923).
     literal_chain_lhs: std::collections::HashSet<(u32, u16, u32, u32)>,
+    /// `@FR-T-Chk-Vec`, `@FR-G-Mono` — the element of the `vector<T?>` parameter the next vector
+    /// literal is handed to, taken by that literal ([`Self::open_literal_element`]).
+    open_literal: Option<Type>,
     /// @PLN125 — every bound-method stub built on pass 1, as
     /// `(stub, the interface method it stands in for, the holder that replaced `Self`)`.
     /// Consumed by `refresh_bound_method_stubs` between the passes, where a forward-
@@ -1823,6 +1840,9 @@ pub struct Parser {
     /// replayed from pass 1's tree, so one reading a field is lowered into a function of its
     /// own, whose body pass 2 reads (`@FR-F-Default`).  A COUNTER, as its siblings are.
     unplaced_fields: u32,
+    /// `@FR-F-Default-Fit` — functions pass 1 read under a type with fewer parameters.  Pass 2
+    /// names another function there, which a default replayed from pass 1's tree would miss.
+    fitted_names: u32,
     /// While a parameter default is parsed, every variable it reads (`var_usages`): the
     /// earlier parameters a lowered default takes are the ones it names, whatever the tree an
     /// unresolved type collapsed kept of them (`@FR-F-Default`, `@FR-F-Order`).
@@ -1939,6 +1959,13 @@ pub struct Parser {
     /// of it to a fn-ref local notes ([`Function::note_fn_lambda`], loft#1869).
     pub(crate) last_closure_lambda: u32,
     pub(crate) capture_fn_lambda_saved: Vec<std::collections::HashMap<String, u32>>,
+    /// `@FR-F-Default-Held` — the functions each captured fn local may hold, by name; saved and
+    /// restored with `capture_const` ([`Parser::held_by_captures`]).
+    pub(crate) capture_held: std::collections::HashMap<String, Vec<u32>>,
+    pub(crate) capture_held_saved: Vec<std::collections::HashMap<String, Vec<u32>>>,
+    /// The calls through a variable that were given a default, held against all the variable may
+    /// hold at the end of its body ([`Parser::check_held_defaults`]).
+    pub(crate) held_defaults: Vec<held_defaults::HeldDefault>,
     /// Captures a lambda REBINDS whole-value (`p = [..]`), keyed by the lambda's def.
     ///
     /// Recorded where the assignment is parsed, because by the time the lambda closes its
@@ -2256,6 +2283,10 @@ pub struct Parser {
     /// names two values and no place at all.  Read at the assignment dispatcher, which
     /// peels the first and leaves the second refused (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_discharge: bool,
+    /// Where that postfix discharge was `x!`: the halt naming `x`.  A compound assignment
+    /// through it runs the halt where the place is absent, as reading `x!` does
+    /// (`@FR-E-Asgn-Discharge`).
+    pub(crate) last_place_halt: Option<Value>,
     /// The operand that last ended in a postfix `?`: where it starts, where its `?` stands,
     /// where the next token stands, and the type it took ([`Parser::refuse_defaulted_divisor`]).
     pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
@@ -2553,7 +2584,6 @@ pub(super) mod builtins;
 pub(crate) mod collections;
 pub(super) mod control;
 pub(super) mod definitions;
-pub(crate) use definitions::STORE_LOADS;
 pub use definitions::UpgradeRoutineDef;
 pub(super) mod dispatch;
 pub(super) mod expressions;
@@ -2600,12 +2630,14 @@ mod condition_facts;
 mod contract;
 mod convert;
 pub(super) mod exposed_write;
+mod fitted_functions;
 mod forward_links;
 mod generic_return;
 mod generic_writes;
 mod generics;
 mod head_cells;
 mod header_sweep;
+mod held_defaults;
 mod hints;
 mod if_expr;
 mod imports;
@@ -2624,6 +2656,7 @@ mod method_calls;
 mod monomorph;
 mod nullable_slots;
 mod packages;
+mod par_input;
 mod parallel;
 mod passes;
 mod place_return;
@@ -2780,6 +2813,7 @@ impl Parser {
             unresolved_names: 0,
             unresolved_types: 0,
             unplaced_fields: 0,
+            fitted_names: 0,
             default_reads: None,
             data,
             database: Stores::new(),
@@ -2838,6 +2872,7 @@ impl Parser {
             match_subject_root: u16::MAX,
             absent_subject_matches: Vec::new(),
             guard_checks: Vec::new(),
+            par_body_checks: Vec::new(),
             open_assigns: Vec::new(),
             compound_checks: Vec::new(),
             key_write_checks: Vec::new(),
@@ -2889,6 +2924,7 @@ impl Parser {
             assign_replaces: false,
             build_snapshot_len: 0,
             keyed_stage_end: None,
+            stage_before_elements: false,
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,
@@ -2920,6 +2956,7 @@ impl Parser {
             pass1_defs: u32::MAX,
             body_order: Vec::new(),
             pass2_start: crate::fxhash::FxHashMap::default(),
+            fitted: crate::fxhash::FxHashMap::default(),
             pass2_repeating: false,
             pass1_ended: crate::fxhash::FxHashSet::default(),
             unsettled_calls: 0,
@@ -2969,6 +3006,7 @@ impl Parser {
             amp_vector_locals: std::collections::HashSet::new(),
             amp_vector_link_partners: std::collections::HashMap::new(),
             literal_chain_lhs: std::collections::HashSet::new(),
+            open_literal: None,
             bound_method_stubs: Vec::new(),
             stub_origin: std::collections::HashMap::new(),
             reverse_iterator: false,
@@ -3043,6 +3081,9 @@ impl Parser {
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
             auto_installed: std::collections::HashMap::new(),
+            looks_only: false,
+            #[cfg(feature = "registry")]
+            auto_install_run: crate::install::AutoInstallRun::default(),
             #[cfg(feature = "registry")]
             declared_sets: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
@@ -3112,6 +3153,9 @@ impl Parser {
             capture_fn_lambda: std::collections::HashMap::new(),
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
+            capture_held: std::collections::HashMap::new(),
+            capture_held_saved: Vec::new(),
+            held_defaults: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
             linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),
@@ -3192,6 +3236,7 @@ impl Parser {
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
+            last_place_halt: None,
             defaulted: None,
             divided_place: String::new(),
             pass2_bodies: std::collections::HashSet::new(),
@@ -3305,6 +3350,13 @@ impl Parser {
     /// substitution cannot mint the unboxing temp (it has no frame), so it stamps the read and
     /// the monomorph lowers it through `unbox_tuple_from_dbref`.
     pub(crate) const TV_TUPLE_READ: &'static str = "tvtupleread";
+    /// The read of an element of `vector<T?>`: `[slot read]`, its `result` `T?`.  An instance
+    /// whose element is a tagged slot projects the payload (`emit_nullable_slot_read`); any
+    /// other reads its null in the slot.
+    pub(crate) const TV_ELEM_READ: &'static str = "tvelemread";
+    /// A write of such an element: `[slot, value]`, its `result` the element's stored type, a
+    /// third operand marking a slot no value was ever in.
+    pub(crate) const TV_ELEM_SET: &'static str = "tvelemset";
     /// The empty block a template's generator step carries as its last operand, typed as the
     /// item it gives: substitution rewrites that type with every other, and the instance reads
     /// its step's size and channel off it (`retarget_parametric_steps`).
@@ -5054,6 +5106,8 @@ pub(crate) fn rename(op: &str) -> &str {
 mod h5_changed_source_tests;
 #[cfg(test)]
 mod header_sweep_tests;
+#[cfg(test)]
+mod kept_kinds_tests;
 #[cfg(test)]
 mod plan86_admission_tests;
 #[cfg(test)]

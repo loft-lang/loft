@@ -273,6 +273,54 @@ impl Parser {
         self.data.definitions[d_nr as usize].code = code;
     }
 
+    /// Row `stale` of the template is row `fresh` of the instance.
+    fn note_row(rows: &mut Vec<(i32, i32)>, stale: i32, fresh: i32) {
+        let none = i32::from(u16::MAX);
+        if stale != fresh
+            && stale != none
+            && fresh != none
+            && !rows.iter().any(|(s, _)| *s == stale)
+        {
+            rows.push((stale, fresh));
+        }
+    }
+
+    /// The stale and fresh rows of the lists over a type variable that no variable holds: what a
+    /// call answers (`"{two(x)}"`), and the inner lists of a nested one (`"{vv[0]}"`).
+    fn unnamed_vector_rows(
+        &mut self,
+        d_nr: u32,
+        bindings: &[(u32, Type)],
+        tmpl_vars: &Function,
+    ) -> Vec<(i32, i32)> {
+        let mut unnamed: Vec<Type> = Vec::new();
+        let template = self.data.instance_key_target(d_nr);
+        if template != u32::MAX {
+            self.data.def(template).code.walk(&mut |v| match v {
+                Value::Call(d, _) if (*d as usize) < self.data.definitions.len() => {
+                    Self::vector_parts(self.data.def(*d).returned(), &mut unnamed);
+                }
+                Value::Block(bl) | Value::Loop(bl) => Self::vector_parts(&bl.result, &mut unnamed),
+                _ => {}
+            });
+        }
+        for v in 0..tmpl_vars.count() {
+            Self::vector_parts(tmpl_vars.tp(v), &mut unnamed);
+        }
+        let mut rows = Vec::new();
+        for tp in unnamed {
+            if bindings
+                .iter()
+                .any(|(h, _)| self.data.type_mentions(&tp, *h))
+            {
+                let stale = i32::from(self.get_type(&tp));
+                let fresh = i32::from(self.get_type(&Self::substitute_all(tp, bindings)));
+                rows.push((stale, fresh));
+            }
+        }
+        rows
+    }
+
     /// `@FR-G-Mono` — re-point every TYPE ROW this monomorph inherited from the template.
     ///
     /// A schema id is a `const u16` ARGUMENT (`OpDatabase(v, db_tp)`,
@@ -309,16 +357,6 @@ impl Parser {
         bindings: &[(u32, Type)],
         tmpl_vars: &Function,
     ) {
-        fn note(rows: &mut Vec<(i32, i32)>, stale: i32, fresh: i32) {
-            let none = i32::from(u16::MAX);
-            if stale != fresh
-                && stale != none
-                && fresh != none
-                && !rows.iter().any(|(s, _)| *s == stale)
-            {
-                rows.push((stale, fresh));
-            }
-        }
         // stale row -> fresh row: one entry per bound type variable, then one per type in the
         // template's variable table that is built over one.
         let mut rows: Vec<(i32, i32)> = Vec::new();
@@ -332,7 +370,7 @@ impl Parser {
                 }
                 other => self.append_elem_tp(other),
             };
-            note(&mut rows, stale, fresh);
+            Self::note_row(&mut rows, stale, fresh);
         }
         for v in 0..tmpl_vars.count() {
             let tmpl_tp = tmpl_vars.tp(v).clone();
@@ -348,7 +386,7 @@ impl Parser {
             {
                 let stale = i32::from(self.data.def(*stale_w).known_type());
                 let fresh = i32::from(self.data.def(*fresh_w).known_type());
-                note(&mut rows, stale, fresh);
+                Self::note_row(&mut rows, stale, fresh);
                 continue;
             }
             let over_a_variable = bindings
@@ -361,7 +399,10 @@ impl Parser {
             }
             let stale = i32::from(self.get_type(&tmpl_tp));
             let fresh = i32::from(self.get_type(&Self::substitute_all(tmpl_tp, bindings)));
-            note(&mut rows, stale, fresh);
+            Self::note_row(&mut rows, stale, fresh);
+        }
+        for (stale, fresh) in self.unnamed_vector_rows(d_nr, bindings, tmpl_vars) {
+            Self::note_row(&mut rows, stale, fresh);
         }
         // @PLN165 D5 — the rows of the open instances this monomorph closes: none may survive
         // the rewrite below, or the instance would build a fieldless record where its twin
@@ -425,6 +466,22 @@ impl Parser {
             surviving.unwrap_or(-1)
         );
         self.data.definitions[d_nr as usize].code = code;
+    }
+
+    /// The vector types in `tp`, itself included, without the borrows no row says.
+    fn vector_parts(tp: &Type, out: &mut Vec<Type>) {
+        match tp {
+            Type::Vector(inner, _) => {
+                let whole = tp.without_deps();
+                if !out.contains(&whole) {
+                    out.push(whole);
+                }
+                Self::vector_parts(inner, out);
+            }
+            Type::Optional(inner) | Type::RefVar(inner) => Self::vector_parts(inner, out),
+            Type::Tuple(elems) => elems.iter().for_each(|e| Self::vector_parts(e, out)),
+            _ => {}
+        }
     }
 
     /// Drop the tuple-member copy this instantiation must not carry.
@@ -504,7 +561,8 @@ impl Parser {
     /// Does the copy the TEMPLATE emitted already suit `tp`?
     ///
     /// Each member kind is copied by its own step, so the step present in the block names the
-    /// kind the copy was built for: `OpCopyRecord` a record, `OpAppendVector` a vector,
+    /// kind the copy was built for: `OpCopyRecord` a record, `OpAppendVector` (or, for a nullable
+    /// one, `OpReplaceVector`) a vector,
     /// `OpReplaceKeyed` a keyed collection.  Comparing that against the type this monomorph
     /// bound is what tells a guess that happened to be right from one that has to be redone —
     /// and it asks the question of the block's own contents rather than of a flag set
@@ -517,7 +575,9 @@ impl Parser {
                     "OpCopyRecord" => {
                         fits |= matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _));
                     }
-                    "OpAppendVector" => fits |= matches!(tp.base(), Type::Vector(_, _)),
+                    "OpAppendVector" | "OpReplaceVector" => {
+                        fits |= matches!(tp.base(), Type::Vector(_, _))
+                    }
                     "OpReplaceKeyed" => {
                         fits |= matches!(
                             tp.base(),
@@ -1990,6 +2050,36 @@ impl Parser {
                     self.rewrite_tail_tuple_with_work_ref(record, kt, *w, &mut boxed);
                 }
                 boxed
+            }
+            Value::Block(bl) if bl.name == Self::TV_ELEM_READ && bl.operators.len() == 1 => {
+                let mut bl = *bl;
+                let slot = self.rewrite_generic_type_defaults(bl.operators.remove(0));
+                if let Some(syn) = self.tagged_element(&bl.result) {
+                    return self.emit_nullable_slot_read(syn, slot, &bl.result);
+                }
+                if let Type::Enum(e, true, _) = bl.result.base()
+                    && !self.data.is_nullable_wrapper(&bl.result)
+                {
+                    // `(L-Null)` — an enum's record is absent by its own first word.
+                    let kt = i32::from(self.data.def(*e).known_type());
+                    let mut read = match self.inline_slot_word(&slot) {
+                        Some(_) => slot,
+                        None => self.cl("OpGetField", &[slot, Value::Int(0), Value::Int(kt)]),
+                    };
+                    self.read_through_enum_slot(&mut read, &bl.result);
+                    return read;
+                }
+                slot
+            }
+            Value::Block(bl)
+                if bl.name == Self::TV_ELEM_SET && matches!(bl.operators.len(), 2 | 3) =>
+            {
+                let mut bl = *bl;
+                let fresh = bl.operators.len() == 3;
+                let value = self.rewrite_generic_type_defaults(bl.operators.remove(1));
+                let slot = self.rewrite_generic_type_defaults(bl.operators.remove(0));
+                let ops = self.nullable_element_write(&bl.result, slot, value, fresh);
+                v_block(ops, Type::Void, "nullable_elem_set")
             }
             Value::Block(bl)
                 if bl.name == Self::TV_TUPLE_ELEM && matches!(bl.operators.len(), 2 | 3) =>

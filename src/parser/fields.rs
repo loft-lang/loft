@@ -2096,6 +2096,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             if let Some(value) = iter_value {
                 return value;
             }
+            if let Some((read, tp)) = self.element_value(code.clone(), &elm_type) {
+                *code = read;
+                return tp;
+            }
             // @PLN25 DN3 (index): a scalar `v[i]` read is nullable (OOB → the null sentinel) unless
             // the index is provably in-bounds (`parse_vector_index` set `last_index_fit` from a
             // constant / for-loop iter var / `if idx < len(v)` guard). Wrap the element type
@@ -2678,11 +2682,24 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // declare the name with.  Rebuilt from the element type rather than threaded down: this
         // is the vector arm, so `etp` IS the element and the dep list belongs to the name's
         // SOURCE, which borrows (`skip_free`) and frees nothing.
-        let subject_tp = Type::Vector(Box::new(etp.clone()), crate::data::Deps::none());
+        // One that a local of its own is to hold keeps them: that local is an owner.
+        let named_source = self.names_slice_source(code, full_subject_tp);
+        let subject_tp = if named_source {
+            full_subject_tp.base().clone()
+        } else {
+            Type::Vector(Box::new(etp.clone()), crate::data::Deps::none())
+        };
         // The index's first token, for a diagnostic about a value with no span of its own.
         let index_start = *self.lexer.peek_pos();
         let index_t = self.parse_in_range(&mut p, code, &subject_tp, "$");
         let raw_slice = self.last_slice_bounds.take();
+        // An element of a slice whose source has a local of its own views that local, as one of
+        // `v[a..b]` views `v`.
+        let of_source = match code.unspan() {
+            Value::Var(v) if named_source => Some(elm_type.without_deps().depending(*v)),
+            _ => None,
+        };
+        let elm_type = of_source.as_ref().unwrap_or(elm_type);
         // @PLN25 — a nullable `τ?` INDEX is ACCEPTED (not an (N-Store) violation): `v[i]`
         // is already `τ?` (out-of-bounds → null), so the caller must null-check the result
         // regardless, and a null index just propagates to that null result. (N-Store) governs

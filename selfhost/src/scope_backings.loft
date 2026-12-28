@@ -42,17 +42,40 @@ pub fn construction_work_ref(rhs: ir::Node, f: ir::Function) -> integer {
 
 // A `return` anywhere in `n` that answers something other than the variable `returned`.
 fn other_return(n: ir::Node, returned: integer) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { return other_return(inner, returned); }, _ => {} }
+  match n {
     NdReturn { inner } => if !(match scope_fn::unspan(inner) { NdVar { n: x } => x == returned, _ => false }) { return true; },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if other_return(c, returned) {
-      return true;
-    }
+  match n {
+    NdCall { args } => for kid in args { if other_return(kid, returned) { return true; } },
+    NdCallRef { args } => for kid in args { if other_return(kid, returned) { return true; } },
+    NdBlock { block } => for kid in block[0]!.operators { if other_return(kid, returned) { return true; } },
+    NdLoop { block } => for kid in block[0]!.operators { if other_return(kid, returned) { return true; } },
+    NdInsert { items } => for kid in items { if other_return(kid, returned) { return true; } },
+    NdTuple { items } => for kid in items { if other_return(kid, returned) { return true; } },
+    NdParallel { arms } => for kid in arms { if other_return(kid, returned) { return true; } },
+    NdSet { inner } => { if other_return(inner, returned) { return true; } },
+    NdReturn { inner } => { if other_return(inner, returned) { return true; } },
+    NdDrop { inner } => { if other_return(inner, returned) { return true; } },
+    NdYield { inner } => { if other_return(inner, returned) { return true; } },
+    NdTuplePut { inner } => { if other_return(inner, returned) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if other_return(when, returned) { return true; } if other_return(yes, returned) { return true; } if other_return(no, returned) { return true; } },
+    NdIter { create, next, init } => { if other_return(create, returned) { return true; } if other_return(next, returned) { return true; } if other_return(init, returned) { return true; } },
+    _ => {}
   }
   false
+}
+
+// The function the last operator of `n` calls, through blocks and inserts; -1 for any other tail.
+fn tail_call(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => tail_call(inner),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { tail_call(block[0].operators[len(block[0].operators) - 1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { tail_call(items[len(items) - 1]!) },
+    NdCall { def_nr } => def_nr,
+    _ => -1
+  }
 }
 
 // The work-ref whose record `rhs` delivers: a
@@ -63,64 +86,45 @@ pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> inte
   if c >= 0 {
     return c;
   }
-  tail = scope_fn::unspan(rhs);
-  #ends "tail steps into the last operator of its block or insert each round; the IR is a finite tree"
-  while true {
-    match tail {
-      NdBlock { block } => {
-        k = len(block[0].operators);
-        if k == 0 {
-          return -1;
-        }
-        tail = scope_fn::unspan(block[0].operators[k - 1]!);
-      },
-      NdInsert { items } => {
-        k = len(items);
-        if k == 0 {
-          return -1;
-        }
-        tail = scope_fn::unspan(items[k - 1]!);
-      },
-      _ => { break; }
-    }
+  // Asked first: the steps below read copies of the value and of the callee's body.
+  callee = tail_call(rhs);
+  if callee < 0 || callee >= len(b.data.definitions) || b.data.definitions[callee]!.def_type != 1 || b.data.definitions[callee]!.name.starts_with("Op") {
+    return -1;
   }
-  d_nr = -1;
-  args: vector<ir::Node> = [];
-  match tail {
-    NdCall { def_nr, args: a } => {
-      d_nr = def_nr;
-      args = a;
-    },
-    _ => { return -1; }
+  delivered_by_tail(b, rhs, f)
+}
+
+// `delivered_work_ref` of the call `n` ends in, read where it stands.
+fn delivered_by_tail(b: ir::Bundle, n: ir::Node, f: ir::Function) -> integer {
+  match n {
+    NdSpan { inner } => delivered_by_tail(b, inner, f),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { delivered_by_tail(b, block[0].operators[len(block[0].operators) - 1]!, f) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { delivered_by_tail(b, items[len(items) - 1]!, f) },
+    NdCall { def_nr, args } => delivered_by_call(b, def_nr, args, f),
+    _ => -1
   }
+}
+
+// The local the body `n` answers at its end, -1 for anything else.
+fn answered_local(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => answered_local(inner),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { answered_local(block[0].operators[len(block[0].operators) - 1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { answered_local(items[len(items) - 1]!) },
+    NdReturn { inner } => answered_local(inner),
+    NdVar { n: v } => v,
+    _ => -1
+  }
+}
+
+fn delivered_by_call(b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   def = b.data.definitions[d_nr];
   if def == null || def!.def_type != 1 || def!.name.starts_with("Op") {
     return -1;
   }
-  body = scope_fn::unspan(def!.code[0] ?? ir::NdNull);
-  #ends "body steps into the last operator of its block or insert, or into a return's value, each round; the IR is a finite tree"
-  while true {
-    match body {
-      NdBlock { block } => {
-        k = len(block[0].operators);
-        if k == 0 {
-          return -1;
-        }
-        body = scope_fn::unspan(block[0].operators[k - 1]!);
-      },
-      NdInsert { items } => {
-        k = len(items);
-        if k == 0 {
-          return -1;
-        }
-        body = scope_fn::unspan(items[k - 1]!);
-      },
-      NdReturn { inner } => { body = scope_fn::unspan(inner); },
-      _ => { break; }
-    }
-  }
-  returned = match body { NdVar { n } => n, _ => -1 };
-  if returned < 0 {
+  returned = answered_local(def!.code[0] ?? ir::NdNull);
+  // Only a parameter its type names as borrowed can be the one handed back.
+  if returned < 0 || !scope_fn::has(scope_fn::depend(def!.returned[0] ?? ir::TyVoid), returned) {
     return -1;
   }
   // loft#2674 — and EVERY return hands that parameter back: a callee that leaves earlier with a
@@ -262,7 +266,7 @@ pub fn construction_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> 
     },
     NdBlock { block } => {
       k = len(block[0].operators);
-      if k > 0 && scope_fn::unspan(block[0].operators[k - 1]!) is NdIf {
+      if k > 0 && scope_fn::is_if(block[0].operators[k - 1]!) {
         return construction_work_refs(b, block[0].operators[k - 1]!, f);
       }
     },
@@ -367,7 +371,7 @@ pub fn delivered_literal_of(rhs: ir::Node, f: ir::Function, get_field: integer) 
 // The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
 pub fn materialised_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   match scope_fn::unspan(rhs) {
-    NdInsert { items } => if len(items) == 2 && (scope_fn::unspan(items[0]!) is NdCall) {
+    NdInsert { items } => if len(items) == 2 && (scope_fn::is_call(items[0]!)) {
       match scope_fn::unspan(items[1]!) {
         NdVar { n: tmp } => if tmp >= 0 && tmp < scope_fn::count(f) && scope_fn::fn_label(f, tmp).starts_with("__lift_") { tmp } else { -1 },
         _ => -1
@@ -440,8 +444,8 @@ pub fn snapshot_backings(code: ir::Node, f: ir::Function, get_field: integer, ap
 // `code.walk`, pre-order: a snapshot is bound to its backing (`sources`), filled from a local
 // (`waiting`, by that local), and taken by the next literal bound to the local.
 fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vector: integer, sources: vector<scope_scan::VarList>, waiting: vector<scope_scan::VarList>, out: vector<scope_scan::VarList>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { snapshots_walk(inner, f, get_field, append_vector, sources, waiting, out); return; }, _ => {} }
+  match n {
     NdSet { var, inner } => {
       bv = literal_backing_of(inner, f, get_field);
       if bv >= 0 {
@@ -470,8 +474,22 @@ fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vecto
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    snapshots_walk(c, f, get_field, append_vector, sources, waiting, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdCallRef { args: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdInsert { items: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdTuple { items: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdParallel { arms: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdSet { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdReturn { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdDrop { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdYield { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdTuplePut { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdIf { cond: when, t: yes, f: no } => { snapshots_walk(when, f, get_field, append_vector, sources, waiting, out); snapshots_walk(yes, f, get_field, append_vector, sources, waiting, out); snapshots_walk(no, f, get_field, append_vector, sources, waiting, out); },
+    NdIter { create: made, next: walked, init: start } => { snapshots_walk(made, f, get_field, append_vector, sources, waiting, out); snapshots_walk(walked, f, get_field, append_vector, sources, waiting, out); snapshots_walk(start, f, get_field, append_vector, sources, waiting, out); },
+    _ => {}
   }
 }
 
@@ -485,8 +503,8 @@ pub fn vector_call_buffers(code: ir::Node, f: ir::Function) -> vector<scope_scan
 
 // `code.walk` over every `Set(v, rhs)`, pre-order, for the two censuses above.
 fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: boolean, out: vector<scope_scan::VarList>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { backings_walk(inner, f, get_field, literal, out); return; }, _ => {} }
+  match n {
     NdSet { var, inner } => {
       bv = if literal { literal_backing_of(inner, f, get_field) } else { producer_of(inner, f) };
       if bv >= 0 {
@@ -495,8 +513,22 @@ fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: bool
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    backings_walk(c, f, get_field, literal, out);
+  match n {
+    NdCall { args } => for kid in args { backings_walk(kid, f, get_field, literal, out); },
+    NdCallRef { args } => for kid in args { backings_walk(kid, f, get_field, literal, out); },
+    NdBlock { block } => for kid in block[0]!.operators { backings_walk(kid, f, get_field, literal, out); },
+    NdLoop { block } => for kid in block[0]!.operators { backings_walk(kid, f, get_field, literal, out); },
+    NdInsert { items } => for kid in items { backings_walk(kid, f, get_field, literal, out); },
+    NdTuple { items } => for kid in items { backings_walk(kid, f, get_field, literal, out); },
+    NdParallel { arms } => for kid in arms { backings_walk(kid, f, get_field, literal, out); },
+    NdSet { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdReturn { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdDrop { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdYield { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdTuplePut { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdIf { cond: when, t: yes, f: no } => { backings_walk(when, f, get_field, literal, out); backings_walk(yes, f, get_field, literal, out); backings_walk(no, f, get_field, literal, out); },
+    NdIter { create, next, init } => { backings_walk(create, f, get_field, literal, out); backings_walk(next, f, get_field, literal, out); backings_walk(init, f, get_field, literal, out); },
+    _ => {}
   }
 }
 
@@ -551,7 +583,11 @@ pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<inte
     }
     bv = d[0];
   }
-  if is_backing_name(f, bv) && !scope_fn::has(exited, bv) && !scope_fn::is_argument(f, bv) { bv } else { -1 }
+  // A `__ref_N` that holds a RECORD is no backing: `v` views a field of it (`made().l`), and the
+  // record's own release, which runs the hook of everything in it, is the one it has
+  // (`@FR-H-Drop`).  Run here as well it ran twice.
+  holds_only_v = starts_with(scope_fn::fn_label(f, bv), "__vdb_") || scope_fn::base(scope_fn::tp(f, bv)) is TyVector;
+  if holds_only_v && is_backing_name(f, bv) && !scope_fn::has(exited, bv) && !scope_fn::is_argument(f, bv) { bv } else { -1 }
 }
 
 // The backing a vector bind fills: `OpGetField(<backing>, …)`, the shape the parser lowers a

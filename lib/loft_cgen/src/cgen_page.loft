@@ -143,7 +143,7 @@ pub fn native(x: Cx, d: integer) -> Written {
   }
   answers = if ret == "void" { "void" } else { scalar(def.returned[0]!) };
   import_name = "loft_host_{def.native}";
-  x.gen_decls += "__attribute__((import_module(\"loft_gl\"), import_name(\"{def.native}\"))) {answers} {import_name}({if len(taken) == 0 { "void" } else { taken.join(", ") }});\n";
+  x.gen_decls += ["__attribute__((import_module(\"loft_gl\"), import_name(\"{def.native}\"))) {answers} {import_name}({if len(taken) == 0 { "void" } else { taken.join(", ") }});\n"];
   call = "{import_name}({args.join(", ")})";
   body += if ret == "void" { "    {call};\n" } else if answers == "uint8_t" { "    return (uint8_t) ({call} != 0);\n" } else { "    return ({held(ret)}) {call};\n" };
   Written { text: body, refused: "", name: name, ret: held(ret), list: list, storage: "static" }

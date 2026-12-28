@@ -7,11 +7,9 @@
 // tuple member tracking, user call arguments, `shapes_shadow`, and return summaries.
 
 use ir;
+use type_hooks;
 use own;
 use binds;
-use opt_names;
-use opt_lease;
-use opt_vr_leaves;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -742,12 +740,12 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
       }
       def = hd!;
       if !any_drop_hook_of(r.b)
-          || !opt_vr_leaves::owns_droppable(r.b, tp)
-          || opt_names::drop_cascade_nr(r.b, def) < 0 {
+          || !type_hooks::owns_droppable(r.b, tp)
+          || type_hooks::drop_cascade_nr(r.b, def) < 0 {
         return;
       }
-      own_lease = opt_lease::copy_cascade_nr(r.b, def) >= 0
-        || opt_lease::copy_hook_nr(r.b, def) >= 0;
+      own_lease = type_hooks::copy_cascade_nr(r.b, def) >= 0
+        || type_hooks::copy_hook_nr(r.b, def) >= 0;
       u_val = binds::unspan_node(val);
       match u_val {
         NdVar { n: src } => {
@@ -1957,6 +1955,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     summaries: r.summaries,
     has_summary: r.has_summary,
     holds: r.holds,
+    nulls: r.nulls,
     yields: r.yields,
     yields_out: [for y in r.yields_out { y }],
     d_nr: r.d_nr,
@@ -1997,6 +1996,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     fields_took: [for x in r.fields_took { x }],
     answer: r.answer,
     answer_holds: r.answer_holds,
+    answer_null: r.answer_null,
     imprecise: r.imprecise,
     traced: false,
     facts_enabled: r.facts_enabled,
@@ -2602,7 +2602,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       s = cond_ev!.st;
       has_arms = store_records_shapes::shapes_active(s.shapes);
       arms = if has_arms {
-        store_records_shapes::shapes_split(r, cond, s.shapes)
+        store_records_shapes::shapes_split(r, cond, s)
       } else {
         store_records_shapes::SplitArms {
           t_all: Shapes { mode: SHAPES_OFF, gs: [] },
@@ -2683,9 +2683,11 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       };
       r.answer = summary_join(r.answer, summary_of(r, value.pts));
       r.answer_holds = r.answer_holds || holds_own(s, value.pts);
+      r.answer_null = r.answer_null || pts_has(value.pts, pt_null());
       capture_answer(r, value.pts);
       value_answer(r, value.pts);
       buffer_answer(r);
+      parameter_answer(r, value.pts);
       returned_after_drop(r, s, value, xv);
       check_leaving(r, s, value, xv);
       hand_on_var(s, xv, value);
@@ -3001,7 +3003,7 @@ fn move_held(r: Run, st: State, val: ir::Node, answer: Val, copy: Val) {
 // copies a fn field's closure record with the slots it holds, so the copy's store holds what the
 // source's store holds for a callee's answer (`held_by_answer`) as well (loft#2879).
 fn share_closure_captures(r: Run, st: State, tp: ir::TypeT, source: Val, copy: Val) {
-  if env_on("LOFT_RECORDS_NO_COPY_SHARES_CAPTURES") || !opt_vr_leaves::holds_closure_field(r.b, tp) {
+  if env_on("LOFT_RECORDS_NO_COPY_SHARES_CAPTURES") || !type_hooks::holds_closure_field(r.b, tp) {
     return;
   }
   held: vector<Pt> = [];

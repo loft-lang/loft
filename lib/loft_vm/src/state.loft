@@ -139,8 +139,17 @@ pub struct State {
   pub lines: vector<u32>,
   pub cnatives: vector<text>,
   // Optional function-entry coverage bitmap (`ebase` held bytes, `elen` definitions; 0 when off).
+  // `elen` is OPEN_CODE where the program's functions may be replaced while it runs: every call then goes
+  // to where `starts` says its function is, and not to the place written in the call.
   pub ebase: integer,
   pub elen: integer,
+  // When (`ticks`) the run is next handed back to look for replaced functions, NEVER for not at all; and
+  // the code and texts of before each replacement, which a text of the run may still point into.
+  pub look_at: integer = 9223372036854775807,
+  pub held_before: vector<integer> = [],
+  // The functions an open run stands still in as they are entered, and the one it stands in now, -1 for none.
+  pub stops: vector<integer> = [],
+  pub stands_in: integer = -1,
   // `LOFT_STRICT_STORES`: the run goes an operator at a time, each one's position told to the
   // runtime first, so a use of a freed store names where it was made, freed and used.
   pub watch: boolean,
@@ -244,6 +253,13 @@ pub DISPLAY_OVERRIDE = 1000003;
 // `State.native` when a stopped generator's frame left releases whose drop routine runs first
 // (`stop_drops`).
 pub STOPPED_DROPS = 1000004;
+// `State.native` when it is time to look for replaced functions (`look_at`).
+pub LOOK = 1000005;
+pub NEVER = 9223372036854775807;
+// `State.elen` of a run whose functions may be replaced.
+pub OPEN_CODE = -1;
+// An `OpCall`'s bytes: the operator, the function, the size of its arguments and where it is.
+CALL_BYTES = 19;
 
 // A generator's frame while it lives (`CoroutineFrame`): its stack bytes while it is not
 // running, where it resumes, where its caller's stack and code continue, the copies of its
@@ -423,8 +439,16 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
   if unlike != "" {
     s.stop(unlike);
   }
+  add_natives(s, img, 0);
+  add_fnrefs(s, img, 0);
+  add_consts(s, img, 0);
+  s
+}
+
+// The natives of `img` from the `from`th on, with what runs each.
+fn add_natives(s: State, img: ir::RunImage, from: integer) {
   ptab = natives::par_natives(img);
-  for i in 0..len(img.natives) {
+  for i in from..len(img.natives) {
     name = img.natives[i] ?? "";
     // A native the runner carries itself keeps its own port.
     handler = natives::native_handler(name);
@@ -449,8 +473,13 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
     }
     s.shared_dest += [twin];
   }
-  for f in s.fnrefs {
-    s.fnref_of[f.def] = f#index;
+}
+
+// What a call through a function value needs of its target, for the entries of `s.fnrefs` from `from` on.
+fn add_fnrefs(s: State, img: ir::RunImage, from: integer) {
+  for k in from..len(s.fnrefs) {
+    f = s.fnrefs[k]!;
+    s.fnref_of[f.def] = k;
     nc = -1;
     if f.kind % 4 == 1 {
       nm = img.names[f.def] ?? "";
@@ -467,10 +496,17 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
     }
     s.fnref_nat += [nc];
   }
+}
+
+// The constants of `img` from the `from`th on.
+fn add_consts(s: State, img: ir::RunImage, from: integer) {
+  io: vector<integer> = [0, 0, 0];
   // Each constant adopted from the bytes Rust built it as (`RunImage.consts`).
-  for c in img.consts {
+  for k in from..len(img.consts) {
+    c = img.consts[k]!;
     if c.def < 0 {
       // The constant store itself: its long texts, read by record (`string_from_const_store`).
+      if s.texts_held != 0 { s.held_before += [s.texts_held]; }
       s.texts_held = crt::hold_bytes(c.bytes);
       continue;
     }
@@ -482,7 +518,41 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
       s.consts[c.def] = DbRef { store_nr: io[0] ?? NULL_STORE, rec: c.rec, pos: c.pos };
     }
   }
-  s
+}
+
+// `img`, the image this state runs, was extended: its code and its tables are longer than they were, and
+// `starts` may say another place for a function.  The run goes on with it; what it stands in stays as it was.
+pub fn extended(self: State, img: ir::RunImage, consts_from: integer) {
+  self.held_before += [self.code_held];
+  self.code = img.code;
+  self.code_len = len(img.code);
+  self.code_held = crt::hold_bytes(img.code);
+  self.starts = img.starts;
+  self.names = img.names;
+  self.def_files = img.def_files;
+  self.files = img.files;
+  self.lines = img.lines;
+  self.cnatives = img.cnatives;
+  self.gens = img.gens;
+  self.store_insts = img.store_insts;
+  self.types = img.types;
+  self.sidecars = img.sidecars;
+  self.sidecar_ix.clear();
+  add_natives(self, img, len(self.handlers));
+  #decreases len(img.starts) - len(self.fnref_of)
+  while len(self.fnref_of) < len(img.starts) {
+    self.fnref_of += [-1];
+  }
+  known = len(self.fnrefs);
+  self.fnrefs = img.fnrefs;
+  add_fnrefs(self, img, known);
+  add_consts(self, img, consts_from);
+}
+
+// Whether to look for replaced functions now: the time has come and the run stands in no `par` arm or
+// worker, whose loop is another's.
+pub fn look_due(self: State) -> boolean {
+  self.look_at != NEVER && self.arm_depth < 0 && len(self.par_depths) == 0 && (crt::live_waits() || ticks() >= self.look_at)
 }
 
 // Release the pinned stores and C-held buffers `new_state` allocated for one run.
@@ -496,6 +566,9 @@ pub fn free_state(self: State) {
   crt::free_held(self.fbase);
   crt::free_held(self.code_held);
   crt::free_held(self.texts_held);
+  for h in self.held_before {
+    crt::free_held(h);
+  }
 }
 
 // `State::ensure_stack`: room for `step` more bytes above the top, the stack store doubled
@@ -880,6 +953,19 @@ pub fn put_var_f64(self: State, pos: integer, v: float) {
 
 // ── Calls ───────────────────────────────────────────────────────────────────────────────
 
+// `OpCall`: `fn_call`, and where functions may be replaced (`OPEN_CODE`) to where the function is now.
+// When it is time to look for them, the run is handed back standing before the call.
+pub fn call(self: State, d_nr: integer, args_size: integer, to: integer) {
+  if self.elen != OPEN_CODE {
+    self.fn_call(d_nr, args_size, to);
+  } else if self.look_due() {
+    self.code_pos -= CALL_BYTES;
+    self.native = LOOK;
+  } else {
+    self.fn_call(d_nr, args_size, self.starts[d_nr] ?? to);
+  }
+}
+
 // `State::fn_call`: the position after the call pushed as the return position, the code moved
 // to the callee at `to`; past `MAX_CALL_DEPTH` frames on the stack the run stops with a stack
 // overflow.  The callee's whole frame is in
@@ -897,6 +983,10 @@ pub fn fn_call(self: State, d_nr: integer, args_size: integer, to: integer) {
   crt::stack_put(crt::SW_U32, self.stk, self.stack_pos, self.code_pos);
   self.stack_pos += 8;
   self.code_pos = to;
+  if self.elen == OPEN_CODE && self.look_at != NEVER && self.stops.contains(d_nr) && self.arm_depth < 0 && len(self.par_depths) == 0 {
+    self.stands_in = d_nr;
+    self.native = LOOK;
+  }
 }
 
 // `State::fn_return`: the frame's `discard` bytes dropped, the code back at the return position
@@ -1160,7 +1250,7 @@ pub fn raise_recoverable(self: State, what: text) {
 }
 
 // The reference in the frame slot at byte `at`.
-fn ref_at(self: State, at: integer) -> DbRef {
+pub fn ref_at(self: State, at: integer) -> DbRef {
   // Three raw words of the slot, the store number its low 16 bits (`crt::place_ref`).
   DbRef { store_nr: crt::stack_get(4, self.stk, at) & 65535, rec: crt::stack_get(4, self.stk, at + 4), pos: crt::stack_get(4, self.stk, at + 8) }
 }

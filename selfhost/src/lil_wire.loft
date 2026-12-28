@@ -1,0 +1,42 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — messages with an editor, as its language server and its debug adapter exchange them: JSON of a
+// told length on the input and the output.
+use crt;
+
+pub fn send(body: text) {
+  crt::tell_past("Content-Length: {body.size()}\r\n\r\n{body}");
+}
+
+// The next message; null at the end of the input, "" for one that is no text.
+pub fn next_message() -> text? {
+  length = -1;
+  #ends "a byte of the input is taken for each round, and its end answers"
+  while true {
+    line = "";
+    b = crt::input_byte();
+    #ends "a byte of the input is taken for each round"
+    while b >= 0 && b != 10 {
+      if b != 13 { line += "{(b as character)}"; }
+      b = crt::input_byte();
+    }
+    if b < 0 { return null; }
+    if line == "" { break; }
+    if line.starts_with("Content-Length:") { length = line[15..line.size()].trim() as integer ?? -1; }
+  }
+  if length < 0 { return null; }
+  bytes: vector<u8> = [];
+  for _ in 0..length {
+    c = crt::input_byte();
+    if c < 0 { return null; }
+    bytes += [(c & 255) as u8];
+  }
+  text_from_bytes(bytes)
+}
+
+// Does a message ask the program that runs to stand still?
+pub fn asks_pause(m: text) -> boolean {
+  m.contains("\"pause\"") && json_parse(m).field("command").as_text() == "pause"
+}

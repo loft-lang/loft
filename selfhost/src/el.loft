@@ -58,11 +58,33 @@ pub struct Capture {
   pub name: text,
   pub tp: ir::TypeT,
   pub held_d: integer = -1,
+  // `@FR-F-Default-Held`: the functions a captured fn local may hold; empty where that is not known.
+  pub made: vector<integer> = [],
   // A `&` parameter's pointee, bound here or relayed from one (`@FR-L-CapRef`): `tp` holds the
   // pointee, so the link is kept beside it.
   pub linked: boolean = false,
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false
+}
+
+// `@FR-F-Default-Fit` — function `made` stands for `of` where a type with `named` parameters is written.
+pub struct Fitted {
+  pub of: integer,
+  pub named: integer,
+  pub made: integer
+}
+
+// `@FR-F-Default-Held` — a call through a variable that left the arguments `from..till` out, given the
+// defaults of function `given` (`el_held_defaults`): the function it is read in, the one around it once
+// a lambda's captured call moves out; the variable there, and its name.
+pub struct HeldDefault {
+  pub frame: integer,
+  pub v: integer,
+  pub name: text,
+  pub given: integer,
+  pub from: integer,
+  pub till: integer,
+  pub at: integer
 }
 
 // `CaptureProofs::reads` (`@FR-N-Guard`): a capture read on pass 2, as the read of its record's
@@ -271,6 +293,16 @@ pub struct CarrierArg {
   pub callee: integer,
   pub arg: integer,
   pub at: ir::Position
+}
+
+// `@FR-C-ParInput` — the body of one `par` loop that runs a closure: every name of a place its
+// workers read, and the refusal a write of each gets.
+pub struct ParBodyCheck {
+  pub def_nr: integer,
+  pub body: ir::Node,
+  pub names: vector<integer>,
+  pub refusals: vector<text>,
+  pub at: integer
 }
 
 pub struct GuardCheck {
@@ -580,6 +612,34 @@ pub struct SiteName {
   pub name: text,
 }
 
+// What the second pass read a node of the tree as, kept where `El::telling` asks: the function it stands
+// in, the variable a name is (-1 where it is none) and the type.
+pub struct ReadNode {
+  pub node: integer,
+  pub owner: integer,
+  pub nr: integer,
+  pub tp: ir::TypeT,
+}
+
+// The function a lambda at token `at` became.
+pub struct ReadLambda { pub at: integer, pub def_nr: integer }
+
+// File `path` as if `text_of` were in it.
+pub struct Overlay {
+  pub path: text,
+  pub text_of: text,
+}
+
+// The source of file `f`: its overlay, or what is in it.
+pub fn source_text(e: El, f: text) -> text? {
+  for o in e.overlays {
+    if o.path == f {
+      return o.text_of;
+    }
+  }
+  file(f).content()
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -728,6 +788,7 @@ pub struct El {
   pub match_subject_roots: vector<integer> = [],
   pub absent_subject_matches: vector<ir::Position> = [],
   pub guard_checks: vector<GuardCheck> = [],
+  pub par_body_checks: vector<ParBodyCheck> = [],
   pub open_assigns: vector<OpenAssign> = [],
   pub compound_checks: vector<CompoundCheck> = [],
   pub key_write_checks: vector<KeyWriteCheck> = [],
@@ -737,6 +798,15 @@ pub struct El {
   pub unproved_whiles: vector<UnprovedWhile> = [],
   // Bodies refused as nested too deep and emptied, so that no later walk descends them.
   pub cut_bodies: vector<integer> = [],
+  // An editor asks what stood where; nothing else pays for it.
+  pub telling: boolean = false,
+  pub told: hash<ReadNode[node]> = [],
+  pub told_lambdas: vector<ReadLambda> = [],
+  // The tree of a program read in memory (-1 for none), whether its second pass ran, and, for a script,
+  // the line of its source each line of the tree is.
+  pub tree: integer = -1,
+  pub reached: boolean = false,
+  pub line_map: vector<integer> = [],
   pub in_return_type: boolean = false,
   pub in_param_attr: integer = -1,
   pub in_field_attr: integer = -1,
@@ -771,6 +841,11 @@ pub struct El {
   pub lines: vector<text>,
   // WIDTH32.md the files under the 32-bit regime (`#width 32`, `Data::width32_sources`)
   pub width32_files: vector<text>,
+  // `Parser::machine_types`: what is read now names machine widths, which the 32-bit regime leaves
+  // as written — a type definition of the standard library, or a function of it without a body.
+  pub machine_types: boolean = false,
+  // The packages' manifests whose faults were told.
+  pub manifests_told: vector<text>,
   // `Parser::cur_type_vars`: the header variables of the function being read, each spelling
   // to its placeholder definition
   pub type_vars: vector<TypeVar>,
@@ -809,6 +884,9 @@ pub struct El {
   // the items' places for O4's diagnostic order, and the walk being read (`Walk::seq`, `walk_no`)
   pub walk_seq: hash<WalkSeq[key]>,
   pub walk_no: integer = 0,
+  // the definitions named as an operator, among the first `ops_upto` (`operator_defs`)
+  pub ops: vector<integer> = [],
+  pub ops_upto: integer = 0,
   // `LOFT_TRACE_ROWS` is set: `el_rows::trace_read` reports
   pub trace_rows: boolean = false,
   // `LOFT_TRACE_ROWS=all`: `el_rows::trace_read` reports a read of a body that is final only
@@ -823,6 +901,11 @@ pub struct El {
   // The lambda being read: the enclosing function's locals it captures, its closure record and
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
+  // `@FR-F-Default-Held` (`el_held_defaults`): the calls through a variable given a default, held
+  // against all the variable may hold at the end of its body.
+  pub held_defaults: vector<HeldDefault> = [],
+  // `@FR-F-Default-Fit` (`el_fitted_functions`): the small functions made so far.
+  pub fitted: vector<Fitted> = [],
   // `@FR-L-FnNested`: the name the nested `fn` about to be read calls itself by, "" for a lambda.
   pub own_fn_name: text = "",
   // `@FR-L-CapSelf`: the targets of the assignments being read, innermost last.
@@ -938,6 +1021,10 @@ pub struct El {
   pub flag_lib_dirs: vector<text> = [],
   // who answers a `use` nothing nearer does: nobody, unless a command line sets it
   pub registry: el_ask_registry::Registry,
+  // The program runs open (`@FR-Disp-World`): its functions may be replaced and overloads added.
+  pub open_dispatch: boolean = false,
+  // The text of files that are read from here and not from where they are.
+  pub overlays: vector<Overlay> = [],
   // the libraries this run loads without a `use` (`el_auto_use`)
   pub auto_use: el_triggers::AutoUse = el_triggers::AutoUse {},
   // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,
@@ -1039,6 +1126,8 @@ pub struct LoftOp {
 }
 
 pub const STD_SOURCE = 0;
+// The function a debugger compiles beside a stopped program, to ask or to write.
+pub const ASKED = "dbg_at_a_stop__";
 pub const MAIN_SOURCE = 1;
 // `u32::MAX`, the "no definition" sentinel the image stores.
 pub const NONE = 4294967295;
@@ -1128,6 +1217,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     declined: [],
     lines: [],
     width32_files: [],
+    manifests_told: [],
     type_vars: [],
     bodies2: [],
     walked: [],
@@ -1558,6 +1648,15 @@ pub fn source_nr(el: El, source: integer, name: text) -> integer {
   if e == null { -1 } else { e.nr }
 }
 
+// `name` reads as definition `nr` in the current source.
+pub fn bind_name(el: El, name: text, nr: integer) {
+  k = key(el.source, name);
+  if el.names[k] == null {
+    el.names += [DefName { key: k, nr: nr }];
+    note_source_key(el, el.source, name);
+  }
+}
+
 fn note_source_key(el: El, source: integer, name: text) {
   if source < 0 {
     return;
@@ -1634,6 +1733,8 @@ pub fn rename_def(el: El, d: integer, name: text) {
     note_source_key(el, src, name);
   }
   el.b.data.definitions[d].name = name;
+  el.ops = [];
+  el.ops_upto = 0;
 }
 
 // ── the libraries (`use_names`, the imports) ──────────────────────────────────────────────
@@ -1837,7 +1938,7 @@ pub fn absolute(p: text) -> text {
     }
     parts += [seg];
   }
-  crt::real_path("/{join(parts, "/")}")
+  crt::followed_path("/{join(parts, "/")}")
 }
 
 // `#package` (`@FR-F-Package`, `Data::note_package_file`).
@@ -2502,7 +2603,11 @@ pub const OP_PREFIXES = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpPow", "
 
 // `Definition::is_operator`: a function named `Op` and a capital.
 pub fn is_operator(d: ir::Definition) -> boolean {
-  d.def_type == DT_FUNCTION && len(d.name) > 2 && d.name.starts_with("Op") && "{d.name[2]}" >= "A" && "{d.name[2]}" <= "Z"
+  if d.def_type != DT_FUNCTION || !d.name.starts_with("Op") {
+    return false;
+  }
+  third = d.name[2] ?? ' ';
+  third >= 'A' && third <= 'Z'
 }
 
 // Start from the first `upto` definitions of `base` and its schema, with the indices a warm
@@ -2573,16 +2678,32 @@ pub fn op_family_member(name: text, op: text) -> boolean {
   c >= 'A' && c <= 'Z'
 }
 
+// Is stub `d` one a definition met now may give its body: the standard library's own only while that
+// library is read.
+pub fn may_adopt(e: El, d: integer) -> boolean { e.default || def(e, d).source != STD_SOURCE }
+
+// The definitions `is_operator` can hold for, by name, in definition order: a definition's kind is
+// settled after it is added, so whoever reads this list asks for it.  The definitions grow at the
+// end alone and `rename_def` starts the list anew.
+fn operator_defs(el: El) {
+  for i in el.ops_upto..len(el.b.data.definitions) {
+    if el.b.data.definitions[i]!.name.starts_with("Op") {
+      el.ops += [i];
+    }
+  }
+  el.ops_upto = len(el.b.data.definitions);
+}
+
 // `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
 pub fn possible(el: El, prefix: text) -> vector<integer> {
   r: vector<integer> = [];
-  for d in el.b.data.definitions {
-    if is_operator(d) && op_family_member(d.name, prefix) {
-      for op in OP_PREFIXES {
-        if op_family_member(d.name, op) && op == prefix {
-          r += [d#index];
-        }
-      }
+  if !OP_PREFIXES.contains(prefix) {
+    return r;
+  }
+  operator_defs(el);
+  for d in el.ops {
+    if op_family_member(el.b.data.definitions[d]!.name, prefix) && is_operator(el.b.data.definitions[d]!) {
+      r += [d];
     }
   }
   r

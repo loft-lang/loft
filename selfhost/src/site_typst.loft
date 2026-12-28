@@ -1,0 +1,271 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — the reference as one Typst document, for the PDF: the guides, the standard library, and the
+// hand-written pages read back from their HTML.  Compile with `typst compile doc/loft-reference.typ`.
+use doc_page;
+use site_std;
+
+// Every sign Typst reads as markup.  One left bare is an error of the whole document, not a blemish: a
+// lone `_` is an emphasis that never ends.
+pub fn escaped(t: text) -> text {
+  out = t.replace("\\", "\\\\");
+  for sign in ["#", "@", "$", "[", "]", "<", ">", "*", "_"] { out = out.replace(sign, "\\{sign}"); }
+  out
+}
+
+// (Typst knows no loft: Rust's colours come nearest.)
+fn code_block(code: text, language: text) -> text { "```{language}\n{code}\n```\n\n" }
+
+// ---- A guide -------------------------------------------------------------------------------------
+
+struct Prose { out: text, para: vector<text>, shown: vector<text>, in_list: boolean }
+
+fn close(p: Prose, paragraph: boolean) {
+  if len(p.shown) > 0 { p.out += code_block(p.shown.join("\n"), ""); }
+  p.shown = [];
+  if p.in_list { p.out += "\n"; }
+  p.in_list = false;
+  if paragraph { close_paragraph(p); }
+}
+
+fn close_paragraph(p: Prose) {
+  if len(p.para) > 0 { p.out += "{p.para.join(" ")}\n\n"; }
+  p.para = [];
+}
+
+fn prose(lines: const vector<text>) -> text {
+  p = Prose { out: "", para: [], shown: [], in_list: false };
+  for l in lines {
+    if l.starts_with("## ") || l.starts_with("### ") {
+      close(p, true);
+      signs = if l.starts_with("## ") { 2 } else { 3 };
+      p.out += "{if signs == 2 { "===" } else { "====" }} {escaped(l[signs + 1..])}\n\n";
+    } else if l.starts_with("- ") || l.starts_with("* ") {
+      if len(p.shown) > 0 { close(p, false); }
+      close_paragraph(p);
+      p.in_list = true;
+      p.out += "- {escaped(l[2..])}\n";
+    } else if l.starts_with("  ") {
+      if p.in_list { close(p, false); }
+      close_paragraph(p);
+      p.shown += [l[2..]];
+    } else if l == "" {
+      close(p, true);
+    } else {
+      close(p, false);
+      p.para += [escaped(l)];
+    }
+  }
+  close(p, true);
+  p.out
+}
+
+pub fn guide(source: text) -> text {
+  out = "";
+  for p in doc_page::parts_of(source) {
+    out += if p.prose { prose(p.lines) } else { code_block(p.lines.join("\n"), "rust") };
+  }
+  out
+}
+
+// ---- A page read back ----------------------------------------------------------------------------
+
+pub fn without_tags(t: text) -> text {
+  out = "";
+  inside = false;
+  for c in t {
+    if c == '<' {
+      inside = true;
+    } else if c == '>' {
+      inside = false;
+    } else if !inside {
+      out += "{c}";
+    }
+  }
+  out
+}
+
+pub fn decoded(t: text) -> text {
+  out = t;
+  for p in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&mdash;", "—"), ("&ndash;", "–")] {
+    out = out.replace(p.0, p.1);
+  }
+  out
+}
+
+fn plain(t: text) -> text { decoded(without_tags(t)) }
+
+// What stands between the first `open` of `t` and the `end` after it; null when it has none.
+pub fn between(t: text, open: text, end: text) -> text? {
+  at = t.find(open) ?? -1;
+  if at < 0 { return null; }
+  rest = t[at + size(open)..];
+  to = rest.find(end) ?? -1;
+  if to < 0 { return null; }
+  rest[..to]
+}
+
+// Words with marks in them: code, bold and the badge of what is planned are kept, other tags go.
+fn inline(t: text) -> text {
+  rest = t.replace("<span class=\"badge planned\">planned</span>", "_(planned)_");
+  out = "";
+  #decreases size(rest)
+  while rest != "" {
+    if !rest.starts_with("<") {
+      to = rest.find("<") ?? size(rest);
+      out += escaped(decoded(rest[..to]));
+      rest = rest[to..];
+      continue;
+    }
+    code = rest.starts_with("<code>");
+    end = if code { "</code>" } else { "</strong>" };
+    inner = if code { between(rest, "<code>", end) } else if rest.starts_with("<strong>") { between(rest, "<strong>", end) } else { null };
+    if inner != null {
+      said = plain(inner ?? "");
+      out += if code { "`{said.replace("`", "'")}`" } else { "*{escaped(said)}*" };
+      rest = rest[(rest.find(end) ?? 0) + size(end)..];
+    } else {
+      rest = rest[(rest.find(">") ?? 0) + 1..];
+    }
+  }
+  out
+}
+
+// One element at the start of `rest` that has a form of its own here: how long it is, 0 for none.
+fn element(rest: text, out: &text) -> integer {
+  for tag in ["h2", "h3", "p", "pre", "ul"] {
+    if !rest.starts_with("<{tag}>") && (tag == "ul" || !rest.starts_with("<{tag} ")) { continue; }
+    from = (rest.find(">") ?? 0) + 1;
+    to = rest[from..].find("</{tag}>") ?? -1;
+    if to < 0 { return 0; }
+    inner = rest[from..from + to];
+    if tag == "h2" || tag == "h3" {
+      out += "{if tag == "h2" { "===" } else { "====" }} {escaped(plain(inner).trim())}\n\n";
+    } else if tag == "p" {
+      said = inline(inner).trim();
+      if said != "" { out += "{said}\n\n"; }
+    } else if tag == "pre" {
+      out += code_block(plain(between(inner, "<code>", "</code>") ?? inner).trim_end(), "");
+    } else {
+      out += "{items(inner)}\n";
+    }
+    return from + to + size(tag) + 3;
+  }
+  0
+}
+
+fn items(list: text) -> text {
+  out = "";
+  rest = list;
+  #decreases size(rest)
+  while rest != "" {
+    at = rest.find("<li") ?? -1;
+    if at < 0 { break; }
+    rest = rest[at..];
+    from = (rest.find(">") ?? 0) + 1;
+    to = rest[from..].find("</li>") ?? -1;
+    if to < 0 { break; }
+    out += "- {inline(rest[from..from + to]).trim()}\n";
+    rest = rest[from + to + 5..];
+  }
+  out
+}
+
+pub fn article(html: text) -> text {
+  rest = between(html, "<article>", "</article>") ?? "";
+  out = "";
+  #decreases size(rest)
+  while rest != "" {
+    at = rest.find("<") ?? -1;
+    if at < 0 { break; }
+    rest = rest[at..];
+    taken = element(rest, out);
+    if taken == 0 { taken = (rest.find(">") ?? 0) + 1; }
+    rest = rest[taken..];
+  }
+  out
+}
+
+// `12. Name` as `Name`: Typst numbers the headings itself.
+fn unnumbered(t: text) -> text {
+  at = t.find(". ") ?? -1;
+  if at < 0 { return t; }
+  for c in t[..at] { if c < '0' || c > '9' { return t; } }
+  t[at + 2..]
+}
+
+// A page that sets loft beside another language: per heading its two examples and the verdict.
+pub fn comparison(html: text, other: text, shown_as: text) -> text {
+  out = "";
+  intro = between(html[html.find("<article>") ?? size(html)..], "<p>", "</p>") ?? "";
+  if intro != "" { out += "{escaped(plain(intro).trim())}\n\n"; }
+  parts = html.split_text("<h2 ");
+  for i in 1..len(parts) {
+    part = parts[i]!;
+    heading = between(part, ">", "</h2>") ?? "";
+    out += "=== {escaped(unnumbered(plain(heading).trim()))}\n\n";
+    said = part[(part.find("</h2>") ?? 0) + 5..];
+    said = said[..said.find("</article>") ?? size(said)];
+    loft = between(said, "<pre><code>", "</code></pre>");
+    if loft != null { out += code_block(plain(loft ?? "").trim_end(), "rust"); }
+    beside = between(said, "<pre class=\"{other}-pre\"><code>", "</code></pre>");
+    if beside != null { out += code_block(decoded(beside ?? "").trim_end(), shown_as); }
+    for verdict in ["up", "down"] {
+      words = between(said, "<p class=\"{verdict}\">", "</p>");
+      if words != null { out += "{escaped(plain(words ?? "").trim())}\n\n"; }
+    }
+  }
+  out
+}
+
+// ---- The document --------------------------------------------------------------------------------
+
+fn opening(version: text) -> text {
+  out = "// Loft Language Reference — generated by gendoc\n";
+  out += "// Compile with: typst compile loft-reference.typ loft-reference.pdf\n\n";
+  out += "#set document(title: \"Loft Language Reference\", keywords: (\"v{version}\"))\n";
+  out += "#set page(paper: \"a4\", margin: (x: 2.5cm, y: 3cm))\n";
+  out += "#set text(font: (\"Libertinus Serif\", \"Liberation Serif\", \"DejaVu Serif\"), size: 11pt)\n";
+  out += "#set par(justify: true, leading: 0.75em)\n#set heading(numbering: \"1.1.\")\n\n";
+  out += "#show raw.where(block: true): it => block(\n  fill: luma(245),\n  inset: (x: 10pt, y: 8pt),\n  radius: 4pt,\n  width: 100%,\n  it,\n)\n\n";
+  out += "#show heading.where(level: 1): it => {{\n  pagebreak(weak: true)\n  v(0.5em)\n  it\n}}\n\n";
+  out += "= Loft Language Reference\n\n#v(1em)\n\n";
+  out += "_A statically-typed scripting language with null safety and built-in parallel execution._\n\n";
+  out += "#text(size: 10pt, fill: luma(100))[Version {version}]\n\n";
+  out += "Every code example in this document is an executable part of the test suite.\n\n";
+  out += "#outline(depth: 3)\n\n#pagebreak()\n\n";
+  out
+}
+
+fn library(sections: const vector<site_std::Section>) -> text {
+  out = "= Standard Library\n\n";
+  for s in sections {
+    out += "== {escaped(s.name)}\n\n";
+    for i in s.items {
+      said = site_std::plain(i.doc);
+      if i.sig != "" { out += code_block(i.sig, "rust"); }
+      for p in said { out += if i.sig == "" { "{escaped(p)}\n\n" } else { "{escaped(p)}\n" }; }
+      if i.sig != "" && len(said) > 0 { out += "\n"; }
+    }
+  }
+  out
+}
+
+pub struct Guide { pub name: text, pub source: text }
+
+// `doc` holds the hand-written pages; one that is not there is left out.
+pub fn reference(doc: text, guides: const vector<Guide>, sections: const vector<site_std::Section>, version: text) -> text {
+  out = opening(version);
+  start = file("{doc}/install.html").content() ?? "";
+  if start != "" { out += "= Getting Started\n\n{article(start)}\n"; }
+  rust = file("{doc}/00-vs-rust.html").content() ?? "";
+  if rust != "" { out += "= vs Rust\n\n{comparison(rust, "rust", "rust")}\n"; }
+  python = file("{doc}/00-vs-python.html").content() ?? "";
+  if python != "" { out += "= vs Python\n\n{comparison(python, "python", "python")}\n"; }
+  for g in guides { out += "= {escaped(g.name)}\n\n{guide(g.source)}\n"; }
+  out += library(sections);
+  roadmap = file("{doc}/roadmap.html").content() ?? "";
+  if roadmap != "" { out += "= Roadmap\n\n{article(roadmap)}\n"; }
+  out
+}

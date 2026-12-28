@@ -112,34 +112,69 @@ pub fn loop_step_view_places(b: ir::Bundle, code: ir::Node, f: ir::Function) -> 
   out
 }
 
-fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
-  match scope_fn::unspan(n) {
+// The step reads of `n` itself, where it sets a loop's step view.
+fn step_set(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+  match n {
+    NdSpan { inner } => step_set(b, inner, f, code, out),
     NdSet { var, inner } => if own::is_loop_step_view(f, var) {
       step_reads_in(b, f, code, inner, var, out);
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    step_sets_in(b, c, f, code, out);
+}
+
+fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+  step_set(b, n, f, code, out);
+  match n {
+    NdSpan { inner } => { step_sets_in(b, inner, f, code, out); },
+    NdCall { args } => for kid in args { step_sets_in(b, kid, f, code, out); },
+    NdCallRef { args } => for kid in args { step_sets_in(b, kid, f, code, out); },
+    NdBlock { block } => for kid in block[0]!.operators { step_sets_in(b, kid, f, code, out); },
+    NdLoop { block } => for kid in block[0]!.operators { step_sets_in(b, kid, f, code, out); },
+    NdInsert { items } => for kid in items { step_sets_in(b, kid, f, code, out); },
+    NdTuple { items } => for kid in items { step_sets_in(b, kid, f, code, out); },
+    NdParallel { arms } => for kid in arms { step_sets_in(b, kid, f, code, out); },
+    NdSet { inner } => { step_sets_in(b, inner, f, code, out); },
+    NdReturn { inner } => { step_sets_in(b, inner, f, code, out); },
+    NdDrop { inner } => { step_sets_in(b, inner, f, code, out); },
+    NdYield { inner } => { step_sets_in(b, inner, f, code, out); },
+    NdTuplePut { inner } => { step_sets_in(b, inner, f, code, out); },
+    NdIf { cond: when, t: yes, f: no } => { step_sets_in(b, when, f, code, out); step_sets_in(b, yes, f, code, out); step_sets_in(b, no, f, code, out); },
+    NdIter { create, next, init } => { step_sets_in(b, create, f, code, out); step_sets_in(b, next, f, code, out); step_sets_in(b, init, f, code, out); },
+    _ => {}
   }
 }
 
 // The value a held loop source `_vector_N` is first bound to: the loop's source expression
 // (`src_exprs`), which the parser hands `register_loop_step_view` beside the step's own reads.
-fn first_set_of(n: ir::Node, v: integer) -> ir::Node {
-  match scope_fn::unspan(n) {
+fn first_set_of(n: ir::Node, v: integer, found: vector<ir::Node>) -> boolean {
+  match n {
     NdSet { var, inner } => if var == v {
-      return inner;
+      if inner is NdNull { return false; }
+      found += [inner];
+      return true;
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    r = first_set_of(c, v);
-    if !(r is NdNull) {
-      return r;
-    }
+  match n {
+    NdSpan { inner: sub } => { if first_set_of(sub, v, found) { return true; } },
+    NdCall { args: kids } => for kid in kids { if first_set_of(kid, v, found) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if first_set_of(kid, v, found) { return true; } },
+    NdBlock { block: body } => for kid in body[0]!.operators { if first_set_of(kid, v, found) { return true; } },
+    NdLoop { block: body } => for kid in body[0]!.operators { if first_set_of(kid, v, found) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if first_set_of(kid, v, found) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if first_set_of(kid, v, found) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if first_set_of(kid, v, found) { return true; } },
+    NdSet { inner: sub } => { if first_set_of(sub, v, found) { return true; } },
+    NdReturn { inner: sub } => { if first_set_of(sub, v, found) { return true; } },
+    NdDrop { inner: sub } => { if first_set_of(sub, v, found) { return true; } },
+    NdYield { inner: sub } => { if first_set_of(sub, v, found) { return true; } },
+    NdTuplePut { inner: sub } => { if first_set_of(sub, v, found) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if first_set_of(when, v, found) { return true; } if first_set_of(yes, v, found) { return true; } if first_set_of(no, v, found) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if first_set_of(made, v, found) { return true; } if first_set_of(walked, v, found) { return true; } if first_set_of(start, v, found) { return true; } },
+    _ => {}
   }
-  ir::NdNull
+  false
 }
 
 fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, step: integer, out: vector<StepPlace>) {
@@ -154,9 +189,45 @@ fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, st
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    step_reads_in(b, f, code, c, step, out);
+  match n {
+    NdSpan { inner: sub } => { step_reads_in(b, f, code, sub, step, out); },
+    NdCall { args: kids } => for kid in kids { step_reads_in(b, f, code, kid, step, out); },
+    NdCallRef { args: kids } => for kid in kids { step_reads_in(b, f, code, kid, step, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { step_reads_in(b, f, code, kid, step, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { step_reads_in(b, f, code, kid, step, out); },
+    NdInsert { items: kids } => for kid in kids { step_reads_in(b, f, code, kid, step, out); },
+    NdTuple { items: kids } => for kid in kids { step_reads_in(b, f, code, kid, step, out); },
+    NdParallel { arms: kids } => for kid in kids { step_reads_in(b, f, code, kid, step, out); },
+    NdSet { inner: sub } => { step_reads_in(b, f, code, sub, step, out); },
+    NdReturn { inner: sub } => { step_reads_in(b, f, code, sub, step, out); },
+    NdDrop { inner: sub } => { step_reads_in(b, f, code, sub, step, out); },
+    NdYield { inner: sub } => { step_reads_in(b, f, code, sub, step, out); },
+    NdTuplePut { inner: sub } => { step_reads_in(b, f, code, sub, step, out); },
+    NdIf { cond: when, t: yes, f: no } => { step_reads_in(b, f, code, when, step, out); step_reads_in(b, f, code, yes, step, out); step_reads_in(b, f, code, no, step, out); },
+    NdIter { create: made, next: walked, init: start } => { step_reads_in(b, f, code, made, step, out); step_reads_in(b, f, code, walked, step, out); step_reads_in(b, f, code, start, step, out); },
+    _ => {}
   }
+}
+
+fn walk_copy_source(b: ir::Bundle, n: ir::Node, cp: integer) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if len(args) >= 2 && scope_args::def_name(b, def_nr) == "OpReplaceKeyed" {
+      match scope_fn::unspan(args[1]!) {
+        NdVar { n: dst } => if dst == cp {
+          return args[0]!;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    r = walk_copy_source(b, c, cp);
+    if !(r is NdNull) {
+      return r;
+    }
+  }
+  ir::NdNull
 }
 
 // `add_expr`: a sorted, hash, spatial or trie range reads its collection argument; the place is
@@ -187,10 +258,22 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   }
   match inner {
     NdVar { n: held } => if held >= 0 && held < len(f.variables) && (f.variables[held]!.iteration_source || f.variables[held]!.walk_scratch || scope_fn::fn_label(f, held).contains("hash_scratch")) {
-      src = first_set_of(code, held);
+      set_to: vector<ir::Node> = [];
+      first_set_of(code, held, set_to);
+      src = set_to[0] ?? ir::NdNull;
       from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::fn_label(f, cv).starts_with("__walk_cp_"), _ => false };
       if !(src is NdNull) && !from_copy {
         add_step_place(b, f, code, src, step, out);
+        return;
+      }
+    },
+    _ => {}
+  }
+  match inner {
+    NdVar { n: cp } => if scope_fn::fn_label(f, cp).starts_with("__walk_cp_") {
+      orig = walk_copy_source(b, code, cp);
+      if !(orig is NdNull) {
+        add_step_place(b, f, code, orig, step, out);
         return;
       }
     },
@@ -235,8 +318,8 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
   if depth > 16 || len(out) >= 8 {
     return;
   }
-  u = scope_fn::unspan(value);
-  match u {
+  match value { NdSpan { inner } => { view_place_in(b, inner, f, env, depth, out); return; }, _ => {} }
+  match value {
     NdIf { t, f: e } => {
       view_place_in(b, t, f, env, depth + 1, out);
       view_place_in(b, e, f, env, depth + 1, out);
@@ -290,7 +373,7 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
       }
     },
     NdCall { def_nr: d_nr, args } => {
-      if d_nr >= 0 && d_nr < len(b.data.definitions) && b.data.definitions[d_nr]!.name == "OpVarRef" && len(args) == 1 && (scope_fn::unspan(args[0]!) is NdVar) {
+      if d_nr >= 0 && d_nr < len(b.data.definitions) && b.data.definitions[d_nr]!.name == "OpVarRef" && len(args) == 1 && (scope_fn::is_var(args[0]!)) {
         view_place_in(b, args[0]!, f, env, depth + 1, out);
         return;
       }
@@ -375,10 +458,10 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
     },
     _ => {}
   }
-  p = view_source_place_depth(b, u);
+  p = view_source_place_depth(b, value);
   if p == null {
-    if binds::choice_projection(b, u, true) {
-      choice_places(b, u, f, env, depth, out);
+    if binds::choice_projection(b, value, true) {
+      choice_places(b, value, f, env, depth, out);
     }
     return;
   }
@@ -534,7 +617,7 @@ fn env_with(ops: vector<ir::Node>, env: Env) -> Env {
 fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
   #decreases k
-  while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+  while k >= 0 && (scope_fn::is_line(ops[k]!)) {
     k -= 1;
   }
   if k < 0 {

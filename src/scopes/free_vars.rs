@@ -117,6 +117,25 @@ impl Scopes<'_> {
             && (!function.is_argument(v) || self.is_promoted_ret_buffer(function, data, v))
     }
 
+    /// `@FR-L-CapKeep` — may fn local `h` hold record `r` of this frame on one run and, on another,
+    /// a closure the text does not name (`s1 = made(n); s2 = if p { fn… } else { s1 };`)?  An arm
+    /// that releases `r` has not released `h` then: the sweep does, by store.
+    /// `LOFT_NO_MIXED_NAME_RELEASE=1` takes the arm's release for the name's.
+    pub(super) fn name_outlives_arm_release(
+        &self,
+        function: &Function,
+        body: &Value,
+        h: u16,
+        r: u16,
+    ) -> bool {
+        self.closure_keep.gated
+            && !crate::keys::mixed_name_release_off()
+            && !self.closure_keep.loop_built.contains(&r)
+            && self.closure_keep.holders.contains(&h)
+            && super::capture_adoption::records_behind(function, body, h).is_empty()
+            && super::capture_adoption::possible_records(function, body, h).contains(&r)
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn free_vars(
         &mut self,
@@ -243,13 +262,18 @@ impl Scopes<'_> {
                         Vec::new()
                     };
                     let captors = self.captors_let_go(data, function, Some(v), u16::MAX, &by_arm);
+                    let others: Vec<u16> = self
+                        .closure_keep_live(&[])
+                        .into_iter()
+                        .filter(|&h| self.name_outlives_arm_release(function, body, h, v))
+                        .collect();
                     let release = |arm: &Value| {
                         let chosen = chosen_closure(arm, function, body);
                         let taking: Vec<u16> = holders
                             .iter()
                             .chain([&v])
                             .copied()
-                            .filter(|&h| arm_value_delivers_record(arm, h, function, body))
+                            .filter(|&h| arm_value_delivers_record(data, arm, h, function, body))
                             .collect();
                         if !taking.is_empty() && chosen.is_none() {
                             return Vec::new();
@@ -259,7 +283,7 @@ impl Scopes<'_> {
                             let answer = own_slots
                                 .iter()
                                 .find(|&&(_, at)| at == off)
-                                .and_then(|&(a, _)| lets_go.releases(a, arm, function, body));
+                                .and_then(|&(a, _)| lets_go.releases(data, a, arm, function, body));
                             let empty_slot = Value::Call(
                                 set_dbref,
                                 vec![
@@ -286,6 +310,16 @@ impl Scopes<'_> {
                                 _ => ops.push(empty_slot),
                             }
                         }
+                        // A name that may hold a call's closure instead is released by the sweep,
+                        // and lets go of this record first.
+                        for &h in &others {
+                            let held = Value::Call(fn_closure, vec![Value::Var(h)]);
+                            ops.push(v_if(
+                                Value::Call(distinct, vec![held, Value::Var(v)]),
+                                Value::Null,
+                                v_set(h, Value::Null),
+                            ));
+                        }
                         ops.push(call("OpFreeRef", v, data));
                         // Released here or handed out, it is no captor's any more.
                         let mut all = captors.clone();
@@ -295,7 +329,7 @@ impl Scopes<'_> {
                         });
                         all
                     };
-                    free_record_in_omitting_arms(&mut copy, v, function, body, tp, &release);
+                    free_record_in_omitting_arms(data, &mut copy, v, function, body, tp, &release);
                     self.arm_released_records.insert(v);
                     touched = true;
                 }
@@ -1577,9 +1611,13 @@ impl Scopes<'_> {
                     // …or such a call behind the preamble of an argument the scan LIFTED
                     // (`Insert([__lift_1 = view(h, 0), same(__lift_1, …)])`) — the shape
                     // `bind_return_temp` already splits.  Left out, the call ran as a dropped
-                    // statement and the return fabricated `null` (loft#2383).
+                    // statement and the return fabricated `null` (loft#2383).  A branch in a generic
+                    // instance stands behind the declarations its arms were given.
                     || matches!(expr.unspan(), Value::Insert(ops) if ops.last().is_some_and(
-                        |l| matches!(l.unspan(), Value::Call(_, _) | Value::CallRef(_, _))))
+                        |l| matches!(
+                            l.unspan(),
+                            Value::Call(_, _) | Value::CallRef(_, _) | Value::If(_, _, _)
+                        )))
                     // …or the return type is a fn-ref, whatever the tail's shape.  This one
                     // is keyed on the TYPE and not on the node because it CANNOT be keyed on
                     // the node: a non-capturing lambda lowers to a bare `Value::Int` holding
@@ -1590,7 +1628,7 @@ impl Scopes<'_> {
                     // caller read `internal error: invalid fn-ref`.  The interpreter answered
                     // correctly by accident, off eval-stack top, which is the same accident
                     // loft#957 names one carve-out earlier in this list.
-                    || matches!(tp.base(), Type::Function(..)))
+                    || super::returns::answers_a_function(tp))
                     && !matches!(tp.base(), Type::Iterator(..))
                 {
                     // loft#957 — the same eval-stack reliance P236 names above, for
@@ -2041,7 +2079,10 @@ impl Scopes<'_> {
         if let Value::Insert(ops) = e
             && let Some((last, lifts)) = ops.split_last()
             && !lifts.is_empty()
-            && matches!(last.unspan(), Value::Call(_, _) | Value::CallRef(_, _))
+            && matches!(
+                last.unspan(),
+                Value::Call(_, _) | Value::CallRef(_, _) | Value::If(_, _, _)
+            )
         {
             let mut out: Vec<Value> = lifts.to_vec();
             out.push(v_set(tmp, last.clone()));

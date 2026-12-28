@@ -52,8 +52,8 @@ identity test `OpDistinctStore(__own_x, x)` at a witnessed local's rebind to nul
 of itself (`cur = cur.next`: by default a null test decides), of a declared parameter
 (`s = c[5]`) and of a local no value of `x` flows into (`x = o.f`; both by default a plain
 release) — `scopes/scan_set.rs`.
-**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement as no choice
-(`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
+**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement, or before the release of
+an operand's temporary (`(f(mk()) ?? d).r`), as no choice (`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
 the list it came from after `e` is written, and its store is released twice
 (`loft-suite/rules/heap/H-FreeTwice/a-part-of-a-defaulted-list-outlives-the-list.loft`).
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
@@ -209,6 +209,13 @@ again: the caller reads the buffer and the call's store is left to the run-time 
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
 
+**An absent list handed back is null in the buffer (`@FR-L-Null`, `@FR-O-Buffer`, default-ON,
+parse time, both backends).**  A tail that views a list of a parameter (`{ e }`, `{ v[i] }` for a
+result `vector<T>?`) is copied with its absence by `OpReplaceVector`.  **`LOFT_NO_ABSENT_VIEW_COPY=1`**
+answers the absent element itself, which still names the list it lies in: a caller through a
+function value releases that list.  Guard
+`loft-suite/rules/layout/L-Null/an-absent-element-handed-back-names-no-store.loft`.
+
 **An explicit record return through a fn-ref parameter is copied into the buffer
 (`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value
 parameter answers a store of its own, or the capture of the closure the caller passed, never the
@@ -317,3 +324,29 @@ or viewed (`@FR-H-FreeAll`, `@FR-H-FreeTwice`; `null_coalesce_exit`, `container_
 around two such arms reads it after its release.  Guard
 `H-FreeAll/a-discharged-call-that-answers-a-keyed-collection-is-released-once.loft` beside the
 last.
+
+**A checked keyed default hands its collection on (`@FR-H-FreeTwice`, `@FR-H-Move`,
+default-ON, both backends).**  As an arm of a `??`, `f(2)!` is `f(2)`'s answer with its absence
+asked about, so the value of the `??` owns the collection and the `!` keeps nothing of it
+(`Parser::hand_over_discharged`; the scope pass reads such a block as the call it checks,
+`use_analysis::discharged_value`).  **`LOFT_NO_KEYED_DISCHARGE_MOVE=1`** leaves the `!` its owner,
+and the value releases the collection a second time.  A default that may answer its own argument
+(`f(a) ?? same(d)`, called by name or through a function value) makes that argument a base of the
+value's guarded free; **`LOFT_NO_NCC_ARGUMENT_ARM=1`** reads it as a fresh answer, and `d` is
+released under its reader.  Guard
+`H-FreeTwice/3252-a-checked-default-gives-its-collection-to-the-value.loft`.
+Where that argument is another call's answer (`f(a) ?? same(g(2))`, `same(g(2))!`), its temp lives
+as long as the statement that reads the value (`Scopes::keyed_arguments_answered`);
+**`LOFT_NO_KEYED_ARGUMENT_HOIST=1`** releases it at the end of the `!`, before the read.  A keyed
+name bound to `f(a) ?? r(2)`, `r` a function value, owns its copy;
+**`LOFT_NO_KEYED_JOIN_OWNS=1`** makes it borrow the arm's temp, and the copy leaks.  Guard
+`H-FreeTwice/a-default-that-answers-its-own-argument-releases-it-once.loft`.
+
+A local that takes the store of a `??` (`Function::is_join_moved`) owns what every arm beside it
+hands over as well: the record a literal stands in and the copy of an answer that may be an
+argument's are reset behind the bind (`scopes::scan_set::moved_join_holders`), and the local
+borrows from none of the temps it took (`Scopes::lift_join_arm_tails`), so it releases what it holds.
+**`LOFT_NO_MOVED_ARM_STORE=1`** leaves the literal to its buffer, which releases it a second time
+once the local is bound again to a part of another value, and lets the local borrow from the temps
+that are reset, so that nothing releases the record.  Guard
+`H-FreeTwice/3291b-a-bind-to-an-if-takes-the-literal-and-the-call-beside-its-join.loft`.

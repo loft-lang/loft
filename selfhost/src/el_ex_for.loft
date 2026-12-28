@@ -625,7 +625,8 @@ pub fn unroll_fields_blocks(e: el::El, vars: el_vars::Vars, sd: integer, lv: int
       owned += [t];
     }
   }
-  cnt_var = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#count");
+  cnt_nm = "{el_vars::name_of(vars, lv)}#count";
+  cnt_var = el_vars::var(vars, cnt_nm, el_vars::loop_kind(vars, cnt_nm));
   ordinal = 0;
   blocks: vector<ir::Node> = [];
   for at in el::def(e, sd).attributes {

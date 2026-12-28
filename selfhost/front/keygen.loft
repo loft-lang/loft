@@ -1,0 +1,12 @@
+#cwd
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft-keygen`: makes and uses the keys the registry is trusted by.  Run from its source it takes
+// its words behind a `--`: `loft … selfhost/front/keygen.loft -- sign --in index.json …`.
+use lil_keygen;
+
+fn main() {
+  rc = lil_keygen::run(arguments());
+  if rc != 0 { exit(rc); }
+}

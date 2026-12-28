@@ -1437,8 +1437,6 @@ fn seed_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, blocks
       if !seed.0 {
         continue;
       }
-      // Every write to `n` in the function: this seed, and the steps after it here.
-      writes = writes_of(code, n, true);
       steps = [0];
       bound: integer? = 0;
       moved = true;
@@ -1453,7 +1451,9 @@ fn seed_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, blocks
           bound = bound + m;
         }
       }
-      if !moved || bound == null || steps[0]! == 0 || writes != steps[0]! + 1 {
+      // Every write to `n` in the function is this seed or one of the steps after it here; the
+      // whole body is walked for that, so it is asked last.
+      if !moved || bound == null || steps[0]! == 0 || writes_of(code, n, true) != steps[0]! + 1 {
         continue;
       }
       down = step_down_by_trips(b, rv, bl.operators, k, n, e);

@@ -53,7 +53,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     nv = scope_fn::count(f);
     oks: vector<boolean> = [for _ in 0..nv { true }];
     sets: vector<integer> = [for _ in 0..nv { 0 }];
-    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: scope_call_writes::memo_done(b), cw_mask: scope_call_writes::memo_mask(b), vc_key: [], vc_ans: [] };
+    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: scope_call_writes::memo_done(b), cw_mask: scope_call_writes::memo_mask(b), vc_key: [], vc_ans: [], vc_walked: [] };
     ro_walk(b, ro, out, "", true);
     settle_children(ro);
     for v in 0..len(ro.ok) {
@@ -107,15 +107,27 @@ fn marked(b: ir::Bundle, d: integer) -> boolean {
 }
 
 fn calls_one(b: ir::Bundle, n: ir::Node) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { return calls_one(b, inner); }, _ => {} }
+  match n {
     NdCall { def_nr } => if marked(b, def_nr) { return true; },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if calls_one(b, c) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls_one(b, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls_one(b, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdSet { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdReturn { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdDrop { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdYield { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls_one(b, when) { return true; } if calls_one(b, yes) { return true; } if calls_one(b, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls_one(b, made) { return true; } if calls_one(b, walked) { return true; } if calls_one(b, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -142,10 +154,11 @@ fn unspan_path(n: ir::Node, path: text) -> text {
 pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<boolean> {
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];
-  nd = len(b.data.definitions);
-  cd = if len(cw_done) >= 2 * nd { cw_done } else { scope_call_writes::memo_done(b) };
-  cm = if len(cw_mask) >= 2 * nd { cw_mask } else { scope_call_writes::memo_mask(b) };
-  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: cd, cw_mask: cm, vc_key: [], vc_ans: [] };
+  if len(cw_done) == 0 {
+    return read_only_record_locals(b, body, n_vars, scope_call_writes::memo_done(b), scope_call_writes::memo_mask(b));
+  }
+  scope_call_writes::memo_ready(b, cw_done, cw_mask);
+  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: cw_done, cw_mask: cw_mask, vc_key: [], vc_ans: [], vc_walked: [] };
   ro_walk(b, ro, body, "", true);
   settle_children(ro);
   for v in 0..len(ro.ok) {
@@ -175,6 +188,8 @@ struct Ro {
   // visited walks every path below it, so its answer is final.
   vc_key: vector<integer>,
   vc_ans: vector<boolean>,
+  // The pairs those questions walked to their end without a value call: each answers no again.
+  vc_walked: vector<integer>,
   cw_mask: vector<integer>
 }
 
@@ -204,7 +219,7 @@ fn reads_param(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
   if op < 0 || op >= len(b.data.definitions) || i >= 60 {
     return false;
   }
-  d = b.data.definitions[op]!;
+  d = &b.data.definitions[op]!;
   if d.name.starts_with("Op") || len(d.code) == 0 || (d.code[0]! is NdNull) || i >= len(d.attributes) {
     return false;
   }
@@ -225,7 +240,11 @@ fn value_call(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
       return ro.vc_ans[k#index]!;
     }
   }
-  ans = scope_call_writes::hands_to_a_value_call(b, op, i, []);
+  walked: vector<integer> = [for k in ro.vc_walked { k }];
+  ans = scope_call_writes::hands_to_a_value_call(b, op, i, walked);
+  if !ans {
+    ro.vc_walked = walked;
+  }
   ro.vc_key += [key];
   ro.vc_ans += [ans];
   ans
@@ -269,7 +288,7 @@ fn is_scalar_getter(nm: text) -> boolean {
 
 // The ops that write through their first argument — among them the out-of-line field writes the
 // rewrites lower to, each writing the field its first argument names (`@PLN219`).
-fn is_first_arg_write_name(n: text) -> boolean {
+pub fn is_first_arg_write_name(n: text) -> boolean {
   n.starts_with("OpSet") || n.starts_with("OpPush") || n.starts_with("OpAppendStack") || n.starts_with("OpClearStack")
     || n == "OpNewRecord" || n == "OpAppendCopy" || n == "OpAppendVector" || n == "OpClearVector" || n == "OpClearKeyed"
     || n == "OpSetKeyed" || n == "OpHashRemove" || n == "OpInsertVector" || n == "OpRemoveVector" || n == "OpKeepVectorRange"
@@ -311,9 +330,9 @@ fn ro_arg(b: ir::Bundle, ro: Ro, val: ir::Node, path: text, read: boolean, under
 }
 
 fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
-  u = scope_fn::unspan(node);
+  match node { NdSpan { inner } => { ro_walk(b, ro, inner, step(path, 0), read); return; }, _ => {} }
   up = unspan_path(node, path);
-  match u {
+  match node {
     NdCall { def_nr, args } => {
       name = scope_args::def_name(b, def_nr);
       writer = is_first_arg_write_name(name);
@@ -396,7 +415,7 @@ fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
       ro_walk(b, ro, t, step(up, 1), true);
       ro_walk(b, ro, f, step(up, 2), true);
     },
-    _ => for c in scope_fn::children(u) { ro_walk(b, ro, c, step(up, c#index), true); }
+    _ => for c in scope_fn::children(node) { ro_walk(b, ro, c, step(up, c#index), true); }
   }
 }
 
@@ -442,7 +461,7 @@ fn mentions_outside_guards(v: ir::Node, b: integer, is_null: integer, frees: vec
   u = scope_fn::unspan(v);
   match u {
     NdVar { n: x } => return x == b,
-    NdSet { var: x, inner } => return (x == b && !(scope_fn::unspan(inner) is NdNull)) || mentions_outside_guards(inner, b, is_null, frees),
+    NdSet { var: x, inner } => return (x == b && !(scope_fn::is_null(inner))) || mentions_outside_guards(inner, b, is_null, frees),
     NdCall { def_nr } => if scope_fn::has(frees, def_nr) { return false; },
     _ => {}
   }

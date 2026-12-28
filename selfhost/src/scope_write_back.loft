@@ -44,7 +44,6 @@ pub struct WBState {
 }
 
 pub struct WBEnv {
-  pub f: ir::Function,
   pub nframes: integer,
   pub loop_level: integer,
   pub open_v: vector<integer>,
@@ -472,17 +471,17 @@ fn same_record(a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
-fn element_like(b: ir::Bundle, env: WBEnv, base: ir::Node, v: integer, p: PendingBack) -> boolean {
+fn element_like(b: ir::Bundle, f: ir::Function, env: WBEnv, base: ir::Node, v: integer, p: PendingBack) -> boolean {
   u = scope_fn::unspan(base);
   match u {
     NdVar { n: wv } => {
       if p.elements.contains(wv) {
-        return same_record(scope_fn::tp(env.f, wv), scope_fn::tp(env.f, v));
+        return same_record(scope_fn::tp(f, wv), scope_fn::tp(f, v));
       }
       wv != v
         && !p.aliases.contains(wv)
         && of_container(env, wv, p)
-        && same_record(scope_fn::tp(env.f, wv), scope_fn::tp(env.f, v))
+        && same_record(scope_fn::tp(f, wv), scope_fn::tp(f, v))
         && (env.view_depth[wv] ?? -1) == (env.view_depth[v] ?? -1)
     },
     _ => {
@@ -536,7 +535,7 @@ struct ReadWalk {
   accounted: vector<integer>
 }
 
-fn walk_container_reads_dfs(b: ir::Bundle, env: WBEnv, n: ir::Node, depth: integer, seq: &integer, rw: ReadWalk) {
+fn walk_container_reads_dfs(b: ir::Bundle, f: ir::Function, env: WBEnv, n: ir::Node, depth: integer, seq: &integer, rw: ReadWalk) {
   v = rw.view;
   p = rw.pending;
   seq += 1;
@@ -546,7 +545,7 @@ fn walk_container_reads_dfs(b: ir::Bundle, env: WBEnv, n: ir::Node, depth: integ
       is_proj = own::is_store_view_op(b, def_nr);
       if nm.starts_with("OpGet") && !is_proj && len(args) >= 2 {
         off = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
-        if off >= 0 && element_like(b, env, args[0]!, v, p) {
+        if off >= 0 && element_like(b, f, env, args[0]!, v, p) {
           if !rw.reads.contains(off) {
             rw.reads += [off];
           }
@@ -598,7 +597,7 @@ fn walk_container_reads_dfs(b: ir::Bundle, env: WBEnv, n: ir::Node, depth: integ
     _ => {}
   }
   for c in scope_fn::children(n) {
-    walk_container_reads_dfs(b, env, c, depth + 1, seq, rw);
+    walk_container_reads_dfs(b, f, env, c, depth + 1, seq, rw);
   }
 }
 
@@ -607,7 +606,7 @@ struct ContainerReads {
   offs: vector<integer>
 }
 
-fn container_reads(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node, v: integer, p: PendingBack) -> ContainerReads {
+fn container_reads(wb: WBState, b: ir::Bundle, f: ir::Function, env: WBEnv, stmt: ir::Node, v: integer, p: PendingBack) -> ContainerReads {
   mentions: vector<integer> = [];
   seq0 = 0;
   collect_mentions_dfs(env, stmt, v, p, seq0, mentions);
@@ -625,7 +624,7 @@ fn container_reads(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node, v: in
   }
   rw = ReadWalk { view: v, pending: p, is_tail_root: wb.in_set_tail, reads: [], accounted: [] };
   seq1 = span_depth;
-  walk_container_reads_dfs(b, env, ustmt, 0, seq1, rw);
+  walk_container_reads_dfs(b, f, env, ustmt, 0, seq1, rw);
   for m in mentions {
     if !rw.accounted.contains(m) {
       return ContainerReads { ok: false, offs: [] };
@@ -634,7 +633,7 @@ fn container_reads(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node, v: in
   ContainerReads { ok: true, offs: rw.reads }
 }
 
-fn step_one_pending(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node, ex: Exits, assigned: vector<integer>, v: integer) -> CondemnedBack? {
+fn step_one_pending(wb: WBState, b: ir::Bundle, f: ir::Function, env: WBEnv, stmt: ir::Node, ex: Exits, assigned: vector<integer>, v: integer) -> CondemnedBack? {
   ix = find_pending(wb, v);
   if ix < 0 {
     return null;
@@ -673,7 +672,7 @@ fn step_one_pending(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node, ex: 
   if !p_now.all_fields && len(p_now.fields) == 0 {
     return null;
   }
-  cr = container_reads(wb, b, env, stmt, v, p_now);
+  cr = container_reads(wb, b, f, env, stmt, v, p_now);
   clash = false;
   if !cr.ok {
     clash = true;
@@ -693,15 +692,10 @@ fn step_one_pending(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node, ex: 
   null
 }
 
-// step_backs
-pub fn step_backs(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node) -> vector<CondemnedBack> {
-  out: vector<CondemnedBack> = [];
-  wb.backs_here = [];
-  if wb.leading > 0 || (len(wb.pending) == 0 && len(wb.written_back) == 0) {
-    return out;
-  }
-  u = scope_fn::unspan(stmt);
-  match u {
+// Where `stmt` copies a view's record back to the place it was read from, the view is written back.
+fn note_copy_back(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node) {
+  match stmt {
+    NdSpan { inner } => note_copy_back(wb, b, env, inner),
     NdCall { def_nr, args } => {
       if scope_args::def_name(b, def_nr) == "OpCopyRecord" && len(args) == 3 {
         k = match scope_fn::unspan(args[0]!) { NdVar { n: kv } => kv, _ => -1 };
@@ -720,6 +714,16 @@ pub fn step_backs(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node) -> vec
     },
     _ => {}
   }
+}
+
+// step_backs
+pub fn step_backs(wb: WBState, b: ir::Bundle, f: ir::Function, env: WBEnv, stmt: ir::Node) -> vector<CondemnedBack> {
+  out: vector<CondemnedBack> = [];
+  wb.backs_here = [];
+  if wb.leading > 0 || (len(wb.pending) == 0 && len(wb.written_back) == 0) {
+    return out;
+  }
+  note_copy_back(wb, b, env, stmt);
   if len(wb.written_back) > 0 {
     kept_wb: vector<WrittenBack> = [];
     for witem in wb.written_back {
@@ -751,7 +755,7 @@ pub fn step_backs(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node) -> vec
   }
   views: vector<integer> = [for p in wb.pending { p.view }];
   for v in views {
-    cb = step_one_pending(wb, b, env, stmt, ex, assigned, v);
+    cb = step_one_pending(wb, b, f, env, stmt, ex, assigned, v);
     if cb != null {
       out += [cb!];
     }

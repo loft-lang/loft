@@ -84,7 +84,8 @@ pub fn int_of(v: ir::Node) -> integer? {
 
 // `Value::Var(n)` under any spans, else null.
 pub fn var_of(v: ir::Node) -> integer? {
-  match scope_fn::unspan(v) {
+  match v {
+    NdSpan { inner } => var_of(inner),
     NdVar { n } => n,
     _ => null
   }
@@ -116,8 +117,7 @@ pub fn call_def(v: ir::Node) -> integer {
 
 // `data.def(d).name()`
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // `Value::any_node` for a block of `name` (spans seen through).
@@ -187,7 +187,7 @@ pub fn relayout_with(b: ir::Bundle, d: integer, lr: LoopRanges) {
   }
   // Without a saved row the walk is fresh: the code's loops are its loop scopes.
   iv = if row < 0 { scope::intervals(code, f, ops) } else { scope::intervals_seeded(code, f, ops, lr.rows[row]!.scopes, lr.rows[row]!.starts, lr.rows[row]!.ends) };
-  scope::assign_slots(f, iv, scope::range_aliases(code, f, ops), scope::local_start(f));
+  scope::assign_slots(f, iv, scope::range_aliases(code, f, ops), scope::local_start(f), b.open_world);
   nc = scope::zero_var_size(code);
   b.data.definitions[d].code = [nc];
 }

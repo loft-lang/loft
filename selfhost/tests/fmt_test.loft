@@ -1,0 +1,80 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — `loft fmt`: which files are laid out, what is said of them and what is left on disk.
+//
+// CHANNEL: the loft beside this program, run over a directory made for the test.  How a source is laid
+// out is held by the package itself, `tools/fmt/tests`.
+use process;
+
+const TIDY = "fn main() {{\n  x = 1;\n}}\n";
+const UNTIDY = "fn main(){{\n      x=1 ;\n}}\n";
+
+fn shell() -> boolean {
+  c: process::Command = "bash --version";
+  c.run().ok
+}
+
+fn here(name: text) -> text {
+  dir = "{temp_dir() ?? "."}/loft_fmt_test_{ticks()}_{name}";
+  assert(mkdir_all(dir).ok(), dir);
+  dir
+}
+
+fn away(dir: text) {
+  c: process::Command = "rm {process::flag("-rf")} {process::path(dir)}";
+  assert(c.run().ok, dir);
+}
+
+fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
+
+// `script` in `dir`, with `$LOFT` for the loft beside this program.
+fn sh(dir: text, script: text) -> process::Run {
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && LOFT=\"$2\" && {script}", "sh", dir, "{program_directory()}/loft"])}";
+  c.run(timeout: 120000)
+}
+
+fn test_a_source_is_laid_out() {
+  if !shell() { return; }
+  dir = here("one");
+  put("{dir}/a.loft", UNTIDY);
+  r = sh(dir, "\"$LOFT\" fmt a.loft");
+  assert(r.code == 0 && r.stdout == TIDY, "{r.stdout}{r.stderr}");
+  assert(file("{dir}/a.loft").content() == UNTIDY, "printing leaves the file");
+  r = sh(dir, "\"$LOFT\" fmt - < a.loft");
+  assert(r.code == 0 && r.stdout == TIDY, "from the input: {r.stdout}{r.stderr}");
+  r = sh(dir, "\"$LOFT\" fmt --write a.loft && \"$LOFT\" fmt --write a.loft");
+  assert(r.code == 0 && r.stdout == "formatted a.loft\n", "said once: {r.stdout}{r.stderr}");
+  assert(file("{dir}/a.loft").content() == TIDY, "written");
+  away(dir);
+}
+
+fn test_a_check_walks_a_directory_and_skips_what_was_built() {
+  if !shell() { return; }
+  dir = here("tree");
+  for d in ["src/deep", "native-auto", ".loft"] { assert(mkdir_all("{dir}/{d}").ok(), d); }
+  put("{dir}/src/tidy.loft", TIDY);
+  for f in ["src/deep/untidy.loft", "native-auto/generated.loft", ".loft/cached.loft", "src/notes.txt"] { put("{dir}/{f}", UNTIDY); }
+  r = sh(dir, "\"$LOFT\" fmt --check \"$1\"");
+  assert(r.code == 1 && r.stderr.contains("1 file(s) need formatting") && r.stderr.contains("src/deep/untidy.loft"), r.stderr);
+  assert(!r.stderr.contains("generated.loft") && !r.stderr.contains("cached.loft"), r.stderr);
+  assert(delete("{dir}/src/deep/untidy.loft").ok(), "taken away");
+  r = sh(dir, "\"$LOFT\" fmt --check \"$1\"");
+  assert(r.code == 0 && r.stderr == "", r.stderr);
+  away(dir);
+}
+
+fn test_what_cannot_be_asked() {
+  if !shell() { return; }
+  dir = here("ask");
+  put("{dir}/a.loft", TIDY);
+  r = sh(dir, "\"$LOFT\" fmt");
+  assert(r.code == 1 && r.stderr.contains("usage: loft fmt"), r.stderr);
+  r = sh(dir, "\"$LOFT\" fmt --check --write a.loft");
+  assert(r.code == 1 && r.stderr.contains("mutually exclusive"), r.stderr);
+  r = sh(dir, "\"$LOFT\" fmt --nope a.loft");
+  assert(r.code == 1 && r.stderr.contains("unknown option `--nope`"), r.stderr);
+  r = sh(dir, "\"$LOFT\" fmt none.loft a.loft");
+  assert(r.code == 1 && r.stderr.contains("cannot read none.loft") && r.stdout == TIDY, "the next file is still done: {r.stdout}{r.stderr}");
+  away(dir);
+}

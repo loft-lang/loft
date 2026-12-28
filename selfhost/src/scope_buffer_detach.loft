@@ -52,8 +52,23 @@ fn freed_vars(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    freed_vars(b, c, out);
+  match n {
+    NdSpan { inner: sub } => { freed_vars(b, sub, out); },
+    NdCall { args: kids } => for kid in kids { freed_vars(b, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { freed_vars(b, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { freed_vars(b, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { freed_vars(b, kid, out); },
+    NdInsert { items: kids } => for kid in kids { freed_vars(b, kid, out); },
+    NdTuple { items: kids } => for kid in kids { freed_vars(b, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { freed_vars(b, kid, out); },
+    NdSet { inner: sub } => { freed_vars(b, sub, out); },
+    NdReturn { inner: sub } => { freed_vars(b, sub, out); },
+    NdDrop { inner: sub } => { freed_vars(b, sub, out); },
+    NdYield { inner: sub } => { freed_vars(b, sub, out); },
+    NdTuplePut { inner: sub } => { freed_vars(b, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { freed_vars(b, when, out); freed_vars(b, yes, out); freed_vars(b, no, out); },
+    NdIter { create: made, next: walked, init: start } => { freed_vars(b, made, out); freed_vars(b, walked, out); freed_vars(b, start, out); },
+    _ => {}
   }
 }
 
@@ -87,8 +102,23 @@ fn owned_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, freed: vector<integer
   if t >= 0 && scope_fn::has(freed, t / 65536) && !scope_fn::has(out, t % 65536) {
     out += [t % 65536];
   }
-  for c in scope_fn::children(n) {
-    owned_walk(b, c, f, freed, out);
+  match n {
+    NdSpan { inner: sub } => { owned_walk(b, sub, f, freed, out); },
+    NdCall { args: kids } => for kid in kids { owned_walk(b, kid, f, freed, out); },
+    NdCallRef { args: kids } => for kid in kids { owned_walk(b, kid, f, freed, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { owned_walk(b, kid, f, freed, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { owned_walk(b, kid, f, freed, out); },
+    NdInsert { items: kids } => for kid in kids { owned_walk(b, kid, f, freed, out); },
+    NdTuple { items: kids } => for kid in kids { owned_walk(b, kid, f, freed, out); },
+    NdParallel { arms: kids } => for kid in kids { owned_walk(b, kid, f, freed, out); },
+    NdSet { inner: sub } => { owned_walk(b, sub, f, freed, out); },
+    NdReturn { inner: sub } => { owned_walk(b, sub, f, freed, out); },
+    NdDrop { inner: sub } => { owned_walk(b, sub, f, freed, out); },
+    NdYield { inner: sub } => { owned_walk(b, sub, f, freed, out); },
+    NdTuplePut { inner: sub } => { owned_walk(b, sub, f, freed, out); },
+    NdIf { cond: when, t: yes, f: no } => { owned_walk(b, when, f, freed, out); owned_walk(b, yes, f, freed, out); owned_walk(b, no, f, freed, out); },
+    NdIter { create: made, next: walked, init: start } => { owned_walk(b, made, f, freed, out); owned_walk(b, walked, f, freed, out); owned_walk(b, start, f, freed, out); },
+    _ => {}
   }
 }
 

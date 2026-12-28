@@ -130,6 +130,7 @@ mod kept_closure;
 mod last_use;
 mod loop_captures;
 mod loop_names;
+mod mixed_names;
 mod nameless_parts;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
@@ -155,6 +156,7 @@ mod scan;
 mod scan_set;
 mod store_flow;
 mod stored_refs;
+mod text_append;
 mod text_replace;
 mod text_return_check;
 mod tuple_binds;
@@ -165,7 +167,7 @@ mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
-pub(crate) use witness::{coalesce_holder, witnessed_mix_locals};
+pub(crate) use witness::{binds_a_moved_join, projection_roots, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
@@ -443,6 +445,10 @@ struct Scopes<'s> {
     /// it displaces disarms whichever work-ref names it, so the frame's exit does not release it
     /// again (`@FR-H-FreeTwice`, loft#2680) — as the scan does itself where it can name the one.
     construction_temps: HashMap<u16, Vec<u16>>,
+    /// Per local bound more than once in its first binding, the buffers of the literals those
+    /// binds take, read from the whole body before the scan (`literal_moves_in`): a rebind ahead of such a literal releases what it displaces only
+    /// where none of them holds the store (`@FR-H-FreeTwice`, `@FR-O-Complete`, loft#3346).
+    bound_buffers: HashMap<u16, Vec<u16>>,
     /// The `__fkeep_N` snapshot `closure_keep_rebind` took of the fn-ref the statement being
     /// scanned rebinds, if any — for the rebuild release in `scan_set` to retire.
     pending_fkeep: Option<u16>,
@@ -773,7 +779,8 @@ struct Scopes<'s> {
     /// loft#2578 — the call `scan_args` enters next is the PLACE of a write, or a projection
     /// of one (`scan_args::place_operand`): it addresses the live vector, so
     /// `copy_written_vector_operands` leaves it in place.  Taken at `scan_args`' entry, so it
-    /// reaches that one call and no call inside it.
+    /// reaches that one call and no call inside it.  Set over a branch, a block or a `return` it
+    /// goes to the value that node answers (`scan_inner`), and to nothing else in it.
     place_operand: bool,
     /// loft#854 — the whole-function half of the ownership oracle, computed once
     /// for `d_nr` instead of once per question.
@@ -1085,6 +1092,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             disturbed,
         );
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
+        capture_home::live_as_long_as_the_holders(&mut orig_code, &orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
         write_out_joined_copies(&mut orig_code, &orig_vars, data);

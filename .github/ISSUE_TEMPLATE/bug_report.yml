@@ -193,3 +193,15 @@ body:
     attributes:
       label: Additional context
       description: Anything else — links to related issues, screenshots, what you tried.
+
+  - type: textarea
+    id: rules
+    attributes:
+      label: Formal rule
+      description: >-
+        Which rule of doc/claude/formal/ does it break?  The main one first, as
+        `Rules: L-CapOwn, H-FreeTwice`.  `Rules: none` where no rule states the behaviour,
+        `Rules: not applicable` for CI, a tool or speed.  Leave it as it is if you do not know.
+      value: "Rules: "
+    validations:
+      required: false

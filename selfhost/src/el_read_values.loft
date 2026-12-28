@@ -452,3 +452,116 @@ fn rv_for_iterable(e: el::El, vars: el_vars::Vars, op: ir::Node) -> ir::Node {
   }
   el_ir::v_block([hoisted!, walked], ir::TyVoid, "read")
 }
+
+// `Parser::declared_in_its_block`, `@FR-H-Drop` (loft#3288) — `ops` with `r`, which holds what a call
+// answers while a part of it is read, declared in the innermost block that has every use of it; empty
+// where only `ops` itself does.  The value lives as long as the name that borrows from it, so a hook it
+// runs is run where that block ends.  Asked only of a type that runs a hook: nothing else shows where a
+// value dies.
+pub fn declared_in_its_block(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, r: integer) -> vector<ir::Node> {
+  if e.first_pass || !el_types::type_owns_hook(e, el_vars::tp(vars, r), "#drop", []) {
+    return [];
+  }
+  // Whatever views the answer dies no later than it does.
+  names: vector<integer> = [r];
+  at = 0;
+  #ends "each variable is named once"
+  while at < len(names) {
+    for x in vars.vars {
+      if !names.contains(x#index) && el_types::deps(el_vars::tp(vars, x#index)).contains(names[at]!) {
+        names += [x#index];
+      }
+    }
+    at += 1;
+  }
+  declare_inside(ops, names, r)
+}
+
+fn names_any(n: ir::Node, names: vector<integer>) -> boolean {
+  for v in names {
+    if el_ir::reads_var(n, v) {
+      return true;
+    }
+  }
+  false
+}
+
+fn declare_inside(ops: vector<ir::Node>, names: vector<integer>, r: integer) -> vector<ir::Node> {
+  users = [for op in ops if names_any(op, names) { op#index }];
+  if len(users) != 1 {
+    return [];
+  }
+  under = declare_under(ops[users[0]!]!, names, r);
+  if under == null {
+    return [];
+  }
+  [for op in ops { if op#index == users[0]! { under! } else { op } }]
+}
+
+// `n` with `r` declared in the innermost statement block under it; null where it has none.
+fn declare_under(n: ir::Node, names: vector<integer>, r: integer) -> ir::Node? {
+  match n {
+    NdSpan { pos, inner } => {
+      si = declare_under(inner, names, r);
+      return if si == null { null } else { ir::NdSpan { pos: pos, inner: si! } };
+    },
+    NdBlock { block } => {
+      if (block[0].result[0] ?? ir::TyVoid) is TyVoid {
+        ops = declare_inside(block[0].operators, names, r);
+        if len(ops) == 0 {
+          first = -1;
+          for op in block[0].operators {
+            if first < 0 && names_any(op, names) {
+              first = op#index;
+            }
+          }
+          ops = block[0].operators[..first] + [el_ir::v_set(r, ir::NdNull)] + block[0].operators[first..];
+        }
+        return ir::NdBlock { block: [rebuilt(block[0], ops)] };
+      }
+      vops = declare_inside(block[0].operators, names, r);
+      return if len(vops) == 0 { null } else { ir::NdBlock { block: [rebuilt(block[0], vops)] } };
+    },
+    NdLoop { block } => {
+      lops = declare_inside(block[0].operators, names, r);
+      return if len(lops) == 0 { null } else { ir::NdLoop { block: [rebuilt(block[0], lops)] } };
+    },
+    NdInsert { items } => {
+      iops = declare_inside(items, names, r);
+      return if len(iops) == 0 { null } else { ir::NdInsert { items: iops } };
+    },
+    NdIf { cond, t, f } => {
+      parts = declare_inside([cond, t, f], names, r);
+      return if len(parts) == 0 { null } else { ir::NdIf { cond: parts[0]!, t: parts[1]!, f: parts[2]! } };
+    },
+    NdSet { var, inner } => {
+      if names.contains(var) {
+        return null;
+      }
+      set_in = declare_under(inner, names, r);
+      return if set_in == null { null } else { ir::NdSet { var: var, inner: set_in! } };
+    },
+    NdCall { def_nr, args } => {
+      cops = declare_inside(args, names, r);
+      return if len(cops) == 0 { null } else { ir::NdCall { def_nr: def_nr, args: cops } };
+    },
+    NdCallRef { var, args } => {
+      if names.contains(var) {
+        return null;
+      }
+      rops = declare_inside(args, names, r);
+      return if len(rops) == 0 { null } else { ir::NdCallRef { var: var, args: rops } };
+    },
+    NdReturn { inner } => {
+      ri = declare_under(inner, names, r);
+      return if ri == null { null } else { ir::NdReturn { inner: ri! } };
+    },
+    NdDrop { inner } => {
+      di = declare_under(inner, names, r);
+      return if di == null { null } else { ir::NdDrop { inner: di! } };
+    },
+    // (No statement block with an answer's holder stands in any other node.)
+    _ => {}
+  }
+  null
+}

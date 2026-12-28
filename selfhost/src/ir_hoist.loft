@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — two loop analyses the IR passes ask, under the Rust names:
-// `loop_buffers` (`@FR-R-LoopBuffer`, the per-site vector buffers a loop may keep) and
-// `invariant_literals` (`@FR-R-LitHoist`, the loop-body vector literals that build once), with
-// their helpers.  A set of variables is a `vector<integer>` of variable numbers.
+// `loop_buffers` (`@FR-R-LoopBuffer`, `@FR-O-ViewField`, `@FR-R-ValueRecord`, `@FR-R-ValueLocal`,
+// the per-site vector buffers a loop may keep) and `invariant_literals` (`@FR-R-LitHoist`, the
+// loop-body vector literals that build once), with their helpers.  A set of variables is a
+// `vector<integer>` of variable numbers.
 
 use ir;
 use scope_fn;
@@ -50,10 +51,23 @@ pub fn yields_or_par(n: ir::Node) -> boolean {
     NdParallel => return true,
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if yields_or_par(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if yields_or_par(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if yields_or_par(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdSet { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdReturn { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdDrop { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdYield { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if yields_or_par(when) { return true; } if yields_or_par(yes) { return true; } if yields_or_par(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if yields_or_par(made) { return true; } if yields_or_par(walked) { return true; } if yields_or_par(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -89,30 +103,44 @@ struct LbScan {
 // `walk_loops` with `loop_buffers`' visitor: the candidate mints under a loop
 // and the null declarations under one.
 fn lb_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, in_loop: boolean, s: LbScan) {
-  u = scope_fn::unspan(n);
+  match n { NdSpan { inner } => { lb_walk(b, f, inner, in_loop, s); return; }, _ => {} }
   if in_loop {
-    match u {
+    match n {
       NdCall { def_nr, args } => {
         nm = ir_pass_tree::def_name(b, def_nr);
         if (nm == "OpDatabase" || nm == "OpDatabaseNP") && len(args) == 2 {
           v = ir_pass_tree::var_of(args[0]!);
           tp = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
-          if v != null && scope_fn::unspan(args[1]!) is NdInt && scope_fn::fn_label(f, v!).starts_with("__vdb") && one_no_heap_vector(b, tp) && !scope_fn::has(s.cand, v!) {
+          if v != null && scope_fn::is_int(args[1]!) && scope_fn::fn_label(f, v!).starts_with("__vdb") && one_no_heap_vector(b, tp) && !scope_fn::has(s.cand, v!) {
             s.cand += [v!];
           }
         }
       },
       NdSet { var, inner } => {
-        if scope_fn::unspan(inner) is NdNull && !scope_fn::has(s.null_in_loop, var) {
+        if scope_fn::is_null(inner) && !scope_fn::has(s.null_in_loop, var) {
           s.null_in_loop += [var];
         }
       },
       _ => {}
     }
   }
-  deeper = in_loop || u is NdLoop;
-  for c in scope_fn::children(u) {
-    lb_walk(b, f, c, deeper, s);
+  deeper = in_loop || n is NdLoop;
+  match n {
+    NdCall { args: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdCallRef { args: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { lb_walk(b, f, kid, deeper, s); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { lb_walk(b, f, kid, deeper, s); },
+    NdInsert { items: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdTuple { items: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdParallel { arms: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdSet { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdReturn { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdDrop { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdYield { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdTuplePut { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdIf { cond: when, t: yes, f: no } => { lb_walk(b, f, when, deeper, s); lb_walk(b, f, yes, deeper, s); lb_walk(b, f, no, deeper, s); },
+    NdIter { create: made, next: walked, init: start } => { lb_walk(b, f, made, deeper, s); lb_walk(b, f, walked, deeper, s); lb_walk(b, f, start, deeper, s); },
+    _ => {}
   }
 }
 
@@ -140,8 +168,23 @@ fn count_family(b: ir::Bundle, n: ir::Node, v: integer, m: Mentions) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    count_family(b, c, v, m);
+  match n {
+    NdSpan { inner: sub } => { count_family(b, sub, v, m); },
+    NdCall { args: kids } => for kid in kids { count_family(b, kid, v, m); },
+    NdCallRef { args: kids } => for kid in kids { count_family(b, kid, v, m); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count_family(b, kid, v, m); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count_family(b, kid, v, m); },
+    NdInsert { items: kids } => for kid in kids { count_family(b, kid, v, m); },
+    NdTuple { items: kids } => for kid in kids { count_family(b, kid, v, m); },
+    NdParallel { arms: kids } => for kid in kids { count_family(b, kid, v, m); },
+    NdSet { inner: sub } => { count_family(b, sub, v, m); },
+    NdReturn { inner: sub } => { count_family(b, sub, v, m); },
+    NdDrop { inner: sub } => { count_family(b, sub, v, m); },
+    NdYield { inner: sub } => { count_family(b, sub, v, m); },
+    NdTuplePut { inner: sub } => { count_family(b, sub, v, m); },
+    NdIf { cond: when, t: yes, f: no } => { count_family(b, when, v, m); count_family(b, yes, v, m); count_family(b, no, v, m); },
+    NdIter { create: made, next: walked, init: start } => { count_family(b, made, v, m); count_family(b, walked, v, m); count_family(b, start, v, m); },
+    _ => {}
   }
 }
 
@@ -155,8 +198,23 @@ fn field_binders(b: ir::Bundle, n: ir::Node, v: integer, out: vector<integer>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    field_binders(b, c, v, out);
+  match n {
+    NdSpan { inner: sub } => { field_binders(b, sub, v, out); },
+    NdCall { args: kids } => for kid in kids { field_binders(b, kid, v, out); },
+    NdCallRef { args: kids } => for kid in kids { field_binders(b, kid, v, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { field_binders(b, kid, v, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { field_binders(b, kid, v, out); },
+    NdInsert { items: kids } => for kid in kids { field_binders(b, kid, v, out); },
+    NdTuple { items: kids } => for kid in kids { field_binders(b, kid, v, out); },
+    NdParallel { arms: kids } => for kid in kids { field_binders(b, kid, v, out); },
+    NdSet { inner: sub } => { field_binders(b, sub, v, out); },
+    NdReturn { inner: sub } => { field_binders(b, sub, v, out); },
+    NdDrop { inner: sub } => { field_binders(b, sub, v, out); },
+    NdYield { inner: sub } => { field_binders(b, sub, v, out); },
+    NdTuplePut { inner: sub } => { field_binders(b, sub, v, out); },
+    NdIf { cond: when, t: yes, f: no } => { field_binders(b, when, v, out); field_binders(b, yes, v, out); field_binders(b, no, v, out); },
+    NdIter { create: made, next: walked, init: start } => { field_binders(b, made, v, out); field_binders(b, walked, v, out); field_binders(b, start, v, out); },
+    _ => {}
   }
 }
 
@@ -170,10 +228,23 @@ fn frees_one_of(b: ir::Bundle, n: ir::Node, binders: vector<integer>) -> boolean
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if frees_one_of(b, c, binders) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if frees_one_of(b, sub, binders) { return true; } },
+    NdCall { args: kids } => for kid in kids { if frees_one_of(b, kid, binders) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if frees_one_of(b, kid, binders) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if frees_one_of(b, kid, binders) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if frees_one_of(b, kid, binders) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if frees_one_of(b, kid, binders) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if frees_one_of(b, kid, binders) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if frees_one_of(b, kid, binders) { return true; } },
+    NdSet { inner: sub } => { if frees_one_of(b, sub, binders) { return true; } },
+    NdReturn { inner: sub } => { if frees_one_of(b, sub, binders) { return true; } },
+    NdDrop { inner: sub } => { if frees_one_of(b, sub, binders) { return true; } },
+    NdYield { inner: sub } => { if frees_one_of(b, sub, binders) { return true; } },
+    NdTuplePut { inner: sub } => { if frees_one_of(b, sub, binders) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if frees_one_of(b, when, binders) { return true; } if frees_one_of(b, yes, binders) { return true; } if frees_one_of(b, no, binders) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if frees_one_of(b, made, binders) { return true; } if frees_one_of(b, walked, binders) { return true; } if frees_one_of(b, start, binders) { return true; } },
+    _ => {}
   }
   false
 }
@@ -273,7 +344,7 @@ struct Fresh {
 
 fn fresh_walk(b: ir::Bundle, n: ir::Node, v: integer, s: Fresh) {
   match n {
-    NdSet { var, inner } => if var == v && !(scope_fn::unspan(inner) is NdNull) { s.all_null = false; },
+    NdSet { var, inner } => if var == v && !(scope_fn::is_null(inner)) { s.all_null = false; },
     NdCall { def_nr, args } => if ir_pass_tree::def_name(b, def_nr) == "OpDatabase" && first_var(args) == v { s.created = true; },
     _ => {}
   }
@@ -324,10 +395,10 @@ fn lit_part_invariant(b: ir::Bundle, val: ir::Node, f: ir::Function, set_counts:
       def = b.data.definitions[def_nr]!;
       if lit_hoist_getter(def.name) && len(args) > 0 {
         p = ir_pass_tree::var_of(args[0]!) ?? -1;
-        if p >= 0 && scope_fn::unspan(args[0]!) is NdVar && is_argument(f, p) && f.variables[p]!.value_const && opt_names::peel_link(var_type(f, p)) is TyReference {
+        if p >= 0 && scope_fn::is_var(args[0]!) && is_argument(f, p) && f.variables[p]!.value_const && opt_names::peel_link(var_type(f, p)) is TyReference {
           all_int = true;
           for a in args {
-            if a#index > 0 && !(scope_fn::unspan(a) is NdInt) {
+            if a#index > 0 && !(scope_fn::is_int(a)) {
               all_int = false;
             }
           }
@@ -486,7 +557,7 @@ fn count_var(n: ir::Node, v: integer, total: &integer) {
 
 fn next_code(ops: vector<ir::Node>, from: integer) -> integer {
   for j in from..len(ops) {
-    if !(scope_fn::unspan(ops[j]!) is NdLine) {
+    if !(scope_fn::is_line(ops[j]!)) {
       return j;
     }
   }
@@ -501,7 +572,7 @@ fn lit_flat(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, s: LitScan) {
       continue;
     }
     dargs = ir_pass_tree::args_of(u);
-    if len(dargs) == 0 || !(scope_fn::unspan(dargs[0]!) is NdVar) {
+    if len(dargs) == 0 || !(scope_fn::is_var(dargs[0]!)) {
       continue;
     }
     vdb = ir_pass_tree::var_of(dargs[0]!) ?? -1;
@@ -575,8 +646,23 @@ fn lit_outer(b: ir::Bundle, f: ir::Function, n: ir::Node, s: LitScan) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    lit_outer(b, f, c, s);
+  match n {
+    NdSpan { inner: sub } => { lit_outer(b, f, sub, s); },
+    NdCall { args: kids } => for kid in kids { lit_outer(b, f, kid, s); },
+    NdCallRef { args: kids } => for kid in kids { lit_outer(b, f, kid, s); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { lit_outer(b, f, kid, s); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { lit_outer(b, f, kid, s); },
+    NdInsert { items: kids } => for kid in kids { lit_outer(b, f, kid, s); },
+    NdTuple { items: kids } => for kid in kids { lit_outer(b, f, kid, s); },
+    NdParallel { arms: kids } => for kid in kids { lit_outer(b, f, kid, s); },
+    NdSet { inner: sub } => { lit_outer(b, f, sub, s); },
+    NdReturn { inner: sub } => { lit_outer(b, f, sub, s); },
+    NdDrop { inner: sub } => { lit_outer(b, f, sub, s); },
+    NdYield { inner: sub } => { lit_outer(b, f, sub, s); },
+    NdTuplePut { inner: sub } => { lit_outer(b, f, sub, s); },
+    NdIf { cond: when, t: yes, f: no } => { lit_outer(b, f, when, s); lit_outer(b, f, yes, s); lit_outer(b, f, no, s); },
+    NdIter { create: made, next: walked, init: start } => { lit_outer(b, f, made, s); lit_outer(b, f, walked, s); lit_outer(b, f, start, s); },
+    _ => {}
   }
 }
 
@@ -585,8 +671,23 @@ fn count_sets(n: ir::Node, counts: vector<integer>) {
     NdSet { var } => if var >= 0 && var < len(counts) { counts[var] = (counts[var] ?? 0) + 1; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    count_sets(c, counts);
+  match n {
+    NdSpan { inner: sub } => { count_sets(sub, counts); },
+    NdCall { args: kids } => for kid in kids { count_sets(kid, counts); },
+    NdCallRef { args: kids } => for kid in kids { count_sets(kid, counts); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count_sets(kid, counts); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count_sets(kid, counts); },
+    NdInsert { items: kids } => for kid in kids { count_sets(kid, counts); },
+    NdTuple { items: kids } => for kid in kids { count_sets(kid, counts); },
+    NdParallel { arms: kids } => for kid in kids { count_sets(kid, counts); },
+    NdSet { inner: sub } => { count_sets(sub, counts); },
+    NdReturn { inner: sub } => { count_sets(sub, counts); },
+    NdDrop { inner: sub } => { count_sets(sub, counts); },
+    NdYield { inner: sub } => { count_sets(sub, counts); },
+    NdTuplePut { inner: sub } => { count_sets(sub, counts); },
+    NdIf { cond: when, t: yes, f: no } => { count_sets(when, counts); count_sets(yes, counts); count_sets(no, counts); },
+    NdIter { create: made, next: walked, init: start } => { count_sets(made, counts); count_sets(walked, counts); count_sets(start, counts); },
+    _ => {}
   }
 }
 
@@ -607,7 +708,7 @@ fn lit_uses(b: ir::Bundle, n: ir::Node, s: LitScan, u: LitUses) {
       }
     },
     NdCall { def_nr, args } => {
-      if def_nr >= 0 && def_nr < len(b.data.definitions) && len(args) > 0 && scope_fn::unspan(args[0]!) is NdVar {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && len(args) > 0 && scope_fn::is_var(args[0]!) {
         name = b.data.definitions[def_nr]!.name;
         w = ir_pass_tree::var_of(args[0]!) ?? -1;
         if (name == "OpLengthVector" || name == "OpFreeRef") && lit_has(s, w) {
@@ -620,8 +721,23 @@ fn lit_uses(b: ir::Bundle, n: ir::Node, s: LitScan, u: LitUses) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    lit_uses(b, c, s, u);
+  match n {
+    NdSpan { inner: sub } => { lit_uses(b, sub, s, u); },
+    NdCall { args: kids } => for kid in kids { lit_uses(b, kid, s, u); },
+    NdCallRef { args: kids } => for kid in kids { lit_uses(b, kid, s, u); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { lit_uses(b, kid, s, u); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { lit_uses(b, kid, s, u); },
+    NdInsert { items: kids } => for kid in kids { lit_uses(b, kid, s, u); },
+    NdTuple { items: kids } => for kid in kids { lit_uses(b, kid, s, u); },
+    NdParallel { arms: kids } => for kid in kids { lit_uses(b, kid, s, u); },
+    NdSet { inner: sub } => { lit_uses(b, sub, s, u); },
+    NdReturn { inner: sub } => { lit_uses(b, sub, s, u); },
+    NdDrop { inner: sub } => { lit_uses(b, sub, s, u); },
+    NdYield { inner: sub } => { lit_uses(b, sub, s, u); },
+    NdTuplePut { inner: sub } => { lit_uses(b, sub, s, u); },
+    NdIf { cond: when, t: yes, f: no } => { lit_uses(b, when, s, u); lit_uses(b, yes, s, u); lit_uses(b, no, s, u); },
+    NdIter { create: made, next: walked, init: start } => { lit_uses(b, made, s, u); lit_uses(b, walked, s, u); lit_uses(b, start, s, u); },
+    _ => {}
   }
 }
 

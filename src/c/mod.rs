@@ -3943,12 +3943,14 @@ fn unit_defines(
                 || n.starts_with("t_9JsonValue_")
                 || n == "n_struct_from_jsonvalue"
         })
-        || cx.show_types.borrow().iter().any(|&t| {
-            stores
-                .types
-                .get(t as usize)
-                .is_some_and(|t| t.name == "JsonValue")
-        });
+        || (cx.show_types.borrow().iter())
+            .chain(cx.parse_types.borrow().iter())
+            .any(|&t| {
+                stores
+                    .types
+                    .get(t as usize)
+                    .is_some_and(|t| t.name == "JsonValue")
+            });
     let parses = split
         || !cx.parse_types.borrow().is_empty()
         || reached
@@ -5720,6 +5722,13 @@ fn page_web_native(native: &str) -> Option<&'static str> {
 /// Where the runtime ends in a unit and the written code starts: the close of the pragma region
 /// that keeps the runtime's uncalled helpers quiet.
 const RUNTIME_END: &str = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
+
+/// What a unit holds of the program itself: all of it behind the runtime's own text.
+#[must_use]
+pub fn written_for_program(unit: &str) -> &str {
+    unit.find(RUNTIME_END)
+        .map_or(unit, |at| &unit[at + RUNTIME_END.len()..])
+}
 
 /// The runtime function behind a native of an `in_binary` library — one whose natives live in
 /// loft's own binary (`[native] in_binary = true`, `native.rs`' table): the C runtime carries

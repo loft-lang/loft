@@ -64,6 +64,7 @@ pub fn trust(o: const Options) -> lil_registry_cache::Trust {
 
 pub struct Index {
   pub index: JsonValue,
+  pub raw: text = "",
   pub problem: text,
   pub fell_back: boolean,
   // Why its age stops an install, and the line to print about it.
@@ -83,25 +84,26 @@ fn flat_list_refusal(url: text) -> text {
 
 // The verified index.  `fall_back`: a command that only looks goes on with the copy here when the
 // registry cannot be asked; an install does not.
-pub fn load_index(o: const Options, fall_back: boolean) -> Index {
+pub fn load_index(o: const Options, fall_back: boolean, known_updated: text = "") -> Index {
   flat = flat_list_refusal(o.url);
   if flat != "" {
-    return Index { index: json_null(), problem: flat, fell_back: false, too_old: "", warning: "" };
+    return Index { index: json_null(), raw: "", problem: flat, fell_back: false, too_old: "", warning: "" };
   }
   dir = lil_registry_cache::cache_in(o.home);
   doc = lil_registry_cache::index_document(o.url);
   asked = lil_registry_cache::Asked { offline: o.offline, refresh: o.refresh, allow_stale: o.allow_stale, fall_back: fall_back };
-  got = lil_registry_cache::load(dir, doc, trust(o), asked);
+  got = lil_registry_cache::load(dir, doc, trust(o), asked, known_updated: known_updated);
   if got.problem != "" {
-    return Index { index: json_null(), problem: got.problem, fell_back: false, too_old: "", warning: "" };
+    return Index { index: json_null(), raw: "", problem: got.problem, fell_back: false, too_old: "", warning: "" };
   }
   age = lil_registry_cache::age_of(dir, doc, got, asked);
-  index = json_parse(text_from_bytes(got.content));
+  raw_text = text_from_bytes(got.content);
+  index = json_parse(raw_text);
   wrong = lil_release::index_problem(index);
   if wrong == "" {
     lil_trigger_map::refresh(dir, index, len(got.content), lil_release::Rules { running: o.running, prereleases: false });
   }
-  Index { index: index, problem: wrong, fell_back: got.fell_back, too_old: age.refusal, warning: age.warning }
+  Index { index: index, raw: raw_text, problem: wrong, fell_back: got.fell_back, too_old: age.refusal, warning: age.warning }
 }
 
 pub struct Feed {

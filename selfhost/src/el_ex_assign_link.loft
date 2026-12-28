@@ -697,3 +697,35 @@ pub fn write_arms(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
   held = el::cl(e, "OpRefIsNull", [ir::NdVar { n: view }]);
   ir::NdInsert { items: [el_ir::v_set(view, source), el_ir::v_if(held, empties, write_into(e, vars, LinkPlace { bound: false, ..p }, ir::NdVar { n: view }))] }
 }
+
+// The write of the value `x` to the local `v` (typed `prev_tp` before it), with what has to follow it: a text payload's mirror,
+// the null slot of a collection a link is taken of, and what the variable's calls join later.
+pub fn written_local(e: el::El, vars: el_vars::Vars, at: integer, op: text, v: integer, rhs: integer?, x: Ex, prev_tp: ir::TypeT, re_point: boolean, declaring: boolean, ended_bind: integer) -> Ex {
+  if !declaring && !e.first_pass && op == "=" {
+    tsnap = el_ex_tuple::snapshot_tuple_self_read(e, vars, v, prev_tp, x.code);
+    if tsnap != null {
+      return ex(tsnap!, ir::TyVoid);
+    }
+  }
+  if !e.first_pass && op == "=" && (x.code is NdNull) && (x.tp is TyVector) && !el_vars::is_unknown(x.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  set_node = if op == "=" && re_point { peel_place_ref_set(v, x.code) } else { el_ir::v_set(v, x.code) };
+  out_node = if !declaring { el_ex_place::text_payload_mirror(e, vars, v, set_node) } else { set_node };
+  if op == "=" && !e.first_pass && match e.p.nodes[rhs!] { SUnary { op: ao } => ao == "&", _ => false } && el_types::is_collection(el_types::base(el_types::peel_link(x.tp))) {
+    match el_ir::unspan(x.code) {
+      NdVar { n: lsrc } => {
+        lslot = el_ex_closure::null_local_slot(e, vars, lsrc);
+        if len(lslot) > 0 {
+          return ex(ir::NdInsert { items: lslot + [out_node] }, ir::TyVoid);
+        }
+      },
+      _ => {}
+    }
+  }
+  if len(vars.amp_present) > 0 && op == "=" && v >= 0 {
+    out_node = el_ex_tuple::finish_amp_present(e, vars, v, out_node);
+  }
+  el_ex_tuple::note_late_call_join(e, vars, op, v, ended_bind, at);
+  ex(out_node, ir::TyVoid)
+}

@@ -587,6 +587,12 @@ impl Parser {
                 }
                 if let Some(fit) = self.arm_fits_named_width(&true_type, &false_code, &false_type) {
                     false_type = fit;
+                } else if Self::misfits_named_width(&true_type, &false_type)
+                    || (named_width
+                        && matches!(false_type.base(), Type::Void)
+                        && !self.arms_of_statement_construct)
+                {
+                    self.refuse_misfit("else", &false_type, &true_type, &else_pos);
                 }
                 // loft#1540 — two functions join to the parameters BOTH declare `const`: the
                 // value is whichever arm ran, so the expression promises no more than either.
@@ -878,7 +884,7 @@ impl Parser {
         self.operand_fact = self.produced.clone().unwrap_or_default();
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
-        self.own_joined_call_arms(code, &result_tp);
+        self.own_joined_call_arms(code, &mut result_tp);
         result_tp
     }
 }

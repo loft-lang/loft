@@ -3,11 +3,14 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Claim an issue before fixing it, on the one channel every machine shares: the issue itself.
 
-    scripts/claim.py take N [--why TEXT] [--take-over]   claim an existing issue before starting
+    scripts/claim.py take N [--why TEXT] [--take-over]   claim an existing issue before starting;
+                                                          prints the other issues under its rules
     scripts/claim.py file --title T --body-file F [--label L …] [--why TEXT]
                                                           file a bug you found AND will fix now:
                                                           it is born claimed, so no other machine
-                                                          can pick it up in between
+                                                          can pick it up in between; the body
+                                                          names the rule it breaks in a `Rules:`
+                                                          line (scripts/issue_rules.py)
     scripts/claim.py release N [--why TEXT]              hand a claim back (work stopped, moved)
     scripts/claim.py check N                             who holds it, if anyone
     scripts/claim.py mine                                the open issues THIS checkout holds a
@@ -27,26 +30,65 @@ withdraws.  The `in-progress` label mirrors a live claim, and `make work` skips 
 A claim with no comment on the issue for STALE_HOURS can be taken over with `--take-over`; the
 take-over is written on the issue, so the old holder finds it.  An issue already labelled
 `fixed-pending-merge` is refused: its fix has landed on a branch.  Exit 0 = claimed / released /
-free, 1 = held by another stream (its claim is printed), 2 = could not ask.
+free, 1 = held by another stream (its claim is printed), 2 = could not ask, or a body to file
+names no rule.
+
+Every request is a plain one, `gh api repos/…`: an agent in the cloud reaches GitHub through a proxy
+that refuses GraphQL, which `gh issue`, `gh label` and `gh pr` use.
 """
 
 import argparse
+import concurrent.futures
 import datetime
 import json
 import os
 import socket
 import subprocess
 import sys
+import urllib.parse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import issue_rules  # noqa: E402
+
+ISSUES = "loft-lang/loft"
 STALE_HOURS = 48
 LABEL = "in-progress"
 
 
-def gh(*args, input_text=None):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True, input=input_text)
+def api(path, *args):
+    """The answer of one request, as text."""
+    r = subprocess.run(["gh", "api", path, *args], capture_output=True, text=True)
     if r.returncode != 0:
-        sys.exit(f"claim: gh {' '.join(args[:3])} failed: {r.stderr.strip()}")
+        print(f"claim: gh api {path} failed: {r.stderr.strip()}", file=sys.stderr)
+        sys.exit(2)
     return r.stdout
+
+
+def every(path):
+    """Every item of a list that comes in pages."""
+    return [json.loads(line) for line in api(path, "--paginate", "--jq", ".[]").splitlines() if line]
+
+
+def comment(args, body):
+    api(f"repos/{args.repo}/issues/{args.n}/comments", "-X", "POST", "-f", f"body={body}")
+
+
+def known_labels(repo, names):
+    """GitHub makes a label it does not know, so a misspelled one is refused here."""
+    known = {label["name"] for label in every(f"repos/{repo}/labels?per_page=100")}
+    for name in names:
+        if name not in known:
+            print(f"claim: no such label '{name}' in {repo}", file=sys.stderr)
+            sys.exit(2)
+
+
+def add_label(args):
+    api(f"repos/{args.repo}/issues/{args.n}/labels", "-X", "POST", "-f", f"labels[]={LABEL}")
+
+
+def drop_label(args, issue):
+    if LABEL in labels(issue):
+        api(f"repos/{args.repo}/issues/{args.n}/labels/{urllib.parse.quote(LABEL)}", "-X", "DELETE")
 
 
 def stream_name():
@@ -62,16 +104,29 @@ def when(stamp):
     return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
+def with_comments(repo, issue):
+    issue["comments"] = []
+    if issue["comments_count"]:
+        issue["comments"] = every(f"repos/{repo}/issues/{issue['number']}/comments?per_page=100")
+    return issue
+
+
+def shaped(raw):
+    """The fields used here, of an issue as GitHub answers it."""
+    issue = {key: raw[key] for key in ("number", "title", "state", "labels", "body", "created_at")}
+    issue["comments_count"] = raw["comments"]
+    return issue
+
+
 def read_issue(repo, n):
-    raw = gh("issue", "view", str(n), "--repo", repo, "--json", "state,labels,body,createdAt,comments")
-    return json.loads(raw)
+    return with_comments(repo, shaped(json.loads(api(f"repos/{repo}/issues/{n}"))))
 
 
 def events(issue):
     """Every claim / release on the issue, oldest first: (time, kind, stream, text)."""
     out = []
-    posts = [(issue["createdAt"], issue.get("body") or "")]
-    posts += [(c["createdAt"], c.get("body") or "") for c in issue.get("comments", [])]
+    posts = [(issue["created_at"], issue.get("body") or "")]
+    posts += [(c["created_at"], c.get("body") or "") for c in issue.get("comments", [])]
     for stamp, body in posts:
         for line in body.splitlines():
             line = line.strip()
@@ -94,7 +149,7 @@ def live_claims(issue):
 
 
 def last_activity(issue):
-    stamps = [when(issue["createdAt"])] + [when(c["createdAt"]) for c in issue.get("comments", [])]
+    stamps = [when(issue["created_at"])] + [when(c["created_at"]) for c in issue.get("comments", [])]
     return max(stamps)
 
 
@@ -104,8 +159,8 @@ def labels(issue):
 
 def take(args, me):
     issue = read_issue(args.repo, args.n)
-    if issue["state"] != "OPEN":
-        print(f"claim: #{args.n} is {issue['state'].lower()}")
+    if issue["state"] != "open":
+        print(f"claim: #{args.n} is {issue['state']}")
         return 1
     if "fixed-pending-merge" in labels(issue):
         print(f"claim: #{args.n} already has a fix on a branch (fixed-pending-merge) — join it, do not refix")
@@ -123,38 +178,53 @@ def take(args, me):
     note = ""
     if others:
         note = f" (taken over from {', '.join(s for s, _ in others)}: no activity for {STALE_HOURS}h+)"
-    gh("issue", "comment", str(args.n), "--repo", args.repo, "--body", f"claim: {me}{why}{note}")
-    gh("issue", "edit", str(args.n), "--repo", args.repo, "--add-label", LABEL)
+    comment(args, f"claim: {me}{why}{note}")
+    add_label(args)
     # Two streams claiming in the same minute both posted; the earliest live claim wins.
     after = live_claims(read_issue(args.repo, args.n))
     if after and after[0][0] != me and not args.take_over:
         winner = after[0][1][1]
-        gh("issue", "comment", str(args.n), "--repo", args.repo,
-           "--body", f"release: {me} — withdrawn, an earlier claim holds it")
+        comment(args, f"release: {me} — withdrawn, an earlier claim holds it")
         print(f"claim: lost the race to — {winner}")
         return 1
     print(f"claim: #{args.n} claimed by {me}")
+    if args.repo == ISSUES:
+        print("\n".join(set_under_its_rules(args)))
     return 0
 
 
+def set_under_its_rules(args):
+    """The issues to look at before the fix.  The claim stands, so no failure here undoes it."""
+    try:
+        return issue_rules.look(args.repo, args.n, most=4)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        return [f"  the issues under its rules were not read ({e}): python3 scripts/issue_rules.py --issue {args.n}"]
+
+
 def file_claimed(args, me):
-    body = open(args.body_file).read().rstrip() + "\n\n"
+    body = open(args.body_file, encoding="utf-8").read().rstrip() + "\n\n"
+    if args.repo == ISSUES and issue_rules.rules_of(body) is None:
+        print("claim: not filed: the body has no `Rules:` line.  End it with the rule the defect breaks\n"
+              "  (doc/claude/formal/), the main one first: `Rules: L-CapOwn, H-FreeTwice`; `Rules: none`\n"
+              "  where no rule states the behaviour, `Rules: not applicable` for CI, a tool or speed")
+        return 2
     why = f" — {args.why}" if args.why else " — found while working nearby; fixing it now"
     body += f"claim: {me}{why}\n"
-    cmd = ["issue", "create", "--repo", args.repo, "--title", args.title, "--body", body,
-           "--label", LABEL]
-    for l in args.label or []:
-        cmd += ["--label", l]
-    url = gh(*cmd).strip()
+    names = [LABEL, *(name for given in args.label or [] for name in given.split(","))]
+    known_labels(args.repo, names)
+    fields = [part for name in names for part in ("-f", f"labels[]={name}")]
+    url = api(f"repos/{args.repo}/issues", "-X", "POST", "-f", f"title={args.title}", "-f", f"body={body}",
+              *fields, "--jq", ".html_url").strip()
     print(f"claim: filed and claimed {url}")
     return 0
 
 
 def release(args, me):
     why = f" — {args.why}" if args.why else ""
-    gh("issue", "comment", str(args.n), "--repo", args.repo, "--body", f"release: {me}{why}")
-    if not [s for s, _ in live_claims(read_issue(args.repo, args.n)) if s != me]:
-        gh("issue", "edit", str(args.n), "--repo", args.repo, "--remove-label", LABEL)
+    comment(args, f"release: {me}{why}")
+    issue = read_issue(args.repo, args.n)
+    if not [s for s, _ in live_claims(issue) if s != me]:
+        drop_label(args, issue)
     print(f"claim: #{args.n} released by {me}")
     return 0
 
@@ -176,12 +246,13 @@ def mine(args, me):
     A claim's stream carries its branch, and a claim outlives the branch it was taken on, so
     "this checkout" is the `<host>/<checkout>` part alone."""
     here = me.split("@")[0]
-    raw = gh("issue", "list", "--repo", args.repo, "--state", "open", "--label", LABEL, "--limit", "200",
-             "--json", "number,title,labels,body,createdAt,comments")
+    found = every(f"repos/{args.repo}/issues?state=open&labels={urllib.parse.quote(LABEL)}&per_page=100")
+    waiting = [shaped(raw) for raw in found if "pull_request" not in raw]
+    waiting = [issue for issue in waiting if "fixed-pending-merge" not in labels(issue)]
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        issues = list(pool.map(lambda issue: with_comments(args.repo, issue), waiting))
     own, others = [], 0
-    for issue in json.loads(raw):
-        if any(label["name"] == "fixed-pending-merge" for label in issue["labels"]):
-            continue
+    for issue in issues:
         claims = live_claims(issue)
         if claims and claims[0][0].split("@")[0] == here:
             stream, (stamp, _) = claims[0]
@@ -202,7 +273,7 @@ def mine(args, me):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--repo", default="loft-lang/loft")
+    p.add_argument("--repo", default=ISSUES)
     sub = p.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("take")
     t.add_argument("n", type=int)

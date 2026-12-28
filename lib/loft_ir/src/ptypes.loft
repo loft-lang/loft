@@ -147,7 +147,7 @@ fn reach(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) {
 }
 
 // Every row a parse of `tp` reads written into the C runtime's parse table, once each; and the
-// `main_vector<T>` types told it, the first time.
+// `main_vector<T>` types and the layout of a JsonValue told it, the first time.
 pub fn prepare(ts: vector<ir::DbType>, tp: integer, told: vector<boolean>) {
   if !(told[0] ?? false) {
     for i in 0..len(ts) {
@@ -157,6 +157,8 @@ pub fn prepare(ts: vector<ir::DbType>, tp: integer, told: vector<boolean>) {
     }
     told[0] = true;
   }
+  // `@FR-D-Json`: a field of type `JsonValue` is filled from the text itself.
+  json_layout(ts, told);
   seen: vector<integer> = [];
   reach(ts, tp, seen);
   for t in seen {
@@ -350,7 +352,7 @@ fn record_row(ts: vector<ir::DbType>, tp: integer, fields: vector<ir::DbField>, 
       dkind += 128;
     }
     skip = f.name == "enum" || (f.other_indexes[0] ?? 0) == 65535;
-    crt::pfield_set(tp, i, f.name, f.content, f.position, f.nullable, skip, f.name == "type" && f.position == 0, dkind, di, dnum, ds, reference_target(ts, f) ?? 0, f.range);
+    crt::pfield_set(tp, i, f.name, f.content, f.position, (if f.nullable { 1 } else { 0 }) + (f.elem_null as integer) * 2, skip, f.name == "type" && f.position == 0, dkind, di, dnum, ds, reference_target(ts, f) ?? 0, f.range);
     if len(f.other_indexes) > 0 {
       gm = types::group_members(ts, tp, i);
       if gm != null && len(gm!) >= 6 {

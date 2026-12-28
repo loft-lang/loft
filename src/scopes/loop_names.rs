@@ -81,7 +81,7 @@ enum Split {
     PerBlock,
 }
 
-/// Whether a name was split.
+/// Whether the variables changed: a name was split, or a local got the type of its own bind.
 fn split_names(
     code: &mut Value,
     vars: &mut Function,
@@ -107,11 +107,13 @@ fn split_names(
     }
     let found = found.mentions;
     let mut split: Vec<(u16, Vec<u16>)> = Vec::new();
+    let mut retyped = false;
     let mut locals: Vec<u16> = found.keys().copied().collect();
     locals.sort_unstable();
     for g in locals {
         let mentions = &found[&g];
         let Some(scopes) = scopes_of(mentions) else {
+            retyped |= view_own_record(code, vars, g, mentions);
             continue;
         };
         let mut names = vec![g; mentions.len()];
@@ -169,7 +171,26 @@ fn split_names(
     for (g, locals) in &split {
         name_views(code, vars, *g, locals);
     }
-    !split.is_empty()
+    retyped || !split.is_empty()
+}
+
+/// An arm of a `parallel` block is a part of the body its variables were made for
+/// (`arm_bodies`), and the type of a fn local says which closure record the name's LAST bind
+/// built: with one name bound in two arms, a record of the other arm.  Here the local views the
+/// record its own last bind built, so that record has one release (`@FR-C-Arms`).
+fn view_own_record(code: &Value, vars: &mut Function, g: u16, mentions: &[Mention]) -> bool {
+    if !matches!(vars.tp(g).base(), Type::Function(..)) {
+        return false;
+    }
+    let last = mentions.iter().rfind(|m| m.binds);
+    if let Some(record) = last.and_then(|m| m.record)
+        && !vars.tp(g).depend().iter().any(|&d| names(code, d))
+    {
+        let tp = vars.tp(g).with_deps(&Deps::frame1(record));
+        vars.set_type(g, tp);
+        return true;
+    }
+    false
 }
 
 /// A variable whose type names `g` — an element handle, a view — views the one of `locals` that

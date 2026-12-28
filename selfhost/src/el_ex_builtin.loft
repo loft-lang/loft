@@ -19,6 +19,7 @@ use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_call;
+use el_ex_tuple;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 use el_ex_frame_release;
 use el_ex_substitute;
@@ -132,9 +133,19 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
     return init_code;
   }
   out_init = init_code;
+  // (A call's tuple answer lies in a `__tuple<…>` record: read out as the tuple it holds.)
+  boxed = match init_bare { TyReference { n: bn } => if bn >= 0 && starts_with(el::def(e, bn).name, "__tuple<") { bn } else { -1 }, _ => -1 };
+  if boxed >= 0 && acc is TyTuple {
+    held = [for ta in el::def(e, boxed).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
+    read = el_ex_tuple::unbox_tuple_dbref(e, vars, init_code, boxed, held);
+    if read != null {
+      out_init = read!.code;
+      init_bare = el_types::without_deps(read!.tp);
+    }
+  }
   if !el_types::is_unknown(acc) {
     if !el_types::is_equal(e, init_bare, acc) {
-      c = el_convert::convert(e, vars, init_code, init_bare, acc, false);
+      c = el_convert::convert(e, vars, out_init, init_bare, acc, false);
       if c == null {
         el::diag_error(e, at, "reduce: the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
         return null;

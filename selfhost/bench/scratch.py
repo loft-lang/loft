@@ -1812,6 +1812,8 @@ if __name__ == "__main__":
     # (`workflow-builds`), `tools-build.yml` each tool on its own (`tools`).
     if sys.argv[1:2] == ["entry"] and len(sys.argv) == 3 and sys.argv[2] in tools():
         print(tools()[sys.argv[2]]["source"])
+    elif sys.argv[1:] == ["libs"]:
+        print(" ".join(f"--lib {d}" for d in selfhost_lib_dirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))))
     elif sys.argv[1:] == ["workflow-builds"]:
         print(json.dumps(workflow_builds()))
     elif sys.argv[1:] == ["tools"]:

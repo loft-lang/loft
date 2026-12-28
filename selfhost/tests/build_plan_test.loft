@@ -5,7 +5,7 @@
 //
 // CHANNEL: the plan as it is read, the reason a step runs for, and, for the commands themselves, the
 // loft beside this program run in a project made here: its exit code, its words and the files it left.
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/process/src
 use lil_build_plan;
 use process;
 
@@ -128,8 +128,9 @@ fn test_a_green_run_is_kept_for_its_backend_script_and_inputs() {
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 struct Said { out: text, code: integer }
