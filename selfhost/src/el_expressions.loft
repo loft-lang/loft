@@ -1886,7 +1886,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       e.b.data.definitions[e.context].returned = [el_types::with_deps(p1_ret, p1_deps)];
     }
     p1buf = el_ex_return::return_buffer(e, vars);
-    if p1buf >= 0 {
+    if p1buf >= 0 && !mat_tail {
       p1bound = el_ex_return::bind_tail_call(e, vars, code, p1buf);
       if p1bound != null {
         code = p1bound!;
