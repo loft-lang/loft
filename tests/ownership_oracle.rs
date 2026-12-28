@@ -540,7 +540,9 @@ fn findings_name_the_programs_terms() {
         );
     }
     assert!(
-        lines.iter().any(|l| l.contains("the `P {…}` literal at line 5")),
+        lines
+            .iter()
+            .any(|l| l.contains("the `P {…}` literal at line 5")),
         "no finding names the fallback's literal: {lines:?}"
     );
     let raw = terms_findings(&[("LOFT_STORE_EXPLAIN_ALL", "1")]);
