@@ -721,6 +721,15 @@ pub fn unbox_cursor(e: el::El, vars: el_vars::Vars, td: integer, elem: ir::Node,
   cw
 }
 
+// Is a tuple inside a stored tuple read whole as a value: its members, at any depth, plain scalars,
+// texts and function values?
+fn nested_reads_as_value(t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyTuple { elems } => len([for m in elems if !(el_convert::plain_scalar(el_types::base(m)) || el_types::base(m) is TyText || m is TyFunction || nested_reads_as_value(m)) { 1 }]) == 0,
+    _ => false
+  }
+}
+
 // `Parser::unbox_tuple_from_dbref` for an element of a vector of tuples bound to a local
 // (`y = v[1]`): the element held in a `__ref_N` borrowing the vector (never freed), each member
 // read at its field's position into the stack tuple ("tuple_unbox").  The local keeps the read's
@@ -768,7 +777,12 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     !(t is TyOptional) && ((tb is TyVector && el_ex_vector::append_row(e, match tb { TyVector { inner: uvi } => uvi, _ => ir::TyVoid }) >= 0) || el_convert::struct_enum(tb))
   };
   // (A plain-struct record member is copied into a `__ref_p2_N` of the bind's own, below.)
-  if root < 0 || len([for um in elems if !(flat(um) || um is TyFunction || plain_struct_member(e, um) || heap_unbox(um) || match el_types::base(um) { TyTuple { elems: une } => len([for un in une if !flat(un) { 1 }]) == 0, _ => false }) { um }]) > 0 {
+  // (Read as it stands in the element, the bind would take the element's address for its value.)
+  if root >= 0 && !e.first_pass && len([for nm in elems if (el_types::base(nm) is TyTuple) && !nested_reads_as_value(nm) { 1 }]) > 0 {
+    el::refuse(e, "a tuple element bound to a local, with a list or a record in a tuple inside it (loft#3386)");
+    return null;
+  }
+  if root < 0 || len([for um in elems if !(flat(um) || um is TyFunction || plain_struct_member(e, um) || heap_unbox(um) || nested_reads_as_value(um)) { um }]) > 0 {
     return null;
   }
   if td < 0 {
@@ -788,6 +802,14 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         itd = el_types::tuple_def_of(e, ine);
         if itd < 0 {
           return null;
+        }
+        if len([for im in ine if !flat(im) { 1 }]) > 0 {
+          ng = field_get(e, td, um2#index, ir::NdVar { n: tmp });
+          if ng == null {
+            return null;
+          }
+          items += [untag_nested_tuple_read(e, vars, ng!, ine, [tmp])];
+          continue;
         }
         base_pos = field_position(e, td, "_{um2#index}");
         inner: vector<ir::Node> = [];

@@ -860,8 +860,9 @@ fn unboxed_item(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 }
 
 // The `___fn_ref_tmp_N` a function value that is no local takes on the first pass, as an item of
-// a vector literal and as a member of a tuple item.
-fn mint_function_items(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) {
+// a vector literal and as a member of a tuple item; a tuple inside that item (`nested`) takes its
+// own on the second.
+fn mint_function_items(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, nested: boolean = false) {
   t = el_types::base(tp);
   if t is TyFunction {
     if !(el_ir::unspan(code) is NdVar) {
@@ -869,11 +870,14 @@ fn mint_function_items(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) {
     }
     return;
   }
+  if nested && t is TyTuple {
+    return;
+  }
   members = match t { TyTuple { elems } => elems, _ => [] };
   parts = match el_ir::unspan(code) { NdTuple { items } => items, _ => [] };
   if len(members) == len(parts) {
     for m in members {
-      mint_function_items(vars, parts[m#index]!, m);
+      mint_function_items(vars, parts[m#index]!, m, nested: true);
     }
   }
 }

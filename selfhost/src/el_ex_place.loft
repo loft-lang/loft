@@ -327,6 +327,19 @@ fn peel_bang_place(e: el::El, p: Ex) -> Ex {
   ex(code, tp)
 }
 
+// The `__ref_N` an element of a vector of tuples is read through (`unbox_tuple_from_dbref`): the
+// place is parsed as that read ahead of the value, and leaves the name declared on both passes.
+fn element_read_ref(e: el::El, vars: el_vars::Vars, tp: ir::TypeT, elem: ir::Node) {
+  members = match el_types::base(tp) { TyTuple { elems } => elems, _ => return };
+  td = el_types::tuple_def_of(e, [for m in members { el_types::without_deps(m) }]);
+  if td < 0 || el_types::is_open_instance(e, td) {
+    return;
+  }
+  root = place_root(e, elem);
+  held = el_vars::work_ref(vars, ir::TyReference { n: td, dep: if root >= 0 { [root] } else { [] } });
+  el_vars::set_skip_free(vars, held, "unbox_tuple_from_dbref_p2");
+}
+
 #long "inherited"
 fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: integer, rhs: integer) -> Ex {
   // `@FR-E-Asgn-Discharge` (loft#1214): `h?[k] = v` peels the `?` discharge on the subscript's
@@ -609,6 +622,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       _ => []
     };
     if len(velems) > 0 {
+      element_read_ref(e, vars, p.tp, peeled_vec_elem);
       vx = el_ex_assign::expression(e, vars, rhs);
       if e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
