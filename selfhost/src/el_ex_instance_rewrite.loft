@@ -328,7 +328,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
         match el_ir::unspan(a2[0]!) {
           NdVar { n: rpv } => {
             match el_types::base(el_vars::tp(vars, rpv)) {
-              TyVector { inner: rpin } => {
+              TyVector { inner: rpin } => if !el_types::names_type_var(e, rpin) {
                 rperow = el_schema::content_type(e, el_types::without_deps(rpin));
                 rpvrow = if rperow >= 0 { el_schema::vector_type(e, rperow) } else { -1 };
                 if rpvrow >= 0 {
@@ -345,7 +345,9 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
         match el_ir::unspan(a2[0]!) {
           NdVar { n: nrv } => {
             match el_types::base(el_vars::tp(vars, nrv)) {
-              TyVector { inner: nrin } => {
+              // (An element that still names a type variable waits for the round that binds it:
+              // a row written now would stay, and be a half-bound element's.)
+              TyVector { inner: nrin } => if !el_types::names_type_var(e, nrin) {
                 match el_types::base(nrin) {
                   TyTuple { elems: nrte } => {
                     nrtd = el_types::tuple_def_of(e, [for nm0 in nrte { el_types::without_deps(nm0) }]);
@@ -394,7 +396,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
         match el_ir::unspan(a2[0]!) {
           NdVar { n: gpv } => {
             match el_types::base(el_vars::tp(vars, gpv)) {
-              TyVector { inner: gpin } => {
+              TyVector { inner: gpin } => if !el_types::names_type_var(e, gpin) {
                 match el_types::base(gpin) {
                   TyTuple { elems: gpte } => {
                     gptd = el_types::tuple_def_of(e, [for gm in gpte { el_types::without_deps(gm) }]);
