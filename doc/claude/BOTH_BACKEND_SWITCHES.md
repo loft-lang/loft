@@ -538,6 +538,11 @@ null-init reads none (`@FR-B-Scope`, `scopes::branches::find_first_ref_vars`), w
 **`LOFT_NO_VECTOR_PREINIT_ANY_DEP=1`** refuses it until its deps are in scope, so the local is
 homed in the first arm and the binds after the `if` name a fresh variable no path bound.  Guards
 `loft-suite/rules/binding/B-Scope/a-vector-first-bound-in-a-join-and-rebound-from-itself-is-one-local.loft`.
+Every other store-backed local is pre-inited there whatever its deps too: a borrowed local's
+null-init writes the null sentinel.  **`LOFT_NO_PREINIT_ANY_DEP=1`** holds it back until its deps
+are in scope, so an `else if` arm writes the null of a match subject the end releases on every
+path (`@FR-H-FreeNull`, loft#3313).  The static checker names it (`store-unwritten-free`).  Guards
+`loft-suite/rules/heap/H-FreeNull/3313-a-subject-an-else-arm-binds-is-null-on-the-other-paths.loft`.
 A capture's type inside a lambda keeps its shape and no deps: the enclosing function's dep
 numbers name unrelated locals of the lambda (`@FR-L-CapScalar`, `@FR-L-CapHeap`;
 `Parser::enter_capture_scope`).  **`LOFT_NO_CAPTURE_DEP_STRIP=1`** keeps them; no emitted

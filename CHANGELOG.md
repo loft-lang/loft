@@ -888,6 +888,10 @@ followed by a new value for `x`, or by an early `return`, stopped with "a store 
 **A local bound to `find(1) ?? find(2)!` owns the record.**  A new value for the local stopped with "a store was freed
 twice"; with the default `find(2)`, without the `!`, it was right (#3295).
 
+**A `match` on a call, in one arm of an `if` or a `match`, leaves the other arms alone.**  Where the matched value came
+out of a local that the same arm gave a new value (`match last(at.ops) { Run { parts } => { at = parts[0]; } … }`), a
+run through another arm could crash the interpreter, or stop it with "a store was freed twice" (#3313).
+
 **In a loop, a nullable local owns the record that an arm of its `if` builds.**  With `x: R? = if c { R { id: 1 } }
 else { find(2) }`, binding `x` that way a second time stopped with "a store was freed twice".  Where the record has an
 `operator drop`, the loop kept the memory of the replaced record on every pass (#3293).
