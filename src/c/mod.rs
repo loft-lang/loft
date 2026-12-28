@@ -2323,10 +2323,16 @@ impl Cx<'_> {
     /// Does the unit that writes `caller` see `callee`'s body?  Always, but in a split build,
     /// whose units are compiled apart: there only a callee of the caller's own file.  A twin or
     /// a rewrite that reads what the callee's body does is taken only where this holds, so a
-    /// unit's text never depends on another file's bodies (@PLN249 B8).
+    /// unit's text never depends on another file's bodies (@PLN249 B8).  A function each unit
+    /// holds a copy of (`split_file`), such as a generic's instance, stands in units that have no
+    /// body of its own file's functions: it sees only the bodies copied along with it.
     pub(crate) fn body_seen(&self, site: u32, target: u32) -> bool {
-        !self.split_units.get()
-            || self.data.def(site).position.file == self.data.def(target).position.file
+        if !self.split_units.get() {
+            return true;
+        }
+        let copied = |d: u32| split_file(self.data, d) == Some(SPLIT_COPY);
+        self.data.def(site).position.file == self.data.def(target).position.file
+            && (!copied(site) || copied(target))
     }
 
     /// `@FR-Fact-Twin` — register writer twin `key` for emission with this unit.
