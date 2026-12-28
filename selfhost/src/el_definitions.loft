@@ -1681,7 +1681,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // loft#938; `buffered_payload`); a nullable vector's delivery is not carried: refused by name.
     if e.first_pass && takes_buffer {
       d = e.context;
-      if swept < 0 {
+      // (The header sweep reserves none for a result whose type is declared further down: the body
+      // sweep does, so a caller read after this body hands its buffer over on this pass too.)
+      if swept < 0 || el_ex_base::attr_nr(el::def(e, d), "__retbuf") < 0 {
         a = el::attribute("__retbuf", el_types::without_deps(rp));
         a.hidden = true;
         a.name_made = true;
