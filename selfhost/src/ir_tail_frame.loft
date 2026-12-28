@@ -84,7 +84,7 @@ pub fn admit_frame_detail(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
     for p in params {
       i = p#index;
       tp = var_type(f, p);
-      if is_scalar(tp) {
+      if own::is_scalar(tp) {
         continue;
       }
       arg = call[i];
@@ -126,37 +126,9 @@ fn var_type(f: ir::Function, v: integer) -> ir::TypeT {
   if x == null { ir::TyVoid } else { x.type_def[0] ?? ir::TyVoid }
 }
 
-// `data::is_scalar`
-pub fn is_scalar(t: ir::TypeT) -> boolean {
-  match cgen_types::base(t) {
-    TyInteger => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyBoolean => true,
-    TyEnum { is_ref } => !is_ref,
-    _ => false
-  }
-}
-
-// `data::is_dbref` (of a type as it stands)
-pub fn is_dbref(t: ir::TypeT) -> boolean {
-  match t {
-    TyReference => true,
-    TyVector => true,
-    TySorted => true,
-    TyIndex => true,
-    TyHash => true,
-    TyRadix => true,
-    TyTrie => true,
-    TyEnum { is_ref } => is_ref,
-    _ => false
-  }
-}
-
 // `data::is_dbref_slot`
 pub fn is_dbref_slot(t: ir::TypeT) -> boolean {
-  is_dbref(t) || t is TyIterator
+  own::is_dbref(t) || t is TyIterator
 }
 
 // `admit_frame_clause`: "" when the frame can be reused by a jump, else the clause refusing it: the
@@ -192,7 +164,7 @@ pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
     for p in params {
       i = p#index;
       tp = var_type(f, p);
-      if is_scalar(tp) {
+      if own::is_scalar(tp) {
         continue;
       }
       arg = call[i];
@@ -231,7 +203,7 @@ pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
 }
 
 fn by_value(t: ir::TypeT) -> boolean {
-  is_scalar(t) || is_dbref(cgen_types::base(t))
+  own::is_scalar(t) || own::is_dbref(cgen_types::base(t))
 }
 
 fn blocked(n: ir::Node) -> boolean {

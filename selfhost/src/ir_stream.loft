@@ -10,11 +10,11 @@
 // can break out).  `LOFT_NO_STREAM=1` keeps every vector; `LOFT_TRACE_STREAM=1` names each walk.
 
 use ir;
+use own;
 use scope_fn;
 use scope;
 use lower;
 use ir_pass_tree;
-use ir_tail_frame;
 use scope_move_elide;
 
 COMPREHENSION = "Vector comprehension";
@@ -492,7 +492,7 @@ fn walk_not_local(b: ir::Bundle, ops: Ops, f: ir::Function, body: vector<ir::Nod
       }
       continue;
     }
-    if !ir_tail_frame::is_scalar(scope_fn::tp(f, x)) {
+    if !own::is_scalar(scope_fn::tp(f, x)) {
       return "the walk names a variable that is not a scalar";
     }
     if set.contains(x) {
@@ -800,7 +800,7 @@ fn walker_param(b: ir::Bundle, fnr: integer, why: &text) -> integer {
   why = "no parameter is a vector of scalars";
   for a in def.attributes {
     p = a#index;
-    scalar_vector = match scope_fn::base(a.typedef[0]!) { TyVector { inner } => ir_tail_frame::is_scalar(inner), _ => false };
+    scalar_vector = match scope_fn::base(a.typedef[0]!) { TyVector { inner } => own::is_scalar(inner), _ => false };
     if !scalar_vector {
       continue;
     }
@@ -1079,7 +1079,7 @@ fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vec
   in_place: vector<integer> = [];
   for a in args {
     x = a#index;
-    if x == p || ir_tail_frame::is_scalar(scope_fn::tp(callee, x)) {
+    if x == p || own::is_scalar(scope_fn::tp(callee, x)) {
       continue;
     }
     assigned = sets_var(def.code[0]!, x);

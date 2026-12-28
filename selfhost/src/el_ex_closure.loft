@@ -24,6 +24,7 @@ use el_definitions;
 use el_dispatch;
 use el_trace;
 use own;
+use borrow_reach;
 use binds;
 use el_ex_place;
 use el_ex_object;
@@ -467,7 +468,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         viewed: vector<text> = [];
         // `own::viewed_values` reads a loop variable off the variables themselves.
         el_vars::mark_loop_vars(vars, vars.vars);
-        droppable = [for x in vars.vars { opt_vr_leaves::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
+        reach = borrow_reach::borrow_reach(vars.vars, [for rc in raw_caps { el_vars::program_var(vars, rc) }]);
+        droppable = [for x in vars.vars { reach[x#index]! && opt_vr_leaves::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
         for rc in raw_caps {
           rv = el_vars::program_var(vars, rc);
           if rv >= 0 && !vars.vars[rv].argument {

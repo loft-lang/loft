@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Which variables a chain of borrows can come by, for a caller that has to know a dear fact of each.
+// Part of the scope & lifetime tracker (`@I60`).
 use ir;
 use own;
 

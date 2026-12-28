@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**An `operator drop` runs earlier for a call's answer that no name holds.**  In `if c { r = shelf(1).v[0]!; … }`
+nothing names the shelf itself, and its hooks ran when the function ended.  They now run at the block's `}`,
+in a loop at the end of each pass, and for `for x in shelf(1).v[0]!.l { … }` once the walk is done.  Each hook
+still runs once.  To keep the answer longer, give it a name outside the block: `s = shelf(1);` (#3288).
+
 **A file is not made beside one that differs only in case, under `#cwd` too.**  With `Kept.txt` in the
 working directory, writing `kept.TXT` made a second file on Linux, and would have written over the
 first on Windows.  It answers `FileResult.Other` and says which name is there, as it already did for

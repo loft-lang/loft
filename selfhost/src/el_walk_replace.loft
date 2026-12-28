@@ -605,7 +605,7 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
     if !live_function(e, d) {
       continue;
     }
-    def = el::def(e, d);
+    def = &e.b.data.definitions[d]!;
     links = el_walk_places::collect_local_links(e, def.variables, def.code[0]!);
     wi = records_of(e, d);
     if wi >= 0 {
@@ -653,8 +653,8 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
       if !live_function(e, d) {
         continue;
       }
-      def = el::def(e, d);
-      code = def.code[0]!;
+      def = &e.b.data.definitions[d]!;
+      code = &def.code[0]!;
       fn_envs += [FnCallMeta {
         d: d,
         links: links_for(fn_links, d),
@@ -3519,7 +3519,7 @@ fn report_walk_replace_cross_args(e: el::El, replaced: vector<ReplacedFn>, refus
     if !live_function(e, d) {
       continue;
     }
-    def = el::def(e, d);
+    def = &e.b.data.definitions[d]!;
     fn_binds += [FnLocalBinds { d: d, binds: local_binds(e, def.variables, def.code[0]!) }];
   }
   rounds = 0;

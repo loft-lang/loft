@@ -2655,7 +2655,7 @@ pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_
         }
         if base_d >= 0 && off >= 0 {
           for fa in el::def(e, base_d).attributes {
-            if !fa.hidden && field_position(e, base_d, fa.name) == off && fa.value_const {
+            if fa.value_const && !fa.hidden && field_position(e, base_d, fa.name) == off {
               if el::def(e, base_d).name.starts_with("__closure_") {
                 return "closure:{fa.name}";
               }

@@ -1751,6 +1751,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         built = merge_join_params(e, vars, code, []);
         if_copied = built != null;
       }
+      // (…and a join of a nullable local and a parameter, `if sub != null { sub } else { n }`: no
+      // one borrow names both, so each arm is copied where it is present.)
+      if built == null && !was_null_tail && result is TyOptional && body_tail(code) is NdIf {
+        built = el_materialize::materialize_if_tail(e, vars, code, rb, result, mixed: true);
+        if_copied = built != null;
+      }
       // (`RetPromotion::Bind` with `substitute`: where no arm took the buffer — an earlier exit
       // had it, or the arm calls a function the first pass had not read — the first arm's call
       // builds into it; the other arms' calls keep their own work refs, `SkipJoinArm`.)
@@ -3526,6 +3532,11 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       }
       nulls.sort_by(fn(x: el_ex_assign::InlineNull) -> integer { -(x.at * 65536 + x.r) });
       for x in nulls {
+        homed = el_read_values::declared_in_its_block(e, vars, bl.operators, x.r);
+        if len(homed) > 0 {
+          bl.operators = homed;
+          continue;
+        }
         ops: vector<ir::Node> = [];
         for op in bl.operators {
           if op#index == x.at {
