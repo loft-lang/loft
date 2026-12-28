@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""claim.py and work-issues.sh against a tracker kept in a file.
+"""claim.py, issue_rules.py and work-issues.sh against a tracker kept in a file.
 
-The `gh` they find answers `gh api repos/…` and refuses everything else: an agent in the cloud
+The `gh` they find answers a plain `gh api` request and refuses everything else: an agent in the cloud
 reaches GitHub through a proxy that refuses GraphQL, which `gh issue`, `gh label` and `gh pr` use.
 
     scripts/claim_test.py
@@ -22,7 +22,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 GH = '''#!/usr/bin/env python3
 import json, os, re, sys, urllib.parse
 args = sys.argv[1:]
-if args[:1] != ["api"] or not args[1].startswith("repos/"):
+if args[:1] != ["api"] or not args[1].startswith(("repos/", "search/issues")):
     sys.exit("refused, not a plain request: gh " + " ".join(args))
 path, rest = args[1], args[2:]
 store = os.environ["TRACKER"]
@@ -40,7 +40,10 @@ tail = path.partition("loft-lang/loft/")[2]
 stamp = "2026-01-02T00:00:%02dZ" % len(db["log"])
 def save(): json.dump(db, open(store, "w", encoding="utf-8"))
 def names(i): return [l["name"] for l in i["labels"]]
-if m := re.fullmatch(r"issues/(\\d+)(/.*)?", tail):
+if path == "search/issues":
+    if "closed" not in db: sys.exit("no answer")
+    out = {"items": db["closed"]}
+elif m := re.fullmatch(r"issues/(\\d+)(/.*)?", tail):
     issue, sub = next(i for i in db["issues"] if i["number"] == int(m[1])), m[2]
     if method == "GET" and not sub: out = issue
     elif method == "GET": out = db["comments"].get(m[1], [])
@@ -91,7 +94,7 @@ def main():
         store = tmp / "tracker.json"
         start = json.dumps({
             "log": [], "comments": {}, "labels": ["bug", "sev:low", "sev:high", "in-progress", "next-release"],
-            "issues": [issue(1, "low one", ["bug", "sev:low"]), issue(2, "high one", ["bug", "sev:high"]),
+            "issues": [issue(1, "low one", ["bug", "sev:low"], "Rules: B-Copy, H-FreeTwice\n"), issue(2, "high one", ["bug", "sev:high"], "Rules: B-Copy\n"),
                        issue(3, "a request", ["bug"], pull_request={}), issue(4, "parked", ["next-release"]),
                        issue(5, "held", ["in-progress"], "claim: far/away@b — first")]})
         store.write_text(start, encoding="utf-8")
@@ -109,6 +112,15 @@ def main():
         tracker = lambda: json.loads(store.read_text(encoding="utf-8"))
         expect("a free issue", run("claim.py", "check", "1"), 0, "free")
         expect("a claim", run("claim.py", "take", "1", "--why", "why"), 0, "claimed by here/x@y")
+        expect("a claim stands without the set under its rules", run("claim.py", "take", "2"), 0, "claimed by", "--issue 2")
+        run("claim.py", "release", "2")
+        db = tracker()
+        db["closed"] = [issue(9, "cured one", ["bug"], "breaks (`B-Copy`)", state="closed", closed_at="2999-01-01T00:00:00Z")]
+        store.write_text(json.dumps(db), encoding="utf-8")
+        for script in ("claim.py", "take", "1"), ("issue_rules.py", "--issue", "1"):
+            expect("the set under its rules", run(*script), 0,
+                   "B-Copy (binding): 1 other open, 1 cured", "#2  high one", "#9  cured one", "sites B-Copy")
+        expect("the rules of the open issues", run("issue_rules.py"), 0, "#5  held")
         expect("its holder", run("claim.py", "check", "1"), 0, "this stream")
         expect("a held issue", run("claim.py", "take", "5"), 1, "held", "far/away@b")
         expect("the list of claims", run("claim.py", "mine"), 0, "#1 ", "another stream, no fix pushed: 1")
@@ -117,9 +129,12 @@ def main():
         text = tmp / "body.md"
         text.write_text("@the text\n", encoding="utf-8")
         before = tracker()["log"]
+        expect("a body that names no rule", run("claim.py", "file", "--title", "t", "--body-file", str(text)),
+               2, "no `Rules:` line")
+        text.write_text("@the text\n\nRules: none\n", encoding="utf-8")
         expect("a misspelled label", run("claim.py", "file", "--title", "t", "--body-file", str(text), "--label", "bgu"),
                2, "no such label 'bgu'")
-        assert tracker()["log"] == before, "nothing is filed with a misspelled label"
+        assert tracker()["log"] == before, "nothing is filed without a rule or with a misspelled label"
         expect("a filed issue", run("claim.py", "file", "--title", "t", "--body-file", str(text), "--label", "bug"),
                0, "example.invalid/100")
         filed = tracker()["issues"][-1]

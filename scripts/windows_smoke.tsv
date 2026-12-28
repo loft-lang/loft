@@ -238,6 +238,8 @@ scripts/ready_state.py	--help
 scripts/ready_state_test.py	--help
 scripts/changed_cells.py	--help
 scripts/changed_cells_test.py	--help
+scripts/issue_rules.py	--help
+scripts/issue_rules_test.py	--help
 scripts/ready_round.py	--help
 scripts/ready_round_test.py	--help
 scripts/reason_census.py	--missing

@@ -3,11 +3,14 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Claim an issue before fixing it, on the one channel every machine shares: the issue itself.
 
-    scripts/claim.py take N [--why TEXT] [--take-over]   claim an existing issue before starting
+    scripts/claim.py take N [--why TEXT] [--take-over]   claim an existing issue before starting;
+                                                          prints the other issues under its rules
     scripts/claim.py file --title T --body-file F [--label L …] [--why TEXT]
                                                           file a bug you found AND will fix now:
                                                           it is born claimed, so no other machine
-                                                          can pick it up in between
+                                                          can pick it up in between; the body
+                                                          names the rule it breaks in a `Rules:`
+                                                          line (scripts/issue_rules.py)
     scripts/claim.py release N [--why TEXT]              hand a claim back (work stopped, moved)
     scripts/claim.py check N                             who holds it, if anyone
     scripts/claim.py mine                                the open issues THIS checkout holds a
@@ -27,7 +30,8 @@ withdraws.  The `in-progress` label mirrors a live claim, and `make work` skips 
 A claim with no comment on the issue for STALE_HOURS can be taken over with `--take-over`; the
 take-over is written on the issue, so the old holder finds it.  An issue already labelled
 `fixed-pending-merge` is refused: its fix has landed on a branch.  Exit 0 = claimed / released /
-free, 1 = held by another stream (its claim is printed), 2 = could not ask.
+free, 1 = held by another stream (its claim is printed), 2 = could not ask, or a body to file
+names no rule.
 
 Every request is a plain one, `gh api repos/…`: an agent in the cloud reaches GitHub through a proxy
 that refuses GraphQL, which `gh issue`, `gh label` and `gh pr` use.
@@ -43,6 +47,10 @@ import subprocess
 import sys
 import urllib.parse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import issue_rules  # noqa: E402
+
+ISSUES = "loft-lang/loft"
 STALE_HOURS = 48
 LABEL = "in-progress"
 
@@ -180,11 +188,26 @@ def take(args, me):
         print(f"claim: lost the race to — {winner}")
         return 1
     print(f"claim: #{args.n} claimed by {me}")
+    if args.repo == ISSUES:
+        print("\n".join(set_under_its_rules(args)))
     return 0
+
+
+def set_under_its_rules(args):
+    """The issues to look at before the fix.  The claim stands, so no failure here undoes it."""
+    try:
+        return issue_rules.look(args.repo, args.n, most=4)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        return [f"  the issues under its rules were not read ({e}): python3 scripts/issue_rules.py --issue {args.n}"]
 
 
 def file_claimed(args, me):
     body = open(args.body_file, encoding="utf-8").read().rstrip() + "\n\n"
+    if args.repo == ISSUES and issue_rules.rules_of(body) is None:
+        print("claim: not filed: the body has no `Rules:` line.  End it with the rule the defect breaks\n"
+              "  (doc/claude/formal/), the main one first: `Rules: L-CapOwn, H-FreeTwice`; `Rules: none`\n"
+              "  where no rule states the behaviour, `Rules: not applicable` for CI, a tool or speed")
+        return 2
     why = f" — {args.why}" if args.why else " — found while working nearby; fixing it now"
     body += f"claim: {me}{why}\n"
     names = [LABEL, *(name for given in args.label or [] for name in given.split(","))]
@@ -250,7 +273,7 @@ def mine(args, me):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--repo", default="loft-lang/loft")
+    p.add_argument("--repo", default=ISSUES)
     sub = p.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("take")
     t.add_argument("n", type=int)
