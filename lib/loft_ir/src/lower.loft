@@ -1539,7 +1539,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
   } else if name == "OpSetTextAppend" {
     value(l, b, args[0]!, KRef);
     value(l, b, args[2]!, KText);
-    emit(l, AppendFieldText, KText, literal(l, args[1]!), if args[3]! is NdBoolean { b: rel } && rel { 1 } else { 0 });
+    emit(l, AppendFieldText, KText, literal(l, args[1]!), match args[3]! { NdBoolean { b: rel } if rel => 1, _ => 0 });
   } else if name == "OpSetInt" || name == "OpSetText" || name == "OpSetTextReplace" {
     value(l, b, args[0]!, KRef);
     fld = literal(l, args[1]!);

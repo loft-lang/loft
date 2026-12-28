@@ -5704,60 +5704,6 @@ use a separate collection or add after the loop"
         );
     }
 
-    /// `@FR-E-Left` — `place = value` reduces the PLACE first.  A record value is lowered
-    /// with its place after it (`OpCopyRecord(value, place)`), and the in-place literal
-    /// re-derives the place once per field, so a value that writes a variable the place reads
-    /// (`v[j] = It { n: bump(j) }`, `bump(i: &integer)`) moved the place mid-assignment: the
-    /// fields landed in two elements.  Such a variable is read into a temporary before the
-    /// statement and the place reads the temporary; every other assignment is untouched.
-    fn fix_place_before_value(&mut self, code: &mut Value, to: &Value) {
-        if !matches!(to.unspan(), Value::Call(..)) || self.first_pass {
-            return;
-        }
-        let mut read: Vec<u16> = Vec::new();
-        to.any_node(&mut |n| {
-            if let Value::Var(x) = n.unspan()
-                && !read.contains(x)
-            {
-                read.push(*x);
-            }
-            false
-        });
-        let create_stack = self.data.def_nr("OpCreateStack");
-        let written = |x: u16, code: &Value| {
-            code.any_node(&mut |n| match n.unspan() {
-                Value::Set(y, _) => *y == x,
-                Value::Call(d, a) => {
-                    *d == create_stack
-                        && matches!(a.first().map(Value::unspan), Some(Value::Var(y)) if *y == x)
-                }
-                _ => false,
-            })
-        };
-        let mut fixed = to.clone();
-        let mut prefix = Vec::new();
-        for x in read {
-            // A variable the PLACE writes itself — a `??` temp inside an index — is the
-            // place's own work, defined there, not a value moving the place.
-            if !matches!(self.vars.tp(x).base(), Type::Integer(_) | Type::Character)
-                || !written(x, code)
-                || written(x, to)
-            {
-                continue;
-            }
-            let tp = self.vars.tp(x).clone();
-            let t = self.create_unique("__place_ix", &tp);
-            super::closures::replace_var(&mut fixed, x, &Value::Var(t));
-            prefix.push(Value::Set(t, Box::new(Value::Var(x))));
-        }
-        if prefix.is_empty() {
-            return;
-        }
-        replace_subtree(code, to, &fixed);
-        prefix.push(std::mem::replace(code, Value::Null));
-        *code = Value::Insert(prefix);
-    }
-
     #[allow(clippy::too_many_arguments)] // the inner fn's parameter list, forwarded
     pub(crate) fn parse_assign_op(
         &mut self,
@@ -5926,9 +5872,7 @@ use a separate collection or add after the loop"
             target
         };
         let counted = counted && target != u16::MAX;
-        if op == "=" {
-            self.fix_place_before_value(code, to);
-        }
+        self.fix_place_before_value(code, to);
         self.prefix_tuple_snapshot(code, outer_snapshot);
         if let Some(held) = self.held_record.take() {
             let bind = std::mem::replace(code, Value::Null);
@@ -7721,10 +7665,11 @@ use a separate collection or add after the loop"
                 amp_unlowered = false;
                 self.bind_text_link_kind(var_nr, true);
                 *code = eref;
+                // The link says what the place holds, its `?` included (`@FR-N-Shape`).
                 let text = if let Type::RefVar(inner) = s_type.base() {
-                    inner.base().clone()
+                    inner.as_ref().clone()
                 } else {
-                    s_type.base().clone()
+                    s_type.clone()
                 };
                 s_type = Type::RefVar(Box::new(text));
             } else if let Some(eref) = heap_ref {
@@ -9611,16 +9556,17 @@ use a separate collection or add after the loop"
             && is_boxed_text_lhs
             && let Some(cell) = self.extract_boxed_var_from_lhs(to)
         {
-            let work = self.vars.work_text(&mut self.lexer);
-            *code = Value::Insert(vec![
+            let work = self.vars.work_text_of(f_type, &mut self.lexer);
+            let mut ls = vec![
                 self.cl("OpClearText", &[Value::Var(work)]),
                 self.cl("OpAppendText", &[Value::Var(work), to.clone()]),
-                self.cl("OpAppendText", &[Value::Var(work), code.clone()]),
-                self.cl(
-                    "OpSetText",
-                    &[Value::Var(cell), Value::Int(0), Value::Var(work)],
-                ),
-            ]);
+            ];
+            ls.extend(self.text_append_ops(code, &s_type, work));
+            ls.push(self.cl(
+                "OpSetText",
+                &[Value::Var(cell), Value::Int(0), Value::Var(work)],
+            ));
+            *code = Value::Insert(ls);
             return Type::Void;
         }
         if op == "+="
@@ -9628,12 +9574,12 @@ use a separate collection or add after the loop"
             && !self.first_pass
             && let Some(tuple_lhs) = extract_nested_tuple_lhs(to)
         {
-            let work = self.vars.work_text(&mut self.lexer);
+            let work = self.vars.work_text_of(f_type, &mut self.lexer);
             let mut ls = vec![
                 self.cl("OpClearText", &[Value::Var(work)]),
                 self.cl("OpAppendText", &[Value::Var(work), to.clone()]),
-                self.cl("OpAppendText", &[Value::Var(work), code.clone()]),
             ];
+            ls.extend(self.text_append_ops(code, &s_type, work));
             ls.push(build_nested_tuple_assign(to, &tuple_lhs, Value::Var(work)));
             *code = Value::Insert(ls);
             return Type::Void;
@@ -11593,9 +11539,15 @@ use a separate collection or add after the loop"
     /// second pass reads every mention as the owned local, which is `(F-ParamScalar)`'s copy.
     pub(crate) fn promote_text_param(&mut self, var_nr: u16) -> u16 {
         let name = self.vars.name(var_nr).to_string();
+        // The copy may be absent where the parameter may be, and says so (`@FR-N-Shape`).
+        let tp = if self.vars.may_be_absent(var_nr) {
+            Type::Optional(Box::new(Type::Text(Deps::none())))
+        } else {
+            Type::Text(Deps::none())
+        };
         let shadow = self.vars.add_variable(
             crate::variables::VarName::made(&format!("__tp_{name}")),
-            &Type::Text(Deps::none()),
+            &tp,
             &mut self.lexer,
         );
         self.vars.set_promoted_from(shadow, var_nr);
@@ -12257,6 +12209,9 @@ use a separate collection or add after the loop"
             Value::Var(v_nr) if self.vars.exists(*v_nr) => Some(*v_nr),
             // C18 step 3 — a head-node local's name reads as its field, the declaration's too.
             _ if self.head_cell_of(code).is_some() => self.head_cell_of(code),
+            // A link to a text field or element reads as that field, its declaration's name too
+            // (`t: &text = &o.s`, loft#3311).
+            _ if self.store_text_link_of(code).is_some() => self.store_text_link_of(code),
             _ => self.extract_boxed_var_from_lhs(code).filter(|&v_nr| {
                 self.vars.exists(v_nr)
                     && crate::parser::vectors::boxed_cell_def(self.vars.tp(v_nr), &self.data)
@@ -13703,29 +13658,21 @@ use a separate collection or add after the loop"
     /// dispatch `"{x}"` interpolation and `t + x` use (`append_data`).  Before, `t += 5`
     /// was refused on a local and, on a field or an element, appended the integer's BITS as
     /// if they were text: `r.s += 5` left `r.s` unchanged and `v[1] += 7` appended U+0007.
-    pub(crate) fn append_rendering(&mut self, var_nr: u16, tp: &Type, value: &Value) -> Value {
+    pub(crate) fn append_rendering(
+        &mut self,
+        var_nr: u16,
+        tp: &Type,
+        value: &Value,
+    ) -> Vec<Value> {
         let tp = match tp.base() {
             Type::RefVar(inner) => inner.as_ref().clone(),
             _ => tp.clone(),
         };
         let mut ls = Vec::new();
-        // The concatenation's one operand home: a null operand makes the text null.
+        // The concatenation's one operand home: a null operand makes the text null, and an
+        // absent text stays absent.  `value` runs whichever it is (`(E-Asgn-Compound)` step 3).
         self.append_concat_operand(&mut ls, var_nr, value, &tp);
-        // An absent text stays absent, as `t + x` answers null for it and `t += "x"` leaves
-        // it: rendering into the sentinel would make a text of the sentinel and the value.
-        let dest_tp = self.vars.tp(var_nr);
-        let dest = match dest_tp.base() {
-            Type::RefVar(inner) => inner.as_ref().clone(),
-            _ => dest_tp.clone(),
-        };
-        if matches!(dest, Type::Optional(_)) {
-            // A presence TEST, not a store — @FR-N-Store admits the read.
-            let mut present = Value::Var(var_nr);
-            if self.convert_admitting(&mut present, &dest, &Type::Boolean) {
-                return v_if(present, Value::Insert(ls), Value::Null);
-            }
-        }
-        Value::Insert(ls)
+        ls
     }
 
     pub(crate) fn append_to_text(
@@ -13791,7 +13738,7 @@ use a separate collection or add after the loop"
             // `@FR-R-FormatAppend` — the format's parts are written into the destination
             // through their stack twins, this being a `&text` target.
         } else if Self::appends_rendering(s_type) {
-            *code = self.append_rendering(var_nr, s_type, code);
+            *code = Value::Insert(self.append_rendering(var_nr, s_type, code));
         } else if s_type == &Type::Character {
             *code = self.cl(
                 "OpAppendStackCharacter",
@@ -15122,7 +15069,7 @@ use a separate collection or add after the loop"
             // `text?` field appended onto the null sentinel — `"\0cd"`, reported non-null,
             // where the interpreter left the field null.  One notion, two spellings, and a
             // shape that only became reachable when the `+=` above stopped being an ICE.
-            let tmp_tp = if matches!(f_type, Type::Optional(_)) {
+            let tmp_tp = if f_type.link_nullable() {
                 Type::Optional(Box::new(Type::Text(Deps::none())))
             } else {
                 Type::Text(Deps::none())
@@ -16843,15 +16790,6 @@ impl BufferExits<'_> {
             _ => false,
         }
     }
-}
-
-/// Every occurrence of the subtree `from` in `code` becomes `with`.
-fn replace_subtree(code: &mut Value, from: &Value, with: &Value) {
-    if code.unspan() == from.unspan() {
-        *code = with.clone();
-        return;
-    }
-    code.for_each_child_mut(&mut |c| replace_subtree(c, from, with));
 }
 
 /// `LOFT_FRESH_BIND_OWNER_BESIDE_GUARDED=1` (STORE_RECORDS.md § The checks): `own_fresh_binds`

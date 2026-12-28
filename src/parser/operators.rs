@@ -483,15 +483,13 @@ impl Parser {
     }
 
     /// The appends a text compound `place += code` makes on its work text `var_nr` — the
-    /// one spelling the getter place and the deferred field place share.
-    fn text_append_ops(&mut self, code: &Value, tp: &Type, var_nr: u16) -> Vec<Value> {
+    /// one spelling the getter place, the deferred field place, a tuple's text and a closure's
+    /// text share.
+    pub(super) fn text_append_ops(&mut self, code: &Value, tp: &Type, var_nr: u16) -> Vec<Value> {
         if let Value::Insert(cd) = code {
             cd.clone()
         } else if Self::appends_rendering(tp) {
-            match self.append_rendering(var_nr, tp, code) {
-                Value::Insert(parts) => parts,
-                _ => Vec::new(),
-            }
+            self.append_rendering(var_nr, tp, code)
         } else if *tp == Type::Character {
             vec![self.cl("OpAppendCharacter", &[Value::Var(var_nr), code.clone()])]
         } else {
@@ -623,7 +621,7 @@ impl Parser {
         } else if self.format_append_in_place(var_nr, code, false) {
             // `@FR-R-FormatAppend` — the format's parts are written into the destination.
         } else if Self::appends_rendering(tp) {
-            *code = self.append_rendering(var_nr, tp, code);
+            *code = Value::Insert(self.append_rendering(var_nr, tp, code));
         } else if *tp == Type::Character {
             *code = self.cl("OpAppendCharacter", &[Value::Var(var_nr), code.clone()]);
         } else {

@@ -5268,8 +5268,9 @@ impl FnWriter<'_> {
     /// `OpAppend…` with `w` as its target) that names neither `w` elsewhere nor the
     /// destination, is the same writes made to `dest` directly — what appending the work text
     /// afterwards leaves.  The parser applies the rule to `x += "…"`; this takes the shapes it
-    /// leaves, `big = big + "{ch}"` among them.  `None` for any other value.
-    /// `LOFT_NO_FORMAT_INTO=1` keeps the work text.
+    /// leaves, `big = big + "{ch}"` among them.  `None` for any other value.  A formatted value
+    /// leaves an absent text absent only when it is appended whole, so a destination that may
+    /// be absent (a `text?`) keeps the work text too.  `LOFT_NO_FORMAT_INTO=1` keeps every one.
     fn format_into_dest(
         &mut self,
         dest: &Value,
@@ -5298,6 +5299,19 @@ impl FnWriter<'_> {
             || writes.is_empty()
             || self.shapes.get(w as usize) != Some(&CType::Text)
         {
+            return Ok(None);
+        }
+        let may_be_absent = match dest.unspan() {
+            Value::Var(x) => self.vars.may_be_absent(*x),
+            Value::TupleGet(x, i) => match self.vars.tp(*x).base() {
+                crate::data::Type::Tuple(members) => members
+                    .get(*i as usize)
+                    .is_none_or(crate::data::Type::link_nullable),
+                _ => true,
+            },
+            _ => false,
+        };
+        if may_be_absent {
             return Ok(None);
         }
         let data = self.cx.data;

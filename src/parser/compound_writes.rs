@@ -12,7 +12,7 @@
 //! Part of assignment (`@F15`).
 
 use super::{Level, Parser, Value, diagnostic_format};
-use crate::data::{Data, Type};
+use crate::data::{Data, Type, v_set};
 use crate::database::Stores;
 use crate::use_analysis::params_written_through;
 
@@ -356,5 +356,228 @@ impl Parser {
                  which value counts: {way_out}"
             );
         }
+    }
+}
+
+/// One step of a place that picks by a value: the element or the record it answers, the value,
+/// and its type.
+struct Picked {
+    step: Value,
+    by: Value,
+    tp: Type,
+}
+
+/// Can a value of type `t` be held in a name of its own by reading it: a scalar or a text?
+fn holds_apart(t: &Type) -> bool {
+    matches!(
+        t.base(),
+        Type::Integer(_)
+            | Type::Character
+            | Type::Boolean
+            | Type::Float
+            | Type::Single
+            | Type::Text(_)
+            | Type::Enum(_, false, _)
+    )
+}
+
+/// `code` with every step of the place picking by `by` where it picked by `old`, and `picked`
+/// following: the steps are told from the value's own reads by where they stand in the source.
+fn pick_by(code: &mut Value, picked: &mut [Picked], old: &Value, by: &Value) {
+    for p in picked.iter_mut().rev() {
+        let mut step = p.step.clone();
+        replace_subtree(&mut step, old, by);
+        if step != p.step {
+            replace_subtree(code, &p.step, &step);
+            p.step = step;
+        }
+        replace_subtree(&mut p.by, old, by);
+    }
+}
+
+/// Every occurrence of the subtree `from` in `code` becomes `with`.
+fn replace_subtree(code: &mut Value, from: &Value, with: &Value) {
+    if code.unspan() == from.unspan() {
+        *code = with.clone();
+        return;
+    }
+    code.for_each_child_mut(&mut |c| replace_subtree(c, from, with));
+}
+
+
+impl Parser {
+    /// The indexes and keys the place `to` picks by, the innermost first.
+    fn picked_by(&self, to: &Value, out: &mut Vec<Picked>) {
+        let Value::Call(d, args) = to.unspan() else {
+            return;
+        };
+        let name = self.data.def(*d).name();
+        if !name.starts_with("OpGet") || args.is_empty() {
+            return;
+        }
+        self.picked_by(&args[0], out);
+        // (`OpGetVector(list, size, index)`, `OpGetRecord(collection, type, count, key…)`.)
+        let first = match name {
+            "OpGetVector" => 2,
+            "OpGetRecord" => 3,
+            _ => return,
+        };
+        for by in args.iter().skip(first) {
+            out.push(Picked {
+                step: to.unspan().clone(),
+                by: by.unspan().clone(),
+                tp: self.value_type(by),
+            });
+        }
+    }
+
+    /// The type of an index or a key: a variable's, or what the operator answers; nothing for
+    /// any other shape.
+    fn value_type(&self, by: &Value) -> Type {
+        match by.unspan() {
+            Value::Var(x) => self.vars.tp(*x).peel_link().base().without_deps(),
+            Value::Call(d, _) => self.data.def(*d).returned().base().without_deps(),
+            _ => Type::Void,
+        }
+    }
+
+    /// Is `by` read from where a call or a write can change it: a record's field, or what a `&`
+    /// parameter names?
+    fn reads_a_place(&self, by: &Value) -> bool {
+        by.any_node(&mut |n| match n {
+            Value::Var(x) => matches!(self.vars.tp(*x).base(), Type::RefVar(_)),
+            Value::Call(d, _) => self.data.def(*d).name().starts_with("OpGet"),
+            _ => false,
+        })
+    }
+
+    /// Does running `n` itself — not its operands — change a place of the program: a call, or a
+    /// write that is not into something this statement builds?
+    fn changes_a_place(&self, n: &Value) -> bool {
+        match n {
+            Value::CallRef(..) => true,
+            Value::Set(x, _) => matches!(self.vars.tp(*x).base(), Type::RefVar(_)),
+            Value::Call(d, args) => {
+                let name = self.data.def(*d).name();
+                if !name.starts_with("Op") {
+                    return true;
+                }
+                if name == "OpFinishRecord" || !super::op_writes_first_arg(name) || args.is_empty()
+                {
+                    return false;
+                }
+                path_of(&args[0], &self.data).is_none_or(|(root, _)| !self.vars.made(root))
+            }
+            _ => false,
+        }
+    }
+
+    /// Walked in the order it runs: is the step `step` of a place reached in `n` after something
+    /// changed a place of the program?  `changed` carries what ran before.
+    fn reached_changed(&self, n: &Value, step: &Value, changed: &mut bool) -> bool {
+        let u = n.unspan();
+        if u == step {
+            return *changed;
+        }
+        match u {
+            Value::If(cond, t, f) => {
+                if self.reached_changed(cond, step, changed) {
+                    return true;
+                }
+                let mut other = *changed;
+                if self.reached_changed(t, step, changed)
+                    || self.reached_changed(f, step, &mut other)
+                {
+                    return true;
+                }
+                *changed |= other;
+                return false;
+            }
+            // (A later round comes after the change an earlier one made.)
+            Value::Loop(_) => *changed |= u.any_node(&mut |c| self.changes_a_place(c)),
+            _ => {}
+        }
+        let mut reached = false;
+        u.for_each_child(&mut |c| reached = reached || self.reached_changed(c, step, changed));
+        *changed |= self.changes_a_place(u);
+        reached
+    }
+
+    /// `@FR-E-Left`, `@FR-E-Asgn-Compound` — an assignment reduces its place first, and once.
+    /// What the place picks by — an index, a key — is read into a `___place_ix_N` before the
+    /// statement where the value can change it, and every step that names the place again picks
+    /// by that.  Without it the read and the write land in two elements: `v[i].out += bump(i)`
+    /// reads one text and writes another, and a list append opens its record in one list and
+    /// closes it in another, which loses it.
+    ///
+    /// A variable is held where the value writes it (`v[j] = It { n: bump(j) }`,
+    /// `bump(i: &integer)`).  One read from a record, a closure's variable or a `&` parameter is
+    /// held where a later step finds the place again after a call or a write.  Any other
+    /// assignment is untouched.
+    pub(super) fn fix_place_before_value(&mut self, code: &mut Value, to: &Value) {
+        if self.first_pass || !matches!(to.unspan(), Value::Call(..)) {
+            return;
+        }
+        let mut picked = Vec::new();
+        self.picked_by(to, &mut picked);
+        // (The whole place too: a `!` in it holds its element in a block of its own.)
+        picked.push(Picked {
+            step: to.unspan().clone(),
+            by: Value::Null,
+            tp: Type::Void,
+        });
+        let mut read: Vec<u16> = Vec::new();
+        to.any_node(&mut |n| {
+            if let Value::Var(x) = n
+                && !read.contains(x)
+            {
+                read.push(*x);
+            }
+            false
+        });
+        let create_stack = self.data.def_nr("OpCreateStack");
+        let written = |x: u16, code: &Value| {
+            code.any_node(&mut |n| match n {
+                Value::Set(y, _) => *y == x,
+                Value::Call(d, a) => {
+                    *d == create_stack
+                        && matches!(a.first().map(Value::unspan), Some(Value::Var(y)) if *y == x)
+                }
+                _ => false,
+            })
+        };
+        let root = path_of(to, &self.data).map(|(root, _)| root);
+        let mut prefix = Vec::new();
+        for x in read {
+            // A variable the PLACE writes itself — a `??` temp inside an index — is the
+            // place's own work, defined there, not a value moving the place.
+            if Some(x) == root
+                || !holds_apart(self.vars.tp(x))
+                || !written(x, code)
+                || written(x, to)
+            {
+                continue;
+            }
+            let tp = self.vars.tp(x).without_deps();
+            let t = self.create_unique("__place_ix", &tp);
+            prefix.push(v_set(t, Value::Var(x)));
+            pick_by(code, &mut picked, &Value::Var(x), &Value::Var(t));
+        }
+        for at in 0..picked.len() {
+            if !holds_apart(&picked[at].tp) || !self.reads_a_place(&picked[at].by) {
+                continue;
+            }
+            if self.reached_changed(code, &picked[at].step, &mut false) {
+                let (by, tp) = (picked[at].by.clone(), picked[at].tp.clone());
+                let t = self.create_unique("__place_ix", &tp);
+                prefix.push(v_set(t, by.clone()));
+                pick_by(code, &mut picked, &by, &Value::Var(t));
+            }
+        }
+        if prefix.is_empty() {
+            return;
+        }
+        prefix.push(std::mem::replace(code, Value::Null));
+        *code = Value::Insert(prefix);
     }
 }

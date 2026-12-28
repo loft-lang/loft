@@ -3316,6 +3316,17 @@ pub fn append_text(e: el::El, vars: el_vars::Vars, first: Ex, parts: vector<Ex>)
 // (`@FR-E-NullArg`): the rendering is guarded by the operand's null test, and the whole step by
 // the accumulator still being present.  An operand that is not a variable or a literal is bound
 // first in the Rust, which is refused by name here.
+// `text_append_ops`: the appends `place += x` makes on the work text `w` that holds what the place
+// holds — the one spelling a place, a tuple's text and a closure's text share (loft#3308).
+pub fn text_append_ops(e: el::El, vars: el_vars::Vars, w: integer, x: Ex) -> vector<ir::Node> {
+  if el_types::base(x.tp) is TyText {
+    return [el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code])];
+  }
+  out: vector<ir::Node> = [];
+  concat_operand(e, vars, out, w, x);
+  out
+}
+
 pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, acc: integer, x_in: Ex) {
   x = x_in;
   w = ir::NdVar { n: acc };

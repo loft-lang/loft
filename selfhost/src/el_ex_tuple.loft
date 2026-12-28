@@ -1285,14 +1285,14 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     return null;
   }
   el_vars::in_use(vars, root, true);
-  if op == "+=" && mt is TyText && el_types::base(tx.tp) is TyText {
+  if op == "+=" && el_types::base(mt) is TyText {
     wt = el_vars::work_text(vars);
     wat = ir::NdVar { n: wt };
     ops = reads;
     ops += [
       el::cl(e, "OpClearText", [wat]),
-      el::cl(e, "OpAppendText", [wat, ir::NdTupleGet { var: w, idx: tix }]),
-      el::cl(e, "OpAppendText", [wat, tx.code]),
+      el::cl(e, "OpAppendText", [wat, ir::NdTupleGet { var: w, idx: tix }])
+    ] + el_ex_vector::text_append_ops(e, vars, wt, tx) + [
       ir::NdTuplePut { var: w, idx: tix, inner: wat },
       ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: w } }
     ];

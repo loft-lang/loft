@@ -4522,6 +4522,13 @@ impl Function {
         }
     }
 
+    /// Can `var_nr` hold an absent value: a `τ?`, a link to one, or the return buffer a `text?`
+    /// local became, whose type no longer says so (`Function::mark_nullable_text_buffer`)?
+    #[must_use]
+    pub fn may_be_absent(&self, var_nr: u16) -> bool {
+        self.tp(var_nr).link_nullable() || self.is_nullable_text_buffer(var_nr)
+    }
+
     /// Record that `??` temp `tmp` may instead deliver the stores `owners` hold — its DEFAULT
     /// arm's (loft#1721, see the field).
     pub fn add_join_owners(&mut self, tmp: u16, owners: &[u16]) {
@@ -6583,6 +6590,18 @@ impl Function {
             self.add_variable(VarName::made(&n), &Type::Text(Deps::none()), lexer)
         };
         self.work_texts.insert(v);
+        v
+    }
+
+    /// [`Function::work_text`] for a text built from what a PLACE of type `place` holds: absent
+    /// where the place may be, and typed so.  A write that is allowed only into a present text
+    /// (`@FR-R-FormatAppend`) reads the type, so a buffer typed plain hid the absent text.
+    #[track_caller]
+    pub fn work_text_of(&mut self, place: &Type, lexer: &mut Lexer) -> u16 {
+        let v = self.work_text(lexer);
+        if place.link_nullable() {
+            self.set_type(v, Type::Optional(Box::new(Type::Text(Deps::none()))));
+        }
         v
     }
 

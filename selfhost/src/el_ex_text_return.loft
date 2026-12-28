@@ -45,8 +45,12 @@ pub fn copy_bound(e: el::El, code: ir::Node, v: integer) -> boolean {
 // `Parser::format_append_in_place` (`@FR-R-FormatAppend`): `t += "…{x}…"` writes the format's
 // parts into `t` — its leading text appended, each write retargeted — where every part is a write
 // of the format family into the work text that reads neither `t` nor the work text.  Null where
-// the format keeps its buffer.
-pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean) -> ir::Node? {
+// the format keeps its buffer, as it does for a `t` that may be absent (`absent`): an absent text
+// stays absent, and only the append of the whole value asks (loft#3310).
+pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean, absent: boolean) -> ir::Node? {
+  if absent {
+    return null;
+  }
   ops: vector<ir::Node> = [];
   match el_ir::unspan(code) {
     NdBlock { block } => {

@@ -1321,6 +1321,12 @@ impl Parser {
                 self.var_usages(index_var, true);
                 *code = self.store_text_link_place(index_var);
                 t = Type::Text(crate::data::Deps::frame1(index_var));
+                // What the place holds may be absent (`@FR-N-Shape`), unless a guard proved it.
+                if self.vars.may_be_absent(index_var)
+                    && !self.narrowed_non_null.contains(&index_var)
+                {
+                    t = Type::optional(t);
+                }
             } else if let Value::Var(into) = code {
                 let v_nr = self.vars.var(crate::variables::VarName::written(name));
                 if matches!(self.vars.tp(v_nr), Type::Text(_)) {
@@ -4530,6 +4536,9 @@ impl Parser {
     /// family's writes on the work text, so that renaming the target is the whole rewrite.
     /// A `for` hole (a loop, not a write), a part naming the work text anywhere but as its
     /// target, and a statement whose destination is not a text variable keep the buffer.
+    /// So does a destination that may be absent: an absent text stays absent (`@FR-E-NullArg`),
+    /// and only the append of the whole value asks — a formatted value is written whatever the
+    /// text holds, which made a text of the value alone (loft#3310).
     /// A `&text` destination (`stack`) takes each write's STACK twin
     /// (`text_calls::refvar_text_stack_variant`, the one home), as every other write
     /// the parser emits on such a target does — the store-text instance of the function
@@ -4578,6 +4587,9 @@ impl Parser {
         }
         let mut parts = Vec::with_capacity(n);
         let mut kept: Option<&'static str> = None;
+        if self.vars.may_be_absent(var_nr) {
+            kept = Some("a destination that may be absent");
+        }
         for s in &ops[1..n - 1] {
             let Value::Call(d, args) = s.unspan() else {
                 kept = Some("a part that is not a write (a `for` hole)");

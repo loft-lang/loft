@@ -20,6 +20,7 @@ use el_convert;
 use el_ex_assign;
 use el_ex_object;
 use el_ex_place;
+use el_ex_vector;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain
@@ -413,8 +414,8 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
   if op != "=" {
     bin = op[..-1];
     if el_types::base(vt) is TyText {
-      if bin != "+" || !(el_types::base(x.tp) is TyText) {
-        el::refuse(e, "a text compound assignment to a cell other than `+=` of a text");
+      if bin != "+" {
+        el::refuse(e, "a text compound assignment to a cell other than `+=`");
         return ex(ir::NdNull, ir::TyVoid);
       }
       if c.v >= 0 {
@@ -423,11 +424,12 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
         _ = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
         el_vars::mark_user_appended(vars, c.v, "parse_assign_inner");
         w = el_vars::work_text(vars);
-        return ex(ir::NdInsert { items: seed_ops + [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
+        return ex(ir::NdInsert { items: seed_ops + [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code])]
+          + el_ex_vector::text_append_ops(e, vars, w, x) + [el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
       }
       f = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
       fv = ir::NdVar { n: f };
-      return ex(ir::NdInsert { items: seed_ops + [el_ir::v_set(f, cur.code), el::cl(e, "OpAppendText", [fv, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
+      return ex(ir::NdInsert { items: seed_ops + [el_ir::v_set(f, cur.code)] + el_ex_vector::text_append_ops(e, vars, f, x) + [el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
     }
     r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp], spelled: op);
     if el_types::is_unknown(r.tp) {
