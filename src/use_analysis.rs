@@ -9828,7 +9828,36 @@ impl PathLive<'_> {
             Value::Iter(..) | Value::Parallel(_) | Value::Yield(_) => {
                 out || mentions_any(node, self.group)
             }
-            other => self.stmt(other, out, report),
+            other => {
+                let Some(built) = self.built_apart(other) else {
+                    return self.stmt(other, out, report);
+                };
+                // (What holds for the statement holds for the ones it builds its value with.)
+                let within = self.within;
+                if within.is_some_and(|w| w.contains(&std::ptr::from_ref(other))) {
+                    self.within = None;
+                }
+                let r = self.seq(built, out, report);
+                self.within = within;
+                r
+            }
+        }
+    }
+
+    /// The statements that build the value a write takes, where the copy is named in them alone:
+    /// `o.gs += [guard(q, f(i), i)]` makes its list apart and appends it whole.  Judged as one
+    /// statement, the write into the copy in there would read as a reader of it.
+    fn built_apart<'b>(&self, node: &'b Value) -> Option<&'b [Value]> {
+        let Value::Call(d, args) = node else {
+            return None;
+        };
+        if !self.data.def(*d).name().starts_with("Op") {
+            return None;
+        }
+        let mut named = args.iter().filter(|a| mentions_any(a, self.group));
+        match (named.next().map(Value::unspan), named.next()) {
+            (Some(Value::Block(b)), None) => Some(&b.operators),
+            _ => None,
         }
     }
 
