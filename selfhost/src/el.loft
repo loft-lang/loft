@@ -424,6 +424,11 @@ pub struct LambdaFrame {
   pub frame: integer
 }
 
+pub struct LateSupers {
+  iface: integer,
+  names: vector<text>,
+}
+
 pub struct LateCallJoin {
   pub ctx: integer,
   pub v: integer,
@@ -914,6 +919,9 @@ pub struct El {
   pub held_record: vector<ir::Node> = [],
   pub par_deferred: vector<DeferredPar>,
   pub forward_bound_holders: vector<integer> = [],
+  // `Parser::iface_super_names`: the interfaces whose header names a superinterface the first pass
+  // had not read yet, and every name each header gives.
+  pub late_supers: vector<LateSupers> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
   pub last_forward_call: text = "",

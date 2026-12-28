@@ -729,11 +729,43 @@ fn rewrite_unknown_refs(e: el::El, stub: integer, target: integer) {
   }
 }
 
+// `refresh_bound_method_stubs`' superinterface half (`@FR-G-Iface`): an interface declared above
+// one it extends takes it now that every declaration is read, and so does each type variable
+// bounded by such an interface.
+fn settle_late_supers(e: el::El) {
+  if len(e.late_supers) == 0 {
+    return;
+  }
+  for ls in e.late_supers {
+    resolved: vector<integer> = [];
+    for sname in ls.names {
+      sd = el::def_nr(e, sname);
+      if sd >= 0 && el::def(e, sd).def_type == el::DT_INTERFACE && !el::interface_extends(e, sd, ls.iface) && !resolved.contains(sd) {
+        resolved += [sd];
+      }
+    }
+    e.b.data.definitions[ls.iface].bounds = resolved;
+  }
+  for d in 0..len(e.b.data.definitions) {
+    if el::def(e, d).def_type != el::DT_STRUCT || e.forward_bound_holders.contains(d) {
+      continue;
+    }
+    for ls in e.late_supers {
+      if len([for hb in el::def(e, d).bounds if hb >= 0 && el::interface_extends(e, hb, ls.iface) { hb }]) > 0 {
+        e.forward_bound_holders += [d];
+        break;
+      }
+    }
+  }
+  e.late_supers = [];
+}
+
 // The field exits and the layouts the first pass deferred, once every stub is resolved.
 fn lay_out_deferred(e: el::El) {
   el_ex_closure::add_field_exit_slots(e);
   lay_from = if e.deferred_layout_from >= 0 { e.deferred_layout_from } else { 0 };
   e.deferred_layout_from = -1;
+  settle_late_supers(e);
   dn = len(e.b.data.definitions);
   di = 0;
   while di < dn {

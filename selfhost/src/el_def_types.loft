@@ -811,6 +811,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
   // one that is no interface, and one that closes a cycle.
   if d >= 0 {
     resolved: vector<integer> = [];
+    late = false;
     for sname in supers {
       sd = el::def_nr(e, sname);
       msg = if sd < 0 || el::def(e, sd).def_type == el::DT_UNKNOWN {
@@ -823,12 +824,17 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
       if msg != "" {
         if !e.first_pass {
           el::diag_error(e, el::name_tok(e, at, sname), msg);
+        } else if sd < 0 || el::def(e, sd).def_type == el::DT_UNKNOWN {
+          late = true;
         }
       } else if !resolved.contains(sd) {
         resolved += [sd];
       }
     }
     e.b.data.definitions[d].bounds = resolved;
+    if late {
+      e.late_supers += [el::LateSupers { iface: d, names: supers }];
+    }
   }
   if e.first_pass && el::def_nr(e, "Self") < 0 {
     s = el::add_def(e, "Self", ipos, el::DT_STRUCT);
