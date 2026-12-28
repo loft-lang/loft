@@ -2411,6 +2411,10 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
   el_ir::v_block(list + [r], obj_tp, "Object")
 }
 
+// `Parser::promote_monomorph_record_return`: a template delivers nothing, so an instance's record
+// literals, at its tail and at each `return`, are built into the buffer once its types are known
+// (`@FR-F-Ret`).  Any other answer, a call's among them, is handed up as the template has it, and the
+// result's type names no buffer.
 pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   rba = attr_nr(el::def(e, d), "__retbuf");
   if rba < 0 {
@@ -2426,19 +2430,12 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   saved_ctx = e.context;
   e.context = d;
   built = el_ex_deliver_exit::build_into_buffer(e, pv, code, rb, ret);
-  if built == null {
-    built = el_ex_return::bind_tail_call(e, pv, code, rb);
+  code = el_ex_deliver_exit::literal_exits_into_buffer(e, pv, built ?? code, rb, ret);
+  if built != null && el_types::base(ret) is TyReference {
+    code = el_ex_deliver_exit::stage_exits(e, pv, code, rb);
   }
-  if built != null {
-    code = el_ex_deliver_exit::literal_exits_into_buffer(e, pv, built!, rb, ret);
-    if el_types::base(ret) is TyReference {
-      code = el_ex_deliver_exit::stage_exits(e, pv, code, rb);
-    }
-    e.b.data.definitions[d].variables = el_vars::stored(pv);
-    e.b.data.definitions[d].code = [code];
-    rbd = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [rba]);
-    e.b.data.definitions[d].returned = [if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd }];
-  }
+  e.b.data.definitions[d].variables = el_vars::stored(pv);
+  e.b.data.definitions[d].code = [code];
   e.context = saved_ctx;
 }
 

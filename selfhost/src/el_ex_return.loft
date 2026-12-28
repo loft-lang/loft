@@ -1225,6 +1225,10 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if v.tp is TyNull {
     return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
   }
+  // A template delivers nothing: each instance does (`promote_monomorph_record_return`).
+  if template_body(e) {
+    return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+  }
   d = e.context;
   // A boxed tuple returned (`return ("big", i);` under `-> (text, integer)`): built into a
   // `__tuple<…>` work ref of its own (`synthetic_tuple_return`), minted on the second pass as the
