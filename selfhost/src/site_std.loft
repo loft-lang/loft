@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I79 — the standard library as the reference shows it: `default/*.loft` read into its sections, each
-// with its public items and what is said of them.  The Rust's `gendoc.rs`, its reader; the comment rules
+// with its public items and what is said of them.  Its reader; the comment rules
 // are in `doc/claude/DOC.md`.
 use doc_page;
 

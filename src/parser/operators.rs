@@ -3580,8 +3580,8 @@ impl Parser {
                 // A literal operand's elements are read as the left operand's, whatever the sum is for:
                 // left to itself `f + [7]` over a `vector<float>` was a `vector<integer>`, whose
                 // bytes were appended as floats, and `n + []` was null.
-                let literal_tp = match &eff_type_for_plus {
-                    Type::Vector(elm, _)
+                let literal_tp = match eff_type_for_plus.base() {
+                    left @ Type::Vector(elm, _)
                         if self.lexer.peek_token("[")
                             && matches!(
                                 elm.base(),
@@ -3593,7 +3593,7 @@ impl Parser {
                                     | Type::Text(_)
                             ) =>
                     {
-                        Some(eff_type_for_plus.without_deps())
+                        Some(left.without_deps())
                     }
                     _ => None,
                 };

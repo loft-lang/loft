@@ -4,7 +4,7 @@
 // @PLN91 — the loft runner's operator table, `fill.loft`, written from the `#loft"…"` operator
 // templates in `default/*.loft`, as `generate_code_into` writes the Rust table from the
 // `#rust"…"` templates.  The same operators in the same
-// slots (`#hot`, then the rest, then `#cold`, each in declaration order), each read the same
+// slots (`@FR-R-OpPriority`: `#hot`, then the rest, then `#cold`, each in declaration order), each read the same
 // way: its operands (the parameters that are not `mut`) from the code at their widths, its
 // stack arguments popped last first, the template as its body, a non-void answer pushed.
 //
