@@ -3191,8 +3191,19 @@ pub fn input_byte() -> integer;
 fn c_input_waiting() -> integer;
 #c "loft_crt_input_waiting" "int64_t(void)"
 
-// Is there input to be read, or its end, without a wait?  (On Windows: when it is a pipe.)
+// Is there input to be read, or its end, without a wait?
 pub fn input_waiting() -> boolean { c_input_waiting() != 0 }
+
+fn c_watch_interrupt(on: integer);
+#c "loft_crt_watch_interrupt" "void(int64_t)"
+
+// Catch Ctrl-C / Ctrl-Break at an interactive console so a running debugged program pauses cleanly.
+pub fn watch_interrupt(on: boolean) { c_watch_interrupt(if on { 1 } else { 0 }); }
+
+fn c_take_interrupt() -> integer;
+#c "loft_crt_take_interrupt" "int64_t(void)"
+
+pub fn take_interrupt() -> boolean { c_take_interrupt() != 0 }
 
 fn c_hold_output() -> integer;
 #c "loft_crt_hold_output" "int64_t(void)"

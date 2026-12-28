@@ -374,6 +374,7 @@ pub fn serve(std: ir::Bundle, libs: vector<text>, project: text) -> integer {
     waiting: []
   };
   a.engine.listening = true;
+  raw = crt::input_keys(true);
   #ends "a message of the input is taken for each round, and its end answers"
   while true {
     m: text? = null;
@@ -388,6 +389,7 @@ pub fn serve(std: ir::Bundle, libs: vector<text>, project: text) -> integer {
     // (What is no message has nobody to answer.)
     if v.kind() == "JObject" && !request(a, v) { break; }
   }
+  if raw { _ = crt::input_keys(false); }
   lil_rpc::finish(a.engine);
   0
 }
