@@ -4083,9 +4083,14 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16>
                 }
             }
             Value::Block(b) => {
-                if b.name == crate::parser::Parser::JOIN_ARM_OWNER
-                    && let Some(&Value::Var(h)) = b.operators.last().map(Value::unspan)
+                // The record a literal or the copy of a borrowed answer stands in is such an
+                // owner, unless it is the local itself.
+                if let Some(&Value::Var(h)) = b.operators.last().map(Value::unspan)
                     && !function.is_skip_free(h)
+                    && (b.name == crate::parser::Parser::JOIN_ARM_OWNER
+                        || matches!(b.name, "Object" | "materialized_view_return")
+                            && function.label(h).starts_with("__")
+                            && !crate::keys::moved_arm_store_off())
                 {
                     arms.push(h);
                 }

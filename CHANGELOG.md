@@ -1120,6 +1120,9 @@ stopped with "a store was freed twice".  An absent element arrives as `null` (#3
 **A local bound to an `if` owns the record its arm makes.**  `x = if c { null } else { find(1) ?? find(2) }`
 followed by a new value for `x`, or by an early `return`, stopped with "a store was freed twice" (#3291).
 
+**A local bound to `find(1) ?? pick(make(2))` releases the record.**  Where `pick` may answer its own argument and the
+local is bound once, a record stayed in memory for each call.
+
 **A local bound to `find(1) ?? find(2)!` owns the record.**  A new value for the local stopped with "a store was freed
 twice"; with the default `find(2)`, without the `!`, it was right (#3295).
 
