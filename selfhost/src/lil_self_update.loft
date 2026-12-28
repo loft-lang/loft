@@ -1,0 +1,524 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft self-update`: replace this installation by a newer release of the signed registry, or by a
+// bundle its user has (`--from <dir>`).
+//
+// The unit is the files a bundle says it has (its `SHA256SUMS`), never a directory: an installation may
+// live in `/usr/local`, beside every other program of the machine.  Such a set cannot be replaced in one
+// step.  So nothing moves before the bundle agrees with its own manifest, and each file replaced is kept
+// until all are there and the result is checked: whatever fails before that puts the old ones back.
+//
+// An update goes upwards only.  A registry rolled back, by mistake or by somebody, must not walk a user
+// onto a release an advisory covers.
+
+use crt;
+use process;
+use lil_advisory;
+use lil_install;
+use lil_integrity;
+use lil_registry_cache;
+use lil_release;
+use lil_verify_self;
+
+// The name the registry has loft itself under.
+const TOOLCHAIN: text = "loft";
+
+// ---- What to do -------------------------------------------------------------------------------
+
+// `Unpublished` is not `Newest`: nothing was compared.  `NotForHere` is not either: there is a newer one.
+// `Unsure` is a release of the month of a loft that does not know its own day.
+pub enum Verdict { Unpublished, Newest, Unsure, NotForHere, Newer }
+
+pub struct Offer {
+  pub verdict: Verdict,
+  pub version: text,
+  pub url: text,
+  pub sha256: text,
+  // The targets the release was built for, where this one is not among them.
+  pub built_for: vector<text>,
+  // What is wrong with the registry's entry.
+  pub problem: text,
+}
+
+// What `index` has for a loft of version `running` on `triple`.  Asks nothing of the machine.  The loft
+// a release needs is not asked for: the update is how this loft gets there (loft#1890).
+pub fn offer(index: const JsonValue, running: text, triple: text) -> Offer {
+  out = Offer { verdict: Unpublished, version: "", url: "", sha256: "", built_for: [], problem: "" };
+  pkg = lil_release::package_of(index, TOOLCHAIN);
+  if pkg == null { return out; }
+  out.problem = pkg!.problem;
+  best = lil_release::newest(pkg!, "*", lil_release::Rules { running: "", prereleases: false });
+  if best < 0 { return out; }
+  out.version = pkg!.releases[best]!.version;
+  if lil_install::day_unknown(running) {
+    month = running[0..(running.rfind(".") ?? 0) + 1];
+    if out.version.starts_with(month) && out.version != "{month}0" {
+      out.verdict = Unsure;
+      return out;
+    }
+  }
+  if lil_release::compare(out.version, running) <= 0 {
+    out.verdict = Newest;
+    out.version = running;
+    return out;
+  }
+  builds = index.field("packages").field(TOOLCHAIN).field("versions").field(out.version).field("binaries");
+  out.verdict = NotForHere;
+  out.built_for = builds.keys();
+  out.built_for.sort();
+  if builds.has_field(triple) {
+    out.verdict = Newer;
+    out.url = builds.field(triple).field("url").as_text() ?? "";
+    out.sha256 = builds.field(triple).field("sha256").as_text() ?? "";
+  }
+  out
+}
+
+// The advisories against this loft, the worst first.
+pub fn flags(feed: const JsonValue, running: text) -> vector<lil_advisory::Hit> {
+  found = lil_advisory::hits(feed, TOOLCHAIN, running);
+  out: vector<lil_advisory::Hit> = [];
+  for r in rev(0..5) {
+    for h in found {
+      if lil_advisory::rank(h.severity) == r { out += [h]; }
+    }
+  }
+  out
+}
+
+// The advisories against a day of this loft's month, where it does not know which one it has.
+pub fn possible_flags(feed: const JsonValue, running: text) -> vector<lil_advisory::Hit> {
+  if !lil_install::day_unknown(running) { return []; }
+  sure = [for h in flags(feed, running) { h.id }];
+  first = "{running[0..running.rfind(".") ?? 0]}.0";
+  [for h in flags(feed, first) if !sure.contains(h.id) { h }]
+}
+
+// ---- Fetching a release -----------------------------------------------------------------------
+
+pub struct Staged {
+  // The directory that holds `bin` and `default`.
+  pub dir: text,
+  pub problem: text,
+}
+
+fn has_loft(dir: text) -> boolean {
+  is_file("{dir}/bin/loft") || is_file("{dir}/bin/loft.exe")
+}
+
+// A release is packed in one directory of its own; one packed again without it is a bundle too.
+fn bundle_in(dir: text) -> text {
+  if has_loft(dir) { return dir; }
+  names = list_dir(dir) ?? [];
+  names.sort();
+  for n in names {
+    if n != "." && n != ".." && has_loft("{dir}/{n}") { return "{dir}/{n}"; }
+  }
+  ""
+}
+
+fn holds_link(dir: text) -> boolean {
+  for n in list_dir(dir) ?? [] {
+    if n == "." || n == ".." { continue; }
+    p = "{dir}/{n}";
+    if is_symlink(p) || (is_dir(p) && holds_link(p)) { return true; }
+  }
+  false
+}
+
+pub fn remove_tree(dir: text) {
+  for n in list_dir(dir) ?? [] {
+    if n == "." || n == ".." { continue; }
+    p = "{dir}/{n}";
+    if is_dir(p) && !is_symlink(p) { remove_tree(p); } else { _ = delete(p); }
+  }
+  _ = rmdir(dir);
+}
+
+// A directory nobody else can write in.  One that is there already belongs to whoever made it, who could
+// change what is unpacked in it before it is installed.
+fn private_dir(dir: text) -> boolean {
+  if crt::windows() { return mkdir(dir).ok(); }
+  c: process::Command = "mkdir -m 700 {process::path(dir)}";
+  c.run(timeout: 10000).ok
+}
+
+// The names in a zip; a Windows has a `tar` that reads one.
+fn names_in(zip: text) -> process::Run {
+  if crt::windows() {
+    c: process::Command = "tar -tf {process::path(zip)}";
+    return c.run(timeout: 60000);
+  }
+  c: process::Command = "unzip -Z1 {process::path(zip)}";
+  c.run(timeout: 60000)
+}
+
+fn unpack(zip: text, to: text) -> process::Run {
+  if crt::windows() {
+    c: process::Command = "tar -xf {process::path(zip)} -C {process::path(to)}";
+    return c.run(timeout: 600000);
+  }
+  c: process::Command = "unzip -q {process::path(zip)} -d {process::path(to)}";
+  c.run(timeout: 600000)
+}
+
+// Fetch the bundle at `url` and unpack it in the new directory `tmp`.  `sha256` is what the signed index
+// says of it, so it is compared before the archive is opened: one that differs is refused and not looked
+// into.
+pub fn fetch_bundle(url: text, sha256: text, tmp: text) -> Staged {
+  out = Staged { dir: "", problem: "" };
+  if !private_dir(tmp) {
+    out.problem = "cannot create the staging directory {tmp}; if it exists, it is not ours to unpack into.  Nothing was installed.";
+    return out;
+  }
+  got = lil_registry_cache::ask(url, tmp, 1800);
+  if got.problem != "" {
+    out.problem = "fetching {url}: {got.problem}";
+    return out;
+  }
+  wrong = lil_integrity::sha256_problem(got.bytes, sha256);
+  if wrong != "" {
+    out.problem = "the downloaded bundle does not match the hash the signed index publishes ({wrong}).  Nothing was installed.";
+    return out;
+  }
+  zip = "{tmp}/bundle.zip";
+  to = "{tmp}/x";
+  if !write_bytes(zip, got.bytes) || !mkdir(to).ok() {
+    out.problem = "cannot write in the staging directory {tmp}";
+    return out;
+  }
+  listed = names_in(zip);
+  if !listed.ok {
+    out.problem = "the bundle is not a readable zip, or this machine has no `{if crt::windows() { "tar" } else { "unzip" }}`: {listed.stderr.trim()}";
+    return out;
+  }
+  for line in listed.stdout.split('\n') {
+    n = line.trim();
+    if lil_verify_self::escapes(n) {
+      out.problem = "the bundle has a file outside it: {n}.  Nothing was unpacked.";
+      return out;
+    }
+  }
+  un = unpack(zip, to);
+  if !un.ok {
+    out.problem = "cannot unpack the bundle: {un.stderr.trim()}";
+  } else if holds_link(to) {
+    // A release has none, and a file under a linked name would be read from wherever it leads.
+    out.problem = "the bundle has a symbolic link in it.  Nothing was installed.";
+  } else {
+    out.dir = bundle_in(to);
+    if out.dir == "" { out.problem = "the archive does not look like a release bundle (no bin/loft inside)"; }
+  }
+  out
+}
+
+// ---- Replacing the files ----------------------------------------------------------------------
+
+struct Owned {
+  files: vector<text>,
+  // Whether the bundle says itself which they are.
+  described: boolean,
+  problem: text,
+}
+
+fn walk(dir: text, below: text, out: &vector<text>) {
+  names = list_dir(dir) ?? [];
+  names.sort();
+  for n in names {
+    p = "{dir}/{n}";
+    if n == "." || n == ".." || is_symlink(p) { continue; }
+    if is_dir(p) { walk(p, "{below}{n}/", out); } else { out += ["{below}{n}"]; }
+  }
+}
+
+// The files of a bundle.  One without a manifest was put together by its user, who asked for it by name:
+// what is in it is what it has.
+fn owned(staged: text) -> Owned {
+  out = Owned { files: [], described: true, problem: "" };
+  for e in lil_verify_self::entries(file("{staged}/{lil_verify_self::MANIFEST}").content() ?? "") {
+    if lil_verify_self::escapes(e.path) {
+      out.problem = "staged bundle lists an unsafe path: {e.path}";
+      return out;
+    }
+    out.files += [e.path];
+  }
+  if len(out.files) == 0 {
+    out.described = false;
+    walk(staged, "", out.files);
+    if len(out.files) == 0 { out.problem = "the bundle directory is empty"; }
+  } else if !out.files.contains(lil_verify_self::MANIFEST) {
+    // It cannot list itself; the files of the new release under the old manifest never verify again.
+    out.files += [lil_verify_self::MANIFEST];
+  }
+  out
+}
+
+// Copy a file with its right to run.
+fn put(from: text, to: text) -> boolean {
+  if crt::windows() {
+    b = read_bytes(from);
+    return b != null && write_bytes(to, b!);
+  }
+  c: process::Command = "cp {process::path(from)} {process::path(to)}";
+  c.run(timeout: 60000).ok
+}
+
+struct Moved {
+  to: text,
+  kept: text,
+}
+
+fn first_failure(checks: const vector<lil_verify_self::Check>) -> text {
+  for c in checks {
+    if c.state == lil_verify_self::State.Failed { return c.line; }
+  }
+  ""
+}
+
+pub struct Applied {
+  pub files: vector<text>,
+  pub problem: text,
+}
+
+// Put the files of the bundle `staged` in the installation at `root`, all or none.  `loaded` is where this
+// loft reads its standard library ("": the installation's own), so that the check afterwards is of what
+// will run (loft#1497).  `force` takes a bundle that contradicts its manifest: what somebody puts on
+// their own machine is theirs to say.
+pub fn apply_bundle(root: text, staged: text, loaded: text, force: boolean, keys: const vector<vector<integer>>) -> Applied {
+  out = Applied { files: [], problem: "" };
+  if !force {
+    why = first_failure(lil_verify_self::local_checks(staged, "{staged}/default", keys));
+    if why != "" {
+      out.problem = "staged bundle failed its own manifest: {why}";
+      return out;
+    }
+  }
+  own = owned(staged);
+  if own.problem != "" {
+    out.problem = own.problem;
+    return out;
+  }
+  aside = "{root}/.loft-update-backup-{now()}-{ticks()}";
+  if !mkdir(aside).ok() {
+    out.problem = "cannot write in {root}";
+    return out;
+  }
+  moved: vector<Moved> = [];
+  placed: vector<text> = [];
+  why = "";
+  for f in own.files {
+    to = "{root}/{f}";
+    from = "{staged}/{f}";
+    if !is_file(from) {
+      why = "staged bundle is missing {f}";
+      break;
+    }
+    at = f.rfind("/") ?? -1;
+    if at > 0 { _ = mkdir_all("{root}/{f[0..at]}"); }
+    // Aside and not overwritten: a Windows does not write to a program that runs, but renames it.
+    if exists(to) {
+      kept = "{aside}/{len(moved)}";
+      if !move(to, kept).ok() {
+        why = "cannot move {f} aside";
+        break;
+      }
+      moved += [Moved { to: to, kept: kept }];
+    }
+    placed += [to];
+    if !put(from, to) {
+      why = "cannot place {f}";
+      break;
+    }
+  }
+  listed = "{root}/{lil_verify_self::MANIFEST}";
+  if why == "" && !own.described && exists(listed) {
+    // The old manifest is of files that are gone: without it `verify-self` says that this is no release.
+    kept = "{aside}/{len(moved)}";
+    if move(listed, kept).ok() { moved += [Moved { to: listed, kept: kept }]; }
+  }
+  if why == "" && own.described && !force {
+    bad = first_failure(lil_verify_self::local_checks(root, if loaded == "" { "{root}/default" } else { loaded }, keys));
+    if bad != "" { why = "updated installation failed verification: {bad}"; }
+  }
+  if why != "" {
+    for p in placed { _ = delete(p); }
+    lost: vector<text> = [];
+    for m in rev(moved) {
+      if !move(m.kept, m.to).ok() { lost += ["{m.kept} is {m.to}"]; }
+    }
+    if len(lost) == 0 {
+      remove_tree(aside);
+      out.problem = "{why} — the installation was restored";
+    } else {
+      // (The old files stay, for they are the only ones.)
+      out.problem = "{why} — and these could not be put back: {lost.join(", ")}";
+    }
+    return out;
+  }
+  remove_tree(aside);
+  out.files = own.files;
+  out
+}
+
+// ---- The command ------------------------------------------------------------------------------
+
+struct Install {
+  staged: text,
+  label: text,
+  // It came from the registry, with the hash its index names.
+  released: boolean,
+  // The index was taken without asking for its signature.
+  unsigned: boolean,
+  dry_run: boolean,
+  force: boolean,
+}
+
+fn below(path: text, dir: text) -> text {
+  if path.starts_with("{dir}/") { path[size(dir) + 1..size(path)] } else { "" }
+}
+
+// Check a bundle and, unless this only shows what would happen, install it.
+fn install_staged(a: const Install, root: text, loaded: text, keys: const vector<vector<integer>>) -> integer {
+  println("loft self-update {a.label}");
+  println("  target  {root}");
+  if a.released { println("  ok      {a.label} downloaded and matches the {if a.unsigned { "registry index, whose signature was not asked for" } else { "signed registry index" }}"); }
+  contradicts = false;
+  checked = false;
+  for c in lil_verify_self::local_checks(a.staged, "{a.staged}/default", keys) {
+    match c.state {
+      Fine => {
+        println("  ok      staged {c.line}");
+        checked = true;
+      },
+      Skipped => println("  --      staged {c.line}"),
+      Failed => {
+        println("  FAILED  staged {c.line}");
+        checked = true;
+        contradicts = true;
+      }
+    }
+  }
+  if contradicts && !a.force {
+    eprintln("\nThis bundle contradicts its own manifest — usually a truncated or partly copied directory.\nNothing changed.  Re-copy it, or pass --force if you meant to install it as it is.");
+    return 1;
+  }
+  // The library loft reads must be the one the bundle brings, or a new loft reads an old library
+  // (loft#1497): asked before anything moves, for the user chooses between the two places.
+  brings = below(loaded, root);
+  shadowed = loaded != "{root}/default" && (brings == "" || !exists("{a.staged}/{brings}"));
+  if shadowed && !a.force {
+    eprintln("\nloft self-update: this installation would not run what this installs.\n");
+    eprintln("  loft loads its stdlib from   {loaded}");
+    eprintln("  this bundle writes           {root}/default\n");
+    eprintln("So the binary would be replaced and the stdlib would not, leaving a new loft reading an old\nstandard library.  Nothing was changed.\n");
+    eprintln("  take the release               remove {loaded}, then run this again");
+    eprintln("  stay on what is there          update it the way it was installed");
+    eprintln("  install anyway                 --force (updates the binary, NOT the stdlib)");
+    return 1;
+  }
+  if a.dry_run {
+    println("\n--dry-run: nothing was changed.");
+    return 0;
+  }
+  done = apply_bundle(root, a.staged, loaded, a.force, keys);
+  if done.problem != "" {
+    eprintln("\nloft self-update: {done.problem}");
+    return 1;
+  }
+  println("\n  ok      replaced {len(done.files)} file(s)");
+  println(
+    if a.force && shadowed {
+      "\nInstalled with --force over a SHADOWED stdlib.  The binary is new and {loaded} is unchanged,\nso loft still reads the old standard library.  `loft verify-self` reports it."
+    } else if a.force && contradicts {
+      "\nInstalled with --force, past a manifest this bundle does not match."
+    } else if a.released && a.unsigned {
+      "\nInstalled.  Every file is the one the index names, but --allow-unsigned took that index at its word:\nnothing says who wrote it."
+    } else if a.released {
+      "\nInstalled.  The chain held end to end: the signed index named this bundle's hash, the download\nmatched it, and every file matches the manifest inside it."
+    } else if !checked {
+      "\nInstalled.  Nothing could be checked: {a.staged} carries no SHA256SUMS, so this was your artifact\ntaken at your word."
+    } else {
+      "\nInstalled.  The bundle is INTACT — every file matches the manifest it shipped with.  Where it came\nfrom is your assertion, not something this checked; `loft verify-self` re-checks the result at any time."
+    }
+  );
+  0
+}
+
+fn tell_flag(h: const lil_advisory::Hit, more: text) {
+  println("  ADVISORY [{h.severity}] {h.id} — {h.summary}{more}");
+  if h.fixed_in != "" { println("            fixed in {h.fixed_in}"); }
+}
+
+// What the registry warns of about the loft that runs.  Asked whether or not there is a newer one: "you
+// are up to date" on a release with a known fault is true and misleading.  Nothing is said when there is
+// nothing, and nothing is forbidden.
+fn tell_flags(o: const lil_install::Options) {
+  got = lil_install::load_feed(o);
+  if !got.there { return; }
+  for h in flags(got.feed, o.running) { tell_flag(h, ""); }
+  for h in possible_flags(got.feed, o.running) {
+    tell_flag(h, " (for some days of this month; this loft does not know its own)");
+  }
+}
+
+// `loft self-update [--dry-run] [--refresh] [--allow-unsigned] [--from <dir> [--force]]`.  `root` is the
+// installation, `loaded` where its standard library is read, `version` this loft's as it says it.
+pub fn run(args: const vector<text>, version: text, root: text, loaded: text, triple: text, given: const lil_install::Options) -> integer {
+  dry_run = args.contains("--dry-run");
+  force = args.contains("--force");
+  from = -1;
+  for a in args {
+    if a == "--from" { from = a#index; }
+  }
+  if from >= 0 {
+    dir = args[from + 1] ?? "";
+    if dir == "" || !is_dir(dir) {
+      eprintln("loft self-update --from: {if dir == "" { "no directory given" } else { "{dir} is not a directory" }} (unpack the release zip first)");
+      return 1;
+    }
+    return install_staged(Install { staged: dir, label: "--from {dir}", released: false, unsigned: false, dry_run: dry_run, force: force }, root, loaded, given.keys);
+  }
+  o = given;
+  o.refresh = args.contains("--refresh");
+  o.allow_unsigned = args.contains("--allow-unsigned");
+  got = lil_install::load_index(o, dry_run);
+  why = if got.problem != "" { got.problem } else { got.too_old };
+  if why != "" {
+    eprintln("loft self-update: {why}");
+    return 1;
+  }
+  if got.warning != "" { eprintln("{got.warning}"); }
+  println("loft self-update — running {version} ({triple})");
+  tell_flags(o);
+  new = offer(got.index, o.running, triple);
+  if new.problem != "" {
+    eprintln("loft self-update: {new.problem}");
+    return 1;
+  }
+  match new.verdict {
+    Unpublished => println("  no releases published to compare against"),
+    Newest => println("  {version} is the newest release"),
+    Unsure => println("  --      {new.version} is published, and this loft knows its month ({version}) and not its day,\n          so it cannot tell whether that is newer.  To install it: unpack it, and --from <dir>"),
+    NotForHere => println("  --      {new.version} is published, but not built for {triple}\n          built for: {if len(new.built_for) == 0 { "(none)" } else { new.built_for.join(", ") }}"),
+    Newer => {
+      println("  ok      {new.version} is available (running {version})");
+      if dry_run {
+        println("            url     {new.url}\n            sha256  {new.sha256}\n\n--dry-run: nothing was changed.");
+        return 0;
+      }
+      tmp = "{temp_dir() ?? "."}/loft-self-update-{new.version}-{now()}-{ticks()}";
+      staged = fetch_bundle(new.url, new.sha256, tmp);
+      rc = 1;
+      if staged.problem != "" {
+        eprintln("loft self-update: {staged.problem}");
+      } else {
+        rc = install_staged(Install { staged: staged.dir, label: new.version, released: true, unsigned: o.allow_unsigned, dry_run: false, force: force }, root, loaded, given.keys);
+      }
+      remove_tree(tmp);
+      return rc;
+    }
+  }
+  0
+}

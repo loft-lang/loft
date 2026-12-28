@@ -202,13 +202,14 @@ a library's API; the same tree packs to the same bytes; `api`, `api-surface`, `c
 `publish` do what the Rust's do; `loft layout accept` and `check` keep and compare a release's
 `layout.lock`, `loft package` records it, and a compile warns of what a store would lose; `loft layout
 upgrade` carries a store file of an earlier release across, by the program's `upgrade` routines; and a `use` nothing nearer answers installs the release it needs.
+`loft self-update` replaces the files of the installation by those of a newer release, or of a bundle at
+hand, all of them or none (`selfhost/tests/self_update_test.loft`).
 The code is `selfhost/src/lil_*.loft`, the tests are in `selfhost/tests/`, one file for each: they need
 no Rust, no network and no real key.
 
 | Order | What is left | State |
 |---|---|---|
-| 1 | `loft self-update` is not ported: it says so and answers 1; it needs the build's day first (row 2) | run |
-| 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day | run |
+| 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day.  `self-update` says of a release of its own month that it cannot tell | run |
 | 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in

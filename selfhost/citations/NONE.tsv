@@ -243,7 +243,6 @@ src/rewrite_census.rs	host
 src/rpc.rs	host
 src/scopes/leak_check.rs	not ported
 src/scopes/text_return_check.rs	not ported
-src/self_update.rs	host
 src/serve.rs	host
 src/ship_tier.rs	host
 src/siphash.rs	runtime

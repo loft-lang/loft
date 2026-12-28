@@ -267,6 +267,10 @@ pub fn print_help() {
   println("  new <name> [--native] [--chunk]");
   println("  cache <status|prune [--all]|warm>");
   println("  develop [--done] <name> [--path <dir>]");
+  println("  verify-self                 Check this installation against the manifest it came with");
+  println("  self-update [--dry-run]     Replace this installation by a newer release, when there is one");
+  println("  self-update --from <dir> [--force]");
+  println("                              Install a release bundle you unpacked, without a network");
   println("  doc [path] [-o <dir>]");
   println("  -V, --version               Print version and native C toolchain");
   println("  -h, --help                  Print this help text");

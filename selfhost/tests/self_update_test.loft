@@ -1,0 +1,372 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft self-update` (`lil_self_update`, @I77) over registries and installations made here: only a newer
+// release built for this machine is offered, a bundle replaces exactly the files it has, whatever goes
+// wrong puts the old ones back, and an archive with another hash or a name outside it is never unpacked.
+//
+// CHANNEL: the assertions — the verdicts, the problems told and the files afterwards.
+// @ARGS: --lib lib/loft_syntax/src
+use process;
+use lil_self_update::*;
+use lil_install;
+use lil_host;
+use lil_integrity;
+use lil_verify_self;
+
+const HERE: text = "x86_64-unknown-linux-gnu";
+fn no_keys() -> vector<vector<integer>> { [] }
+
+// ---- What is offered ---------------------------------------------------------------------------
+
+fn release(version: text, triples: vector<text>, more: text) -> text {
+  builds = [for t in triples { "\"{t}\": {{\"url\": \"https://example/loft-{version}-{t}.zip\", \"sha256\": \"hash-{version}-{t}\"}}" }];
+  "\"{version}\": {{\"url\": \"\", \"sha256\": \"\", \"size\": 0, \"loft\": \">=0\", \"published\": \"2026-07-21T00:00:00Z\"{more}, \"binaries\": {{{builds.join(", ")}}}}}"
+}
+
+fn registry(releases: vector<text>, yanked: text) -> JsonValue {
+  json_parse("{{\"schema_version\": 1, \"packages\": {{\"loft\": {{\"yanked\": [{yanked}], \"versions\": {{{releases.join(", ")}}}}}}}}}")
+}
+
+#test
+fn test_an_index_without_loft_compares_nothing() {
+  o = offer(json_parse("{{\"schema_version\": 1, \"packages\": {{}}}}"), "2026.7.2", HERE);
+  assert(o.verdict == Unpublished && o.problem == "", "{o}");
+}
+
+#test
+fn test_a_newer_release_is_offered() {
+  o = offer(registry([release("2026.7.2", [HERE], ""), release("2026.8.0", [HERE], "")], ""), "2026.7.2", HERE);
+  assert(o.verdict == Newer && o.version == "2026.8.0", "{o}");
+  assert(o.url == "https://example/loft-2026.8.0-{HERE}.zip" && o.sha256 == "hash-2026.8.0-{HERE}", "{o}");
+}
+
+#test
+fn test_a_release_that_needs_a_newer_loft_is_offered() {
+  newer = release("9999.1.0", [HERE], "").replace(">=0", ">=9999.1.0");
+  o = offer(registry([release("2026.7.2", [HERE], ""), newer], ""), "2026.7.2", HERE);
+  assert(o.verdict == Newer && o.version == "9999.1.0", "{o}");
+}
+
+#test
+fn test_months_are_numbers() {
+  o = offer(registry([release("2026.9.0", [HERE], ""), release("2026.10.0", [HERE], "")], ""), "2026.9.0", HERE);
+  assert(o.verdict == Newer && o.version == "2026.10.0", "{o}");
+}
+
+#test
+fn test_never_back() {
+  both = registry([release("2026.7.2", [HERE], ""), release("2026.8.0", [HERE], "")], "");
+  assert(offer(both, "2026.8.0", HERE).verdict == Newest, "the newest");
+  o = offer(registry([release("2026.6.0", [HERE], "")], ""), "2026.7.2", HERE);
+  assert(o.verdict == Newest && o.version == "2026.7.2", "{o}");
+}
+
+#test
+fn test_a_loft_that_knows_its_month_alone() {
+  own = lil_install::running_version("2026.12.0");
+  o = offer(registry([release("2026.12.20261207", [HERE], "")], ""), own, HERE);
+  assert(o.verdict == Unsure && o.version == "2026.12.20261207", "{o}");
+  assert(offer(registry([release("2027.1.20270103", [HERE], "")], ""), own, HERE).verdict == Newer, "the next month");
+  assert(offer(registry([release("2026.11.20261130", [HERE], "")], ""), own, HERE).verdict == Newest, "the month before");
+  assert(offer(registry([release("2026.1.20260130", [HERE], "")], ""), own, HERE).verdict == Newest, "a month its number begins with");
+  // One that knows its day is compared by it.
+  o = offer(registry([release("2026.12.20261207", [HERE], "")], ""), "2026.12.20261201", HERE);
+  assert(o.verdict == Newer, "{o}");
+}
+
+#test
+fn test_a_withdrawn_release_is_passed_over() {
+  all = [release("2026.7.2", [HERE], ""), release("2026.8.0", [HERE], ""), release("2026.9.0", [HERE], "")];
+  o = offer(registry(all, "\"2026.9.0\""), "2026.7.2", HERE);
+  assert(o.verdict == Newer && o.version == "2026.8.0", "{o}");
+  early = [release("2026.7.2", [HERE], ""), release("2026.9.0", [HERE], ", \"prerelease\": true")];
+  assert(offer(registry(early, ""), "2026.7.2", HERE).verdict == Newest, "a prerelease");
+}
+
+#test
+fn test_a_release_for_another_machine() {
+  o = offer(registry([release("2026.7.2", [HERE], ""), release("2026.8.0", ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"], "")], ""), "2026.7.2", HERE);
+  assert(o.verdict == NotForHere && o.version == "2026.8.0", "{o}");
+  assert(o.built_for.join(" ") == "aarch64-apple-darwin x86_64-pc-windows-msvc", "{o}");
+}
+
+#test
+fn test_the_name_of_a_machine() {
+  published = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", HERE];
+  assert(published.contains(lil_host::triple_of("Linux", "x86_64", true)), "a Linux");
+  assert(published.contains(lil_host::triple_of("Darwin", "arm64", false)), "a Mac");
+  for other in [lil_host::triple_of("Linux", "x86_64", false), lil_host::triple_of("Linux", "riscv64", true), lil_host::triple_of("FreeBSD", "amd64", false), lil_host::triple_of("", "", false)] {
+    assert(!published.contains(other), other);
+  }
+  assert(lil_host::triple_of("Linux", "x86_64", false) == "x86_64-unknown-linux-musl", "a Linux without glibc");
+}
+
+fn advisory(id: text, severity: text, affected: text) -> text {
+  "{{\"id\": \"{id}\", \"severity\": \"{severity}\", \"summary\": \"s\", \"published\": \"p\", \"packages\": [{{\"name\": \"loft\", \"affected\": \"{affected}\", \"fixed_in\": \"2026.7.3\"}}]}}"
+}
+
+#test
+fn test_the_loft_that_runs_is_asked_after() {
+  listed = [advisory("B", "bug", ">=2026.7.0, <2026.7.3"), advisory("A", "security_critical", ">=2026.6.0, <2026.7.3")];
+  feed = json_parse("{{\"schema_version\": 1, \"advisories\": [{listed.join(", ")}]}}");
+  found = flags(feed, "2026.7.2");
+  assert([for h in found { "{h.id} {h.severity} {h.fixed_in}" }].join("|") == "A security_critical 2026.7.3|B bug 2026.7.3", "{found}");
+  assert(len(flags(feed, "2026.7.3")) == 0 && len(flags(feed, "2026.5.0")) == 0, "mended, and before it");
+}
+
+#test
+fn test_an_advisory_against_some_days_of_the_month() {
+  listed = [advisory("EARLY", "bug", ">=2026.12.0, <2026.12.20261220"), advisory("ALL", "security", ">=2026.12.0")];
+  feed = json_parse("{{\"schema_version\": 1, \"advisories\": [{listed.join(", ")}]}}");
+  own = lil_install::running_version("2026.12.0");
+  assert([for h in flags(feed, own) { h.id }].join(" ") == "ALL", "{flags(feed, own)}");
+  assert([for h in possible_flags(feed, own) { h.id }].join(" ") == "EARLY", "{possible_flags(feed, own)}");
+  assert(len(possible_flags(feed, "2026.12.20261222")) == 0, "a loft that knows its day");
+}
+
+// ---- Replacing the files -----------------------------------------------------------------------
+
+fn place(name: text) -> text {
+  dir = "{temp_dir() ?? "."}/loft-update-test-{name}-{now()}-{ticks()}";
+  _ = mkdir_all(dir);
+  dir
+}
+
+fn put_file(path: text, body: text) {
+  _ = mkdir_all(path[0..path.rfind("/") ?? 0]);
+  _ = file(path).write(body);
+}
+
+fn body(path: text) -> text { file(path).content() ?? "none" }
+
+fn list(dir: text, names: vector<text>, more: text) {
+  lines = [for n in names { "{lil_integrity::sha256_hex(read_bytes("{dir}/{n}") ?? [])}  {n}\n" }];
+  _ = file("{dir}/SHA256SUMS").write(lines.join("") + more);
+}
+
+fn bundle(dir: text, what: text) {
+  put_file("{dir}/bin/loft", what);
+  put_file("{dir}/default/a.loft", what);
+  list(dir, ["bin/loft", "default/a.loft"], "");
+}
+
+fn held(root: text) -> text { "{body("{root}/bin/loft")} {body("{root}/default/a.loft")}" }
+
+fn left_behind(root: text) -> integer { len([for n in list_dir(root) ?? [] if n.starts_with(".loft-update") { n }]) }
+
+fn pair(name: text) -> text {
+  base = place(name);
+  bundle("{base}/root", "OLD");
+  bundle("{base}/new", "NEW");
+  base
+}
+
+fn apply(base: text, force: boolean) -> Applied { apply_bundle("{base}/root", "{base}/new", "", force, no_keys()) }
+
+#test
+fn test_a_bundle_replaces_what_it_has() {
+  base = pair("ok");
+  put_file("{base}/root/bin/othertool", "NOT OURS");
+  put_file("{base}/root/share/unrelated.conf", "keep");
+  done = apply(base, false);
+  assert(done.problem == "" && done.files.join(" ") == "bin/loft default/a.loft SHA256SUMS", "{done}");
+  assert(held("{base}/root") == "NEW NEW" && held("{base}/new") == "NEW NEW", held("{base}/root"));
+  assert(body("{base}/root/SHA256SUMS") == body("{base}/new/SHA256SUMS"), "the manifest");
+  assert(body("{base}/root/bin/othertool") == "NOT OURS" && body("{base}/root/share/unrelated.conf") == "keep", "others");
+  assert(left_behind("{base}/root") == 0, "what was set aside");
+  remove_tree(base);
+}
+
+#test
+fn test_a_program_can_still_be_run() {
+  base = pair("mode");
+  run: process::Command = "chmod 755 {process::path("{base}/new/bin/loft")}";
+  if run.run().ok {
+    assert(apply(base, false).problem == "", "applied");
+    t: process::Command = "test -x {process::path("{base}/root/bin/loft")}";
+    assert(t.run().ok, "it may run");
+  }
+  remove_tree(base);
+}
+
+#test
+fn test_a_bundle_that_contradicts_itself() {
+  base = pair("bad");
+  _ = file("{base}/new/default/a.loft").write("TAMPERED");
+  done = apply(base, false);
+  assert(done.problem == "staged bundle failed its own manifest: files: 1 changed: default/a.loft", done.problem);
+  assert(held("{base}/root") == "OLD OLD", "nothing moved");
+  assert(apply(base, true).problem == "" && held("{base}/root") == "NEW TAMPERED", "what its user insists on");
+  remove_tree(base);
+}
+
+#test
+fn test_a_failure_half_way_puts_all_back() {
+  base = pair("half");
+  _ = delete("{base}/new/default/a.loft");
+  // (Forced, for the manifest would stop it before anything moved.)
+  done = apply(base, true);
+  assert(done.problem == "staged bundle is missing default/a.loft — the installation was restored", done.problem);
+  assert(held("{base}/root") == "OLD OLD" && left_behind("{base}/root") == 0, held("{base}/root"));
+  remove_tree(base);
+}
+
+#test
+fn test_what_does_not_verify_afterwards_is_put_back() {
+  base = pair("after");
+  // A library file of the old one that the new one does not know: loft would load it too.
+  put_file("{base}/root/default/zz.loft", "stray");
+  done = apply(base, false);
+  assert(done.problem.starts_with("updated installation failed verification: stdlib set: 1 file(s)") && done.problem.ends_with("— the installation was restored"), done.problem);
+  assert(held("{base}/root") == "OLD OLD" && left_behind("{base}/root") == 0, held("{base}/root"));
+  remove_tree(base);
+}
+
+#test
+fn test_a_path_outside_the_bundle() {
+  for p in ["../../etc/passwd", "/etc/loft-evil", "C:\\x"] {
+    base = pair("out");
+    list("{base}/new", ["bin/loft", "default/a.loft"], "00  {p}\n");
+    assert(apply(base, false).problem.contains("escapes the bundle"), p);
+    // The manifest is not asked when it is forced: the path still is.
+    assert(apply(base, true).problem == "staged bundle lists an unsafe path: {p}", p);
+    assert(held("{base}/root") == "OLD OLD", p);
+    remove_tree(base);
+  }
+}
+
+#test
+fn test_a_bundle_of_ones_own() {
+  base = pair("own");
+  _ = delete("{base}/new/SHA256SUMS");
+  put_file("{base}/root/bin/othertool", "NOT OURS");
+  done = apply(base, false);
+  assert(done.problem == "" && done.files.join(" ") == "bin/loft default/a.loft", "{done}");
+  assert(held("{base}/root") == "NEW NEW" && body("{base}/root/bin/othertool") == "NOT OURS", "its files and no other");
+  // The old manifest is not of these files.
+  assert(!exists("{base}/root/SHA256SUMS"), "the old manifest");
+  remove_tree(base);
+}
+
+// ---- Fetching ----------------------------------------------------------------------------------
+
+// A zip of what is in `dir`, "" where this machine has no `zip`.
+fn zipped(dir: text, words: vector<text>) -> text {
+  zip = "{dir}.zip";
+  script = "cd \"$1\" && zip -q -r -y \"$2\" {words.join(" ")}";
+  c: process::Command = "sh -c {script} sh {process::path(dir)} {process::path(zip)}";
+  if c.run(timeout: 20000).ok { zip } else { "" }
+}
+
+fn hash_of(path: text) -> text { lil_integrity::sha256_hex(read_bytes(path) ?? []) }
+
+#test
+fn test_a_bundle_is_unpacked_when_it_is_the_one_named() {
+  base = place("fetch");
+  put_file("{base}/pack/loft-9.9.9-t/bin/loft", "binary");
+  zip = zipped("{base}/pack", ["."]);
+  if zip != "" {
+    got = fetch_bundle("file://{zip}", hash_of(zip), "{base}/ok");
+    assert(got.problem == "" && body("{got.dir}/bin/loft") == "binary", "{got}");
+    // The same bundle, and a directory that somebody else made.
+    _ = mkdir_all("{base}/taken");
+    got = fetch_bundle("file://{zip}", hash_of(zip), "{base}/taken");
+    assert(got.problem.contains("not ours") && !exists("{base}/taken/x"), "{got}");
+    zeros = "0000000000000000000000000000000000000000000000000000000000000000";
+    got = fetch_bundle("file://{zip}", zeros, "{base}/bad");
+    assert(got.problem.contains("does not match the hash the signed index publishes") && !exists("{base}/bad/x"), "{got}");
+    put_file("{base}/other/readme.txt", "hello");
+    zip = zipped("{base}/other", ["."]);
+    got = fetch_bundle("file://{zip}", hash_of(zip), "{base}/none");
+    assert(got.problem.contains("does not look like a release bundle"), "{got}");
+  }
+  remove_tree(base);
+}
+
+#test
+fn test_an_archive_with_a_name_outside_it() {
+  base = place("outside");
+  put_file("{base}/pack/bin/loft", "binary");
+  put_file("{base}/escaped.txt", "escaped");
+  zip = zipped("{base}/pack", ["bin/loft", "../escaped.txt"]);
+  if zip != "" {
+    got = fetch_bundle("file://{zip}", hash_of(zip), "{base}/stage");
+    assert(got.dir == "" && got.problem == "the bundle has a file outside it: ../escaped.txt.  Nothing was unpacked.", "{got}");
+    assert(len([for n in list_dir("{base}/stage/x") ?? [] if n != "." && n != ".." { n }]) == 0, "nothing of it is unpacked");
+  }
+  remove_tree(base);
+}
+
+#test
+fn test_an_archive_with_a_link() {
+  base = place("link");
+  put_file("{base}/away/canary.txt", "untouched");
+  put_file("{base}/pack/bin/loft", "binary");
+  inside: process::Command = "ln -s bin {process::path("{base}/pack/lib")}";
+  if inside.run().ok {
+    zip = zipped("{base}/pack", ["."]);
+    if zip != "" {
+      got = fetch_bundle("file://{zip}", hash_of(zip), "{base}/stage");
+      assert(got.dir == "" && got.problem.contains("a symbolic link in it"), "{got}");
+    }
+  }
+  // `bin` leads out of the archive, and the archive has a file under it.
+  put_file("{base}/two/bin/loft", "binary");
+  first = zipped("{base}/two", ["bin/loft"]);
+  _ = delete("{base}/two/bin/loft");
+  _ = rmdir("{base}/two/bin");
+  away: process::Command = "ln -s {process::path("{base}/away")} {process::path("{base}/two/bin")}";
+  if first != "" && away.run().ok {
+    zip = zipped("{base}/two", ["bin"]);
+    _ = fetch_bundle("file://{zip}", hash_of(zip), "{base}/stage2");
+    assert(body("{base}/away/canary.txt") == "untouched" && !exists("{base}/away/loft"), "nothing is written where it leads");
+  }
+  remove_tree(base);
+  assert(!exists("{base}"), "the link is taken away and not what it leads to");
+}
+
+// ---- The command -------------------------------------------------------------------------------
+
+fn options(home: text) -> lil_install::Options {
+  o = lil_install::default_options("2026.12.0");
+  o.home = "{home}/home";
+  o.url = "file://{home}/served/index.json";
+  o.keys = [];
+  o
+}
+
+#test
+fn test_the_command_with_a_bundle_at_hand() {
+  base = pair("command");
+  root = "{base}/root";
+  own = "{root}/default";
+  o = options(base);
+  assert(run(["--from", "{base}/nowhere"], "2026.12.0", root, own, HERE, o) == 1, "no such directory");
+  assert(run(["--from"], "2026.12.0", root, own, HERE, o) == 1, "none given");
+  assert(run(["--from", "{base}/new", "--dry-run"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "OLD OLD", "looking changes nothing");
+  // loft reads another library than the one this would replace (loft#1497).
+  assert(run(["--from", "{base}/new"], "2026.12.0", root, "{base}/share/default", HERE, o) == 1 && held(root) == "OLD OLD", "shadowed");
+  // (Before anything moves: the dry run says it too.)
+  assert(run(["--from", "{base}/new", "--dry-run"], "2026.12.0", root, "{base}/share/default", HERE, o) == 1, "shadowed, and only looking");
+  assert(run(["--from", "{base}/new"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "installed");
+  remove_tree(base);
+}
+
+#test
+fn test_the_command_with_a_registry() {
+  base = pair("registry");
+  root = "{base}/root";
+  own = "{root}/default";
+  zip = zipped("{base}/new", ["."]);
+  if zip != "" {
+    entry = release("2027.1.0", [HERE], "").replace("https://example/loft-2027.1.0-{HERE}.zip", "file://{zip}").replace("hash-2027.1.0-{HERE}", hash_of(zip));
+    put_file("{base}/served/index.json", "{{\"schema_version\": 1, \"updated\": \"2026-12-01T00:00:00Z\", \"packages\": {{\"loft\": {{\"versions\": {{{entry}}}}}}}}}");
+    o = options(base);
+    assert(run([], "2026.12.0", root, own, HERE, o) == 1 && held(root) == "OLD OLD", "an index without a signature");
+    assert(run(["--allow-unsigned", "--dry-run"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "OLD OLD", "looking changes nothing");
+    assert(run(["--allow-unsigned"], "2026.12.0", root, own, "sparc-sun-solaris", o) == 0 && held(root) == "OLD OLD", "not for this machine");
+    assert(run(["--allow-unsigned"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "installed");
+  }
+  remove_tree(base);
+}
