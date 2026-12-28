@@ -1082,11 +1082,22 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     code = match code {
       NdBlock { block: wfb } => {
         wfbl = wfb[0]!;
-        for wr in walk_refs {
-          if !pfv.vars[wr]!.argument && !pfv.inline_refs.contains(wr) {
-            wfbl.operators = [el_ir::v_set(wr, ir::NdNull)] + wfbl.operators;
+        // (Behind the null sets of what the rewrite of the body's literals made: those stand first.)
+        minted_here = 0;
+        for mop in wfbl.operators {
+          if match mop { NdSet { var: mv, inner: mi } => mi is NdNull && mv >= len(tmpl.variables.variables), _ => false } {
+            minted_here += 1;
+          } else {
+            break;
           }
         }
+        wheads: vector<ir::Node> = [];
+        for wr in walk_refs {
+          if !pfv.vars[wr]!.argument && !pfv.inline_refs.contains(wr) {
+            wheads = [el_ir::v_set(wr, ir::NdNull)] + wheads;
+          }
+        }
+        wfbl.operators = wfbl.operators[..minted_here] + wheads + wfbl.operators[minted_here..];
         ir::NdBlock { block: [wfbl] }
       },
       _ => code
