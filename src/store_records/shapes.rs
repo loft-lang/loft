@@ -2406,6 +2406,8 @@ impl Run<'_> {
                 // The type's `0x8000` bit frees the source collection after the replace, as a
                 // record copy's does: without that end the graphs saw one free of a store the
                 // records had freed twice, and vetoed the finding (loft#3252).
+                // An argument after the type names a store the replace leaves alone (`f() ?? d`:
+                // the source may be `d` itself), so only a source told apart from each is freed.
                 let source = var0.filter(|_| {
                     matches!(args.get(2).map(Value::unspan),
                         Some(Value::Int(t)) if t & 0x8000 != 0)
@@ -2416,6 +2418,10 @@ impl Run<'_> {
                     if let Some(src) = source
                         && let from @ Tgt::Node(a) = g.get(src)
                         && g.nodes[a as usize].param == u16::MAX
+                        && args.iter().skip(3).all(|held| match held.unspan() {
+                            Value::Var(h) => same(&g, from, g.get(*h)) == Some(false),
+                            _ => false,
+                        })
                     {
                         let what =
                             format!("the replace's free of its source `{}`", run.var_name(src));

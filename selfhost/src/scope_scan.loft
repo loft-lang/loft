@@ -38,6 +38,7 @@ use scope_capture_adoption;
 use scope_capture_keep;
 use scope_handles;
 use scope_store_flow;
+use loop_shape;
 
 // The definitions the pass keys on, looked up once per image.
 pub struct Ops {
@@ -1766,7 +1767,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
     }
     // A `read` block (one full expression) whose value holds no store borrows nothing: what it
     // read dies at its end, which is the read clause.
-    borrowed: vector<integer> = if is_read && scope_fn::is_plain(result) { [] } else { result_borrow_roots(s, b, ls) };
+    borrowed: vector<integer> = if is_read && scope_fn::is_plain(result) { [] } else { result_borrow_roots(s, b, ls, scope_fn::is_keyed(scope_fn::base(result)) && env_variable("LOFT_NO_KEYED_ARGUMENT_HOIST") == null) };
     // A `??` temp whose home lies further out (a `read` block's) is carried out whether or not
     // this block's result borrows it.
     hoisted: vector<integer> = [for v in fresh if scope_fn::has(borrowed, v) || (get(s.ncc_home, v) >= 0 && get(s.ncc_home, v) < scope) { v }];
@@ -2282,7 +2283,7 @@ pub fn is_free_op(o: Ops, d: integer) -> boolean {
 
 // The variables a block's result may point into, following getter chains and a `??` result's
 // in-block assignment (loft#722).
-fn result_borrow_roots(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> vector<integer> {
+fn result_borrow_roots(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>, keyed: boolean) -> vector<integer> {
   from: vector<BorrowFrom> = [];
   for op in ops {
     match scope_fn::unspan(op) {
@@ -2292,6 +2293,9 @@ fn result_borrow_roots(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> vecto
         scope_fn::value_tails(inner, tails);
         into: vector<integer> = [];
         for t in tails {
+          if keyed {
+            keyed_arguments_answered(b, t, into);
+          }
           r = borrow_root(b, t);
           if r >= 0 {
             into += [r];
@@ -2351,6 +2355,37 @@ fn add_root(r: integer, from: vector<BorrowFrom>, roots: vector<integer>) {
         add_root(next, from, roots);
       }
     }
+  }
+}
+
+// The variables a call may answer as its own keyed collection (`w = same(__lift_1)`, `same`
+// returning its argument), added to `out`: `w` then is that argument's collection, and the
+// block's exit released the lift under its reader (`@FR-H-FreeAll`: a release follows the last
+// read).  Through a function value every variable argument may be the one.
+fn keyed_arguments_answered(b: ir::Bundle, val: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(val) {
+    NdCall { def_nr, args } => {
+      if !binds::loft_defined(b, def_nr) {
+        return;
+      }
+      d = b.data.definitions[def_nr]!;
+      if !scope_fn::is_keyed(scope_fn::base(d.returned[0] ?? ir::TyVoid)) || !own::returns_borrowed_view(d) {
+        return;
+      }
+      for i in scope_fn::depend(d.returned[0]!) {
+        if i < len(args) {
+          v = loop_shape::var_of(args[i]!);
+          if v >= 0 { out += [v]; }
+        }
+      }
+    },
+    NdCallRef { args } => {
+      for a in args {
+        v = loop_shape::var_of(a);
+        if v >= 0 { out += [v]; }
+      }
+    },
+    _ => {}
   }
 }
 

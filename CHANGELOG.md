@@ -929,7 +929,9 @@ brackets with one more default after it, and a default after a value that is alw
 **`x = f(a) ?? f(2)!` over a hash, a sorted list or an index no longer releases the default
 twice.**  The `!` on the default kept the collection as well as the name it was given to, and the
 program stopped or read released data.  A default that hands back its own argument,
-`f(a) ?? same(d)`, leaves `d` its collection (#3252).
+`f(a) ?? same(d)`, leaves `d` its collection (#3252).  So does one that answers another call's
+answer, `f(a) ?? same(g(2))`, and a default called through a variable, `f(a) ?? r(2)`, is no
+longer left behind.
 
 **A free function chosen by variant can take a `&` parameter.**  With `fn put(a: A, p: &P)` and
 `fn put(b: B, p: &P)`, `put(w, p)` on a `w` whose variant is known only at run time was refused

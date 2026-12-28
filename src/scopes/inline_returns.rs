@@ -625,6 +625,18 @@ impl Scopes<'_> {
                         out.push((a, false));
                     }
                 }
+                // A call whose argument is made beside it (`f() ?? same(g())`,
+                // `{ __lift_1 = g(); same(__lift_1) }`, braced or not) is the call, and an
+                // answer already held in a lift is that lift: read whole, the arm was no call
+                // that may answer its argument, and its store was released twice.
+                (Value::Insert(ops), _) => out.push((ops.last().unwrap_or(a), false)),
+                (Value::Block(inner), _)
+                    if inner.name == "block"
+                        && let Some(l) = inner.operators.last()
+                        && matches!(l.unspan(), Value::Call(..) | Value::CallRef(..)) =>
+                {
+                    out.push((l, false));
+                }
                 _ => out.push((a, false)),
             }
         }

@@ -1274,7 +1274,17 @@ pub fn discharged_value(n: ir::Node) -> ir::Node? {
       tail = var_of(ops[len(ops) - 1]!) ?? -1;
       held: vector<integer> = [];
       depend(block[0].result[0] ?? ir::TyVoid, held);
-      set_value(ops[0]!, if has(held, tail) { -1 } else { tail })
+      if has(held, tail) {
+        return null;
+      }
+      // (An argument of the call lifted out of it stands before the assignment.)
+      for op in ops {
+        val = set_value(op, tail);
+        if val != null && !is_null_node(val!) {
+          return val;
+        }
+      }
+      null
     },
     _ => null
   }

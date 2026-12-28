@@ -2061,6 +2061,18 @@ pub fn shapes_walk_bind(r: Run, st: State, x: integer, val: ir::Node) {
   shapes_finish(r, st, out);
 }
 
+// May an argument after a replace's type name the store `from`?  The replace leaves such a store
+// alone (`f() ?? d`: the source may be `d` itself), so only one told apart from each is freed.
+fn held_by_later(g: Graph, args: vector<ir::Node>, from: integer) -> boolean {
+  for i in 3..len(args) {
+    match binds::unspan_node(args[i]!) {
+      NdVar { n: h } => if same_tgt(g, from, g_get(g, h)) ?? true { return true; },
+      _ => return true
+    }
+  }
+  false
+}
+
 // A read through a walk's hold or iteration state: where the collection was replaced since the
 // walk began, or freed, the walk reads what it did not start with (`@FR-I-Replace`).
 fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
@@ -2231,11 +2243,21 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     cv = if len(args) > 1 { root_var(args[1]!, r.ops.get_field) } else { null };
     if cv == null { return; }
     cause = "`{var_name(r, cv!)}` was replaced";
+    // The type's `0x8000` bit frees the source collection after the replace, as a record copy's
+    // does: without that end the graphs saw one free of a store the records had freed twice, and
+    // vetoed the finding (loft#3252).
+    frees = var0 != null && len(args) > 2 && ((const_offset(args, 2) ?? 0) & 32768) != 0;
     out: vector<Graph> = [];
     for g0 in st.shapes.gs {
       g = clone_graph(g0);
       wt = walk_node_of(r, g, cv!);
       replace_walked(r, g, wt, cause);
+      if frees {
+        from = g_get(g, var0!);
+        if is_node_tgt(from) && g.nodes[from]!.param == VMAX && !held_by_later(g, args, from) {
+          shape_free(r, g, from, "the replace's free of its source `{var_name(r, var0!)}`", end_cause(r, g, var0!));
+        }
+      }
       out += [g];
     }
     shapes_finish(r, st, out);

@@ -328,3 +328,9 @@ and the value releases the collection a second time.  A default that may answer 
 value's guarded free; **`LOFT_NO_NCC_ARGUMENT_ARM=1`** reads it as a fresh answer, and `d` is
 released under its reader.  Guard
 `H-FreeTwice/3252-a-checked-default-gives-its-collection-to-the-value.loft`.
+Where that argument is another call's answer (`f(a) ?? same(g(2))`, `same(g(2))!`), its temp lives
+as long as the statement that reads the value (`Scopes::keyed_arguments_answered`);
+**`LOFT_NO_KEYED_ARGUMENT_HOIST=1`** releases it at the end of the `!`, before the read.  A keyed
+name bound to `f(a) ?? r(2)`, `r` a function value, owns its copy;
+**`LOFT_NO_KEYED_JOIN_OWNS=1`** makes it borrow the arm's temp, and the copy leaks.  Guard
+`H-FreeTwice/a-default-that-answers-its-own-argument-releases-it-once.loft`.

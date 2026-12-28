@@ -3829,13 +3829,19 @@ pub fn view_root_slots(data: &Data, arg: &Value) -> Option<Vec<u16>> {
 /// arm it is `f()`.  `None` for a block that answers a variable or a store it keeps.
 #[must_use]
 pub fn discharged_value(bl: &crate::data::Block) -> Option<&Value> {
-    let (Some(Value::Set(w, val)), Some(Value::Var(tail))) = (
-        bl.operators.first().map(Value::unspan),
-        bl.operators.last().map(Value::unspan),
-    ) else {
+    let Some(Value::Var(tail)) = bl.operators.last().map(Value::unspan) else {
         return None;
     };
-    (bl.name == "ncr" && w == tail && !bl.result.depend().contains(w)).then_some(val.as_ref())
+    if bl.name != "ncr" || bl.result.depend().contains(tail) {
+        return None;
+    }
+    // (An argument of the call lifted out of it stands before the assignment.)
+    bl.operators.iter().find_map(|op| match op.unspan() {
+        Value::Set(w, val) if w == tail && !matches!(val.unspan(), Value::Null) => {
+            Some(val.as_ref())
+        }
+        _ => None,
+    })
 }
 
 /// [`view_root_slots`] for a CALL ARGUMENT, read after the call: a join arm's owning call

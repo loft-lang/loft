@@ -497,8 +497,13 @@ pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node,
   lf = Lifted { copied_src: [], copied_tmp: [], viewed: [], called: [] };
   keyed = bound != scope_fn::NONE && bound >= 0 && scope_fn::is_keyed(scope_fn::tp(f, bound));
   out = lift_arm_tails_into(s, b, node, home, bound, f, lf);
+  // (Nor does it borrow a `??` temp an arm hands back: named as borrowed, the binding's own copy
+  // was released by nothing.)
   if keyed {
     lf.called.clear();
+    if env_variable("LOFT_NO_KEYED_JOIN_OWNS") == null {
+      lf.viewed.clear();
+    }
   }
   // Each `__lift_N = a` is a whole-value copy the collector never saw (the lift is built after
   // it), so the drop moves here by the same rule, PER PATH: the lift holds the structure on the

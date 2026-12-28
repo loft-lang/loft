@@ -905,6 +905,14 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 - **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
   fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`, `LOFT_RECORDS_NO_DISPLACED_FN`) nor the closure records a tuple answer carries
   (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
+- **Many independent choices in one function are slow to check.**  Each `if` or `match` whose
+  arms leave the frame's temps in different states doubles the heap graphs that follow it, and
+  past a few the set stays at its cap (`CAP`, 256) for the whole walk.  Eight choices between
+  templates inside a loop took 225 s on a dev build, each alone half a second, and
+  `catches_records.py` read the time limit as CRASH.  Counting the merges of `widen` by hash
+  instead of building them gave 175 s: the walk over 256 graphs is the cost, not the merge.
+  Owed: fewer graphs, by letting a temp's state go where nothing reads it any more.  Until then a
+  suite cell gives each kind of place a test function of its own.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
