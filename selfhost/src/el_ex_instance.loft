@@ -984,6 +984,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     code = el_ex_generic::rewrite_generic_collection_binds(e, cbv, tv, h, code, el_ex_record_answers::rebound_names([code]), cb_decl);
     f = el_vars::stored(cbv);
   }
+  // (`rewrite_vector_write_triplets` asks its rows here, before a template's lambda is made an
+  // instance and its closure record takes a row.)
+  if len(all_hs) == 0 {
+    binding_rows(e, g, [h], [bound]);
+  } else if h == all_hs[0] {
+    binding_rows(e, g, all_hs, all_bounds);
+  }
   // `rewrite_generic_type_defaults`: a null check and a default of the variable take the bound
   // type's (`coalesce_not_null`, `monomorph_default`) — every `x?` whose default the template
   // could not decide (loft#1016).  A work text the lowering mints is set empty at the body's
@@ -1097,11 +1104,6 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   f = el_vars::stored(pfv);
   // `rewrite_generic_vector_writes`: each parametric element write takes the bound type's shape.
-  if len(all_hs) == 0 {
-    binding_rows(e, g, [h], [bound]);
-  } else if h == all_hs[0] {
-    binding_rows(e, g, all_hs, all_bounds);
-  }
   if rows_known && el_ex_instance_rewrite::writes_carried(e, bound) {
     wv = el_vars::load(f);
     code = el_ex_instance_rewrite::rewrite_vector_writes(e, wv, code, stale_row, bound);
