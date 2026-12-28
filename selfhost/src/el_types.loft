@@ -10,6 +10,7 @@ use narrow;
 use el_ir;
 use el_ex_substitute;
 use el_dispatch;
+use lower;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
 // marker (`Deps::is_pointer_marker`).
@@ -1941,68 +1942,7 @@ fn tuple_member_key(e: el::El, t: ir::TypeT) -> text {
 // differs from the reader's spelling (`display_type_name`) at an integer range, a keyed
 // collection's keys and a type variable.
 pub fn key_name(e: el::El, t: ir::TypeT) -> text {
-  match t {
-    TyOptional { inner } => "{key_name(e, inner)}?",
-    TyRewritten { inner } => key_name(e, inner),
-    TyRefVar { inner } => "&{key_name(e, inner)}",
-    TyEnum { n } => def_key_name(e, n),
-    TyReference { n } => def_key_name(e, n),
-    TyText { dep: _ } => "text",
-    TyVector { inner } => if inner is TyUnknown { "vector" } else { "vector<{key_name(e, inner)}>" },
-    TySorted { n, keys } => "sorted<{el::def(e, n).name},{sort_keys_debug(keys)}>",
-    TyIndex { n, keys } => "index<{el::def(e, n).name},{sort_keys_debug(keys)}>",
-    TyHash { n, names } => "hash<{el::def(e, n).name},{name_refs_debug(names)}>",
-    TyRadix { n, names } => "spatial<{el::def(e, n).name},{name_refs_debug(names)}>",
-    TyTrie { n, key } => "trie<{el::def(e, n).name}[{key}]>",
-    TyRoutine { n } => "fn {el::def(e, n).name}[{n}]",
-    TyUnknown { n: _ } => "unknown",
-    TyNull => "null",
-    TyVoid => "void",
-    TyNever => "never",
-    TyBoolean => "boolean",
-    TyFloat => "float",
-    TySingle => "single",
-    TyCharacter => "character",
-    TyInteger { spec } => integer_key_name(spec),
-    TyKeys => "keys",
-    TyIterator { step } => "iterator<{key_name(e, step)}>",
-    TyTuple { elems } => "({join([for m in elems { key_name(e, m) }], ", ")})",
-    TyFunction { args, result, consts } => {
-      ps = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {key_name(e, a)}" } else { key_name(e, a) } }], ", ");
-      ret_ref = ((consts >> 32) & 1) == 1;
-      ret_const = ((consts >> 33) & 1) == 1;
-      r_peeled = if ret_ref { match result { TyRefVar { inner: rvi } => rvi, _ => result } } else { result };
-      r_pref = "{if ret_const { \"const \" } else { \"\" }}{if ret_ref { \"&\" } else { \"\" }}";
-      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {r_pref}{key_name(e, r_peeled)}" }
-    }
-  }
-}
-
-// A struct or enum by its name; a type variable's placeholder by the `__typevar_` row
-// (`TYPEVAR_ROW_PREFIX`) its runtime type is minted under.
-fn def_key_name(e: el::El, n: integer) -> text {
-  if is_type_var_placeholder(e, n) { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name }
-}
-
-// `IntegerSpec::source_name`, else the explicit range.
-fn integer_key_name(spec: ir::IntegerSpec) -> text {
-  if spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
-    "integer"
-  } else if spec.min == 0 && spec.max == 256 {
-    "byte"
-  } else {
-    "integer({spec.min}, {spec.max})"
-  }
-}
-
-// A sort key list as Rust's `{:?}` writes a `Vec<(String, bool)>`: `[("id", true)]`.
-fn sort_keys_debug(keys: vector<ir::SortKey>) -> text {
-  "[{join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")}]"
-}
-
-// A key name list as Rust's `{:?}` writes a `Vec<String>`: `["id"]`.
-fn name_refs_debug(names: vector<ir::NameRef>) -> text {
-  "[{join([for k in names { "\"{k.name}\"" }], ", ")}]"
+  lower::type_name(e.b, t)
 }
 
 // The definition a tuple type is stored as, or -1 where none is made yet.

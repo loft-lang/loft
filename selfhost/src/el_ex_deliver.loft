@@ -1131,7 +1131,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           }
           vb = ir::NdVar { n: rb };
           vcopy = ir::NdInsert { items: [el::cl(e, "OpClearVector", [vb]), el::cl(e, "OpAppendVector", [vb, ir::NdVar { n: vtmp }, ir::NdInt { n: nrow }]), vb] };
-          ob.operators[-1] = el_ir::respan(ob.operators[-1], ir::NdInsert { items: [el_ir::v_set(vtmp, ptl), el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: vtmp }]), el::cl(e, "OpNullRefSentinel", []), vcopy)] });
+          // (A list of its own, no source position around it: the scope pass takes its
+          // statements into the block.)
+          ob.operators[-1] = ir::NdInsert { items: [el_ir::v_set(vtmp, ptl), el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: vtmp }]), el::cl(e, "OpNullRefSentinel", []), vcopy)] };
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
           return ir::NdBlock { block: [ob] };
         }

@@ -90,39 +90,6 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
       plain_args = false;
     }
   }
-  // A call handed the bound local itself (`a = grow(a, 7)`): replaced into `v`, sparing `v`'s old
-  // store (and any built capture record's slot when a `@FR-L-CapRebind` mint detaches `v`).
-  self_only = !plain_args && match el_ir::unspan(x.code) {
-    NdCall { args: sa } => {
-      ok = true;
-      for sx in sa {
-        sxt = match el_ir::unspan(sx) { NdVar { n: sxv } => el_types::base(el_vars::tp(vars, sxv)), _ => ir::TyVoid };
-        heap_arg = !(sxt is TyVoid) && !(is_scalar(sxt) || sxt is TyText);
-        if heap_arg && el_ir::unspan(sx) != ir::NdVar { n: v } {
-          ok = false;
-        }
-        if !(el_ir::unspan(sx) is NdVar) && !(el_ir::unspan(sx) is NdInt) && !(el_ir::unspan(sx) is NdText) && el_ir::reads_var(sx, v) {
-          ok = false;
-        }
-      }
-      ok && el_ir::reads_var(x.code, v)
-    },
-    _ => false
-  };
-  if self_only && el_ex_link::gives_away_its_store(e, x.code) {
-    el_vars::drop_use(vars, v);
-    kt = el_schema::keyed_type(e, el_types::base(kcur));
-    sdest = ir::NdVar { n: v };
-    scond = el_ex_tuple::cap_rebind_cond(e, vars, v);
-    held: vector<ir::Node> = [ir::NdVar { n: v }];
-    if scond != null {
-      vars.cap_guard_done = true;
-      sdest = el_ir::v_block([el_ir::v_if(scond!, ir::NdInsert { items: [el_ex_tuple::cap_detach(e, vars, v), el_ir::v_set(v, ir::NdNull)] }, ir::NdNull), ir::NdVar { n: v }], el_types::with_deps(el_types::base(kcur), [v]), "keyed rebind");
-      held += cap_rebind_held_nodes(e, vars, v);
-    }
-    rep_args: vector<ir::Node> = [x.code, sdest, ir::NdInt { n: kt + 32768 }] + held;
-    return ex(ir::NdInsert { items: kg + [el::cl(e, "OpReplaceKeyed", rep_args)] }, ir::TyVoid);
-  }
   if plain_args && el_ex_link::gives_away_its_store(e, x.code) && len(el_types::deps(x.tp)) == 0 {
     el_vars::drop_use(vars, v);
     kt = el_schema::keyed_type(e, el_types::base(kcur));
