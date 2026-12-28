@@ -819,6 +819,13 @@ pub fn loop_index(e: el::El, vars: el_vars::Vars, id: text, named: boolean = fal
   idx
 }
 
+// The name a loop's other variables start with (`x#iter_state`, `x#at`): its counter's, without
+// the `#index`.
+pub fn loop_base(vars: el_vars::Vars, idx: integer) -> text {
+  nm = el_vars::name_of(vars, idx);
+  if nm.ends_with("#index") { nm[0..len(nm) - 6] } else { nm }
+}
+
 // A `for … if cond` filter: the iteration continues where the condition does not hold.
 pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node? {
   if filter == null {

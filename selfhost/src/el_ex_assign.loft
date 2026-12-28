@@ -4145,7 +4145,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         if vars.annotated.contains(v) || (vars.vars[v].argument && !hidden_param(e, vars, v)) {
           e.nstore_what = "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::written_name_of(vars, v)}`";
         }
+        // (A value that may not fit a narrow `τ?` slot is the checked cast of the value as it is,
+        // the slot's range guard around it, as for a local.)
+        seam = inner is TyOptional && !(x.tp is TyNull) && el_convert::narrowing_store(el_types::base(x.tp), el_types::base(inner));
+        vars.assign_seam = seam;
         w = stored(e, vars, x, inner);
+        vars.assign_seam = false;
+        if seam && w != null {
+          w = el_convert::guard_range(e, w!, inner, el_convert::guard_source(vars, w!, x.tp), true);
+        }
         e.nstore_what = prev_lw;
         if w == null {
           refuse_known(e, x.tp, "a write through a link its type converts: {type_kind(x.tp)} to {type_kind(inner)}");
