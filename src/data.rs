@@ -6679,6 +6679,44 @@ pub const PARAMS_REBINDS_OWNED: u8 = 1;
 /// … writes whole (a reassignment, or a record copied into a `&` place).
 pub const PARAMS_WHOLE_WRITES: u8 = 2;
 
+/// When and how a function's text answer got a buffer of its caller's after the second pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LateText {
+    /// The round of `Parser::after_pass2`'s loop that gave it, from 1.
+    pub round: u16,
+    /// The buffer's place among the parameters.
+    pub attr: u16,
+    /// The parameters the answer borrowed before.
+    pub borrows: Vec<u16>,
+}
+
+impl LateText {
+    /// As a header's `@fact` holds it: `<round> <place> <borrowed parameter>…`.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let mut out = format!("{} {}", self.round, self.attr);
+        for b in &self.borrows {
+            out.push(' ');
+            out.push_str(&b.to_string());
+        }
+        out
+    }
+
+    /// [`Self::encode`] read back; `None` for a text that is not one.
+    #[must_use]
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut parts = text.split(' ').map(|n| n.parse::<u16>().ok());
+        let round = parts.next()??;
+        let attr = parts.next()??;
+        let borrows = parts.collect::<Option<Vec<u16>>>()?;
+        Some(Self {
+            round,
+            attr,
+            borrows,
+        })
+    }
+}
+
 #[allow(dead_code)]
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
@@ -6756,6 +6794,15 @@ pub struct Data {
     /// ([`Self::note_swept_borrows`]); for a function placed from its header, only where its
     /// final return has others (`headers::Header::swept`).
     pub swept_borrows: HashMap<u32, Vec<u16>>,
+    /// The functions whose text answer got its hidden buffer after the second pass
+    /// (`Parser::targeted_tret_promotion`): a header names them (`scopes::FACT_LATE_TEXT`).
+    pub late_text: HashMap<u32, LateText>,
+    /// For each of [`Self::late_text`] placed from its header and not yet given its buffer:
+    /// the buffer's parameter and the return type that borrows it ([`Self::withhold_late_text`]).
+    pub withheld_text: HashMap<u32, (Attribute, Type)>,
+    /// The body and variables of each template before a call in it took a late text buffer
+    /// ([`Self::late_text`]).  Its instances were made from that body, so its header holds it.
+    pub templates_before_late_text: HashMap<u32, (Value, crate::variables::Function)>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -8023,6 +8070,9 @@ impl Data {
             returns_elsewhere: HashMap::new(),
             declared_attrs: HashMap::new(),
             swept_borrows: HashMap::new(),
+            late_text: HashMap::new(),
+            withheld_text: HashMap::new(),
+            templates_before_late_text: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
@@ -16827,6 +16877,54 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
+    }
+
+    /// Take the late text buffer `late` off the declaration of `d`, a function placed from its
+    /// header: the second pass of the whole build read `d`'s callers before `d` had it, and a
+    /// file built alone reads them as that pass did ([`Self::give_late_text`]).
+    pub fn withhold_late_text(&mut self, d: u32, late: LateText) {
+        let k = usize::from(late.attr);
+        let def = &mut self.definitions[d as usize];
+        if k >= def.attributes.len() || self.withheld_text.contains_key(&d) {
+            return;
+        }
+        let buffer = def.attributes.remove(k);
+        def.attr_names.remove(&buffer.name);
+        for at in def.attr_names.values_mut().filter(|at| **at > k) {
+            *at -= 1;
+        }
+        let plain = def
+            .returned
+            .clone()
+            .rewrap_deps(&Deps::attrs(late.borrows.clone()));
+        let full = std::mem::replace(&mut def.returned, plain);
+        self.withheld_text.insert(d, (buffer, full));
+        self.late_text.insert(d, late);
+    }
+
+    /// Give each placed function that got its text buffer in `round` that buffer back, and
+    /// answer them, in the order of their numbers.
+    pub fn give_late_text(&mut self, round: u16) -> Vec<u32> {
+        let mut due: Vec<u32> = self
+            .withheld_text
+            .keys()
+            .copied()
+            .filter(|d| self.late_text[d].round <= round)
+            .collect();
+        due.sort_unstable();
+        for &d in &due {
+            let k = usize::from(self.late_text[&d].attr);
+            if let Some((buffer, full)) = self.withheld_text.remove(&d) {
+                let def = &mut self.definitions[d as usize];
+                for at in def.attr_names.values_mut().filter(|at| **at >= k) {
+                    *at += 1;
+                }
+                def.attr_names.insert(buffer.name.clone(), k);
+                def.attributes.insert(k, buffer);
+                def.returned = full;
+            }
+        }
+        due
     }
 
     /// @PLN253 — the bodies are swept and none is walked for good yet: what each function's

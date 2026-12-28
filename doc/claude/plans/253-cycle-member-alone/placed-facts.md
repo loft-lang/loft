@@ -26,6 +26,7 @@ elaborator asks with `parsed` set, for the body as it was before the scope pass.
 | `buffer_complete` | `complete_writes.rs` | written and read | |
 | `writes_buffer`, `keeps_offered` | `place_result.rs` | written and read | |
 | `vector_writes` | `scopes/args.rs` | written and read | |
+| `late_text`: the text buffer a function got after the second pass, and in which round | `Data::withhold_late_text` | written and read | |
 | `fills_buffer`, `returns_non_sentinel`, `c_refuses` | `opt/`, `c/emit_per_file` | written and read | |
 | `disturbs`, `removes` | `scopes/disturbance.rs` | open: `opt_vr_disturb::params_map` skips a function without a body | `scopes_disturbance` |
 | `walk_effects` | `parser/walk_position.rs` | open: `el_walk_position::build_vector_effect_maps` | `parser_walk_position` |
