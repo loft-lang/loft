@@ -48,6 +48,7 @@ use el_diag;
 use el_def_package;
 use el_ex_proof;
 use el_ex_deliver_exit;
+use el_ex_generic;
 use el_ex_substitute;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
