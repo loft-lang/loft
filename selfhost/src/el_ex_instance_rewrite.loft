@@ -69,7 +69,7 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   if nullable_form(e, bound) {
     return true;
   }
-  if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) {
+  if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) && !(b is TyEnum) {
     return false;
   }
   el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple || b is TyFunction

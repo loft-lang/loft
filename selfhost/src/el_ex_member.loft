@@ -1129,7 +1129,7 @@ fn fn_value_arg_refused(e: el::El, vars: el_vars::Vars, x: Ex, pt: ir::TypeT, nr
   }
   callee = fn_value_name(vars, v);
   shown = if callee == "" { "a function value" } else { callee };
-  el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}");
+  el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}{el_convert::present_list_cure(e, x.tp, pt)}");
   true
 }
 

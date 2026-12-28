@@ -270,6 +270,11 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
       open_e = open_element(e, open_pt);
       if !(open_e is TyVoid) {
         built_e = if over_foreign_type_var(e, open_pt) { settled_element(e, vars, node, open_e) } else { open_e };
+        // (`@C119`: a tuple has no absence to store.  It is built present under the type the parameter
+        // asks, which `check_instance_shapes` refuses at the call.)
+        if built_e is TyOptional && el_types::base(built_e) is TyTuple {
+          return ex(el_ex_literal::vector_value(e, vars, node, elem: el_types::base(built_e)).x.code, ir::TyVector { inner: built_e, dep: [] });
+        }
         if !el_types::is_unknown(built_e) {
           return el_ex_literal::vector_value(e, vars, node, elem: built_e).x;
         }
@@ -898,7 +903,7 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, h: inte
       wsp = el_types::tuple_spelling_e(e, wte, ", ");
       if wsp == "" { "" } else { "({wsp})" }
     },
-    _ => el_types::elem_name(e, welem)
+    _ => el_ex_base::registration_name(e, welem)
   };
   if wnm != "" && el_schema::wants_vector_def(e, wnm, t: welem) {
     el_schema::make_vector_def(e, welem, wnm, wpos, true, narrow_early: false);

@@ -1470,7 +1470,7 @@ pub fn refuse_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, what: text, at:
 
 // `Parser::present_list_cure` (`@FR-T-Chk-Vec`): the cure where a list whose elements are always
 // there is given for one whose elements may be absent.
-fn present_list_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+pub fn present_list_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
   have = match el_types::base(from) { TyVector { inner } => inner, _ => return "" };
   want = match el_types::base(to) { TyVector { inner } => inner, _ => return "" };
   if el_types::is_unknown(have) || have is TyOptional || el_ex_base::is_nullable_wrapper(e, have) || !(want is TyOptional || el_ex_base::is_nullable_wrapper(e, want)) {
