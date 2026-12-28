@@ -2058,7 +2058,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   c = el_convert::convert_admitting(e, vars, x.code, x.tp, expected);
   if c == null {
     if !e.first_pass {
-      el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got {el_convert::source_type_name(e, x.tp)} on a match arm");
+      el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got {el_convert::source_type_name(e, x.tp)} on a match arm{el_convert::present_list_cure(e, x.tp, expected)}");
     }
     return ex(x.code, expected);
   }

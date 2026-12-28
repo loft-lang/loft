@@ -3109,7 +3109,7 @@ pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple
   if tw == null {
     errs1 = len([for d1 in e.diags.entries if d1.level >= diagnostics::DG_ERROR { 1 }]);
     if op == "=" && !el_types::is_unknown(tx.tp) && errs1 == errs0 {
-      el::diag_error(e, el_ex_null::node_start(e, rhs), "expected {el_convert::source_type_name(e, p.tp)}, got {el_convert::source_type_name(e, tx.tp)} on assignment{el_convert::enum_number_cure(e, tx.tp, p.tp)}");
+      el::diag_error(e, el_ex_null::node_start(e, rhs), "expected {el_convert::source_type_name(e, p.tp)}, got {el_convert::source_type_name(e, tx.tp)} on assignment{el_convert::enum_number_cure(e, tx.tp, p.tp)}{el_convert::present_list_cure(e, tx.tp, p.tp)}");
     } else if op != "=" {
       el::refuse(e, "a tuple field given something other than a tuple of plain scalars and texts");
     }

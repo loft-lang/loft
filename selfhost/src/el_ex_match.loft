@@ -957,7 +957,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         tj_cand = if tuple_open_join || tuple_diff_join { el_ex_if::join_tuple_arms(e, result, b.tp) } else { null };
         if tuple_open_join && tj_cand == null {
           if !e.first_pass {
-            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on a match arm");
+            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on a match arm{el_convert::present_list_cure(e, b.tp, result)}");
           }
         } else if tj_cand != null {
           result = tj_cand!;
