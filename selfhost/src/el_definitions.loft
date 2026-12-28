@@ -271,8 +271,8 @@ pub fn elab_file(e: el::El, file: integer) {
       for it in items {
         // @PLN251 O2 — under `LOFT_WALK_ORDER=mention` the body sweep reads the bodies the
         // walk puts first before this one, and steps over one it read ahead.
-        // The item read last is `it` itself, which stands above the bodies read ahead: its
-        // statements are marked from the line the sweep had reached (`Walk::back`).
+        // Each of them, and the item `it` itself, is marked from the line the sweep had reached
+        // (`Walk::back`): the one read before it may stand below it.
         keep_line = e.line;
         ahead_list = el_walk::ahead(e, it);
         ai = 0;
@@ -294,9 +294,7 @@ pub fn elab_file(e: el::El, file: integer) {
           }
           el_walk::trace(e, at, it);
           x = at % el_walk::AT;
-          if x == it {
-            e.line = keep_line;
-          }
+          e.line = keep_line;
           el_walk::item_key(e, x);
           before = len(e.b.data.definitions);
           top_item(e, x);

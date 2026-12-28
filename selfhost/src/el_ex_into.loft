@@ -45,6 +45,7 @@ use el_ex_deliver;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_place;
+use el_retpromo;
 use el_ex_return;
 use el_ex_tail_view;
 use el_ex_name;
@@ -139,7 +140,14 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             uret = ir::TyReference { n: ud, dep: [] };
             if e.first_pass {
               el_ex_literal::first_pass_fields(e, vars, ud, ufs);
-              _ = el_ex_proof::update_base(e, vars, u_opened, ub!);
+              fbx = el_ex_proof::update_base(e, vars, u_opened, ub!);
+              // (A base that views some place is bound to a work reference on this pass too, ahead
+              // of what the statements after this one mint: `parse_object_update`'s `view_base`.)
+              fb_name = match e.p.nodes[el_retpromo::peel_postfix(e, ub!)] { SName { name: fbn, member: fbm } => fbm == "" && el_vars::var(vars, fbn) >= 0, _ => false };
+              if !fb_name && !(fbx.tp is TyRefVar) && len(el_types::deps(fbx.tp)) > 0 {
+                fvw = el_vars::work_ref_p2(vars, fbx.tp);
+                el_vars::set_defined(vars, fvw);
+              }
               _ = el_vars::change_var_type(e, vars, v, uret);
               return ex(ir::NdNull, ir::TyRewritten { inner: uret });
             }

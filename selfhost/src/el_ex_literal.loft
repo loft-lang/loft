@@ -2408,6 +2408,10 @@ pub fn syntax_tail_empty(e: el::El, n: integer) -> boolean {
 // An arm answering the untyped `[]`, built as an empty vector of `like`'s element; typed as
 // `as_tp`, or as the literal it now answers where that is void.
 pub fn empty_arm(e: el::El, vars: el_vars::Vars, arm: Ex, like: ir::TypeT, as_tp: ir::TypeT, elm: boolean = true, syn: integer = -1) -> Ex {
+  // (Read against a vector whose element is known, `arm_expect`'s, the `[]` is built already.)
+  if el_types::base(arm.tp) is TyVector && !el_types::is_unknown(el_types::base(arm.tp)) {
+    return arm;
+  }
   vt = el_types::without_deps(el_types::base(like));
   if e.first_pass {
     // (Read against the vector type, the `[]` registers its element's rows where it is read, as
