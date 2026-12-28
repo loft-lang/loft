@@ -597,6 +597,53 @@ fn sr_yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<i
   out
 }
 
+// What one member of an answered tuple names (`fn_members_answered`).
+struct Answered {
+  key: integer,
+  is_fn: boolean,
+  val: Val,
+}
+
+// `@FR-L-CapOwn` — each member of tuple local `t` where a return answers the tuple: its key,
+// whether it is a function, and what it names.  The closure records go to the caller, each with
+// what it captured, as those of a tuple literal answered in place do
+// (`{ __ret_1 = (fn…, 1); <releases>; return __ret_1 }`).  Empty for any other local, and for a
+// tuple no member of which is a function.
+fn fn_members_answered(r: Run, st: State, t: integer) -> vector<Answered> {
+  out: vector<Answered> = [];
+  if env_on("LOFT_RECORDS_NO_TUPLE_FN_FRESH") {
+    return out;
+  }
+  any_fn = false;
+  for m in members_of(st, t) {
+    is_fn = member_is_fn(r, t, m.v & 15);
+    any_fn = any_fn || is_fn;
+    out += [Answered { key: m.v, is_fn: is_fn, val: read_var(st, m.v) }];
+  }
+  if any_fn { out } else { [] }
+}
+
+// The local the answered member `key` was written from, else `key` itself.
+fn answer_source_of(r: Run, key: integer) -> integer {
+  for a in r.answer_source {
+    if a.member == key {
+      return a.source;
+    }
+  }
+  key
+}
+
+fn member_is_fn(r: Run, t: integer, i: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if t < 0 || t >= len(f.variables) {
+    return false;
+  }
+  match binds::base(f.variables[t]!.type_def[0] ?? ir::TyVoid) {
+    TyTuple { elems } => i >= 0 && i < len(elems) && (binds::base(elems[i]!) is TyFunction),
+    _ => false,
+  }
+}
+
 fn member_is_heap(r: Run, t: integer, i: integer) -> boolean {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if t < 0 || t >= len(f.variables) {
@@ -1546,6 +1593,15 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
         for i in 0..len(vals) {
           mk = member_key(x, i)!;
           bind_var(r, s, mk, vals[i]!);
+          if starts_with(f.variables[x]!.name, "__ret_") {
+            match binds::unspan_node(xs[i]!) {
+              NdVar { n: w } => {
+                r.answer_source = [for a in r.answer_source if a.member != mk { a }];
+                r.answer_source += [MemberSource { member: mk, source: w }];
+              }
+              _ => {}
+            }
+          }
         }
         store_records_shapes::shapes_tuple_members(r, s, x, xs_nids);
         store_records_shapes::shapes_args_done(r, s, xs_nids);
@@ -2673,6 +2729,21 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       }
       s = ev!.st;
       value = ev!.val;
+      answered: vector<Answered> = match binds::unspan_node(val) {
+        NdVar { n: ax } => fn_members_answered(r, s, ax),
+        _ => [],
+      };
+      if len(answered) > 0 {
+        apts: vector<Pt> = [];
+        acorr: vector<integer> = [];
+        for am in answered {
+          if am.is_fn {
+            apts = pts_union(apts, am.val.pts);
+            acorr = iset_union(acorr, am.val.corr);
+          }
+        }
+        value = Val { pts: apts, corr: acorr };
+      }
       store_records_shapes::shapes_return(r, s, match binds::unspan_node(val) { NdVar { n: x } => x, _ => -1 });
       xv: integer? = match binds::unspan_node(val) {
         NdVar { n: x } => {
@@ -2688,8 +2759,20 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       value_answer(r, value.pts);
       buffer_answer(r);
       parameter_answer(r, value.pts);
-      returned_after_drop(r, s, value, xv);
+      if len(answered) == 0 {
+        returned_after_drop(r, s, value, xv);
+      }
+      for am in answered {
+        if am.is_fn {
+          returned_after_drop(r, s, am.val, answer_source_of(r, am.key));
+        }
+      }
       check_leaving(r, s, value, xv);
+      for am in answered {
+        hand_on_var(s, am.key, am.val);
+        // The local the member was written from leaves with it.
+        hand_on_var(s, answer_source_of(r, am.key), am.val);
+      }
       hand_on_var(s, xv, value);
       check_exit(r, s, "a return");
       null
