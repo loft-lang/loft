@@ -4833,7 +4833,8 @@ fn owned_vec_into_buffered(e: el::El, vars: el_vars::Vars, op: text, v: integer,
     return null;
   }
   ov_call = match el_ir::unspan(x.code) {
-    NdCall { def_nr: ovd } => !starts_with(el::def(e, ovd).name, "Op") && !(binds::native_callee(e.b, ovd) && el::def(e, ovd).native != ""),
+    // (A `vector<T>.parse(…)` is an operator's call that answers a store of its own; a part's read is none.)
+    NdCall { def_nr: ovd } => !own::is_projection_op(e.b, ovd) && !(binds::native_callee(e.b, ovd) && el::def(e, ovd).native != ""),
     NdCallRef { var: _ } => true,
     NdBlock { block: ovb } => ovb[0].name == "reduce",
     _ => false

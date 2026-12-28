@@ -2063,12 +2063,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     // `@FR-I-Comp`, `@FR-O-Detach`: a literal replacing the local it reads reads what the local
     // held when the statement began.
-    if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && len([for fi in fills if el_ir::reads_var(ls[fi]!, v) { 1 }]) > 0 {
+    nested_grows = append && v >= 0 && own_out < 0 && !append_init_store;
+    if (nested_grows || (!append && has_store && !value && !vars.vars[v].argument)) && !e.first_pass && len([for fi in fills if el_ir::reads_var(ls[fi]!, v) { 1 }]) > 0 {
       nsnap = rebind_snapshot(e, vars, v, in_t, r, ls, fills);
       if nsnap == null {
         return refused_build();
       }
-      staged += nsnap!;
+      if nested_grows {
+        ls = ls[..old_staged_len] + nsnap! + ls[old_staged_len..];
+      } else {
+        staged += nsnap!;
+      }
     }
     xs = [];
   }
