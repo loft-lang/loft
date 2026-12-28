@@ -244,8 +244,6 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
       _ => {}
     }
   }
-  s.capture_build_backing.stays_beside_a_leaver = scope_staying_closures::stays_beside_a_leaver(s, b, function, s.capture_build_backing, orig_code);
-  ops.stays_beside += s.capture_build_backing.stays_beside_a_leaver;
   if env_variable("LOFT_TRACE_CAPTURE_BUILDS") != null && scope_capture_builds::builds_closures(function) {
     t = scope_capture_builds::trace(b.data.definitions[d_nr]!.name, s.capture_build_backing);
     eprintln("{t}");

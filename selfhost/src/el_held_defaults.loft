@@ -83,29 +83,6 @@ pub fn held_functions(e: el::El, vars: el_vars::Vars, v: integer, name: text) ->
   once
 }
 
-// `held_functions` of the body being read.  A lambda that writes its capture says nothing: the write
-// goes to its record, not to a local.
-fn held_here(e: el::El, vars: el_vars::Vars, v: integer, name: text) -> vector<integer> {
-  for w in e.written_fn_captures {
-    if w.frame == e.context && w.name == name {
-      return [];
-    }
-  }
-  held_functions(e, vars, v, name)
-}
-
-// `name = …`: is `name` a fn local the lambda being read captured?  Then the place written is a
-// field of its record, and no local's sources change.
-pub fn note_captured_fn_write(e: el::El, name: text) -> boolean {
-  if capture_named(e, name) < 0 {
-    return false;
-  }
-  if !e.first_pass {
-    e.written_fn_captures += [el::CaptureWrite { frame: e.context, name: name }];
-  }
-  true
-}
-
 // Does function `d` have a default for each of its parameters `from..till`?
 fn knows(e: el::El, d: integer, from: integer, till: integer) -> boolean {
   attributes = el::def(e, d).attributes;
@@ -163,7 +140,7 @@ pub fn check(e: el::El, vars: el_vars::Vars, body: ir::Node) {
       kept += [call];
       continue;
     }
-    held = held_here(e, vars, call.v, call.name);
+    held = held_functions(e, vars, call.v, call.name);
     if len(held) > 0 && len([for d in held if !same_defaults(e, d, call) { 1 }]) == 0 {
       if capture_named(e, call.name) >= 0 {
         kept += [call];

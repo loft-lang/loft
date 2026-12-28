@@ -1778,9 +1778,9 @@ impl Parser {
             self.vars.mark_inline_ref(w);
             (w, tp.with_deps(&Deps::frame1(w)))
         } else {
-            let viewed = tp.with_deps(&Deps::frame(homes));
+            let mut viewed = tp.with_deps(&Deps::frame(homes));
             // (A call in one arm of a join another arm of which is viewed is given a home.)
-            self.own_joined_call_arms(&mut given, &viewed);
+            self.own_joined_call_arms(&mut given, &mut viewed);
             (self.create_unique("held_arg", &viewed), viewed)
         };
         let block = v_block(vec![v_set(w, given), Value::Var(w)], held_tp, "inline ref");

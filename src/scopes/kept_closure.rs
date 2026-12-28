@@ -750,7 +750,13 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
                 .filter(|h| *h != c.x)
                 .map_or_else(
                     || format!("the closure made on line {}", c.at.line),
-                    |h| format!("the closure in `{}`", spelled(h)),
+                    |h| {
+                        format!(
+                            "the closure in `{}`, made on line {},",
+                            spelled(h),
+                            c.at.line
+                        )
+                    },
                 );
             refuse(
                 c.x,

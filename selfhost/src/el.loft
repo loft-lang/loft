@@ -86,9 +86,6 @@ pub struct HeldDefault {
   pub at: integer
 }
 
-// A captured fn local the lambda `frame` assigns.
-pub struct CaptureWrite { pub frame: integer, pub name: text }
-
 // `CaptureProofs::reads` (`@FR-N-Guard`): a capture read on pass 2, as the read of its record's
 // field; its proofs are kept under `el_ex_proof::CAPTURE_KEY` plus its place here.
 // `@FR-L-CapSelf` (`Parser::lambda_self_targets`): a name a lambda on the right-hand side of
@@ -875,11 +872,10 @@ pub struct El {
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
   // `@FR-F-Default-Held` (`el_held_defaults`): the calls through a variable given a default, held
-  // against all the variable may hold at the end of its body, and the captured fn locals written.
+  // against all the variable may hold at the end of its body.
   pub held_defaults: vector<HeldDefault> = [],
   // `@FR-F-Default-Fit` (`el_fitted_functions`): the small functions made so far.
   pub fitted: vector<Fitted> = [],
-  pub written_fn_captures: vector<CaptureWrite> = [],
   // `@FR-L-FnNested`: the name the nested `fn` about to be read calls itself by, "" for a lambda.
   pub own_fn_name: text = "",
   // `@FR-L-CapSelf`: the targets of the assignments being read, innermost last.

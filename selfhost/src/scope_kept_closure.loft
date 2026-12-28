@@ -127,7 +127,7 @@ fn refuse_rebound(b: ir::Bundle, body: Body, def: ir::Definition, out: vector<sc
     chosen = if chosen_too && !mixed { chosen_after_capture(b, body, c.x, f) } else { -1 };
     if chosen >= 0 && first_told(told, c.x, chosen) {
       h = named_holder(body, c.record, f);
-      holder = if h < 0 || h == c.x { "the closure made on line {c.line}" } else { "the closure in `{spelled(f, h)}`" };
+      holder = if h < 0 || h == c.x { "the closure made on line {c.line}" } else { "the closure in `{spelled(f, h)}`, made on line {c.line}," };
       out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: chosen, message: "`{x}` cannot be handed out by a choice: {holder} captured the closure it holds. Make the choice inside a closure that calls it (`fn(…) {{ if … {{ … }} else {{ {x}(…) }} }}`)" }];
     }
   }

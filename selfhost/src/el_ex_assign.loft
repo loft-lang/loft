@@ -8,7 +8,6 @@
 // `el_ex_bind` (what a bind to a local lowers to beside the `Set`).
 use el_fitted_functions;
 use el_fn_sources;
-use el_held_defaults;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -2144,8 +2143,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   }
   // (`set_closure_var_of`: a local assigned while a capturing lambda's record is pending holds
   // that record — what a void call through it writes its by-value captures back from.)
-  written_capture = op == "=" && match e.p.nodes[target] { SName { name: cwn, member: cwm } => cwm == "" && el_held_defaults::note_captured_fn_write(e, cwn), _ => false };
-  fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" && !written_capture { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
+  fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
   if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
     el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
     if op == "=" {
@@ -2470,22 +2468,30 @@ fn discharged_field_is_collection(e: el::El, vars: el_vars::Vars, din: integer) 
   }
 }
 
+// `@FR-E-Asgn-Discharge`: `place! op= e` says the value is there — `place!` is read first, as Rust
+// parses it, and its halt runs ahead of the assignment to the place itself.  A plain `=` through a
+// variable's `!` reads nothing.  Null where the target `target` is no such place.
+fn assignment_through_present(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer) -> Ex? {
+  match e.p.nodes[target] {
+    SPostfix { at: bat, op: bop, e: bin } => if bop == "!" && bin != null && (op != "=" || e.p.nodes[bin!] is SName) {
+      if op == "=" { return assignment_inner(e, vars, at, fixed, op, bin!, rhs); }
+      present = el_ex_null::postfix(e, vars, bat, "!", bin!);
+      outer_present = vars.present_place;
+      vars.present_place = bin!;
+      done = assignment_inner(e, vars, at, fixed, op, bin!, rhs);
+      vars.present_place = outer_present;
+      return if e.first_pass { done } else { ex(el_ex_null::halts_before(e, vars, present, done.code), done.tp) };
+    },
+    _ => {}
+  }
+  null
+}
+
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
-  // `@FR-E-Asgn-Discharge`: `place! op= e` says the value is there — `place!` is read first, as Rust
-  // parses it, and its halt runs ahead of the assignment to the place itself.  A plain `=` through a
-  // variable's `!` reads nothing.
   if rhs != null && var_override < 0 {
-    match e.p.nodes[target_in] {
-      SPostfix { at: bat, op: bop, e: bin } => if bop == "!" && bin != null && (op != "=" || e.p.nodes[bin!] is SName) {
-        if op == "=" { return assignment_inner(e, vars, at, fixed, op, bin!, rhs); }
-        present = el_ex_null::postfix(e, vars, bat, "!", bin!);
-        outer_present = vars.present_place;
-        vars.present_place = bin!;
-        done = assignment_inner(e, vars, at, fixed, op, bin!, rhs);
-        vars.present_place = outer_present;
-        return if e.first_pass { done } else { ex(el_ex_null::halts_before(e, vars, present, done.code), done.tp) };
-      },
-      _ => {}
+    through = assignment_through_present(e, vars, at, fixed, op, target_in, rhs!);
+    if through != null {
+      return through!;
     }
   }
   target = target_in;

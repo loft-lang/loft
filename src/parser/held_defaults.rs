@@ -65,48 +65,6 @@ impl Parser {
         (!held.is_empty()).then_some(held)
     }
 
-    /// [`Self::held_functions`] of the body being parsed.  A lambda that writes its capture says
-    /// nothing: the write goes to its record, not to a local.
-    fn held_here(&self, v: u16, name: &str) -> Option<Vec<u32>> {
-        let rebound = self.rebound_captures.get(&self.context);
-        if rebound.is_some_and(|names| names.iter().any(|n| n == name))
-            || self
-                .written_fn_captures
-                .iter()
-                .any(|(d, n)| *d == self.context && n == name)
-        {
-            return None;
-        }
-        self.held_functions(&self.vars, v, name)
-    }
-
-    /// `f = …` in a lambda where `f` is a fn local it captured: on pass 2 the place written is a
-    /// field of the closure's record, which has no variable to note the function on.
-    pub(super) fn note_captured_fn_write(&mut self, to: &Value, op: &str) {
-        if op != "=" || self.first_pass || self.closure_param == u16::MAX {
-            return;
-        }
-        let record = self.data.def(self.context).closure_record();
-        if record == u32::MAX {
-            return;
-        }
-        let captured: Vec<String> = self
-            .capture_context
-            .iter()
-            .filter(|(_, t)| matches!(t.base(), Type::Function(..)))
-            .map(|(n, _)| n.clone())
-            .collect();
-        for name in captured {
-            let attr = self.capture_attr(self.context, record, &name);
-            if attr != usize::MAX
-                && self.get_field(record, attr, Value::Var(self.closure_param)) == *to.unspan()
-            {
-                self.written_fn_captures.push((self.context, name));
-                return;
-            }
-        }
-    }
-
     /// The functions each captured fn local of `ctx` may hold, by name.
     pub(super) fn held_by_captures(
         &self,
@@ -206,7 +164,7 @@ impl Parser {
                 })
             };
             if self
-                .held_here(call.var, &call.name)
+                .held_functions(&self.vars, call.var, &call.name)
                 .is_some_and(|held| held.into_iter().all(same))
             {
                 if captured.contains(&call.name) {
