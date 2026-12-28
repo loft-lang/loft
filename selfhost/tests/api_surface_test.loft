@@ -38,8 +38,9 @@ const TURNED = "pub struct Point {{ pub y: integer, pub x: integer }}\npub fn ma
 fn beside() -> text {
   given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
   if given != "" { return given; }
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 fn loft(words: vector<text>) -> Said {
