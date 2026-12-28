@@ -361,7 +361,7 @@ pub fn nested_item_type(e: el::El, vars: el_vars::Vars, n: integer, want: ir::Ty
       el_ex_assign::expression(e, vars, it).tp
     };
     if el_types::is_unknown(first) {
-      first = el_types::inferred_element(e, el_types::without_deps(t));
+      first = el_types::inferred_element(e, el_types::without_deps(el_types::unlink(t)));
     }
   }
   // (Integer items under an expected narrow element are that element: `parse_vector` converts
@@ -937,7 +937,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       tx = el_ex_assign::expression(e, vars, it);
       if tx.tp is TyNull {
         xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
-      } else if struct_ref(e, el_types::base(tx.tp)) == pay {
+      } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
         xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_into::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, tx.code, fresh: true) } }, elem_decl)];
       } else {
         if !el_types::is_unknown(tx.tp) {
@@ -1051,7 +1051,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // `@FR-L-Null-Tag`: nothing declares the element and the first item is an `S?` — the
     // element is the tagged slot from here on, this item written into it as the later ones are.
     if len(xs) == 1 && tsyn < 0 && el_types::is_unknown(elem_decl) {
-      slot_t = el_types::inferred_element(e, el_types::unrewritten(xs[0]!.tp));
+      slot_t = el_types::inferred_element(e, el_types::unlink(xs[0]!.tp));
       if is_nullable_wrapper(e, slot_t) && !is_nullable_wrapper(e, xs[0]!.tp) {
         elem_decl = slot_t;
         tsyn = el_types::struct_enum_def(slot_t);
