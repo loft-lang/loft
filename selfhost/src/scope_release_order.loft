@@ -88,7 +88,7 @@ pub fn hook_of(s: ReleaseOps, op: ir::Node) -> integer {
     NdIf { cond, t, f } => {
       x = match scope_fn::unspan(cond) { NdCall { def_nr, args } => if def_nr == s.conv_bool_from_ref && len(args) == 1 { match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 } } else { -1 }, _ => -1 };
       y = match scope_fn::unspan(t) { NdCall { args } => if len(args) > 0 { match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -2 } } else { -2 }, _ => -2 };
-      if x >= 0 && x == y && scope_fn::unspan(f) is NdNull { x } else { -1 }
+      if x >= 0 && x == y && scope_fn::is_null(f) { x } else { -1 }
     },
     _ => -1
   }
@@ -107,7 +107,8 @@ fn shares_any(a: vector<integer>, b: vector<integer>) -> boolean {
 // `OpFreeRefIfDistinct`, also behind an `if` guard.
 fn release_frees(s: ReleaseOps, op: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  match scope_fn::unspan(op) {
+  match op {
+    NdSpan { inner } => { out += release_frees(s, inner); },
     NdCall { def_nr, args } => if (def_nr == s.free_ref || def_nr == s.free_if_distinct) && len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
         NdVar { n } => { out += [n]; },

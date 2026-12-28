@@ -1510,7 +1510,8 @@ fn remove_value(v: vector<integer>, x: integer) {
 // spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
 // contract is stated over this notion.
 pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
-  match bare(op) {
+  match op {
+    NdSpan { pos: _, inner } => is_release_statement(b, inner),
     NdCall { def_nr: d, args: _ } => {
       if d < 0 || d >= len(b.data.definitions) {
         return false;
@@ -1542,9 +1543,10 @@ pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
 
 // The call a `place_ref_call` or `place_ref_ret` block binds, else null (`@FR-B-RefType-Return`).
 pub fn place_ref_call_inner(n: ir::Node) -> ir::Node? {
-  match bare(n) {
+  match n {
+    NdSpan { inner } => place_ref_call_inner(inner),
     NdBlock { block } => {
-      bl = block[0]!;
+      bl = &block[0]!;
       if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
         return null;
       }

@@ -246,7 +246,7 @@ fn match_range(ops: Ops, bl: ir::Block, alias: LenBind) -> Range {
     }
     v = lb.s;
   }
-  if (ir_pass_tree::int_of(start) ?? 0) != -1 || !(scope_fn::unspan(start) is NdInt) || lp.name != "For loop" {
+  if (ir_pass_tree::int_of(start) ?? 0) != -1 || !(scope_fn::is_int(start)) || lp.name != "For loop" {
     return no_range();
   }
   body_at = -1;
@@ -286,7 +286,7 @@ fn match_range(ops: Ops, bl: ir::Block, alias: LenBind) -> Range {
   targs = ir_pass_tree::args_of(test);
   if it.name != "Iter range" || step_var != idx || sd != ops.add_int
     || (ir_pass_tree::var_of(sargs[0] ?? ir::NdNull) ?? -1) != idx
-    || !(scope_fn::unspan(sargs[1] ?? ir::NdNull) is NdInt) || (ir_pass_tree::int_of(sargs[1]!) ?? 0) != 1
+    || !(scope_fn::is_int(sargs[1] ?? ir::NdNull)) || (ir_pass_tree::int_of(sargs[1]!) ?? 0) != 1
     || td != ops.le_int
     || (ir_pass_tree::var_of(targs[0] ?? ir::NdNull) ?? -1) != end
     || (ir_pass_tree::var_of(targs[1] ?? ir::NdNull) ?? -1) != idx
@@ -556,7 +556,7 @@ fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, no
     prev = LenBind { n: -1, s: no_src() };
     j = k - 1;
     while j >= 0 {
-      if !(scope_fn::unspan(st[j]!) is NdLine) {
+      if !(scope_fn::is_line(st[j]!)) {
         prev = len_bind(ops, st[j]!);
         break;
       }

@@ -174,7 +174,7 @@ fn tails(v: ir::Node, out: vector<ir::Node>) {
 
 // The operators of a block that are not line marks.
 fn body_of(bl: ir::Block) -> vector<ir::Node> {
-  [for o in bl.operators if !(scope_fn::unspan(o) is NdLine) { o }]
+  [for o in bl.operators if !(scope_fn::is_line(o)) { o }]
 }
 
 // A literal block `{ OpDatabase(w, tp); …; w }`: `w`.
@@ -398,7 +398,7 @@ fn calls_self(n: ir::Node, d_nr: integer) -> boolean {
 fn ret_binds(n: ir::Node, r: integer, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
-    NdSet { var: x, inner } => if x == r && !(scope_fn::unspan(inner) is NdNull) { tails(inner, out); },
+    NdSet { var: x, inner } => if x == r && !(scope_fn::is_null(inner)) { tails(inner, out); },
     _ => {}
   }
   for c in scope_fn::children(u) {
@@ -629,7 +629,7 @@ fn place_node(v: ir::Node, shape: Shape, ops: Ops, dom0: vector<integer>) -> ir:
         po = place_node(o, shape, ops, dom);
         out += [po];
         match scope_fn::unspan(po) {
-          NdSet { var: l, inner: rhs } => if scope_fn::has(shape.results, l) && (scope_fn::unspan(rhs) is NdCall) && !scope_fn::has(dom, l) {
+          NdSet { var: l, inner: rhs } => if scope_fn::has(shape.results, l) && (scope_fn::is_call(rhs)) && !scope_fn::has(dom, l) {
             dom += [l];
           },
           _ => {}
@@ -795,7 +795,7 @@ fn valid(cx: Check, v: ir::Node) -> boolean {
       }
     },
     NdIf { cond, t, f } => if distinct_store_guard(cx, cond, t) {
-      return scope_fn::unspan(f) is NdNull;
+      return scope_fn::is_null(f);
     },
     NdBlock { block } => if block[0]!.name == "materialized_view_return" {
       return view_return_local(u, cx.buf, ops) >= 0;

@@ -179,7 +179,7 @@ struct Write { node: ir::Node, after: vector<ir::Node> }
 fn mirrored_write(node: ir::Node, ms: vector<Mirror>, f: ir::Function) -> Write? {
   match scope_fn::unspan(node) {
     NdSet { var: t, inner: rhs } => {
-      if scope_fn::unspan(rhs) is NdNull || !mirrors_tuple(ms, t) {
+      if scope_fn::is_null(rhs) || !mirrors_tuple(ms, t) {
         return null;
       }
       out = node;

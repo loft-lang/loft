@@ -111,7 +111,7 @@ fn walk_fresh_buffer(b: ir::Bundle, n: ir::Node, buf: integer, free_op: integer,
   }
   match n {
     NdSet { var: x, inner: val } => if x == buf {
-      if !(scope_fn::unspan(val) is NdNull) {
+      if !(scope_fn::is_null(val)) {
         st.ok = false;
       }
     },
@@ -169,7 +169,7 @@ fn list_ops(n: ir::Node) -> vector<ir::Node>? {
 
 fn walk_minted_only(b: ir::Bundle, n: ir::Node, x: integer, mint: integer) -> boolean {
   bad = match n {
-    NdSet { var: y, inner: val } => y == x && !(scope_fn::unspan(val) is NdNull),
+    NdSet { var: y, inner: val } => y == x && !(scope_fn::is_null(val)),
     NdCall { def_nr: g, args: a } => g != mint && len(a) > 0 && var_is(a[0]!, x) && binds::writes_slot_here(b, n, x, true),
     _ => false
   };
@@ -325,7 +325,7 @@ struct KeepScan {
 fn walk_keep_uses(n: ir::Node, keep: integer, st: KeepScan) {
   match n {
     NdVar { n: y } => if y == keep { st.named += 1; },
-    NdSet { var: sy, inner: val } => if sy == keep && !(scope_fn::unspan(val) is NdNull) { st.other = true; },
+    NdSet { var: sy, inner: val } => if sy == keep && !(scope_fn::is_null(val)) { st.other = true; },
     NdIter { var: iy } => if iy == keep { st.other = true; },
     NdTupleGet { var: gy } => if gy == keep { st.other = true; },
     NdTuplePut { var: py } => if py == keep { st.other = true; },
@@ -449,7 +449,7 @@ struct VerdictScan {
 fn walk_verdict_uses(b: ir::Bundle, n: ir::Node, c: integer, w: integer, ops: Ops, st: VerdictScan) {
   match n {
     NdVar { n: x } => if x == w { st.uses += 1; },
-    NdSet { var: sx, inner: val } => if sx == w && !(scope_fn::unspan(val) is NdNull) { st.bad_init = true; },
+    NdSet { var: sx, inner: val } => if sx == w && !(scope_fn::is_null(val)) { st.bad_init = true; },
     NdIter { var: ix } => if ix == w { st.bad_init = true; },
     NdTupleGet { var: gx } => if gx == w { st.bad_init = true; },
     NdTuplePut { var: px } => if px == w { st.bad_init = true; },
@@ -817,7 +817,7 @@ fn fold_compares_stmts(stmts: vector<ir::Node>, c: integer, w: integer, ops: Ops
   out: vector<ir::Node> = [];
   for s in stmts {
     drop = match scope_fn::unspan(s) {
-      NdIf { cond, t: _, f: other } => is_compare(cond, c, w, ops) && (scope_fn::unspan(other) is NdNull),
+      NdIf { cond, t: _, f: other } => is_compare(cond, c, w, ops) && (scope_fn::is_null(other)),
       _ => false
     };
     if drop {
@@ -889,7 +889,7 @@ fn fold_kept_params(b: ir::Bundle, ops: Ops, report: boolean) -> integer {
           compares_before = true;
         }
         null_init = match scope_fn::unspan(op) {
-          NdSet { var: x, inner: v } => x == cand.w && (scope_fn::unspan(v) is NdNull),
+          NdSet { var: x, inner: v } => x == cand.w && (scope_fn::is_null(v)),
           _ => false
         };
         if at != cand.at && !(at < cand.at && null_init) && has_write_slot(b, op, cand.w) {

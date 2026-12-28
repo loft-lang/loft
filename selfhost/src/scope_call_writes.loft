@@ -96,7 +96,7 @@ fn names_reach_their_places(b: ir::Bundle, f: ir::Function, code: ir::Node, writ
 // The links of `n` with the variables each is bound into, pairwise; one written whole is `written`.
 fn bound_links(b: ir::Bundle, f: ir::Function, n: ir::Node, link: vector<integer>, root: vector<integer>, written: vector<integer>) {
   match n {
-    NdSet { var, inner } => if scope_fn::is_place_link(f, var) && !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var, inner } => if scope_fn::is_place_link(f, var) && !(scope_fn::is_null(inner)) {
       if scope_fn::link_set_repoints(b, f, var, inner) {
         for r in arg_roots(b, inner) {
           link += [var];

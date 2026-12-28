@@ -43,7 +43,7 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, set_ref: integer, get_field: i
   n = scope_fn::unspan(n0);
   inside = in_loop;
   match n {
-    NdSet { var: v, inner } => if !(scope_fn::unspan(inner) is NdNull) {
+    NdSet { var: v, inner } => if !(scope_fn::is_null(inner)) {
       if scope_fn::base(scope_fn::tp(f, v)) is TyFunction {
         records: vector<integer> = [];
         built_as_value(inner, records);
@@ -249,7 +249,7 @@ fn after(o: Out, b: ir::Bundle, f: ir::Function, op: ir::Node) -> vector<ir::Nod
   out: vector<ir::Node> = [];
   match scope_fn::unspan(op) {
     NdSet { var, inner } => {
-      at_start = scope_fn::unspan(inner) is NdNull;
+      at_start = scope_fn::is_null(inner);
       bk = if at_start { var } else { scope_pass_handover::backing_of(b, f, var, inner, o.get_field) };
       if bk >= 0 {
         for t in o.taken {

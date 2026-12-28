@@ -59,8 +59,23 @@ fn mentions(v: ir::Node, x: integer) -> integer {
     NdSet { var } => if var == x { n += 1; },
     _ => {}
   }
-  for c in scope_fn::children(v) {
-    n += mentions(c, x);
+  match v {
+    NdSpan { inner: sub } => { n += mentions(sub, x); },
+    NdCall { args: kids } => for kid in kids { n += mentions(kid, x); },
+    NdCallRef { args: kids } => for kid in kids { n += mentions(kid, x); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { n += mentions(kid, x); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { n += mentions(kid, x); },
+    NdInsert { items: kids } => for kid in kids { n += mentions(kid, x); },
+    NdTuple { items: kids } => for kid in kids { n += mentions(kid, x); },
+    NdParallel { arms: kids } => for kid in kids { n += mentions(kid, x); },
+    NdSet { inner: sub } => { n += mentions(sub, x); },
+    NdReturn { inner: sub } => { n += mentions(sub, x); },
+    NdDrop { inner: sub } => { n += mentions(sub, x); },
+    NdYield { inner: sub } => { n += mentions(sub, x); },
+    NdTuplePut { inner: sub } => { n += mentions(sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { n += mentions(when, x); n += mentions(yes, x); n += mentions(no, x); },
+    NdIter { create: made, next: walked, init: start } => { n += mentions(made, x); n += mentions(walked, x); n += mentions(start, x); },
+    _ => {}
   }
   n
 }
@@ -68,7 +83,7 @@ fn mentions(v: ir::Node, x: integer) -> integer {
 fn count_null_sets(v: ir::Node, x: integer) -> integer {
   n = 0;
   match v {
-    NdSet { var, inner } => if var == x && scope_fn::unspan(inner) is NdNull { n += 1; },
+    NdSet { var, inner } => if var == x && scope_fn::is_null(inner) { n += 1; },
     _ => {}
   }
   for c in scope_fn::children(v) {
@@ -135,7 +150,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, 
   while k + 1 < len(ops) {
     ca = call_args(b, ops[k]!, "OpClearVector");
     aa = call_args(b, ops[k + 1]!, "OpAppendVector");
-    if ca != null && len(ca!) > 0 && is_var(ca![0]!, rb) && aa != null && len(aa!) > 1 && is_var(aa![0]!, rb) && scope_fn::unspan(aa![1]!) is NdVar {
+    if ca != null && len(ca!) > 0 && is_var(ca![0]!, rb) && aa != null && len(aa!) > 1 && is_var(aa![0]!, rb) && scope_fn::is_var(aa![1]!) {
       clear = k;
       break;
     }
@@ -253,8 +268,23 @@ fn find(b: ir::Bundle, v: ir::Node, code: ir::Node, f: ir::Function, rb: integer
     },
     _ => {}
   }
-  for c in scope_fn::children(v) {
-    find(b, c, code, f, rb, out);
+  match v {
+    NdSpan { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdCall { args: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdCallRef { args: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(b, kid, code, f, rb, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(b, kid, code, f, rb, out); },
+    NdInsert { items: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdTuple { items: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdParallel { arms: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdSet { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdReturn { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdDrop { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdYield { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdTuplePut { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdIf { cond: when, t: yes, f: no } => { find(b, when, code, f, rb, out); find(b, yes, code, f, rb, out); find(b, no, code, f, rb, out); },
+    NdIter { create: made, next: walked, init: start } => { find(b, made, code, f, rb, out); find(b, walked, code, f, rb, out); find(b, start, code, f, rb, out); },
+    _ => {}
   }
 }
 

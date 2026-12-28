@@ -246,7 +246,7 @@ fn significant(code: ir::Node) -> integer {
       for o in block[0].operators {
         match scope_fn::unspan(o) {
           NdLine => {},
-          NdSet { inner } => if !(scope_fn::unspan(inner) is NdNull) { k += 1; },
+          NdSet { inner } => if !(scope_fn::is_null(inner)) { k += 1; },
           _ => { k += 1; }
         }
       }

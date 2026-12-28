@@ -212,8 +212,23 @@ fn mentions(n: ir::Node, w: integer) -> integer {
     return mentions(scope_fn::unspan(n), w);
   }
   k = if names_var(n, w) { 1 } else { 0 };
-  for c in scope_fn::children(n) {
-    k += mentions(c, w);
+  match n {
+    NdSpan { inner: sub } => { k += mentions(sub, w); },
+    NdCall { args: kids } => for kid in kids { k += mentions(kid, w); },
+    NdCallRef { args: kids } => for kid in kids { k += mentions(kid, w); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, w); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, w); },
+    NdInsert { items: kids } => for kid in kids { k += mentions(kid, w); },
+    NdTuple { items: kids } => for kid in kids { k += mentions(kid, w); },
+    NdParallel { arms: kids } => for kid in kids { k += mentions(kid, w); },
+    NdSet { inner: sub } => { k += mentions(sub, w); },
+    NdReturn { inner: sub } => { k += mentions(sub, w); },
+    NdDrop { inner: sub } => { k += mentions(sub, w); },
+    NdYield { inner: sub } => { k += mentions(sub, w); },
+    NdTuplePut { inner: sub } => { k += mentions(sub, w); },
+    NdIf { cond: when, t: yes, f: no } => { k += mentions(when, w); k += mentions(yes, w); k += mentions(no, w); },
+    NdIter { create: made, next: walked, init: start } => { k += mentions(made, w); k += mentions(walked, w); k += mentions(start, w); },
+    _ => {}
   }
   k
 }
@@ -292,7 +307,7 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
   cur = -1;
   match scope_fn::unspan(list[at]!) {
     NdSet { var, inner } => {
-      if !(scope_fn::unspan(inner) is NdNull) {
+      if !(scope_fn::is_null(inner)) {
         return null;
       }
       cur = var;
@@ -305,7 +320,7 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
   }
   i = at + 1;
   #decreases len(list) - i
-  while i < len(list) && scope_fn::unspan(list[i]!) is NdLine {
+  while i < len(list) && scope_fn::is_line(list[i]!) {
     i += 1;
   }
   if i >= len(list) {
