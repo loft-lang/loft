@@ -1248,6 +1248,29 @@ fn cell_expression_defaults_fill_an_upgrade() {
     );
 }
 
+/// @FR-F-Default-Field, loft#3249 — a field an enum's variant gained gets the default the program
+/// computes, wherever the enum stands: beside a second enum, in a list, behind a `?`, inside a
+/// struct field, and in the variant a new enum field takes.
+/// @falsified-at a393b2caf2 (every computed field of a variant 0, or empty)
+#[test]
+fn cell_a_variants_computed_default_fills_an_upgrade() {
+    let types = |n: &str, more: &str| {
+        format!(
+            "fn seven() -> integer {{ 7 }}\nfn abc() -> text {{ c = \"c\"; \"ab{{c}}\" }}\nenum E {{ V {{ id: integer{n} }}, U }}\nenum F {{ G {{ g: integer }}, H {{ id: integer{n} }} }}\nstruct P {{ e: E, q: integer }}\nstruct R {{ k: integer, e: E, f: F, l: vector<E>, o: E?, p: P{more} }}\nstruct W {{ h: hash<R[k]> }}\n"
+        )
+    };
+    let writer = types("", "")
+        + "fn main() {\n  w = W {};\n  w.h += [R { k: 1, e: V { id: 1 }, f: H { id: 2 }, l: [V { id: 3 }, U, V { id: 4 }], o: V { id: 5 }, p: P { e: V { id: 6 }, q: 8 } }];\n  w.h += [R { k: 2, e: U, f: G { g: 9 }, l: [], o: null, p: P { e: U, q: 8 } }];\n  println(\"saved {store_persist_copy(w, \\\"a.store\\\")}\");\n}\n";
+    let reader = types(", n: integer = seven(), t: text = abc()", ", z: D")
+        + "enum D { Q { m: integer = seven() + 1 }, X }\nfn main() {\n  w = W {};\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  for k in 1..3 { r = w.h[k]!; println(\"{r.e} {r.f} {r.l} {r.o} {r.p} {r.z}\"); }\n}\n";
+    upgrades(
+        "variant_computed",
+        &writer,
+        &reader,
+        "V {id:1,n:7,t:\"abc\"} H {id:2,n:7,t:\"abc\"} [V {id:3,n:7,t:\"abc\"},U {},V {id:4,n:7,t:\"abc\"}] V {id:5,n:7,t:\"abc\"} {e:V {id:6,n:7,t:\"abc\"},q:8} Q {m:8}\nU {} G {g:9} [] null {e:U {},q:8} Q {m:8}\n",
+    );
+}
+
 /// A rename is two upgrades: v2 keeps `label` and fills `name` from it, v3 drops `label`.
 /// Skipping v2 is refused with the cure in the reason, and leaves the store as it was.
 #[test]
@@ -1898,6 +1921,93 @@ fn main() {
     let before = store_bytes(&dir);
     reads("paged_nulls", &dir, &expect, "page by page");
     assert!(store_bytes(&dir) == before, "a paged load changed the file");
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// @FR-L-Upgrade-Null, @FR-S-Paged, loft#3148 — a loader that reads page by page runs no expression:
+/// a load that needs a computed default is refused before it files anything, and one whose records
+/// have their own values goes on.  Loaded whole and saved again, the store answers by key.
+/// @falsified-at a393b2caf2 (`key true 1 true 5`, and `n` 0)
+#[test]
+fn a_page_by_page_loader_refuses_a_default_it_would_have_to_compute() {
+    let types = |q: &str, d: &str| {
+        format!("struct Row {{ id: integer, t: text, x: integer, y: integer, n: integer{q}{d} }}\n")
+    };
+    let writer = types("?", "")
+        + r#"fn rows() -> vector<Row> {
+  [Row { id: 7, t: "kerk", x: 1, y: 1, n: null }, Row { id: 8, t: "kerkweg", x: 2, y: 2, n: 5 }, Row { id: 9, t: "plein", x: 9, y: 9, n: null }]
+}
+fn main() {
+  h: hash<Row[id]> = [];
+  g: hash<Row[t]> = [];
+  s: sorted<Row[id]> = [];
+  t: trie<Row[t]> = [];
+  b: spatial<Row[x, y]> = [];
+  for r in rows() {
+    h += [r];
+    g += [r];
+    s += [r];
+    t += [r];
+    b += [r];
+  }
+  ok = store_persist_copy(h, "a.store") && store_persist_copy(g, "g.store") && store_persist_copy(s, "s.store");
+  println("saved {ok && store_persist_copy(t, "t.store") && store_persist_copy(b, "b.store")}");
+}
+"#;
+    let reader = types("", " = $.id * 10")
+        + r#"fn main() {
+  h: hash<Row[id]> = [];
+  println("key {store_load_key(h, "a.store", 7)} {len(h)} {store_load_key(h, "a.store", 8)} {h[8]?.n}");
+  k: hash<Row[id]> = [];
+  println("keys {store_load_keys(k, "a.store", [8, 7])} {len(k)} {store_load_keys(k, "a.store", [8, 1])} {len(k)}");
+  g: hash<Row[t]> = [];
+  println("key_text {store_load_key_text(g, "g.store", "kerk")} {len(g)} {store_load_key_text(g, "g.store", "kerkweg")} {len(g)}");
+  l: hash<Row[t]> = [];
+  println("keys_text {store_load_keys_text(l, "g.store", ["kerkweg", "plein"])} {len(l)} {store_load_keys_text(l, "g.store", ["kerkweg"])} {len(l)}");
+  s: sorted<Row[id]> = [];
+  println("range {store_load_range(s, "s.store", 7, 8)} {len(s)} {store_load_range(s, "s.store", 8, 8)} {s[8]?.n}");
+  t: trie<Row[t]> = [];
+  println("prefix {store_load_prefix(t, "t.store", "kerk", 9)} {len(t)} {store_load_prefix(t, "t.store", "kerkw", 9)} {len(t)}");
+  b: spatial<Row[x, y]> = [];
+  println("box {store_load_box(b, "b.store", [0, 0], [5, 5], 9)} {len(b)} {store_load_box(b, "b.store", [2, 2], [5, 5], 9)} {len(b)}");
+  z: hash<Row[id]> = [];
+  println("lazy {store_bind_lazy(z, "a.store")} {z[8]?.n} {z[7] == null} {(store_lazy_error(z) ?? "").contains("`Row.n` holds no null")}");
+  w: hash<Row[id]> = [];
+  println("whole {store_load(w, "a.store")} {w[7]?.n} {w[8]?.n} {w[9]?.n} {store_persist_copy(w, "c.store")}");
+  a: hash<Row[id]> = [];
+  println("again {store_load_keys(a, "c.store", [7, 8])} {a[7]?.n} {a[8]?.n}");
+}
+"#;
+    let why = |file: &str| {
+        format!(
+            "{file} — `Row.n` holds no null, the store holds a null there, and its default is computed, which a loader that reads page by page does not do: load the store whole once with `store_load` and save it again with `store_persist_copy`"
+        )
+    };
+    let expect = [
+        "key false 0 true 5",
+        "keys 0 0 1 1",
+        "key_text false 0 true 1",
+        "keys_text 0 0 1 1",
+        "range 0 0 1 5",
+        "prefix 0 0 1 1",
+        "box 0 0 1 1",
+        "lazy true 5 true true",
+        "whole true 70 5 90 true",
+        "again 2 70 5",
+        "",
+    ]
+    .join("\n");
+    let dir = write_store("paged_computed", &writer);
+    loft::file_access::write(dir.join("b.loft"), reader).unwrap();
+    reads("paged_computed", &dir, &expect, "page by page");
+    for mode in [&[][..], &["--native-c"][..]] {
+        let mut args: Vec<&str> = mode.to_vec();
+        args.push("b.loft");
+        let (_, _, err) = run_loft(&dir, &args);
+        for file in ["s.store", "g.store", "t.store", "b.store"] {
+            assert!(err.contains(&why(file)), "{mode:?}: no {file} in\n{err}");
+        }
+    }
     let _ = loft::file_access::remove_dir_all(&dir);
 }
 

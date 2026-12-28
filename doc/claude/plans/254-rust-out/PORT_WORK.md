@@ -244,6 +244,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  13 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), and what a program shows only on another machine |
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
 | 11 | The port's interpreter had no production mode: a panic, a failed assertion and a second free ended the run, and none was logged (@C66) | **written**, not yet run on the port: `selfhost/tests/production_test.loft` |
+| 12 | A default that the program computes, met by a store of an older layout: the loaders that read page by page give a stored null the type's own value where the Rust refuses the load (loft#3148), and a whole load gives a variant's new field 0 (loft#3249).  The C writer and the type rows carry the fact (`DbField.computed`); the elaborator does not set it yet, nor does it make the function for a variant's field (`el_schema.loft`, `el_upgrade.loft`) | read |
 
 **Done when** the rest of row 9 has its tests, and a running program is told of a `\` in a path
 (R18; how is question 4 of [QUESTIONS.md](QUESTIONS.md)).

@@ -499,6 +499,7 @@ pub(crate) const DBFIELD_OTHER_INDEXES: u32 = 32; // vector<integer>
 pub(crate) const DBFIELD_RANGE: u32 = 36; // vector<integer>: the declared bounds, or empty
 pub(crate) const DBFIELD_NULLABLE: u32 = 40; // @PLN127 arc D — declared nullable (1 byte)
 pub(crate) const DBFIELD_ELEM_NULL: u32 = 41; // the levels of nullable elements (1 byte)
+pub(crate) const DBFIELD_COMPUTED: u32 = 42; // the program computes the default (1 byte)
 pub(crate) const DBFIELD_TARGET: u32 = 16; // @C91 — u16 known_type a reference field names
 
 /// `EnumPair` `(u16, text)` element of `Parts::Enum`.
@@ -2019,6 +2020,7 @@ mod tests {
         assert_eq!(pos(ids.db_field, "target"), DBFIELD_TARGET);
         assert_eq!(pos(ids.db_field, "range"), DBFIELD_RANGE);
         assert_eq!(pos(ids.db_field, "elem_null"), DBFIELD_ELEM_NULL);
+        assert_eq!(pos(ids.db_field, "computed"), DBFIELD_COMPUTED);
 
         assert_eq!(u32::from(stores.size(ids.enum_pair)), ENUMPAIR_STRIDE);
         assert_eq!(pos(ids.enum_pair, "nr"), ENUMPAIR_NR);

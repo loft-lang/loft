@@ -54,7 +54,8 @@ static int loft_up_fills_null(loft_cx *cx, const loft_sidecar *sc, const char *s
  * (`paged_nulls.rs`). */
 typedef struct loft_lost_s loft_lost;
 static loft_lost *loft_lost_nulls(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
-static int loft_lost_fill(loft_cx *cx, const loft_lost *l, const char *path, loft_ref at, uint16_t tp);
+static int loft_lost_refusable(const loft_lost *l);
+static int loft_lost_fill(loft_cx *cx, const loft_lost *l, const char *path, loft_ref at, uint16_t tp, loft_ub *why);
 static void loft_lost_free(loft_cx *cx, loft_lost *l);
 #endif
 

@@ -5,7 +5,11 @@
 //! of one, that had a `?` when the store was written and has none now.  The two layouts are
 //! equal otherwise (the gate asks that), so an entry is copied as it stands and a null found in
 //! the copy becomes the default, before the entry is filed.
-use super::{Parts, Stores};
+//!
+//! No expression runs here, so a default the program computes ([`super::Field::computed`]) cannot
+//! be given.  Where a store can hold such a null, every entry asked for is copied into a store of
+//! its own first and filled there: a load that would need one is refused before it files anything.
+use super::{Field, Parts, Stores};
 use crate::keys::DbRef;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +22,8 @@ pub(crate) struct LostNulls {
     fields: BTreeMap<u16, BTreeMap<usize, u32>>,
     /// The types a value of which can hold such a field.
     reach: BTreeSet<u16>,
+    /// One of those nulls has no default a page loader can give it.
+    refusable: bool,
 }
 
 impl Stores {
@@ -69,11 +75,115 @@ impl Stores {
             }
             reach.extend(found);
         }
+        let refusable = fields.iter().any(|(tp, lost)| {
+            let of = self.record_fields(*tp);
+            lost.iter().any(|(i, bits)| {
+                of.get(*i)
+                    .is_some_and(|f| self.lost_has_no_default(f, *bits))
+            })
+        });
         Some(LostNulls {
+            refusable,
             path: path.to_string(),
             fields,
             reach,
         })
+    }
+
+    /// Is one of the nulls that field `f` lost its room for (`bits`, as in [`LostNulls`]) without a
+    /// default a page loader can write?
+    fn lost_has_no_default(&self, f: &Field, bits: u32) -> bool {
+        let none = |tp: u16| !self.takes_default(tp) || self.computes_default(tp);
+        if bits & 1 != 0 && (f.computed || f.default.is_none() && none(f.content)) {
+            return true;
+        }
+        let (mut tp, mut levels) = (f.content, bits >> 1);
+        while levels != 0
+            && let Parts::Vector(elem) = self.types[tp as usize].parts
+        {
+            if levels & 1 != 0 && none(elem) {
+                return true;
+            }
+            (tp, levels) = (elem, levels >> 1);
+        }
+        false
+    }
+
+    /// Does the default of type `tp`, which has one, hold a field the program computes: that of a
+    /// record, or of the variant an enum takes?
+    fn computes_default(&self, tp: u16) -> bool {
+        match &self.types[tp as usize].parts {
+            Parts::ChildRec(held) => self.computes_default(*held),
+            Parts::Enum(values) => usize::from(self.types[tp as usize].default_tag)
+                .checked_sub(1)
+                .and_then(|i| values.get(i))
+                .is_some_and(|&(v, _)| v != u16::MAX && self.computes_default(v)),
+            Parts::Struct(fs) | Parts::EnumValue(_, fs) => fs.iter().any(|f| {
+                f.computed || !f.nullable && f.default.is_none() && self.computes_default(f.content)
+            }),
+            _ => false,
+        }
+    }
+
+    /// The refusal of a stored null at `place` of the store at `path`, whose default only the
+    /// program computes.  A store at a web address is saved again by whoever serves it.
+    fn needs_whole_load(path: &str, place: &str) -> String {
+        let way = if path.starts_with("http://") || path.starts_with("https://") {
+            "whoever makes that store loads it whole once with `store_load`, saves it again with \
+             `store_persist_copy` and serves the saved one"
+        } else {
+            "load the store whole once with `store_load` and save it again with \
+             `store_persist_copy`"
+        };
+        format!(
+            "`{place}` holds no null, the store holds a null there, and its default is computed, \
+             which a loader that reads page by page does not do: {way}"
+        )
+    }
+
+    /// Can every entry of `entries`, a record and the place in it, be given what it needs?  Asked
+    /// before the first is filed, of copies in a store of their own; false, refused by the field's
+    /// name, where one cannot.
+    pub(super) fn paged_nulls_fill<P: crate::paged_reader::PageProvider>(
+        &mut self,
+        reader: &mut crate::paged_reader::PagedReader<P>,
+        entries: &[(u32, u32)],
+        tp: u16,
+    ) -> bool {
+        let Some(lost) = reader.lost_nulls.clone() else {
+            return true;
+        };
+        if !lost.refusable {
+            return true;
+        }
+        let bytes = u32::from(self.size(tp));
+        let words = (crate::store::RECORD_PAYLOAD + bytes).div_ceil(8);
+        let tried = self.database(words);
+        let mut fits = true;
+        for &(rec, pos) in entries {
+            if rec == 0 {
+                continue;
+            }
+            reader.begin_entry();
+            let store = &mut self.allocations[tried.store_nr as usize];
+            let copy = DbRef {
+                store_nr: tried.store_nr,
+                rec: store.claim(words),
+                pos: crate::store::RECORD_PAYLOAD,
+            };
+            store.zero_fill(copy.rec);
+            for off in (0..bytes).step_by(4) {
+                let w = reader.u32_at(rec, pos + off);
+                self.allocations[tried.store_nr as usize].set_u32_raw(copy.rec, copy.pos + off, w);
+            }
+            self.relocate_ptr_fields(reader, copy.rec, copy.pos, rec, pos, tp, tried.store_nr);
+            if !self.fill_lost_nulls(&lost, &copy, tp) {
+                fits = false;
+                break;
+            }
+        }
+        self.free(&tried);
+        fits
     }
 
     /// Does a value of type `tp` hold one of the types `of` directly?
@@ -126,6 +236,13 @@ impl Stores {
                     let bits = bits.unwrap_or(0);
                     let place = || format!("{}.{}", self.types[tp as usize].name, f.name);
                     if bits & 1 != 0 && self.stored_null(&slot, f.content) {
+                        if f.computed
+                            || f.default.is_none()
+                                && self.takes_default(f.content)
+                                && self.computes_default(f.content)
+                        {
+                            return Err(Stores::needs_whole_load(&lost.path, &place()));
+                        }
                         if f.default.is_none() && !self.takes_default(f.content) {
                             return Err(Stores::needs_routine(&place()));
                         }
@@ -160,6 +277,10 @@ impl Stores {
                         pos: 8 + i * size,
                     };
                     if elements & 1 != 0 && self.stored_null(&slot, elem) {
+                        if self.takes_default(elem) && self.computes_default(elem) {
+                            let place = format!("{}[]", of.map_or("", |(p, _)| p));
+                            return Err(Stores::needs_whole_load(&lost.path, &place));
+                        }
                         if !self.takes_default(elem) {
                             let place = of.map_or("", |(p, _)| p);
                             return Err(Stores::needs_routine(&format!("{place}[]")));

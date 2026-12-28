@@ -1248,6 +1248,7 @@ fn read_db_fields(stores: &Stores, parent: Record, off: u32) -> Vec<SchemaField>
                 absent: at(2),
             });
             field.elem_null = r.field_byte(stores, ds::DBFIELD_ELEM_NULL);
+            field.computed = r.field_bool(stores, ds::DBFIELD_COMPUTED);
             field
         })
         .collect()

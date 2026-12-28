@@ -34,6 +34,10 @@
 #define LOFT_PD_BOOL 2
 #define LOFT_PD_NUMBER 3
 #define LOFT_PD_STR 4
+/* Beside one of the kinds: the program computes the default (`Field::computed`), and the kind is
+ * what the field takes where no expression runs. */
+#define LOFT_PD_COMPUTED 128
+#define LOFT_PD_KIND(d) ((d) & 127)
 
 typedef struct {
     const char *name;
@@ -197,10 +201,10 @@ static int loft_pw_declared(loft_cx *cx, loft_pw *w, uint16_t rec_tp, uint16_t f
     if (rec_tp == 0xFFFF || field == 0xFFFF || w->P[rec_tp].kind != LOFT_P_RECORD || field >= w->P[rec_tp].n)
         return 0;
     const loft_pfield *f = &w->P[rec_tp].fields[field];
-    if (f->dkind == LOFT_PD_NONE) return 0;
+    if (LOFT_PD_KIND(f->dkind) == LOFT_PD_NONE) return 0;
     loft_jv v;
     memset(&v, 0, sizeof v);
-    switch (f->dkind) {
+    switch (LOFT_PD_KIND(f->dkind)) {
     case LOFT_PD_INT: v.kind = LOFT_JV_INT; v.i = f->di; break;
     case LOFT_PD_BOOL: v.kind = LOFT_JV_BOOL; v.b = f->di != 0; break;
     case LOFT_PD_NUMBER: v.kind = LOFT_JV_NUMBER; memcpy(&v.n, &f->dbits, 8); break;
@@ -670,7 +674,7 @@ static int loft_pw_struct(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp
 static int loft_pw_strict_enum_field(const loft_pw *w, uint16_t tp, uint16_t rec_tp, uint16_t field) {
     if (rec_tp == 0xFFFF || field == 0xFFFF || w->P[rec_tp].kind != LOFT_P_RECORD || field >= w->P[rec_tp].n) return 0;
     const loft_pfield *f = &w->P[rec_tp].fields[field];
-    if (f->nullable || f->dkind) return 0;
+    if (f->nullable || LOFT_PD_KIND(f->dkind)) return 0;
     if (w->P[tp].kind == LOFT_P_CHILD) tp = w->P[tp].elem;
     return tp != 0xFFFF && w->P[tp].kind == LOFT_P_ENUM && w->P[tp].strict_enum;
 }

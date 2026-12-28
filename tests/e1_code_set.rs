@@ -261,7 +261,7 @@ const CODES: &[(&str, &str)] = &[
     // loft#2079 — a parse that can leave a bare enum field without a value, asserted.
     (
         "text-parse-may-leave-a-field-unfilled",
-        "enum C { R, G }\n\
+        "enum C { R { c: C }, G { d: C } }\n\
          struct P { c: C, x: integer }\n\
          fn main() { p = \"{{}}\" as P; print(\"{p.x}\"); }",
     ),
