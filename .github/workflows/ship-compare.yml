@@ -43,10 +43,15 @@ jobs:
     name: shipped tools — the Rust loft
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      tools: ${{ steps.list.outputs.tools }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: The tools that are compared
+        id: list
+        run: echo "tools=$(python3 scripts/ship_compare.py --tool-list)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
       # Read-only, from ci.yml's `test` job cache: the path list must stay IDENTICAL to that job's.
       - name: Restore cargo registry and build (read-only)
@@ -79,7 +84,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        tool: [lil_elab, lil_middle, lil_vm, cgen]
+        tool: ${{ fromJSON(needs.loft.outputs.tools) }}
     steps:
       - uses: actions/checkout@v5
         with:

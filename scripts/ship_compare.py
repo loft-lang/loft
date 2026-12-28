@@ -54,8 +54,9 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import scratch  # noqa: E402
 
 PROGRAMS = os.path.join(ROOT, "selfhost", "compare", "ship-programs.tsv")
-TOOLS = ("lil_elab", "lil_middle", "lil_vm", "cgen")
 LAST = {"run": "lil_vm", "tests": "lil_vm", "c": "cgen"}
+# The stages every program passes, and what ends each kind of work.
+TOOLS = tuple(dict.fromkeys([*scratch.STAGES, *LAST.values()]))
 COLS = ["work", "program", "step", "instructions", "cpu_ms", "peak_kib"]
 # The libraries a test of `selfhost/tests` is compiled with (`run_selfhost_tests.py`).
 SELFHOST_LIBS = ["selfhost/src", "selfhost/crt/src",
@@ -172,7 +173,7 @@ def said(text):
 
 def compare(work, prog, tools, missing, std, env, timeout, runs, warm):
     """The rows of one program and what is wrong with it: `None`, or a line."""
-    lacks = [t for t in ("lil_elab", "lil_middle", LAST[work]) if t in missing]
+    lacks = [t for t in (*scratch.STAGES[:2], LAST[work]) if t in missing]
     rows, wrong, chain_out = [], None, None
     with tempfile.TemporaryDirectory(prefix="ship-") as t:
         there = os.path.join(ROOT, prog)
@@ -321,6 +322,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--tools", metavar="DIR", help="the shipped tools `--build` left, a directory each")
+    ap.add_argument("--tool-list", action="store_true", help="print the tools that are compared, as JSON")
     ap.add_argument("--build", choices=TOOLS, help="build this tool into --tools, and compare nothing")
     ap.add_argument("--key", choices=TOOLS, help="print the digest of this tool's inputs")
     ap.add_argument("--base", metavar="TABLE", help="the table of an earlier run, to tell the change")
@@ -330,6 +332,9 @@ def main():
     ap.add_argument("--out", metavar="DIR", help="keep ship.tsv and report.md here")
     ap.add_argument("--list", action="store_true")
     o = ap.parse_args()
+    if o.tool_list:
+        print(json.dumps(TOOLS))
+        return 0
     asked = [p for p in programs() if not o.only or o.only in p[1]]
     if o.list:
         print("\n".join("\t".join(p) for p in asked))
