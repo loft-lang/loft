@@ -203,21 +203,21 @@ fn layout_blocked(e: el::El, d: integer, seen: vector<integer>) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return true;
   }
-  df = el::def(e, d);
-  if df.def_type == el::DT_UNKNOWN {
+  kind = el::def(e, d).def_type;
+  if kind == el::DT_UNKNOWN {
     return true;
   }
-  if df.known_type != NO_TYPE {
+  if el::def(e, d).known_type != NO_TYPE {
     return false;
   }
-  if df.def_type != el::DT_STRUCT && df.def_type != el::DT_ENUM_VALUE {
+  if kind != el::DT_STRUCT && kind != el::DT_ENUM_VALUE {
     return false;
   }
   if seen.contains(d) {
     return false;
   }
   next = seen + [d];
-  for a in df.attributes {
+  for a in el::def(e, d).attributes {
     if !a.constant && type_blocked(e, a.typedef[0] ?? ir::TyVoid, next) {
       return true;
     }
@@ -426,8 +426,8 @@ fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, ou
       }
       if earlier {
         seen += [d];
-        de = el::def(e, d);
-        owner = if de.def_type == el::DT_ENUM_VALUE && de.parent >= 0 { "{el::def(e, de.parent).name}::" } else { "" };
+        parent = if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::def(e, d).parent } else { -1 };
+        owner = if parent >= 0 { "{el::def(e, parent).name}::" } else { "" };
         out += "#{owner}{el_dispatch::declared(e, d)}";
       }
       return;
@@ -937,8 +937,8 @@ pub fn lay_out_late_enum(e: el::El, d: integer) {
   register_enum(e, d);
   is_ref_en = e.b.data.definitions[d]!.returned[0] == ir::TyEnum { n: d, is_ref: true, dep: [] };
   for v in 0..len(e.b.data.definitions) {
-    vdef = el::def(e, v);
-    if vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == d {
+    if el::def(e, v).def_type == el::DT_ENUM_VALUE && el::def(e, v).parent == d {
+      vdef = el::def(e, v);
       if is_ref_en && len(vdef.attributes) == 0 {
         ord = 0;
         for ea in el::def(e, d).attributes {
@@ -2140,10 +2140,18 @@ fn known(e: el::El, name: text) -> integer {
 
 // `Stores::position`: a field's byte offset in store type `t`, `u16::MAX` when it has none.
 pub fn field_position(e: el::El, t: integer, name: text) -> integer {
-  for f in struct_fields(e, t) {
-    if f.name == name {
-      return f.position;
-    }
+  match e.b.types[t].parts[0] {
+    PtStruct { fields } => for f in fields {
+      if f.name == name {
+        return f.position;
+      }
+    },
+    PtEnumValue { fields } => for f in fields {
+      if f.name == name {
+        return f.position;
+      }
+    },
+    _ => {}
   }
   NO_TYPE
 }
