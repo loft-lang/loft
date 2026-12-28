@@ -1628,10 +1628,11 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   match xb {
     TyVector { inner } => if !is_opt {
       vt = ir::TyVector { inner: inner, dep: [] };
-      tc = el_vars::create_unique(vars, "tupcopy", vt);
+      // (The copy is the second pass's: the first leaves the member as it is read.)
       if e.first_pass {
-        return ex(ir::NdNull, el_types::with_deps(vt, [tc]));
+        return x;
       }
+      tc = el_vars::create_unique(vars, "tupcopy", vt);
       row = el_ex_vector::append_row(e, inner);
       rows = vector_rows(e, inner, 0, true);
       if rows == null || row < 0 {

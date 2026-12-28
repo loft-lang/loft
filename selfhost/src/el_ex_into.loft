@@ -843,6 +843,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               _ => {}
             }
           }
+          if wa >= 0 && wfe != null {
+            stage_item_reads(e, vars, wfe!, el::def(e, d).attributes[wa]!.typedef[0] ?? ir::TyVoid, el_vars::name_of(vars, v));
+          }
         },
         _ => {}
       }
@@ -1133,6 +1136,43 @@ pub fn nested_literal(e: el::El, vars: el_vars::Vars, v: integer, at: ir::TypeT,
       fd
     },
     _ => -1
+  }
+}
+
+// The names an abandoned in-place attempt leaves for the records of a list field: each scalar field
+// of one that reads `name`, the local being rebuilt, was staged in a `__ref_N` of the field's type
+// (`parse_object_field`).
+fn stage_item_reads(e: el::El, vars: el_vars::Vars, list: integer, field: ir::TypeT, name: text) {
+  inner = match el_types::base(field) { TyVector { inner: fi } => fi, _ => ir::TyVoid };
+  item_d = struct_ref(e, el_types::base(inner));
+  if item_d < 0 {
+    return;
+  }
+  match e.p.nodes[list] {
+    SVecLit { items } => {
+      for it in items {
+        match e.p.nodes[it] {
+          SStructLit { fields } => for f in fields {
+            match e.p.nodes[f] {
+              SFieldInit { name: fname, e: value } => {
+                at = attr_nr(el::def(e, item_d), fname);
+                if at >= 0 && value != null {
+                  held = el::def(e, item_d).attributes[at]!.typedef[0] ?? ir::TyVoid;
+                  if e.p.nodes[value!] is SVecLit {
+                    stage_item_reads(e, vars, value!, held, name);
+                  } else if is_scalar(el_types::base(held)) && el_ex_closure::mentions_name(e, value!, name) {
+                    _ = el_vars::work_ref(vars, held);
+                  }
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
   }
 }
 

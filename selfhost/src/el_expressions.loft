@@ -3665,7 +3665,10 @@ fn tail_view_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
   tv = match code { NdBlock { block } => match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => n, _ => -1 }, _ => -1 };
   // (A local the program wrote: a compiler temp at the tail — a branch tail's `___ret_join_N` —
   // is delivered by its own road, `tail_is_borrowing_branch`.)
-  if tv < 0 || vars.vars[tv].argument || el_vars::is_compiler_generated(vars, tv) || heap_def(el_vars::tp(vars, tv)) < 0 || !el_ex_copy::views_local(vars, tv) {
+  // (One an earlier exit renamed the buffer onto is an argument on the first pass alone, and is
+  // no less the program's local there: its work ref is minted, and the exit takes nothing of it.)
+  renamed = tv >= 0 && e.first_pass && tv == el_ex_return::return_buffer(e, vars);
+  if tv < 0 || (vars.vars[tv].argument && !renamed) || el_vars::is_compiler_generated(vars, tv) || heap_def(el_vars::tp(vars, tv)) < 0 || !el_ex_copy::views_local(vars, tv) {
     return;
   }
   // (A STRUCT ENUM's view at the tail is bound, `RetPromotion::Bind`, on the second pass: its
@@ -3676,7 +3679,7 @@ fn tail_view_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
     return;
   }
   tw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
-  if !senum && tw != el_ex_return::return_buffer(e, vars) {
+  if !senum && !renamed && tw != el_ex_return::return_buffer(e, vars) {
     el_vars::unregister_work_ref(vars, tw);
   }
 }

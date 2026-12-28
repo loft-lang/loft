@@ -4479,8 +4479,16 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   x = el_ex_assign::expression(e, vars, rhs!);
   vars.enum_hint = keep_decl_hint;
   vars.wide_lit_ok = keep_decl_wlo;
+  // (`name_arm_closures`, as an inferred bind's value has it: the names' own statements go first.)
   if v >= 0 && el_types::base(declared!) is TyFunction {
-    el_fn_sources::note_value(e, vars, v, x.code);
+    named_value = el_fn_sources::name_arm_closures(e, vars, v, el_ir::v_set(v, x.code));
+    el_fn_sources::name_displaced_closure(e, vars, v, named_value);
+    el_fn_sources::note_bind(e, vars, v, named_value);
+    match named_value {
+      NdInsert { items: nvi } => { x.code = ir::NdInsert { items: nvi[..-1] + [match nvi[-1]! { NdSet { inner: nvv } => nvv, _ => ir::NdNull }] }; },
+      NdSet { inner: nvs } => { x.code = nvs; },
+      _ => {}
+    }
   }
   el_fn_sources::note_closure(vars, v);
   if vars.last_closure_w >= 0 && v >= 0 {
