@@ -212,7 +212,7 @@ fn parse_field(x: Cx, f: ir::DbField, group: text) -> text {
     absent = f.range[2];
     "1, INT64_C({f.range[0]!}), INT64_C({f.range[1]!}), {if absent == null { "INT64_MIN" } else { "INT64_C({absent!})" }}"
   } else { "0, 0, 0, 0" };
-  "{{ {c_string(f.name)}, {f.content}, {f.position}, {flag(f.nullable)}, {flag(skip)}, {flag(tag)}, {dkind}, {di}, UINT64_C({dbits}), {c_string(ds)}, {len(ds)}{tail}, {target}, {range} }}"
+  "{{ {c_string(f.name)}, {f.content}, {f.position}, {flag(f.nullable)}, {flag(skip)}, {flag(tag)}, {dkind}{if f.computed { " | LOFT_PD_COMPUTED" } else { "" }}, {di}, UINT64_C({dbits}), {c_string(ds)}, {len(ds)}{tail}, {target}, {range} }}"
 }
 
 fn flag(b: boolean) -> integer {

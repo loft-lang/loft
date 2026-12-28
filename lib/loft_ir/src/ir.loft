@@ -472,6 +472,9 @@ pub struct DbField {
   // Which elements of a collection are declared nullable: bit `n` for those `n + 1` levels in
   // (`@FR-L-Upgrade-Null`).  Carried like `target`.
   pub elem_null: u8,
+  // The program computes the declared default (`integer = $.id * 10`), which no loader that reads
+  // page by page can write (`@FR-L-Upgrade-Null`).  Carried like `target`.
+  pub computed: boolean,
 }
 
 pub struct EnumPair {

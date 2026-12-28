@@ -2313,7 +2313,8 @@ pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
     nullable: false,
     target: NO_TYPE,
     range: [],
-    elem_null: 0
+    elem_null: 0,
+    computed: false
   }];
   mark_group_views(e, fields, matched, num);
   set_fields(e, s, fields);

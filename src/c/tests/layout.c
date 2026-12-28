@@ -15,6 +15,10 @@
 
 static loft_cx *const cx = &loft_main_cx;
 
+/* The two tables a program writes for its converter: this unit has no type to convert. */
+static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return 0; }
+static const loft_tdesc *loft_parse_types(loft_cx *cx) { (void) cx; return 0; }
+
 #define CELLS "T\tsize=8\tstruct{k@0:integer}\nh\tsize=4\thash<T>(keys=[0],elem_size=8,placement=%s)\ninteger\tsize=8\tbase\n"
 
 static const char *own_order(void) {

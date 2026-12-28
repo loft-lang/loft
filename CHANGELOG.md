@@ -1034,6 +1034,17 @@ routine whose `old` struct declares the field with its `?` now gives it a value
 (`item.i = old.i ?? -1`), and one that reads the field and never writes it gets a warning,
 `upgrade-null-dropped`.  A store read without such a routine loads as before (#3148).
 
+**A load by key says when it cannot compute a default.**  A store holds `n: integer?` with a null
+and the program now declares `n: integer = $.id * 10`: `store_load` gives the null its computed
+value, but `store_load_key` and the others that read only a part of the file run no expression.
+Asked for such a record they load nothing and name the field.  Load the store whole once with
+`store_load` and save it again with `store_persist_copy`.  Records that have their own value, and a
+fixed default such as `= 3`, load by key as they are (#3148).
+
+**A variant's new field gets its computed default from an older store.**  `V { id: integer }` became
+`V { id: integer, n: integer = seven() }`: a store of the older program gave `n` 0 and said nothing, where
+the same field in a struct got 7.  It gets 7 now, and so does a text or any other computed default (#3249).
+
 **A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
 value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
 depending on what the memory had held before (#3155).
