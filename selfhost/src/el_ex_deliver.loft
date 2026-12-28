@@ -3767,8 +3767,9 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
         el::cl(e, "OpAppendVector", [ir::NdVar { n: rb }, n, ir::NdInt { n: rec }])
       ] + frees + [ir::NdVar { n: rb }] };
       // (A nullable local is the same arm, copied where present, null answering the sentinel:
-      // left as it stands it was handed back in the frame's own store, loft#1618.)
-      if el_vars::tp(vars, av) is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), lcopy) } else { lcopy }
+      // left as it stands it was handed back in the frame's own store, loft#1618.  Under a
+      // dense result a guard proved it present.)
+      if el_vars::tp(vars, av) is TyOptional && (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), lcopy) } else { lcopy }
     },
     _ => n
   }

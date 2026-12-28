@@ -945,7 +945,8 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
       // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
       _ if (match el_ir::unspan(inner) { NdCall { def_nr: fcd, args: fca } => answers_own_store(e, fcd, len(fca)), _ => false } || calls_through_a_value(vars, inner)) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
         // (Typed by the function's own element, the buffer's: a cast answers a bare `vector`.)
-        fwd_elm = match el_types::base(el_vars::tp(vars, buf)) { TyVector { inner: fwe } => fwe, _ => ir::TyVoid };
+        // (A literal's backing taken for the buffer is typed as its wrapper: the result says it.)
+        fwd_elm = match el_types::base(el_vars::tp(vars, buf)) { TyVector { inner: fwe } => fwe, _ => match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyVector { inner: fre } => fre, _ => ir::TyVoid } };
         fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fwd_elm, dep: [] }, el_vars::Made);
         el_vars::set_defined(vars, fwd);
         ir::NdInsert { items: [el_ir::v_set(fwd, el_ir::unspan(inner)), el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: fwd }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] }
