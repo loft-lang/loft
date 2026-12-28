@@ -325,7 +325,7 @@ around two such arms reads it after its release.  Guard
 `H-FreeAll/a-discharged-call-that-answers-a-keyed-collection-is-released-once.loft` beside the
 last.
 
-**A checked keyed default hands its collection on (loft#3252, `@FR-H-FreeTwice`, `@FR-H-Move`,
+**A checked keyed default hands its collection on (`@FR-H-FreeTwice`, `@FR-H-Move`,
 default-ON, both backends).**  As an arm of a `??`, `f(2)!` is `f(2)`'s answer with its absence
 asked about, so the value of the `??` owns the collection and the `!` keeps nothing of it
 (`Parser::hand_over_discharged`; the scope pass reads such a block as the call it checks,

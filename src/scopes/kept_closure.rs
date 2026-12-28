@@ -661,6 +661,30 @@ fn second_closures(
     out
 }
 
+/// What a choice that hands out the captured closure of `x` is told (`@FR-L-CapName`), the line of
+/// the capture included: that may stand further down than the choice.
+fn chosen_refusal(
+    body: &Body,
+    c: &Capture,
+    x: &str,
+    vars: &Function,
+    spelled: &dyn Fn(u16) -> String,
+) -> String {
+    let made = c.at.line;
+    let holder = body
+        .named_holder(c.record, vars)
+        .filter(|h| *h != c.x)
+        .map_or_else(
+            || format!("the closure made on line {made}"),
+            |h| format!("the closure in `{}`, made on line {made},", spelled(h)),
+        );
+    format!(
+        "`{x}` cannot be handed out by a choice: {holder} captured the closure it holds. Make the \
+         choice inside a closure that calls it \
+         (`fn(…) {{ if … {{ … }} else {{ {x}(…) }} }}`)"
+    )
+}
+
 /// `@FR-L-CapOnce` — the refusals of definition `d_nr`: each closure a chain of closures holds
 /// has one name, so which record releases it is read off the text.
 pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
@@ -745,28 +769,7 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
             && !mixed
             && let Some(line) = body.chosen_after_capture(c.x, vars, data)
         {
-            let holder = body
-                .named_holder(c.record, vars)
-                .filter(|h| *h != c.x)
-                .map_or_else(
-                    || format!("the closure made on line {}", c.at.line),
-                    |h| {
-                        format!(
-                            "the closure in `{}`, made on line {},",
-                            spelled(h),
-                            c.at.line
-                        )
-                    },
-                );
-            refuse(
-                c.x,
-                line,
-                format!(
-                    "`{x}` cannot be handed out by a choice: {holder} captured the closure it \
-                     holds. Make the choice inside a closure that calls it \
-                     (`fn(…) {{ if … {{ … }} else {{ {x}(…) }} }}`)"
-                ),
-            );
+            refuse(c.x, line, chosen_refusal(&body, c, &x, vars, &spelled));
         }
     }
     out
