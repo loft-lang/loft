@@ -503,7 +503,7 @@ fn holds_schema_type(b: ir::Bundle, t: ir::TypeT, tp: integer) -> boolean {
     TyOptional { inner } => return holds_schema_type(b, inner, tp),
     _ => {},
   }
-  if opt_writes::is_scalar(pl) || (pl is TyText) || (pl is TyBoolean) {
+  if own::is_scalar(pl) || (pl is TyText) || (pl is TyBoolean) {
     return false;
   }
   match pl {
@@ -595,7 +595,7 @@ fn native_writes_existing(b: ir::Bundle, d: ir::Definition, def: ir::Definition,
   }
   for a in def.attributes {
     at = a.typedef[0] ?? ir::TyVoid;
-    value = opt_writes::is_scalar(at) || (cgen_types::base(at) is TyText);
+    value = own::is_scalar(at) || (cgen_types::base(at) is TyText);
     if a.value_const || value {
       continue;
     }
