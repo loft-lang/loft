@@ -6,6 +6,8 @@
 // where it may be absent.  An absent text stays absent (`@FR-E-NullArg`), and `v` runs once.
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 101 -> 0, native-c exit 101 -> 0: a number added
+//   to a captured text stopped the compiler.
 struct R { a: integer }
 struct D { out: text, opt: text?, tp: (text, integer), tn: (text?, integer) }
 struct O { ds: vector<D>, tt: vector<(text, integer)> }
