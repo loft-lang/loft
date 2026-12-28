@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
+`made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
+named before it, as a number or a text already did.  To use the changed index, make the value first:
+`r = made(); v[i] = r;`.
+
 **An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
 value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
 ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep
