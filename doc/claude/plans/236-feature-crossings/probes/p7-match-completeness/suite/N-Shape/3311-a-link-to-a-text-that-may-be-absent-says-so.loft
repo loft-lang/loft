@@ -5,6 +5,8 @@
 // `@FR-B-Ref-Lvalue`): it takes a null, and a bind that spells the type is the same link.
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1, LOFT_DENY_WARNINGS=1.
+// @falsified-at: 4f46e552e — interpret exit 3 -> 0, native-c exit 3 -> 0: the annotated link
+//   was refused.
 struct D { opt: text?, req: text, num: integer? }
 fn check(what: text, got: text?, want: text?) { assert(got == want, "{what}: {got ?? "nothing"}, not {want ?? "nothing"}"); }
 
