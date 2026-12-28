@@ -2264,6 +2264,10 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         return ex(ir::NdNull, ir::TyVoid);
       }
       el_vars::drop_use(vars, bv);
+      // (A vector member is a bind of a vector like any other: its definitions stand from here.)
+      if bvec && e.first_pass {
+        el_ex_bind::first_vector_bind(e, vars, bv, bt, el_ex_null::node_start(e, rhs!));
+      }
       el_vars::set_defined(vars, bv);
       if plain {
         bsteps += [el_ir::v_set(bv, el::cl(e, read_op(bt), [ir::NdVar { n: btmp }, bpos]))];
@@ -2431,6 +2435,9 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     v = if all_plain_names { pre_vars[i]! } else { binding_var(e, vars, nm) };
     if v < 0 {
       return ex(ir::NdNull, ir::TyVoid);
+    }
+    if (etb is TyVector) && e.first_pass {
+      el_ex_bind::first_vector_bind(e, vars, v, etb, el_ex_null::node_start(e, rhs!));
     }
     el_vars::set_defined(vars, v);
     // A declared local takes the member as its `=` does — converted, a narrow one checked
