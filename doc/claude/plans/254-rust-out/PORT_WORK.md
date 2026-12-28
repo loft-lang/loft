@@ -594,8 +594,12 @@ take it out of `tests/scripts/`.  Three cite no rule yet: `3187-an-empty-vector-
 In `selfhost/tests/lang_server_test.loft`, `@P42` and `@P99` read as references to issues: build the tag
 from two pieces of text, or take tags that exist and one that the checker is told of.
 
-**Done when** the three scripts and `cargo test --test index_hygiene` are green, and the moved cells pass on
-both halves.  Merge `refs/keep/next-pass` first.
+Eight files of `selfhost/tests/` have no entry in `tests/selfhost.rs`, so nothing runs them:
+`components`, `debug_channel`, `debug_wire`, `fmt`, `lang_server`, `live_reload`, `program_end` and `serve`
+(each `_test.loft`).  Give each its test in the lists there, as the files beside them have.
+
+**Done when** the three scripts, `cargo test --test index_hygiene` and `cargo test --test selfhost` are green,
+and the moved cells pass on both halves.  Merge `refs/keep/next-pass` first.
 
 Rows 1 to 6 stand on `refs/keep/next-pass`, joined from `532140acd2`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
