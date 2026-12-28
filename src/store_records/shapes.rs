@@ -1667,6 +1667,26 @@ impl Run<'_> {
         [arm(t), arm(f)]
     }
 
+    /// The SAME arm of an identity test with one side unknown: that local names the other's
+    /// store `t`, unless the records rule the store out for it.  A buffer forgotten past the
+    /// cap (`widen`) never names another buffer's store: learned as naming it, one store had
+    /// two owners and two frees.  `LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED=1` learns it either way.
+    fn learn(st: &State, g: &Graph, v: &Value, t: Tgt) -> Graph {
+        let mut g = g.clone();
+        if let Value::Var(x) = v.unspan() {
+            let off = crate::env_once!(
+                std::env::var_os("LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED").is_some()
+            );
+            let t = if off {
+                t
+            } else {
+                Allowed::of(&Self::pts(st, *x)).reduce(&g, t)
+            };
+            g.names.insert(*x, t);
+        }
+        g
+    }
+
     #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
     fn split_graph(
         &self,
@@ -1750,32 +1770,12 @@ impl Run<'_> {
                         match self.same_ops(&g, &a[0], &a[1]) {
                             Some(true) => no(g),
                             Some(false) => yes(g),
-                            // Where one side is unknown, the SAME arm learns it — unless the
-                            // records rule the store out for that local: a buffer forgotten past
-                            // the cap (`widen`) never names another buffer's store, and learned
-                            // as naming it, one store had two owners and two frees.
-                            // `LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED=1` learns it either way.
+                            // Where one side is unknown, the SAME arm learns it.
                             None => {
-                                let learn = |v: &Value, t: Tgt| {
-                                    let t = match v.unspan() {
-                                        Value::Var(x)
-                                            if !crate::env_once!(
-                                                std::env::var_os(
-                                                    "LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED"
-                                                )
-                                                .is_some()
-                                            ) =>
-                                        {
-                                            Allowed::of(&Self::pts(st, *x)).reduce(&g, t)
-                                        }
-                                        _ => t,
-                                    };
-                                    set(g.clone(), v, t)
-                                };
                                 let sm = match (x, y) {
                                     (Tgt::Unknown, Tgt::Unknown) => g.clone(),
-                                    (Tgt::Unknown, t) => learn(&a[0], t),
-                                    (t, _) => learn(&a[1], t),
+                                    (Tgt::Unknown, t) => Self::learn(st, &g, &a[0], t),
+                                    (t, _) => Self::learn(st, &g, &a[1], t),
                                 };
                                 both(g, sm)
                             }

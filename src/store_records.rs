@@ -2981,6 +2981,7 @@ mod tests {
             &ops,
             &mut sum,
             &mut BTreeSet::new(),
+            &mut BTreeSet::new(),
             &mut Carries::new(),
         )
         .remove(&d)
