@@ -14,7 +14,10 @@ python3 scripts/integration.py update      # merges origin/integration-ready, mo
 
 - It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
   gives those other names.  A branch without commits of its own simply moves forward.
-- The base is `integration-ready` at `980a09f3b5` or later, with the suite at `1ff95ed966` or later.
+- The base is `integration-ready` at `a0f4d97ce1` or later, with the suite at `25d31b46` or later.
+- One fault of that base is known and being cured: loft in loft refuses every program that loads
+  `lib/loft_ir/src/binds.loft` ("cannot pass both a collection and the place holding it to
+  `binds_an_owner`").  Seven large tests in `selfhost/tests` fail by it; do not look into it.
 - The same command fetches loft and the check tools of that base ready built (Linux x86_64).  Build none
   of them for the base; a tool is built only once you have changed what it is made of.
 - At a conflict it stops with the list: solve those, `git add` them and run it again.  Not `main`: that
@@ -35,6 +38,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 2 | [Every program, not a sample](#2-every-program-not-a-sample) | the changes reach 102 files and were run on a few programs each |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 4 | [No test is left out](#4-no-test-is-left-out) | five programs are not checked, or listed as failing |
+| 5 | [Four older programs](#5-four-older-programs-the-port-answers-otherwise) | the port answers otherwise than Rust, and nothing lists them |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -459,6 +463,25 @@ For the second list: profile the step that is slow, name the function before cha
 offer, as two hands work on the same tools.
 
 **Done when** both lists are empty and the check refuses a new entry.
+
+### 5. Four older programs the port answers otherwise
+
+They stand in the suite's `attic/scripts`, the Rust loft runs each of them right, and they are on no list.
+
+| Order | Program | What the port does |
+|---|---|---|
+| 1 | `562-ncc-owned-subject-consumers` | refuses "a vector `??` on something other than a local or a buffered loft call: block Vector" |
+| 2 | `a-json-document-reads-and-refuses-the-same-on-every-backend` | the test `test_an_errors_offset_is_in_bytes` fails |
+| 3 | `c131-a-cast-to-a-variant-is-refused-where-it-cannot-keep-its-promise` | its own check of the refusal fails |
+| 4 | `the-reference-par-refuses-the-two-shapes-it-warns-about` | stops with code 1 |
+
+`bodies.loft`, `fill_test.loft` and `run_test.loft` in `selfhost/tests` stop on their time in the
+elaborator and the middle step: other hands have those.
+
+**Done when** each passes both halves and has a cell in the suite's `rules/` where none covers it yet.
+
+An issue goes by age: take the oldest one you hold first, and file what you find on the way without
+claiming it, unless the same commit cures it.
 
 ## What others have in hand
 
