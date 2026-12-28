@@ -3,6 +3,7 @@ port	lib/loft_cgen/src/cgen_append.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_cgen/src/cgen_dest.loft
 port	lib/loft_cgen/src/cgen_fn.loft
+port	lib/loft_cgen/src/cgen_scalar.loft
 port	lib/loft_cgen/src/cgen_hoist.loft
 port	lib/loft_cgen/src/cgen_lazy.loft
 port	lib/loft_cgen/src/cgen_loop.loft

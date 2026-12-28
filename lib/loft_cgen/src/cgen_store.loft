@@ -20,6 +20,7 @@ use cgen_tables;
 use cgen_parse;
 use loop_shape;
 use types;
+use cgen_scalar;
 
 // `placement::KEY_ORDER`: a layout dump that holds it has a collection whose key order moved.
 KEY_ORDER = ",order=1";
@@ -284,7 +285,7 @@ pub fn store_native(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integ
   }
   // `rx[lo..hi, …]` on a spatial index: the slice of the records inside the box.
   if route == "n_spatial_range" && len(args) == 10 {
-    tp = cgen_fn::literal(w, args[1]!, "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1]!, "type") ?? return none();
     keys = cgen_tables::keys_name(x, tp);
     nk = len(x.b.types[tp]!.keys);
     all: vector<ir::Node> = [args[0]!];
@@ -300,7 +301,7 @@ pub fn store_native(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integ
   }
   // `t[prefix]` on a trie: the slice of the records whose key starts with the prefix.
   if route == "n_trie_prefix" && len(args) == 4 {
-    tp = cgen_fn::literal(w, args[1]!, "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1]!, "type") ?? return none();
     keys = cgen_tables::keys_name(x, tp);
     three = [args[0]!, args[2]!, args[3]!];
     r = as_ref(w, cgen_fn::arg(x, w, three, 0, ind));

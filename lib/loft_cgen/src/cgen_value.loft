@@ -21,6 +21,7 @@ use cgen_vr;
 use cgen_apart;
 use cgen;
 use per_file;
+use cgen_scalar;
 
 // `vr_ptr_params`: the parameter positions of `d` at which a value record arrives by pointer.
 // The IR's tuples (a tuple the source writes) of three or more SCALAR members the body only
@@ -173,7 +174,7 @@ pub fn slice_carrier_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, d
     return none();
   }
   if name == "OpDatabase" && len(args) == 2 {
-    tp = cgen_fn::literal(w, args[1], "type") ?? return none();
+    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     done = true;
     if tp < 0 || tp > 65535 {
       refuse(w, "a type number out of range");

@@ -52,6 +52,7 @@ use el_ex_null;
 use el_ex_tuple;
 use el_ex_vector;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -252,7 +253,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       tat = ir::NdVar { n: elm };
       steps: vector<ir::Node> = [];
       if el_ex_into::literal_of(e, it, pay) {
-        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, it);
+        nb = el_ex_slot::nullable_some_literal(e, vars, tsyn, it);
         if nb == null {
           return null;
         }
@@ -265,9 +266,9 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
           steps = [];
         } else if struct_ref(e, el_types::base(tx.tp)) == pay {
           if !e.first_pass {
-            steps = el_ex_into::nullable_slot_write(e, vars, tsyn, tat, tx.code, fresh: true);
+            steps = el_ex_slot::nullable_slot_write(e, vars, tsyn, tat, tx.code, fresh: true);
           }
-        } else if el_ex_into::copies_slot(e, tx, tsyn, tat) {
+        } else if el_ex_slot::copies_slot(e, tx, tsyn, tat) {
           if !e.first_pass {
             steps = [el::cl(e, "OpCopyRecord", [tx.code, tat, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }])];
           }
@@ -1916,7 +1917,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, m) {
       nsyn = el_types::struct_enum_def(ta_tp);
       nslot = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, nsyn).known_type }]);
-      ops += el_ex_into::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
+      ops += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
       continue;
     }
     is_ptr_mt = mt is TyReference && (el_types::is_pointer(mt) || el_types::is_pointer(ta_tp));
@@ -2345,7 +2346,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         // (A tagged `S?` member: the payload viewed through its tag, `read_through_tag`.)
         if !e.first_pass {
           btk = ir::NdInt { n: el::def(e, el_types::struct_enum_def(bt)).known_type };
-          btr = el_ex_into::read_through_tag(e, vars, ex(el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, btk]), bt));
+          btr = el_ex_slot::read_through_tag(e, vars, ex(el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, btk]), bt));
           if btr == null {
             return ex(ir::NdNull, ir::TyVoid);
           }
@@ -2460,7 +2461,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     }
     raw_et = elems[i] ?? ir::TyVoid;
     // `@FR-L-Null-Which` — a tagged `__nullable<S>` member is read through its tag into the name.
-    member = if is_nullable_wrapper(e, raw_et) { el_ex_into::read_through_tag(e, vars, ex(ir::NdTupleGet { var: tmp, idx: i }, raw_et)) } else { null };
+    member = if is_nullable_wrapper(e, raw_et) { el_ex_slot::read_through_tag(e, vars, ex(ir::NdTupleGet { var: tmp, idx: i }, raw_et)) } else { null };
     et = if member == null { raw_et } else { member!.tp };
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
     etb = el_types::base(et);

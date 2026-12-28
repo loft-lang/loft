@@ -70,6 +70,7 @@ use el_loop_walk;
 use el_ex_copy;
 use el_ex_deliver;
 use el_expressions;
+use el_ex_slot;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -882,14 +883,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `convert`'s tagged arm (`@FR-L-Null-Tag`, `@FR-L-Null-Which`): a `__nullable<S>` tail of a
   // non-slot return (`-> S?`, `-> S`, `-> &S`) is read through its tag, absence the reference null sentinel.
   if context == "return from block" && len(l) > 0 && is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(t)) {
-    rx = el_ex_into::read_through_tag(e, vars, ex(l[-1] ?? ir::NdNull, t));
+    rx = el_ex_slot::read_through_tag(e, vars, ex(l[-1] ?? ir::NdNull, t));
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     l = l[..-1] + [rx!.code];
     t = rx!.tp;
   } else if context == "return from block" && len(l) > 0 && (t is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(result) {
-    esnode = el_ex_into::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
+    esnode = el_ex_slot::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
     l = l[..-1] + [esnode];
   }
   converted = false;
@@ -3880,7 +3881,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // element) bound to one is read through its tag here, on both passes; a `&` keeps the slot.
   if op == "=" && is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
     kept_deps = el_types::deps(x.tp);
-    rx = el_ex_into::read_through_tag(e, vars, x);
+    rx = el_ex_slot::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3889,7 +3890,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1 met it
   // as a variable, whose type is the record's.
   if op == "=" && amp_rhs && v >= 0 && is_nullable_wrapper(e, x.tp) {
-    hx = el_ex_into::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
+    hx = el_ex_slot::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
     x = ex(hx.code, if hx.tp is TyOptional { el_types::base(hx.tp) } else { hx.tp });
   }
   if op == "=" && !amp_rhs && v >= 0 && amp_live && el_ex_assign_link::refuse_other_variant(e, el_types::base(el_vars::tp(vars, v)), x.tp) {
@@ -3898,7 +3899,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (…and a struct enum's `E?` field slot bound to a local is the pointer too,
   // `read_through_enum_slot`.)
   if op == "=" && !is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
-    snode = el_ex_into::enum_slot_read(e, x.code, x.tp, vars);
+    snode = el_ex_slot::enum_slot_read(e, x.code, x.tp, vars);
     stp = match el_ir::unspan(snode) {
       NdBlock { block: esb } => if esb[0].name == "enum_slot_read_named" && len(el_types::deps(esb[0].result[0] ?? ir::TyVoid)) > 0 { el_types::with_deps(x.tp, el_types::deps(esb[0].result[0]!)) } else { x.tp },
       _ => x.tp

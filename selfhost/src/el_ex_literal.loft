@@ -46,6 +46,7 @@ use el_ex_tuple;
 use el_ex_format;
 use el_ex_substitute;
 use el_ex_elsewhere;
+use el_ex_slot;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
@@ -892,7 +893,7 @@ pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::Ty
     if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, mt_el) {
       nsyn = el_types::struct_enum_def(ta_tp);
       nslot = el::cl(e, "OpGetField", [at, ir::NdInt { n: fs[m#index]!.position }, ir::NdInt { n: el::def(e, nsyn).known_type }]);
-      ls += el_ex_into::nullable_slot_write(e, vars, nsyn, nslot, m_val, fresh: true);
+      ls += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, m_val, fresh: true);
       continue;
     }
     if (mt_el is TyOptional) && (el_ir::unspan(m) is NdNull) {
@@ -1078,7 +1079,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if tsyn >= 0 {
       pay = el_ex_into::nullable_payload(e, tsyn);
       if el_ex_into::literal_of(e, it, pay) {
-        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, it);
+        nb = el_ex_slot::nullable_some_literal(e, vars, tsyn, it);
         if nb == null {
           return refused_build();
         }
@@ -1090,8 +1091,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if tx.tp is TyNull {
         xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
       } else if struct_ref(e, el_types::base(tx.tp)) == pay {
-        xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_into::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, tx.code, fresh: true) } }, elem_decl)];
-      } else if el_ex_into::copies_slot(e, tx, tsyn, ir::NdVar { n: elm }) {
+        xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, tx.code, fresh: true) } }, elem_decl)];
+      } else if el_ex_slot::copies_slot(e, tx, tsyn, ir::NdVar { n: elm }) {
         xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { el::cl(e, "OpCopyRecord", [tx.code, ir::NdVar { n: elm }, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }]) }, elem_decl)];
       } else {
         if !el_types::is_unknown(tx.tp) {
@@ -1201,7 +1202,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         elem_decl = slot_t;
         tsyn = el_types::struct_enum_def(slot_t);
         el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: el_types::deps(el_vars::tp(vars, elm)) });
-        xs[0] = ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_into::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, xs[0]!.code, fresh: true) } }, elem_decl);
+        xs[0] = ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, xs[0]!.code, fresh: true) } }, elem_decl);
       }
     }
   }
@@ -1423,7 +1424,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   }
   conv: vector<Ex> = [];
   for raw_x in xs {
-    x = el_ex_into::dense_read(e, vars, raw_x, in_t);
+    x = el_ex_slot::dense_read(e, vars, raw_x, in_t);
     // `@FR-N-Dense`, loft#1416 (`Parser::parse_item`): a `null` into a DENSE plain-enum element
     // is a real precision loss — the slot packs the discriminant byte, and the author asked for a
     // vector that holds a value, not its absence.  A `vector<E?>` element takes the typed null.

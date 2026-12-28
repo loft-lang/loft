@@ -40,6 +40,7 @@ use el_ex_place;
 use el_place_node;
 use el_ex_substitute;
 use el_ex_elsewhere;
+use el_ex_slot;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a
@@ -508,7 +509,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       pay = el_ex_into::nullable_payload(e, tsyn);
       steps: vector<ir::Node> = [];
       if el_ex_into::literal_of(e, it, pay) {
-        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, it);
+        nb = el_ex_slot::nullable_some_literal(e, vars, tsyn, it);
         if nb == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -525,9 +526,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
               el::refuse(e, "a field append whose item reads the field's record");
               return ex(ir::NdNull, ir::TyVoid);
             }
-            steps = el_ex_into::nullable_slot_write(e, vars, tsyn, at, tx.code, fresh: true);
+            steps = el_ex_slot::nullable_slot_write(e, vars, tsyn, at, tx.code, fresh: true);
           }
-        } else if el_ex_into::copies_slot(e, tx, tsyn, at) && !el_ir::reads_var(tx.code, rec) {
+        } else if el_ex_slot::copies_slot(e, tx, tsyn, at) && !el_ir::reads_var(tx.code, rec) {
           if !e.first_pass {
             steps = [el::cl(e, "OpCopyRecord", [tx.code, at, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }])];
           }
@@ -812,7 +813,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nb2 + [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       continue;
     }
-    x = el_ex_into::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index);
+    x = el_ex_slot::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index);
     // (A value typed by one of a struct enum's variants — `sh = Circle { … }` — is an item of
     // the enum's vector, and `null` or a nullable element is admitted across element types with
     // `@FR-N-Store`'s notice on non-null slots.)
@@ -1491,7 +1492,7 @@ fn keyed_field_elem_append(e: el::El, vars: el_vars::Vars, p: Ex, dest: ir::Type
   el_vars::set_skip_free(vars, elm, "parse_vector_inner");
   at = ir::NdVar { n: elm };
   if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::base(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
-    steps = el_ex_into::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
+    steps = el_ex_slot::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
     return ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [holder, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + steps + [el::cl(e, "OpFinishRecord", [holder, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])] }, ir::TyVoid);
   }
   kcopy = el_ex_link::record_item_copy(e, vars, elm, el_d, x);
@@ -1682,7 +1683,7 @@ pub fn nullable_vec_senum_elem_set(e: el::El, vars: el_vars::Vars, rd_place: ir:
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    return ex(el_ex_into::enum_slot_clear(e, rd_place), ir::TyVoid);
+    return ex(el_ex_slot::enum_slot_clear(e, rd_place), ir::TyVoid);
   }
   fxbase = el_types::base(x.tp);
   f_is_enum = el_types::struct_enum_def(fxbase) == sed;
@@ -1706,7 +1707,7 @@ pub fn nullable_vec_senum_elem_set(e: el::El, vars: el_vars::Vars, rd_place: ir:
       fxc = ir::NdVar { n: fnw };
     }
     fabsent = el_ex_null::enum_null_test(e, vars, fxc, fxbase) ?? el::cl(e, "OpRefIsNull", [fxc]);
-    fwrite = el_ir::v_if(fabsent, el_ex_into::enum_slot_clear(e, rd_place), el::cl(e, "OpCopyRecord", [fxc, rd_place, ir::NdInt { n: el::def(e, sed).known_type }]));
+    fwrite = el_ir::v_if(fabsent, el_ex_slot::enum_slot_clear(e, rd_place), el::cl(e, "OpCopyRecord", [fxc, rd_place, ir::NdInt { n: el::def(e, sed).known_type }]));
     return ex(if len(fpre) == 0 { fwrite } else { ir::NdInsert { items: fpre + [fwrite] } }, ir::TyVoid);
   }
   xc = el_ir::unspan(x.code);

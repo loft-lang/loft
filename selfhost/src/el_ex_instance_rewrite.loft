@@ -58,6 +58,7 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_text_return;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `is_rewritable_append_target`: the bound types a parametric vector write is rewritten for —
 // a plain scalar, a nullable one (its own instance, `i_8integer?_…`, written as the scalar, its
@@ -95,7 +96,7 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
     if stored {
       return [el::cl(e, "OpCopyRecord", [value, slot, ir::NdInt { n: kt + (if fresh { 16384 } else { 0 }) }])];
     }
-    return el_ex_into::nullable_slot_write(e, vars, bd, slot, value, fresh);
+    return el_ex_slot::nullable_slot_write(e, vars, bd, slot, value, fresh);
   }
   match b {
     TyEnum { n: _ } => {

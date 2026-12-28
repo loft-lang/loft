@@ -47,6 +47,7 @@ use el_ex_into;
 use diagnostics;
 use opt_lease;
 use el_ex_text_return;
+use el_ex_slot;
 
 // `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
 // copy takes a lease (its type, or a member's, declares `operator copy`).
@@ -97,7 +98,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tsyn = el_types::struct_enum_def(want_elems[n#index]!);
       tpay = el_ex_into::nullable_payload(e, tsyn);
       if el_ex_into::literal_of(e, n, tpay) {
-        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, n);
+        nb = el_ex_slot::nullable_some_literal(e, vars, tsyn, n);
         if nb == null {
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
@@ -160,7 +161,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
         slot_copied = true;
       }
       kept_tdeps = el_types::deps(x.tp);
-      trx = if raw_members { null } else { el_ex_into::read_through_tag(e, vars, x) };
+      trx = if raw_members { null } else { el_ex_slot::read_through_tag(e, vars, x) };
       if trx != null {
         x = ex(trx!.code, el_types::with_deps(trx!.tp, kept_tdeps));
       }
@@ -1265,7 +1266,7 @@ pub fn read_stored_tuple_var(e: el::El, vars: el_vars::Vars, tmp: integer, td: i
       }
       nsyn_u = el_types::struct_enum_def(ta_u);
       nslot_u = el::cl(e, "OpGetField", [ir::NdVar { n: tmp }, ir::NdInt { n: field_position(e, td, "_{m#index}") }, ir::NdInt { n: el::def(e, nsyn_u).known_type }]);
-      nrt_u = el_ex_into::read_through_tag(e, vars, ex(nslot_u, el_types::with_deps(ta_u, [tmp])));
+      nrt_u = el_ex_slot::read_through_tag(e, vars, ex(nslot_u, el_types::with_deps(ta_u, [tmp])));
       if nrt_u == null {
         return null;
       }
@@ -2068,7 +2069,7 @@ fn boxed_tuple_member(e: el::El, vars: el_vars::Vars, te: integer?, x: Ex, bd: i
     if !e.first_pass && is_nullable_wrapper(e, mt) {
       syn = el_types::struct_enum_def(mt);
       nslot = el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, bd, el::def(e, bd).attributes[index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
-      nrt = el_ex_into::read_through_tag(e, vars, ex(nslot, el_types::with_deps(mt, [tv])));
+      nrt = el_ex_slot::read_through_tag(e, vars, ex(nslot, el_types::with_deps(mt, [tv])));
       if nrt == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -2181,7 +2182,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
           if te! == vars.place_tuple_subject {
             return ex(fi[index]!, fslot_tp);
           }
-          fnrt = el_ex_into::read_through_tag(e, vars, ex(fi[index]!, fslot_tp));
+          fnrt = el_ex_slot::read_through_tag(e, vars, ex(fi[index]!, fslot_tp));
           if fnrt != null {
             return fnrt!;
           }
@@ -2263,7 +2264,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
               if te! == vars.place_tuple_subject {
                 return ex(bnslot, bnslot_tp);
               }
-              bnrt = el_ex_into::read_through_tag(e, vars, ex(bnslot, bnslot_tp));
+              bnrt = el_ex_slot::read_through_tag(e, vars, ex(bnslot, bnslot_tp));
               if bnrt != null {
                 return bnrt!;
               }
@@ -2459,7 +2460,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
           if te! == vars.place_tuple_subject {
             return ex(nslot_e, nslot_tp);
           }
-          nrt_e = el_ex_into::read_through_tag(e, vars, ex(nslot_e, nslot_tp));
+          nrt_e = el_ex_slot::read_through_tag(e, vars, ex(nslot_e, nslot_tp));
           if nrt_e != null {
             return nrt_e!;
           }
@@ -3265,7 +3266,7 @@ fn untag_nested_tuple_read(e: el::El, vars: el_vars::Vars, node: ir::Node, elems
         it = items[ta#index]!;
         tat = ta.typedef[0] ?? ir::TyVoid;
         if is_nullable_wrapper(e, tat) {
-          rt = el_ex_into::read_through_tag(e, vars, ex(it, el_types::with_deps(tat, deps)));
+          rt = el_ex_slot::read_through_tag(e, vars, ex(it, el_types::with_deps(tat, deps)));
           out += [if rt != null { rt!.code } else { it }];
         } else if el_types::base(tat) is TyTuple {
           sub_e = match el_types::base(tat) { TyTuple { elems: se } => se, _ => [] };

@@ -36,6 +36,7 @@ use cgen_w::*;
 use cgen_vr;
 use opt_vr_shape;
 use opt_vr_facts;
+use cgen_scalar;
 
 // `LOFT_NO_TRANSIENT=1` keeps every value in the store.
 pub fn enabled() -> boolean {
@@ -1906,7 +1907,7 @@ pub fn tr_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       refuse(w, "a transient vector sliced");
       return none();
     }
-    tp = cgen_fn::literal(w, args[4]!, "element type");
+    tp = cgen_scalar::literal(w, args[4]!, "element type");
     if tp == null {
       return none();
     }

@@ -54,6 +54,7 @@ use diagnostics;
 use el_ex_into;
 use el_walk_replace;
 use el_ex_substitute;
+use el_ex_slot;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -2066,7 +2067,7 @@ fn inline_capture_fill(e: el::El, vars: el_vars::Vars, rd: integer, cslot: text,
         return [el::cl(e, "OpCopyRecord", [el::cl(e, "OpGetField", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }, skt]), slot, skt])];
       }
       src = if relayed { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }]) } else { ir::NdVar { n: cv } };
-      el_ex_into::nullable_slot_write(e, vars, syn, slot, src, fresh: true)
+      el_ex_slot::nullable_slot_write(e, vars, syn, slot, src, fresh: true)
     },
     _ => {
       vd = match el_types::base(ft) { TyReference { n } => n, _ => -1 };

@@ -26,6 +26,7 @@ use el_ex_instance;
 use el_retpromo;
 use el_ex_text_return;
 use el_expressions;
+use el_ex_slot;
 
 // The body's last statement as it stands (its span kept), `NdNull` for none.
 pub fn raw_tail(code: ir::Node) -> ir::Node {
@@ -831,7 +832,7 @@ pub fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, re
 // on the second pass for `read_through_enum_slot`; -1 where the slot is read off a place a
 // test may read twice, or the call answers no record.
 fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: boolean) -> integer {
-  el_ex_into::enum_slot_name(e, vars, value, wanted)
+  el_ex_slot::enum_slot_name(e, vars, value, wanted)
 }
 
 // Is the place this read chain starts at an `ncr` block (a `!` read)?

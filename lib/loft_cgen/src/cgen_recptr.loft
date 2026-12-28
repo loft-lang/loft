@@ -21,6 +21,7 @@ use cgen_apart;
 use cgen_hoist;
 use cgen_names;
 use cgen_w::*;
+use cgen_scalar;
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_RECORD_PTR") ?? "0") == "0"
@@ -330,7 +331,7 @@ pub fn rec_ptr_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: inte
       return none();
     }
     done = true;
-    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     read = "loft_pa_text(cx, {w.rec_ptrs[held].pa}, {fld}, {w.names[root_var]!}.store_nr)";
     view = w.field_view;
     w.field_view = false;
@@ -380,7 +381,7 @@ pub fn rec_ptr_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: inte
       f = if name == "OpGetInt4" { "loft_pa_int4" } else if name == "OpGetInt4Raw" { "loft_pa_int4_raw" } else { "loft_pa_int4_full" };
       return E { code: "{f}(cx, {pa}, {off})", kind: K_INT };
     }
-    min = cgen_fn::literal(w, args[2], "minimum") ?? return none();
+    min = cgen_scalar::literal(w, args[2], "minimum") ?? return none();
     g = if name == "OpGetByte" { "loft_pa_byte" } else if name == "OpGetByteNullable" { "loft_pa_byte_nullable" } else if name == "OpGetShort" { "loft_pa_short" } else { "loft_pa_short_raw" };
     return E { code: "{g}(cx, {pa}, {off}, {c_long(min)})", kind: K_INT };
   }

@@ -27,6 +27,7 @@ use cgen_hoist;
 use cgen_w::*;
 use cgen_decode_view;
 use cgen_decode_structure;
+use cgen_scalar;
 
 // One operand read as a text (`text_read`): a text field with nothing written after it is a
 // view of the field in place; anything else is evaluated as `arg_with` does.
@@ -201,11 +202,11 @@ fn format_long(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) ->
     return none();
   }
   dest = text_dest(w, args[0]);
-  radix = cgen_fn::int_literal(args[2]);
-  token = cgen_fn::int_literal(args[4]);
+  radix = cgen_scalar::int_literal(args[2]);
+  token = cgen_scalar::int_literal(args[4]);
   plus = bool_literal(args[5]);
   note = bool_literal(args[6]);
-  dir = cgen_fn::int_literal(args[7]);
+  dir = cgen_scalar::int_literal(args[7]);
   if radix == null || token == null || dir == null || plus < 0 || note < 0 {
     refuse(w, "{name} with a computed format");
     return none();
@@ -287,8 +288,8 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
       return none();
     }
     dest = text_dest(w, args[0]);
-    dir = cgen_fn::int_literal(args[3]);
-    token = cgen_fn::int_literal(args[4]);
+    dir = cgen_scalar::int_literal(args[3]);
+    token = cgen_scalar::int_literal(args[4]);
     if dir == null || token == null {
       refuse(w, "OpFormatText with a computed format");
       return none();
@@ -300,7 +301,7 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
   }
   if (name == "OpFormatFloat" || name == "OpFormatSingle") && count == 7 {
     dest = text_dest(w, args[0]);
-    token = cgen_fn::int_literal(args[4]);
+    token = cgen_scalar::int_literal(args[4]);
     plus = bool_literal(args[5]);
     if token == null || plus < 0 {
       refuse(w, "{name} with a computed format");
@@ -608,7 +609,7 @@ pub fn borrowed_bind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
           }
         }
         span = cgen_decode_view::text_spare(x, w, args[0]!, args[1]!);
-        fld = cgen_fn::literal(w, args[1], "field") ?? return;
+        fld = cgen_scalar::literal(w, args[1], "field") ?? return;
         held_before = len(w.pending);
         r = cgen_fn::expr(x, w, args[0], ind);
         if w.why != "" {

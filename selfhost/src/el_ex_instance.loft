@@ -64,6 +64,7 @@ use el_ex_instance_rewrite;
 use param_walk;
 use el_ex_text_return;
 use el_ex_substitute;
+use el_ex_slot;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -2211,11 +2212,11 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         e.first_pass = false;
         er_out = ops[0]!;
         if is_nullable_wrapper(e, er_slot) {
-          er_out = (el_ex_into::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp)))) ?? ex(ops[0]!, er_tp)).code;
+          er_out = (el_ex_slot::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp)))) ?? ex(ops[0]!, er_tp)).code;
         } else if el_types::struct_enum_def(er_slot) >= 0 {
           er_kt = el::def(e, el_types::struct_enum_def(er_slot)).known_type;
           er_place = if calls(e, el_ir::unspan(ops[0]!), "OpGetField") { ops[0]! } else { el::cl(e, "OpGetField", [ops[0]!, ir::NdInt { n: 0 }, ir::NdInt { n: er_kt }]) };
-          er_out = el_ex_into::enum_slot_read(e, er_place, er_tp, vars);
+          er_out = el_ex_slot::enum_slot_read(e, er_place, er_tp, vars);
         }
         e.first_pass = saved_fp_er;
         return er_out;
