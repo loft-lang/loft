@@ -28,6 +28,11 @@ the last closure that reads the value, and which one that is differs from run to
 read a value that was already released.  It is an error now: read what the closures need into a variable
 of the loop first (`s = x.n;`), or make them after the loop (loft#3002).
 
+**A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
+`made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
+named before it, as a number or a text already did.  To use the changed index, make the value first:
+`r = made(); v[i] = r;`.
+
 **Two vectors of different kinds can no longer be added.**  `a + b` copies the elements of `b` as
 they are, so a `vector<integer>` and a `vector<float>` gave numbers that meant nothing, and nothing
 said so.  It is an error now.  Append one by one (`for x in b { a += [x]; }`), which converts each
@@ -908,6 +913,19 @@ value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller relea
 **A generic generator over a list whose elements may be absent hands over copies.**  `for x in l { yield x; }`
 in an `each<T>`, over a `vector<vector<integer>?>`, handed over the list's own element, and the program
 stopped with "a store was freed twice".  An absent element arrives as `null` (#3298).
+**A local bound to an `if` owns the record its arm makes.**  `x = if c { null } else { find(1) ?? find(2) }`
+followed by a new value for `x`, or by an early `return`, stopped with "a store was freed twice" (#3291).
+
+**A local bound to `find(1) ?? find(2)!` owns the record.**  A new value for the local stopped with "a store was freed
+twice"; with the default `find(2)`, without the `!`, it was right (#3295).
+
+**A `match` on a call, in one arm of an `if` or a `match`, leaves the other arms alone.**  Where the matched value came
+out of a local that the same arm gave a new value (`match last(at.ops) { Run { parts } => { at = parts[0]; } … }`), a
+run through another arm could crash the interpreter, or stop it with "a store was freed twice" (#3313).
+
+**In a loop, a nullable local owns the record that an arm of its `if` builds.**  With `x: R? = if c { R { id: 1 } }
+else { find(2) }`, binding `x` that way a second time stopped with "a store was freed twice".  Where the record has an
+`operator drop`, the loop kept the memory of the replaced record on every pass (#3293).
 
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
@@ -1040,6 +1058,15 @@ stopped the compiler. Each is an error now that names the type (loft#3187).
 **A page waits for the answer of a fetch.** A `--html` page went on at the next frame whether the
 server had answered or not, so a store loaded by its URL was refused as having no layout sidecar beside
 it. Rebuild a page that loads one (loft#3191).
+
+**A `--html` page runs in a browser without WebGL.** A program that opened no window stopped at its first frame there
+(`Cannot read properties of null`), and one that asked for a window stopped at the question. The frame is yielded, and
+the window is answered `false`. Rebuild the page to get this (loft#3191).
+
+**A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
+the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
+Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not
+hold until now may be refused.
 
 **A script reads a bracket or a quote in a character as text.**  In a file without `fn main`, a line like
 `c = '('`, or one with a bracket in a backtick text or a `/* … */` comment, was joined to the next one or

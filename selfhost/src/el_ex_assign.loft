@@ -3082,7 +3082,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // `record_replace_write` (`@FR-I-Replace`): a whole `=` of a walked local marks its statement.
   if !e.first_pass {
-    el_walk_replace::record_write(e, vars, ir::NdVar { n: v }, op, el_vars::tp(vars, v));
+    el_walk_replace::record_write(e, vars, ir::NdVar { n: v }, op, el_vars::tp(vars, v), el_ex_bind::is_link(e, rhs!));
   }
   // `@FR-H-RefHome`, `@FR-H-Removed` (`referenced_locals`): a local collection or record a stored
   // reference names into is rewritten in place when reassigned.

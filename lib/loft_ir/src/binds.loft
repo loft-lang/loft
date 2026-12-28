@@ -1749,7 +1749,9 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
 // or null: the rebind joins on it.  Null for anything else — a second such variable, or an arm
 // that may be a view.
 pub fn choice_var_arm(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
-  if !(own::bare(value) is NdIf) {
+  // The temp of a `??` whose store the bind took holds nothing behind it (`@FR-H-Move`,
+  // loft#3291): no variable to copy from.
+  if !(own::bare(value) is NdIf) || binds_a_moved_join(f, value) {
     return null;
   }
   arms: vector<ir::Node> = [];
@@ -3152,38 +3154,51 @@ pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::F
   own::is_borrowed(o) || own::is_join(o)
 }
 
-// `@FR-H-Move`: `value` is an owned-join `??` a bind
-// moved into its local — an "ncc" block one of whose `Set`s writes a temp marked `join_moved`.  Its
-// subject temp holds a store of its own and every default is a mint, so the join answers a fresh
-// store on every path.  Any other value answers no.
+// `@FR-H-Move`: did the bind of `value` take an owned-join `??` — an "ncc" block whose subject's
+// temp is marked `join_moved` — as the value or in an arm of it (loft#3291)?  A temp is marked only
+// where every arm hands the local a store of its own, so a value with one is fresh on every path.
+// Any other value answers no.
 pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
   match unspan_node(value) {
     NdBlock { block } => {
+      ops = block[0]!.operators;
       if block[0]!.name != "ncc" {
-        return false;
+        return a_statement_binds_a_moved_join(f, ops);
       }
-      t = coalesce_holder(block[0]!.operators);
+      t = coalesce_holder(ops);
       t >= 0 && in_range(f, t) && f.variables[t]!.join_moved
     },
+    NdIf { t: yes, f: no } => binds_a_moved_join(f, yes) || binds_a_moved_join(f, no),
+    NdInsert { items } => a_statement_binds_a_moved_join(f, items),
     _ => false
   }
 }
 
+// Any statement of a block, since releases may stand behind its value: a join inside a `Set` is
+// that bind's, and one no bind took carries no mark.
+fn a_statement_binds_a_moved_join(f: ir::Function, ops: vector<ir::Node>) -> boolean {
+  for op in ops {
+    if binds_a_moved_join(f, op) {
+      return true;
+    }
+  }
+  false
+}
+
 // The temporary an "ncc" block holds its subject in: what the present arm of its closing `if`
 // answers.  Read there and not off the statement that binds it, which is one `Set`, or a branch
-// with a `Set` in each arm once the bind is written out (loft#3177).  A block whose close names no
-// variable is read by its first `Set`; -1 with neither, and the caller then treats the block as
+// with a `Set` in each arm once the bind is written out (loft#3177).  The releases of what the
+// subject's arguments held may stand behind that `if`.  A block whose close names no variable is read by its first `Set`; -1 with neither, and the caller then treats the block as
 // one that holds nothing.
 pub fn coalesce_holder(ops: vector<ir::Node>) -> integer {
-  if len(ops) == 0 {
-    return -1;
-  }
-  match unspan_node(ops[len(ops) - 1]!) {
-    NdIf { t } => match unspan_node(t) {
-      NdVar { n } => return n,
+  for op in rev(ops) {
+    match unspan_node(op) {
+      NdIf { t } => match unspan_node(t) {
+        NdVar { n } => return n,
+        _ => {}
+      },
       _ => {}
-    },
-    _ => {}
+    }
   }
   for op in ops {
     match unspan_node(op) {

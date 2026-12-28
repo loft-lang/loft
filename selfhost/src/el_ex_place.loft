@@ -43,6 +43,7 @@ use el_ex_copy;
 use el_head_cells;
 use el_diag;
 use el_ex_deliver;
+use scope_fn;
 use post_scope_lints;
 use el_ex_bind;
 use el_ex_closure;
@@ -948,14 +949,6 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "=" && is_nullable_wrapper(e, p.tp) {
     syn = el_types::struct_enum_def(p.tp);
     place = el_ir::unspan(p.code);
-    ns_pre: vector<ir::Node> = [];
-    if !e.first_pass && el_ex_link::is_place_return_call(e, vars, place) {
-      nsw = el_vars::work_ref_p2(vars, el_types::without_deps(p.tp));
-      el_vars::set_skip_free(vars, nsw, "nullable_slot_call_write");
-      el_vars::mark_inline(vars, nsw, "nullable_slot_call_write");
-      ns_pre += [el_ir::v_set(nsw, place)];
-      place = ir::NdVar { n: nsw };
-    }
     pay_sd = el_ex_into::nullable_payload(e, syn);
     // (Built as the holder's `Some` and copied in: no place hint, so Rust's trace reports no
     // `literal_into_place` for it.)
@@ -966,6 +959,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       // (`group_elem_write`: an element of a linked group's vector member leaves every keyed
       // sibling first and is indexed again under its new key, `@FR-Col-Group`.)
+      place = el_ir::unspan(record_place_turn(e, vars, place, ex(nb!, ir::TyVoid)));
       gl = group_elem_begin(e, vars, place, p.tp);
       gplace = if gl == null { place } else { ir::NdVar { n: gl!.found } };
       if el_schema::payload_has_home(e, pay_sd) {
@@ -973,7 +967,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         if rx_h == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
-        hw = el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
+        hw = el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
         return ex(if gl == null { hw } else { group_elem_end(e, gl!, [hw], true) }, ir::TyVoid);
       }
       kt_n = el::def(e, syn).known_type;
@@ -981,7 +975,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       if gl != null {
         return ex(group_elem_end(e, gl!, [ncopy], true), ir::TyVoid);
       }
-      return ex(if len(ns_pre) == 0 { ncopy } else { ir::NdInsert { items: ns_pre + [ncopy] } }, ir::TyVoid);
+      return ex(ncopy, ir::TyVoid);
     }
     x = el_ex_assign::expression(e, vars, rhs);
     if e.first_pass {
@@ -991,17 +985,17 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       // (A null leaves the group's keyed siblings and joins none: unlinked, not relinked.)
       gn = group_elem_begin(e, vars, place, p.tp);
       if gn != null {
-        return ex(group_elem_end(e, gn!, [el_ex_into::nullable_set_null(e, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
+        return ex(group_elem_end(e, gn!, [el_ex_into::nullable_set_null(e, vars, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
       }
-      ns_null = el_ex_into::nullable_set_null(e, syn, place);
-      return ex(if len(ns_pre) == 0 { ns_null } else { ir::NdInsert { items: ns_pre + [ns_null] } }, ir::TyVoid);
+      return ex(el_ex_into::nullable_set_null(e, vars, syn, place), ir::TyVoid);
     }
+    place = el_ir::unspan(record_place_turn(e, vars, place, x));
     if struct_ref(e, el_types::base(x.tp)) == pay_sd {
       gx = group_elem_begin(e, vars, place, p.tp);
       if gx != null {
         return ex(group_elem_end(e, gx!, [el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);
       }
-      return ex(el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
+      return ex(el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
     }
     if el_types::struct_enum_def(el_types::base(x.tp)) == syn {
       if e.first_pass {
@@ -1010,7 +1004,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       kt_syn = el::def(e, syn).known_type;
       src_syn = staged_place_source(e, vars, place, x.code, syn, kt_syn);
       cp_syn = el::cl(e, "OpCopyRecord", [src_syn, place, ir::NdInt { n: kt_syn }]);
-      return ex(if len(ns_pre) == 0 { cp_syn } else { ir::NdInsert { items: ns_pre + [cp_syn] } }, ir::TyVoid);
+      return ex(cp_syn, ir::TyVoid);
     }
     refuse_known(e, x.tp, "a nullable record slot assigned {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -1539,6 +1533,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         return ex(ir::NdInsert { items: el_ex_into::clear_vector_at(e, vars, rd_place, pb) + [el::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: -1 }])] }, ir::TyVoid);
       }
     }
+    if op == "=" && struct_ref(e, pb) >= 0 && struct_ref(e, el_types::base(x.tp)) >= 0 {
+      rd_place = el_ir::unspan(record_place_turn(e, vars, rd_place, x));
+    }
     // A record into a vector's record element is copied into the element (`copy_ref`), whatever
     // the index proves: the place is the element read (`OpGetVector`), a record there or a fault.
     // A literal is written field by field into the element instead: refused below.
@@ -1635,6 +1632,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return assign_iter_dbref(e, vars, el_ir::unspan(p.code), pt, x, pv, w1!);
     }
     return ex(w1!, ir::TyVoid);
+  }
+  if op == "=" && (struct_ref(e, el_types::base(pt)) >= 0 || el_types::struct_enum_def(el_types::base(pt)) >= 0) {
+    p = ex(record_place_turn(e, vars, p.code, x), p.tp);
   }
   if op == "=" && struct_ref(e, el_types::base(pt)) >= 0 {
     // (An element whose index is proven is a dense place too.)
@@ -1867,10 +1867,24 @@ pub fn vec_lit_len(e: el::El, n: integer) -> integer {
 // `__index_N` set ahead in `vars.place_setup`, in source order; null where an effect stands
 // anywhere else (the chain's root, a keyed lookup's key).  Read once, an effectful index cannot
 // address one element for the read and another for the write (loft#1825).
-fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node? {
+pub fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node? {
+  lift_index_temps_where(e, vars, chain, null)
+}
+
+// Does the index `a` need its turn before the write?  For a place addressed twice
+// (`val: null`) where evaluating it has an effect; for a record write, see `record_place_turn`.
+fn index_takes_turn(e: el::El, vars: el_vars::Vars, a: ir::Node, val: ir::Node?) -> boolean {
+  if val == null {
+    return addressing_has_effects(e, a);
+  }
+  addressing_has_effects(e, a) && !addressing_only_reads(e, a) || value_changes_index(e, vars, val!, a)
+}
+
+// `Parser::lift_index_temps_where`.
+fn lift_index_temps_where(e: el::El, vars: el_vars::Vars, chain: ir::Node, val: ir::Node?) -> ir::Node? {
   match chain {
     NdSpan { pos, inner } => {
-      li = lift_index_temps(e, vars, inner);
+      li = lift_index_temps_where(e, vars, inner, val);
       if li == null {
         return null;
       }
@@ -1879,18 +1893,21 @@ fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if projection_op(nm) && len(args) > 0 {
-        first = lift_index_temps(e, vars, args[0]!);
+        // Where the element read takes its index; a `!` and a linked element type read by other
+        // operators than a plain element does.
+        index_at = if nm == "OpGetVector" || nm == "OpGetVectorNullable" { 2 } else if nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 1 } else { 0 };
+        first = lift_index_temps_where(e, vars, args[0]!, val);
         if first == null {
           return null;
         }
         out: vector<ir::Node> = [first!];
         for k in 1..len(args) {
           a = args[k]!;
-          if !addressing_has_effects(e, a) {
+          if !index_takes_turn(e, vars, a, val) {
             out += [a];
             continue;
           }
-          if !(nm == "OpGetVector" && k == 2) {
+          if k != index_at {
             return null;
           }
           t = el_vars::create_unique(vars, "_index", ir::TyInteger { spec: i32_spec() });
@@ -1903,7 +1920,75 @@ fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node
     },
     _ => {}
   }
-  if addressing_has_effects(e, chain) { null } else { chain }
+  if index_takes_turn(e, vars, chain, val) && !(chain is NdVar) { null } else { chain }
+}
+
+// `Parser::record_place_turn` (`@FR-E-Asgn`): a record or struct-enum written into an element or
+// a field of one (`h.ps[next(h)] = made(h)`): the place's indices reduce first, then the value.
+// The copy that writes a record reads its source before the place, so an index that runs code, or
+// reads a record or a collection the value can write, is set ahead in `vars.place_setup`.
+// Answers the place that reads the temps, or `place` as it came where nothing has to move or a
+// call stands in it outside an index.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves every place.
+fn record_place_turn(e: el::El, vars: el_vars::Vars, place: ir::Node, x: Ex) -> ir::Node {
+  if e.first_pass || !(el_ir::unspan(place) is NdCall) || x.tp is TyNull || env_variable("LOFT_NO_RECORD_PLACE_TURN") != null {
+    return place;
+  }
+  kept = len(vars.place_setup);
+  moved = lift_index_temps_where(e, vars, place, x.code);
+  if moved == null {
+    vars.place_setup = vars.place_setup[0..kept];
+    return place;
+  }
+  moved!
+}
+
+// `Parser::value_changes_index`: can evaluating `val` change what `index` reads?  A local by an
+// assignment of it or its `&` handed on; a record, a collection or a link by any call, which may
+// write what it reaches, and by an operator of `val` itself.
+fn value_changes_index(e: el::El, vars: el_vars::Vars, val: ir::Node, index: ir::Node) -> boolean {
+  for x in el_ir::vars_read(index, []) {
+    t = el_vars::tp(vars, x);
+    if scope_fn::is_dbref(el_types::base(t)) || el_types::base(t) is TyRefVar {
+      if el_ex_into::any_user_call(e, [val]) || writes_through(e, val, x) {
+        return true;
+      }
+    } else if writes_var(e, val, x) || vars.captured.contains(x) && calls_a_value(val) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does `n` call through a function value?
+fn calls_a_value(n: ir::Node) -> boolean {
+  if n is NdCallRef {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if calls_a_value(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Parser::writes_through`: does an operator of `val` write a place reached from `x`?
+fn writes_through(e: el::El, val: ir::Node, x: integer) -> boolean {
+  match el_ir::unspan(val) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if starts_with(nm, "Op") && !op_reads_only(nm) && len(args) > 0 && el_ir::vars_read(args[0]!, []).contains(x) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(el_ir::unspan(val)) {
+    if writes_through(e, c, x) {
+      return true;
+    }
+  }
+  false
 }
 
 // `pure_reuse::reads_only`: an operator that only reads its operands and answers a value.
@@ -2616,8 +2701,9 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   }
   covers = !in_place && calls(e, place, "OpGetField") && covers_a_capture(e, vars, rd);
   has_proj = !covers && aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
-  in_place_dest = in_place || (calls(e, place, "OpGetField") && !covers) || builds_into_element(e, vars, place, rd);
-  if !in_place_dest && !covers && !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef")) {
+  // (A place that runs code is addressed once: the literal is built apart for it, `is_repeatable_place`.)
+  in_place_dest = in_place || (calls(e, place, "OpGetField") && !covers && el_ex_name::repeatable_place(e, place)) || builds_into_element(e, vars, place, rd);
+  if !in_place_dest && !covers && !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || calls(e, place, "OpGetField")) {
     el::refuse(e, "a record literal written into a field or an element: a place it is built apart for");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2665,7 +2751,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     if el_types::is_unknown(rec2.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    return ex(el::cl(e, "OpCopyRecord", [rec2.code, place, ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid);
+    return ex(el::cl(e, "OpCopyRecord", [rec2.code, record_place_turn(e, vars, place, rec2), ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid);
   }
   if has_proj {
     place_literal_route(e, vars, place, rhs, "", notes: if len(lnotes) == 0 { "" } else { ";{lnotes.join(",")}" });
@@ -2691,7 +2777,8 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   if len(lstage) > 0 {
     rcode = match rec.code { NdBlock { block: ob } => { obl = ob[0]; obl.operators = lstage + obl.operators; ir::NdBlock { block: [obl] } }, _ => rec.code };
   }
-  ex(el::cl(e, "OpCopyRecord", [rcode, place, ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid)
+  // (Built apart, the literal is a record written into the place: the place's turn comes first.)
+  ex(el::cl(e, "OpCopyRecord", [rcode, record_place_turn(e, vars, place, ex(rcode, rec.tp)), ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid)
 }
 
 struct DisplacedClosure {

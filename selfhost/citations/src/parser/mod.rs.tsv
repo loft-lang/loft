@@ -75,7 +75,6 @@ registered	@FR-Col-Unordered	An `unordered(c)` walk skips the key sort in the po
 registered	@FR-I-Last	A loop's `#last` is answered by the port's iterator attributes.	selfhost/src/el_ex_iter_attr.loft
 registered	loft#2673	A return copied into a buffer its source may be is tested in the port's `unless_source_is_buffer`, beside the issue.	selfhost/src/el_ex_copy.loft
 registered	@FR-R-LiteralWalk	A `for` over a short scalar literal is walked through its temps in the port's `literal_walk`.	selfhost/src/el_ex_for.loft
-registered	@PLN217	The standard library's own definitions keep their machine width under the 32-bit regime in the port's type resolution, which cites the plan.	selfhost/src/el_types.loft
 registered	loft#1170	The port elaborates a parameter default on both passes (`param_default`), so no default keeps pass 1's reading of a callee declared below it.
 registered	loft#1072	A fn-ref field's write is recorded at the port's field-place write, beside the issue.	selfhost/src/el_ex_object.loft
 registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call names several definitions, and `lambda_expr` refuses it ("a short lambda (`|…|`) with no `fn(…)` its position expects").	selfhost/src/el_dispatch.loft

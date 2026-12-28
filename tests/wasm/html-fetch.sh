@@ -4,11 +4,13 @@
 #
 # loft#3191 — headless gate: a page that waits for a fetch goes on when it has answered, not at the next
 # frame.  A store is loaded by its URL from a server that takes its time, between frames the program
-# yields, and one that is not there still answers false.
+# yields, and one that is not there still answers false.  The browser runs without WebGL, as on a
+# machine with no graphics: a program that opens no window yields its frames there too, and one that
+# asks for a window is told no.
 #
 # Requires: a built loft, python3, a headless-capable chromium.  Exits 0 on pass, 1 on fail.
 set -u
-case "${1:-}" in --help) sed -n "5,9p" "$0"; exit 0 ;; esac
+case "${1:-}" in --help) sed -n "5,11p" "$0"; exit 0 ;; esac
 cd "$(dirname "$0")/../.."
 LOFT="${LOFT:-$PWD/target/release/loft}"
 WORK="$(mktemp -d)"
@@ -52,6 +54,8 @@ cat > "$WORK/fetch.loft" <<LOFT
 $TYPES
 fn frame();
 #native "loft_gl_swap_buffers"
+fn window(width: integer, height: integer, title: text) -> boolean;
+#native "loft_gl_create_window"
 
 fn main() {
   for i in 0..2 {
@@ -63,6 +67,7 @@ fn main() {
   }
   none: Db = Db { rows: [] };
   println("none: {store_load_url_trusted(none, "http://127.0.0.1:$PORT/none.store")}");
+  println("window: {window(8, 8, "w")}");
   println("end");
 }
 LOFT
@@ -71,12 +76,12 @@ LOFT
 BUILD="$(LOFT_TIMEOUT=$(( 600 * ${WAIT_SCALE:-1} )) "$LOFT" --html "$WORK/fetch.html" "$WORK/fetch.loft" 2>&1)"
 [ -s "$WORK/fetch.html" ] || { echo "FAIL: no page written"; echo "$BUILD" | tail -20; exit 1; }
 
-DOM="$(timeout -k 5 $(( 120 * ${WAIT_SCALE:-1} )) "$CHROME" --headless --disable-gpu --no-sandbox \
+DOM="$(timeout -k 5 $(( 120 * ${WAIT_SCALE:-1} )) "$CHROME" --headless --disable-gpu --disable-3d-apis --no-sandbox \
         --virtual-time-budget=$(( 20000 * ${WAIT_SCALE:-1} )) \
         --dump-dom "http://127.0.0.1:$PORT/fetch.html" 2>/dev/null)"
 OUT="$(printf '%s\n' "$DOM" | sed -n '/id="out"/,/<\/pre>/p')"
 fail=0
-for want in "load 0: true 2 two" "load 1: true 2 two" "none: false" "end"; do
+for want in "load 0: true 2 two" "load 1: true 2 two" "none: false" "window: false" "end"; do
   case "$OUT" in *"$want"*) ;; *) echo "FAIL: the page did not say '$want'"; fail=1 ;; esac
 done
 [ $fail -eq 0 ] && echo "PASS: a page goes on with a fetch when it has answered" || printf '%s\n' "$OUT" | head -20

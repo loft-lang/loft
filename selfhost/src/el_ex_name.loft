@@ -2306,7 +2306,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 nkt0 = ir::NdInt { n: el::def(e, nsed0).known_type };
                 nslot0 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt0]);
                 if ftp is TyNull {
-                  list += [el_ex_into::nullable_set_null(e, nsed0, nslot0)];
+                  list += [el_ex_into::nullable_set_null(e, vars, nsed0, nslot0)];
                 } else if is_nullable_wrapper(e, ftp) {
                   list += [el::cl(e, "OpCopyRecord", [fval, nslot0, nkt0])];
                 } else {
@@ -2333,7 +2333,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
               list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
               if ftp is TyNull {
-                list += [el_ex_into::nullable_set_null(e, nsed1, nslot1)];
+                list += [el_ex_into::nullable_set_null(e, vars, nsed1, nslot1)];
               } else if is_nullable_wrapper(e, ftp) {
                 list += [el::cl(e, "OpCopyRecord", [fval, nslot1, nkt1])];
               } else {

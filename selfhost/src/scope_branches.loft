@@ -448,21 +448,23 @@ fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integ
 }
 
 // The store-backed locals an `if` arm binds first,
-// pre-inited at the parent scope.  A dep collected earlier in this walk is ready, its null-init
-// written first (loft#2417), and so is the local's own name among its deps, the slot this
-// pre-init declares (loft#2636).  A nested `if`'s test is walked too: a guarded match arm binds
-// in its test (`@FR-M-Once`).
+// pre-inited at the parent scope, whatever their deps: a borrowed local's null-init writes the null
+// sentinel and reads no other slot (loft#2354).  One held back until its dep was in scope got its
+// null in the next `if` down, inside this one's arm, and was freed on the paths through the other
+// arms (`@FR-H-FreeNull`; loft#2417, loft#2636, loft#3313).
+// A nested `if`'s test is walked too: a guarded match arm binds in its test (`@FR-M-Once`).
 fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
   match val { NdSpan { inner } => { find_first_ref_vars(s, inner, f, result); return; }, _ => {} }
   match val {
     NdSet { var } => {
       r = scope_scan::mapped(s, var);
       ready = true;
-      // A vector's null-init reads no dep, so a dep still to come does not refuse it.
-      reads_no_dep = scope_fn::base(scope_fn::tp(f, r)) is TyVector && env_variable("LOFT_NO_VECTOR_PREINIT_ANY_DEP") == null;
-      for d in if reads_no_dep { [] } else { scope_fn::deps(f, r) } {
-        if d != r && !scope_scan::in_scope(s, d) && !scope_fn::has(result, d) {
-          ready = false;
+      held = if scope_fn::base(scope_fn::tp(f, r)) is TyVector { "LOFT_NO_VECTOR_PREINIT_ANY_DEP" } else { "LOFT_NO_PREINIT_ANY_DEP" };
+      if env_variable(held) != null {
+        for d in scope_fn::deps(f, r) {
+          if d != r && !scope_scan::in_scope(s, d) && !scope_fn::has(result, d) {
+            ready = false;
+          }
         }
       }
       if !scope_scan::in_scope(s, r) && needs_pre_init(scope_fn::tp(f, r)) && ready && !scope_fn::has(result, r) {

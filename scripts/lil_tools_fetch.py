@@ -7,6 +7,8 @@
     scripts/lil_tools_fetch.py loft         put the compiler of these sources at target/release/loft,
                                             without a Rust build; the tree's own stays as it is
     scripts/lil_tools_fetch.py --list       say per tool which GitHub build fits, download nothing
+    scripts/lil_tools_fetch.py --ship       install the tools `ship-compare.yml` built with `--ship`,
+                                            for `perf`: in target/ship-tools, apart from the others
     scripts/lil_tools_fetch.py --same-port  also accept a build whose loft sources are equal while
                                             the Rust compiler differs (prints the exports to use)
 
@@ -26,6 +28,11 @@ hand it fetches ahead.  Two places are asked:
    manifests, `selfhost/crt`, and the compiler, whose binary here must carry the stamp of this
    checkout's sources.  Only runs of this repository's own branches are read, never a pull
    request's: such a run builds a merge commit, or a fork's code.
+
+The `--ship` tools are for measuring, never for a check: no check looks in `target/ship-tools`.
+They come from the newest run that kept them, of a branch of this repository.  So their commit is
+often not the checkout's; each line tells which it is and how many source files differ here.
+`scripts/ship_compare.py --tools target/ship-tools` times them against the Rust loft.
 
 Exit: 0 all asked for is ready, 3 something still has to be built here, 1 an error.
 """
@@ -54,6 +61,9 @@ import scratch  # noqa: E402
 REPO = "loft-lang/loft"
 WORKFLOW = "loft-in-loft.yml"
 EVENTS = ("push", "workflow_dispatch")
+SHIP_WORKFLOW = "ship-compare.yml"
+SHIP_ARTIFACT = "ship-tool-"
+SHIP_DIR = os.path.join("target", "ship-tools")
 LOOKUP_SECONDS = 10
 DOWNLOAD_SECONDS = 300
 KEEP_DOWNLOADS = 3
@@ -379,6 +389,95 @@ def _download(root, run, artifact):
     return dest
 
 
+def _ship_runs(api):
+    """`{tool: (run, commit)}`: the newest run that keeps each shipped tool.  A pull request's run is
+    taken where its branch is this repository's own; a fork's code is never downloaded."""
+    found = {}
+    for r in sorted(api(f"workflows/{SHIP_WORKFLOW}/runs?per_page=20")["workflow_runs"],
+                    key=lambda r: r["created_at"], reverse=True):
+        if (r.get("head_repository") or {}).get("full_name") != REPO:
+            continue
+        for a in api(f"runs/{r['id']}/artifacts?per_page=100")["artifacts"]:
+            if a["name"].startswith(SHIP_ARTIFACT) and not a["expired"]:
+                found.setdefault(a["name"][len(SHIP_ARTIFACT):], (r["id"], r["head_sha"]))
+    return found
+
+
+def _install_ship(got, tool, dest):
+    """Put the shipped `tool` of the download `got` at `dest/<tool>` and answer its `about.json`, or
+    refuse it: one that was not built, or does not start here, leaves what stood there."""
+    part = os.path.join(got, tool)
+    try:
+        with open(os.path.join(part, "about.json"), encoding="utf-8") as fh:
+            about = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise Refused(f"its about.json is not read: {e}")
+    if about.get("not built"):
+        raise Refused(f"GitHub could not build it: {about['not built']}")
+    exe = os.path.join(part, tool)
+    if not os.path.isfile(exe):
+        raise Refused("the run holds no program")
+    if why := _no_start(exe):
+        raise Refused(f"it does not start on this system: {why}")
+    os.makedirs(dest, exist_ok=True)
+    new, old = (tempfile.mkdtemp(prefix=f".{tool}-", dir=dest) for _ in range(2))
+    try:
+        shutil.copytree(part, os.path.join(new, tool))
+        at = os.path.join(dest, tool)
+        if os.path.isdir(at):
+            os.rename(at, os.path.join(old, tool))
+        os.rename(os.path.join(new, tool), at)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
+    return about
+
+
+def _apart(sha):
+    """How far this checkout's compiler, in Rust and in loft, is from commit `sha`, in words."""
+    if subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=ROOT, capture_output=True).returncode:
+        try:
+            _out(["git", "fetch", "-q", "origin", sha], ROOT, 60)
+        except Refused:
+            return "a commit this checkout cannot fetch"
+    n = len(_out(["git", "diff", "--name-only", sha, "--", "selfhost/src", "selfhost/crt", "lib", *scratch.STAMP_INPUTS],
+                 ROOT, 60).splitlines())
+    return f"{n} source files differ here" if n else "the same sources as here"
+
+
+def ship_command(only_list, seconds):
+    """`lil_tools_fetch.py --ship`: the exit code."""
+    import ship_compare
+    if not shutil.which("gh"):
+        raise Refused("gh is not installed")
+    api = lambda path: json.loads(_out(["gh", "api", f"repos/{REPO}/actions/{path}"], ROOT, seconds))
+    runs, dest, short = _ship_runs(api), os.path.join(ROOT, SHIP_DIR), 0
+    for tool in ship_compare.TOOLS:
+        if tool not in runs:
+            print(f"{tool}: no run on GitHub keeps one")
+            short = 3
+            continue
+        run, sha = runs[tool]
+        if only_list:
+            print(f"{tool}: GitHub keeps {sha[:10]} (run {run})")
+            continue
+        try:
+            with tempfile.TemporaryDirectory(prefix="loft-ship-") as got:
+                _out(["gh", "run", "download", str(run), "-R", REPO, "-n", SHIP_ARTIFACT + tool, "-D", got],
+                     ROOT, DOWNLOAD_SECONDS)
+                exe = os.path.join(got, tool, tool)
+                if os.path.isfile(exe):  # an artifact drops the executable bit
+                    os.chmod(exe, 0o755)
+                about = _install_ship(got, tool, dest)
+        except Refused as e:
+            print(f"{tool}: not installed, {e} (run {run})")
+            short = 3
+            continue
+        at = os.path.join(SHIP_DIR, tool, tool)
+        print(f"{tool}: {at}, built with --ship from {about['commit']}: {_apart(sha)}")
+    return short
+
+
 def _no_start(exe):
     """Why the tool `exe` does not run here from its own directory, or `None`: told nothing to do, a
     tool answers with its usage (exit 2) or nothing (0).  It is run in an empty directory with an empty home, so
@@ -512,6 +611,7 @@ def main():
     ap.add_argument("what", nargs="?", choices=("loft",), help="fetch the compiler, not the tools")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--same-port", action="store_true")
+    ap.add_argument("--ship", action="store_true", help="the --ship tools, for measuring")
     ap.add_argument("--seconds", type=int, default=60, help="how long GitHub may take to answer")
     o = ap.parse_args()
     loft = os.path.abspath(o.loft)
@@ -520,6 +620,8 @@ def main():
     off = scratch.github_off()
     if off:
         sys.exit(f"nothing is fetched: {off}")
+    if o.ship:
+        return ship_command(o.list, o.seconds)
     global LOOKUP_SECONDS
     LOOKUP_SECONDS = o.seconds
     left, found = [], {}

@@ -6143,6 +6143,12 @@ impl Parser {
                 let deps = bl.result.depend();
                 !deps.is_empty() && deps.iter().all(|&d| self.vars.is_owned_join(d))
             }
+            // loft#3295 — a checked call (`b()!`): its holder has the call's own store.  A check
+            // of a name (`p!`) binds no holder, and borrows.
+            Value::Block(bl) if bl.name == "ncr" => {
+                matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, made))
+                    if self.every_tail_is_an_owned_call(made))
+            }
             other => {
                 self.every_tail_is_an_owned_call(other) || self.branch_mints_on_every_arm(other)
             }

@@ -625,8 +625,7 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
   reads = scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov);
   // `@FR-H-Move` — an owned-join `??` a bind took: its temps are reset behind the bind, so the
   // store is the local's alone — a mint.
-  jt = coalesce_subject_temp(value, f);
-  if jt >= 0 && scope_fn::is_join_moved(f, jt) {
+  if binds::binds_a_moved_join(f, value) {
     return if reads { SET_MINT_READING } else { SET_MINT };
   }
   if held_by_compiler_temp(b, value, f) {

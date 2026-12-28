@@ -55,7 +55,6 @@ registered	@PLN203	The C build of `--native` and of the browser unit, driven by 
 registered	@PLN205	Writing the C from the program image, a command-line mode the port's driver does not replace.
 registered	@PLN206	A library compiled to its hosted C unit, built by the command line, which the port does not replace.
 registered	@PLN21	The native library build of a package, which the port does not replace.
-registered	@PLN217	The note a 32-bit build prints and the Tanmatsu app's width, which the port's driver does not replace.
 registered	@PLN225	`loft generate` says that there are no Rust stubs to write.	selfhost/src/lil_cli.loft
 registered	@PLN229	The source name a native binary carries, set by the command line, which the port's driver does not replace.
 registered	@PLN237	The stores written beside the scoped image for the comparison with the port; the port reads that image, it does not write it.

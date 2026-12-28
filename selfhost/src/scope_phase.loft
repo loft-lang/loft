@@ -1467,6 +1467,15 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
     },
     _ => {}
   }
+  // loft#3293 — a bind every arm of an `if` makes (`rewrite_written_out`) is ONE bind, of the block
+  // around the `if`: a later one there rebinds the local, whichever arm ran.
+  every_arm = if n is NdIf { bound_by_every_arm(n) } else { -1 };
+  if every_arm >= 0 && !literal_candidate(f, every_arm) {
+    every_arm = -1;
+  }
+  if every_arm >= 0 && !scope_scan::list_has_key(w.firsts, every_arm) {
+    w.firsts += [scope_scan::VarList { v: every_arm, items: [for p in w.path { p }] }];
+  }
   block = n is NdBlock || n is NdLoop;
   if block {
     w.path += [w.next];
@@ -1492,6 +1501,23 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
   if block {
     w.path.remove(len(w.path) - 1);
   }
+  if every_arm >= 0 && (starts_with(w.path, scope_scan::list_of(w.firsts, every_arm)) || !w.per_binding) {
+    w.counts[every_arm] = w.counts[every_arm]! - 1;
+  }
+}
+
+// The local that every arm of `n` binds with its last statement, else -1.
+fn bound_by_every_arm(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdSet { var: v } => v,
+    NdBlock { block } => if len(block[0]!.operators) == 0 { -1 } else { bound_by_every_arm(block[0]!.operators[-1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { bound_by_every_arm(items[-1]!) },
+    NdIf { t: yes, f: no } => {
+      a = bound_by_every_arm(yes);
+      if a >= 0 && bound_by_every_arm(no) == a { a } else { -1 }
+    },
+    _ => -1
+  }
 }
 
 // `path.starts_with(prefix)`.
@@ -1516,7 +1542,23 @@ fn literal_owning_bind(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function
       d = b.data.definitions[def_nr];
       d != null && (d!.name == "OpNullRefSentinel" || (d!.name.starts_with("n_") && len(d!.code) > 0 && !(d!.code[0]! is NdNull)))
     },
-    NdBlock => scope_backings::construction_work_ref(u, f) >= 0,
+    // loft#3293 — a choice owns where every arm of it does: each arm's store is the local's, and an
+    // arm's literal is moved out of its buffer as one bound directly is.
+    NdIf { t: yes, f: no } => literal_owning_bind(b, yes, v, f) && literal_owning_bind(b, no, v, f),
+    NdBlock { block } => {
+      // (A `??` whose holders the bind took, loft#3291.)
+      if binds::binds_a_moved_join(f, u) {
+        return true;
+      }
+      ops = block[0]!.operators;
+      if block[0]!.name != "ncc" && len(ops) > 0 {
+        tail = scope_fn::unspan(ops[len(ops) - 1]!);
+        if tail is NdIf || tail is NdCall || tail is NdBlock || tail is NdNull {
+          return literal_owning_bind(b, tail, v, f);
+        }
+      }
+      scope_backings::construction_work_ref(u, f) >= 0
+    },
     NdInsert => scope_backings::construction_work_ref(u, f) >= 0,
     _ => false
   }

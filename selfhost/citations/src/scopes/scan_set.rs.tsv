@@ -1,4 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_scan_set.loft
-registered	STORE_RECORDS.md	names the home doc of a `LOFT_*` switch whose helper the port does not keep: it reads the switch inline
+port	selfhost/src/scope_inline_returns.loft
