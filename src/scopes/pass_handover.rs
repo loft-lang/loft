@@ -35,7 +35,7 @@
 
 use super::backings::{call_buffer_of, literal_backing_of};
 use super::capture_adoption::handed_host_records;
-use super::capture_builds::capture_slot;
+use super::capture_builds::local_slot;
 use super::closure_keep::pass_confined_records;
 use crate::data::{Block, Data, DefType, Type, Value, v_if, v_set};
 use crate::database::Stores;
@@ -292,12 +292,7 @@ fn owner_slot(data: &Data, stores: &Stores, vars: &Function, r: u16, x: u16) -> 
     let Type::Reference(record, _) = vars.tp(r).base() else {
         return None;
     };
-    let a = capture_slot(
-        data,
-        vars,
-        *record,
-        &format!("{}{}", vars.name(x), crate::data::EXIT_SLOT),
-    );
+    let a = local_slot(data, vars, *record, x, crate::data::EXIT_SLOT);
     (a != usize::MAX)
         .then(|| stores.position(data.def(*record).known_type(), &data.attr_name(*record, a)))
 }

@@ -56,6 +56,9 @@ pub struct CWalk {
   read_as_value: vector<integer>,
   held_f: vector<integer>,
   held_r: vector<integer>,
+  set_ref: integer,
+  // `record local * 65536 + local`: a build's store of a captured local, or of a fn-ref's closure.
+  taken: vector<integer>,
   argument_builds: vector<ArgumentBuild>,
   leaving: vector<integer>,
   flows: vector<Flow>,
@@ -102,7 +105,7 @@ pub fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
   }
   CWalk {
     release_ops: release, fn_closure: scope_fn::def_nr(b, "OpFnRefClosure"), keep_temps: keep,
-    next_id: 0, builds: [], sets: [], read_as_value: [], held_f: [], held_r: [],
+    next_id: 0, builds: [], sets: [], read_as_value: [], held_f: [], held_r: [], set_ref: scope_fn::def_nr(b, "OpSetDbRef"), taken: [],
     argument_builds: [], leaving: [], flows: [], argument_flows: [], loft_fns: lf, fn_refs: fn_refs,
     all_builds: [], all_argument_builds: [], every_build: [],
     reads: zeros_r, returned: zeros_ret, writes: zeros_w
@@ -411,14 +414,18 @@ fn is_loft_fn(w: CWalk, d: integer) -> boolean {
 fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
   match node { NdSpan { inner } => { cwalk(b, w, inner, lp); return; }, _ => {} }
   match node {
-    NdCall { args } => if len(args) > 2 {
+    NdCall { def_nr: d, args } => if len(args) > 2 {
       r = var_of(args[0]);
       match scope_fn::unspan(args[2]!) {
+        NdVar { n: c } => if r >= 0 && d == w.set_ref {
+          w.taken += [r * 65536 + c];
+        },
         NdCall { def_nr: c, args: inner } => if r >= 0 && c == w.fn_closure && len(inner) > 0 {
           fv = var_of(inner[0]);
           if fv >= 0 {
             w.held_f += [fv];
             w.held_r += [r];
+            w.taken += [r * 65536 + fv];
             return;
           }
         },
@@ -575,10 +582,22 @@ fn called_argument(b: ir::Bundle, w: CWalk, f: ir::Function, ab: const Flow) -> 
   if is_closure_record(b, record) { record } else { -1 }
 }
 
+// The local whose value field `a` of closure record type `record` captures, -1 for none.  Two blocks
+// may each declare the name (loft#3140): `w.taken` says which of them the build stored.
+fn captured_local(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, a: integer) -> integer {
+  nm = scope_capture_builds::capture_name(b, f, record, a);
+  for p in w.taken {
+    if scope_capture_builds_record(f, p / 65536) == record && scope_capture_builds::goes_by(f, p % 65536, nm) {
+      return p % 65536;
+    }
+  }
+  scope_fn::var(f, nm)
+}
+
 // loft#3079, `@FR-L-CapOwn` — is a `called_argument` dead before any capture of it takes another
 // store?  Yes where the callee is done with it when it answers (a generator calls it at each step)
 // and no argument of the call binds a capture.
-fn ends_with_call(b: ir::Bundle, f: ir::Function, ab: const ArgumentBuild, record: integer) -> boolean {
+fn ends_with_call(b: ir::Bundle, w: CWalk, f: ir::Function, ab: const ArgumentBuild, record: integer) -> boolean {
   if env_variable("LOFT_NO_CALL_ENDS_ARGUMENT") != null {
     return false;
   }
@@ -586,7 +605,7 @@ fn ends_with_call(b: ir::Bundle, f: ir::Function, ab: const ArgumentBuild, recor
     return false;
   }
   for at in b.data.definitions[record]!.attributes {
-    c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, at#index));
+    c = captured_local(b, w, f, record, at#index);
     for bound in ab.args_set {
       if c >= 0 && bound == c {
         return false;
@@ -618,7 +637,7 @@ pub fn records_ended_by_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   out: vector<integer> = [];
   for ab in w.argument_builds {
     record = called_argument(b, w, f, ab.flow);
-    if record >= 0 && ends_with_call(b, f, ab, record) {
+    if record >= 0 && ends_with_call(b, w, f, ab, record) {
       scope_scan::set_add(out, record);
     }
   }
@@ -651,7 +670,7 @@ fn confined(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
   }
   for ab in w.argument_builds {
     record = called_argument(b, w, f, ab.flow);
-    if record >= 0 && (ends_with_call(b, f, ab, record) || !capture_set_in(b, w, f, record, ab.flow.lp)) {
+    if record >= 0 && (ends_with_call(b, w, f, ab, record) || !capture_set_in(b, w, f, record, ab.flow.lp)) {
       scope_scan::set_add(out, record);
     }
   }
@@ -678,7 +697,7 @@ fn capture_set_in(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, lp:
     if !old && !scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
       continue;
     }
-    c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+    c = captured_local(b, w, f, record, a);
     if c < 0 {
       continue;
     }
@@ -2685,7 +2704,7 @@ fn owned_capture_pair(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, r: 
     _ => return []
   };
   xm = scope_scan::mapped(s, x);
-  a = scope_capture_builds::capture_slot(b, f, record, scope_fn::name(f, xm));
+  a = scope_capture_builds::local_slot(b, f, record, xm, "");
   if a < 0 {
     return [];
   }

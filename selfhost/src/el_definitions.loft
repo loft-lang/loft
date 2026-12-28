@@ -2176,6 +2176,25 @@ pub fn c_param_count(sig: text) -> integer? {
   if s == null { null } else { len(s.params) }
 }
 
+// The local a closure record's slot `name` of type `atp` captures.  Another block may have declared
+// the name first (loft#3140): the local that is captured is one whose type the capture has.
+fn captured_of_type(vars: el_vars::Vars, name: text, atp: ir::TypeT) -> integer {
+  named = el_vars::var(vars, name);
+  if named >= 0 && vars.vars[named]!.argument {
+    return named;
+  }
+  want = match atp { TyReference { n: d } => d, _ => -1 };
+  if want >= 0 {
+    for v in 0..len(vars.vars) {
+      held = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: h } => h, _ => -1 };
+      if held == want && el_vars::written_name_of(vars, v) == name {
+        return v;
+      }
+    }
+  }
+  named
+}
+
 // `add_capture_owner_slots` (`@FR-L-CapOwn`, `@FR-O-Witness`), at a function's pass-1 body end:
 // each closure record of a lambda it made gets, beside every record capture of a LOCAL, a hidden
 // owner slot `<name>__own` of the same shared record type — what the scope pass hands the
@@ -2198,7 +2217,7 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
         continue;
       }
       atp = el_types::base(a.typedef[0] ?? ir::TyVoid);
-      v = el_vars::var(vars, a.name);
+      v = captured_of_type(vars, a.name, atp);
       if atp is TyFunction && v >= 0 && vars.vars[v]!.argument && el_ex_base::attr_nr(el::def(e, rec), "{a.name}__clos") >= 0 {
         fr = el::made_nr(e, "__fn_record");
         if fr < 0 {

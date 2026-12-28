@@ -631,7 +631,7 @@ fn names_param(f: ir::Function, x: integer, p: integer) -> boolean {
 // The place of the owner slot record local `record` has for the closure of parameter `p`, -1 for none.
 fn own_slot(b: ir::Bundle, f: ir::Function, record: integer, p: integer) -> integer {
   rec = match scope_fn::base(tp(f, record)) { TyReference { n } => n, _ => -1 };
-  field = "{scope_fn::name(f, p)}__own";
+  field = "{scope_fn::written_name(f, p)}__own";
   if rec < 0 || scope_capture_builds::attr(b, rec, field) < 0 {
     return -1;
   }

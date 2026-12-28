@@ -679,7 +679,7 @@ impl Scopes<'_> {
             return None;
         };
         let x = *self.var_mapping.get(&x).unwrap_or(&x);
-        let a = super::capture_builds::capture_slot(data, function, *record, function.name(x));
+        let a = super::capture_builds::local_slot(data, function, *record, x, "");
         if a == usize::MAX {
             return None;
         }
@@ -2417,6 +2417,8 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
         sets: HashMap::default(),
         read_as_value: HashSet::default(),
         held_in: Vec::new(),
+        set_ref: data.def_nr("OpSetDbRef"),
+        taken: Vec::new(),
         argument_builds: Vec::new(),
         leaving: HashSet::default(),
         flows: Vec::new(),
@@ -2441,10 +2443,25 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
 }
 
 /// The local whose value field `a` of closure record type `record` captures, `u16::MAX` for none.
-fn captured_local(data: &Data, function: &Function, record: u32, a: usize) -> u16 {
-    function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, function, record, a),
-    ))
+/// Two blocks may each declare the name (loft#3140): `taken` says which of them the build stored.
+fn captured_local(
+    data: &Data,
+    function: &Function,
+    taken: &[(u16, u16)],
+    record: u32,
+    a: usize,
+) -> u16 {
+    let name = super::capture_builds::capture_name(data, function, record, a);
+    taken
+        .iter()
+        .find(|&&(r, c)| {
+            matches!(function.tp(r).base(), Type::Reference(t, _) if *t == record)
+                && super::capture_builds::goes_by(function, c, &name)
+        })
+        .map_or_else(
+            || function.var(crate::variables::VarName::written(&name)),
+            |&(_, c)| c,
+        )
 }
 
 /// A closure built as an ARGUMENT of a call to a loft function inside a loop: no local holds it,
@@ -2476,7 +2493,7 @@ pub(super) fn records_ended_by_call(
         .iter()
         .filter_map(|build| {
             walk.called_argument(data, function, build)
-                .filter(|&record| ends_with_call(data, function, build, record))
+                .filter(|&record| ends_with_call(data, function, &walk.taken, build, record))
         })
         .collect()
 }
@@ -2487,11 +2504,17 @@ pub(super) fn records_ended_by_call(
 /// owns every store such a local holds, whatever the loop assigns after the call.  Not for a
 /// captured function value: the frame has no release of its own where that is bound again.
 /// `LOFT_NO_CALL_ENDS_ARGUMENT=1` answers no.
-fn ends_with_call(data: &Data, function: &Function, build: &ArgumentBuild, record: u32) -> bool {
+fn ends_with_call(
+    data: &Data,
+    function: &Function,
+    taken: &[(u16, u16)],
+    build: &ArgumentBuild,
+    record: u32,
+) -> bool {
     crate::keys::call_ends_argument()
         && !matches!(data.def(build.callee).returned.base(), Type::Iterator(..))
         && !(0..data.attributes(record)).any(|a| {
-            let c = captured_local(data, function, record, a);
+            let c = captured_local(data, function, taken, record, a);
             build.args_set.contains(&c)
                 || (c != u16::MAX && matches!(function.tp(c).base(), Type::Function(..)))
         })
@@ -2511,6 +2534,9 @@ struct ConfinementWalk {
     read_as_value: HashSet<u16>,
     /// `(fn-ref, record local)`: a build that captured the fn-ref's closure.
     held_in: Vec<(u16, u16)>,
+    set_ref: u32,
+    /// `(record local, local)`: a build's store of a captured local, or of a fn-ref's closure.
+    taken: Vec<(u16, u16)>,
     argument_builds: Vec<ArgumentBuild>,
     /// Record locals a closure build leaves the function through (`return`, `yield`).
     leaving: HashSet<u16>,
@@ -2580,19 +2606,36 @@ impl ConfinementWalk {
         }
     }
 
+    /// A build's store into a record, noted in `taken`.  `@FR-L-CapHeap` — one that captures
+    /// fn-ref `f` (`OpSetDbRef(r, _, OpFnRefClosure(f))`) hands `f`'s record to record `r`: an
+    /// escape only where `r`'s own record escapes, settled once every build is known.  Answers
+    /// whether `node` is such a one, which reads `f` in no other way.
+    fn takes_capture(&mut self, node: &Value) -> bool {
+        let Value::Call(d, args) = node.unspan() else {
+            return false;
+        };
+        let Some(Value::Var(r)) = args.first().map(Value::unspan) else {
+            return false;
+        };
+        match args.get(2).map(Value::unspan) {
+            Some(Value::Call(c, inner)) if self.fn_closure.contains(c) => {
+                let Some(Value::Var(f)) = inner.first().map(Value::unspan) else {
+                    return false;
+                };
+                self.held_in.push((*f, *r));
+                self.taken.push((*r, *f));
+                true
+            }
+            Some(Value::Var(c)) if *d == self.set_ref => {
+                self.taken.push((*r, *c));
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn walk(&mut self, node: &Value, loop_id: usize) {
-        // `@FR-L-CapHeap` — a closure build that captures fn-ref `f` (`OpSetDbRef(r, _,
-        // OpFnRefClosure(f))`) hands `f`'s record to record `r`: an escape only where `r`'s own
-        // record escapes, settled once every build is known.
-        if let Value::Call(_, args) = node.unspan()
-            && let (Some(Value::Var(r)), Some(Value::Call(c, inner))) = (
-                args.first().map(Value::unspan),
-                args.get(2).map(Value::unspan),
-            )
-            && self.fn_closure.contains(c)
-            && let Some(Value::Var(f)) = inner.first().map(Value::unspan)
-        {
-            self.held_in.push((*f, *r));
+        if self.takes_capture(node) {
             return;
         }
         let mut loop_id = loop_id;
@@ -2774,7 +2817,7 @@ impl ConfinementWalk {
                 // A capture that loop assigns is another store every pass.  A record that ends
                 // with its call is gone before the assignment; what any other holds is settled by
                 // identity (`rebound_captures`), not by this verdict.
-                && (ends_with_call(data, function, build, record)
+                && (ends_with_call(data, function, &self.taken, build, record)
                     || !self.capture_set_in(data, function, record, build.loop_id))
             {
                 out.insert(record);
@@ -2819,7 +2862,7 @@ impl ConfinementWalk {
             if !old && !super::capture_adoption::capture_attr_is_cascade_relevant(data, record, a) {
                 return false;
             }
-            let c = captured_local(data, function, record, a);
+            let c = captured_local(data, function, &self.taken, record, a);
             c != u16::MAX
                 && self.sets.get(&c).is_some_and(|ids| {
                     ids.contains(&loop_id) && (old || ids.iter().any(|&i| i != loop_id))
