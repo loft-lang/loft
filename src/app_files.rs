@@ -105,16 +105,28 @@ pub(crate) fn asset_files(
     Ok(files)
 }
 
-/// `loft_assets.c`: each file `assets` names (a directory: every file under it) as a byte
-/// array, and the table `loft_esp.h` serves them from by their path relative to the program.
-/// Answers the C and the packed byte count.
-///
-/// # Errors
-/// A named asset that does not exist, or one that cannot be read.
-/// Every string literal of a C text, unescaped as far as a path needs (`\\"`, `\\\\`).
-pub(crate) fn c_literals(c: &str) -> Vec<String> {
+/// The functions the compiler hands the source place of a call (`loft_lit(cx, "game.loft", 9),
+/// INT64_C(4)`), by their names in the C.
+fn takes_a_place(function: &str) -> bool {
+    function == "loft_assert"
+        || function == "loft_panic"
+        || function.starts_with("loft_log_")
+        || ["n_assert_eq", "n_assert_ne"].iter().any(|n| {
+            function
+                .strip_suffix(n)
+                .is_some_and(|instance| instance.is_empty() || instance.ends_with('_'))
+        })
+}
+
+/// The text constants the program and its libraries write (@C164), read from the unit `c`: each is a
+/// `loft_lit(cx, "…", n)` behind the runtime's own text.  A string of the runtime is none of them, nor is
+/// the source file a fault, a log line or an `assert` names.
+pub(crate) fn program_texts(c: &str) -> Vec<String> {
+    let c = loft::c::written_for_program(c);
     let mut out = Vec::new();
     let b = c.as_bytes();
+    // The function of every call the text stands in, outermost first.
+    let mut calls: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < b.len() {
         match b[i] {
@@ -132,36 +144,112 @@ pub(crate) fn c_literals(c: &str) -> Vec<String> {
                 }
                 i += 1;
             }
+            b'(' => {
+                let from = b[..i]
+                    .iter()
+                    .rposition(|ch| !(ch.is_ascii_alphanumeric() || *ch == b'_'))
+                    .map_or(0, |k| k + 1);
+                calls.push(&c[from..i]);
+                i += 1;
+            }
+            b')' => {
+                calls.pop();
+                i += 1;
+            }
             b'"' => {
-                let mut lit = Vec::new();
-                // A text constant of the program is `loft_lit(cx, "…", n)`; a fault's location
-                // (`"game.loft", 120`) is not, and names a source file, never one opened.
-                let before = &c[..i];
-                let constant = before.ends_with("loft_lit(cx, ") || before.ends_with("loft_lit(");
-                i += 1;
-                while i < b.len() && b[i] != b'"' {
-                    if b[i] == b'\\' && i + 1 < b.len() {
-                        lit.push(b[i + 1]);
-                        i += 2;
-                    } else {
-                        lit.push(b[i]);
-                        i += 1;
-                    }
-                }
-                i += 1;
-                let after = &c[i.min(c.len())..];
-                let location = !constant
-                    && after
-                        .strip_prefix(", ")
-                        .is_some_and(|r| r.starts_with(|ch: char| ch.is_ascii_digit()));
-                if !location {
-                    out.push(String::from_utf8_lossy(&lit).into_owned());
+                let constant = c[..i].ends_with("loft_lit(cx, ");
+                let text = c_string_at(b, &mut i);
+                let place = calls.len() > 1
+                    && takes_a_place(calls[calls.len() - 2])
+                    && c[i.min(c.len())..]
+                        .split_once(')')
+                        .is_some_and(|(_, then)| then.starts_with(", INT64_C("));
+                if constant && !place {
+                    out.push(text);
                 }
             }
             _ => i += 1,
         }
     }
     out
+}
+
+/// The C string that opens at `*i`, as it is at run time (a byte that is no printable ASCII is written as
+/// three octal digits); `*i` goes behind it.
+fn c_string_at(b: &[u8], i: &mut usize) -> String {
+    let mut lit = Vec::new();
+    *i += 1;
+    while *i < b.len() && b[*i] != b'"' {
+        if b[*i] != b'\\' || *i + 1 >= b.len() {
+            lit.push(b[*i]);
+            *i += 1;
+            continue;
+        }
+        let octal = b
+            .get(*i + 1..*i + 4)
+            .filter(|d| d.iter().all(|x| (b'0'..=b'7').contains(x)));
+        if let Some(d) = octal {
+            let value = d.iter().fold(0u32, |v, x| v * 8 + u32::from(x - b'0'));
+            lit.push(u8::try_from(value & 255).unwrap_or(0));
+            *i += 4;
+        } else {
+            lit.push(b[*i + 1]);
+            *i += 2;
+        }
+    }
+    *i += 1;
+    String::from_utf8_lossy(&lit).into_owned()
+}
+
+/// The files the `[android]` table of the program in `program_dir` signs with: its keystore, and a file a
+/// password is read from.  They stay on the machine that builds.
+fn signing_files(program_dir: &Path) -> Vec<PathBuf> {
+    let dir = if program_dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        program_dir
+    };
+    let Some(root) = loft::resolution_scope::project_root_from(dir) else {
+        return Vec::new();
+    };
+    let table = loft::manifest::read_manifest(&root.join("loft.toml").to_string_lossy())
+        .map(|m| m.android)
+        .unwrap_or_default();
+    let password = |v: &Option<String>| {
+        v.as_deref()
+            .and_then(|v| v.strip_prefix("file:"))
+            .map(String::from)
+    };
+    [
+        table.keystore.clone(),
+        password(&table.ks_pass),
+        password(&table.key_pass),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|named| fa::plain_canonical(&root.join(named)))
+    .collect()
+}
+
+/// Refuse a list of files to pack that holds one the program's app is signed with.
+///
+/// # Errors
+/// The first such file, by its path from the program.
+pub(crate) fn refuse_signing_files<'a>(
+    program_dir: &Path,
+    asked_by: &str,
+    files: impl IntoIterator<Item = (&'a str, &'a Path)>,
+) -> Result<(), String> {
+    let kept = signing_files(program_dir);
+    for (rel, path) in files {
+        if kept.contains(&fa::plain_canonical(path)) {
+            return Err(format!(
+                "{asked_by}: `{rel}` cannot be packed: `[android]` in loft.toml names it to sign the app, \
+                 and what is packed can be read by everyone who has the app or the page"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Why a file goes into the app: what named it.
@@ -174,7 +262,7 @@ pub(crate) type Reason = String;
 /// a program finds the same files on each.
 ///
 /// # Errors
-/// A listed entry that names nothing beside the program.
+/// A listed entry that names nothing beside the program, or a file the app is signed with.
 pub(crate) fn carried_files(
     program_dir: &Path,
     c: &str,
@@ -183,7 +271,13 @@ pub(crate) fn carried_files(
     if listed.is_empty() {
         return Ok(named_assets(program_dir, c));
     }
-    Ok(asset_files(program_dir, listed)?
+    let files = asset_files(program_dir, listed)?;
+    refuse_signing_files(
+        program_dir,
+        "--assets",
+        files.iter().map(|(r, p)| (r.as_str(), p.as_path())),
+    )?;
+    Ok(files
         .into_iter()
         .map(|(r, p)| (r, p, "named by --assets".to_string()))
         .collect())
@@ -200,8 +294,10 @@ pub(crate) fn carried_files(
 ///   extension.
 ///
 /// A file packed for the second reason is read for paths too.  What nothing names stays out.
+/// `loft.toml`, `loft.lock` and a loft source go in only where the program itself names them, never because
+/// a packed file does; a file the app is signed with ([`signing_files`]) never goes in.
 pub(crate) fn named_assets(program_dir: &Path, c: &str) -> Vec<(String, PathBuf, Reason)> {
-    let literals = c_literals(c);
+    let literals = program_texts(c);
     let dirs: Vec<String> = literals
         .iter()
         .filter(|l| l.ends_with('/') && l.len() > 1 && !l.contains(' '))
@@ -220,6 +316,16 @@ pub(crate) fn named_assets(program_dir: &Path, c: &str) -> Vec<(String, PathBuf,
         .collect();
     let mut every = Vec::new();
     files_under(program_dir, program_dir, &mut every);
+    let kept = signing_files(program_dir);
+    if !kept.is_empty() {
+        every.retain(|(_, path)| !kept.contains(&fa::plain_canonical(path)));
+    }
+    let of_the_build = |rel: &str| {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        name == "loft.toml"
+            || name == "loft.lock"
+            || name.rsplit_once('.').is_some_and(|(_, ext)| ext == "loft")
+    };
     // A constant of the program names a file by its path relative to the program, or by that
     // path's tail after a directory built at run time (`"{dir}/theme.json"` leaves `/theme.json`).
     // An absolute path (a library's file on the build machine) reaches no packed file on the
@@ -254,7 +360,7 @@ pub(crate) fn named_assets(program_dir: &Path, c: &str) -> Vec<(String, PathBuf,
                     texts[read.min(texts.len())..]
                         .iter()
                         .chain(texts[..read.min(texts.len())].iter())
-                        .find(|(t, _)| names(t, rel))
+                        .find(|(t, _)| !of_the_build(rel) && names(t, rel))
                         .map(|(_, from)| format!("named in {from}"))
                 })
                 .or_else(|| {
