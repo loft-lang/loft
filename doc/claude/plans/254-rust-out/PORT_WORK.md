@@ -319,7 +319,18 @@ Open, found by reading the rows that were to leave once more against R20:
 | 25 | The checks of the repository that stand in `src/`: Python reads UTF-8, the counts of what only one system can run, the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites | read |
 | 26 | What is kept between two runs: a file nobody used for long goes, one that lost its image goes, a new file takes the place of an old one whole, a header of another compiler is not read, and a unit without code never stands for one with code | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
-| 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 does not fit an `integer` (loft-lang/loft#3359) | read |
+| 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
+| 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so | read |
+| 31 | A store read back whose free space is more than seven eighths is written together (`DATABASE.md`, `LOFT_NO_COMPACT_ON_LOAD`).  The C runtime does not, so a file that shrank stays as large in memory | read |
+| 32 | A pinned library that is behind the newest release is named once in a run, with the command that takes it (`PKG_REGISTRY_RESOLUTION.md`, `LOFT_NO_UPGRADE_NOTICE`) | read |
+| 33 | A warning can be turned off by itself: `LOFT_NO_API_ADVICE`, `LOFT_NO_CONSTANT_CONDITION`, `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`, `LOFT_NO_LOST_TEMP_WRITE`, `LOFT_NO_NARROW_FALLBACK` and `LOFT_NO_VARIANT_FIELD` (`DIAGNOSTICS.md`).  The port raises the warnings and reads none of the seven | read |
+| 34 | `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error, and `LOFT_LIB_ORDER` prints each switch between libraries | read |
+
+Rows 30 to 34 come from holding the Rust's commands, options, switches, codes and manifest keys against the
+port's.  Of the commands, the 124 options and the codes of `DIAGNOSTICS.md` the port has each one; of the manifest
+keys it lacks `placement`.  Of the switches 557 are the Rust's alone.  Those of `C_BACKEND_PARITY.md`,
+`formal/rewrites.md` and the files on both backends' switches were judged there; 141 are in no document, and turn
+one pass of the Rust on or off or print what it did; the rest that a person can notice are in this table.
 
 **Row 29: there, and no test says so.**  Each needs one that goes red on the defect the ledger names:
 
