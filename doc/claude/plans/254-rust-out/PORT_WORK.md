@@ -35,7 +35,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
-| 6 | [A link parameter appended](#6-a-link-parameter-appended-to-a-list-in-a-field) | loft#3318: the port refuses what Rust takes |
 | 7 | [A library that is not found](#7-a-library-that-is-not-found-is-looked-up-once) | loft#3321: every unresolved `use` reads the registry index again |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
@@ -506,12 +505,16 @@ elaborator and the middle step: other hands have those.
 
 ### 6. A link parameter appended to a list in a field
 
-loft#3318: `k.all += [x]` with `x: &Spot` is refused by `selfhost/src/el_ex_append.loft` ("a vector item of
-another type than the field's"), where the Rust appends a copy.  Claim it first.  Look at both refusals in
-that file, and at the other places that take an element: `+=` of a list literal with several items, a
-`sorted`, `index` or `hash` in a field, and a record literal's list.
-
-**Done when** the program of the issue answers as Rust on both halves and is a cell in the suite.
+Done (`0a81b4bd` in `loft-suite`, `loft#3318`): `el_ex_into::record_item` peels `TyRefVar`,
+`el_convert::convert_store` peels `TyRefVar` ahead of its variant/optional/tuple arms and unboxes
+`__tuple<…>` link referents into `TyTuple`, and `el_ex_append::field_append` converts non-scalar items
+through `convert_store` before refusing.  The issue's program emits byte-for-byte identical C (`0`
+functions differing), and
+`rules/binding/B-Ref-Uniform/3318-a-link-parameter-appended-or-listed-into-a-field-copies-its-referent.loft`
+passes both halves across single- and multi-item `+=` / `=`, `sorted`, `index`, and `hash` fields and
+locals, record literals, and `&Shape`, `&Circle`, `&vector<integer>`, `&(integer, integer)`, `&integer`,
+and `&text` items (all `65` user functions identical; `3` `@PLN253` type-table index lines differ).  Filed
+`loft#3338` for `needs_nullable_wrap` on `&Record` into `vector<Record?>`.
 
 ### 7. A library that is not found is looked up once
 
