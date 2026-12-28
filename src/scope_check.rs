@@ -126,6 +126,123 @@ impl Unwritten {
     }
 }
 
+/// Every read of a local nothing in the closed program can have written by then,
+/// `(definition, finding)` — for the lifetime check (`crate::lifetime_check`).
+pub fn unwritten_read_findings(data: &Data) -> Vec<(u32, UnwrittenRead)> {
+    let releases = release_ops(data);
+    let mut out = Vec::new();
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if !matches!(def.def_type, DefType::Function) || matches!(def.code.unspan(), Value::Null) {
+            continue;
+        }
+        out.extend(
+            unwritten_reads(&def.variables, &def.code, &releases)
+                .into_iter()
+                .map(|u| (d, u)),
+        );
+    }
+    out
+}
+
+/// One read of a variable no path from the function's entry can have written by then.
+pub struct UnwrittenRead {
+    pub var: u16,
+    /// The source line of the statement holding the read, 0 when none precedes it.
+    pub line: u32,
+}
+
+impl UnwrittenRead {
+    /// The one-line reason the report prints.
+    #[must_use]
+    pub fn reason(&self, vars: &Function) -> String {
+        format!(
+            "`{}` is read where nothing has written it yet: the read answers the frame's \
+             leftover bytes",
+            vars.name(self.var)
+        )
+    }
+}
+
+/// Every variable of `vars` that `code` reads in front of every write of it, first read each.
+/// The walk takes a loop's first turn, where nothing its body writes further down is there yet,
+/// and counts a write on any path as one, so each finding is a read of leftover bytes wherever
+/// it is reached.
+fn unwritten_reads(vars: &Function, code: &Value, releases: &[u32]) -> Vec<UnwrittenRead> {
+    let mut walk = MayWrite {
+        vars,
+        releases,
+        line: 0,
+        written: vec![false; vars.count() as usize],
+        found: Vec::new(),
+    };
+    walk.flow(code);
+    walk.found
+}
+
+struct MayWrite<'a> {
+    vars: &'a Function,
+    releases: &'a [u32],
+    line: u32,
+    written: Vec<bool>,
+    found: Vec<UnwrittenRead>,
+}
+
+impl MayWrite<'_> {
+    fn write(&mut self, v: u16) {
+        if let Some(w) = self.written.get_mut(v as usize) {
+            *w = true;
+        }
+    }
+
+    fn read(&mut self, v: u16) {
+        if self.written.get(v as usize).copied().unwrap_or(true)
+            || self.vars.is_argument(v)
+            || holds_no_store(self.vars.tp(v))
+            || self.vars.scope(v) == u16::MAX
+            || self.found.iter().any(|u| u.var == v)
+        {
+            return;
+        }
+        self.found.push(UnwrittenRead {
+            var: v,
+            line: self.line,
+        });
+    }
+
+    fn flow(&mut self, n: &Value) {
+        match n {
+            Value::Set(v, val) | Value::TuplePut(v, _, val) => {
+                self.flow(val);
+                self.write(*v);
+            }
+            // A release reads no value; [`unwritten_releases`] judges it.
+            Value::Call(op, args) if self.releases.contains(op) => {
+                for a in args {
+                    if !matches!(a.unspan(), Value::Var(_) | Value::TupleGet(..)) {
+                        self.flow(a);
+                    }
+                }
+            }
+            Value::Var(v) | Value::TupleGet(v, _) | Value::FnRefDnr(v) => self.read(*v),
+            Value::CallRef(v, args) => {
+                self.read(*v);
+                for a in args {
+                    self.flow(a);
+                }
+            }
+            Value::Iter(v, source, next, body) => {
+                self.flow(source);
+                self.write(*v);
+                self.flow(next);
+                self.flow(body);
+            }
+            Value::Line(l) => self.line = *l,
+            other => other.for_each_child(&mut |c| self.flow(c)),
+        }
+    }
+}
+
 /// Every variable of `vars` whose release in `code` some path reaches without a write of it
 /// first, first release each.
 fn unwritten_releases(vars: &Function, code: &Value, releases: &[u32]) -> Vec<Unwritten> {
@@ -331,6 +448,17 @@ pub fn observe(data: &Data) {
             eprintln!(
                 "RED {}: store-unwritten-free {} (v{}) released where a path never wrote it \
                  (line {}) (@FR-H-Free)",
+                def.name(),
+                def.variables.name(u.var),
+                u.var,
+                u.line
+            );
+            reds += 1;
+        }
+        for u in unwritten_reads(&def.variables, &def.code, &releases) {
+            eprintln!(
+                "RED {}: store-unwritten-read {} (v{}) read where nothing has written it yet \
+                 (line {}) (@FR-H-Read)",
                 def.name(),
                 def.variables.name(u.var),
                 u.var,

@@ -29,6 +29,7 @@ use el_dispatch;
 use el_op_def;
 use el_schema;
 use el_cell;
+use el_held_defaults;
 use el_trace;
 use el_ex_deliver;
 use el_ex_tuple;
@@ -1089,8 +1090,8 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     }
   }
   for so in e.step_over {
-    if so.d == tmpl_nr && el_vars::var(vars, so.name) >= 0 {
-      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
+    if so.d == tmpl_nr && el_vars::var(vars, so.name, el_vars::Made) >= 0 {
+      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name, el_vars::Made), site: so.site }];
     }
   }
   if e.first_pass {
@@ -1155,6 +1156,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   e.self_view_tail = !e.first_pass && tail_names_one_of(e, body, [for ta in arguments { ta.name }]);
   vars.start_attr_names = [for sa in el::def(e, tmpl_nr).attributes { sa.name }];
   code = el_cell::seed_cells(el_expressions::parse_code(e, vars, body), seeds);
+  el_held_defaults::check(e, vars, code);
   if e.first_pass {
     for lm in vars.loop_made {
       e.loop_made += [tmpl_nr * 65536 + lm];

@@ -5137,6 +5137,7 @@ impl Parser {
                 let unresolved_before = self.unresolved_names;
                 let unresolved_types_before = self.unresolved_types;
                 let unplaced_fields_before = self.unplaced_fields;
+                let fitted_names_before = self.fitted_names;
                 // Parsed as a VALUE (`Null`), not into the slot `Var(arguments.len())`: no variable
                 // occupies that number while the default is parsed, so a literal building
                 // "into" it met its own element temporary minted at the same number, and a
@@ -5258,6 +5259,8 @@ impl Parser {
                 // the read is in a body, which pass 2 reads with the layout.
                 let reads_a_field =
                     self.first_pass && self.unplaced_fields != unplaced_fields_before;
+                let names_a_fitted_function =
+                    self.first_pass && self.fitted_names != fitted_names_before;
                 let hoisted_in_pass_1 =
                     !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
                 // A default meeting a nullable narrow parameter takes the checked narrowing
@@ -5287,6 +5290,7 @@ impl Parser {
                     named_a_forward_reference
                         || typed_against_a_forward_declaration
                         || reads_a_field
+                        || names_a_fitted_function
                         || checked_narrow_in_pass_2
                         || unit_record_in_pass_2
                         || !default_replayable_in_place(&t, site)

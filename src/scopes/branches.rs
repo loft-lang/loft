@@ -242,6 +242,7 @@ impl Scopes<'_> {
         f_val: &Value,
         function: &mut Function,
         data: &Data,
+        is_place: bool,
     ) -> Value {
         // Find Reference/Vector/Text variables first assigned inside either branch
         // (including nested ifs, but not inside loops).
@@ -352,6 +353,7 @@ impl Scopes<'_> {
         let mints_before = self.tuple_call_mint.clone();
         let now_before = self.tuple_member_now.clone();
         let cond_before = std::mem::replace(&mut self.cond_in_scope, true);
+        self.place_operand = is_place;
         let scanned_true = self.scan(t_val, function, data);
         let owned_after_true = std::mem::replace(&mut self.owned_refs, owned_before);
         let backing_after_true = std::mem::replace(&mut self.construction_backing, backing_before);
@@ -359,6 +361,7 @@ impl Scopes<'_> {
         let views_after_true = std::mem::replace(&mut self.view_backing, views_before);
         let mut mints_after_true = std::mem::replace(&mut self.tuple_call_mint, mints_before);
         let now_after_true = std::mem::replace(&mut self.tuple_member_now, now_before);
+        self.place_operand = is_place;
         let scanned_false = self.scan(f_val, function, data);
         self.cond_in_scope = cond_before;
         self.owned_refs

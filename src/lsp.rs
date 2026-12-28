@@ -49,6 +49,7 @@ fn load_stdlib(p: &mut Parser, stdlib_dir: &str) {
 /// S2 gate).  `p.resolutions()` on the returned parser is the query surface.
 fn parse_lsp_buffer(text: &str, name: &str, stdlib_dir: &str) -> Parser {
     let mut p = Parser::new();
+    p.looks_only = true;
     load_stdlib(&mut p, stdlib_dir);
     p.set_record_resolutions(true);
     p.parse_source(text, name, false);

@@ -41,3 +41,22 @@ fn test_fileresult_classifies_a_mutation() {
   assert(present.ok(), "deleting a present file is ok()");
   assert(present == FileResult.Ok, "the Ok variant, matchable like any other");
 }
+
+struct Save { level: integer, gold: integer }
+fn save_game(s: Save) -> boolean {
+  // The new state is written beside the save first; only a finished file takes its place.
+  { f = file("std013_save.new"); if !f.write("{s:j}").ok() { return false } }
+  move("std013_save.new", "std013_save.json", over: true).ok()
+}
+
+// @STD-013 — save a game so that a stop at any moment leaves the old save or the new one
+#test
+fn test_a_save_is_replaced_in_one_step() {
+  _ = delete("std013_save.json");
+  assert(save_game(Save { level: 1, gold: 5 }), "the first save, where no file is there yet");
+  assert(save_game(Save { level: 2, gold: 9 }), "a later save takes the place of the first");
+  s = (file("std013_save.json").content() ?? "") as Save;
+  assert(s.level == 2 && s.gold == 9, "the newest state is read back");
+  assert(!exists("std013_save.new"), "nothing is left beside it");
+  assert(delete("std013_save.json").ok(), "cleanup");
+}

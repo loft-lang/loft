@@ -436,15 +436,15 @@ impl Parser {
         );
     }
 
-    /// @C101 — a program type that shares a standard-library type's name shadows it wherever
-    /// it is written, above its declaration too.  Pass 1 resolves a name it has not seen
+    /// @C101 — a type of a program or a library that shares a standard-library name (a type's,
+    /// a constant's: `enum E`) shadows it wherever it is written, above its declaration too.  Pass 1 resolves a name it has not seen
     /// declared yet: an unknown one gets a forward-reference stub its declaration adopts, but a
     /// stdlib name is found, so everything written above the program's own `struct File` bound
-    /// to the stdlib's (loft#1882).  Before pass 1 reads a program file, each type it declares
+    /// to the stdlib's (loft#1882).  Before pass 1 reads a file, each type it declares
     /// that would shadow a prelude type gets that stub in the file's own namespace — the lookup
     /// asks the file before the stdlib — so the declaration adopts it like any forward reference.
     pub(super) fn claim_declared_type_names(&mut self, file: &str) {
-        if !self.first_pass || self.default || self.data.source == crate::data::STD_SOURCE {
+        if !self.declares() || self.default || self.data.source == crate::data::STD_SOURCE {
             return;
         }
         let src = self

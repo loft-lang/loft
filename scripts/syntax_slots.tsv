@@ -59,6 +59,8 @@ wr-field-vint-add	write	E-Asgn-Compound	once	1	vint	h.ones += <S>;
 wr-field-vint-chain	write	E-Asgn	once	1	vint	h.ones = [5] + <S>;
 wr-elem-recv	write	E-Asgn	once	1	vint	<S>[i] = j;
 wr-elem-index	write	E-Asgn	first	1	int	vi[<S>] = j;
+wr-link-index	write	B-Ref-Write	first	1	int	ln = &vi[<S>]; ln = j;
+wr-link-rec-index	write	B-Ref-Write	first	1	int	lp = &h.ws[<S>]; lp.n = j;
 wr-elem-value	write	E-Asgn	first	1	int	vi[i] = <S>;
 wr-path-index	write	E-Asgn	first	1	int	h.ws[<S>].n = j;
 wr-path-text	write	E-Asgn	first	1	int	h.ws[<S>].t = x;

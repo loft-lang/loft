@@ -228,6 +228,12 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    releases the text the slot held, or writes `t` over its block when `t`
                    fits, once no borrow of that text is live.  A record LITERAL's write is
                    an initialisation: it never reads the slot it fills.
+  (H-TextAppend)   `o.s += t` has the value of `o.s = o.s ++ t` with `o.s` read before `t` is
+                   evaluated, null when either is null.  Where evaluating `t` can neither write
+                   the field nor change which place it is, only `t` is written: behind the text,
+                   in its block when there is room, else in a block with room for twice the
+                   text.  Bytes already in the text are never written, so a borrow of it stays
+                   right; the block left behind is released as (H-TextReplace) allows.
 ```
 
 **In words.** A write updates the byte(s) at the target and yields the written value. A write
@@ -268,6 +274,12 @@ different write because the slot it fills can hold bytes that are not a block: a
 without zero-filling (`(R-CompleteWrite)`) or an element slot handed to a callee
 (`(R-Place)`).  The guard is
 `loft-suite/rules/heap/H-TextReplace/1873-an-assigned-text-field-releases-the-text-it-replaces.loft`.
+An append writes the addition alone (`H-TextAppend`), so a text built by n appends copies O(n)
+bytes.  The scope pass decides it per site (`scopes::text_append`): the right side may read, call
+functions that change nothing but their answer, and fill records and texts of its own; anything
+else, such as a call through a function value, keeps the read of the whole text and the write
+back.  `s.docs[i].out += f(e)` whose `f` writes that same text through another name is such a
+site: the text read first counts, and the write `f` made is replaced.
 Crucially, a write's target ROOT decides whose state it touches: a
 write whose root is a **parameter** mutates the caller's value; a write to a **local** touches
 only that local's own store (see `H-Copy`) — the exact fact [capabilities.md](capabilities.md)'s

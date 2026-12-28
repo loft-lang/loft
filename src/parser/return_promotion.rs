@@ -89,7 +89,8 @@ enum RetPromotion {
     /// lowering the single-named-local shape already uses and which loft#1078's own
     /// leak fix proved out.
     SkipJoinArm,
-    /// `@FR-N-Shape` — a lambda's nullable vector tail when the lambda has no buffer yet:
+    /// `@FR-F-Ret` — a lambda's tail names a local that may not be the buffer (a nullable one,
+    /// `@FR-N-Shape`, or one of another shape than the result) while the lambda has no buffer yet:
     /// growing would make that local the buffer argument.  Nothing is emitted; the
     /// between-passes sweep reserves `__retbuf` and pass 2 BINDS the local into it.
     AwaitReservedBuffer,
@@ -919,12 +920,12 @@ impl Parser {
             return RetPromotion::SkipJoinArm;
         }
         // loft#938 gate 5 of 5 — the classification that EMITS the delivery into `__retbuf`.
-        if (ctx.is_plain_fn || lambda_binds_reserved_buffer)
-            && matches!(
-                ctx.ret.ret_promo_base(),
-                Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-            )
-            && let Some((buf_attr, buf_var)) = self.return_buffer()
+        // A lambda's too, reserved or grown: a call hands in one buffer, so a second local of the
+        // tail (`if c { x } else { y }`) is copied into the first one's, never grown beside it.
+        if matches!(
+            ctx.ret.ret_promo_base(),
+            Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+        ) && let Some((buf_attr, buf_var)) = self.return_buffer()
             && buf_var != v
         {
             let record_beside_a_vector =
@@ -949,9 +950,11 @@ impl Parser {
                     && !Self::buffer_call_reads(body, v, buf_var),
             };
         }
-        // loft#2233's twin in a lambda: with no buffer to bind to, `Grow` would make the
-        // nullable local itself the buffer argument — the rename the rung above refused.
-        if nullable_vector_local && !ctx.is_plain_fn && self.return_buffer().is_none() {
+        // `@FR-F-Ret` — in a lambda with no buffer yet, `Grow` makes the local itself the buffer
+        // argument: the rename, under another name.  A local that may not be renamed (a nullable
+        // one, loft#2233; `b`, a `Box`, where an arm answers its list `b.v`) waits for the
+        // reserved buffer and is copied into it.
+        if !allow_rename && !ctx.is_plain_fn && self.return_buffer().is_none() {
             return RetPromotion::AwaitReservedBuffer;
         }
         RetPromotion::Grow

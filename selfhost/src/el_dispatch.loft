@@ -1417,15 +1417,6 @@ pub fn routed(types: vector<ir::TypeT>) -> vector<ir::TypeT> {
   [for t in types { if t is TyOptional || t is TyNull { t } else { ir::TyOptional { inner: el_types::base(t) } } }]
 }
 
-fn link_nullable(t: ir::TypeT) -> boolean {
-  match t {
-    TyOptional { inner: _ } => true,
-    TyRefVar { inner } => link_nullable(inner),
-    TyRewritten { inner } => link_nullable(inner),
-    _ => false
-  }
-}
-
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = el_types::base(t);
   for _step in 0..8 {
@@ -1443,8 +1434,8 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
 // with no value conversion or width step, and a `null` has no place to link.
 fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   param_is_ref = el_types::base(param) is TyRefVar;
-  arg_nullable = link_nullable(arg);
-  param_nullable = link_nullable(param);
+  arg_nullable = el_types::link_nullable(arg);
+  param_nullable = el_types::link_nullable(param);
   a = peel_link(arg);
   p = peel_link(param);
   // A `null` fits a `τ?` slot as it is, a dense one only by `@FR-N-Store`'s lossy step (never `&τ`).
@@ -2988,13 +2979,16 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
   if !e.first_pass {
     // `dynamic_positions(…, nullable: fallback.is_some())`: a nullable position decides by
     // variant only where the static types select a member, its null leaf.
-    decided = if set >= 0 { variant_positions(e, set, args, one >= 0) } else { [] };
+    // Where they select none, the set is asked of the types as the call holds them: an enum beside
+    // a nullable argument is no less dense (`Data::held_types`).
+    held = if one >= 0 { args } else { types };
+    decided = if set >= 0 { variant_positions(e, set, held, one >= 0) } else { [] };
     if len(decided) > 0 && only >= 0 {
       el::refuse(e, "a qualified call an enum's variant decides at run time");
       return -1;
     }
     if len(decided) > 0 {
-      return dynamic_dispatcher(e, set, name, args, decided, pos, one);
+      return dynamic_dispatcher(e, set, name, held, decided, pos, one);
     }
     if e.open_dispatch && one >= 0 && only < 0 && len(args) > 0 && stub_admissible(e, set) {
       stub = dynamic_dispatcher(e, set, name, args, [], pos);
@@ -3364,7 +3358,12 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   declared: vector<ir::TypeT> = [];
   for t in args {
     dynamic = positions.contains(t#index);
-    if null_leaf >= 0 && (t is TyOptional) {
+    link = if dynamic { null } else { link_a_leaf_declares(e, every, t#index) };
+    if t is TyNull {
+      declared += [null_leaf_type(e, leaves, t#index)];
+    } else if link != null {
+      declared += [link!];
+    } else if null_leaf >= 0 && (t is TyOptional) {
       b = el_types::without_deps(el_types::base(t));
       fa = visible_attr(e, null_leaf, t#index);
       wants_null = fa != null && (fa!.typedef[0] ?? ir::TyVoid) is TyOptional;
@@ -3479,7 +3478,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     // omitted), then its hidden ones the forwarded buffers.
     visible = [for a in el::def(e, leaves[k]!).attributes if !a.hidden { a }];
     omitted = [for a in visible[len(dv)..] { a.value[0] ?? ir::NdNull }];
-    call = ir::NdCall { def_nr: leaves[k]!, args: [for v in dv { ir::NdVar { n: v } }] + omitted + if has_hidden { [for v in fwd { ir::NdVar { n: v } }] } else { [] } };
+    call = ir::NdCall { def_nr: leaves[k]!, args: handed(e, args, dv, leaves[k]!) + omitted + if has_hidden { [for v in fwd { ir::NdVar { n: v } }] } else { [] } };
     ls += [if len(positions) == 0 { ir::NdReturn { inner: call } } else { el_ir::v_if(cond, el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull) }];
   }
   if len(positions) == 0 {
@@ -3488,13 +3487,60 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     has_hidden = len([for a in el::def(e, null_leaf).attributes if a.hidden { a }]) > 0;
     visible = [for a in el::def(e, null_leaf).attributes if !a.hidden { a }];
     omitted = [for a in visible[len(dv)..] { a.value[0] ?? ir::NdNull }];
-    ls += [ir::NdReturn { inner: ir::NdCall { def_nr: null_leaf, args: [for v in dv { ir::NdVar { n: v } }] + omitted + if has_hidden { [for v in fwd { ir::NdVar { n: v } }] } else { [] } } }];
+    ls += [ir::NdReturn { inner: ir::NdCall { def_nr: null_leaf, args: handed(e, args, dv, null_leaf) + omitted + if has_hidden { [for v in fwd { ir::NdVar { n: v } }] } else { [] } } }];
   } else {
     ls += [ir::NdReturn { inner: null_ret ?? ir::NdNull }];
   }
   e.b.data.definitions[c].code = [el_ir::v_block(ls, ret, "dynamic_fn")];
   e.b.data.definitions[c].variables = el_vars::stored(vars);
   c
+}
+
+// What a leaf's call is given: the dispatcher's parameters, and the leaf's own null where the call
+// holds a `null` literal, which has no type of its own.
+fn handed(e: el::El, args: vector<ir::TypeT>, dv: vector<integer>, leaf: integer) -> vector<ir::Node> {
+  [for v in dv {
+    p = visible_attr(e, leaf, v#index);
+    if (args[v#index] ?? ir::TyVoid) is TyNull && p != null {
+      el_convert::null_of(e, el_types::without_deps(el_types::base(p!.typedef[0] ?? ir::TyVoid))) ?? ir::NdNull
+    } else {
+      ir::NdVar { n: v }
+    }
+  }]
+}
+
+// The type a dispatcher declares at visible position `i` where the call holds a `null` literal: a
+// leaf's own there, a nullable one first.
+fn null_leaf_type(e: el::El, leaves: vector<integer>, i: integer) -> ir::TypeT {
+  found = ir::TyNull;
+  for d in leaves {
+    p = visible_attr(e, d, i);
+    if p != null {
+      t = el_types::without_deps(p!.typedef[0] ?? ir::TyVoid);
+      if t is TyOptional {
+        return t;
+      }
+      if found is TyNull {
+        found = t;
+      }
+    }
+  }
+  found
+}
+
+// The `&T` a definition the dispatcher can choose declares at visible position `i`: the dispatcher
+// takes the caller's place itself, and hands it on (`@FR-Disp-Match-Equiv`, loft#3259).
+fn link_a_leaf_declares(e: el::El, every: vector<integer>, i: integer) -> ir::TypeT? {
+  for m in every {
+    a = visible_attr(e, m, i);
+    if a != null {
+      t = a!.typedef[0] ?? ir::TyVoid;
+      if t is TyRefVar {
+        return t;
+      }
+    }
+  }
+  null
 }
 
 // The variant `chosen` holds for argument `i`, as that argument's type.

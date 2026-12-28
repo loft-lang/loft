@@ -20,6 +20,9 @@
 //! `@C217`, `@FR-L-CapName` (loft#3224) — a captured name holds the closure of one owner: lambdas of this
 //! function, or what calls answered, and not another name's ([`Body::unowned`]).
 //! `LOFT_NO_MIXED_CLOSURE_REFUSAL=1` withholds that half.
+//!
+//! `@C217`, `@FR-L-CapName` (loft#3274) — the mirror: a closure another closure captured is no arm
+//! of a choice ([`Body::chosen_after_capture`]).  `LOFT_NO_CHOSEN_CAPTURE_REFUSAL=1` withholds it.
 
 use super::capture_copy::Held;
 use super::reshape_refusals::ReshapeRefusal;
@@ -32,6 +35,8 @@ use crate::variables::Function;
 pub(super) struct At {
     pub(super) loops: Vec<u32>,
     pub(super) line: u32,
+    /// Is it in an arm of a branch?
+    pub(super) in_arm: bool,
 }
 
 impl At {
@@ -66,6 +71,8 @@ pub(super) struct Body<'a> {
     /// `(from, to)`: the struct in `from` is copied into a place of `to`.
     copies: Vec<(u16, u16)>,
     returns: Vec<(&'a Value, At)>,
+    /// The branches.
+    choices: Vec<(&'a Value, At)>,
     loops: u32,
 }
 
@@ -94,6 +101,14 @@ impl<'a> Body<'a> {
             _ => {}
         }
         let mut inside = at.clone();
+        if let Value::If(test, then, other) = n {
+            self.choices.push((n, at.clone()));
+            self.walk(test, at, data);
+            inside.in_arm = true;
+            self.walk(then, &inside, data);
+            self.walk(other, &inside, data);
+            return;
+        }
         let list = match n {
             Value::Block(b) => &b.operators,
             Value::Insert(ops) => ops,
@@ -266,6 +281,41 @@ fn hands_on(v: &Value, record: u16, held: &HashSet<u16>) -> bool {
     }
 }
 
+/// Does the arm `v` answer a closure a name of `held` holds: the name, or a call handed it whose
+/// answer is not one of its own?
+fn hands_out(v: &Value, held: &HashSet<u16>, vars: &Function, data: &Data) -> bool {
+    match v.unspan() {
+        Value::Var(y) => held.contains(y),
+        Value::If(_, then, other) => {
+            hands_out(then, held, vars, data) || hands_out(other, held, vars, data)
+        }
+        // A block of statements answers nothing.
+        Value::Block(b) => {
+            matches!(b.result.base(), Type::Function(..))
+                && b.operators
+                    .last()
+                    .is_some_and(|l| hands_out(l, held, vars, data))
+        }
+        Value::Insert(ops) => ops.last().is_some_and(|l| hands_out(l, held, vars, data)),
+        Value::Call(f, args) => {
+            matches!(data.def(*f).returned().base(), Type::Function(..)) && given_one(args, held)
+        }
+        Value::CallRef(f, args) => {
+            matches!(vars.tp(*f).base(), Type::Function(_, answer, ..)
+                if matches!(answer.base(), Type::Function(..)))
+                && given_one(args, held)
+        }
+        // Every other value is no closure of a name: a lambda written in the arm, a number.
+        _ => false,
+    }
+}
+
+/// Is a closure a name of `held` holds among the arguments `args`?
+fn given_one(args: &[Value], held: &HashSet<u16>) -> bool {
+    args.iter()
+        .any(|a| matches!(a.unspan(), Value::Var(y) if held.contains(y)))
+}
+
 /// The local a struct copy reads: named, or the last value of the block that built it.
 fn copied_local(v: &Value) -> Option<u16> {
     match v.unspan() {
@@ -307,6 +357,7 @@ pub(super) fn kept_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusa
     let start = At {
         loops: Vec::new(),
         line: def.position.line,
+        in_arm: false,
     };
     body.walk(&def.code, &start, data);
     body.captures.retain(|c| !c.at.loops.is_empty());
@@ -441,6 +492,77 @@ impl Body<'_> {
             .map(|(t, _, _)| *t)
     }
 
+    /// `@FR-L-CapName` — The line where a choice may hand out the closure `x` holds, which another
+    /// closure captured: `x`, a second name of its closure, or a call that may answer it, is an arm
+    /// of a branch, or it is given to a name that a condition gives another function.  A
+    /// parameter's closure is the caller's, and one without captures belongs to nobody.
+    fn chosen_after_capture(&self, x: u16, vars: &Function, data: &Data) -> Option<u32> {
+        if vars.is_argument(x) || !self.owns_captures(x, vars, &mut HashSet::default()) {
+            return None;
+        }
+        let mut held: HashSet<u16> = HashSet::default();
+        held.insert(x);
+        loop {
+            let before = held.len();
+            for (t, rhs, _) in &self.sets {
+                if matches!(rhs.unspan(), Value::Var(y) if held.contains(y)) {
+                    held.insert(*t);
+                }
+            }
+            if held.len() == before {
+                break;
+            }
+        }
+        let arm = self.choices.iter().find(|(choice, _)| {
+            let Value::If(_, then, other) = choice else {
+                return false;
+            };
+            hands_out(then, &held, vars, data) || hands_out(other, &held, vars, data)
+        });
+        let name = || {
+            held.iter()
+                .filter(|t| **t != x && !made_here(vars, **t))
+                .filter_map(|t| {
+                    let binds: Vec<_> = self.binds(*t).collect();
+                    let mixed = binds.len() > 1 && binds.iter().any(|(_, _, at)| at.in_arm);
+                    binds
+                        .iter()
+                        .find(|(_, rhs, _)| {
+                            mixed && matches!(rhs.unspan(), Value::Var(y) if held.contains(y))
+                        })
+                        .map(|(_, _, at)| at.line)
+                })
+                .min()
+        };
+        arm.map(|(_, at)| at.line).or_else(name)
+    }
+
+    /// May `x` hold a closure that captured something?
+    fn owns_captures(&self, x: u16, vars: &Function, seen: &mut HashSet<u16>) -> bool {
+        if vars.is_argument(x) {
+            return false;
+        }
+        if !seen.insert(x) {
+            return false;
+        }
+        let mut leaves: Vec<&Value> = self.binds(x).map(|(_, rhs, _)| rhs).collect();
+        while let Some(leaf) = leaves.pop() {
+            match leaf.unspan() {
+                Value::If(_, then, other) => leaves.extend([&**other, &**then]),
+                Value::Block(b) => leaves.extend(b.operators.last()),
+                Value::Insert(ops) => leaves.extend(ops.last()),
+                Value::FnRef(_, u16::MAX, _) | Value::Int(_) | Value::Null => {}
+                Value::Var(y) => {
+                    if self.owns_captures(*y, vars, seen) {
+                        return true;
+                    }
+                }
+                _ => return true,
+            }
+        }
+        false
+    }
+
     /// The first assignment that gives `c.x` another closure once `c` captured it: one the text
     /// writes after the capture, or one a loop comes back to while the name lives on around it.
     fn rebound_after(&self, c: &Capture, vars: &Function) -> Option<&At> {
@@ -539,6 +661,30 @@ fn second_closures(
     out
 }
 
+/// What a choice that hands out the captured closure of `x` is told (`@FR-L-CapName`), the line of
+/// the capture included: that may stand further down than the choice.
+fn chosen_refusal(
+    body: &Body,
+    c: &Capture,
+    x: &str,
+    vars: &Function,
+    spelled: &dyn Fn(u16) -> String,
+) -> String {
+    let made = c.at.line;
+    let holder = body
+        .named_holder(c.record, vars)
+        .filter(|h| *h != c.x)
+        .map_or_else(
+            || format!("the closure made on line {made}"),
+            |h| format!("the closure in `{}`, made on line {made},", spelled(h)),
+        );
+    format!(
+        "`{x}` cannot be handed out by a choice: {holder} captured the closure it holds. Make the \
+         choice inside a closure that calls it \
+         (`fn(…) {{ if … {{ … }} else {{ {x}(…) }} }}`)"
+    )
+}
+
 /// `@FR-L-CapOnce` — the refusals of definition `d_nr`: each closure a chain of closures holds
 /// has one name, so which record releases it is read off the text.
 pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
@@ -555,6 +701,7 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
     let start = At {
         loops: Vec::new(),
         line: def.position.line,
+        in_arm: false,
     };
     body.walk(&def.code, &start, data);
     let spelled = |v: u16| {
@@ -562,6 +709,8 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
         name.split('#').next().unwrap_or(name).to_string()
     };
     let mixed_too = !crate::env_once!(std::env::var_os("LOFT_NO_MIXED_CLOSURE_REFUSAL").is_some());
+    let chosen_too =
+        !crate::env_once!(std::env::var_os("LOFT_NO_CHOSEN_CAPTURE_REFUSAL").is_some());
     let mut told: HashSet<(u16, u32)> = HashSet::default();
     let mut out = Vec::new();
     let mut refuse = |x: u16, line: u32, message: String| {
@@ -573,6 +722,7 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
             });
         }
     };
+    let mut mixed = false;
     for c in &body.captures {
         if made_here(vars, c.x) {
             continue;
@@ -603,6 +753,7 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
                     || "this closure".to_string(),
                     |h| format!("the closure in `{}`", spelled(h)),
                 );
+            mixed = true;
             let why = mixed_origin(&x, line, origin, &spelled);
             refuse(
                 c.x,
@@ -612,6 +763,13 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
         }
         for (g, line, message) in second_closures(&body, c.record, &x, vars, &spelled) {
             refuse(g, line, message);
+        }
+        // A closure over a name a choice gave is refused already, and captures every arm of it.
+        if chosen_too
+            && !mixed
+            && let Some(line) = body.chosen_after_capture(c.x, vars, data)
+        {
+            refuse(c.x, line, chosen_refusal(&body, c, &x, vars, &spelled));
         }
     }
     out

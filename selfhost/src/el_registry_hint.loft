@@ -6,6 +6,7 @@
 // per compilation and formatting unresolved bare function and type hints.
 
 use el;
+use el_ask_registry;
 use el_def_package;
 use lil_registry_hint;
 
@@ -15,10 +16,11 @@ fn ensure_loaded(e: el::El) {
   }
   e.reg_index_loaded = true;
   path = "{el_def_package::registry_dir()}/index.json";
-  if !exists(path) {
+  raw = el_ask_registry::index_text(e.registry.kept, path);
+  if raw == "" {
     return;
   }
-  lil_registry_hint::load_index_raw(file(path).content() ?? "", e.reg_index_fns, e.reg_index_types);
+  lil_registry_hint::load_index_raw(raw, e.reg_index_fns, e.reg_index_types);
 }
 
 pub fn resolved_libraries(e: el::El) -> vector<text> {

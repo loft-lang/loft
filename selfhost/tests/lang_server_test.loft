@@ -528,18 +528,20 @@ fn test_lines_become_a_function() {
 
 // ── Tags ──
 
-const TAGS = "index/tags.json|{{\"@F1\":[{{\"file\":\"a.md\",\"line\":1,\"context\":\"@F1\"}}],\"@GH5\":[{{\"file\":\"a.md\",\"line\":2,\"context\":\"@GH5\"}}],\"@P99\":[{{\"file\":\"z\",\"line\":1,\"context\":\"@P99 <!--noindex-->\"}}],\"broken\":[{{\"tag\":\"@P99\",\"refs\":[\"z:1\"]}}]}}";
 const FEATURES = "index/features.json|[{{\"number\":1,\"title\":\"Keyed collections\",\"kind\":\"feature\",\"body\":\"Look up records by key.\\n\"}}]";
 
 fn test_a_tag_is_known_and_linked() {
   if !shell() { return; }
-  t = talk([TAGS, FEATURES]);
-  opens(t, BUF, "// @F1 and @P99 and @P42 <!--noindex-->\n// @F\nfn main() {{\n  print(\"hi\")\n}}\n");
+  p42 = "@" + "P42";
+  p99 = "@" + "P99";
+  tags = "index/tags.json|{{\"@F1\":[{{\"file\":\"a.md\",\"line\":1,\"context\":\"@F1\"}}],\"@GH5\":[{{\"file\":\"a.md\",\"line\":2,\"context\":\"@GH5\"}}],\"{p99}\":[{{\"file\":\"z\",\"line\":1,\"context\":\"{p99} <!--noindex-->\"}}],\"broken\":[{{\"tag\":\"{p99}\",\"refs\":[\"z:1\"]}}]}}";
+  t = talk([tags, FEATURES]);
+  opens(t, BUF, "// @F1 and {p99} and {p42} <!--noindex-->\n// @F\nfn main() {{\n  print(\"hi\")\n}}\n");
   over = asks_at(t, "hover", BUF, 0, 4);
   links = asks(t, "textDocument/documentLink", "{{{document(BUF)}}}");
   offer = asks_at(t, "completion", BUF, 1, 5);
   before = asks_at(t, "hover", BUF, 0, 21);
-  meanwhile(t, "sleep 1; printf '{{\"@F1\":[{{\"file\":\"a.md\",\"line\":1,\"context\":\"@F1\"}}],\"@P42\":[{{\"file\":\"P.md\",\"line\":3,\"context\":\"@P42 a bug\"}}]}}' > index/tags.json");
+  meanwhile(t, "sleep 1; printf '{{\"@F1\":[{{\"file\":\"a.md\",\"line\":1,\"context\":\"@F1\"}}],\"{p42}\":[{{\"file\":\"P.md\",\"line\":3,\"context\":\"{p42} a bug\"}}]}}' > index/tags.json");
   after = asks_at(t, "hover", BUF, 0, 21);
   h = heard(t);
   has(result(h, over), "@F1");
@@ -548,8 +550,8 @@ fn test_a_tag_is_known_and_linked() {
   assert(each(result(h, links), "target").contains("https://github.com/loft-lang/features/issues/1"), result(h, links));
   assert(each(result(h, offer), "label").contains("@F1"), result(h, offer));
   assert(result(h, before) == "null", result(h, before));
-  has(result(h, after), "@P42");
+  has(result(h, after), p42);
   told = json_parse(findings(h, BUF)[0]!);
   broken = [for i in 0..told.len() if told.item(i).field("source").as_text() == "loft-tag" { told.item(i).to_json() }];
-  assert(len(broken) == 1 && broken[0]!.contains("@P99") && broken[0]!.contains("\"severity\":2"), "{broken}");
+  assert(len(broken) == 1 && broken[0]!.contains(p99) && broken[0]!.contains("\"severity\":2"), "{broken}");
 }

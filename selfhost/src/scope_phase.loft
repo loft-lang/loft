@@ -122,6 +122,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     lift_let_go: [],
     view_temps: view_temps_in(orig_code, orig_vars, ops),
     construction_temps: construction_temps_in(orig_code, orig_vars),
+    bound_buffers: bound_buffers_in(b, orig_code, orig_vars, ops.database),
     literal_moves: [],
     moved_local: -1,
     moved_av: -1,
@@ -1549,7 +1550,10 @@ fn literal_owning_bind(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function
   u = scope_fn::unspan(rhs);
   match u {
     NdNull => true,
-    NdVar { n: x } => x == v,
+    // loft#3344, `@FR-B-Copy` — a plain bind of another whole record the program named copies it,
+    // so the local has a store of its own after it too (`y = other ?? S { … }` is such a bind on
+    // one path and the literal on the other).
+    NdVar { n: x } => x == v || (x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x) && scope_fn::is_record(scope_fn::tp(f, x))),
     NdCall { def_nr } => {
       d = b.data.definitions[def_nr];
       d != null && (d!.name == "OpNullRefSentinel" || (d!.name.starts_with("n_") && len(d!.code) > 0 && !(d!.code[0]! is NdNull)))
@@ -1613,6 +1617,49 @@ fn view_temps_walk(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, out: vect
     NdTuplePut { inner: sub } => { view_temps_walk(sub, f, ops, out); },
     NdIf { cond: when, t: yes, f: no } => { view_temps_walk(when, f, ops, out); view_temps_walk(yes, f, ops, out); view_temps_walk(no, f, ops, out); },
     NdIter { create: made, next: walked, init: start } => { view_temps_walk(made, f, ops, out); view_temps_walk(walked, f, ops, out); view_temps_walk(start, f, ops, out); },
+    _ => {}
+  }
+}
+
+// Per local, the buffers of the literals any of its assignments takes — see `Scopes.bound_buffers`.
+fn bound_buffers_in(b: ir::Bundle, code: ir::Node, f: ir::Function, database: integer) -> vector<scope_scan::VarList> {
+  out: vector<scope_scan::VarList> = [];
+  bound_buffers_walk(b, code, f, database, out);
+  out
+}
+
+fn bound_buffers_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, database: integer, out: vector<scope_scan::VarList>) {
+  match n { NdSpan { inner } => { bound_buffers_walk(b, inner, f, database, out); return; }, _ => {} }
+  match n {
+    NdSet { var: v, inner } => {
+      buffers: vector<integer> = [];
+      scope_capture_builds::adopted_work_refs(b, inner, f, database, buffers);
+      if len(buffers) > 0 {
+        moved = scope_inline_returns::moved_join_holders(inner, f);
+        for t in buffers {
+          if t != v && !scope_fn::has(moved, t) {
+            scope_scan::list_add(out, v, t);
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdCall { args: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdCallRef { args: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { bound_buffers_walk(b, kid, f, database, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { bound_buffers_walk(b, kid, f, database, out); },
+    NdInsert { items: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdTuple { items: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdParallel { arms: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdSet { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdReturn { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdDrop { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdYield { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdTuplePut { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdIf { cond: when, t: yes, f: no } => { bound_buffers_walk(b, when, f, database, out); bound_buffers_walk(b, yes, f, database, out); bound_buffers_walk(b, no, f, database, out); },
+    NdIter { create: made, next: walked, init: start } => { bound_buffers_walk(b, made, f, database, out); bound_buffers_walk(b, walked, f, database, out); bound_buffers_walk(b, start, f, database, out); },
     _ => {}
   }
 }

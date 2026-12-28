@@ -40,6 +40,7 @@ use el_ex_place;
 use el_place_node;
 use el_ex_into;
 use el_ex_substitute;
+use el_ex_elsewhere;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a
@@ -352,6 +353,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   if cpd >= 0 {
     rec = e.closure_var;
     pd = cpd;
+  } else if rec < 0 && in_captured_record(e, holder) {
+    rec = e.closure_var;
   }
   if !e.first_pass && (rec < 0 || pd < 0 || (el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE)) {
     hk = match el_ir::unspan(holder) { NdCall { def_nr } => el::def(e, def_nr).name, NdVar { n: _ } => "a local", NdNull => "no holder", _ => "a value" };
@@ -876,7 +879,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     // (`parse_append_vector`'s staging into a `__ref_N`, a second-pass work ref): a scalar's or a
     // text's value held there, the append pushing the hold.  Any other item is not carried.
     // (So is one a closure answers that may read the record it captured.)
-    by_closure = !e.first_pass && el_ex_literal::calls_function_value(x.code) && value_reaches(vars, rec, param: true);
+    // (A record item is not held: the whole list is built apart below, its items in source order.)
+    by_closure = !e.first_pass && (el_ex_call::scalar(el_types::base(inner)) || el_types::base(inner) is TyText) && el_ex_literal::calls_function_value(x.code) && el_ex_elsewhere::value_reaches(vars, rec, param: true);
     if by_closure || el_ex_object::hands_to_call(e, x.code, rec) {
       // (A record item is held in a `__ref_p2_N` of its record, copied into the element from there.)
       hsr = if x.tp is TyOptional { -1 } else { struct_ref(e, el_types::base(x.tp)) };
@@ -1026,6 +1030,27 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // (`build_vector_list`'s `vector_of`, there being no field-known one), which registers it.
   if !e.first_pass && len(items) > 0 && keyed_kind(el_types::base(p.tp)) {
     el_ex_literal::vector_of(e, inner);
+  }
+  // `@FR-E-Asgn-Compound`: a call that may write this list under another name runs before its
+  // first element is made — its values taken ahead, or the list built apart and appended whole.
+  // (A keyed list has only the first: its items find their place one by one.)
+  into_keyed = keyed_kind(el_types::base(p.tp));
+  if !e.first_pass && elm >= 0 && (into_keyed || el_types::base(p.tp) is TyVector) && el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, ls) {
+    ahead = if replaces || len(kpend_at) > 0 { null } else { el_ex_elsewhere::stage_values(e, vars, rec, elm, ls) };
+    if ahead != null {
+      ls = ahead!;
+    } else if !into_keyed {
+      whole = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
+      wrow = el_ex_vector::append_row(e, inner);
+      if wrow < 0 {
+        el::refuse(e, "a field append built apart of this element type: {type_kind(inner)}");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      wtmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
+      el_vars::set_skip_free(vars, wtmp, "own_buf_field");
+      el_vars::mark_inline(vars, wtmp, "own_buf_field");
+      return ex(ir::NdInsert { items: [el_ir::v_set(wtmp, whole.code), el::cl(e, "OpAppendVector", [p.code, ir::NdVar { n: wtmp }, ir::NdInt { n: wrow }])] }, ir::TyVoid);
+    }
   }
   final_ls: vector<ir::Node> = if len(kpend_at) > 0 {
     stage_keyed_field_items(e, vars, local, rec, pos, p.code, len(items), ls, kpend_at, kpend_flat, kpend_ends, r, elm, pkt, fnr, kstage_len)
@@ -1715,6 +1740,14 @@ fn holder_root_var(e: el::El, n: ir::Node) -> integer {
   }
 }
 
+// Is the record `n` a field, at any depth, of a record the closure captured (`o.b` of `o`)?
+fn in_captured_record(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) == 3 && (el_ex_closure::capture_record_at(e, args[0]!) >= 0 || in_captured_record(e, args[0]!)),
+    _ => false
+  }
+}
+
 pub fn resolve_field_owner_def(e: el::El, vars: el_vars::Vars, place: ir::Node, holder: ir::Node) -> integer {
   pd = el_ex_place::record_place_def(e, vars, holder);
   if pd < 0 {
@@ -1816,25 +1849,6 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
     return ex(ir::NdInsert { items: [kguard, kset] }, ir::TyVoid);
   }
   ex(kset, ir::TyVoid)
-}
-
-// `closure_may_reach`: may a function value called here reach what the local `root` holds?  A
-// closure of this function that captured it does, or one that captured what `root` views; the
-// caller of a parameter may have captured its argument (`param`).  Asked for a WRITE, `param` is
-// false: keeping the old value there copies the whole vector on every `items += [f(x)]`.
-fn value_reaches(vars: el_vars::Vars, root: integer, param: boolean) -> boolean {
-  if root < 0 {
-    return false;
-  }
-  if vars.captured.contains(root) || (param && vars.vars[root].argument) {
-    return true;
-  }
-  for d in el_types::deps(el_vars::tp(vars, root)) {
-    if d >= 0 && d < len(vars.vars) && !starts_with(el_vars::label(vars, d), "__") {
-      return true;
-    }
-  }
-  false
 }
 
 // Is `f` what a call through a function value calls: a local, or an expression?
@@ -1990,14 +2004,14 @@ pub fn built_apart(e: el::El, vars: el_vars::Vars, op: text, p: Ex, rhs: integer
     return false;
   }
   if op == "+=" && e.p.nodes[rhs] is SVecLit {
-    return gives_to_a_writer(e, rhs, el_vars::name_of(vars, root)) || (value_reaches(vars, root, param: false) && calls_value(e, vars, rhs));
+    return gives_to_a_writer(e, rhs, el_vars::name_of(vars, root)) || (el_ex_elsewhere::value_reaches(vars, root, param: false) && calls_value(e, vars, rhs));
   }
   if op != "=" {
     return false;
   }
   match e.p.nodes[rhs] {
     SBin { op: cop } => cop == "+" && paren_value(e, rhs, inside: true) >= 0 && gives_to_a_call(e, vars, rhs),
-    SComprehension => value_reaches(vars, root, param: true) && calls_value(e, vars, rhs),
+    SComprehension => el_ex_elsewhere::value_reaches(vars, root, param: true) && calls_value(e, vars, rhs),
     _ => false
   }
 }

@@ -115,6 +115,11 @@ record tail's copy into the return buffer whenever the function's whole last STA
 the buffer local — with it off (`Parser::delivered_leaf_reads`), only a delivered leaf that
 reads it declines, so a tail after an early `return` of that local is copied into the buffer.
 The bisect step for a nullable-record function that answers an empty record from its tail.
+**`LOFT_NO_TEXT_APPEND=1`** (`@FR-H-TextAppend`, the scope pass, BOTH backends) spells every
+`o.s += t` as a read of the whole field, the appends and a write back, instead of writing `t`
+behind the text the field holds (`OpSetTextAppend`).  The first bisect step for a wrong text
+after such an append; with it a text built by n appends copies O(n²) bytes.
+
 **`LOFT_NO_EXIT_RECORD=1`** (`(R-ExitVector)`'s record clause, the scope pass right after it,
 BOTH backends) keeps a local RECORD returned inside the exit literal (`lb = ListBox { … };
 Panel { list: lb, … }`) in a store of its own, deep-copied into the return buffer's field —

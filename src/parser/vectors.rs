@@ -2006,6 +2006,9 @@ impl Parser {
             // record it holds is a run-time fact.
             fn_lambdas.insert(name.clone(), outer_vars.fn_lambda_of(v).unwrap_or(u32::MAX));
         }
+        let held = self.held_by_captures(&ctx, outer_vars);
+        let saved_held = std::mem::replace(&mut self.capture_held, held);
+        self.capture_held_saved.push(saved_held);
         let saved_fn = std::mem::replace(&mut self.capture_fn_lambda, fn_lambdas);
         self.capture_fn_lambda_saved.push(saved_fn);
         (
@@ -2116,10 +2119,27 @@ or build a local and use that."
             if v_nr == u16::MAX {
                 continue;
             }
+            let at = *self.data.def(lambda).position();
+            // `@FR-L-CapLink` (loft#3279) — so is the name of a function.
+            if matches!(self.vars.tp(v_nr).base(), Type::Function(..)) {
+                let cure = if self.vars.is_argument(v_nr) {
+                    format!("give it a name of its own outside (`{name}2 = choose();`)")
+                } else {
+                    format!("write it outside (`{name} = choose();`)")
+                };
+                diagnostic_at!(
+                    self.lexer,
+                    &at,
+                    Level::Error,
+                    "Cannot give '{name}' another function from a closure — a closure captures a \
+function BY VALUE, so '{name}' would keep the one it holds. Let the closure answer the function and \
+{cure}, or keep the function in a field of a struct"
+                );
+                continue;
+            }
             let Type::RefVar(inner) = self.vars.tp(v_nr).base().clone() else {
                 continue;
             };
-            let at = *self.data.def(lambda).position();
             if matches!(inner.base(), Type::Function(..)) {
                 diagnostic_at!(
                     self.lexer,
@@ -2303,6 +2323,7 @@ that variable, field or element by its own name"
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
+            self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
             self.captured_names = outer_captured;
             return Type::Unknown(0);
@@ -2452,6 +2473,7 @@ that variable, field or element by its own name"
         // Reference captures vs inline-bytes for everything else).
         // The collect helper accepts a missing closure_record and
         // takes the lambda's capture list instead.
+        self.hand_out_held_defaults(d_nr, outer_context, &outer_vars);
         self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(
@@ -2512,6 +2534,7 @@ that variable, field or element by its own name"
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
+        self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
@@ -2847,6 +2870,7 @@ that variable, field or element by its own name"
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
+            self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
             self.captured_names = outer_captured;
             return Type::Unknown(0);
@@ -3006,6 +3030,7 @@ that variable, field or element by its own name"
         // Reference captures vs inline-bytes for everything else).
         // The collect helper accepts a missing closure_record and
         // takes the lambda's capture list instead.
+        self.hand_out_held_defaults(d_nr, outer_context, &outer_vars);
         self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(
@@ -3066,6 +3091,7 @@ that variable, field or element by its own name"
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
+        self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
@@ -3261,7 +3287,7 @@ that variable, field or element by its own name"
                 // `@FR-L-CapScalar` — a value struct held inline is a copy the record owns, not a
                 // store it shares: the variable stays its frame's own (`Parser::capture_storage`).
                 let attr_tp = self.data.attr_type(closure_rec_d, aid);
-                let inline_copy = self.inline_value_capture(&attr_tp);
+                let inline_copy = self.data.inline_value_capture(&attr_tp);
                 let inline_nullable = match attr_tp.base() {
                     Type::Enum(syn, true, _) if inline_copy => Some(*syn),
                     _ => None,
@@ -6066,9 +6092,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // round of an enclosing loop builds one per round.
         // A combinator's fill holds its callback beside the snapshot (`map`/`filter`, loft#2658).
         let snapshot = match fill.unspan() {
-            Value::Set(s, _) if self.vars.name(*s).contains("hash_scratch") => Some(*s),
+            Value::Set(s, _) if self.vars.label(*s).contains("hash_scratch") => Some(*s),
             Value::Insert(ops) => ops.iter().find_map(|op| match op.unspan() {
-                Value::Set(s, _) if self.vars.name(*s).contains("hash_scratch") => Some(*s),
+                Value::Set(s, _) if self.vars.label(*s).contains("hash_scratch") => Some(*s),
                 _ => None,
             }),
             _ => None,
@@ -6406,6 +6432,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // So does a literal at the head of a `+` chain into a field when a later operand gives
         // something to a call (`b.ints = [7] + rd(b)`): that operand is read after this build,
         // and the callee reads the field through what it is given (`@FR-E-Asgn`, loft#2996).
+        // An element whose own field values make the calls that may change the list is staged:
+        // the values are taken, in source order, before the first element is made.
+        let named_elsewhere = !self.first_pass
+            && self.written_by_another_name(vec, val, is_var, is_field, &in_t, &res);
+        self.stage_before_elements = named_elsewhere && !self.assign_replaces && {
+            let root = if is_field {
+                self.literal_dest_root(val)
+            } else {
+                Some(vec)
+            };
+            self.staging_takes_every_call(elm, root, &res)
+        };
         if !self.first_pass
             && !keyed_dest
             && ((is_field && self.chain_gives_to_a_call())
@@ -6430,8 +6468,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     val,
                     is_field,
                     &res.iter().collect::<Vec<_>>(),
-                ))
+                )
+                || (named_elsewhere && !self.stage_before_elements))
         {
+            self.stage_before_elements = false;
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
             let out = self.create_unique("vec", &out_tp);
             self.vars.defined(out);
@@ -6460,7 +6500,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         // A literal that READS its destination reads what the destination held when the
         // statement began (`I-Comp`, @FR-O-Detach) — take the snapshot before the build.
-        let snapshot = {
+        // (Values taken before the first element read it as it stands: no copy of it is kept.)
+        let snapshot = if self.stage_before_elements {
+            None
+        } else {
             let mut parts: Vec<&mut Value> = res.iter_mut().collect();
             self.snapshot_read_destination(vec, val, is_var, is_field, &in_t, &mut parts, true)
         };
@@ -7628,6 +7671,100 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// `@FR-E-Asgn-Compound` — may a call in `parts` change the collection `dest` through a name
+    /// this function does not see: the caller's closure behind a function value, or another
+    /// argument that holds the same collection?  An element made in its place before such a call
+    /// is written into a block the collection has left.  Only a destination the caller can reach (an
+    /// argument, a capture, a view) has another name, and only an element that is a record of its
+    /// own is made first: a number or a text is evaluated before it is pushed.
+    fn written_by_another_name(
+        &self,
+        vec: u16,
+        dest: &Value,
+        is_var: bool,
+        is_field: bool,
+        in_t: &Type,
+        parts: &[Value],
+    ) -> bool {
+        if crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_)) {
+            return false;
+        }
+        let root = if is_field {
+            self.literal_dest_root(dest)
+        } else {
+            (is_var && vec != u16::MAX).then_some(vec)
+        };
+        let Some(root) = root.filter(|r| self.closure_may_reach(*r, true)) else {
+            return false;
+        };
+        let goals = [
+            Type::Vector(Box::new(in_t.clone()), Deps::none()),
+            in_t.clone(),
+        ];
+        // What reaches the same collection: a function value, whose captures no type shows, or a
+        // value whose type can hold it.  A local that owns its value holds one of its own.
+        let may_name_it = |a: &Value, tp: &Type| {
+            matches!(tp.base(), Type::Function(..))
+                || (a
+                    .base_var()
+                    .is_none_or(|v| v == root || self.closure_may_reach(v, true))
+                    && crate::data::type_may_hold(&self.data, tp, &goals))
+        };
+        parts.iter().any(|part| {
+            part.any_node(&mut |n| match n {
+                Value::CallRef(..) => true,
+                Value::Call(d, args) => {
+                    let def = self.data.def(*d);
+                    let params = def.attributes();
+                    !def.name().starts_with("Op")
+                        && def.purity != crate::data::Purity::Pure
+                        && args
+                            .iter()
+                            .zip(params)
+                            .any(|(a, p)| !p.value_const && !p.hidden && may_name_it(a, &p.typedef))
+                }
+                _ => false,
+            })
+        })
+    }
+
+    /// Does staging the scalar and text values of `parts` (`stage_append_fields`) take every
+    /// program call they make, and every read of the destination's `root`, ahead of the first
+    /// element?  Not where a record or a list value makes one, or a part is built outside the
+    /// element: those lists are built apart.
+    fn staging_takes_every_call(&self, elm: u16, root: Option<u16>, parts: &[Value]) -> bool {
+        let waits = |v: &Value| {
+            v.any_node(&mut |n| match n {
+                Value::CallRef(..) => true,
+                Value::Var(x) => root == Some(*x),
+                Value::Call(d, _) => !self.data.def(*d).name().starts_with("Op"),
+                _ => false,
+            })
+        };
+        crate::keys::append_staging_enabled()
+            && parts.iter().all(|part| {
+                let Value::Insert(steps) = part else {
+                    return false;
+                };
+                steps.iter().all(|step| {
+                    let Value::Call(d, args) = step.unspan() else {
+                        return !waits(step);
+                    };
+                    let params = self.data.def(*d).attributes();
+                    self.data.def(*d).name().starts_with("Op")
+                        && args.iter().enumerate().all(|(i, a)| {
+                            !waits(a)
+                                || !a.reads_var(elm)
+                                    && params.get(i).is_some_and(|p| {
+                                        !p.constant
+                                            && (crate::data::is_scalar(&p.typedef)
+                                                || matches!(p.typedef.base(), Type::Text(_)))
+                                    })
+                        })
+                })
+            })
+    }
+
     /// The snapshot a collection build takes of a destination it READS, so its reads resolve
     /// through what the destination held when the statement began.
     ///
@@ -8575,7 +8712,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             if Self::seeds_lambda_hint(in_t)
                 || (self.data.width32() && matches!(in_t.base(), Type::Integer(s) if s.is_wide()))
             {
-                self.expected = in_t.base().clone();
+                self.expected = if declared {
+                    in_t.base().clone()
+                } else {
+                    self.sibling_function(in_t.base())
+                };
             } else if let Some(instance) = self.literal_context(in_t) {
                 // loft#2731 — a generic literal as an element builds the declared element's
                 // instance (`xs: vector<Idx<Tag>> = [Idx { n: 1 }]`).
@@ -9836,18 +9977,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // literal of several elements, one of which reads the destination, stages EVERY
         // element's values ahead of the FIRST mint, in source order — the second element's
         // read must see what the destination held before the first was filed.
-        let stage_all = !self.first_pass
-            && crate::keys::append_staging_enabled()
-            && res.len() > 1
-            && res.iter().all(|p| matches!(p, Value::Insert(_)))
-            && self.keyed_destination(vec, val)
-            && match container.unspan() {
-                Value::Var(v) => Some(*v),
-                other => {
-                    crate::use_analysis::projection_container_place(&self.data, other).map(|p| p.0)
+        // So does an append whose values call what may change the list by another name.
+        let stage_all = std::mem::take(&mut self.stage_before_elements)
+            || !self.first_pass
+                && crate::keys::append_staging_enabled()
+                && res.len() > 1
+                && res.iter().all(|p| matches!(p, Value::Insert(_)))
+                && self.keyed_destination(vec, val)
+                && match container.unspan() {
+                    Value::Var(v) => Some(*v),
+                    other => crate::use_analysis::projection_container_place(&self.data, other)
+                        .map(|p| p.0),
                 }
-            }
-            .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
+                .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
         let mut stage_at: Option<usize> = None;
         // The destination's reads end where the staged values of the elements that read it
         // end; the `=` clear goes there (P17-D10).

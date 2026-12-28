@@ -44,6 +44,7 @@ use el_dispatch;
 use el_op_def;
 use el_schema;
 use el_cell;
+use el_held_defaults;
 use el_trace;
 use el_ex_deliver;
 use el_ex_tuple;
@@ -1187,7 +1188,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // inside a method may be a method too, made under the key `fn_key` gives it.)
           dflt_key = if len(arguments) > 0 { fn_key(e, dflt_nm, [arguments[0]]) } else { "" };
           minted = !el::declares(e) && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
-          param_hoist = !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
+          param_hoist = !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || el_def_fields::reads_tuple_member(e, init!) || el_def_fields::calls_parameter(e, init!, [for fa in arguments { fa.name }]) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
           d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && len(tvars) == 0 && len(e.type_vars) == 0 && !starts_with(name, "__") && param_hoist && can_hoist {
             if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) {
               pvars = el_vars::new_vars(name, e.file);
@@ -1526,8 +1527,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   }
   for so in e.step_over {
-    if so.d == e.context && el_vars::var(vars, so.name) >= 0 {
-      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
+    if so.d == e.context && el_vars::var(vars, so.name, el_vars::Made) >= 0 {
+      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name, el_vars::Made), site: so.site }];
     }
   }
   // A short lambda whose hint names no result answers what its body does: the first pass reads
@@ -1738,8 +1739,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // closure that captures it, a whole write and its release are a local's.
     if e.first_pass && (env_variable("LOFT_NO_TUPLE_PARAM_COPY") ?? "") == "" {
       for ha in arguments {
-        hv = el_vars::var(vars, ha.name);
-        if hv < 0 || starts_with(ha.name, "__") || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 || (ha.name == "self" && e.context >= 0 && el_def_types::is_hook_key(el::def(e, e.context).name)) {
+        hv = el_vars::var(vars, ha.name, el_vars::kind_of(ha.name_made));
+        if hv < 0 || ha.name_made || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 || (ha.name == "self" && e.context >= 0 && el_def_types::is_hook_key(el::def(e, e.context).name)) {
           continue;
         }
         match ha.typedef {
@@ -1809,6 +1810,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       e.cut_bodies += [body!];
     }
     code = if too_deep_at >= 0 { ir::NdNull } else { el_cell::seed_cells(el_expressions::parse_code(e, vars, body ?? 0), seeds) };
+    el_held_defaults::check(e, vars, code);
     if !e.first_pass && !e.default && !made && body != null && too_deep_at < 0 {
       abstract_alias::check_function(e, vars, e.context, body!);
     }
@@ -2703,7 +2705,8 @@ fn promote_forward_ref_tuple_params(e: el::El, adopted: vector<integer>) {
       linked = ir::TyRefVar { inner: ir::TyReference { n: rtd, dep: [] } };
       e.b.data.definitions[d].attributes[a].typedef = [linked];
       vars = el_vars::load(el::def(e, d).variables);
-      v = el_vars::var(vars, e.b.data.definitions[d]!.attributes[a]!.name);
+      ra_def = e.b.data.definitions[d]!.attributes[a]!;
+      v = el_vars::var(vars, ra_def.name, el_vars::kind_of(ra_def.name_made));
       if v >= 0 {
         el_vars::set_type(vars, v, linked);
         e.b.data.definitions[d].variables = el_vars::stored(vars);
