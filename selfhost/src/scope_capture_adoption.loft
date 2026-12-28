@@ -28,7 +28,6 @@ use scope_phase;
 use ir_pass_tree;
 use scope_backings;
 use scope_handles;
-use scope_view_walk;
 use scope_view_places;
 use scope_closure_keep;
 use scope_pass_handover;
@@ -359,7 +358,9 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
   d = &b.data.definitions[d_nr]!;
   f = d.variables;
   code = d.code[0]!;
-  mat = scope_view_walk::collect_views_to_materialise(b, code, f, ops.disturbed, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
+  // The views the scope pass copied, as it settled them: the walk over the settled body would count
+  // the releases it holds by now as disturbances too.
+  mat = [for v in f.variables { if v.materialised { v#index } else { -1 } }];
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
   builds.stays_beside_a_leaver = ops.stays_beside;
@@ -1482,6 +1483,40 @@ pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
   for e in bound {
     if len(e.items) > 1 && (returned || len(leaving_captors(s, b, f, e.v)) > 0) {
       return true;
+    }
+  }
+  env_variable("LOFT_NO_CAPTOR_LEAVER") == null && a_name_decides_the_leaver(s, b, f, g.locals)
+}
+
+// Do the exits hand out two or more of `locals` between them, and does one of them name a fn local
+// that holds such a record on some runs only (`s2 = if p { s1 } else { outer }; s2`)?
+// Not for a build in a loop: its records coexist, and the capture's owner slot carries the store
+// from one to the next (`scope_closure_keep::kept_captures`).
+fn a_name_decides_the_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, locals: vector<integer>) -> boolean {
+  handed: vector<integer> = [];
+  for arm in returned_records_by_arm(s, b, f) {
+    for r in arm.items {
+      if scope_fn::has(locals, r) {
+        scope_scan::set_add(handed, r);
+      }
+    }
+  }
+  if len(handed) < 2 || scope_arm_release::built_in_a_loop(b, s.def_code, locals, false) {
+    return false;
+  }
+  names: vector<integer> = [];
+  sources: vector<integer> = [];
+  unused: vector<integer> = [];
+  for leaf in returned_leaves(b, s, f, sources, unused) {
+    scope_free_vars::collect_return_sources(b, s, leaf, names);
+  }
+  for v in names {
+    if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !scope_fn::fn_label(f, v).starts_with("__ret_") && scope_arm_release::captured_record(f, s.def_code, v) < 0 {
+      for r in scope_arm_release::possible_records(f, s.def_code, v) {
+        if scope_fn::has(locals, r) {
+          return true;
+        }
+      }
     }
   }
   false
