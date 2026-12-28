@@ -1581,7 +1581,7 @@ impl Parser {
                     .iter()
                     .filter(|a| !a.hidden)
                     .nth(i)
-                    .filter(|a| matches!(a.typedef, Type::RefVar(_)))
+                    .filter(|a| matches!(a.typedef.base(), Type::RefVar(_)))
                     .map(|a| a.typedef.clone())
             })
     }

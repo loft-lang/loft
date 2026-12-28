@@ -454,10 +454,10 @@ impl Scopes<'_> {
             // `@FR-L-Null` — a local whose type is `null` has one value and so no place in the frame:
             // a read of it is that value.  Read as a variable it asked for a slot that is not there,
             // which stopped the compiler at `y = null; y;`.
-            Value::Var(ov) if matches!(function.tp(*ov), Type::Null) => Value::Null,
+            Value::Var(ov) if matches!(function.tp(*ov).base(), Type::Null) => Value::Null,
             // And a bind of one keeps nothing: a branch or a block it is bound from is only run.
             Value::Set(ov, value)
-                if matches!(function.tp(*ov), Type::Null)
+                if matches!(function.tp(*ov).base(), Type::Null)
                     && matches!(value.unspan(), Value::If(..) | Value::Block(_)) =>
             {
                 self.scan(&Value::Drop(value.clone()), function, data)

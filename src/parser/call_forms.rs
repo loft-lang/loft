@@ -438,7 +438,7 @@ impl Parser {
                     }
                     return *ret_type;
                 }
-                if matches!(slot_tp, Type::Function(..))
+                if matches!(slot_tp.base(), Type::Function(..))
                     && let Some(tp) = self.try_fn_ref_call(val, name, &[], &[], &[], name_pos)
                 {
                     return tp;

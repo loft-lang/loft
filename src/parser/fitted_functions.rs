@@ -184,7 +184,7 @@ impl Parser {
         let tp = self.call_nr(&mut call, d_nr, &args, &types, true, &[], None);
         let result = self.data.def(t_nr).returned().clone();
         let mut ops = vec![call];
-        let tail = if matches!(result, Type::Void) {
+        let tail = if matches!(result.base(), Type::Void) {
             Type::Void
         } else {
             self.convert(&mut ops[0], &tp, &result);

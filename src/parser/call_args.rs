@@ -1683,7 +1683,7 @@ impl Parser {
         }
         for k in 0..actual.len() {
             if held.contains(&k)
-                || matches!(types[k], Type::Unknown(_) | Type::Never)
+                || matches!(types[k].base(), Type::Unknown(_) | Type::Never)
                 || matches!(self.data.attr_type(d_nr, k).base(), Type::RefVar(_))
                 || !default.any_node(&mut |n| matches!(n, Value::Var(v) if *v as usize == k))
             {

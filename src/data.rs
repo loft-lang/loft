@@ -18649,7 +18649,7 @@ impl Data {
             .zip('a'..='z')
             .map(|(t, n)| format!("{n}: {}", self.written_type_name(t)))
             .collect();
-        let answers = if matches!(**want_ret, Type::Void) {
+        let answers = if matches!(want_ret.base(), Type::Void) {
             String::new()
         } else {
             format!(" -> {}", self.written_type_name(want_ret))
