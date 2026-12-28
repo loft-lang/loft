@@ -33,6 +33,11 @@ struct.  A parameter cannot be written outside either: give the answer a new nam
 function, that closure read released memory.  A choice that stayed in the function was right, and is refused with the
 rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
 `return` (#3274).
+**A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
+the last closure that reads the value, and which one that is differs from run to run.  The closures read
+a value that was already released, and for a list of such values the hooks ran twice, or never.  It is an
+error now: read what the closures need into a variable of the loop first (`s = x.n;`), or make them
+after the loop (loft#3002, loft#3325).
 
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
@@ -970,6 +975,14 @@ paths (#2929).
 **A compiled program on Windows gets its arguments, variables and directory names as they were given.**  A
 character outside the machine's code page arrived as `?`, so a program could not open a file named on its command
 line, nor one beside itself when its own directory had such a name.  The interpreter was right already.
+
+**The elements of a list from a call run their `drop` when two closures share the list.**  With `x = made();`
+in an `if` and closures over `x` in two structs from outside it, the hooks never ran (loft#3325).
+
+**A value that two structs' closures share lives as long as those structs.**  `if c { x = Q { … };
+h = H { f: fn() { … x … } }; j = H { f: fn() { … x … } }; }` with `h` and `j` from outside the `if`
+released `x` at the end of the block.  The closures then read whatever took its place, and one that
+writes `x` changed that instead, with nothing said (loft#3002).
 
 **A program changed while it runs takes more of your edits.**  With `LOFT_LIVE_RELOAD=1` a function
 that got a local variable, a list or a lambda ended the running program in a panic, and so did an

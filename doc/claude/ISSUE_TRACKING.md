@@ -761,7 +761,7 @@ break the same rule open.  So before the first edit (owner):
    `Rules: L-CapOwn, H-FreeTwice`, the main rule first.  `Rules: none`: no rule states the behaviour,
    so one may be missing.  `Rules: not applicable`: no language behaviour (CI, tools, speed).
 2. **Read the set**, the issues under that rule, open and cured:
-   `gh issue list --state all --search '"L-CapOwn" in:title,body,comments'`.
+   `gh api 'search/issues?q=repo:loft-lang/loft+"L-CapOwn"&per_page=100' --jq '.items[]|"#\(.number) \(.state) \(.title)"'`.
 3. **Find the place where the rule should hold** (`python3 scripts/rule_tags.py sites <rule>`) and
    cure it there, not where the symptom shows.  A set with two causes gets two cures.
 4. **Say in the offer and the commit** which issues of the set the cure closes, which not, and why.
