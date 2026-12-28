@@ -52,8 +52,8 @@ identity test `OpDistinctStore(__own_x, x)` at a witnessed local's rebind to nul
 of itself (`cur = cur.next`: by default a null test decides), of a declared parameter
 (`s = c[5]`) and of a local no value of `x` flows into (`x = o.f`; both by default a plain
 release) — `scopes/scan_set.rs`.
-**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement as no choice
-(`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
+**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement, or before the release of
+an operand's temporary (`(f(mk()) ?? d).r`), as no choice (`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
 the list it came from after `e` is written, and its store is released twice
 (`loft-suite/rules/heap/H-FreeTwice/a-part-of-a-defaulted-list-outlives-the-list.loft`).
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that

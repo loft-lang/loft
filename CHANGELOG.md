@@ -880,9 +880,14 @@ with `yield f(x)`, called `f` twice for every item where `f` may answer `null` a
 **A function that hands on an absent list element answers `null` alone.**  Called through a function
 value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller release the list.
 
-**A field of a `??` stays readable through the local that took it.**  In `o = x.r; if a { o = (may(k) ?? mk(7)).r; }
-else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was made
-next (#3276).
+**A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
+mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was
+made next.  And in `if c { w = (may(k) ?? mk(7)).r; }` or a loop's body, the value's `operator drop` ran at the end of
+the function; it now runs at the end of the block `w` lives in, as it does for `w = mk(7).r` (#3276).
+
+**A field of a value chosen by an `if`, a `match` or a `??` is copied into a local that other branches bind too.**
+`o = v[0]!; if c { o = (if d { mk(1) } else { mk(2) }).r; }`, with `v[0]` written before `o` is read, stopped with
+"a store was freed twice"; so did a field two deep of a call's answer, `o = mk(1).x.r` (#3286).
 
 **A list from a generic is released once, in whichever arm it stands.**  `v = if c { two(7) } else { [1] }`,
 where the generic `two<T>` answers a list, never released it; as an arm of a `match` beside a literal it was
