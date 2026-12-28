@@ -1420,6 +1420,27 @@ impl Parser {
         }
     }
 
+    /// Where in a stored tuple of `elems` its first member's first leaf lies: in
+    /// `((text, integer), integer)` that is the text, behind the integer beside it
+    /// (`@FR-T-Record`).
+    pub(crate) fn first_leaf_offset(&mut self, elems: &[Type]) -> u16 {
+        let tuple = self.data.tuple_def(&mut self.lexer, elems);
+        let first = crate::data::stored_tuple_offsets_for_def(
+            &self.data,
+            &self.database,
+            tuple,
+            elems.len(),
+        )
+        .map_or_else(
+            || crate::data::element_stack_offsets(elems)[0] as u16,
+            |offsets| offsets[0],
+        );
+        match elems[0].base() {
+            Type::Tuple(inner) if !inner.is_empty() => first + self.first_leaf_offset(inner),
+            _ => first,
+        }
+    }
+
     /// Plan-06 phase 4d: emit the per-element OpSet* sequence for a
     /// tuple struct field's value.  Recurses for nested Tuple element
     /// types so `((1, 2), (3, 4))` written into a `((int, int), (int,
@@ -1469,6 +1490,10 @@ impl Parser {
                 .map(|x| x as u16)
                 .collect()
         });
+        let val_code = match self.record_of_unbox(&val_code, tuple_d_nr) {
+            Some(record) => record.clone(),
+            None => val_code,
+        };
         if let Value::Tuple(values) = val_code {
             // Literal tuple value — recurse element-wise so nested
             // tuple elements flatten into per-leaf OpSet* calls.
@@ -1514,6 +1539,7 @@ impl Parser {
                 Value::Call(d_nr, _) => Some(self.data.def(*d_nr).returned().clone()),
                 Value::Var(v) => Some(self.vars.tp(*v).clone()),
                 Value::Block(bl) => Some(bl.result.clone()),
+                Value::If(..) => self.record_answered(&val_code),
                 _ => None,
             };
             // `.base()` — a nullable stored tuple is the same record (`@FR-N-Shape`).
@@ -1532,7 +1558,19 @@ impl Parser {
                     Value::Int(inner_kt),
                 ],
             );
-            return vec![self.cl("OpCopyRecord", &[val_code, field_ref, Value::Int(inner_kt)])];
+            // The store of a call's answer goes with the copy, its hooks to the place.
+            #[cfg(not(feature = "wasm"))]
+            let free = if self.call_gives_away_its_store(&val_code) {
+                i32::from(crate::keys::COPY_FREE_SOURCE)
+            } else {
+                0
+            };
+            #[cfg(feature = "wasm")]
+            let free = 0;
+            return vec![self.cl(
+                "OpCopyRecord",
+                &[val_code, field_ref, Value::Int(inner_kt | free)],
+            )];
         }
         // Non-literal source: stash to a work-ref Tuple local, then
         // read each element via `Value::TupleGet`.  A tuple VARIABLE is read in place: it

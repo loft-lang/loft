@@ -247,6 +247,53 @@ pub(super) fn tuple_claimants_in(
     out
 }
 
+/// `@FR-O-Owner` — a tuple bound more than once whose record member EVERY bind mints owns that
+/// member on every path, whatever its type says: that type names the backing of the bind parsed
+/// last, which each bind hands over (`tuple_call_mints`).  Read as a borrow of it, `kept = (L {
+/// … }, 0); for … { if c { kept = m; } }` released the record at no exit (loft#3343).
+/// `LOFT_NO_REBOUND_TUPLE_OWNS=1` keeps the type.
+pub(super) fn settle_rebound_tuples(code: &Value, function: &mut Function, data: &Data) {
+    if crate::keys::env_set("LOFT_NO_REBOUND_TUPLE_OWNS") {
+        return;
+    }
+    let mut binds: HashMap<u16, (usize, HashMap<u16, usize>)> = HashMap::default();
+    code.walk(&mut |n| {
+        if let Value::Set(t, rhs) = n
+            && !function.is_argument(*t)
+            && let Type::Tuple(elems) = function.tp(*t).base()
+            && elems.iter().any(|e| record_with_deps(e))
+        {
+            let (count, minted) = binds.entry(*t).or_default();
+            *count += 1;
+            for (idx, claim) in tuple_call_mints(rhs, function, data).unwrap_or_default() {
+                if claim.is_some() {
+                    *minted.entry(idx).or_default() += 1;
+                }
+            }
+        }
+    });
+    for (t, (count, minted)) in binds {
+        let Type::Tuple(mut elems) = function.tp(t).base().clone() else {
+            continue;
+        };
+        let mut settled = false;
+        for (idx, e) in elems.iter_mut().enumerate() {
+            if count > 1 && minted.get(&(idx as u16)) == Some(&count) && record_with_deps(e) {
+                *e = e.without_deps();
+                settled = true;
+            }
+        }
+        if settled {
+            function.set_type(t, Type::Tuple(elems));
+        }
+    }
+}
+
+/// Is `tp` a record that names what it borrows from?
+fn record_with_deps(tp: &Type) -> bool {
+    matches!(tp.base(), Type::Reference(_, d) | Type::Enum(_, true, d) if !d.is_empty())
+}
+
 /// loft#1511 — the elements of a tuple-literal RHS that are MINTED by their own initializing
 /// call: element index → the call's hidden return buffer (`None` for a bufferless mint, e.g.
 /// a nullable return).  A tuple a generator's advance produces is minted whole (`(G-Own)`).  `Some(map)` whenever the RHS is a tuple literal (so a reassignment
@@ -275,9 +322,7 @@ pub(super) fn tuple_call_mints(
     {
         return Some((0..elems.len() as u16).map(|i| (i, None)).collect());
     }
-    let Value::Tuple(members) = rhs.unspan() else {
-        return None;
-    };
+    let members = literal_members(rhs)?;
     let mut out = HashMap::default();
     for (idx, m) in members.iter().enumerate() {
         if let Some(claim) = member_mint(m, function, data) {
@@ -285,6 +330,19 @@ pub(super) fn tuple_call_mints(
         }
     }
     Some(out)
+}
+
+/// The members of the tuple literal `rhs` is, or ends in as a block: `r = { x = 1; (L { n: x },
+/// 5) }` hands its record over as `r = (L { n: 1 }, 5)` does (`@FR-H-FreeTwice`).
+/// `LOFT_NO_BLOCK_TUPLE_MINT=1` reads the bare literal alone.
+fn literal_members(rhs: &Value) -> Option<&[Value]> {
+    match rhs.unspan() {
+        Value::Tuple(members) => Some(members),
+        Value::Block(b) if !crate::keys::env_set("LOFT_NO_BLOCK_TUPLE_MINT") => {
+            b.operators.last().and_then(literal_members)
+        }
+        _ => None,
+    }
 }
 
 /// loft#1645 — [`tuple_call_mints`] for a value BRANCH whose every tail is a tuple literal
