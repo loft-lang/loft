@@ -105,7 +105,10 @@ use sha2::{Digest, Sha256};
 ///
 /// 24 — a program manifest names what decided its releases (`rlsd`, loft#3173): one without the
 /// line would answer after the lock has changed.
-const CACHE_FORMAT_VERSION: u8 = 24;
+///
+/// 25 — `Variable` carries `nullable_buffer` (loft#3310): a warm load without it wrote a format's
+/// parts into an absent text, which made a text of the value alone.
+const CACHE_FORMAT_VERSION: u8 = 25;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

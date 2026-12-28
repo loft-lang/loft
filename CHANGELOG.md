@@ -762,6 +762,21 @@ release refuses it and says so, rather than reading it wrong.
 copy of it and wrote it back, so a text built from many small additions took longer for each one.  It
 now writes the addition behind the text that is there, on every way of running (#3297).
 
+**A `+=` writes the place you named.**  In `rows[i].name += f(i)`, where `f` moves `i`, the text went
+to the row `i` named afterwards; a list of records added or assigned that way was lost.  The place
+is settled before the right side runs, for every kind of place and every such operator (#3307).
+
+**A number, a character or a record added to a text is not dropped.**  `row.note += 5` did nothing
+where `note` is a `text?`, `pair.0 += 5` left the text of a tuple empty, and a number added to a
+text that a closure writes crashed (#3308).
+
+**A formatted value added to an absent text leaves it absent.**  `t: text? = null; t += "{n}"` gave
+the number alone, where `t += "x"` and `t = t + "{n}"` gave null (#3310).
+
+**A link to a text field can be written with its type.**  `l: &text = &row.name` was refused with
+`Expect token ;`.  A link to a `text?` keeps its `?`, so a null stored through it no longer warns
+(#3311).
+
 **`a ?? b` is null when `b` is a null list element or a null field.**  `v[0] ?? v[1]` over a
 `vector<R?>`, and `h.r ?? k.r` over `R?` fields, answered a record with every field at zero where
 both sides were null (#3232).

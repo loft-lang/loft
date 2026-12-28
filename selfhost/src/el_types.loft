@@ -45,6 +45,17 @@ pub fn names_callers_value(pt: ir::TypeT) -> boolean {
   peeled is TyReference || peeled is TyVector || peeled is TySorted || peeled is TyIndex || peeled is TyRadix || peeled is TyTrie || peeled is TyHash || (match peeled { TyEnum { is_ref } => is_ref, _ => false })
 }
 
+// `Type::link_nullable`: is `t` a `τ?`, or a link to one?  (`peel_link` answers the shape and reads
+// through the `?`.)
+pub fn link_nullable(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner: _ } => true,
+    TyRefVar { inner } => link_nullable(inner),
+    TyRewritten { inner } => link_nullable(inner),
+    _ => false
+  }
+}
+
 // `Type::peel_link`: the type behind `?`, `&`, and built-in-place wrappers.
 pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = t;

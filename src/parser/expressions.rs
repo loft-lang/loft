@@ -13658,12 +13658,7 @@ use a separate collection or add after the loop"
     /// dispatch `"{x}"` interpolation and `t + x` use (`append_data`).  Before, `t += 5`
     /// was refused on a local and, on a field or an element, appended the integer's BITS as
     /// if they were text: `r.s += 5` left `r.s` unchanged and `v[1] += 7` appended U+0007.
-    pub(crate) fn append_rendering(
-        &mut self,
-        var_nr: u16,
-        tp: &Type,
-        value: &Value,
-    ) -> Vec<Value> {
+    pub(crate) fn append_rendering(&mut self, var_nr: u16, tp: &Type, value: &Value) -> Vec<Value> {
         let tp = match tp.base() {
             Type::RefVar(inner) => inner.as_ref().clone(),
             _ => tp.clone(),

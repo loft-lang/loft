@@ -1337,15 +1337,6 @@ pub fn routed(types: vector<ir::TypeT>) -> vector<ir::TypeT> {
   [for t in types { if t is TyOptional || t is TyNull { t } else { ir::TyOptional { inner: el_types::base(t) } } }]
 }
 
-fn link_nullable(t: ir::TypeT) -> boolean {
-  match t {
-    TyOptional { inner: _ } => true,
-    TyRefVar { inner } => link_nullable(inner),
-    TyRewritten { inner } => link_nullable(inner),
-    _ => false
-  }
-}
-
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = el_types::base(t);
   for _step in 0..8 {
@@ -1363,8 +1354,8 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
 // with no value conversion or width step, and a `null` has no place to link.
 fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   param_is_ref = el_types::base(param) is TyRefVar;
-  arg_nullable = link_nullable(arg);
-  param_nullable = link_nullable(param);
+  arg_nullable = el_types::link_nullable(arg);
+  param_nullable = el_types::link_nullable(param);
   a = peel_link(arg);
   p = peel_link(param);
   // A `null` fits a `τ?` slot as it is, a dense one only by `@FR-N-Store`'s lossy step (never `&τ`).

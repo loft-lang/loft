@@ -404,7 +404,6 @@ fn replace_subtree(code: &mut Value, from: &Value, with: &Value) {
     code.for_each_child_mut(&mut |c| replace_subtree(c, from, with));
 }
 
-
 impl Parser {
     /// The indexes and keys the place `to` picks by, the innermost first.
     fn picked_by(&self, to: &Value, out: &mut Vec<Picked>) {

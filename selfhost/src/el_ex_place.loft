@@ -3587,7 +3587,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // A link into a store appends through a `_field_N` local that takes the text it names and is
   // written back whole (`assign_var_nr`'s text arm).
   if stack && bin == "+" && el_ex_vector::store_text_link(vars, v) && (el_types::base(x.tp) is TyText || el_types::is_unknown(x.tp)) {
-    f = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
+    f = el_vars::create_unique(vars, "field", el_vars::text_as(stack_opt));
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3616,7 +3616,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       if !stack && !ref_text {
         _ = el_vars::change_var_type(e, vars, v, x.tp);
       }
-      fa = el_ex_text_return::format_append(e, v, x.code, stack, absent: stack_opt || vt is TyOptional);
+      fa = el_ex_text_return::format_append(e, v, x.code, stack, absent: el_vars::may_be_absent(vars, v));
       if fa != null {
         tapp = text_payload_mirror(e, vars, v, fa!);
         return ex(tapp, ir::TyVoid);

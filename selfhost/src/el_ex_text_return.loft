@@ -163,6 +163,9 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       if at.hidden && (at.typedef[0]) is TyRefVar {
         el_vars::become_argument(vars, v);
         el_vars::set_var_type(vars, v, stack);
+        if len([for ntb1 in e.nullable_text_bufs if ntb1.d == d && ntb1.name == nm { 1 }]) > 0 {
+          vars.vars[v].nullable_buffer = true;
+        }
       }
     } else if el_types::base(el_vars::tp(vars, v)) is TyText {
       // (`classify_text_dep`'s `SkipCaptured`: a captured text is read from the closure record —
@@ -205,6 +208,9 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       dep += [len(el::def(e, d).attributes) - 1];
       if el_vars::tp(vars, v) is TyOptional && len([for ntb0 in e.nullable_text_bufs if ntb0.d == d && ntb0.name == nm { 1 }]) == 0 {
         e.nullable_text_bufs += [el::StepOver { d: d, name: nm, site: 0 }];
+      }
+      if el_vars::tp(vars, v) is TyOptional {
+        vars.vars[v].nullable_buffer = true;
       }
       el_vars::set_var_type(vars, v, stack);
     }

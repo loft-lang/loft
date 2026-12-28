@@ -275,6 +275,9 @@ pub struct Variable {
   // `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
   // the link re-aim follows a `&` vector-field link by it (@C191), so the loft port reads it
   pub amp_container_link: boolean,
+  // `@FR-N-Shape` — a `text?` local promoted to the return buffer, whose type no longer says that
+  // it may be absent (`Function::is_nullable_text_buffer`): both C writers read it (loft#3310)
+  pub nullable_buffer: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,

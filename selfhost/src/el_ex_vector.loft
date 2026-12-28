@@ -2573,12 +2573,16 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // A link to a text in a store — a record's field, a vector's element — is that place
     // (`OpGetField(r, pos)`, `OpGetVector(v, 4, i)`), typed as a text link borrowing the place's
     // root (the store kind of text link).
-    // (A nullable text field links as its dense twin: the slot holds the text's own null.)
+    // (A link to a `text?` place says so, `@FR-N-Shape`: the slot holds the text's own null.)
     if el_types::base(a.tp) is TyText && !(a.code is NdVar) {
       place = text_place(e, a.code);
       if place != null {
         root = amp_place_root(e, place!);
-        return ex(place!, ir::TyRefVar { inner: ir::TyText { dep: if root >= 0 { [root] } else { [] } } });
+        text_tp: ir::TypeT = ir::TyText { dep: if root >= 0 { [root] } else { [] } };
+        if el_types::link_nullable(a.tp) {
+          text_tp = ir::TyOptional { inner: text_tp };
+        }
+        return ex(place!, ir::TyRefVar { inner: text_tp });
       }
     }
     // A link to a scalar in a store — a vector's element, a record's field, nullable or not — is

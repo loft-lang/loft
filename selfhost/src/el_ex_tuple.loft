@@ -1286,7 +1286,7 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   }
   el_vars::in_use(vars, root, true);
   if op == "+=" && el_types::base(mt) is TyText {
-    wt = el_vars::work_text(vars);
+    wt = el_vars::work_text_of(vars, mt is TyOptional);
     wat = ir::NdVar { n: wt };
     ops = reads;
     ops += [

@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3307: `p += e` writes the place `p` named before `e` ran (`@FR-E-Asgn-Compound`,
+// `@FR-E-Left`): a right side that moves the index, the key or the record the place is read by
+// does not move the write.  Texts, and a value that reads the place it is written to.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+struct D { out: text, opt: text?, n: integer }
+struct O { d: D, ds: vector<D>, ts: vector<text> }
+struct K { k: text, body: text }
+struct H { h: hash<K[k]> }
+fn bump(i: &integer) -> text { i += 1; "b" }
+fn idx(c: &integer) -> integer { c += 1; c - 1 }
+fn key(c: &integer) -> text { c += 1; if c == 1 { "a" } else { "z" } }
+fn mk() -> O { O { d: D { out: "o", opt: "q", n: 0 }, ds: [D { out: "p", opt: "x", n: 0 }, D { out: "q", opt: "y", n: 0 }], ts: ["p", "q"] } }
+fn pick(o: O, c: &integer) -> &D { c += 1; o.ds[c - 1] }
+fn ds(o: O) -> text { "{o.ds[0].out} {o.ds[1].out}" }
+struct Kd { out: text, n: integer }
+struct Ko { ds: vector<Kd> }
+fn mk_k() -> Ko { Ko { ds: [Kd { out: "p", n: 1 }, Kd { out: "q", n: 2 }] } }
+fn check(what: text, got: text?, want: text?) { assert(got == want, "{what}: {got ?? "nothing"}, not {want ?? "nothing"}"); }
+
+fn texts() {
+  o = mk(); i = 0; o.ds[i].out += bump(i); check("rhs moves index, field", ds(o), "pb q");
+  o = mk(); i = 0; o.ts[i] += bump(i); check("rhs moves index, element", "{o.ts}", "[\"pb\",\"q\"]");
+  o = mk(); c = 0; o.ds[idx(c)].out += "b"; check("index calls, field", "{ds(o)} {c}", "pb q 1");
+  o = mk(); c = 0; o.ts[idx(c)] += "b"; check("index calls, element", "{o.ts} {c}", "[\"pb\",\"q\"] 1");
+  o = mk(); i = 0; o.ds[i].opt += bump(i); check("nullable field", "{o.ds[0].opt} {o.ds[1].opt}", "xb y");
+  o = mk(); i = 0; o.ds[{ i += 1; i - 1 }].out += "b"; check("index block", "{ds(o)} {i}", "pb q 1");
+  o = mk(); c = 0; pick(o, c).out += "b"; check("place call", "{ds(o)} {c}", "pb q 1");
+  h = H { h: [K { k: "a", body: "A" }, K { k: "z", body: "Z" }] }; c = 0; h.h[key(c)].body += "b"; check("key calls", "{h.h["a"].body} {h.h["z"].body} {c}", "Ab Z 1");
+  h = H { h: [K { k: "a", body: "A" }, K { k: "z", body: "Z" }] }; k = "a"; h.h[k].body += { k = "z"; "b" }; check("rhs moves key", "{h.h["a"].body} {h.h["z"].body}", "Ab Z");
+  o = mk(); i = 0; o.ds[i].out += { i = 1; "b" }; check("rhs block sets index", ds(o), "pb q");
+  o = mk(); i = 0; o.ds[i].out += 'c'; check("character", ds(o), "pc q");
+  o = mk(); p = mk(); r = &o; r.d.out += { "b" }; check("link root", o.d.out, "ob");
+  o = mk(); i = 0; o.ds[i].out = o.ds[i].out + bump(i); check("spelled out", ds(o), "pb q");
+  o = mk(); i = 0; o.ds[i].n += { i = 1; 5 }; check("integer", "{o.ds[0].n} {o.ds[1].n}", "5 0");
+}
+
+fn reads_the_place() {
+  o = mk_k(); i = 0; o.ds[i].n = { i = 1; o.ds[i].n }; check("the value reads the place too, 1", "{o.ds[0].n} {o.ds[1].n}", "2 2");
+  o = mk_k(); i = 0; o.ds[i].out = { i = 1; o.ds[i].out }; check("the value reads the place too, 2", "{o.ds[0].out} {o.ds[1].out}", "q q");
+  o = mk_k(); i = 0; o.ds[i] = { i = 1; o.ds[i] }; check("the value reads the place too, 3", "{o.ds[0].out} {o.ds[1].out}", "q q");
+  o = mk_k(); i = 0; o.ds[i] = Kd { out: { i = 1; o.ds[i].out }, n: o.ds[i].n }; check("the value reads the place too, 4", "{o.ds[0].out} {o.ds[0].n}", "q 2");
+  o = mk_k(); i = 0; o.ds[i].n = { i = 1; o.ds[i].n = 9; 5 }; check("the value reads the place too, 5", "{o.ds[0].n} {o.ds[1].n}", "5 9");
+  o = mk_k(); i = 0; o.ds[i].n += { i = 1; o.ds[i].n }; check("the value reads the place too, 6", "{o.ds[0].n} {o.ds[1].n}", "3 2");
+}
+
+fn main() {
+  texts();
+  reads_the_place();
+}

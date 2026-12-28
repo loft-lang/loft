@@ -2775,7 +2775,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           if e.first_pass {
             return ex(ir::NdNull, ir::TyVoid);
           }
-          tw = el_vars::work_text(vars);
+          tw = el_vars::work_text_of(vars, mt is TyOptional);
           el_vars::in_use(vars, tvar, true);
           tat = ir::NdVar { n: tw };
           return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [tat]), el::cl(e, "OpAppendText", [tat, ir::NdTupleGet { var: tvar, idx: tix }])] + el_ex_vector::text_append_ops(e, vars, tw, tx) + [ir::NdTuplePut { var: tvar, idx: tix, inner: tat }] }, ir::TyVoid);

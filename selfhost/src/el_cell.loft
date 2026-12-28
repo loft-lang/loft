@@ -421,13 +421,13 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       if c.v >= 0 {
         // (`assign_var_nr`'s text arm mints its `_field_N` here too, unused — the cell's text is
         // built in a work text — and `parse_assign_inner` marks the local appended.)
-        _ = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
+        _ = el_vars::create_unique(vars, "field", el_vars::text_as(vt is TyOptional));
         el_vars::mark_user_appended(vars, c.v, "parse_assign_inner");
-        w = el_vars::work_text(vars);
+        w = el_vars::work_text_of(vars, vt is TyOptional);
         return ex(ir::NdInsert { items: seed_ops + [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code])]
           + el_ex_vector::text_append_ops(e, vars, w, x) + [el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
       }
-      f = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
+      f = el_vars::create_unique(vars, "field", el_vars::text_as(vt is TyOptional));
       fv = ir::NdVar { n: f };
       return ex(ir::NdInsert { items: seed_ops + [el_ir::v_set(f, cur.code)] + el_ex_vector::text_append_ops(e, vars, f, x) + [el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
     }

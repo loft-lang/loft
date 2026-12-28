@@ -4522,6 +4522,11 @@ impl Function {
         }
     }
 
+    /// The mark read back from an image, where the buffer's type is already the promoted one.
+    pub(crate) fn restore_nullable_text_buffer(&mut self, var_nr: u16) {
+        self.nullable_text_buffers.insert(var_nr);
+    }
+
     /// Can `var_nr` hold an absent value: a `τ?`, a link to one, or the return buffer a `text?`
     /// local became, whose type no longer says so (`Function::mark_nullable_text_buffer`)?
     #[must_use]

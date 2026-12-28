@@ -1218,6 +1218,28 @@ pub fn work_text(v: Vars) -> integer {
   nr
 }
 
+// A text's own type, `text?` where it may be absent.
+pub fn text_as(absent: boolean) -> ir::TypeT {
+  if absent { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } }
+}
+
+// `Function::may_be_absent`: can `nr` hold an absent value — a `τ?`, a link to one, or the return
+// buffer a `text?` local became, whose type no longer says so (`nullable_buffer`)?
+pub fn may_be_absent(v: Vars, nr: integer) -> boolean {
+  el_types::link_nullable(tp(v, nr)) || v.vars[nr]!.nullable_buffer
+}
+
+// `Function::work_text_of`: `work_text` for a text built from what a PLACE holds: absent where the
+// place may be (`absent`), and typed so.  A write that is allowed only into a present text
+// (`@FR-R-FormatAppend`) reads the type.
+pub fn work_text_of(v: Vars, absent: boolean) -> integer {
+  nr = work_text(v);
+  if absent {
+    set_type(v, nr, text_as(true));
+  }
+  nr
+}
+
 // `Function::caller_text_buf`: the next `__work_cN`, a work text of its own counter, so a call's
 // buffer never shifts the numbering the two passes share by name (loft#662).
 pub fn caller_text_buf(v: Vars) -> integer {
@@ -2354,9 +2376,10 @@ pub fn minted_parameters(v: Vars) -> vector<RefSite> {
 // `Parser::promote_text_param`: a text PARAMETER that is written takes an owned local,
 // `__tp_<name>`, which its name reads as from here on (`@FR-F-ParamScalar`'s copy): the parameter
 // is the caller's text, passed borrowed.  It inherits the const mark; first pass only.
+// The copy may be absent where the parameter may be, and says so (`@FR-N-Shape`).
 pub fn promote_text_param(v: Vars, p: integer) -> integer {
   name = v.vars[p]!.name;
-  sh = new_var(v, "__tp_{name}", ir::TyText { dep: [] }, NameKind::Made);
+  sh = new_var(v, "__tp_{name}", text_as(may_be_absent(v, p)), NameKind::Made);
   v.vars[sh].value_const = v.vars[p]!.value_const;
   set_name(v, name, sh);
   v.promoted_params += [p];
