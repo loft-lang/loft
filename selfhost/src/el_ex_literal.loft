@@ -25,6 +25,7 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_ex_place;
+use el_place_node;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -1440,6 +1441,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     if !e.first_pass && el_ir::is_null(cx) {
       if keyed_kind(in_t) {
+        // @C114, loft#923: refuse a keyed collection as a vector element.
         el_ex_base::refuse_keyed_element(e, in_t, el::past_node(e, n));
       } else {
         el::error_past(e, el::past_node(e, n), "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>");
@@ -2818,7 +2820,7 @@ pub fn hands_place_to_writer(e: el::El, n: ir::Node, place: ir::Node) -> boolean
   match el_ir::unspan(n) {
     NdCallRef { args: cra } => {
       for a in cra {
-        if el_ex_place::contains_place_node(e, a, place) || place_prefix(e, a, place) {
+        if el_place_node::contains_place_node(e, a, place) || place_prefix(e, a, place) {
           return true;
         }
       }
@@ -2829,7 +2831,7 @@ pub fn hands_place_to_writer(e: el::El, n: ir::Node, place: ir::Node) -> boolean
       body = d.code[0] ?? ir::NdNull;
       if !((body is NdNull && (d.rust != "" || starts_with(d.name, "Op"))) || d.purity == 1) {
         for a in args {
-          if (el_ex_place::contains_place_node(e, a, place) || place_prefix(e, a, place)) && (a#index >= len(d.attributes) || !d.attributes[a#index].value_const) {
+          if (el_place_node::contains_place_node(e, a, place) || place_prefix(e, a, place)) && (a#index >= len(d.attributes) || !d.attributes[a#index].value_const) {
             return true;
           }
         }
@@ -2867,7 +2869,7 @@ pub fn calls_function_value(n: ir::Node) -> boolean {
 
 // Is `a` the place `place` itself, or a prefix of it?
 pub fn place_or_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
-  el_ex_place::same_place_node(e, a, place) || place_prefix(e, a, place)
+  el_place_node::same_place_node(e, a, place) || place_prefix(e, a, place)
 }
 
 // Is `a` a strict prefix of the projection chain `place` (`b` or `b.h` for `b.h.v`)?
@@ -2878,7 +2880,7 @@ fn place_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
       NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { el_ir::unspan(args[0]!) } else { return false },
       _ => return false
     };
-    if el_ex_place::same_place_node(e, a, p) {
+    if el_place_node::same_place_node(e, a, p) {
       return true;
     }
   }

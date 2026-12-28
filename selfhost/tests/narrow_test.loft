@@ -61,3 +61,26 @@ fn test_a_kind_spells_its_code_and_its_link_operators() {
   assert(narrow::set_op("Byte") == "OpSetByte" && narrow::set_op("Int") == "OpSetInt", "set");
   assert(narrow::takes_min("ShortRaw") && !narrow::takes_min("Int4"), "min");
 }
+
+struct CopyPt { x: integer }
+
+// `@FR-B-Copy`: a split binding inherits the name's copy-rule materialisation.
+#test
+fn test_split_binding_keeps_copy_rule_materialisation() {
+  a = [CopyPt { x: 1 }];
+  b = [CopyPt { x: 2 }];
+  for i in 0..1 { e = a[i]; e.x = 10; assert(a[0].x == 1, "a kept: {a[0].x}"); assert(e.x == 10, "e1"); }
+  for i in 0..1 { e = b[i]; b[0].x = 20; assert(e.x == 2, "second bind holds a copy: {e.x}"); }
+}
+
+// loft#663: a local bound from a forward-declared `vector<u8>` call adopts the declared 1-byte width.
+#test
+fn test_forward_declared_u8_vector_return_adopts_width() {
+  v = make_u8_vec();
+  assert(len(v) == 3 && v[0] == 10 && v[2] == 250, "u8 vec: {len(v)}");
+}
+
+fn make_u8_vec() -> vector<u8> {
+  r: vector<u8> = [10, 20, 250];
+  r
+}

@@ -257,7 +257,7 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
   rb = opt_vr_shape::own_retbuf(b, own_d);
   sz = opt_vr_shape::sizes(body);
   binds0 = opt_vr_shape::binds_of_body(b, d);
-  dropped = opt_vr_leaves::dropped_reads(body, sz);
+  dropped = opt_vr_leaves::dropped_reads(b, body, sz);
   no_inside: vector<boolean> = [for _ in sz { false }];
   not_drop: vector<boolean> = [for x in def.variables.variables { !type_hooks::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }];
   edges: vector<integer> = [];

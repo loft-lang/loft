@@ -1,0 +1,185 @@
+name: Loft in loft with --ship, beside the Rust loft
+
+# What the loft-written compiler costs beside the Rust loft when both are optimised in full: the
+# table of `scripts/ship_compare.py`, on the page of the run (LOFT_IN_LOFT_WORKFLOW.md § Is loft in
+# loft a lot slower than Rust).  The other checks run tools compiled file by file at a light level;
+# only here is each of the four compiled as one whole with `--ship`.
+#
+# It reports.  A ratio is never red and this is no required check; red is an answer that differs
+# from the Rust loft's, a crash, or no table.  A tool whose build does not fit the machine is told
+# in the table, and the others are compared without it.
+#
+# A tool is built when its inputs changed: its cache entry is named by their digest.  Two builds at
+# a time, so the checks a merge waits for keep their machines.
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'default/**'
+      - 'selfhost/**'
+      - 'lib/**'
+      - 'tools/*/scripts.toml'
+      - 'Cargo.lock'
+      - 'scripts/ship_compare.py'
+      - '.github/workflows/ship-compare.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ship-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  loft:
+    # @windows-exempt: the Rust loft the Linux builds and the comparison below run
+    name: shipped tools — the Rust loft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      tools: ${{ steps.list.outputs.tools }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: The tools that are compared
+        id: list
+        run: echo "tools=$(python3 scripts/ship_compare.py --tool-list)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+      # Read-only, from ci.yml's `test` job cache: the path list must stay IDENTICAL to that job's.
+      - name: Restore cargo registry and build (read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build loft
+        run: cargo build --release --locked --bin loft
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ship-loft
+          path: target/release/loft
+          retention-days: 3
+
+  build:
+    # @windows-exempt: builds the Linux programs the comparison below runs
+    name: shipped tools — build (${{ matrix.tool }})
+    needs: loft
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        tool: ${{ fromJSON(needs.loft.outputs.tools) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ship-loft
+          path: target/release
+      - name: What names this build
+        id: key
+        run: |
+          chmod +x target/release/loft
+          echo "digest=$(python3 scripts/ship_compare.py --key ${{ matrix.tool }})" >> "$GITHUB_OUTPUT"
+      - name: The same build of an earlier run
+        id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: ship/${{ matrix.tool }}
+          key: ship-${{ matrix.tool }}-${{ steps.key.outputs.digest }}
+      - name: Build ${{ matrix.tool }}
+        if: steps.kept.outputs.cache-hit != 'true'
+        env:
+          SHIP_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A compile that outgrows the machine ends here with a message, not with the runner.
+          ulimit -v 15000000
+          python3 scripts/ship_compare.py --build ${{ matrix.tool }} --tools ship
+      - name: Is there a program
+        id: built
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: if [ -f ship/${{ matrix.tool }}/${{ matrix.tool }} ]; then echo "there=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Keep it for the next run
+        if: steps.built.outputs.there == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: ship/${{ matrix.tool }}
+          key: ship-${{ matrix.tool }}-${{ steps.key.outputs.digest }}
+      - uses: actions/upload-artifact@v4
+        with:
+          # The tool that is timed, with its function names, for `perf` on another machine:
+          # `about.json` beside it has its commit and the digest of its inputs.
+          name: ship-tool-${{ matrix.tool }}
+          path: ship
+          retention-days: 14
+
+  compare:
+    # @windows-exempt: runs the Linux programs built above
+    name: shipped tools — beside the Rust loft
+    needs: [loft, build]
+    # A build that failed or ran out of its time is told in the table.
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read   # the table of an earlier run
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ship-loft
+          path: target/release
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ship-tool-*
+          merge-multiple: true
+          path: ship
+      - name: The table of the base branch, where a run there left one
+        env:
+          BASE: ${{ github.base_ref || github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ship-compare.yml --branch "$BASE" \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty') || run=
+          if [ -n "$run" ] && gh run download "$run" -R "$GITHUB_REPOSITORY" -n ship-compare -D base; then
+            echo "compared with run $run of $BASE"
+          else
+            echo "no table of $BASE: the change is left out"
+          fi
+      - name: Compare
+        run: |
+          chmod +x target/release/loft
+          find ship -type f ! -name about.json -exec chmod +x {} +
+          grep -m1 'model name' /proc/cpuinfo
+          base=(); [ ! -f base/ship.tsv ] || base=(--base base/ship.tsv)
+          python3 scripts/ship_compare.py --loft target/release/loft --tools ship "${base[@]}" --out ship-compare
+      - name: The table, on the page of this run
+        if: always()
+        run: cat ship-compare/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ship-compare
+          path: ship-compare
+          if-no-files-found: ignore
+          retention-days: 14

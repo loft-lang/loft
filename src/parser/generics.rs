@@ -44,6 +44,117 @@ impl Parser {
         self.cur_type_vars.iter().any(|(_, h)| *h == d_nr)
     }
 
+    /// [`Data::element_bindings`] at the current reading position.
+    pub(super) fn element_bindings(&mut self, bindings: &[(u32, Type)]) -> Vec<(u32, Type)> {
+        self.data.element_bindings(&mut self.lexer, bindings)
+    }
+
+    /// The tagged definition an element of `vector<τ?>` is stored as, for `τ` a record that has
+    /// one (`@FR-L-Null-Tag`); `None` where the element's own bytes hold its null.
+    pub(super) fn tagged_element(&mut self, elem: &Type) -> Option<u32> {
+        match self.e2_nullable_elem(elem.base().clone()) {
+            Type::Enum(syn, true, _)
+                if self.data.is_nullable_wrapper(&Type::Enum(
+                    syn,
+                    true,
+                    crate::data::Deps::none(),
+                )) =>
+            {
+                Some(syn)
+            }
+            _ => None,
+        }
+    }
+
+    /// The type a value read out of an element of type `elem` has: `T?` for the element of a
+    /// template's `vector<T?>`, `elem` itself for every other.
+    pub(crate) fn element_type(&self, elem: Type) -> Type {
+        if let Type::Reference(holder, deps) = elem.base()
+            && let Some(tv) = self.data.element_holder_var(*holder)
+        {
+            return Type::optional(Type::Reference(tv, deps.clone()));
+        }
+        elem
+    }
+
+    /// The element a written `vector<S?>` stores a record value of type `tp` = `S?` in, where
+    /// that is a form of its own (`@FR-L-Null-Tag`); `None` for every other value.
+    pub(crate) fn nullable_record_element(&mut self, tp: &Type) -> Option<Type> {
+        let Type::Optional(inner) = tp else {
+            return None;
+        };
+        let Type::Reference(d, deps) = inner.base() else {
+            return None;
+        };
+        if deps.is_pointer_marker() || self.data.is_tuple_def(*d) {
+            return None;
+        }
+        let stored = self.e2_nullable_elem(inner.without_deps());
+        (self.element_value_type(&stored) != stored).then_some(stored)
+    }
+
+    /// The element a literal is built for where `expected` is the `vector<T?>` of a template being
+    /// called ([`Parser::open_literal`]): its items say what `T` is, the parameter that each of
+    /// them may be absent.  `None` for every other type.
+    pub(crate) fn open_literal_element(&self, expected: &Type) -> Option<Type> {
+        let Type::Vector(elem, _) = expected.base() else {
+            return None;
+        };
+        let holds = match elem.base() {
+            Type::Reference(holder, _) => self.data.element_holder_var(*holder).is_some(),
+            _ => self.open_literal_element(elem).is_some(),
+        };
+        (holds && !self.seeds_vector_hint(expected)).then(|| (**elem).clone())
+    }
+
+    /// The type an item typed `item` gives the element `open` of such a literal: the element a
+    /// written `vector<τ?>` has where `open` is the template's `T?`, else `item` itself.
+    pub(crate) fn open_literal_item(&mut self, open: Option<&Type>, item: &Type) -> Type {
+        if !open.is_some_and(|o| matches!(o.base(), Type::Reference(..))) || item.is_unknown() {
+            return item.clone();
+        }
+        // A variant's literal is a value of its enum.
+        let value = match item.base() {
+            Type::Reference(v, _) if self.data.def(*v).def_type == DefType::EnumValue => {
+                Type::Enum(self.data.def(*v).parent, true, Deps::none())
+            }
+            other => other.without_deps(),
+        };
+        self.data.element_binding(&mut self.lexer, value)
+    }
+
+    /// The type of the VALUE an element of type `elem` holds: `S?` for one stored tagged
+    /// (`@FR-L-Null-Tag`), `T?` for a template's (`Self::element_type`), else `elem` itself.
+    pub(crate) fn element_value_type(&self, elem: &Type) -> Type {
+        if let Type::Enum(syn, true, _) = elem.base()
+            && let Some(payload) = self.data.nullable_payload_struct(*syn)
+        {
+            return Type::optional(Type::Reference(payload, crate::data::Deps::none()));
+        }
+        self.element_type(elem.clone())
+    }
+
+    /// The value an element of `vector<T?>` reads as inside a template, and its type `T?`:
+    /// `slot` reads the stored element, whose form each instance knows.
+    pub(crate) fn element_value(&self, slot: Value, elem: &Type) -> Option<(Value, Type)> {
+        let tp = self.element_type(elem.clone());
+        (tp != *elem).then(|| {
+            (
+                crate::data::v_block(vec![slot], tp.clone(), Self::TV_ELEM_READ),
+                tp,
+            )
+        })
+    }
+
+    /// The type `T?` of the element `place` reads out of a template's `vector<T?>`
+    /// ([`Self::element_value`]); `None` for every other place.
+    pub(crate) fn element_place(place: &Value) -> Option<&Type> {
+        match place.unspan() {
+            Value::Block(bl) if bl.name == Self::TV_ELEM_READ => Some(&bl.result),
+            _ => None,
+        }
+    }
+
     /// Check if a type is a generic type variable (a dummy struct used as T).
     /// Returns the type variable name if it is, None otherwise.
     pub(crate) fn generic_type_name(&self, tp: &Type) -> Option<&str> {
@@ -628,7 +739,9 @@ impl Parser {
             return Type::Unknown(0);
         }
         let (assoc, _) = self.infer_associated(g_nr, &bindings);
+        let elements = self.element_bindings(&bindings);
         bindings.extend(assoc);
+        bindings.extend(elements);
         // `-> Box<T>` predicts the instance the binding names, as the monomorph declares it.
         let open = self.open_instance_bindings(&bindings, g_nr);
         bindings.extend(open);
@@ -1155,6 +1268,7 @@ impl Parser {
         // types the list is one long and every step below reads exactly as it did.
         let mut bindings: Vec<(u32, Type)> = var_bindings.clone();
         bindings.extend(self.associated_bindings(g_nr, &var_bindings));
+        bindings.extend(self.element_bindings(&var_bindings));
         // @PLN165 D5 — each open instance the bindings close (`Box<T>` ↦ `Box<integer>`),
         // substituted wherever the template's types mention it.
         let open = self.open_instance_bindings(&bindings, g_nr);

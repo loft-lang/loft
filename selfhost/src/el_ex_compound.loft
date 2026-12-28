@@ -486,6 +486,22 @@ fn reached_changed(e: el::El, vars: el_vars::Vars, n: ir::Node, step: ir::Node, 
   false
 }
 
+// Does `n` hold one of the steps in `picked`?
+fn names_a_step(n: ir::Node, picked: const vector<Picked>) -> boolean {
+  u = el_ir::unspan(n);
+  for p in picked {
+    if p.step == u {
+      return true;
+    }
+  }
+  for c in el_ir::children(u) {
+    if names_a_step(c, picked) {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::fix_place_before_value` (`@FR-E-Left`, `@FR-E-Asgn-Compound`): an assignment reduces
 // its place first, and once.  What the place picks by — an index, a key — is read into a
 // `___place_ix_N` before the statement where the value can change it, and every step that names
@@ -503,6 +519,11 @@ pub fn fix_place_before_value(e: el::El, vars: el_vars::Vars, code: ir::Node, to
   picked_by(e, vars, to, picked);
   // (The whole place too: a `!` in it holds its element in a block of its own.)
   picked += [Picked { step: to, by: ir::NdNull, tp: ir::TyVoid }];
+  // (A write that took its place's indices ahead, `record_place_turn`, names no step of the
+  // place as it was written.)
+  if !names_a_step(code, picked) {
+    return code;
+  }
   out = code;
   prefix: vector<ir::Node> = [];
   root = path_of(e, to).root;

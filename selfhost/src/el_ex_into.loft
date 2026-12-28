@@ -866,8 +866,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     demoted_buffer = vars.vars[v].argument;
   }
   // A promoted return buffer (an argument) is built into: its mint guarded to reuse a buffer
-  // the caller handed in live, and no reset.
-  if vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer {
+  // the caller handed in live, and no reset, provided a literal writes every byte of the record.
+  if !e.first_pass && vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer && el_schema::record_fully_written_by_literal(e, d) {
     r = ir::NdVar { n: v };
     live = el_ir::v_if(el::cl(e, "OpRefIsNull", [r]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [r]));
     mint = ops[1] ?? ir::NdNull;
@@ -1507,6 +1507,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
   // field the literal hands records (anything but `[]`).
   bulk: vector<integer> = [];
   handed: vector<integer> = [];
+  handed_names: vector<text> = [];
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: hname, e: he } => {
@@ -1514,10 +1515,17 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         hempty = match e.p.nodes[he ?? 0] { SVecLit { items: hi } => len(hi) == 0, _ => false };
         if !e.first_pass && he != null && ha >= 0 && !hempty && el_types::is_collection(el_types::base(def.attributes[ha]!.typedef[0] ?? ir::TyVoid)) {
           handed += [field_position(e, d, hname)];
+          if !handed_names.contains(hname) {
+            handed_names += [hname];
+          }
         }
       },
       _ => {}
     }
+  }
+  // loft#926: warn when one struct literal fills two or more members of a linked collection group.
+  if !e.first_pass && !e.default && len(handed_names) >= 2 && (env_variable("LOFT_NO_LINKED_GROUP") ?? "") == "" {
+    el_schema::warn_literal_linked_group_fill(e, def, handed_names, e.p.nodes[fields[0]!].at);
   }
   for off in group {
     list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: off }, ir::NdInt { n: 0 }])];
@@ -1764,7 +1772,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             x = el_ex_assign::expression(e, vars, fe!);
             if x.tp is TyNull {
               if !e.first_pass {
-                list += [nullable_set_null(e, sed, slot_ref)];
+                list += [nullable_set_null(e, vars, sed, slot_ref)];
               }
             } else if struct_ref(e, el_types::base(x.tp)) == nullable_payload(e, sed) {
               if !e.first_pass {
@@ -2828,7 +2836,39 @@ pub fn defer_forward_literal_fields(e: el::El, vars: el_vars::Vars, name: text, 
   vars.expect_node = saved_node;
 }
 
-pub fn nullable_set_null(e: el::El, syn: integer, to: ir::Node) -> ir::Node {
+// `held_slot` (`@FR-E-Once`): a slot's write names its place once per step — the clear, the tag, the
+// payload.  A place whose address runs code (`v[next(c)] = x`, `at(h) = null`) runs it once: an index
+// is taken into a temp, code anywhere else into a view of the slot, set in `steps` where the write
+// stands.  Answers the slot as the steps name it; null: the place reads the same however often it
+// is named.
+fn held_slot(e: el::El, vars: el_vars::Vars, syn: integer, slot: ir::Node, steps: &vector<ir::Node>) -> ir::Node? {
+  if e.first_pass || !el_ex_place::addressing_has_effects(e, slot) || env_variable("LOFT_NO_HELD_SLOT") != null {
+    return null;
+  }
+  // (An index that runs code is taken into a temp; a view bound through one that may write the
+  // vector would read a copy of it.)
+  ahead = len(vars.place_setup);
+  place = el_ex_place::lift_index_temps(e, vars, slot);
+  sets = vars.place_setup[ahead..];
+  vars.place_setup = vars.place_setup[..ahead];
+  if place != null && len(sets) > 0 {
+    steps += sets;
+    return place;
+  }
+  held = el_vars::work_ref_p2(vars, ir::TyEnum { n: syn, is_ref: true, dep: [] });
+  el_vars::set_skip_free(vars, held, "held_slot");
+  el_vars::mark_inline(vars, held, "held_slot");
+  steps += [el_ir::v_set(held, slot)];
+  ir::NdVar { n: held }
+}
+
+pub fn nullable_set_null(e: el::El, vars: el_vars::Vars, syn: integer, to: ir::Node) -> ir::Node {
+  steps: vector<ir::Node> = [];
+  held = held_slot(e, vars, syn, to, steps);
+  if held != null {
+    write = nullable_set_null(e, vars, syn, held!);
+    return ir::NdInsert { items: steps + [write] };
+  }
   set_null = el::cl(e, "OpSetEnum", [to, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]);
   kt = el::def(e, syn).known_type;
   if e.first_pass || kt == el_schema::NO_TYPE {
@@ -2840,7 +2880,13 @@ pub fn nullable_set_null(e: el::El, syn: integer, to: ir::Node) -> ir::Node {
 // `nullable_slot_write_from` (@PLN25, loft#2146): slot `slot_ref` written from work-ref `src`,
 // an `S` that may be the null sentinel — where present, the slot's old payload is released, the
 // discriminant set present and the payload copied in; where absent, the slot is set absent.
-pub fn nullable_slot_write_from(e: el::El, syn: integer, slot_ref: ir::Node, src: integer, fresh: boolean = false) -> ir::Node {
+pub fn nullable_slot_write_from(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, src: integer, fresh: boolean = false) -> ir::Node {
+  steps: vector<ir::Node> = [];
+  held = held_slot(e, vars, syn, slot_ref, steps);
+  if held != null {
+    write = nullable_slot_write_from(e, vars, syn, held!, src, fresh);
+    return ir::NdInsert { items: steps + [write] };
+  }
   sd = nullable_payload(e, syn);
   homed = el_schema::payload_has_home(e, sd);
   kt = el::def(e, syn).known_type;
@@ -2861,7 +2907,7 @@ pub fn nullable_slot_write_from(e: el::El, syn: integer, slot_ref: ir::Node, src
   };
   present += [el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }]), copy_op];
   test = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [ir::NdVar { n: src }])]);
-  absent = if fresh { el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]) } else { nullable_set_null(e, syn, slot_ref) };
+  absent = if fresh { el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]) } else { nullable_set_null(e, vars, syn, slot_ref) };
   el_ir::v_if(test, ir::NdInsert { items: present }, absent)
 }
 
@@ -2870,7 +2916,7 @@ pub fn nullable_slot_write_from(e: el::El, syn: integer, slot_ref: ir::Node, src
 pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, value: ir::Node, fresh: boolean = false) -> vector<ir::Node> {
   sd = nullable_payload(e, syn);
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
-  write = nullable_slot_write_from(e, syn, slot_ref, src, fresh);
+  write = nullable_slot_write_from(e, vars, syn, slot_ref, src, fresh);
   // `@FR-B-View`: a stash of a projection (`s.h`, `v[i]`) views the projection's root.
   if !e.first_pass {
     match el_ir::unspan(value) {
@@ -4831,7 +4877,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           } else {
             nx = el_ex_assign::expression(e, vars, fe!);
             if nx.tp is TyNull {
-              out += [nullable_set_null(e, sed, slot_ref)];
+              out += [nullable_set_null(e, vars, sed, slot_ref)];
             } else if struct_ref(e, el_types::base(nx.tp)) == nullable_payload(e, sed) {
               out += nullable_slot_write(e, vars, sed, slot_ref, nx.code);
             } else if el_types::struct_enum_def(el_types::base(nx.tp)) == sed {

@@ -2,5 +2,3 @@
 #   <program> <TAB> <interpreter> <TAB> <compiler>
 # Every attic test not listed here must pass both halves (`agree` and `pass`).
 # Shrink-only ratchet checked by `selfhost/bench/lil_check.py --attic` and `tests/doc_hygiene.rs`.
-loft-suite/attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft	noimage error: aborting due to 1 previous error	refused error: aborting due to 1 previous error
-loft-suite/attic/scripts/the-lexer-decodes-an-escape-once.loft	noimage error: aborting due to 1 previous error	refused error: aborting due to 1 previous error

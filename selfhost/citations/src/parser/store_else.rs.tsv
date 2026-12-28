@@ -1,4 +1,3 @@
 uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_store.loft
-registered	@C213	the port owes it: a loop followed by `else` stops the port (`does not parse`) where the rule gives the store-`else` diagnostic — loft-in-loft parity, @PLN91

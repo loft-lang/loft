@@ -47,6 +47,14 @@ pub fn open_identity(e: el::El, t: ir::TypeT) -> text {
       }
       "__tuple<{join(parts, ",")}>"
     },
+    TyOptional { inner } => {
+      sp = open_identity(e, inner);
+      if sp == "" { "" } else { "{sp}?" }
+    },
+    TyVector { inner } => {
+      sp = if el_types::is_unknown(inner) { "" } else { open_identity(e, inner) };
+      if sp == "" { "" } else { "vector<{sp}>" }
+    },
     _ => identity(e, t)
   }
 }
@@ -149,9 +157,15 @@ fn keeps_render(keeps: integer) -> text {
   "[{join(parts, ", ")}]"
 }
 
+// The type variable placeholder `h` stands for: `T` for the element holder of its `vector<T?>`.
+fn named_var(e: el::El, h: integer) -> integer {
+  ev = el_types::element_holder_var(e, h);
+  if ev >= 0 { ev } else { h }
+}
+
 // The type variables `t` names, appended to `out` in order of first appearance.
 pub fn collect_type_vars(e: el::El, t: ir::TypeT, out: vector<integer>) {
-  h = el_types::type_var(e, t);
+  h = named_var(e, el_types::type_var(e, t));
   if h >= 0 {
     if !out.contains(h) {
       out += [h];
@@ -1135,8 +1149,9 @@ pub fn original_name(key: text) -> text {
   if r.starts_with("#") { r[1..] } else { r }
 }
 
-// `Data::user_facing_name`: `Type.name` for a method so the receiver stays visible, the
-// template's user-facing name for an instance, and the unmangled author name for a free function.
+// `Data::user_facing_name` (tests/scripts/850, tests/lib/dupmethod_a): `Type.name` for a method
+// so the receiver stays visible, the template's user-facing name for an instance, and the
+// unmangled author name for a free function.
 pub fn user_facing_name(e: el::El, d0: integer) -> text {
   cur = d0;
   for _step in 0..8 {
@@ -2417,6 +2432,15 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
       }
     }
   }
+  // `Data::element_bindings`: how the elements of its `vector<T?>` are stored, for a variable that
+  // has one.
+  for ev in b.vars {
+    eh = el_types::element_holder_of(e, ev);
+    if eh >= 0 {
+      vars += [eh];
+      types += [el_types::element_binding(e, b.types[ev#index] ?? ir::TyVoid)];
+    }
+  }
   el_ex_generic::Binding { vars: vars, types: types, ok: true }
 }
 
@@ -2432,7 +2456,7 @@ fn substitute_all(t: ir::TypeT, b: el_ex_generic::Binding) -> ir::TypeT {
 // The type-variable placeholders `t` names anywhere, appended to `out`.  An open instance is not
 // carried by this port.
 fn collect_placeholders(e: el::El, t: ir::TypeT, out: &vector<integer>) {
-  h = el_types::type_var(e, el_types::base(t));
+  h = named_var(e, el_types::type_var(e, el_types::base(t)));
   if h >= 0 && !out.contains(h) {
     out += [h];
   }

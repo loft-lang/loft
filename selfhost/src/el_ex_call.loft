@@ -441,7 +441,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     el_dispatch::refuse_uncovered_variants(e, d, vars.call_tok);
   }
   if !e.first_pass && def.name == "t_4text_char_slice" {
-    el_length::warn_char_slice_byte_bound(e, vars, call_site_tok, given);
+    past_cs = if call_site_tok >= 0 {
+      pc0 = el::past_call(e, call_site_tok);
+      if (e.p.line[pc0] ?? 0) == (e.p.eline[pc0 - 1] ?? 0) { pc0 } else { pc0 - 1 }
+    } else { e.at };
+    el_length::warn_char_slice_byte_bound(e, vars, past_cs, given);
   }
   // A generic is called through its instance for the argument types (`@FR-G-Key`): the first
   // pass types the call by the template's predicted result and leaves it `null`; the second
@@ -452,7 +456,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if def.def_type == el::DT_GENERIC && !(!e.first_pass && el_ex_instance::binds_to_itself(e, d, types)) {
     // (Rust predicts with the lexer past the call: a tuple record it closes is made there.)
     past = if vars.call_tok >= 0 { el::past_call(e, vars.call_tok) } else { -1 };
-    if el_ex_generic::overfilled_call(e, vars, def, given) {
+    // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.
+  if el_ex_generic::overfilled_call(e, vars, def, given) {
       p_ov = el_ex_generic::predict_template_return(e, d, types, at: past);
       return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
     }
@@ -503,6 +508,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     nwb = if wa.work_buffer { nwb + 1 } else { 0 };
   }
   n = if len(def.attributes) - nwb < len(given) { len(given) } else { len(def.attributes) - nwb };
+  // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.
   if el_ex_generic::overfilled_call(e, vars, def, given) {
     return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
   }
@@ -945,7 +951,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
     } else if display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
       // (`validate_convert`: two different types that render alike — `vector<Fill>` against
@@ -986,7 +992,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         conv += [td_arg!];
       } else if !e.first_pass {
         if td_errs1 == td_errs0 {
-          el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}");
+          el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}");
         }
         conv += [arg];
       } else {
@@ -1004,7 +1010,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
     } else if cursor_vector_mismatch(e, ex(arg, at), pt) {
       conv += [arg];
@@ -1012,7 +1018,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
     } else {
       if !e.first_pass && el_types::base(pt) is TyFunction && plain_kind(at) {
-        el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{hidden_function(e, vars, arg)}");
+        el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}{hidden_function(e, vars, arg)}");
         return null;
       }
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");

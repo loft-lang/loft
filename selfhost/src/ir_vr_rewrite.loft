@@ -398,7 +398,7 @@ fn call_args(b: ir::Bundle, r: Rw, d: integer, a: vector<ir::Node>) -> vector<ir
         continue;
       }
     }
-    if k < 0 && ir_vr_plan::triple_get(r.w.lendable, d, i) >= 0 && xv >= 0 {
+    if k < 0 && ir_vr_plan::sorted_triple_get(r.w.lendable, d, i) >= 0 && xv >= 0 {
       t = pair_get(r.lends, xv);
       if t >= 0 {
         out += [lend(b, r, xv, t)];

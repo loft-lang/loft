@@ -84,7 +84,8 @@ pub fn int_of(v: ir::Node) -> integer? {
 
 // `Value::Var(n)` under any spans, else null.
 pub fn var_of(v: ir::Node) -> integer? {
-  match scope_fn::unspan(v) {
+  match v {
+    NdSpan { inner } => var_of(inner),
     NdVar { n } => n,
     _ => null
   }

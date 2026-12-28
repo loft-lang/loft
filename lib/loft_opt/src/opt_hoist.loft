@@ -1227,10 +1227,11 @@ fn apart_mint(b: ir::Bundle, vd: integer, lp: ir::Block) -> LoopHoist {
     return nothing();
   }
   fresh = apart_fresh(b, d, nodes, target);
+  variants = own::variant_index(b);
   allowed: vector<boolean> = [];
   for v in d.variables.variables {
     seen: vector<integer> = [];
-    allowed += [fresh[v#index]! || !own::type_reaches(b, v.type_def[0] ?? ir::TyVoid, elem, seen)];
+    allowed += [fresh[v#index]! || !own::type_reaches_indexed(b, variants, v.type_def[0] ?? ir::TyVoid, elem, seen)];
   }
   for op in lp.operators {
     if !mentions_ok(b, op, root, allowed) {

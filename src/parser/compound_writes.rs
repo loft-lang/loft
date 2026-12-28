@@ -525,6 +525,11 @@ impl Parser {
             by: Value::Null,
             tp: Type::Void,
         });
+        // (A write that took its place's indices ahead, [`Self::record_place_turn`], names no
+        // step of the place as it was written.)
+        if !code.any_node(&mut |n| picked.iter().any(|p| p.step == *n)) {
+            return;
+        }
         let mut read: Vec<u16> = Vec::new();
         to.any_node(&mut |n| {
             if let Value::Var(x) = n

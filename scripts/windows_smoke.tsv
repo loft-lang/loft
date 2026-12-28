@@ -231,6 +231,10 @@ scripts/profile.sh	--help
 scripts/profile_corpus.sh	--help
 scripts/pub_migrate.py	--help
 scripts/ready_overview.py	--help
+scripts/ready_state.py	--help
+scripts/ready_state_test.py	--help
+scripts/changed_cells.py	--help
+scripts/changed_cells_test.py	--help
 scripts/ready_round.py	--help
 scripts/ready_round_test.py	--help
 scripts/reason_census.py	--missing
@@ -263,6 +267,8 @@ scripts/runtime_lifetime.py	--help
 scripts/scaling-guard.sh	--help
 scripts/script_twins.sh	--list
 scripts/scripts_named.py	--help
+scripts/ship_compare.py	--help
+scripts/ship_compare_test.py	--help
 scripts/skill_claims.py	--help
 scripts/skills-review.py	--help
 scripts/slot_matrix.py	check

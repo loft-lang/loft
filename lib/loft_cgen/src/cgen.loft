@@ -561,8 +561,94 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
 }
 
+// `OpVarVector` over a keyed collection local registers `"vector"` (`PtVector(65535)`) in
+// `b.types` during bytecode lowering when no earlier vector created it.
+fn reads_keyed_var_node(vars: vector<ir::Variable>, n: ir::Node) -> boolean {
+  match n {
+    NdVar { n: v } => {
+      if v < 0 || v >= len(vars) {
+        return false;
+      }
+      vt = vars[v]!.type_def[0] ?? ir::TyVoid;
+      if vt is TyRefVar {
+        return false;
+      }
+      bt = binds::base(vt);
+      bt is TySorted || bt is TyHash || bt is TyIndex || bt is TyRadix || bt is TyTrie
+    },
+    NdSpan { pos: _, inner } => reads_keyed_var_node(vars, inner),
+    NdCall { def_nr: _, args } => {
+      for a in args { if reads_keyed_var_node(vars, a) { return true; } }
+      false
+    },
+    NdCallRef { var: _, args } => {
+      for a in args { if reads_keyed_var_node(vars, a) { return true; } }
+      false
+    },
+    NdBlock { block } => {
+      for bl in block {
+        for op in bl.operators { if reads_keyed_var_node(vars, op) { return true; } }
+      }
+      false
+    },
+    NdLoop { block } => {
+      for bl in block {
+        for op in bl.operators { if reads_keyed_var_node(vars, op) { return true; } }
+      }
+      false
+    },
+    NdInsert { items } => {
+      for it in items { if reads_keyed_var_node(vars, it) { return true; } }
+      false
+    },
+    NdSet { var: _, inner } => reads_keyed_var_node(vars, inner),
+    NdReturn { inner } => reads_keyed_var_node(vars, inner),
+    NdDrop { inner } => reads_keyed_var_node(vars, inner),
+    NdYield { inner } => reads_keyed_var_node(vars, inner),
+    NdTuplePut { var: _, idx: _, inner } => reads_keyed_var_node(vars, inner),
+    NdIf { cond, t, f } => reads_keyed_var_node(vars, cond) || reads_keyed_var_node(vars, t) || reads_keyed_var_node(vars, f),
+    NdIter { var: _, create, next, init } => reads_keyed_var_node(vars, create) || reads_keyed_var_node(vars, next) || reads_keyed_var_node(vars, init),
+    NdTuple { items } => {
+      for it in items { if reads_keyed_var_node(vars, it) { return true; } }
+      false
+    },
+    NdParallel { arms } => {
+      for arm in arms { if reads_keyed_var_node(vars, arm) { return true; } }
+      false
+    },
+    _ => false,
+  }
+}
+
+fn note_keyed_var_vector_type(b: ir::Bundle) {
+  for t in b.types {
+    if t.name == "vector" {
+      return;
+    }
+  }
+  for def in b.data.definitions {
+    if def.def_type != 1 || cgen_names::is_operator(b, def#index) || len(def.code) == 0 {
+      continue;
+    }
+    if reads_keyed_var_node(def.variables.variables, def.code[0]!) {
+      b.types += [ir::DbType {
+        name: "vector",
+        parts: [ir::PtVector { content: 65535 }],
+        keys: [],
+        complex: true,
+        linked: false,
+        size: 4,
+        align: 4,
+        field_groups: [],
+      }];
+      return;
+    }
+  }
+}
+
 pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, ship: boolean = false) -> Unit {
   cgen_clibs::bind_twins(b);
+  note_keyed_var_vector_type(b);
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
   if main == null {
@@ -701,6 +787,7 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
 
 pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
   cgen_clibs::bind_twins(b);
+  note_keyed_var_vector_type(b);
   split = !ir::shipped_units() && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   keep: vector<text> = [];

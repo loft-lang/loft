@@ -153,6 +153,7 @@ pub fn rewrite_program(b: ir::Bundle) {
     }
     cx = Ctx { b: b, own_ops: own_ops, defs: own::function_defs(b, d#index, own_ops), d: d#index, op_distinct: op_distinct };
     c = Count { n: 0 };
+    own::share(cx.own_ops, d#index);
     code = patch_node(cx, d.code[0]!, c);
     if c.n > 0 {
       b.data.definitions[d#index].code = [code];

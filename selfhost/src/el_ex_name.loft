@@ -1614,7 +1614,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
       return ex(ir::NdVar { n: v }, if t is TyOptional { ir::TyOptional { inner: bare } } else { bare });
     }
   }
-  ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) })
+  // An element of a template's `vector<T?>` a callback was handed reads as its `T?`.
+  element_value(e, ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) }))
 }
 
 // `Parser::emit_variant_value` for unit variant `vd` of struct enum `en`: on the second pass a
@@ -2310,7 +2311,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 nkt0 = ir::NdInt { n: el::def(e, nsed0).known_type };
                 nslot0 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt0]);
                 if ftp is TyNull {
-                  list += [el_ex_into::nullable_set_null(e, nsed0, nslot0)];
+                  list += [el_ex_into::nullable_set_null(e, vars, nsed0, nslot0)];
                 } else if is_nullable_wrapper(e, ftp) {
                   list += [el::cl(e, "OpCopyRecord", [fval, nslot0, nkt0])];
                 } else {
@@ -2337,7 +2338,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
               list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
               if ftp is TyNull {
-                list += [el_ex_into::nullable_set_null(e, nsed1, nslot1)];
+                list += [el_ex_into::nullable_set_null(e, vars, nsed1, nslot1)];
               } else if is_nullable_wrapper(e, ftp) {
                 list += [el::cl(e, "OpCopyRecord", [fval, nslot1, nkt1])];
               } else {

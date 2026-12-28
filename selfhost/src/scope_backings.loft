@@ -91,64 +91,40 @@ pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> inte
   if callee < 0 || callee >= len(b.data.definitions) || b.data.definitions[callee]!.def_type != 1 || b.data.definitions[callee]!.name.starts_with("Op") {
     return -1;
   }
-  tail = scope_fn::unspan(rhs);
-  #ends "tail steps into the last operator of its block or insert each round; the IR is a finite tree"
-  while true {
-    match tail {
-      NdBlock { block } => {
-        k = len(block[0].operators);
-        if k == 0 {
-          return -1;
-        }
-        tail = scope_fn::unspan(block[0].operators[k - 1]!);
-      },
-      NdInsert { items } => {
-        k = len(items);
-        if k == 0 {
-          return -1;
-        }
-        tail = scope_fn::unspan(items[k - 1]!);
-      },
-      _ => { break; }
-    }
+  delivered_by_tail(b, rhs, f)
+}
+
+// `delivered_work_ref` of the call `n` ends in, read where it stands.
+fn delivered_by_tail(b: ir::Bundle, n: ir::Node, f: ir::Function) -> integer {
+  match n {
+    NdSpan { inner } => delivered_by_tail(b, inner, f),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { delivered_by_tail(b, block[0].operators[len(block[0].operators) - 1]!, f) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { delivered_by_tail(b, items[len(items) - 1]!, f) },
+    NdCall { def_nr, args } => delivered_by_call(b, def_nr, args, f),
+    _ => -1
   }
-  d_nr = -1;
-  args: vector<ir::Node> = [];
-  match tail {
-    NdCall { def_nr, args: a } => {
-      d_nr = def_nr;
-      args = a;
-    },
-    _ => { return -1; }
+}
+
+// The local the body `n` answers at its end, -1 for anything else.
+fn answered_local(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => answered_local(inner),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { answered_local(block[0].operators[len(block[0].operators) - 1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { answered_local(items[len(items) - 1]!) },
+    NdReturn { inner } => answered_local(inner),
+    NdVar { n: v } => v,
+    _ => -1
   }
+}
+
+fn delivered_by_call(b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   def = b.data.definitions[d_nr];
   if def == null || def!.def_type != 1 || def!.name.starts_with("Op") {
     return -1;
   }
-  body = scope_fn::unspan(def!.code[0] ?? ir::NdNull);
-  #ends "body steps into the last operator of its block or insert, or into a return's value, each round; the IR is a finite tree"
-  while true {
-    match body {
-      NdBlock { block } => {
-        k = len(block[0].operators);
-        if k == 0 {
-          return -1;
-        }
-        body = scope_fn::unspan(block[0].operators[k - 1]!);
-      },
-      NdInsert { items } => {
-        k = len(items);
-        if k == 0 {
-          return -1;
-        }
-        body = scope_fn::unspan(items[k - 1]!);
-      },
-      NdReturn { inner } => { body = scope_fn::unspan(inner); },
-      _ => { break; }
-    }
-  }
-  returned = match body { NdVar { n } => n, _ => -1 };
-  if returned < 0 {
+  returned = answered_local(def!.code[0] ?? ir::NdNull);
+  // Only a parameter its type names as borrowed can be the one handed back.
+  if returned < 0 || !scope_fn::has(scope_fn::depend(def!.returned[0] ?? ir::TyVoid), returned) {
     return -1;
   }
   // loft#2674 — and EVERY return hands that parameter back: a callee that leaves earlier with a

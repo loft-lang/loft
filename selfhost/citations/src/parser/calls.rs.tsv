@@ -10,8 +10,7 @@ port	selfhost/src/el_ex_generic.loft
 registered	@PLN86	the #default parameter locks are ported in sandbox.loft	selfhost/src/sandbox.loft
 registered	loft#1538	the port refuses a template at its declaration (el_dispatch.loft template_ranks: a refused header refuses the program), so no call of one is answered	selfhost/src/el_dispatch.loft
 registered	loft#826	the port refuses this shape: el_diag.loft unknown_function raises "a call of an unknown function" where another library holds the name	selfhost/src/el_diag.loft
-registered	@PLN131	the port owes it: a missing advice (a call of a `#superseded` function); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#850	the port owes it: a missing error hint (`did you mean the method x.name(…)`, naming who declares it); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@PLN131	The port carries the superseded-call and superseded-not-folded advice in its post-scope lint pass.	selfhost/src/post_scope_lints.loft
 registered	@PLN115	the resolution index is the language server's side table; the port serves no language server and records no resolutions
 registered	@FR-F-OneBody	A bare call reaches the receiver type's method, a method template included, which the call instantiates as `a.head()` does, in the port's `find_fn`; p3/settle/mc/onebody.loft (`head(a)` over `fn head<T>(self: vector<T>)`) answers as Rust on both halves.	selfhost/src/el_ex_member.loft
 registered	loft#1728	A vector slice in any value position, a call's receiver included, is the fresh vector its range copies (`___iter_vec_N`) in the port's `slice`, so `len(v[a..b])` resolves for a vector; the suite cell Slice-Value/a-slice-is-a-fresh-vector-at-every-vector-position passes loft-in-loft.	selfhost/src/el_ex_vector.loft

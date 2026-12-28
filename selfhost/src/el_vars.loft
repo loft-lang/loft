@@ -516,6 +516,10 @@ pub struct Vars {
   pub fcap_var: vector<integer>,
   // the cast being read is the left side of a `??`, which makes a narrowing one checked
   pub dn4_coalesce: boolean = false,
+  // loft#1593: pending `redundant-coalesce` notices cancelled if `guard_discharge` narrows them.
+  pub ncc_warn_var: vector<integer> = [],
+  pub ncc_warn_tp: vector<ir::TypeT> = [],
+  pub ncc_warn_diag: vector<integer> = [],
   // A `??`'s subject that is a text parse to an enum built nothing on the first pass: Rust's
   // first pass mints no holder for it.
   pub p1_no_holder: boolean = false,
@@ -1412,8 +1416,8 @@ pub fn mark_user_named(v: Vars, nr: integer, why: text) {
 
 // `Function::is_compiler_generated`: a local the parser made (`__ref_p2_1`, `_elm_1`), which the
 // program cannot name and so cannot read — its label starts with `_` (`@FR-B-Name`).
-// A value-struct parameter's shadow (`__tp_<name>` of a record type, `@FR-F-ParamValue`) is the
-// parameter's own variable, no temporary.
+// A value-struct or promoted text parameter's shadow (`__tp_<name>`, `@FR-F-ParamValue`, loft#1837)
+// is the parameter's own variable, no temporary.
 pub fn is_compiler_generated(v: Vars, nr: integer) -> boolean {
   label(v, nr).starts_with("_") && !(label(v, nr).starts_with("__tp_") && v.promoted_shadows.contains(nr) && el_types::base(tp(v, nr)) is TyReference)
 }
@@ -1540,6 +1544,24 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       }
     },
     _ => {}
+  }
+  // loft#663: adopt a declared integer element width over an undeclared pass-1 width.
+  adopt_width = match cur {
+    TyVector { inner: ci } => match t {
+      TyVector { inner: ni } => match ci {
+        TyInteger { spec: cs } => match ni {
+          TyInteger { spec: ns } => cs.forced_size == 0 && ns.forced_size != 0,
+          _ => false
+        },
+        _ => false
+      },
+      _ => false
+    },
+    _ => false
+  };
+  if adopt_width {
+    set_type(v, nr, t);
+    return true;
   }
   if cur is TyUnknown && !(t is TyUnknown) {
     set_type(v, nr, t);

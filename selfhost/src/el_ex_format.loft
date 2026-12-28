@@ -1136,19 +1136,24 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     },
     // A keyed collection formats as the list of its records in its own order (`@FR-Op-Conv`).
     TySorted { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyIndex { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyHash { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyRadix { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyTrie { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(b)) }, ir::NdInt { n: db }])];
+      kt = if e.first_pass { el_schema::NO_TYPE } else { el_schema::keyed_type(e, el_types::without_deps(b)) };
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
     },
     TyIterator { step: _ } => {
       list += [el::cl(e, "OpAppendText", [w, ir::NdText { s: "iterator" }])];

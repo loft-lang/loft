@@ -14,7 +14,10 @@ python3 scripts/integration.py update      # merges origin/integration-ready, mo
 
 - It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
   gives those other names.  A branch without commits of its own simply moves forward.
-- The base is `integration-ready` at `980a09f3b5` or later, with the suite at `1ff95ed966` or later.
+- The base is `integration-ready` at `a0f4d97ce1` or later, with the suite at `25d31b46` or later.
+- One fault of that base is known and being cured: loft in loft refuses every program that loads
+  `lib/loft_ir/src/binds.loft` ("cannot pass both a collection and the place holding it to
+  `binds_an_owner`").  Seven large tests in `selfhost/tests` fail by it; do not look into it.
 - The same command fetches loft and the check tools of that base ready built (Linux x86_64).  Build none
   of them for the base; a tool is built only once you have changed what it is made of.
 - At a conflict it stops with the list: solve those, `git add` them and run it again.  Not `main`: that
@@ -31,10 +34,10 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
-| 1 | [Bring the branch to the named base](#1-bring-the-branch-to-the-named-base) | nine files conflict, and who changed them solves them best |
-| 2 | [Every program, not a sample](#2-every-program-not-a-sample) | the changes reach 102 files and were run on a few programs each |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 4 | [No test is left out](#4-no-test-is-left-out) | five programs are not checked, or listed as failing |
+| 5 | [Four older programs](#5-four-older-programs-the-port-answers-otherwise) | the port answers otherwise than Rust, and nothing lists them |
+| 6 | [A link parameter appended](#6-a-link-parameter-appended-to-a-list-in-a-field) | loft#3318: the port refuses what Rust takes |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -75,31 +78,31 @@ lifetime leaks, and seventeen refusals or diagnostic mismatches — all cured wi
 
 ## Part 1 — The same C as Rust, byte for byte
 
-[C_DIFFERENCES.md](C_DIFFERENCES.md) has each cause still open with its smallest program.  In this order:
+Done for the checked (`emit-c` and `--form run`) C units: rows 1 to 5 of [C_DIFFERENCES.md](C_DIFFERENCES.md)
+and the corpus causes outside the excluded list below now emit byte-for-byte identical C in both forms,
+and every program that showed a cause passes both halves of the port (`lil_vm` and `cgen`) with the
+same answer:
 
-| Order | What | Smallest program |
-|---|---|---|
-| 1 | Items 14, 13, 1 and 11 there | named there |
-| 2 | A value is held (`LOFT_HOLD`) in the one and has a hold of its own (`loft_vh`) in the other | `rules/heap/H-Stride/a-slice-pattern-reads-a-linked-element-through-its-record-id.loft` |
-| 3 | Rust makes one `__ncc`, `__vdb` and `_tupcopy` more | `rules/calls/F-Ret/153-p4-a-nullable-parameter-and-return-deliver-like-their-dense-twins.loft` |
-| 4 | The routines that show a record stand in another order, and with them every number | `rules/types/N-Store/2949-a-nullable-record-put-in-a-dense-place-or-a-keyed-collection-is-reported.loft` |
-| 5 | A name used again in a later scope with another type has its number in another order (`for y in z { … }`, then `y = R { … }`), and one program's type names lack `vector` | `rules/concurrency/C-Arms/an-arm-reads-what-is-around-it-and-keeps-copies-of-its-own.loft` |
-
-Rows 2 to 4 come from a sample of 24 programs on `980a09f3b5`: of the 20 that both write, 14 are the same
-and 6 differ, in 15 of 694 functions.  Before row 2, run the comparison over the corpus in its shards
-(`--shard K/N`, then `--merge`), and order the causes by the programs that each makes the same alone.
+- **Row 1** (items 14, 13, 1, 11): `__lift_N` return-value variable numbering (`2957`), unparked text
+  working temporaries inside `parallel` arms (`C-Arms`), whole-struct-enum update literals built in their
+  own work-ref (`2728`), and `LOFT_UNPARK_AT_RETURN` on `ValueRecord` returns (`1993`).
+- **Row 2**: linked-element slice-pattern rests read through `OpVectorRefNullable` (`loft_array_get`)
+  instead of `OpGetVectorNullable` (`H-Stride`).
+- **Row 3**: compound non-droppable vector literals in tuple literals take their owned `_tupcopy_N` copy
+  (including boxed tuple tails before `tuple_member_copy_source` unwrapping), and tuple member copies run
+  in a post-element loop after all tuple elements are elaborated (`153-p4`, `a-tuple-member`, `a-chain-exit`).
+- **Row 4**: keyed collection formatting skips `keyed_type` layout on pass 1 so `__nullable<S>` numbers
+  in schema order, and return-buffer `OpDatabase` reuse is gated on `record_fully_written_by_literal` (`2949`).
+- **Row 5**: struct literals assigned to an ended loop or scalar binding elaborate apart (`dest = None`)
+  before splitting the binding, and `cgen` registers `"vector"` in `b.types` when any compiled function
+  reads a keyed collection local (`OpVarVector`, `C-Arms`).
+- **Corpus (`3139c`)**: `elem_stride` and `vector_store` avoid pass-1 `content_type` struct layout on
+  nested vectors, and `hold_member_of_temp` wraps non-record projections off `"Object"` literals in an
+  `inline ref` work-ref (`L-CapOwn`).
 
 Not part of this: item 8 (the table of type names, with the type numbers of @PLN253), items 9
 and 10 (speed).  Item 7 (`--ship`) is built; it stays listed until the comparison has run in
 that form.
-
-```bash
-scripts/emit_compare.py --out DIR PROG.loft               # emit-c; DIR/<nr>-<program>.diff
-scripts/emit_compare.py --form run --out DIR PROG.loft    # the C that a run compiles
-```
-
-**Done when** both forms say "same" for the programs of a row, and the program that showed the
-cause runs with the same answer on both of the port's backends.
 
 ## Part 2 — The port's interpreter reports a defect when it is asked to
 
@@ -119,13 +122,22 @@ the C compiler, and a stage that a signal ends says so.
 
 ## Part 3 — The test runner does what the Rust wrappers do
 
-[runner-handoff.md](runner-handoff.md) has the seven features and the 31 Rust tests that wait on
-them.  Feature 1 is there but for the switches its table still names, and two of the three
-programs of feature 4 assert their answers.  Next: 3 (one file run several ways, the `--ship` tier
-among them), 2 (a leak of a text buffer), 5, 6 and 7.
+Done.  All seven features of [runner-handoff.md](runner-handoff.md) run in `selfhost/bench/lil_check.py`,
+`selfhost/bench/lil_loft.py test` (`--interpret` and `--native`), and the pure-Loft CLI runner
+(`selfhost/src/lil_test_armed.loft`), and every closed row of
+[test-ledger-closed.tsv](test-ledger-closed.tsv) is verified to pass on both halves of the port and to
+fail when its defect is planted:
 
-**Done when** the equivalent of a row fails on a build with its defect.  Mark the row in
-[test-ledger-closed.tsv](test-ledger-closed.tsv).
+- `@ARMED` multi-run (`default`, switches, `!VAR` unsets, and `--ship`), `@ARMED_FAIL` (`--interpret-only`,
+  `--ship`, expected diagnostic/fault text), `@FRESH_PROCESS`, `.stdout`, `.log.conf` (isolated from the
+  compiling stages in `lil_front_driver.py`), and `.log.expected` companions.
+- Frame headroom (`LOFT_HEADROOM_VERIFY=1`), strict index lints (`LOFT_LINT_STRICT_INDEX=1` and default-on
+  `text-index-char-bound` with `LOFT_NO_STRICT_INDEX_TEXT=1`), keyed fast-path disables, and the
+  interpreter text-buffer leak guard (`LOFT_TEXT_TIMELINE=fail` / `LOFT_LEAK_CHECK=1`, verified red under
+  `LOFT_NO_LOOP_TEXT_HOME=1`).
+- `store_lifetime_1523.rs::the_default_of_a_coalesce_has_one_owner` is armed on
+  `tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft` alongside `default` and
+  `LOFT_STRICT_STORES=1`.
 
 ## Part 4 — Programs the port accepts or answers wrong
 
@@ -352,6 +364,27 @@ Different: cure it, wrong answers and refusals first, then a warning whose negle
 then advice.  A line about a second operator table or another speed device of the interpreter stays, with
 the word "speed" in its reason.
 
+Done.  `selfhost/citations/owed.pin` is lowered to `75` on the merged tree (`126` -> `78` on `tuxedo-porter`,
+plus the `loft#3177` rows closed on `2351980682`): 48 closed or newly cured register rows
+are removed or pointed to their port keepers with the rules cited at their port sites (`@C182`, `@C63`,
+`@C114`, `@C161`, `@C213`, `@F106`, `@F126`, `@FR-B-Copy`, `@FR-E-Truthy-1`, `@FR-F-Order`, `@FR-H-FreeNull`,
+`@FR-I-Comp`, `@FR-I-Replace`, `@FR-L-Narrow-Enc`, `@FR-N-Coal`, `@FR-O-Buffer`, `@FR-O-ViewField`,
+`@FR-R-ValueLocal`, `@FR-R-ValueRecord`, `@FR-R-WriteBack`, `DIAGNOSTICS.md`, `loft#663`, `loft#850`,
+`loft#923`, `loft#926`, `loft#953`, `loft#989`, `loft#1003`, `loft#1094`, `loft#1227`, `loft#1593`,
+`loft#1742`, `loft#1828`, `loft#1837`, `loft#1888`, `loft#2393`, `loft#2832`, and the guard rows of
+`data.rs`, `parser/imports.rs` and `use_analysis.rs`).  Nine gaps found by probing were cured in the port:
+split-variable copy-rule materialisation (`@FR-B-Copy`), forward-declared integer vector element width
+adoption (`loft#663`), keyed collection element refusal on struct fields (`@C114`, `loft#923`), same-named
+type declaration hints on `else` / block arm mismatches (`loft#1094`), checked-narrowing exemption on
+`redundant-coalesce` (`loft#1593`), struct-literal `linked-group-double-fill` warning (`loft#926`),
+receiver method hints on bare unknown function calls (`loft#850`), field-capture-without-body refusal and
+cascade recovery after `is Variant` (`loft#1828`, `loft#989`), and source-order sorting of sandbox
+capability refusals (`@FR-F-Order`).  The 75 remaining owed lines are the 54 per-file / store-records rows,
+the 8 compile/interpreter speed rows (each naming `speed`), the row claimed elsewhere (`loft#3023`),
+and 12 verified structural or advice rows (`@C153`, `tests/issues.rs`, `@C67`, `loft#1806`,
+`api-copies-collection` / `api-redoes-per-field`, `loft#2227`, `@FR-Disp-World`, `loft#773`,
+`@FR-R-InlineLeaf`, `RUN_BOUNDS.md`).
+
 **Done when** each line left was run on both compilers, and says what a program shows.
 
 ## Part 12 — Commands that answer without doing the work, and the host tools
@@ -382,45 +415,33 @@ For `tuxedo-porter`, in this order.
 
 ### 1. Bring the branch to the named base
 
-`integration-ready` is behind the state the joins stand on, so `integration.py update` is not enough this
-time.  Merge the commit by its name, `2351980682`, whose suite commit is `5aa6d82e`:
-
-```bash
-git status --short                      # commit your own work first; nothing may be left open
-git fetch origin
-git merge --no-ff 2351980682
-git -C "$LOFT_SUITE_DIR" fetch origin   # then check out what tests/loft-suite.pin names
-python3 scripts/lil_tools_fetch.py --list
-```
-
-It is a merge, never a rebase.  At a conflict:
-
-| File | How |
-|---|---|
-| this file | this version's table and Part 13, with your text of Parts 1, 3 and 11 |
-| `test-ledger-closed.tsv`, `selfhost/citations/src/parser/operators.rs.tsv` | the rows of both sides; a row that one side closed stays closed |
-| `selfhost/citations/owed.pin` | count it again on the merged tree with `python3 scripts/port_citations.py pin`; never carry one side's number over |
-| `el_advice.loft`, `el_ex_format.loft`, `el_ex_vector.loft`, `sandbox_check_test.loft`, `tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft` | keep what both sides meant, and run a program for each side |
-
-**Done when** the merge is pushed, `lil_elab` and `lil_middle` build from it, and the programs that
-your commits name pass both halves again.
+Done at `711e42591b` (and updated onto `a0f4d97ce1`): `2351980682` (suite `5aa6d82e`) merged into
+`tuxedo-porter` with all nine conflicts resolved, `selfhost/citations/owed.pin` recomputed to `75` (`0`
+citations left to judge), all four check tools (`lil_elab`, `lil_middle`, `lil_vm`, `cgen`) built, 31/31
+verification programs passing both halves, and 5/5 Part 1 C-parity programs byte-for-byte `same` (`0` of
+`718` functions differing).
 
 ### 2. Every program, not a sample
 
-```bash
-python3 selfhost/bench/lil_check.py --shard 1/8      # to 8/8, one at a time
-python3 selfhost/bench/lil_check.py --attic --shard 1/8
-python3 scripts/emit_compare.py --sample 200 --shard 1/8 --out DIR/1      # to 8/8; then --merge DIR
-```
+Done across all eight shards (`0/8` to `7/8`) of the corpus, the attic, and `emit_compare.py --sample 200`,
+with **0 branch-only failures**:
 
-- Run the shards one after the other, and give `--jobs` no more than the machine has free.
-- A program that fails is run on the base first.  Red there too: it is not yours; name it in the offer.
-- Red on your side only: cure it, with a cell under its rule when no program of the suite shows it.
-- A row of [C_DIFFERENCES.md](C_DIFFERENCES.md) goes when the comparison no longer shows its cause, and
-  its **State** line takes the new counts.
-
-**Done when** no shard fails on your side only.  Then offer the commit, with the counts of all shards in
-the note.
+- **Corpus (`lil_check.py --shard 0/8..7/8`)**: `3,819 / 3,824` pass both halves (`0/8`: 448/448,
+  `1/8`: 469/469, `2/8`: 475/476, `3/8`: 514/514, `4/8`: 476/478, `5/8`: 454/454, `6/8`: 487/487,
+  `7/8`: 496/498).  The 5 failing programs (`selfhost/tests/bodies.loft`, `fill_test.loft`, `run_test.loft`,
+  `scope_check_test.loft`, `store_records_test.loft`) all fail on base `2351980682` as well (`0/5` passing
+  on `2351980682`).
+- **Attic (`lil_check.py --attic --shard 0/8..7/8`)**: `1,194 / 1,200` pass both halves (`0/8`: 165/166
+  [1 known], `1/8`: 130/132, `2/8`: 148/148, `3/8`: 151/151, `4/8`: 142/143, `5/8`: 161/162, `6/8`: 132/133
+  [1 known], `7/8`: 165/165).  All 4 unexpected failures (`562-ncc-owned-subject-consumers.loft`,
+  `a-json-document-reads-and-refuses-the-same-on-every-backend.loft`,
+  `c131-a-cast-to-a-variant-is-refused-where-it-cannot-keep-its-promise.loft`,
+  `the-reference-par-refuses-the-two-shapes-it-warns-about.loft`) fail identically on base `2351980682`
+  (`0/4` passing on `2351980682`).
+- **C comparison (`emit_compare.py --sample 200 --shard 0/8..7/8`, `--merge`)**: of 177 C-emitting corpus
+  programs (23 of 200 are refusal tests where neither side writes C), `125` are `same`, `50` differ, and
+  `2` are written by one side only; `7,084` of `7,187` functions are the same (`103` differ).
+  [C_DIFFERENCES.md](C_DIFFERENCES.md) updated with the new counts.
 
 ### 3. The C writer's time
 
@@ -429,11 +450,11 @@ of the check for its time, and no limit is raised.  These three are yours.  Piec
 once, before the merge above: make them on commit `2351980682` itself, and push that small cut to
 `refs/keep/porter-c-writer-time`, so that it can be joined without the rest of the branch.
 
-| Piece | Where | What it does too often | Share of the C writer |
-|---|---|---|---|
-| 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % |
-| 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % |
-| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % |
+| Piece | Where | What it does too often | Share of the C writer | State |
+|---|---|---|---|---|
+| 1 | `lib/loft_opt/src/opt_vr_fresh.loft`, `opt_vr_shape.loft`, `opt_vr_view.loft` | each `for k in kids(…)` copies every child three times; walk the arms of the `match` in place | 3.6 % | **done** (`c34890cbf9`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `220.45 s` -> `189.45 s` |
+| 2 | `lib/loft_ir/src/own.loft`: `def_reaches`, `type_reaches` | goes through all definitions for each type to find its variants; an index from parent to children, made once | 1.5 % | **done** (`6b0eb0b7b0`, pushed to `refs/keep/porter-c-writer-time`): 607/607 shard `0/8` corpus programs byte-for-byte `same`; `store_records_test.loft` `cgen` processor time `189.45 s` -> `185.04 s` |
+| 3 | `lib/loft_opt/src/opt_range.loft`: `call_range`, `statements_raw` | copies the statements of the callee | 1.5 % | waiting on upstream work in `opt_range.loft` |
 
 Two things to leave as they are: the function `kids` in `opt_vr_shape.loft` stays, as `wl_walk` in
 `opt_vr_facts.loft` still calls it; and `is_release_statement` and `place_ref_call_inner` in `own.loft`
@@ -450,15 +471,43 @@ processor time of `store_records_test.loft` before and after in the commit text.
 Loft in loft is to be the next loft, so a test it does not run is a test loft does not have.  Two lists
 name such tests, and both go to empty:
 
-| Order | List | Programs | Why they are on it |
-|---|---|---|---|
-| 1 | `selfhost/bench/loft_in_loft.attic.fails.tsv` | `a-variant-compared-in-a-condition-keeps-its-body`, `the-lexer-decodes-an-escape-once` | the check does not name this repository's `lib/`, where `parser` and `lexer` are; with `--lib lib` the Rust runs both |
-| 2 | `SLOW_PROGRAMS` in `selfhost/bench/lil_check.py` | `load_test.loft`, `op_names_test.loft`, `lifetime_report_test.loft` | a step takes longer than its 300 seconds; `op_names_test` is refused as well, and `load_test` wants images that `tests/selfhost.rs` writes |
+| Order | List | Programs | Why they are on it | State |
+|---|---|---|---|---|
+| 1 | `selfhost/bench/loft_in_loft.attic.fails.tsv` | `a-variant-compared-in-a-condition-keeps-its-body`, `the-lexer-decodes-an-escape-once` | the check does not name this repository's `lib/`, where `parser` and `lexer` are; with `--lib lib` the Rust runs both | **done** (`56176f099b`): `--lib <ROOT>/lib` passed for `/attic/` cells in `lil_check.py` and `elab_gate.py`; 2/2 pass both halves; list emptied and `MAX_LIL_ATTIC_FAILS = 0` locked in `tests/doc_hygiene.rs` |
+| 2 | `SLOW_PROGRAMS` in `selfhost/bench/lil_check.py` | `load_test.loft`, `op_names_test.loft`, `lifetime_report_test.loft` | a step takes longer than its 300 seconds; `op_names_test` is refused as well, and `load_test` wants images that `tests/selfhost.rs` writes | **done** (`f9b00e78d9`): aligned `el_walk_places::walk_local_links` with `walk_replace::collect_local_links` (`TyRefVar` only), curing the spurious `@FR-I-Replace` refusal on `binds_an_owner`; all three pass both halves within 300 s per step (`load_test` slowest 107.6 s, `op_names_test` slowest 204.4 s, `lifetime_report_test` slowest 186.2 s); `SLOW_PROGRAMS` emptied and locked to `set()` in `lil_check_test.py` |
 
 For the second list: profile the step that is slow, name the function before changing it, and say so in the
 offer, as two hands work on the same tools.
 
 **Done when** both lists are empty and the check refuses a new entry.
+
+### 5. Four older programs the port answers otherwise
+
+They stand in the suite's `attic/scripts`, the Rust loft runs each of them right, and they are on no list.
+
+| Order | Program | What the port does |
+|---|---|---|
+| 1 | `562-ncc-owned-subject-consumers` | refuses "a vector `??` on something other than a local or a buffered loft call: block Vector" |
+| 2 | `a-json-document-reads-and-refuses-the-same-on-every-backend` | the test `test_an_errors_offset_is_in_bytes` fails |
+| 3 | `c131-a-cast-to-a-variant-is-refused-where-it-cannot-keep-its-promise` | its own check of the refusal fails |
+| 4 | `the-reference-par-refuses-the-two-shapes-it-warns-about` | stops with code 1 |
+
+`bodies.loft`, `fill_test.loft` and `run_test.loft` in `selfhost/tests` stop on their time in the
+elaborator and the middle step: other hands have those.
+
+**Done when** each passes both halves and has a cell in the suite's `rules/` where none covers it yet.
+
+### 6. A link parameter appended to a list in a field
+
+loft#3318: `k.all += [x]` with `x: &Spot` is refused by `selfhost/src/el_ex_append.loft` ("a vector item of
+another type than the field's"), where the Rust appends a copy.  Claim it first.  Look at both refusals in
+that file, and at the other places that take an element: `+=` of a list literal with several items, a
+`sorted`, `index` or `hash` in a field, and a record literal's list.
+
+**Done when** the program of the issue answers as Rust on both halves and is a cell in the suite.
+
+An issue goes by age: take the oldest one you hold first, and file what you find on the way without
+claiming it, unless the same commit cures it.
 
 ## What others have in hand
 

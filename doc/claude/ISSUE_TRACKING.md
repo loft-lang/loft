@@ -686,6 +686,11 @@ nothing stalls silently and the maintainer's time goes to the highest-leverage c
 
 ## Claiming an issue — before you start, and when you file one you will fix
 
+**Older issues first (owner).**  Take your OLDEST claimed issue next; only a red of the running PR, a
+regression, a security finding or the owner's order goes ahead.  A new find is filed and left free
+unless the same cut cures it, and a claim you will not start on within a day is released.  The agent
+that does the joins looks at the five oldest without a cure at every check, and acts where none moved.
+
 Several streams fix bugs at once, on this machine and on others, and a stream does not reread an
 issue it did not file.  So the claim lives where every stream already looks — on the issue, in a
 form a script reads — and it is checked at the moments a stream cannot skip:

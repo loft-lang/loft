@@ -1517,7 +1517,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
     // A nullable struct enum's slot is the enum's record (its null the zero tag).
     // (A nullable plain enum is stored as the enum's byte, its null inside: `vector<C?>` is laid
     // out as `vector<C>`.)
-    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyReference { n: rd, dep: rdp } => if !rdp.contains(el_types::MARKER) && element_is_link_word(e, rd) { if el::def(e, rd).known_type == NO_TYPE && !layout_blocked(e, rd, []) { fill_database(e, rd); } if el::def(e, rd).known_type == NO_TYPE { -1 } else { child_rec(e, el::def(e, rd).known_type) } } else { -1 }, TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TySingle => known(e, "single"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), _ => -1 },
+    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyReference { n: rd, dep: rdp } => if !rdp.contains(el_types::MARKER) && element_is_link_word(e, rd) { if el::def(e, rd).known_type == NO_TYPE && !layout_blocked(e, rd, []) { fill_database(e, rd); } if el::def(e, rd).known_type == NO_TYPE { -1 } else { child_rec(e, el::def(e, rd).known_type) } } else { -1 }, TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TySingle => known(e, "single"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), TyVector { inner: _ } => store_type(e, inner, field), _ => -1 },
     TyBoolean => known(e, "boolean"),
     TyFloat => known(e, "float"),
     TySingle => known(e, "single"),
@@ -2913,4 +2913,86 @@ fn with_gap(gaps: vector<Gap>, n: Gap) -> vector<Gap> {
     r += [n];
   }
   r
+}
+
+// Does a literal write every byte of `td` (no inline `__nullable<S>` field)?
+fn has_inline_nullable_field(e: el::El, d: integer) -> boolean {
+  for a in el::def(e, d).attributes {
+    ed = match a.typedef[0] ?? ir::TyVoid { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+    if ed >= 0 && starts_with(el::def(e, ed).name, "__nullable<") && !out_of_line(e, d, a#index) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn record_fully_written_by_literal(e: el::El, td: integer) -> boolean {
+  if td < 0 {
+    return false;
+  }
+  if el::def(e, td).def_type == el::DT_ENUM {
+    for x in e.b.data.definitions {
+      if x.def_type == el::DT_ENUM_VALUE && x.parent == td && has_inline_nullable_field(e, x#index) {
+        return false;
+      }
+    }
+    return true;
+  }
+  !has_inline_nullable_field(e, td)
+}
+
+// loft#926: warn when one struct literal fills two or more members of one linked collection group.
+fn literal_collection_elem(t: ir::TypeT) -> integer {
+  match el_types::base(t) {
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyHash { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    TyVector { inner } => match inner {
+      TyReference { n } => n,
+      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+      _ => -1
+    },
+    _ => -1
+  }
+}
+
+pub fn warn_literal_linked_group_fill(e: el::El, def: ir::Definition, handed_names: vector<text>, at: integer) {
+  elems: vector<integer> = [];
+  for a in def.attributes {
+    el_d = literal_collection_elem(a.typedef[0] ?? ir::TyVoid);
+    if el_d >= 0 && !elems.contains(el_d) {
+      elems += [el_d];
+    }
+  }
+  for el_d in elems {
+    members: vector<text> = [];
+    any_keyed = false;
+    for a in def.attributes {
+      atp = el_types::base(a.typedef[0] ?? ir::TyVoid);
+      if literal_collection_elem(atp) == el_d {
+        members += [a.name];
+        if !(atp is TyVector) {
+          any_keyed = true;
+        }
+      }
+    }
+    if len(members) < 2 || !any_keyed {
+      continue;
+    }
+    given = [for nm in members if handed_names.contains(nm) { nm }];
+    if len(given) < 2 {
+      continue;
+    }
+    holder = given[0]!;
+    rest = given[1..];
+    others = [for nm in rest { "`{nm}`" }].join(", ");
+    route = if len(rest) == 1 { "is a second route" } else { "are second routes" };
+    own = if len(rest) == 1 { "a collection of its own" } else { "collections of their own" };
+    fills = if len(rest) == 1 { "both" } else { "all of them" };
+    el::diag_warn(e, "linked-group-double-fill", at, "{others} {route} to `{holder}`'s records, not {own} — this literal fills {fills}, so one record set ends up holding everything they were given");
+    diagnostics::fix_last(e.diags, "give each field its own element type so they stay independent", "the fields were meant to be two separate collections", "keyed collections · @F7");
+    diagnostics::fix_last(e.diags, "fill the group once, through one member", "the fields were meant as two routes to one record set", "keyed collections · @F7");
+  }
 }

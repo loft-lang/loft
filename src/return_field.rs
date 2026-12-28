@@ -431,6 +431,31 @@ impl Cx<'_> {
         }
     }
 
+    /// The witness of a guarded free that stays its witness when the root is handed over: a
+    /// local's own call buffer, which the same exit releases after it.  The two may be one
+    /// store, and only this pair says so — keyed on the root, each would release it
+    /// (`@FR-O-Complete`).  The buffer's release is keyed on the root, so the pair declines
+    /// where the buffer is the store handed out.
+    fn released_after(&self, op: &Value, later: &[Value], root: u16) -> Option<u16> {
+        let Value::Call(d, args) = op.unspan() else {
+            return None;
+        };
+        let [_, w] = args.as_slice() else {
+            return None;
+        };
+        match w.unspan() {
+            Value::Var(w)
+                if *d == self.ops.free_if_distinct
+                    && *w != root
+                    && *w != self.rb
+                    && later.iter().any(|l| self.free_subject(l) == Some(*w)) =>
+            {
+                Some(*w)
+            }
+            _ => None,
+        }
+    }
+
     /// A statement that may stand between the buffer's mint and the copy: a bind (a lifted
     /// root's, r10), or the lazy mint-or-release of the HIDDEN buffer a lifted call is handed
     /// (`@FR-O-LazyBuffer`, `if OpRefIsNull(b) { mint b } else { release b }`).  Neither names
@@ -519,6 +544,29 @@ impl Cx<'_> {
         if !frees_root {
             return Err("the block does not free the root");
         }
+        // A local that keeps its own buffer as its witness is not compared with the root, so
+        // the root's release may not be the one that knows the two for one store.
+        let root_witness = ops[i + 1..n - 1].iter().find_map(|op| match op.unspan() {
+            Value::Call(d, args)
+                if *d == self.ops.free_if_distinct && self.free_subject(op) == Some(root) =>
+            {
+                match args[1].unspan() {
+                    Value::Var(w) => Some(*w),
+                    _ => None,
+                }
+            }
+            _ => None,
+        });
+        if root_witness.is_some()
+            && (i + 1..n - 1).any(|k| {
+                self.free_subject(&ops[k]) == root_witness
+                    && self
+                        .released_after(&ops[k], &ops[k + 1..n - 1], root)
+                        .is_some()
+            })
+        {
+            return Err("the root's release is guarded by a local that has a buffer of its own");
+        }
         // The source must be read before any free runs, which the order above guarantees,
         // and the root must not be named by a bind before the copy other than as its own.
         Ok(Source { root })
@@ -530,6 +578,9 @@ impl Cx<'_> {
         let n = ops.len();
         let mut out = Vec::with_capacity(n);
         let mut source: Option<Value> = None;
+        let paired: Vec<bool> = (0..n)
+            .map(|k| self.released_after(&ops[k], &ops[k + 1..], root).is_some())
+            .collect();
         for (k, op) in ops.drain(..).enumerate() {
             if k == 0 || k == n - 1 {
                 continue; // the mint and `return <buffer>`
@@ -558,7 +609,9 @@ impl Cx<'_> {
                     if matches!(args[0].unspan(), Value::Var(x) if *x == root) {
                         continue; // the root's own free: moved out
                     }
-                    args[1] = Value::Var(root);
+                    if !paired[k] {
+                        args[1] = Value::Var(root);
+                    }
                     out.push(op);
                 }
                 Value::Call(d, args) if *d == self.ops.free_ref => {
