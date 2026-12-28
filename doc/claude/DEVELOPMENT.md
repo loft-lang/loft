@@ -128,11 +128,17 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch
   to that same commit and runs the job again, which starts the checks; the job prints both commands.
-- **A branch reaches the joins as an offer.**  `scripts/integration.py check` checks what it
-  changed since `integration-ready`, and compiles the selfhost programs that reach a changed file;
-  `offer` records the pushed, green commit on GitHub with
-  the suite commit it pins, its issues, what was run, and whether its own loft has compiled the
-  check tools.  `offers` lists them, on any machine with a git login.
+- **A branch reaches the joins as an offer.**  `scripts/integration.py check` runs the steps that
+  the files it changed since `integration-ready` call for; `offer` records the pushed, green commit
+  on GitHub with the suite commit it pins, its issues and what was run.
+- **A queue checks every offer before it is joined** (`.github/workflows/offer-queue.yml`): all that
+  wait in one batch, at most six machines, never beside a run of a pull request or of `integration`.
+  `offers` says of each `waiting`, `checked` or `refused` with the program and the message, on any
+  machine with a git login.  **The joins take the checked ones.**  What it does with a red batch:
+  [LOFT_IN_LOFT_WORKFLOW.md § What the queue does](LOFT_IN_LOFT_WORKFLOW.md#what-the-queue-does).
+- **A program in `selfhost/tests/` is held to what a suite cell is held to**: it passes on both halves
+  of loft in loft before it is joined.  A new or changed one is always in the batch, and one that
+  fails, is too slow or takes too much memory refuses its offer.
 - **One pass at a time.**  A push starts a pass on GitHub.  `integration` is
   not pushed again until that pass has finished; work that becomes ready meanwhile is gathered
   into the next one.  After a red pass the next push carries its fix.

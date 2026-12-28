@@ -11,6 +11,7 @@ name: Tools (loft and its check tools, for Linux)
 # runs on the commit `integration-ready` then stands on: `ready-checks.yml`, which the job that
 # moves the branch starts, beside `ready-round.yml`.
 # The last job keeps what the pass cost (`scripts/chain_times.py`), a red pass too.
+# After that the queue that checks offers starts, if it gave way to this pass (`offer-queue.yml`).
 # One pass at a time: `integration` is pushed again once the pass before is finished.
 
 on:
@@ -54,40 +55,11 @@ jobs:
           tools=$(python3 selfhost/bench/scratch.py tools)
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
           echo "oldest=ubuntu-$(. /etc/os-release && echo "$VERSION_ID")" >> "$GITHUB_OUTPUT"
-      - name: Is this loft offered already
-        id: have
-        run: |
-          if python3 scripts/lil_tools_publish.py --offered loft; then
-            echo "loft=yes" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Restore cargo registry (read-only)
-        if: steps.have.outputs.loft != 'yes'
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.loft/build-cache
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
-            ${{ runner.os }}-cargo-
       - name: Build loft
-        if: steps.have.outputs.loft != 'yes'
-        run: |
-          rustup update --no-self-update stable && rustup default stable
-          cargo build --release --locked --bin loft
-      - name: Run a program with it
-        if: steps.have.outputs.loft != 'yes'
-        run: |
-          printf 'fn main() { println("built {6 * 7}"); }\n' > /tmp/built.loft
-          cp target/release/loft /tmp/loft
-          for mode in --interpret --native; do
-            test "$(cd /tmp && ./loft $mode built.loft)" = "built 42"
-          done
+        id: have
+        uses: ./.github/actions/build-loft
       - name: Offer it
-        if: steps.have.outputs.loft != 'yes'
+        if: steps.have.outputs.offered != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lil_tools_publish.py --only loft
@@ -111,15 +83,9 @@ jobs:
       - name: Get loft
         run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
       - name: Build ${{ matrix.tool }}
-        # Compiled on the Ubuntu of the machines that edit the tools: an object is found again only
-        # under the version line of the C compiler that made it (`c_driver::cc_identity`), so with
-        # another gcc every C file would be compiled once more there.  Linked against the C library
-        # of this runner, so the program starts on both.
-        run: |
-          docker run --rm -e CI -e PYTHONUTF8 -v "$PWD:/loft" -w /loft \
-            -v /usr/lib/x86_64-linux-gnu:/older:ro ubuntu:26.10 \
-            bash scripts/tools_build_in_container.sh ${{ matrix.tool }}
-          sudo chown -R "$(id -u)" .
+        uses: ./.github/actions/build-tool
+        with:
+          tool: ${{ matrix.tool }}
       - name: Test it here, and offer it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -342,3 +308,25 @@ jobs:
         # The run's colour does not show it: the job above makes nothing red.
         if: failure()
         run: echo "::error title=The times of this pass are not kept::the step before says why (scripts/chain_times.py)"
+
+  queue:
+    # @windows-exempt: starts a Linux run
+    # The queue does not start beside this pass, and waits without a machine: it ends, and is run
+    # again here.  `offer_queue.py` knows this job by its name.
+    name: start the queue of the offers
+    needs: [ready, timings]
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Run the queue again, if it gave way to this pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/offer_queue.py wake

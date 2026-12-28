@@ -1,0 +1,22 @@
+# One loft-in-loft check tool of the tree in the workspace, built with target/release/loft into
+# target/selfhost-tools.  Shared by `tools-build.yml` and `offer-batch.yml`.
+name: Build a loft-in-loft check tool
+description: Compiles one of tools/*/scripts.toml in the container of the machines that edit them
+inputs:
+  tool:
+    description: The tool's name
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Build it
+      shell: bash
+      # Compiled on the Ubuntu of the machines that edit the tools: an object is found again only
+      # under the version line of the C compiler that made it (`c_driver::cc_identity`), so with
+      # another gcc every C file would be compiled once more there.  Linked against the C library
+      # of this runner, so the program starts on both.
+      run: |
+        docker run --rm -e CI -e PYTHONUTF8 -v "$PWD:/loft" -w /loft \
+          -v /usr/lib/x86_64-linux-gnu:/older:ro ubuntu:26.10 \
+          bash scripts/tools_build_in_container.sh ${{ inputs.tool }}
+        sudo chown -R "$(id -u)" .

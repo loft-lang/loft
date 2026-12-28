@@ -213,6 +213,8 @@ scripts/misuse_census.py	--help
 scripts/native_cache_prune.py	--help
 scripts/null_text_matrix.py	--help
 scripts/nullable_road.py	--help
+scripts/offer_queue.py	--help
+scripts/offer_queue_test.py	--help
 scripts/op_census.py	--help
 scripts/order_twin.py	--help
 scripts/own_sweep.py	--help
