@@ -9,6 +9,7 @@ use load;
 use types;
 use ptypes;
 use consts;
+use component_rows;
 use ops;
 use eq;
 use fold;
