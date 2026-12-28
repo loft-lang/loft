@@ -1,0 +1,314 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I59 — Rust-free selfhost tests for @C140 (@FR-F-Visible): a non-`pub` `type` alias
+// is abstract outside its file across bindings, struct fields, vectors, generics, tuples,
+// branches, patterns, keyed collections, and lambdas.
+// @ARGS: --lib lib/process/src
+
+use process;
+
+fn find_root() -> text {
+  if exists("selfhost/bench/lil_loft.py") {
+    "."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "../.."
+  }
+}
+
+fn units_source() -> text {
+  "struct Seed {{ v: integer }}\n"
+    + "struct Unit {{ pub name: text, hp: integer }}\n"
+    + "pub struct Color {{ pub r: float, pub g: float }}\n"
+    + "pub struct Mixed {{ pub a: integer, b: integer }}\n"
+    + "pub enum Shape {{ Circle {{ pub r: float }}, Blob {{ seed: integer }} }}\n"
+    + "enum Mood {{ Calm, Angry }}\n"
+    + "pub fn spawn(name: text) -> Unit {{ s = Seed {{ v: 1 }}; Unit {{ name: name, hp: 100 + s.v }} }}\n"
+    + "pub fn hp_of(u: Unit) -> integer {{ u.hp }}\n"
+    + "pub fn mood(angry: boolean) -> Mood {{ if angry {{ Angry }} else {{ Calm }} }}\n"
+    + "pub struct Holder {{ pub pair: (u8, text), hidden: (integer, integer) }}\n"
+    + "pub fn pair() -> (u8, text) {{ (7, \"seven\") }}\n"
+    + "pub fn hold() -> Holder {{ Holder {{ pair: (3, \"three\"), hidden: (1, 2) }} }}\n"
+    + "type Handle = integer;\n"
+    + "type Data = (integer, text, boolean);\n"
+    + "pub type Open = (integer, text);\n"
+    + "pub fn open(path: text) -> Handle {{ len(path) }}\n"
+    + "pub fn close(h: Handle, d: Data, plain: integer) -> integer {{ h + d.0 + plain }}\n"
+    + "pub fn data(x: integer) -> Data {{ (x, \"x\", true) }}\n"
+    + "pub fn opened() -> Open {{ (1, \"o\") }}\n"
+    + "pub fn many() -> vector<Handle> {{ [1, 2] }}\n"
+    + "pub fn total(hs: vector<Handle>) -> integer {{ s = 0; for h in hs {{ s += h; }} s }}\n"
+    + "pub type Pair = (Handle, integer);\n"
+    + "pub struct Item {{ pub id: Handle, pub tag: text }}\n"
+    + "type Flag = boolean;\n"
+    + "pub fn both(path: text) -> (Handle, integer) {{ (len(path), 10) }}\n"
+    + "pub fn pair_of(path: text) -> Pair {{ (len(path), 20) }}\n"
+    + "pub fn grid() -> vector<vector<Handle>> {{ [[1, 2], [3]] }}\n"
+    + "pub fn named() -> vector<(Handle, text)> {{ [(4, \"four\"), (5, \"five\")] }}\n"
+    + "pub fn items() -> hash<Item[id]> {{ [Item {{ id: 7, tag: \"seven\" }}] }}\n"
+    + "pub fn id_of(h: Handle) -> integer {{ h }}\n"
+    + "pub fn add(h: Handle, extra: integer) -> integer {{ h + extra }}\n"
+    + "pub fn flag() -> Flag {{ true }}\n"
+}
+
+fn setup_units(name: text) -> text {
+  d = "{temp_dir()}/loft_lil_abstract_{name}";
+  if is_dir(d) {
+    c: process::Command = "rm -rf {process::path(d)}";
+    _ = c.run(timeout: 5000);
+  }
+  assert(mkdir_all("{d}/lib").ok(), "mkdir {d}/lib");
+  assert(file("{d}/lib/units.loft").write(units_source()).ok(), "write units.loft");
+  d
+}
+
+fn drop_tmp(d: text) {
+  if is_dir(d) {
+    c: process::Command = "rm -rf {process::path(d)}";
+    _ = c.run(timeout: 5000);
+  }
+}
+
+fn assert_runs(driver: text, dir: text, tag: text, src: text, want: text) {
+  main_file = "{dir}/{tag}.loft";
+  assert(file(main_file).write(src).ok(), "write {main_file}");
+  lib_dir = "{dir}/lib";
+  cmd: process::Command = "python3 {process::path(driver)} --local-tools --interpret --lib {process::path(lib_dir)} {process::path(main_file)}";
+  r = cmd.run(timeout: 120000);
+  got = r.stdout.trim();
+  assert(r.code == 0 && got == want, "{tag}: code={r.code} stdout=`{got}` want=`{want}` stderr={r.stderr}");
+}
+
+fn assert_refused(driver: text, dir: text, tag: text, src: text, reasons: vector<text>) {
+  main_file = "{dir}/{tag}.loft";
+  assert(file(main_file).write(src).ok(), "write {main_file}");
+  lib_dir = "{dir}/lib";
+  cmd: process::Command = "python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_file)}";
+  r = cmd.run(timeout: 120000);
+  combined = "{r.stdout}\n{r.stderr}";
+  assert(r.code != 0, "{tag}: expected refusal, got exit 0: {combined}");
+  assert(combined.contains("is abstract outside `units`"), "{tag}: missing abstract prefix: {combined}");
+  for why in reasons {
+    assert(combined.contains(why), "{tag}: missing `{why}` in:\n{combined}");
+  }
+}
+
+#test
+fn test_abstract_aliases_bind_store_compare_and_flow_through_vectors_and_generics() {
+  driver = "{find_root()}/selfhost/bench/lil_loft.py";
+  assert(exists(driver), "missing {driver}");
+  dir = setup_units("pos1");
+
+  assert_runs(
+    driver,
+    dir,
+    "pos_core",
+    "use units;\n"
+      + "struct Mine {{ h: units::Handle, tag: integer }}\n"
+      + "fn keep(v: units::Handle) -> units::Handle {{ v }}\n"
+      + "fn main() {{\n"
+      + "  h = keep(units::open(\"abc\"));\n"
+      + "  h2: units::Handle = units::open(\"xy\");\n"
+      + "  m = Mine {{ h: h2, tag: 1 }};\n"
+      + "  d = units::data(2);\n"
+      + "  same = h == units::open(\"def\");\n"
+      + "  println(\"{{h}} {{h2}} {{m.h}} {{same}} {{units::close(m.h, d, 3)}}\");\n"
+      + "}}\n",
+    "3 2 2 true 7"
+  );
+
+  assert_runs(
+    driver,
+    dir,
+    "pos_pub",
+    "use units;\n"
+      + "fn main() {{ o = units::opened(); (n, s) = o; println(\"{{o.0 + 1}} {{o.1}} {{n}} {{s}}\"); }}\n",
+    "2 o 1 o"
+  );
+
+  assert_runs(
+    driver,
+    dir,
+    "pos_vec",
+    "use units;\n"
+      + "fn first(v: vector<units::Handle>) -> units::Handle {{ v[0] }}\n"
+      + "fn main() {{\n"
+      + "  v = units::many();\n"
+      + "  v += [units::open(\"abc\")];\n"
+      + "  w: vector<units::Handle> = [];\n"
+      + "  w += v;\n"
+      + "  insert(v, 0, units::open(\"q\"));\n"
+      + "  v.reverse();\n"
+      + "  n = 0;\n"
+      + "  for x in v {{ if x == units::open(\"abc\") {{ n += 1; }} }}\n"
+      + "  println(\"{{len(v)}} {{v.len()}} {{first(v)}} {{units::total(v)}} {{units::total(w)}} {{n}}\");\n"
+      + "}}\n",
+    "4 4 3 7 6 1"
+  );
+
+  assert_runs(
+    driver,
+    dir,
+    "pos_generics",
+    "use units;\n"
+      + "fn pass<T>(v: vector<T>) -> vector<T> {{ [for x in v {{ x }}] }}\n"
+      + "fn over<T, U>(v: vector<T>, f: fn(T) -> U) -> vector<U> {{ [for x in v {{ f(x) }}] }}\n"
+      + "fn mixed<T, K: Ordered>(v: vector<T>, k: K) -> vector<T> {{ if k < k {{ [] }} else {{ [for x in v {{ x }}] }} }}\n"
+      + "fn main() {{\n"
+      + "  v = units::many();\n"
+      + "  m1 = map(v, |x| {{ x }});\n"
+      + "  m2 = v.map(|x| {{ x }});\n"
+      + "  m3 = filter(v, |x| {{ units::id_of(x) > 1 }});\n"
+      + "  m4 = v.filter(|x| {{ units::id_of(x) > 1 }});\n"
+      + "  m5 = v.map(|x| {{ x }}).filter(|x| {{ units::id_of(x) > 1 }});\n"
+      + "  m6 = v.filter(|x| {{ units::id_of(x) > 1 }}).map(|x| {{ x }});\n"
+      + "  km = units::items().map(|i| {{ i.id }});\n"
+      + "  kf = units::items().filter(|i| {{ units::id_of(i.id) > 1 }});\n"
+      + "  ci = count_if(v, |x| {{ units::id_of(x) > 1 }});\n"
+      + "  ay = any(v, |x| {{ units::id_of(x) > 1 }});\n"
+      + "  al = all(v, |x| {{ units::id_of(x) > 1 }});\n"
+      + "  p1 = pass(v);\n"
+      + "  p2 = over(v, |x| {{ x }});\n"
+      + "  p3 = mixed(v, 3);\n"
+      + "  sb = units::many(); sb.sort_by(|x| {{ -units::id_of(x) }});\n"
+      + "  si = units::many(); si.sort_by(|x| {{ x }});\n"
+      + "  sm = v.sum_by(|x| {{ x }});\n"
+      + "  mx = len(mixed([1], v[0]!));\n"
+      + "  println(\"{{units::id_of(m1[1])}} {{units::id_of(m2[1])}} {{units::id_of(m3[0])}} {{units::id_of(m4[0])}} {{units::id_of(m5[0])}} {{units::id_of(m6[0])}} {{units::id_of(km[0])}} {{units::id_of(kf[0].id)}} {{ci}} {{ay}} {{al}} {{units::id_of(p1[1])}} {{units::id_of(p2[1])}} {{units::id_of(p3[1])}} {{units::id_of(sb[0]!)}} {{units::id_of(si[0]!)}} {{sm}} {{mx}}\");\n"
+      + "}}\n",
+    "2 2 2 2 2 2 7 7 1 true false 2 2 2 2 1 3 1"
+  );
+
+  drop_tmp(dir);
+}
+
+#test
+fn test_abstract_aliases_follow_tuples_branches_patterns_keys_and_lambdas() {
+  driver = "{find_root()}/selfhost/bench/lil_loft.py";
+  assert(exists(driver), "missing {driver}");
+  dir = setup_units("pos2");
+
+  assert_runs(
+    driver,
+    dir,
+    "pos_nested",
+    "use units;\n"
+      + "fn main() {{\n"
+      + "  (h, n) = units::both(\"abc\");\n"
+      + "  t = units::both(\"xy\");\n"
+      + "  a = t.0;\n"
+      + "  p = units::pair_of(\"four\");\n"
+      + "  b = p.0;\n"
+      + "  q = p.1 + 1;\n"
+      + "  row = units::grid()[0];\n"
+      + "  c = row[1];\n"
+      + "  e = units::named()[1].0;\n"
+      + "  tg = units::named()[0].1;\n"
+      + "  it = units::items()[units::open(\"1234567\")];\n"
+      + "  x = if n > 5 {{ h }} else {{ a }};\n"
+      + "  y = match n {{ 10 => b, _ => c }};\n"
+      + "  z = {{ a }};\n"
+      + "  m = [for v in row {{ v }}];\n"
+      + "  w = match t {{ (hh, 10) => hh, _ => h }};\n"
+      + "  mapped = map(row, |v| {{ v }});\n"
+      + "  lit = (h, 1);\n"
+      + "  row.insert(0, h);\n"
+      + "  via_method = row.map(|v| {{ v }});\n"
+      + "  print(\"{{units::id_of(h)}} {{n}} {{units::id_of(a)}} {{units::id_of(b)}} {{q}} {{units::id_of(c)}} \");\n"
+      + "  print(\"{{units::id_of(e)}} {{tg}} {{it.tag}} {{units::id_of(x)}} {{units::id_of(y)}} {{units::id_of(z)}} \");\n"
+      + "  print(\"{{units::id_of(m[0])}} {{units::id_of(w)}} {{units::add(extra: 1, h: h)}} \");\n"
+      + "  println(\"{{units::id_of(mapped[1])}} {{units::id_of(lit.0)}} {{units::id_of(via_method[0])}}\");\n"
+      + "}}\n",
+    "3 10 2 4 21 2 5 four seven 3 4 2 1 2 4 2 3 3"
+  );
+
+  drop_tmp(dir);
+}
+
+#test
+fn test_abstract_aliases_refuse_representation_reads_and_plain_builds() {
+  driver = "{find_root()}/selfhost/bench/lil_loft.py";
+  assert(exists(driver), "missing {driver}");
+  dir = setup_units("neg");
+
+  assert_refused(
+    driver,
+    dir,
+    "neg_result",
+    "use units;\nfn reveal() -> integer {{ units::open(\"abc\") }}\nfn main() {{ println(\"{{reveal()}}\"); }}\n",
+    ["`Handle` is abstract outside `units`: the result of `reveal`"]
+  );
+  assert_refused(
+    driver,
+    dir,
+    "neg_plain_param",
+    "use units;\nfn main() {{ h = units::open(\"abc\"); println(\"{{abs(h)}}\"); }}\n",
+    ["parameter `self` of `abs` takes its underlying type"]
+  );
+  assert_refused(
+    driver,
+    dir,
+    "neg_sort",
+    "use units;\nfn main() {{ v = units::many(); v.sort(); }}\n",
+    ["parameter `self` of `sort`"]
+  );
+  assert_refused(
+    driver,
+    dir,
+    "neg_own_bound",
+    "use units;\nfn most<T: Ordered>(v: vector<T>) -> T {{ m = v[0]!; for x in v {{ if m < x {{ m = x; }} }} m }}\nfn main() {{ h = most(units::many()); println(\"{{h}}\"); }}\n",
+    ["parameter `v` of `most`"]
+  );
+  assert_refused(
+    driver,
+    dir,
+    "neg_key",
+    "use units;\nfn main() {{ println(\"{{units::items()[7].tag}}\"); }}\n",
+    ["this key takes a `Handle`"]
+  );
+  assert_refused(
+    driver,
+    dir,
+    "neg_sweep",
+    "use units;\n"
+      + "fn c_arith(h: units::Handle) {{ n = h + 1; println(\"{{n}}\"); }}\n"
+      + "fn c_member(d: units::Data) {{ println(\"{{d.0}}\"); }}\n"
+      + "fn c_destr(d: units::Data) {{ (i, t, b) = d; println(\"{{i}}{{t}}{{b}}\"); }}\n"
+      + "fn c_build(d: units::Data) {{ println(\"{{units::close(7, d, 3)}}\"); }}\n"
+      + "fn c_annot(h: units::Handle) {{ n: integer = h; println(\"{{n}}\"); }}\n"
+      + "fn c_rebind() {{ h = units::open(\"abc\"); h = 5; println(\"{{h}}\"); }}\n"
+      + "fn c_sum() {{ println(\"{{sum(units::many())}}\"); }}\n"
+      + "fn c_vappend() {{ v = units::many(); v += [5]; }}\n"
+      + "fn c_vbuild() {{ println(\"{{units::total([1, 2])}}\"); }}\n"
+      + "fn c_tuple_build() {{ x: (units::Handle, integer) = (5, 1); println(\"{{x.1}}\"); }}\n"
+      + "fn c_if_mix(h: units::Handle) {{ x = if true {{ h }} else {{ 7 }}; println(\"{{x}}\"); }}\n"
+      + "fn c_if_flag() {{ if units::flag() {{ println(\"yes\"); }} }}\n"
+      + "fn c_match_subj(h: units::Handle) {{ v = match h {{ 3 => 1, _ => 0 }}; println(\"{{v}}\"); }}\n"
+      + "fn c_match_lit() {{ t = units::both(\"xy\"); v = match t {{ (2, k) => k, _ => 0 }}; println(\"{{v}}\"); }}\n"
+      + "fn c_named_build() {{ println(\"{{units::add(h: 7, extra: 1)}}\"); }}\n"
+      + "fn c_insert_build() {{ r = units::grid()[0]; r.insert(0, 5); }}\n"
+      + "fn main() {{}}\n",
+    [
+      "`+` reads its representation",
+      "reading a member",
+      "destructuring it reads its representation",
+      "parameter `h` of `close` takes a `Handle`",
+      "this place takes its underlying type",
+      "this place takes a `Handle`",
+      "parameter `v` of `sum` takes its underlying type",
+      "`+=` reads its representation",
+      "takes a `vector<Handle>`",
+      "takes a `(Handle, _)`",
+      "another branch of this value",
+      "branching on it reads its representation",
+      "matching on it reads its representation",
+      "matching a pattern against it reads its representation",
+      "parameter `h` of `add` takes a `Handle`",
+      "parameter `elem` of `insert` takes a `Handle`"
+    ]
+  );
+
+  drop_tmp(dir);
+}

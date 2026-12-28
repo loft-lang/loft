@@ -19,6 +19,7 @@ use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_call;
+use el_ex_tuple;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 use el_ex_frame_release;
 use el_ex_substitute;
@@ -100,7 +101,7 @@ pub fn reduce_decl_takes(e: el::El, types: vector<ir::TypeT>) -> boolean {
       if ai >= len(types) {
         return false;
       }
-      pt = el_ex_generic::substitute_many(e, a.typedef[0] ?? ir::TyVoid, b!.vars, b!.types);
+      pt = el_types::box_fn_tuple_return(e, el_ex_generic::substitute_many(e, a.typedef[0] ?? ir::TyVoid, b!.vars, b!.types));
       if !el_types::is_equal(e, el_types::without_deps(types[ai]!), el_types::without_deps(pt)) && !el_ex_call::takes(e, pt, types[ai]!) && !el_convert::converts(e, types[ai]!, pt) {
         return false;
       }
@@ -123,9 +124,19 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
     return init_code;
   }
   out_init = init_code;
+  // (A call's tuple answer lies in a `__tuple<…>` record: read out as the tuple it holds.)
+  boxed = match init_bare { TyReference { n: bn } => if bn >= 0 && starts_with(el::def(e, bn).name, "__tuple<") { bn } else { -1 }, _ => -1 };
+  if boxed >= 0 && acc is TyTuple {
+    held = [for ta in el::def(e, boxed).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
+    read = el_ex_tuple::unbox_tuple_dbref(e, vars, init_code, boxed, held);
+    if read != null {
+      out_init = read!.code;
+      init_bare = el_types::without_deps(read!.tp);
+    }
+  }
   if !el_types::is_unknown(acc) {
     if !el_types::is_equal(e, init_bare, acc) {
-      c = el_convert::convert(e, vars, init_code, init_bare, acc, false);
+      c = el_convert::convert(e, vars, out_init, init_bare, acc, false);
       if c == null {
         el::diag_error(e, at, "reduce: the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
         return null;
@@ -138,7 +149,7 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
     el::diag_error(e, at, "reduce: the elements are `{el_convert::source_type_name(e, elem_tp)}`, but the fold's element parameter takes `{el_convert::source_type_name(e, elem_param)}`; the fold is `fn(accumulator, element) -> accumulator`");
     return null;
   }
-  if !el_types::is_unknown(acc) && !el_types::is_unknown(ret_bare) && !el_types::is_equal(e, ret_bare, acc) && !el_ex_call::takes(e, acc, ret_bare) {
+  if !el_types::is_unknown(acc) && !el_types::is_unknown(ret_bare) && !el_types::is_equal(e, ret_bare, acc) && !el_ex_call::takes(e, acc, ret_bare) && !unboxes_stored_tuple(e, ret_bare, acc) {
     el::diag_error(e, at, "reduce: the fold answers `{el_convert::source_type_name(e, ret_bare)}`, but its accumulator parameter takes `{el_convert::source_type_name(e, acc)}` — it answers what it accumulates; the fold is `fn(accumulator, element) -> accumulator`");
     return null;
   }
@@ -149,7 +160,7 @@ fn is_plain_int_tp(t: ir::TypeT) -> boolean {
   !(t is TyOptional) && (el_types::base(t) is TyInteger)
 }
 
-pub fn par_fold_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>, wint: ir::TypeT) -> Ex {
+pub fn par_fold_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>, wint: ir::TypeT) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_par_fold");
   }
@@ -176,6 +187,11 @@ pub fn par_fold_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if (types[2]! is TyOptional) || !(el_types::base(types[2]!) is TyFunction) {
+    hides = el_ex_call::hidden_function(e, vars, list[2]!, lambda: false);
+    if hides != "" {
+      el::diag_error(e, -1, "par_fold: third argument is not a function: {hides[2..]}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
     el::diag_error(e, -1, "par_fold: third argument must be a function — pass its name, or a lambda with typed parameters `fn(acc: integer, x: integer) -> integer {{ … }}`");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -270,14 +286,10 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   }
   // `@FR-Col-Group` (`group_elem_remove`, loft#1669): a vector member of a linked collection
   // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
-  if group_member(e, x.code) {
-    coll = el_ir::unspan(x.code);
-    site = el_ex_object::keyed_field_site(e, vars, coll);
-    if site == null {
-      el::refuse(e, "a `remove` from a vector member of a linked collection group");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
-    members = el_ex_object::keyed_group_members(e, site!.tp, site!.off);
+  coll = el_ir::unspan(x.code);
+  site = if match coll { NdCall { def_nr: fd } => el::def(e, fd).name == "OpGetField", _ => false } { el_ex_object::keyed_field_site(e, vars, coll) } else { null };
+  members = if site != null { el_ex_object::keyed_group_members(e, site!.tp, site!.off) } else { [] };
+  if len(members) >= 2 {
     ops: vector<ir::Node> = [];
     idx_val = i.code;
     if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {

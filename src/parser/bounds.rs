@@ -772,6 +772,93 @@ impl Parser {
         messages.is_empty()
     }
 
+    /// `@FR-G-Mono` — an instance is what its hand-written twin would be, so a type the twin
+    /// could not declare is refused where the variable is bound: a keyed collection as a vector
+    /// element (@C114), a nullable tuple in a field or an element (@C119).  Reports the first of
+    /// `types` that holds one; `true` where none does.
+    pub(super) fn check_instance_shapes(&mut self, types: &[Type]) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let Some(part) = types
+            .iter()
+            .find_map(|tp| self.undeclarable_part(tp, false, &mut seen))
+        else {
+            return true;
+        };
+        if !self.refuse_keyed_vector_element(&part) {
+            self.refuse_nullable_tuple(&part);
+        }
+        false
+    }
+
+    /// [`Self::check_instance_shapes`] of a type instance the program names or builds, reported
+    /// where it is first met.  On pass 2: an error in pass 1 ends the parse there.
+    pub(super) fn check_named_instance(&mut self, inst: u32) {
+        if self.first_pass
+            || inst == u32::MAX
+            || self.data.is_open_instance(inst)
+            || self.refused_shapes.contains(&inst)
+        {
+            return;
+        }
+        let named = self.data.def(inst).returned().clone();
+        if !self.check_instance_shapes(&[named]) {
+            self.refused_shapes.insert(inst);
+        }
+    }
+
+    /// The part of `tp` no declaration can spell: the tuple of a stored `(…)?`, or a vector's
+    /// keyed element.  `stored` is true inside a field or an element; a nullable tuple that is
+    /// only passed or answered is no stored form.
+    fn undeclarable_part(
+        &self,
+        tp: &Type,
+        stored: bool,
+        seen: &mut std::collections::HashSet<u32>,
+    ) -> Option<Type> {
+        match tp {
+            Type::Optional(inner) => match inner.base() {
+                Type::Tuple(_) if stored => Some((**inner).clone()),
+                Type::Reference(d, _) if stored && self.data.is_tuple_def(*d) => {
+                    Some(Type::Tuple(self.stored_tuple_elements(inner)))
+                }
+                _ => self.undeclarable_part(inner, stored, seen),
+            },
+            Type::RefVar(inner) | Type::Rewritten(inner) => {
+                self.undeclarable_part(inner, stored, seen)
+            }
+            Type::Vector(elm, _) if crate::parser::vectors::is_keyed(elm.base()) => {
+                Some((**elm).clone())
+            }
+            Type::Vector(elm, _) => self.undeclarable_part(elm, true, seen),
+            Type::Tuple(members) => members
+                .iter()
+                .find_map(|m| self.undeclarable_part(m, stored, seen)),
+            Type::Reference(d, _) | Type::Enum(d, _, _) => {
+                let def = self.data.def(*d);
+                let tuple = self.data.is_tuple_def(*d);
+                if (def.instance_of == u32::MAX && !tuple)
+                    || self.data.is_open_instance(*d)
+                    || !seen.insert(*d)
+                {
+                    return None;
+                }
+                let variants = (0..self.data.definitions())
+                    .filter(|v| {
+                        matches!(tp.base(), Type::Enum(..)) && self.data.def(*v).parent == *d
+                    })
+                    .collect::<Vec<_>>();
+                std::iter::once(*d).chain(variants).find_map(|r| {
+                    self.data
+                        .def(r)
+                        .attributes()
+                        .iter()
+                        .find_map(|a| self.undeclarable_part(&a.typedef, !tuple || stored, seen))
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Does the type `concrete_nr` satisfy every bound of the template `g_nr` — the question
     /// [`Self::check_satisfaction`] reports on, answered without reporting.  Selection asks it
     /// of each template member of an overload set (`D-Rank`: a template takes a call where its
@@ -1452,6 +1539,24 @@ impl Parser {
         Self::resolve_type_var_in(data, template_tp, tv_nr, concrete_tp, true)
     }
 
+    /// What `T` is where the element of a template's `vector<T?>` meets an element of type
+    /// `concrete_tp`: that type without its `?`, however the element spells it.
+    fn element_binding_of(data: &Data, concrete_tp: &Type) -> Type {
+        if let Some(payload) = data.nullable_struct_payload(concrete_tp)
+            && data.is_nullable_wrapper(concrete_tp)
+        {
+            return Type::Reference(payload, crate::data::Deps::none());
+        }
+        match concrete_tp.base() {
+            Type::Null | Type::Void | Type::Never => Type::Unknown(0),
+            Type::Reference(c, _) if data.element_holder_var(*c).is_some() => Type::Reference(
+                data.element_holder_var(*c).unwrap_or(*c),
+                crate::data::Deps::none(),
+            ),
+            other => other.without_deps(),
+        }
+    }
+
     /// [`Parser::resolve_type_var`], told whether `concrete_tp` is a VALUE's type (a call's
     /// argument, a field value) or a part of one (an element, a member), where the storage
     /// spelling of a nullable record is the type's own: an instance's `vector<T?>` must name
@@ -1533,6 +1638,10 @@ impl Parser {
                     .map_or(Type::Unknown(0), |t| t.without_deps()),
                 other => other.without_deps(),
             },
+            // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
+            Type::Reference(d, _) if data.element_holder_var(*d) == Some(tv_nr) => {
+                Self::element_binding_of(data, concrete_tp)
+            }
             // A `T?` template against an argument that is not spelled `Optional`.
             // @PLN25 gives `τ?` and `τ` one runtime layout and `Type::optional`
             // normalises the wrapper away for a scalar, so a nullable `integer`

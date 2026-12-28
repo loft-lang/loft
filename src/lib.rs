@@ -369,6 +369,7 @@ pub mod pure_reuse;
 pub mod rebind_place;
 pub mod repeat_run;
 pub mod resolution;
+pub mod resolution_inputs;
 pub mod resolution_scope;
 pub mod return_field;
 pub mod rewrite_census;
@@ -522,6 +523,7 @@ pub mod log_config;
 pub mod logger;
 pub mod lower;
 pub mod manifest;
+pub mod manifest_names;
 pub mod native_adopt;
 pub mod native_artifact;
 pub mod native_gate;
@@ -529,6 +531,8 @@ pub mod native_gate;
 pub mod package;
 pub mod package_layout;
 pub mod per_file;
+pub mod program_layouts;
+#[cfg(feature = "registry")]
 pub mod registry;
 #[cfg(feature = "registry")]
 pub mod registry_advisories;
@@ -550,10 +554,12 @@ pub mod self_update;
 pub mod ship_tier;
 /// @PLN229 — the name a source file is printed and written under (reproducible builds).
 pub mod source_name;
+pub mod source_scan;
 mod stack;
 pub mod store_guard;
 pub mod timeout;
 pub mod triggers;
+mod upgrade_names;
 pub mod verify_self;
 pub mod vp_census;
 pub mod walks;

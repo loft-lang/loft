@@ -247,6 +247,10 @@ fn collection_copy_handoff(
         return None;
     }
     let dst_deps = function.tp(*dst).depend();
+    // A `par` loop's row is its own backing: nothing else names its store in this frame.
+    if function.is_par_row(*src) {
+        return Some(*src);
+    }
     let backing = function.tp(*src).depend().iter().copied().find(|&b| {
         let name = function.label(b);
         (name.starts_with("__vdb_") || name.starts_with("__ref_"))
@@ -276,10 +280,8 @@ fn collection_copy_ends(
         let dst = accessor_root_var(args.first()?, data)?;
         return Some((dst, *src));
     }
-    if d_nr == data.def_nr("OpCopyRecord")
+    if is_element_copy(d_nr, args, function, data)
         && let (Value::Var(src), Value::Var(dst)) = (args.first()?.unspan(), args.get(1)?.unspan())
-        && function.label(*dst).starts_with("_elm_")
-        && matches!(function.tp(*dst).base(), Type::Vector(_, _))
     {
         return Some((*dst, *src));
     }
@@ -296,10 +298,15 @@ fn literal_copy_backing(
     function: &Function,
     data: &Data,
 ) -> Option<u16> {
-    if d_nr != data.def_nr("OpAppendVector") && d_nr != data.def_nr("OpReplaceVector") {
-        return None;
-    }
-    let Value::Block(bl) = args.get(1)?.unspan() else {
+    let (dst, src) =
+        if d_nr == data.def_nr("OpAppendVector") || d_nr == data.def_nr("OpReplaceVector") {
+            (args.first()?, args.get(1)?)
+        } else if is_element_copy(d_nr, args, function, data) {
+            (args.get(1)?, args.first()?)
+        } else {
+            return None;
+        };
+    let Value::Block(bl) = src.unspan() else {
         return None;
     };
     let Value::Var(t) = bl.operators.last()?.unspan() else {
@@ -312,9 +319,18 @@ fn literal_copy_backing(
         && b < function.count()
         && !function.is_argument(b)
         && function.label(b).starts_with("__vdb_")
-        && accessor_root_var(args.first()?, data) != Some(b)
+        && accessor_root_var(dst, data) != Some(b)
         && drop_hook(function, b, data).is_some())
     .then_some(b)
+}
+
+/// Is this the copy of a collection into the new element of a vector of vectors
+/// (`OpCopyRecord(v, _elm_N, …)`)?
+fn is_element_copy(d_nr: u32, args: &[Value], function: &Function, data: &Data) -> bool {
+    d_nr == data.def_nr("OpCopyRecord")
+        && matches!(args.get(1).map(Value::unspan), Some(Value::Var(dst))
+            if function.label(*dst).starts_with("_elm_")
+                && matches!(function.tp(*dst).base(), Type::Vector(_, _)))
 }
 
 /// Every store a whole-collection copy may move its elements out of: the one
@@ -884,10 +900,12 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
     let mut cur = dest;
     loop {
         let Value::Call(d, args) = cur.unspan() else {
-            // A `&` variable's record is released by whoever holds the place it names (loft#3004).
-            return crate::keys::link_displace()
-                && matches!(cur.unspan(), Value::Var(q)
-                    if super::drops::is_droppable_link(*q, function, data));
+            // A `&` variable's record is released by whoever holds the place it names (loft#3004),
+            // and so is a field or an element a `&` names (loft#3013).
+            return matches!(cur.unspan(), Value::Var(q)
+                if (crate::keys::link_displace()
+                    && super::drops::is_droppable_link(*q, function, data))
+                    || links_released_place(*q, function, data));
         };
         // `@FR-L-CapOwn` — a captured variable's record, named through the closure record: the
         // frame the variable lives in releases what is placed there, as it does for a place of
@@ -908,6 +926,20 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
             None => return false,
         }
     }
+}
+
+/// Is `q` a `&` link to a field or an element whose container releases it?  A link that goes
+/// through a keyed read is typed `?`, and a keyed collection releases none of its records
+/// (`@FR-H-Drop-Not`).
+fn links_released_place(q: u16, function: &Function, data: &Data) -> bool {
+    crate::keys::link_choice_into()
+        && function.is_amp_link(q)
+        && !matches!(function.tp(q), Type::Optional(_))
+        && matches!(
+            function.tp(q).base(),
+            Type::Reference(..) | Type::Enum(_, true, _)
+        )
+        && data.type_owns_droppable_anywhere(function.tp(q))
 }
 
 /// Does a copy into `dest` hand ownership to a COLLECTION element?

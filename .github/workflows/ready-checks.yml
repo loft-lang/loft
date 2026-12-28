@@ -3,12 +3,15 @@ name: Checks on integration-ready (can a pull request be cut from it)
 # Every check of a push that `tools-build.yml` leaves out, over the commit `integration-ready`
 # stands on: the quick checks, clippy, documents, registers, censuses, hygiene, and the Rust tests
 # of what changed.  `tools-build.yml` starts it when it moves the branch; loft and the check tools
-# are the ones it offered.  Linux only: Windows and macOS are the pull request's and the night's.
+# are the ones it offered.  Linux, and one Windows machine that only reports; macOS is the night's.
 #
 # **Green: a pull request can be cut from this commit** (`scripts/ready_overview.py` says it).
 # Red: integration-ready stays where it is, and the fix goes into the next pass or onto `daily-pr`.
 # "What changed" is measured from the last commit on which this run was green, so what a red run
-# broke is tested again in the next.  The comparison of the emitted C only reports.
+# broke is tested again in the next.  Three jobs only report and make the run no redder: the
+# comparison of the emitted C, the tests on Windows, and the changed cells with the memory checks.
+# What a job leaves out it says as an annotation titled `NOT TESTED`; `scripts/ready_overview.py`
+# prints those, the red jobs with their first error, and the jobs that never ran.
 #
 # One at a time; of those that wait the newest runs, and it covers what the others would have.
 # `scripts/integration.py push --urgent WHY` stops them: a commit whose checks were stopped is not
@@ -16,18 +19,13 @@ name: Checks on integration-ready (can a pull request be cut from it)
 
 on:
   workflow_dispatch:
-  # GitHub starts a workflow by name only once it has run: a push that changes this file runs the
-  # job `known`, which does nothing else.
-  push:
-    branches: [integration]
-    paths: ['.github/workflows/ready-checks.yml']
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ready-checks-${{ github.event_name }}
+  group: ready-checks
   cancel-in-progress: false
 
 env:
@@ -36,18 +34,9 @@ env:
   PYTHONUTF8: '1'
 
 jobs:
-  known:
-    # @windows-exempt: nothing is built
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - run: echo "this workflow can be started now"
-
   clippy:
     # @windows-exempt: lints the Windows target from Linux, as the PR gate's clippy job does
     name: clippy
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -69,12 +58,11 @@ jobs:
             ubuntu-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}-
             ubuntu-cargo-clippy-
       - name: Every target compiles, and clippy (deny warnings), for Windows too
-        run: python3 scripts/pr_checks.py cargo-check clippy clippy-all clippy-windows
+        run: python3 scripts/pr_checks.py cargo-check clippy clippy-all clippy-no-default clippy-windows
 
   quick:
     # @windows-exempt: reads the tree's text, the same on every platform
     name: quick checks of every push
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -86,16 +74,11 @@ jobs:
         with:
           components: rustfmt
       - name: Every check that reads the text alone
-        run: python3 scripts/pr_checks.py
-      - name: The documentation timeline (reports only)
-        if: always()
-        continue-on-error: true
-        run: python3 scripts/pr_checks.py doc-timeline
+        run: python3 scripts/pr_checks.py && python3 scripts/pr_checks.py c-runtime
 
   what-to-test:
     # @windows-exempt: reads the change, the same on every platform
     name: which Rust tests this commit needs
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -103,6 +86,8 @@ jobs:
     outputs:
       legs: ${{ steps.plan.outputs.legs }}
       pins: ${{ steps.plan.outputs.pins }}
+      windows: ${{ steps.plan.outputs.windows }}
+      windows_left: ${{ steps.plan.outputs.windows_left }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -167,6 +152,128 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
+  windows:
+    # @windows-leg: the tests of a change, before the pull request and the night run them all
+    name: Rust tests on Windows (reports only)
+    needs: what-to-test
+    if: needs.what-to-test.outputs.windows != ''
+    runs-on: windows-latest
+    # A hang guard: about 35 minutes is a machine's share (`WINDOWS_SECONDS` in scripts/pass_tests.py).
+    timeout-minutes: 75
+    # A report: what is red here is seen in this job and makes the run no redder.
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    env:   # as in ci.yml, which says why
+      LOFT_NATIVE_BACKEND: c
+      LOFT_TMPDIR: ${{ github.workspace }}/target/loft-native-cache
+      RUST_BACKTRACE: 1
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '10'
+      CARGO_HTTP_MULTIPLEXING: 'false'
+      WHAT: ${{ needs.what-to-test.outputs.windows }}
+      LEFT: ${{ needs.what-to-test.outputs.windows_left }}
+    steps:
+      - name: What of the change this machine leaves out
+        if: needs.what-to-test.outputs.windows_left != ''
+        run: echo "::notice title=NOT TESTED::$LEFT"
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/checkout-suite
+      - uses: ./.github/actions/windows-gcc
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Exclude build dirs from Defender
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}"
+          Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo"
+          Add-MpPreference -ExclusionPath "$env:USERPROFILE\.loft"
+      # Read-only, from the PR gate's `test` job on Windows: the path list must stay that job's.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+            target/loft-native-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build
+        # shellcheck disable=SC2086 # the flags are words
+        run: cargo build --bin loft && cargo test --no-run $WHAT
+      - name: Build the package libraries of the tests, and the components
+        run: |
+          ./target/debug/loft cache warm --from tests \
+            || echo "::warning::cache warm failed: the first test that needs a library builds it"
+          cargo run --quiet --bin loft-components -- --out target/components
+      - uses: taiki-e/install-action@nextest
+      - name: Test
+        run: scripts/ci_test_leg.sh pull_request "$WHAT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-tests-windows
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  changed-cells:
+    # @windows-exempt: AddressSanitizer of the Linux build; a cell answers alike on every platform
+    name: changed cells with the memory checks (reports only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A report, as the job above.
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}   # which commits were green
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Interpreted with freed memory overwritten, and compiled with AddressSanitizer
+        run: python3 scripts/changed_cells.py --loft "$PWD/target/release/loft"
+
+  oracle:
+    # @windows-exempt: the backends are compared with each other, on any one platform
+    name: the backends agree (differential oracle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '10'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      # clang and a WASI libc among them: with wasmtime the oracle runs its WebAssembly leg too.
+      - uses: ./.github/actions/test-packages
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasmtime
+      # Read-only, from the PR gate's `test` job: the path list must stay that job's.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build
+        run: cargo test --release --no-run --test differential_oracle
+      - name: Every program of tests/oracle answers alike on the interpreter, compiled and as WebAssembly
+        run: cargo test --release --test differential_oracle -- --ignored --nocapture
+
   pins:
     # @windows-exempt: the pins are of the Linux build
     name: front-end allocation pins
@@ -202,7 +309,6 @@ jobs:
   registers:
     # @windows-exempt: reads the tree's text, the same on every platform
     name: rules, decisions, suite pin
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -224,10 +330,21 @@ jobs:
         if: always()
         run: python3 scripts/pass_tests.py guards --loft "$PWD/target/release/loft"
 
+  port-command:
+    # @windows-exempt: a type check, whose answer is the same on every platform
+    name: the command of loft in loft type-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Read all its files as one program
+        run: python3 scripts/pr_checks.py port-command
+
   documents:
     # @windows-exempt: reads the tree's text, the same on every platform
     name: documents and catalogues
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -240,23 +357,56 @@ jobs:
       - name: The script that updates and offers a branch
         if: always()
         run: python3 scripts/integration_test.py
+      - name: The queue that checks what is offered
+        if: always()
+        run: python3 scripts/offer_queue_test.py
+      - name: The scripts that claim an issue and list the open work
+        if: always()
+        run: python3 scripts/claim_test.py && python3 scripts/issue_rules_test.py
       - name: The tables a pass keeps of its own cost
         if: always()
         run: python3 scripts/chain_times_test.py
       - name: What starts a round, and what stands in a pull request's way
         if: always()
         run: python3 scripts/ready_round_test.py
+      - name: What the comparison with the last release reports
+        if: always()
+        run: python3 scripts/release_compare_test.py
+      - name: What a push to main puts on the daily pre-release
+        if: always()
+        run: python3 scripts/daily_release_test.py
+      - name: What a library's loft floor says about the last release
+        if: always()
+        run: python3 scripts/last_release_test.py
+      - name: When weekly work is overdue, and that it opens one issue
+        if: always()
+        run: python3 scripts/weekly_test.py
+      - name: What a combined test must keep, and what counts as a duplicate
+        if: always()
+        run: python3 scripts/suite_curate_test.py
       - name: Which tests a change needs, and that no check of a push is left out
         if: always()
         run: python3 scripts/pass_tests_test.py
+      - name: How a commit stands, and that what never ran is named
+        if: always()
+        run: python3 scripts/ready_state_test.py
+      - name: Which language cells a commit changes
+        if: always()
+        run: python3 scripts/changed_cells_test.py
       - name: What counts as the same C, and to which cause a difference is put
         if: always()
         run: python3 scripts/emit_compare_test.py
+      - name: What the comparison of the shipped tools with Rust says
+        if: always()
+        run: python3 scripts/ship_compare_test.py
       - name: Links and references resolve
         run: make index && python3 scripts/pr_checks.py doc-drift
       - name: The programs of the user documentation work
         if: always()
         run: python3 scripts/user_docs_check.py
+      - name: What the loft-write skill says of loft still holds
+        if: always()
+        run: python3 scripts/skill_claims.py
       - name: The feature catalogue is in step
         if: always()
         run: make features-check
@@ -265,17 +415,19 @@ jobs:
         run: python3 scripts/port_citations.py
       - name: The format of loft's own source (reports only, FORMATTER.md § The CI check)
         if: always()
-        continue-on-error: true
-        run: python3 scripts/pr_checks.py loft-format
+        run: python3 scripts/pr_checks.py --report loft-format
       - name: The files a runner regenerates are current (reports only; `scripts/derive-ci.sh` renews them)
         if: always()
-        continue-on-error: true
-        run: python3 scripts/pr_checks.py bundle-stamp sprite-pack
+        run: python3 scripts/pr_checks.py --report bundle-stamp sprite-pack
+      - name: Output that is the same anywhere, and what other repositories hold (reports only)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # reads the libraries' manifests
+        run: python3 scripts/pr_checks.py --report repro-output contract-goldens fixtures-pinned registry-coverage
 
   census:
     # @windows-exempt: counts over the compiler's sources and its output, the same on every platform
     name: census (${{ matrix.part }})
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -294,6 +446,11 @@ jobs:
             run: python3 bench/portal/alloc_steady.py --self-test && python3 bench/portal/alloc_steady.py --check
           - part: store records
             run: python3 scripts/catches_records.py --loft target/release/loft
+          # The pull request's required `store lifetime scan`, with the part above.
+          - part: store lifetimes, 1 of 2
+            run: python3 scripts/lifetime_scan.py --loft target/release/loft --shard 0/2
+          - part: store lifetimes, 2 of 2
+            run: python3 scripts/lifetime_scan.py --loft target/release/loft --shard 1/2
     steps:
       - uses: actions/checkout@v5
         with:
@@ -307,7 +464,6 @@ jobs:
   hygiene:
     # @windows-exempt: reads the tree's text and the builtins per target, the same on every platform
     name: hygiene (${{ matrix.part }})
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -344,12 +500,50 @@ jobs:
       - name: Check
         run: ${{ matrix.run }}
 
+  drawing:
+    # @windows-exempt: an X server is Linux's; the libraries' own checks draw on a Mac
+    name: programs that draw
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      # The tests as they stand on main; what a library builds on is the published release that
+      # `loft install` fetches, as in the libraries' own checks.
+      - uses: actions/checkout@v5
+        with:
+          repository: loft-lang/loft-libs-graphics
+          ref: main
+          path: drawing-libs
+          persist-credentials: false
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      # As the libraries' own checks install them (`library-ci-reusable.yml`, "A display").
+      # clang, lld, a WASI libc and binaryen build the page; Chrome and node are the runner's.
+      - name: An X server that draws in memory, software OpenGL, and what builds a page
+        run: |
+          timeout 300 sudo apt-get -o Acquire::Retries=3 update -y
+          timeout 600 sudo apt-get -o Acquire::Retries=3 install -y \
+            xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libgles2 libx11-6 libxtst6 \
+            binaryen clang lld wasi-libc libclang-rt-dev-wasm32
+      - name: What the libraries build on
+        run: |
+          for package in graphics stage; do
+            (cd "drawing-libs/$package" && "$GITHUB_WORKSPACE/target/release/loft" install)
+          done
+      - name: The painter and the stage, on the interpreter and compiled
+        run: python3 scripts/draw_check.py --libs drawing-libs
+      - name: A page that draws, in headless Chrome
+        if: ${{ !cancelled() }}
+        env:
+          LOFT: ${{ github.workspace }}/target/release/loft
+          LOFT_SRC: ${{ github.workspace }}
+        run: drawing-libs/graphics/browser/check.sh
+
   emitted-c:
     # @windows-exempt: the loft-written toolchain's own figures; the tools offered are Linux builds
     name: C from Rust and from loft in loft (${{ matrix.part }}/4)
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # The offered tools need the C library of the Ubuntu they were built on.
+    # The Ubuntu of the machines that use the offered tools most.
     container: ubuntu:26.10
     timeout-minutes: 40
     # A report: what is red here is seen in this job and makes the run no redder.
@@ -389,6 +583,8 @@ jobs:
         run: >-
           python3 scripts/emit_compare.py --sample 60 --largest 8
           --shard ${{ matrix.part }}/4 --out emitted-c
+          && python3 scripts/emit_compare.py --form ship --sample 60 --largest 8
+          --shard ${{ matrix.part }}/4 --out emitted-c/ship selfhost/compare/ship/*.loft
           && grep -m1 'model name' /proc/cpuinfo > emitted-c/machine.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -400,7 +596,7 @@ jobs:
     # @windows-exempt: joins the tables of the Linux job above
     name: C from Rust and from loft in loft, the report
     needs: [emitted-c]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -426,10 +622,10 @@ jobs:
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what these checks cost
-    needs: [clippy, quick, what-to-test, tests, pins, registers, documents, census, hygiene, emitted-c, emitted-c-report]
+    needs: [clippy, quick, what-to-test, tests, windows, changed-cells, oracle, pins, registers, documents, census, hygiene, drawing, emitted-c, emitted-c-report]
     # Red checks are measured too.  This job reports: nothing depends on it, and it makes nothing red.
     # Stopped checks are not kept: their figures would read as those of a whole run.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -10,6 +10,8 @@ use ir;
 use own;
 use scope_fn;
 use binds;
+use scope_loop_names;
+use ir_pass_tree;
 
 struct LinkRow {
   v: integer,
@@ -135,7 +137,7 @@ fn par_link_repoints(b: ir::Bundle, f: ir::Function, v: integer, rhs: ir::Node) 
         cur = ops[-1]!;
       },
       NdCall { def_nr: d } => {
-        return d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.returned_ref && starts_with(scope_fn::name(f, v), "_plink");
+        return d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.returned_ref && starts_with(scope_fn::fn_label(f, v), "_plink");
       },
       _ => return false
     }
@@ -210,7 +212,7 @@ fn visible_param_bits(def: ir::Definition, skip_visible: integer) -> integer {
 }
 
 // op_writes_first_arg
-fn op_writes_first_arg(name: text) -> boolean {
+pub fn op_writes_first_arg(name: text) -> boolean {
   starts_with(name, "OpSet")
     || starts_with(name, "OpPush")
     || starts_with(name, "OpAppendStack")
@@ -240,7 +242,7 @@ fn op_writes_first_arg(name: text) -> boolean {
 }
 
 // op_writes_second_arg
-fn op_writes_second_arg(name: text) -> boolean {
+pub fn op_writes_second_arg(name: text) -> boolean {
   name == "OpCopyRecord" || name == "OpRemove" || name == "OpReplaceKeyed" || name == "OpIndexGroup"
 }
 
@@ -313,9 +315,12 @@ fn captured_param_viewed_by(def: ir::Definition, links: vector<LinkRow>, root: i
       }
       continue;
     }
-    for dv in scope_fn::deps(def.variables, v) {
-      if !seen.contains(dv) {
-        stack += [dv];
+    // A text local holds its own bytes, whatever its text was read from.
+    if !(scope_fn::base(scope_fn::tp(def.variables, v)) is TyText) {
+      for dv in scope_fn::deps(def.variables, v) {
+        if !seen.contains(dv) {
+          stack += [dv];
+        }
       }
     }
     for lv in linked_targets_of(links, v) {
@@ -433,7 +438,148 @@ fn is_visited(visited: vector<Visited>, fn_nr: integer, w_taint: integer, c_tain
   false
 }
 
-fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>, visited: &vector<Visited>) -> text {
+// `@FR-I-Snapshot` — what the walk of a keyed collection reads its elements from: a snapshot, kept
+// beside the collection where its store may be written and in a store of its own where a worker or
+// an arm only reads it.
+WALK_SNAPSHOTS = ["n_hash_sorted", "n_hash_unsorted", "n_radix_sorted", "n_trie_prefix", "n_spatial_range"];
+
+// `callref_parent_write` for an arm, which may call a function value with what it reads: a write
+// only where some function the program takes as a value, of the called type, writes the parameter
+// the captured state goes to.
+fn callref_arm_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, current_fn: integer, write_taint: integer, links: vector<LinkRow>, visited: &vector<Visited>) -> text {
+  def = b.data.definitions[current_fn]!;
+  mask = 0;
+  for a in args {
+    if arg_may_alias_tainted(a, def, links, b, write_taint) {
+      mask = mask | bit_of(a#index);
+    }
+  }
+  shape: vector<ir::TypeT> = match scope_fn::base(scope_fn::tp(def.variables, target)) { TyFunction { args: ps } => ps, _ => [] };
+  if mask == 0 {
+    return "";
+  }
+  values: vector<integer> = [];
+  for d in b.data.definitions {
+    if len(d.code) > 0 {
+      taken_as_values(d.code[0]!, values);
+    }
+  }
+  values.sort();
+  for f in values {
+    callee = b.data.definitions[f]!;
+    shown: vector<ir::Attribute> = [for a in callee.attributes if !a.hidden { a }];
+    if len(shown) != len(shape) || len(callee.code) == 0 || is_visited(visited, f, mask, 0) {
+      continue;
+    }
+    fits = true;
+    tainted = mask;
+    for a in shown {
+      tp = a.typedef[0] ?? ir::TyVoid;
+      if "{ir_pass_tree::with_deps(tp, [])}" != "{ir_pass_tree::with_deps(shape[a#index]!, [])}" {
+        fits = false;
+      }
+      if !param_can_alias_store(tp) && (tainted & bit_of(a#index)) != 0 {
+        tainted -= bit_of(a#index);
+      }
+    }
+    if !fits {
+      continue;
+    }
+    visited += [Visited { fn_nr: f, w_taint: mask, c_taint: 0 }];
+    if walk_deep_parent_write(callee.code[0]!, b, f, tainted, 0, collect_refvar_links(callee, b), visited, arm: true) != "" {
+      return " calls a function value that writes captured state";
+    }
+  }
+  ""
+}
+
+// The functions some body takes as a value.
+fn taken_as_values(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdFnRef { def_nr } => {
+      if def_nr >= 0 && !out.contains(def_nr) {
+        out += [def_nr];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    taken_as_values(c, out);
+  }
+}
+
+pub struct ArmWrite { pub file: text, pub line: integer, pub message: text }
+
+// `@FR-C-Arms` — the writes an arm of a `parallel` block makes to what is around it through a
+// view, a link, a closure or a function it calls: the arm has a copy of the enclosing state, so
+// such a write is refused.  (`el_ex_parallel` refuses the write that names the enclosing local.)
+//
+// An arm is asked as a worker whose parameters are the enclosing locals it names: the function
+// marks them so for the time of the question.
+pub fn arm_write_refusals(b: ir::Bundle, from: integer) -> vector<ArmWrite> {
+  out: vector<ArmWrite> = [];
+  for d in from..len(b.data.definitions) {
+    own_def = b.data.definitions[d]!;
+    arms: vector<ir::Node> = [];
+    if len(own_def.code) > 0 {
+      collect_arms(own_def.code[0]!, arms);
+    }
+    if len(arms) == 0 {
+      continue;
+    }
+    file = own_def.position.file;
+    first_line = own_def.position.line;
+    links = collect_refvar_links(own_def, b);
+    for arm in arms {
+      as_written = scope_fn::copy_function(b.data.definitions[d]!.variables);
+      vars = scope_fn::copy_function(as_written);
+      for v in enclosing_locals(arm) {
+        vars.variables[v].argument = true;
+      }
+      b.data.definitions[d].variables = vars;
+      statements = match scope_fn::unspan(arm) { NdBlock { block } => block[0]!.operators, _ => [arm] };
+      at = first_line;
+      chain = "";
+      for s in statements {
+        match s {
+          NdSpan { pos } => { at = pos.line; },
+          NdLine { n: l } => { at = l; },
+          _ => {}
+        }
+        visited: vector<Visited> = [];
+        chain = walk_deep_parent_write(s, b, d, ALL_PARAM_BITS, 0, links, visited, arm: true);
+        if chain != "" {
+          break;
+        }
+      }
+      b.data.definitions[d].variables = as_written;
+      if chain != "" {
+        out += [ArmWrite { file: file, line: at, message: "an arm of this `parallel` block{chain} — an arm runs over its own copy of what is around it, so the write would be lost: write a copy made in the arm, or make the change before or after the block" }];
+      }
+    }
+  }
+  out
+}
+
+fn collect_arms(n: ir::Node, out: &vector<ir::Node>) {
+  match n {
+    NdParallel { arms } => { for a in arms { out += [a]; } },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_arms(c, out);
+  }
+}
+
+// What `arm` names and does not bind: the enclosing locals it reads.
+fn enclosing_locals(arm: ir::Node) -> vector<integer> {
+  named: vector<integer> = [];
+  bound: vector<integer> = [];
+  scope_loop_names::named_and_bound(arm, named, bound);
+  [for v in named if !bound.contains(v) { v }]
+}
+
+fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>, visited: &vector<Visited>, arm: boolean = false) -> text {
   if callee < 0 || callee >= len(b.data.definitions) {
     return "";
   }
@@ -441,6 +587,9 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
   pur = callee_def.purity;
   // 1 = Pure, 2 = HostIo, 3 = Prng, 4 = Io, 5 = ParentWrite, 6 = ParCall, 0 = Unknown
   if pur == 1 || pur == 2 || pur == 3 || pur == 4 || pur == 6 {
+    return "";
+  }
+  if pur == 5 && WALK_SNAPSHOTS.contains(callee_def.name) {
     return "";
   }
   if pur == 5 {
@@ -487,7 +636,7 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
   }
   visited += [Visited { fn_nr: callee, w_taint: next_w, c_taint: next_c }];
   callee_links = collect_refvar_links(callee_def, b);
-  chain = walk_deep_parent_write(callee_body, b, callee, next_w, next_c, callee_links, visited);
+  chain = walk_deep_parent_write(callee_body, b, callee, next_w, next_c, callee_links, visited, arm: arm);
   if chain == "" {
     ""
   } else {
@@ -496,19 +645,19 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
 }
 
 // walk_deep_parent_write (`@FR-B-Ref-Write`)
-fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>, visited: &vector<Visited>) -> text {
+fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>, visited: &vector<Visited>, arm: boolean = false) -> text {
   match value {
     NdCall { def_nr: callee, args } => {
       var = raw_write_to_captured(callee, args, current_fn, links, b, write_taint);
       if var != "" {
         return " writes captured `{var}`";
       }
-      chain = call_deep_parent_write(callee, args, b, current_fn, write_taint, closure_taint, links, visited);
+      chain = call_deep_parent_write(callee, args, b, current_fn, write_taint, closure_taint, links, visited, arm: arm);
       if chain != "" {
         return chain;
       }
       for a in args {
-        ac = walk_deep_parent_write(a, b, current_fn, write_taint, closure_taint, links, visited);
+        ac = walk_deep_parent_write(a, b, current_fn, write_taint, closure_taint, links, visited, arm: arm);
         if ac != "" {
           return ac;
         }
@@ -516,12 +665,16 @@ fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, w
       ""
     },
     NdCallRef { var: target, args } => {
-      reason = callref_parent_write(target, args, b, current_fn, write_taint, closure_taint, links);
+      reason = if arm {
+        callref_arm_write(target, args, b, current_fn, write_taint, links, visited)
+      } else {
+        callref_parent_write(target, args, b, current_fn, write_taint, closure_taint, links)
+      };
       if reason != "" {
         return reason;
       }
       for a in args {
-        ac = walk_deep_parent_write(a, b, current_fn, write_taint, closure_taint, links, visited);
+        ac = walk_deep_parent_write(a, b, current_fn, write_taint, closure_taint, links, visited, arm: arm);
         if ac != "" {
           return ac;
         }
@@ -538,9 +691,9 @@ fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, w
           }
         }
       }
-      walk_deep_parent_write(rhs, b, current_fn, write_taint, closure_taint, links, visited)
+      walk_deep_parent_write(rhs, b, current_fn, write_taint, closure_taint, links, visited, arm: arm)
     },
-    NdSpan { inner } => walk_deep_parent_write(inner, b, current_fn, write_taint, closure_taint, links, visited),
+    NdSpan { inner } => walk_deep_parent_write(inner, b, current_fn, write_taint, closure_taint, links, visited, arm: arm),
     // P17-R1: a written capture is a link.  A closure BUILT here whose lambda writes a capture
     // filled from tainted state writes that state when it is called; a capture of the
     // function's own locals is its own (`p02`).  A capture is named after the variable it is
@@ -568,7 +721,7 @@ fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, w
     },
     _ => {
       for c in scope_fn::children(value) {
-        cc = walk_deep_parent_write(c, b, current_fn, write_taint, closure_taint, links, visited);
+        cc = walk_deep_parent_write(c, b, current_fn, write_taint, closure_taint, links, visited, arm: arm);
         if cc != "" {
           return cc;
         }

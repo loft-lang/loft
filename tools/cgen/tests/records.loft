@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Records in a list, a record copied and changed, and a record inside another.
+
+struct Item { name: text, n: integer }
+struct Box { title: text, item: Item, more: vector<Item> }
+
+fn total(items: vector<Item>) -> integer {
+  sum = 0;
+  for i in items { sum += i.n * i.name.size(); }
+  sum
+}
+
+fn main() {
+  box = Box { title: "tools", item: Item { name: "a", n: 1 }, more: [Item { name: "bc", n: 2 }] };
+  box.more += [Item { name: "def", n: 3 }];
+  other = box.item;
+  other.n = 40;
+  assert(box.item.n == 1, "a copy changed its source: {box.item.n}");
+  assert(total(box.more) == 13, "total {total(box.more)}");
+  println("{box.title} {other.n} {len(box.more)}");
+}

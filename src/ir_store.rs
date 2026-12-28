@@ -435,6 +435,11 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
             ds::VAR_AMP_CONTAINER_LINK,
             f.is_amp_container_link(i as u16),
         );
+        r.set_field_bool(
+            stores,
+            ds::VAR_NULLABLE_BUFFER,
+            f.is_nullable_text_buffer(i as u16),
+        );
         let viewed = r.field_recvec(ds::VAR_VIEWED, ds::INT_STRIDE);
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));
@@ -442,6 +447,17 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
         let owners = r.field_recvec(ds::VAR_JOIN_OWNERS, ds::INT_STRIDE);
         for d in f.join_owners(i as u16) {
             owners.push(stores).set_field_int(stores, 0, i64::from(*d));
+        }
+        let literals = r.field_recvec(ds::VAR_PLACE_LITERALS, ds::INT_STRIDE);
+        for p in f.place_literals.get(&(i as u16)).into_iter().flatten() {
+            let field = if p.field == crate::use_analysis::ANY_FIELD {
+                -1
+            } else {
+                i64::from(p.field)
+            };
+            for n in [field, i64::from(p.depth), i64::from(p.row)] {
+                literals.push(stores).set_field_int(stores, 0, n);
+            }
         }
     }
     // names: name -> var_nr.  Store order is irrelevant — the reader collects
@@ -657,6 +673,18 @@ pub fn materialize_data_at(stores: &mut Stores, root: DbRef, data: &Data) {
         wrs.push(stores).set_field_int(stores, 0, i64::from(d));
         wrs.push(stores).set_field_int(stores, 0, i64::from(p));
     }
+    let answers = r.field_recvec(ds::DATA_ANSWERS_ELSEWHERE, ds::INT_STRIDE);
+    let end = data.returns_elsewhere.keys().max().map_or(0, |d| d + 1);
+    for d in 0..end {
+        let packed = crate::headers::pack_answer(data, d);
+        answers.push(stores).set_field_int(stores, 0, packed);
+    }
+    let params = r.field_recvec(ds::DATA_PARAMS_ELSEWHERE, ds::INT_STRIDE);
+    for packed in crate::headers::pack_params(data) {
+        params.push(stores).set_field_int(stores, 0, packed);
+    }
+    let facts = crate::headers::pack_facts(data);
+    name_list(stores, &r, ds::DATA_FACTS_ELSEWHERE, &facts);
 }
 
 // ─── Database type schema materializer (D2a) ─────────────────────────────────
@@ -681,6 +709,7 @@ fn write_db_type(stores: &mut Stores, r: &Record, t: &SchemaType) {
     r.set_field_int(stores, ds::DBTYPE_ALIGN, i64::from(t.align_bytes()));
     r.set_field_bool(stores, ds::DBTYPE_COMPLEX, t.is_complex());
     r.set_field_bool(stores, ds::DBTYPE_LINKED, t.is_linked_flag());
+    r.set_field_byte(stores, ds::DBTYPE_DEFAULT_TAG, t.default_tag);
     // parts: single Parts -> one-element vector<DbParts> (box-of-one).
     let pr = r
         .field_recvec(ds::DBTYPE_PARTS, ds::DBPARTS_STRIDE)
@@ -793,6 +822,8 @@ fn write_db_fields(stores: &mut Stores, parent: &Record, off: u32, fields: &[Sch
         // @PLN127 arc D — carried through the round trip, or a schema read back
         // from a store would answer "not nullable" for every field.
         r.set_field_bool(stores, ds::DBFIELD_NULLABLE, f.nullable);
+        r.set_field_byte(stores, ds::DBFIELD_ELEM_NULL, f.elem_null);
+        r.set_field_bool(stores, ds::DBFIELD_COMPUTED, f.computed);
         // @C91 — the known type a stored `reference<T>` field names (`u16::MAX` for none).
         r.set_field_int(stores, ds::DBFIELD_TARGET, i64::from(f.target));
         // default: single Content -> one-element vector<DbContent> (box-of-one).
@@ -805,6 +836,11 @@ fn write_db_fields(stores: &mut Stores, parent: &Record, off: u32, fields: &[Sch
             &crate::database::Field::default_to_wire(f.default.as_ref()),
         );
         dep_list(stores, &r, ds::DBFIELD_OTHER_INDEXES, f.other_indexes());
+        // Its three numbers, or an empty list: most fields have no range of their own.
+        let range = r.field_recvec(ds::DBFIELD_RANGE, ds::INT_STRIDE);
+        for n in f.range.iter().flat_map(|r| [r.low, r.high, r.absent]) {
+            range.push(stores).set_field_int(stores, 0, n);
+        }
     }
 }
 
@@ -888,10 +924,6 @@ pub fn save_data(data: &Data, path: &str) -> std::io::Result<()> {
 /// `BUNDLE_TYPES`.  The whole root is zeroed HERE: `materialize_data_at` clears
 /// only its own `DATA_STRIDE` bytes, and the schema vector's header sits past
 /// them, so an uncleared header is a junk record id on the first push.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass over the bundle's sections in their record order — data, schema, then the writer's facts"
-)]
 pub fn materialize_bundle(
     stores: &mut Stores,
     root: DbRef,
@@ -955,20 +987,7 @@ pub fn materialize_bundle(
         ds::BUNDLE_SIDECARS,
         &facts.sidecars,
     );
-    let ups = Record::new(root).field_recvec(ds::BUNDLE_UPGRADES, ds::IMAGEUPGRADE_STRIDE);
-    for u in &facts.upgrades {
-        let r = ups.push(stores);
-        r.set_field_int(stores, ds::IMAGEUPGRADE_TP, i64::from(u.tp));
-        r.set_field_str(stores, ds::IMAGEUPGRADE_DESC, &u.desc);
-        let names = r.field_recvec(ds::IMAGEUPGRADE_NAMES, 4);
-        for n in &u.names {
-            names.push(stores).set_field_str(stores, 0, n);
-        }
-        let ids = r.field_recvec(ds::IMAGEUPGRADE_IDS, 8);
-        for &id in &u.ids {
-            ids.push(stores).set_field_int(stores, 0, i64::from(id));
-        }
-    }
+    materialize_upgrades(stores, root, ds::BUNDLE_UPGRADES, &facts.upgrades);
     let uts = Record::new(root).field_recvec(ds::BUNDLE_UPGRADE_TYPES, 8);
     for &t in &facts.upgrade_types {
         uts.push(stores).set_field_int(stores, 0, i64::from(t));
@@ -1074,6 +1093,30 @@ pub struct UpgradeShape {
     pub ids: Vec<u16>,
 }
 
+/// Each of the persisted roots `sidecars` with the program's own description of it, which a load
+/// of a store of another layout converts by; the `old` structs of its `upgrade` routines with it.
+fn upgrade_shapes(
+    data: &Data,
+    program: &Stores,
+    sidecars: &[RunSidecarShape],
+) -> Vec<UpgradeShape> {
+    let routines = crate::parser::Parser::upgrade_routines(data);
+    sidecars
+        .iter()
+        .map(|c| {
+            let mut roots = vec![c.tp];
+            roots.extend(routines.values().map(|r| r.old));
+            let desc = program.layout_descriptor(&roots);
+            UpgradeShape {
+                tp: c.tp,
+                desc: format!("{}--facts--\n{}", desc.render_dump(), desc.render_facts()),
+                names: desc.names.values().cloned().collect(),
+                ids: desc.names.keys().copied().collect(),
+            }
+        })
+        .collect()
+}
+
 /// [`BundleFacts`] for `data` laid out in `program`, with the C libraries' facts `clibs` and
 /// the host's `host` — both resolved by the C layer above this one (`c::c_library_facts`,
 /// `c::host_facts`), which the caller asks.
@@ -1090,20 +1133,7 @@ pub fn bundle_facts(
     for (item, r) in &routines {
         upgrade_types.extend([*item, r.old, r.version]);
     }
-    let upgrades = sidecars
-        .iter()
-        .map(|c| {
-            let mut roots = vec![c.tp];
-            roots.extend(routines.values().map(|r| r.old));
-            let desc = program.layout_descriptor(&roots);
-            UpgradeShape {
-                tp: c.tp,
-                desc: format!("{}--facts--\n{}", desc.render_dump(), desc.render_facts()),
-                names: desc.names.values().cloned().collect(),
-                ids: desc.names.keys().copied().collect(),
-            }
-        })
-        .collect();
+    let upgrades = upgrade_shapes(data, program, &sidecars);
     let release = program.release();
     BundleFacts {
         clibs,
@@ -1255,6 +1285,25 @@ pub fn save_bundle_identified(
     Ok(identity_of_image)
 }
 
+/// Each persisted root's description for a converting load, written into the field at `off`: a
+/// bundle's for the C writer, a run image's for the runner.
+fn materialize_upgrades(stores: &mut Stores, root: DbRef, off: u32, upgrades: &[UpgradeShape]) {
+    let ups = Record::new(root).field_recvec(off, ds::IMAGEUPGRADE_STRIDE);
+    for u in upgrades {
+        let r = ups.push(stores);
+        r.set_field_int(stores, ds::IMAGEUPGRADE_TP, i64::from(u.tp));
+        r.set_field_str(stores, ds::IMAGEUPGRADE_DESC, &u.desc);
+        let names = r.field_recvec(ds::IMAGEUPGRADE_NAMES, 4);
+        for n in &u.names {
+            names.push(stores).set_field_str(stores, 0, n);
+        }
+        let ids = r.field_recvec(ds::IMAGEUPGRADE_IDS, 8);
+        for &id in &u.ids {
+            ids.push(stores).set_field_int(stores, 0, i64::from(id));
+        }
+    }
+}
+
 /// The RUN image (the run-image handoff under doc/claude/plans/91-self-host/): the
 /// bytecode the Rust writer produced (`compile::byte_code`), stored as it was written so the
 /// loft runner executes it in place — no IR, no lowering on the run path.
@@ -1285,7 +1334,8 @@ fn materialize_run_image(
     store_insts: &[i64],
     workers: &[RunWorkerShape],
     sidecars: &[RunSidecarShape],
-    release: (&str, &str, &str),
+    upgrades: &[UpgradeShape],
+    release: (&str, &str, &str, &str),
     library_names: &crate::fxhash::FxHashMap<String, u16>,
     schema: &[SchemaType],
     main: i64,
@@ -1402,6 +1452,8 @@ fn materialize_run_image(
     rec.set_field_str(stores, ds::RUNIMG_OLDEST, release.0);
     rec.set_field_str(stores, ds::RUNIMG_BRIDGE, release.1);
     rec.set_field_str(stores, ds::RUNIMG_SOURCE, release.2);
+    materialize_upgrades(stores, root, ds::RUNIMG_UPGRADES, upgrades);
+    rec.set_field_str(stores, ds::RUNIMG_VERSION, release.3);
     crate::vector::pre_alloc_vector(
         &slot(ds::RUNIMG_TYPES),
         count(schema.len()),
@@ -1607,6 +1659,8 @@ fn materialize_run_tables(
         e.set_field_int(stores, ds::RUNWORKER_RET, w.ret);
         e.set_field_int(stores, ds::RUNWORKER_TEXTS, w.texts);
         e.set_field_int(stores, ds::RUNWORKER_DESTS, w.dests);
+        e.set_field_int(stores, ds::RUNWORKER_PACK, w.pack);
+        e.set_field_int(stores, ds::RUNWORKER_PACK_SIZE, w.pack_size);
         let lv = DbRef {
             pos: e.db_ref().pos + ds::RUNWORKER_ROW,
             ..e.db_ref()
@@ -1933,6 +1987,7 @@ pub fn run_image_workers(data: &Data, program: &Stores) -> Vec<RunWorkerShape> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let pack = crate::variants::par_packed_type(data, program, w);
             RunWorkerShape {
                 def: i64::from(w),
                 input: crate::par_facts::worker_input_code(def),
@@ -1943,6 +1998,8 @@ pub fn run_image_workers(data: &Data, program: &Stores) -> Vec<RunWorkerShape> {
                 texts: i64::try_from(texts).unwrap_or(0),
                 dests: i64::try_from(dests).unwrap_or(0),
                 row,
+                pack: pack.map_or(-1, i64::from),
+                pack_size: pack.map_or(0, |tp| i64::from(program.enum_parent_size(tp))),
             }
         })
         .collect()
@@ -1957,6 +2014,10 @@ pub struct RunWorkerShape {
     pub dests: i64,
     /// A tuple row's plan, four numbers per element (`parallel::tuple_row_plan`).
     pub row: Vec<i64>,
+    /// The type its rows are packed as in one store (`variants::par_packed_type`), -1 for none,
+    /// and the bytes of one.
+    pub pack: i64,
+    pub pack_size: i64,
 }
 
 /// A persisted root type's sidecar, as the C backend's `sidecar_table` writes it.
@@ -2357,6 +2418,7 @@ pub fn save_run_image(
             rec,
             pos: ds::IR_ROOT_POS,
         };
+        let sidecars = run_image_sidecars(data, program);
         materialize_run_image(
             &mut stores,
             root,
@@ -2369,11 +2431,13 @@ pub fn save_run_image(
             &run_image_shared(data, library_names),
             &run_image_store_insts(data),
             &run_image_workers(data, program),
-            &run_image_sidecars(data, program),
+            &sidecars,
+            &upgrade_shapes(data, program, &sidecars),
             (
                 &program.release().oldest,
                 &program.release().bridge,
                 &crate::file_access::given(&program.source_dir),
+                &program.release().version,
             ),
             library_names,
             &program.types,

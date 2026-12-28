@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F53 — a C function of an optional library is reached by a pointer found while the program runs, and
+// called as it is declared: a narrow answer keeps its sign and its size, whatever the rest of the
+// register holds.  Without the library the program runs, and can ask.
+//
+// CHANNEL: what the program prints, the library being compiled here so that its answers are known.
+// Needs a C compiler; the test stops at its first line where there is no shell.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+const LIBRARY = "long long loft_wide(long long v) {{ return v; }}\nint loft_narrow(long long v) {{ return (int) v; }}\nunsigned char loft_byte(long long v) {{ return (unsigned char) v; }}\n";
+const BINDING = "pub fn wide(v: integer) -> integer;\n#c \"loft_wide\" \"int64_t(int64_t)\"\npub fn narrow(v: integer) -> integer;\n#c \"loft_narrow\" \"int(int64_t)\"\npub fn byte(v: integer) -> integer;\n#c \"loft_byte\" \"uint8_t(int64_t)\"\n";
+
+fn told(d: text, mode: text) -> text {
+  c: process::Command = "{process::path(beside())} {process::flag(mode)} --lib {process::path("{d}/libs")} {process::path("{d}/prog.loft")}";
+  r = c.run(timeout: 120000);
+  "{r.stdout}{r.stderr}"
+}
+
+fn test_an_optional_library_answers_as_it_is_declared() {
+  if !exists("/bin/sh") { return; }
+  d = "{temp_dir() ?? "."}/loft-optional-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/libs/widths/src");
+  so = "{d}/libs/widths/libloftwidths.so";
+  _ = file("{d}/libs/widths/loft.toml").write("[package]\nname = \"widths\"\nversion = \"0.1.0\"\n[library]\nentry = \"src/widths.loft\"\n[c]\noptional-libs = \"{so}\"\n");
+  _ = file("{d}/libs/widths/src/widths.loft").write(BINDING);
+  _ = file("{d}/widths.c").write(LIBRARY);
+  _ = file("{d}/prog.loft").write("use widths;\nfn main() {{\n  if !c_library_available(\"{so}\") {{ println(\"absent\"); return; }}\n  println(\"{{widths::narrow(-1)}} {{widths::narrow(2147483647)}} {{widths::narrow(4294967301)}} {{widths::byte(511)}} {{widths::wide(-4294967296)}}\");\n}}\n");
+  for mode in ["--interpret", "--native-c"] {
+    got = told(d, mode);
+    assert(got == "absent\n", "{mode} without it: {got}");
+  }
+  cc: process::Command = "cc -shared -fPIC -o {process::path(so)} {process::path("{d}/widths.c")}";
+  made = cc.run(timeout: 60000);
+  assert(made.ok, made.stderr);
+  for mode in ["--interpret", "--native-c"] {
+    got = told(d, mode);
+    assert(got == "-1 2147483647 5 255 -4294967296\n", "{mode}: {got}");
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

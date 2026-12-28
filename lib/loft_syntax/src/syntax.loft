@@ -122,7 +122,7 @@ pub enum Syn {
   SText { pub at: integer, pub s: text },
   // A hole `{e:spec}` of a string: the spec's tokens are kept as written, from `spec` up to (not
   // including) `spec_end`; equal when the hole has no spec.
-  SHole { pub at: integer, pub e: integer?, pub spec: integer, pub spec_end: integer },
+  SHole { pub at: integer, pub e: integer?, pub spec: integer, pub spec_end: integer, pub width: integer? = null, pub width_end: integer = -1 },
   // ── patterns ──
   PWild { pub at: integer },
   PNull { pub at: integer },
@@ -157,16 +157,26 @@ pub struct Syntax {
   pub col: vector<integer>,
   pub eline: vector<integer>,
   pub ecol: vector<integer>,
-  pub head: boolean
+  pub head: boolean,
+  // What the lexer refused (`lex_syntax_diag::emit_lex_errors`).
+  pub errs: vector<LexErr> = []
 }
 
 // ── the cursor ───────────────────────────────────────────────────────────────────────────────
+
+// The capability a link names, as it is granted: `fs#read`.
+pub fn cap_text(p: Syntax, link: integer) -> text {
+  match p.nodes[link]! {
+    SCapLink { path, right } => "{path.join(".")}#{right}",
+    _ => ""
+  }
+}
 
 // The cursor over `t`'s tokens: `>>` becomes `Gt` then `GtGlued`, and `>=` becomes `Gt` then
 // `AssignGlued`, each half at its own column (the Rust parser splits them where a type's angle
 // closes, `has_closing_angle`).
 pub fn prepare(t: Toks) -> Syntax {
-  p = Syntax { src: [], pos: 0, farthest: 0, nodes: [], ends: [], line: [], col: [], eline: [], ecol: [], head: false };
+  p = Syntax { src: [], pos: 0, farthest: 0, nodes: [], ends: [], line: [], col: [], eline: [], ecol: [], head: false, errs: t.errs };
   for i in 0..len(t.src) {
     k = t.src[i];
     ln = t.line[i];
@@ -511,8 +521,38 @@ fn quest(p: Syntax) -> integer? {
 
 // ── the file ─────────────────────────────────────────────────────────────────────────────────
 
+// The brackets, or the prefix signs in a row, this parser follows.  Over the language's own limit
+// of 300 levels, which is counted on the parsed tree (`check_fn_body_depth`): this one only keeps
+// the descent within the call stack (loft#1961, loft#1962).
+const NEST_MAX = 600;
+
+// The token where the source nests deeper than `NEST_MAX`, or -1.
+pub fn nested_too_deep(p: Syntax) -> integer {
+  open = 0;
+  signs = 0;
+  for i in 0..len(p.src) {
+    t = p.src[i]!;
+    // (A string's hole is not counted: the `}` that ends it is no token.)
+    if t is LParen || t is LBracket || t is LBrace {
+      open += 1;
+    } else if (t is RParen || t is RBracket || t is RBrace) && open > 0 {
+      open -= 1;
+    }
+    signs = if t is Bang || t is Tilde || t is Minus || t is Amp { signs + 1 } else { 0 };
+    if open > NEST_MAX || signs > NEST_MAX {
+      return i;
+    }
+  }
+  -1
+}
+
 // File <- FileDirective* UseDecl* TopItem* End
 pub fn parse_file(p: Syntax) -> integer? {
+  deep = nested_too_deep(p);
+  if deep >= 0 {
+    p.farthest = deep;
+    return null;
+  }
   at = p.pos;
   match p {
     [(ds: directive)*, (us: use_decl)*, (ts: top_item)*, End] => {
@@ -1617,7 +1657,8 @@ fn skip_braced_tokens(p: Syntax, start: integer) -> integer {
   k = start;
   #decreases len(p.src) - k
   while k < len(p.src) {
-    if p.src[k] is LBrace {
+    // (A string's hole opens at its segment: `StrHole` stands for the `{` its `}` closes.)
+    if p.src[k] is LBrace || p.src[k] is StrHole {
       bd += 1;
     } else if p.src[k] is RBrace {
       bd -= 1;
@@ -1712,7 +1753,7 @@ pub fn expr(p: Syntax) -> integer? {
 fn assignment(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [LParen, first: op_expr, (rest: more_op_expr)+, RParen, Assign, e: expr] => {
+    [_g: group_then_assign, LParen, first: op_expr, (rest: more_op_expr)+, RParen, Assign, e: expr] => {
       places = [first];
       places += rest;
       add(p, SDestructure { at: at, places: places, e: e })
@@ -1744,6 +1785,26 @@ fn assignment(p: Syntax) -> integer? {
     },
     _ => null
   }
+}
+
+// Present where the bracket at the cursor closes before an `=`.  Asked before `(a, b) = e` reads
+// its places: a plain `((…))` read twice at every level doubled the parse with each bracket.
+fn group_then_assign(p: Syntax) -> integer? {
+  if !((p.src[p.pos] ?? End) is LParen) {
+    return null;
+  }
+  open = 0;
+  for i in p.pos..len(p.src) {
+    if p.src[i] is LParen {
+      open += 1;
+    } else if p.src[i] is RParen {
+      open -= 1;
+      if open == 0 {
+        return if (p.src[i + 1] ?? End) is Assign { i } else { null };
+      }
+    }
+  }
+  null
 }
 
 fn assign_tail(p: Syntax) -> integer? {
@@ -1954,9 +2015,76 @@ pub fn op_expr(p: Syntax) -> integer? {
 fn coalesce_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [l: or_expr, (r: coalesce_tail)?] => if r == null { l } else { add(p, SBin { at: at, op: "??", l: l, r: r }) },
+    [l: or_expr, (r: coalesce_tail)?] => {
+      if r == null { return l; }
+      // A chain in brackets with a default after it is read without the brackets (loft#3248), so
+      // `(x ?? y) ?? d` is `x ?? (y ?? d)` as well: the same operand answers.
+      chain = in_brackets(p, l);
+      if goes_on(p, chain) { chain_with(p, chain, at + 1, r) } else { with_default(p, l, at, r) }
+    },
     _ => null
   }
+}
+
+// The list that `n` builds on the spot, a `[…]` or a comprehension, bare or in brackets; -1 for
+// any other expression.  Such a list is always there, so a `??`, a `!` or a `?` after it changes
+// nothing and the tree holds the list alone (`@FR-N-Coal`, loft#3253): what a name, a field or a
+// return does with a list written there, it does here.  The default is dropped unread: what is
+// wrong with one that can never run is reported by the Rust compiler alone.
+fn built_here(p: Syntax, n: integer) -> integer {
+  held = in_brackets(p, n);
+  at = if held < 0 { n } else { held };
+  match p.nodes[at] {
+    SVecLit | SComprehension => at,
+    _ => -1
+  }
+}
+
+// What the brackets `n` hold, through any that hold nothing but brackets; -1 for no brackets.
+fn in_brackets(p: Syntax, n: integer) -> integer {
+  match p.nodes[n] {
+    SParen { e } => {
+      held = e ?? -1;
+      inner = if held < 0 { -1 } else { in_brackets(p, held) };
+      if inner < 0 { held } else { inner }
+    },
+    _ => -1
+  }
+}
+
+// Is `n` a `??` chain that can take one more default?  After a `return`, a `break` or a
+// `continue` it cannot: the default would become part of that jump.
+fn goes_on(p: Syntax, n: integer) -> boolean {
+  if n < 0 { return false; }
+  match p.nodes[n] {
+    SBin { op, r } => op == "??" && !(p.nodes[r] is SJump) && (goes_on(p, r) || !is_chain(p, r)),
+    _ => false
+  }
+}
+
+fn is_chain(p: Syntax, n: integer) -> boolean {
+  match p.nodes[n] {
+    SBin { op } => op == "??",
+    _ => false
+  }
+}
+
+// The chain `n`, which starts at token `at`, with `d` as its last default.
+fn chain_with(p: Syntax, n: integer, at: integer, d: integer) -> integer {
+  match p.nodes[n] {
+    SBin { op, l, r } => if op == "??" {
+      more = chain_with(p, r, p.ends[l] + 1, d);
+      return add(p, SBin { at: at, op: op, l: l, r: more });
+    },
+    _ => {}
+  }
+  with_default(p, n, at, d)
+}
+
+// `n ?? d`, starting at token `at`; `n` alone where it is a list built on the spot.
+fn with_default(p: Syntax, n: integer, at: integer, d: integer) -> integer {
+  built = built_here(p, n);
+  if built >= 0 { built } else { add(p, SBin { at: at, op: "??", l: n, r: d }) }
 }
 
 fn coalesce_tail(p: Syntax) -> integer? {
@@ -2252,10 +2380,22 @@ fn unary(p: Syntax) -> integer? {
   }
 }
 
-// Postfix <- Primary ('.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / '!')*
+// Postfix <- Literal ('.' (Int / Ident Args?) / '[' Index ']' / '?' / '!')*
+//          / Primary ('.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / '!')*
+// A literal is no function, so a `(` after one opens the next expression: `11` with `(1, 2) => 12`
+// on the line below it is a match arm without its comma (`@FR-M-Sep`), never a call of `11`.
 pub fn postfix_expr(p: Syntax) -> integer? {
   match p {
+    [e: literal, (ps: literal_step)*] => fold_postfix(p, e, ps),
     [e: primary, (ps: postfix_step)*] => fold_postfix(p, e, ps),
+    _ => null
+  }
+}
+
+fn literal_step(p: Syntax) -> integer? {
+  match p {
+    [s: member_step] => s,
+    [s: index_step] => s,
     _ => null
   }
 }
@@ -2280,12 +2420,20 @@ fn member_step(p: Syntax) -> integer? {
     [Dot, Ident { name }, a: call_args] => add(p, SMember { at: at, e: null, name: name, args: items(p, a), call: true }),
     [Dot, Ident { name }] => add(p, SMember { at: at, e: null, name: name, args: [], call: false }),
     [Quest] => add(p, SPostfix { at: at, op: "?", e: null }),
-    [Bang] => add(p, SPostfix { at: at, op: "!", e: null }),
+    // `@FR-N-Present`: `e!` is written against its operand; a `!` after a space begins the next
+    // expression.
+    [Bang, _g: sign_glued] => add(p, SPostfix { at: at, op: "!", e: null }),
     // `h.g#next`, `v[i]#next` (`@FR-I-Cursor`, C23-R9): the step of a cursor kept in a place.
     [Hash, "next"] => add(p, SPostfix { at: at, op: "#next", e: null }),
     [Hash, KwBreak] => add(p, SPostfix { at: at, op: "#break", e: null }),
     _ => null
   }
+}
+
+// Present where the token just read stands against the one before it (`@FR-N-Present`: `e!`).
+fn sign_glued(p: Syntax) -> integer? {
+  k = p.pos - 1;
+  if k > 0 && p.line[k] == p.eline[k - 1] && p.col[k] == p.ecol[k - 1] { k } else { null }
 }
 
 fn index_step(p: Syntax) -> integer? {
@@ -2315,7 +2463,8 @@ fn fold_postfix(p: Syntax, e: integer, ps: vector<integer>) -> integer {
         acc = add(p, SMember { at: at, e: acc, name: name, args: args, call: call });
       },
       SPostfix { at, op } => {
-        acc = add(p, SPostfix { at: at, op: op, e: acc });
+        built = if op == "!" || op == "?" { built_here(p, acc) } else { -1 };
+        acc = if built >= 0 { built } else { add(p, SPostfix { at: at, op: op, e: acc }) };
       },
       SIndex { at, keys, range, inclusive, hi, limit, spatial } => {
         acc = add(p, SIndex { at: at, e: acc, keys: keys, range: range, inclusive: inclusive, hi: hi, limit: limit, spatial: spatial });
@@ -2506,15 +2655,51 @@ fn literal(p: Syntax) -> integer? {
   }
 }
 
-// StructLit <- Path '{' ('..' Expr ','? / Field (',' (Field / '..' Expr ','?))* ','?)? '}'
+// StructLit <- DotVariantLit / Path '{' ('..' Expr ','? / Field (',' (Field / '..' Expr ','?))* ','?)? '}'
 fn struct_lit(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [d: dot_variant_lit] => d,
     [n: path, LBrace, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, [], b),
     [n: path, LBrace, _s: shorthand_literal_allowed, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, b),
     [n: path, LBrace, _s: shorthand_literal_allowed, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, null),
     [n: path, LBrace, RBrace, _ok: empty_literal_allowed] => lit_node(p, at, n, [], null),
     _ => null
+  }
+}
+
+// loft#1733 — `Sh.Dot { r: 1 }` / `lib::Sh.Dot { r: 1 }`: read as a dot-marked `SStructLit`
+// when `{` opens with `field:` or `field,` (never `{ r }`, which stays a control arm's body,
+// nor `{ r: integer = 5; … }`, whose `=` and `;` fail `struct_field_init`), so elaboration
+// reports the constructor spellings without cascading.
+fn dot_variant_lit(p: Syntax) -> integer? {
+  match p {
+    [Ident { name: ln }, Scope, Ident { name: en }, Dot, Ident { name: vn }, lb: lbrace_tok, _ok: dot_lit_allowed, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] =>
+      add(p, SStructLit { at: lb, name: ln, member: vn, via: "{en}.", fields: fs, base: b }),
+    [Ident { name: ln }, Scope, Ident { name: en }, Dot, Ident { name: vn }, lb: lbrace_tok, _ok: dot_lit_allowed, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] =>
+      add(p, SStructLit { at: lb, name: ln, member: vn, via: "{en}.", fields: fs, base: null }),
+    [Ident { name: en }, Dot, Ident { name: vn }, lb: lbrace_tok, _ok: dot_lit_allowed, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] =>
+      add(p, SStructLit { at: lb, name: en, member: vn, via: ".", fields: fs, base: b }),
+    [Ident { name: en }, Dot, Ident { name: vn }, lb: lbrace_tok, _ok: dot_lit_allowed, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] =>
+      add(p, SStructLit { at: lb, name: en, member: vn, via: ".", fields: fs, base: null }),
+    _ => null
+  }
+}
+
+fn lbrace_tok(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [LBrace] => at,
+    _ => null
+  }
+}
+
+fn dot_lit_allowed(p: Syntax) -> integer? {
+  i = p.pos;
+  if i + 1 < len(p.src) && p.src[i] is Ident && (p.src[i + 1] is Colon || p.src[i + 1] is Comma) {
+    p.pos
+  } else {
+    null
   }
 }
 
@@ -2650,12 +2835,13 @@ fn string_lit(p: Syntax) -> integer? {
 fn string_hole(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, sp: spec, (r: hole_close)?] => {
+    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, sp: spec_colon, (_f: spec_fill)?, (_g: spec_flag)*, (w: spec_width)?, we: here, (_ts: spec_token)*, (r: hole_close)?] => {
       _ = add(p, SText { at: at, s: s });
       // The spec's tokens end before the `}` — or before the string's next segment when the
       // lexer read the `}` as part of it (`{p:j}`).
       end = if r == null { p.pos } else { p.pos - 1 };
-      add(p, SHole { at: at + 1, e: e, spec: sp, spec_end: end })
+      // (What a radix letter alone may follow is a width; a longer rest is a type's own spec.)
+      add(p, SHole { at: at + 1, e: e, spec: sp, spec_end: end, width: if we + 1 < end { null } else { w }, width_end: we })
     },
     [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, _r: hole_close] => {
       _ = add(p, SText { at: at, s: s });
@@ -2702,11 +2888,94 @@ fn hole_expr(p: Syntax) -> integer? {
 
 // `: spec` — the spec's tokens up to the hole's `}`, kept as written; the position of the
 // first one.  The elaboration reads them as `parse_string` does (fill, flags, width, radix).
-fn spec(p: Syntax) -> integer? {
+fn spec_colon(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [Colon, (_ts: spec_token)*] => at + 1,
+    [Colon] => at + 1,
     _ => null
+  }
+}
+
+// Where the width stands in the spec of the tokens `from` to `end`: a fill stands first, then the
+// flags.
+pub fn width_start(p: Syntax, from: integer, end: integer) -> integer {
+  i = from;
+  if i < end && is_spec_fill(p.src[i]!) { i += 1; }
+  #decreases end - i
+  while i < end && is_spec_flag(p.src[i]!) { i += 1; }
+  i
+}
+
+fn is_spec_flag(t: Tok) -> boolean { t is Lt || t is Gt || t is Caret || t is Plus || t is Hash || t is Dot }
+
+fn is_spec_fill(t: Tok) -> boolean { !is_spec_flag(t) && !(t is Ident || t is Int || t is Float || t is RBrace || t is End || t is StrHole || t is Str) }
+
+fn spec_fill(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [_f: fill_ahead, _] => at,
+    _ => null
+  }
+}
+
+fn fill_ahead(p: Syntax) -> integer? {
+  t = p.src[p.pos];
+  other = t is Lt || t is Gt || t is Caret || t is Plus || t is Hash || t is Dot || t is Ident || t is Int || t is Float || t is RBrace || t is End || t is StrHole || t is Str;
+  if other { null } else { p.pos }
+}
+
+fn spec_flag(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [_f: flag_ahead, _] => at,
+    _ => null
+  }
+}
+
+fn flag_ahead(p: Syntax) -> integer? {
+  t = p.src[p.pos];
+  if t is Lt || t is Gt || t is Caret || t is Plus || t is Hash || t is Dot { p.pos } else { null }
+}
+
+// A width that is more than a number or a name: an expression, in braces of its own or not.
+fn spec_width(p: Syntax) -> integer? {
+  match p {
+    [_w: width_ahead, e: expr] => e,
+    _ => null
+  }
+}
+
+// (A word that is a radix letter closes the spec, and is no width.)
+fn width_ahead(p: Syntax) -> integer? {
+  t = p.src[p.pos];
+  next = p.src[p.pos + 1] ?? End;
+  if t is Ident { name } { if radix_for(name) != null { return null; } }
+  alone = next is Ident || next is RBrace || next is Str || next is StrHole || next is End;
+  if t is RBrace || t is Str || t is StrHole || t is End || ((t is Ident || t is Int || t is Float) && alone) { null } else { p.pos }
+}
+
+// Where the cursor stands.
+fn here(p: Syntax) -> integer? { p.pos }
+
+// `radix_for`: the letter that closes a spec.
+pub fn radix_for(id: text) -> integer? {
+  low = id.to_lowercase();
+  if low == "j" || low == "json" {
+    -1
+  } else if id == "x" {
+    16
+  } else if id == "X" {
+    17
+  } else if id == "b" {
+    2
+  } else if id == "o" {
+    8
+  } else if id == "e" {
+    1
+  } else if id == "d" || id == "f" {
+    10
+  } else {
+    null
   }
 }
 
@@ -2736,16 +3005,26 @@ fn match_expr(p: Syntax) -> integer? {
   }
 }
 
-// Arm <- TopPat (('|' / ',') TopPat)* ('if' Expr)? '=>' (Block / Expr) ','?
+// Arm <- TopPat (('|' / ',') TopPat)* ('if' Expr)? '=>' (Block / Expr) (',' / ';')?
 fn match_arm(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    // `@FR-M-Sep` — the comma after an arm is optional here, so a block-bodied arm needs none.
-    [first: top_pat, (more: more_top_pat)*, (_c: trailing_comma)?, (g: guard)?, FatArrow, b: arm_body, (_s: trailing_comma)?] => {
+    // `@FR-M-Sep` — any separator, or none, is read here, so the arms after a wrong one are
+    // still arms; the elaborator reports it (`el_ex_match::check_arm_separators`).
+    [first: top_pat, (more: more_top_pat)*, (_c: trailing_comma)?, (g: guard)?, FatArrow, b: arm_body, (_s: arm_separator)?] => {
       pats = [first];
       pats += more;
       add(p, SArm { at: at, pats: pats, guard: g, body: b })
     },
+    _ => null
+  }
+}
+
+fn arm_separator(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [Comma] => at,
+    [Semi] => at,
     _ => null
   }
 }
@@ -3002,10 +3281,12 @@ fn bound_pat(p: Syntax) -> integer? {
   }
 }
 
-// Literal <- '-'? (Int / Float) / Str / Char / 'true' / 'false' / '-' Path   (a negated constant,)
+// Literal <- 'null' / '-'? (Int / Float) / Str / Char / 'true' / 'false' / '-' Path   (a negated
+// constant).  `null` is a pattern of its own at every position (`@FR-M-Absent`), never a literal.
 fn literal_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [KwNull] => add(p, PNull { at: at }),
     [Minus, l: literal] => add(p, PLit { at: at, e: add(p, SUnary { at: at, op: "-", e: l }) }),
     [Minus, n: path] => add(p, PLit { at: at, e: add(p, SUnary { at: at, op: "-", e: n }) }),
     [l: literal] => add(p, PLit { at: at, e: l }),

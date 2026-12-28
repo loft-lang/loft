@@ -40,8 +40,8 @@ branch that keeps taking batches never ships.  A batch already joined and verifi
 
 **A staged language change counts a DAILY release as a release** (owner).  Some changes are
 ruled in steps: first the new spelling with the old one steered away from, the old one
-dropped "in the release after".  Here the step may follow once a daily build of `main`
-carries the step before it; it does not wait for the monthly release.  loft has little
+dropped "in the release after".  Here the step may follow once the
+[daily build of `main`](https://github.com/loft-lang/loft/releases/tag/daily) carries the step before it; it does not wait for the monthly release.  loft has little
 public use yet, so a language enhancement is not held for the month's end.  The owner may
 change this rule once outside programs depend on loft.  The promise in
 [COMPATIBILITY.md](COMPATIBILITY.md), which keeps a program working, is not affected.

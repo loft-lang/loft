@@ -1,0 +1,10 @@
+# Closing the front end's program gives the one the Rust compiler has after its own passes.
+# A link (`view = &rows[1]`) cannot be tested here: from the image Rust writes before those passes it
+# closes to a copy, from the one `lil_elab` writes to a link.
+LOFT_NO_TEXT_BORROW=1 LOFT_EMIT_PARSED={out}/std.store {loft} --interpret {root}/tools/lil_elab/tests/empty.loft
+LOFT_EMIT_PARSED={out}/raw.store {loft} --interpret {program}
+{loft} --emit-image {out}/rust.store {program}
+{tool} --close {out}/raw.store {out}/loft.store {out}/std.store
+{tool} --defs {out}/rust.store program {out}/std.store > {out}/rust.txt
+{tool} --defs {out}/loft.store program {out}/std.store > {out}/loft.txt
+same {out}/loft.txt {out}/rust.txt

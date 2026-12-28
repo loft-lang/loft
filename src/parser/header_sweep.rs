@@ -20,6 +20,9 @@ use super::Parser;
 use crate::lexer::Position;
 use crate::lexer::{LexItem, Mode};
 
+/// A place behind every token: a step up to here ends where the tokens do.
+const NOWHERE: (u32, u32) = (u32::MAX, u32::MAX);
+
 impl Parser {
     /// Does this walk make the definitions — pass 1, outside the body sweep?
     pub(super) fn declares(&self) -> bool {
@@ -123,6 +126,7 @@ impl Parser {
         self.data.bodied_ahead.clear();
         self.swept_fns.clear();
         self.swept_items.clear();
+        self.forward_constants.clear();
         self.mentions.clear();
         self.walk_clear();
         self.walk_boundary();
@@ -264,20 +268,42 @@ impl Parser {
     pub(super) fn note_swept_item(&mut self, at: &Position) {
         if self.sweeping_headers() {
             let end = *self.lexer.peek_pos();
-            self.swept_items
-                .insert(self.sweep_key(at), (end.line, end.pos));
+            // Reading stops at the end of the file, or where the text is no token: an error
+            // token stands at no place, so stepping "up to" it would not move at all.  Up to
+            // `NOWHERE` the step ends at that same token, as the reading did.
+            let end = if self.lexer.peek().has == LexItem::None {
+                NOWHERE
+            } else {
+                (end.line, end.pos)
+            };
+            self.swept_items.insert(self.sweep_key(at), end);
+            if std::mem::take(&mut self.untyped_constant) {
+                self.forward_constants.insert(self.sweep_key(at));
+            }
         }
     }
 
+    /// `@FR-F-Order`, `@FR-H-ConstRecord` — the body sweep is at a constant the header sweep read
+    /// before the type or function its value names was declared: read it again, so that it has
+    /// its type, and the vector it is built in is registered, before the layouts are made and
+    /// before pass 2 reads a use (loft#3068).  False when the constant had its type.
+    pub(super) fn read_forward_constant(&mut self) -> bool {
+        let at = *self.lexer.peek_pos();
+        self.forward_constants.contains(&self.sweep_key(&at)) && self.parse_constant()
+    }
+
     /// The body sweep is at an item that is not a function: the header sweep declared it, so
-    /// step to where its reading ended.  False when the header sweep read no item here.
+    /// step to where its reading ended.  False when the header sweep read no item here, or none
+    /// that takes a token.
     pub(super) fn step_over_item(&mut self) -> bool {
         let at = *self.lexer.peek_pos();
         let Some(&end) = self.swept_items.get(&self.sweep_key(&at)) else {
             return false;
         };
         self.skip_tokens(Some(end), None);
-        true
+        // What an error left behind can be an item that ended where it began: that is no step, and
+        // answering one would come back here for ever.
+        *self.lexer.peek_pos() != at
     }
 
     /// Step over a function body: the group the next token opens.  The identifiers it holds
@@ -331,6 +357,15 @@ impl Parser {
         // The next string is the rest of a literal a `}` just resumed, not a literal of its own.
         let mut resumed = false;
         loop {
+            if holes.is_empty()
+                && !resumed
+                && let Some(end) = to
+            {
+                let here = self.lexer.peek_pos();
+                if (here.line, here.pos) >= end {
+                    return;
+                }
+            }
             match self.lexer.peek().has {
                 LexItem::None => return,
                 LexItem::CString(_) => {
@@ -382,12 +417,6 @@ impl Parser {
                 }
             }
             let outside = holes.is_empty();
-            if outside && let Some(end) = to {
-                let here = self.lexer.peek_pos();
-                if (here.line, here.pos) >= end {
-                    return;
-                }
-            }
             if self.lexer.peek_token("(")
                 || self.lexer.peek_token("[")
                 || self.lexer.peek_token("{")

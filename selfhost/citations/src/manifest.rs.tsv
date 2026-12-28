@@ -1,0 +1,11 @@
+uncarried	0
+port	selfhost/src/lil_manifest.loft
+port	selfhost/src/loft_version.loft
+registered	@C86	An example of a break that raises the contract count, not a rule the reader keeps.
+registered	@PLN249	The key a file has inside its package; the port derives it where a library is found.	selfhost/src/el_def_package.loft
+registered	ASSETS.md	The files an `--html` page carries; the port builds no page.
+registered	FONTS.md	The fonts an `--html` page carries; the port builds no page.
+registered	README.md	The design file of the floors a package declares; the port cites the doc that states them (COMPATIBILITY.md).
+registered	loft#2010	The directory of the package's entry where the manifest names none; the port derives it where a library is found.	selfhost/src/el_def_package.loft
+registered	loft#966	A Rust test of the two shapes a dependency value has, which the port reads in `path_of` and `range_of`.
+registered	tests/smoke.loft	An example of a manifest value, not a citation.

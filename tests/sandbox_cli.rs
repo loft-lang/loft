@@ -170,6 +170,77 @@ fn warm_program_cache_does_not_bypass_admission() {
     );
 }
 
+/// `@FR-Cap-Deny` — a sandboxed function in a library file is judged on every native build, not
+/// only on the first.  A per-file build places a library whose header is stored, and a placed
+/// library has no body to judge, so a sandboxed program is built whole.  Three histories, each
+/// for `loft prog.loft` and for `loft --tests --native`: the file replaced under one policy, a
+/// policy added, a policy tightened.
+#[test]
+fn a_sandboxed_library_file_is_judged_on_every_native_build() {
+    const ADMITTED: &str = "pub fn scripted() -> integer { 21 + 21 }\n";
+    const REACHES_FS: &str = "pub fn scripted() -> integer { mtime(\"loft.toml\") }\n";
+    const NONE: &str = "";
+    const STRICT: &str =
+        "[sandbox]\nplug = [\"lib/plug.loft\"]\n[profile.plug]\nallow_libs = [\"code\"]\n";
+    const OPEN: &str = "[sandbox]\nplug = [\"lib/plug.loft\"]\n[profile.plug]\n\
+                        allow_libs = [\"code\"]\nallow = [\"fs#read\"]\n";
+    let histories = [
+        ("replaced", ADMITTED, STRICT),
+        ("added", REACHES_FS, NONE),
+        ("tightened", REACHES_FS, OPEN),
+    ];
+    let root = std::env::temp_dir().join(format!("loft_sblib_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&root);
+    std::thread::scope(|s| {
+        for (name, first_lib, first_policy) in histories {
+            for tests in [false, true] {
+                let dir = root.join(format!("{name}_{tests}"));
+                s.spawn(move || {
+                    fa::create_dir_all(dir.join("lib")).unwrap();
+                    fa::create_dir_all(dir.join("home")).unwrap();
+                    fa::write(
+                        dir.join("prog.loft"),
+                        "use plug;\nfn main() { assert(plug::scripted() != 0, \"ran\"); }\n\
+                         #test\nfn test_it() { assert(plug::scripted() != 0, \"ran\"); }\n",
+                    )
+                    .unwrap();
+                    let run = |lib: &str, policy: &str| -> (bool, String) {
+                        fa::write(dir.join("lib/plug.loft"), lib).unwrap();
+                        fa::write(dir.join("loft.toml"), policy).unwrap();
+                        let mut cmd = loft::platform::process::harness_command(loft_bin());
+                        cmd.env_remove("LOFT_NO_CACHE")
+                            .env_remove("LOFT_PER_FILE")
+                            .env("LOFT_HOME", dir.join("home"));
+                        if tests {
+                            cmd.arg("--tests");
+                        }
+                        let out = cmd
+                            .arg("--native")
+                            .arg(dir.join("prog.loft"))
+                            .current_dir(workspace_root())
+                            .output()
+                            .expect("failed to invoke loft binary");
+                        let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
+                        said.push_str(&String::from_utf8_lossy(&out.stderr));
+                        (out.status.success(), said)
+                    };
+                    let (ok, said) = run(first_lib, first_policy);
+                    assert!(ok, "{name}, tests={tests}: the first build runs: {said}");
+                    // Twice: a refused build must not leave a state the next one accepts.
+                    for round in 1..=2 {
+                        let (ok, said) = run(REACHES_FS, STRICT);
+                        assert!(
+                            !ok && said.contains("fs#read"),
+                            "{name}, tests={tests}, build {round} under the policy: {said}"
+                        );
+                    }
+                });
+            }
+        }
+    });
+    let _ = fa::remove_dir_all(&root);
+}
+
 /// A raw field write to heap data in a sandboxed def is rejected (2.4) — mutation
 /// must go through a `*.write` op; construction stays fine.
 #[test]
@@ -272,7 +343,7 @@ fn a_c_binding_is_gated_by_native_ffi_not_by_a_capability_grant() {
     fa::create_dir_all(&pkg).unwrap();
     fa::write(
         dir.join("lib").join("cbind").join("loft.toml"),
-        "[library]\nname = \"cbind\"\nversion = \"0.0.1\"\n",
+        "[package]\nname = \"cbind\"\nversion = \"0.0.1\"\n",
     )
     .unwrap();
     // libc, so the binding needs no `[c] libs` entry and no library on disk:
@@ -435,4 +506,204 @@ fn a_shared_call_variant_takes_its_designation_on_native() {
     let policy = shared_call_policy("\"fn:names\", \"fn:check\", \"fn:dispatch\"");
     let (ok, err) = run("sharedfnnat", SHARED_CALL_PROG, &policy, true);
     assert!(ok, "admission is backend-agnostic; stderr: {err}");
+}
+
+/// `@FR-Cap-Safe`, `@FR-G-Mono` — an instance of an ungated standard-library generic is
+/// standard library: `map` and `filter` over a vector and over its cursor, and a fold, need
+/// no library allowed beyond `code`.
+#[test]
+fn a_sandboxed_def_reaches_an_ungated_stdlib_generic() {
+    let prog = "fn scripted() -> integer {\n\
+                  v = [1, 2, 3].filter(|y| { y != 2 }).map(|y| { y + 100 });\n\
+                  t = 0;\n\
+                  for x in map(v as iterator<integer>, |y| { y * 2 }) { t += x; }\n\
+                  t + v.reduce(0, |a, y| { a + y })\n\
+                }\n\
+                fn main() -> integer { scripted() }\n";
+    let (ok, err) = run("stdgeneric", prog, POLICY, false);
+    assert!(ok, "an ungated stdlib generic is safe; stderr: {err}");
+}
+
+/// `@FR-Cap-Call`, `@FR-G-Mono` — an instance of a gated generic is behind its template's
+/// gate: the refusal names the capability, as for a plain function with that gate.
+#[test]
+fn a_gated_generic_instance_is_held_to_its_gate() {
+    let prog = "fn peek<T>(v: vector<T>) -> integer fs#read { len(v) }\n\
+                fn scripted() -> integer { peek([1, 2]) }\n\
+                fn main() -> integer { scripted() }\n";
+    let (ok, err) = run("gatedgeneric", prog, POLICY, false);
+    assert!(!ok, "a gated instance without its grant must be rejected");
+    assert!(
+        err.contains("needs capability `fs#read`") && err.contains("fix: add `fs#read`"),
+        "stderr: {err}"
+    );
+}
+
+/// `@FR-Cap-Deny`, `@FR-H-Drop` — the release of a value runs the program's `operator drop`, so a
+/// sandboxed function that releases one is judged by it: the value itself, a field, and an element
+/// of a list, which the function the compiler writes for the list releases.
+#[test]
+fn a_release_is_judged_by_the_hook_it_runs() {
+    let types = "struct Held { x: integer }\n\
+                 operator drop(self: Held) { _ = self.x + 1; }\n\
+                 struct Holds { one: Held }\nstruct Many { held: vector<Held> }\n";
+    for (name, body) in [
+        ("itself", "h = Held { x: 1 }; h.x"),
+        ("field", "h = Holds { one: Held { x: 1 } }; h.one.x"),
+        ("list", "h = Many { held: [Held { x: 1 }] }; len(h.held)"),
+    ] {
+        let prog = format!(
+            "{types}fn scripted() -> integer {{ {body} }}\nfn main() -> integer {{ scripted() }}\n"
+        );
+        let (ok, err) = run(&format!("hook_{name}"), &prog, POLICY, false);
+        assert!(!ok, "{name}: the hook is not designated, so it is refused");
+        assert!(err.contains("reaches `t_4Held_#drop`"), "{name}: {err}");
+    }
+}
+
+/// `@FR-Cap-Deny` (loft#3175) — a line of the policy that is not read whole guards nothing, so it
+/// refuses the program, and a list over several lines or in single quotes guards what it names.  Interpreted, `--native` and `sandbox-check` say the same.
+///
+/// @falsified-at: f143d11656 — all but the last two of the policies ran the program and
+/// `sandbox-check` admitted it, on both backends; those two passed over the line and judged without it.
+#[test]
+fn a_policy_line_guards_or_refuses_the_program() {
+    let on = "[sandbox]\nmod = [\"prog.loft\"]\n[profile.mod]\n";
+    let policies = [
+        "[sandbox]\nmod = [\"prog.loft\"\n".to_string(),
+        "[sandbox]\nmod = [[\"prog.loft\"]]\n".to_string(),
+        "[sandbox]\nmod [\"prog.loft\"]\n".to_string(),
+        "[sandbox\nmod = [\"prog.loft\"]\n".to_string(),
+        "[sandbox]\nmod = \"prog.loft\" and more\n".to_string(),
+        format!("{on}allow = [\"fs#read\"]\ndata_budget = \"lots\"\n"),
+        format!("{on}allow = [\"fs#read\"]\nnative_ffi = yes\n"),
+    ];
+    // Read, though not on one line or not in double quotes: the program is held to the profile.
+    let read = [
+        "[sandbox]\nmod = [\n  \"prog.loft\"\n]\n[profile.mod]\n",
+        "[sandbox]\nmod = [\n  \"a.loft\", # one\n  \"prog.loft\",\n]\n[profile.mod]\n",
+        "[sandbox]\nmod = [\"a.loft\",\n  \"prog.loft\"]\n[profile.mod]\n",
+        "[sandbox]\r\nmod = [\r\n  \"prog.loft\"\r\n]\r\n[profile.mod]\r\n",
+        "[sandbox]\nmod = ['prog.loft']\n[profile.mod]\n",
+        "[sandbox]\nmod = ['a.loft', 'prog.loft']\n[profile.mod]\n",
+    ];
+    let dir = std::env::temp_dir().join(format!("loft_sbwhole_{}", std::process::id()));
+    fa::create_dir_all(&dir).unwrap();
+    let prog = "fn main() { t = mtime(\"x\") ?? 0; assert(t < 0, \"it ran\"); }\n";
+    fa::write(dir.join("prog.loft"), prog).unwrap();
+    let mut wrong = Vec::new();
+    let unread = policies
+        .iter()
+        .map(|p| (p.as_str(), "this line of the sandbox policy"));
+    for (toml, want) in unread.chain(read.iter().map(|p| (*p, "`mtime`"))) {
+        fa::write(dir.join("loft.toml"), toml).unwrap();
+        for way in ["--interpret", "--native", "sandbox-check"] {
+            let out = loft::platform::process::harness_command(loft_bin())
+                .args([way, "prog.loft"])
+                .env("LOFT_TIMEOUT", "60")
+                .current_dir(&dir)
+                .output()
+                .expect("failed to invoke loft binary");
+            let said = String::from_utf8_lossy(&out.stderr);
+            if out.status.success() || !said.contains(want) {
+                wrong.push(format!("{way} of\n{toml}\nsaid {said}"));
+            }
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `@FR-Cap-Deny` — the policy that judges a program is that of the package it lies in, the
+/// nearest `loft.toml` at or above its directory, whichever way the program is run, built, tested
+/// or checked and wherever the command stands.  That one alone: a package of its own inside, with
+/// no policy, is judged by none.
+///
+/// @falsified-at: c58bc468e9 — a program in `src/` or two levels down ran unjudged on both
+/// backends, was built and was admitted by `sandbox-check`, and `debug` ran every one of them.
+#[test]
+fn a_program_is_judged_by_the_policy_of_its_package() {
+    let dir = std::env::temp_dir().join(format!("loft_sbroot_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    let policy = "[package]\nname = \"game\"\nversion = \"0.1.0\"\n[sandbox]\nmods = [\"mod.loft\"]\n[profile.mods]\n";
+    for d in ["src", "a/b", "own/src", "elsewhere"] {
+        fa::create_dir_all(dir.join(d)).unwrap();
+    }
+    fa::write(dir.join("loft.toml"), policy).unwrap();
+    fa::write(
+        dir.join("own/loft.toml"),
+        "[package]\nname = \"own\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let prog = "fn main() {\n  t = mtime(\"x\") ?? 0;\n  println(\"RAN {t < 0}\");\n}\n\
+                fn test_it() { assert((mtime(\"x\") ?? 0) >= 0, \"t\"); }\n";
+    let out_c = dir.join("elsewhere/out.c");
+    let out_html = dir.join("elsewhere/out.html");
+    let ways: [&[&str]; 8] = [
+        &["--interpret"],
+        &["--native"],
+        &["--native-emit", out_c.to_str().unwrap()],
+        &["--html", out_html.to_str().unwrap()],
+        &["--check"],
+        &["sandbox-check"],
+        &["debug"],
+        &["test"],
+    ];
+    let mut wrong = Vec::new();
+    for (place, judged) in [("", true), ("src", true), ("a/b", true), ("own/src", false)] {
+        let file = dir.join(place).join("mod.loft");
+        fa::write(&file, prog).unwrap();
+        let whole = file.to_string_lossy().into_owned();
+        let from_root = if place.is_empty() {
+            "mod.loft".to_string()
+        } else {
+            format!("{place}/mod.loft")
+        };
+        let calls = [
+            (dir.join("elsewhere"), whole),
+            (dir.clone(), from_root),
+            (dir.join(place), "mod.loft".to_string()),
+        ];
+        for way in ways {
+            // One call shows a build, which does not depend on where the command stands, and
+            // a test, whose bare name means a file in `tests/`.
+            let calls = if way.len() > 1 || way == ["test"] {
+                &calls[..1]
+            } else {
+                &calls[..]
+            };
+            for (cwd, named) in calls {
+                let target = if way[0] == "debug" {
+                    format!("{named}:2")
+                } else {
+                    named.clone()
+                };
+                let mut cmd = loft::platform::process::harness_command(loft_bin());
+                cmd.args(way)
+                    .arg(target)
+                    .env("LOFT_TIMEOUT", "60")
+                    .current_dir(cwd)
+                    .stdin(std::process::Stdio::null());
+                let out = cmd.output().expect("failed to invoke loft binary");
+                let said = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let refused = said.contains("`mtime`") && !said.contains("RAN");
+                if refused != judged {
+                    wrong.push(format!("{way:?} {named} in {}: {said}", cwd.display()));
+                }
+                if way[0] == "sandbox-check" && !judged {
+                    let read = dir.join("own").join("loft.toml");
+                    let read = fa::plain_canonical(&read);
+                    if !said.contains(&format!("{} has no [sandbox] policy", read.display())) {
+                        wrong.push(format!("{way:?} names no loft.toml: {said}"));
+                    }
+                }
+            }
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n---\n"));
 }

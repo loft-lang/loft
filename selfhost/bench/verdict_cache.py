@@ -37,6 +37,7 @@ import hashlib
 import json
 import os
 import pickle
+import re
 import shutil
 import subprocess
 import sys
@@ -50,12 +51,16 @@ sys.path.insert(0, HERE)
 import scratch  # noqa: E402
 
 CACHE_VERSION = "v2"
+# What a compiled half's verdict stands for.  Move it when `lil_check` runs more, or other, units
+# of a program: a verdict recorded before says nothing about them.
+COMPILED_RUN = "main+functions"
 MAX_ORACLE_EPOCHS = 2
 _MEMO_LOCK = threading.Lock()
 _CLOSURES_MEMO = {}
 _PROG_MEMO = {}
 _FILE_LOCKS = {}
 _STD_DIGEST = ""
+_TOOLS_BY = ""
 # `(kind, key)` of every stage record this process wrote: what `lil_check --cache-report` counts
 # as filled this run rather than carried from an earlier one.
 _WRITTEN = set()
@@ -68,6 +73,14 @@ def enabled():
 def keep_stages():
     """`LOFT_LIL_KEEP_STAGES`: stage records keyed on the stages' inputs, not the Rust binary."""
     return os.environ.get("LOFT_LIL_KEEP_STAGES", "") not in ("", "0")
+
+
+def set_tools_by(commit):
+    """The commit whose loft built the tools in place of the one checked: part of every stage key,
+    so that no verdict of such tools is taken for one of tools the checked loft built."""
+    global _TOOLS_BY
+    with _MEMO_LOCK:
+        _TOOLS_BY = commit
 
 
 def set_std_digest(digest):
@@ -239,7 +252,7 @@ def closures(root, loft, env):
         loft_sig = (loft_abs, 0, 0)
     sw = _relevant_switches(env)
     keep = keep_stages()
-    memo_key = (os.path.abspath(root), loft_sig, sw, keep, _STD_DIGEST if keep else "")
+    memo_key = (os.path.abspath(root), loft_sig, sw, keep, _STD_DIGEST if keep else "", _TOOLS_BY)
     with _MEMO_LOCK:
         cached = _CLOSURES_MEMO.get(memo_key)
     if cached is not None:
@@ -248,6 +261,10 @@ def closures(root, loft, env):
     ho = hashlib.sha256()
     ho.update(scratch.loft_compiler_identity(root, loft_abs).encode("utf-8"))
     ho.update(b"\0")
+    # A compiler outside the checkout names the standard library's files another way in the images
+    # it writes, so its records are never those of the same bytes inside it.
+    if os.path.commonpath((os.path.realpath(root), os.path.realpath(loft_abs))) != os.path.realpath(root):
+        ho.update(b"outside\0")
     _walk_digest(ho, root, os.path.join(root, "default"))
     _walk_digest(ho, root, os.path.join(root, "src", "c"))
     oracle_d = ho.hexdigest()[:24]
@@ -261,6 +278,8 @@ def closures(root, loft, env):
         stage_d = hs.hexdigest()[:24]
     else:
         stage_d = oracle_d
+    if _TOOLS_BY:
+        stage_d = _sha256_bytes(f"{stage_d} by {_TOOLS_BY}".encode("utf-8"))[:24]
 
     libs = scratch.selfhost_lib_dirs(root)
     psw = _parser_switches(env)
@@ -849,7 +868,7 @@ def lil_def_digests(cl, osig=""):
     """The keys of a program's final verdicts: the front's, and the compiler half's.  Under
     `keep_stages()` both carry `osig`, the digest of the Rust output they were judged against."""
     tail = f"|{osig}" if cl.get("keep") else ""
-    return f"{cl['front']}{tail}", f"{cl['front']}:{cl['cgen']}{tail}"
+    return f"{cl['front']}{tail}", f"{cl['front']}:{cl['cgen']}:{COMPILED_RUN}{tail}"
 
 
 def lil_def_why(rec, want):
@@ -864,12 +883,28 @@ def lil_def_why(rec, want):
     return "self-host tool changed"
 
 
+def _of_a_failed_run(rec):
+    """Says this kept record that a run broke off: Rust's own, a tool that ended by itself
+    (`fault exit 2`, a stage's bare `exit 2`), or a unit that did not build?"""
+    if not isinstance(rec, dict):
+        return False
+    said = str(rec.get("v") or rec.get("fr") or rec.get("co") or rec.get("stop") or "")
+    return "oracle exit" in said or said.startswith(("oracle-fail", "fault", "nobuild", "exit ", "refused (exit "))
+
+
+def _stage_records(root, cl, pk):
+    """A program's kept stage verdicts, without those of a run that broke off: they are asked
+    again, since what that run lacked (time, memory, a tool handed on) stands in no key."""
+    recs = _read_vfile(_stage_verdict_file(root, cl, pk))
+    return {k: r for k, r in recs.items() if not _of_a_failed_run(r)}
+
+
 def get_lil_defined_verdict(root, loft, env, path, libs=(), osig=""):
     cl = closures(root, loft, env)
     if cl.get("keep") and osig is None:
         return None, None
     pk = prog_digest(path, libs)
-    all_v = _read_vfile(_stage_verdict_file(root, cl, pk))
+    all_v = _stage_records(root, cl, pk)
     frec = all_v.get("lil_def_front")
     crec = all_v.get("lil_def_comp")
     fd, cd = lil_def_digests(cl, osig)
@@ -916,8 +951,17 @@ def image_pair_sha(path, prefix=b""):
     return h.hexdigest()[:24]
 
 
-def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=""):
-    """Return `(rc, stdout, stderr)` of `loft --interpret` (script) or `loft --tests`, cached when deterministic."""
+# What `lil_check` hands every program it runs (its tools, the images a test reads), on the Rust
+# side as on the port's: a test that runs `lil_loft.py` would build the compiler instead.
+HANDED = {}
+# This run's failed Rust runs.  They are not kept on disk: the key does not name `HANDED`, so a
+# failure for want of a tool would outlive its cure.
+_FAILED_RUNS = {}
+
+
+def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp="", native=False, user_args=()):
+    """Return `(rc, stdout, stderr)` of `loft --interpret` (script/plain) or `loft --tests`, with `native`
+    of the program `loft` compiles, cached when deterministic."""
     cl = closures(root, loft, cenv)
     pk = prog_digest(path, libs)
     sw_keys = tuple(
@@ -927,21 +971,27 @@ def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=
             "LOFT_NATIVE_CACHE_DIR", "LOFT_STDLIB_UNIT_DIR",
         )
     )
-    mode = "script" if is_script else "tests"
-    key = _sha256_bytes(f"{pk}|{mode}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
+    mode = ("script" if is_script else "tests") + ("-native" if native else "")
+    args_part = f"|{tuple(user_args)}" if (is_script and user_args) else ""
+    key = _sha256_bytes(f"{pk}|{mode}{args_part}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
     cpath = _oracle_path(root, cl["oracle"], "tests_oc", key)
-    hit = _read_zlib_pickle(cpath)
-    if hit is not None:
+    hit = _FAILED_RUNS.get(cpath) or _read_zlib_pickle(cpath)
+    if hit is not None and (hit[0] == 0 or cpath in _FAILED_RUNS):
         return hit
-    flag = "--interpret" if is_script else "--tests"
+    # A test file's own `@ARGS` give way to a published package of the module's name; the flags do not.
+    lib_flags = [a for d in libs for a in ("--lib", d)]
+    tail_args = list(user_args) if is_script else []
+    flags = [*lib_flags, *(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
     try:
-        p = subprocess.run([loft, flag, path], capture_output=True, text=True, errors="replace",
-                           env=cenv, timeout=timeout, cwd=cwd)
+        p = subprocess.run([loft, *flags, path, *tail_args], capture_output=True, text=True, errors="replace",
+                           env={**cenv, **HANDED}, timeout=timeout, cwd=cwd)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         return -9, "", "timeout"
     combined = out + err
-    if rc != -9 and (not job_tmp or job_tmp not in combined) and str(os.getpid()) not in combined:
+    if rc not in (0, -9):
+        _FAILED_RUNS[cpath] = (rc, out, err)
+    elif rc == 0 and (not job_tmp or job_tmp not in combined) and str(os.getpid()) not in combined:
         _write_zlib_pickle(cpath, (rc, out, err))
     return rc, out, err
 
@@ -991,7 +1041,7 @@ def get_lil_stage_chain(root, loft, env, path, libs=()):
     """Return `(cl, verdicts_dict)` for content-addressed stage lookup in `lil_check`."""
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    return cl, _read_vfile(_stage_verdict_file(root, cl, pk))
+    return cl, _stage_records(root, cl, pk)
 
 
 def update_lil_stage_chain(root, loft, env, path, libs, updates):

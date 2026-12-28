@@ -1,0 +1,67 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-E-Once — a place read off a call (`coded(3).code`) calls it once, also where the slot is a
+// struct-enum whose tag and payload are two reads: as an argument, as a `match` subject and as
+// what a function answers.
+// @FR-O-Buffer: a nullable local that ends a function behind a `??` whose other side is built on
+// the spot answers a record of its own on both paths.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_STRICT_STORES=1.
+
+enum N { Lit { v: integer }, Two { a: N, b: N } }
+
+struct Coded { code: N, alt: N? }
+
+struct Calls { n: integer }
+
+struct R { v: integer, t: text }
+
+fn coded(k: integer, c: Calls) -> Coded {
+  c.n += 1;
+  Coded { code: Lit { v: k }, alt: if k > 5 { null } else { Two { a: Lit { v: k }, b: Lit { v: k + 1 } } } }
+}
+
+fn shown(a: N) -> text { "{a}" }
+
+fn perhaps(a: N?) -> text { if a == null { "none" } else { "{a}" } }
+
+fn taken(k: integer, c: Calls) -> N { coded(k, c).code }
+
+fn chosen(k: integer) -> R {
+  t: R? = null;
+  if k > 1 { t = R { v: k, t: "t{k}" }; }
+  t ?? R { v: -1, t: "built" }
+}
+
+#test
+fn test_an_argument() {
+  c = Calls { n: 0 };
+  t = shown(coded(3, c).code);
+  assert(c.n == 1, "called {c.n} times");
+  assert(t == "Lit {{v:3}}", "the slot: {t}");
+  p = perhaps(coded(4, c).alt);
+  q = perhaps(coded(6, c).alt);
+  assert(c.n == 3, "called {c.n} times");
+  assert(p == "Two {{a:Lit {{v:4}},b:Lit {{v:5}}}}" and q == "none", "a nullable slot: {p} {q}");
+}
+
+#test
+fn test_a_subject_and_an_answer() {
+  c = Calls { n: 0 };
+  s = match coded(7, c).code { Lit { v } => v, Two { a: _, b: _ } => -1 };
+  assert(s == 7 and c.n == 1, "a subject: {s}, called {c.n} times");
+  a = taken(8, c);
+  assert("{a}" == "Lit {{v:8}}" and c.n == 2, "an answer: {a}, called {c.n} times");
+}
+
+#test
+fn test_a_local_behind_a_default() {
+  seen = "";
+  for k in 0..4 {
+    r = chosen(k);
+    r.v += 10;
+    seen += "{r.v}{r.t} ";
+  }
+  assert(seen == "9built 9built 12t2 13t3 ", "its own record each time: {seen}");
+}

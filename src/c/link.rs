@@ -14,7 +14,7 @@
 
 use super::{Cx, c_ident, c_name};
 use crate::data::{Data, DefType};
-use crate::database::{BASE_TYPES, Parts, Stores};
+use crate::database::{BASE_TYPES, NumberRange, Parts, Stores};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -23,6 +23,9 @@ use std::fmt::Write as _;
 #[derive(Default)]
 pub(crate) struct Seed {
     pub(crate) types: Vec<String>,
+    /// The types the units parse a text or a JSON value into (`loft_ptp_<ident>`), each in
+    /// `types` too.
+    pub(crate) parses: Vec<String>,
     pub(crate) fns: Vec<String>,
     /// The codes of the dispatchers the units call (`loft_call_<code>`, `b` behind one that takes
     /// the caller's record buffer).
@@ -34,6 +37,8 @@ pub(crate) struct Seed {
     pub(crate) recipes: HashMap<String, String>,
     /// A unit releases a function value's closure record (`loft_drop_closure`, `Cx::drop_code`).
     pub(crate) drops: bool,
+    /// A unit looks a type up by its name ([`TYPE_NAMED`]).
+    pub(crate) named: bool,
     /// A unit loads over a URL or pages an image ([`NET_DEFINE`]): the link unit, which defines
     /// the runtime's functions the other units call, defines those of `loft_net.h` too.
     pub(crate) net: bool,
@@ -41,6 +46,10 @@ pub(crate) struct Seed {
 
 /// The prototype a unit that releases a closure record declares (`c::units`).
 pub const DROP_CLOSURE: &str = "void loft_drop_closure(loft_cx *cx, loft_fn f);";
+
+/// The prototype a unit that looks a type up by its name declares: the link unit's table has
+/// every type of the program.
+pub const TYPE_NAMED: &str = "loft_ref loft_type_named(loft_cx *cx, loft_str name);";
 
 /// The line a unit that fetches over a URL opens with (`c::fetch_defines`).
 pub const NET_DEFINE: &str = "#define LOFT_NET 1";
@@ -52,6 +61,9 @@ pub(crate) fn seed_of(text: &str) -> Seed {
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("extern const uint32_t loft_tp_") {
             seed.types.push(rest.trim_end_matches(';').to_string());
+        } else if let Some(rest) = line.strip_prefix("extern const uint32_t loft_ptp_") {
+            seed.types.push(rest.trim_end_matches(';').to_string());
+            seed.parses.push(rest.trim_end_matches(';').to_string());
         } else if let Some(list) = line
             .strip_prefix(RECIPE_OPEN)
             .and_then(|r| r.trim_end().strip_suffix("*/"))
@@ -71,6 +83,8 @@ pub(crate) fn seed_of(text: &str) -> Seed {
             seed.calls.push(code.to_string());
         } else if line == DROP_CLOSURE {
             seed.drops = true;
+        } else if line == TYPE_NAMED {
+            seed.named = true;
         } else if line == NET_DEFINE {
             seed.net = true;
         }
@@ -79,6 +93,8 @@ pub(crate) fn seed_of(text: &str) -> Seed {
     seed.calls.dedup();
     seed.types.sort();
     seed.types.dedup();
+    seed.parses.sort();
+    seed.parses.dedup();
     seed.fns.sort();
     seed.fns.dedup();
     seed.sidecars.sort();
@@ -142,6 +158,9 @@ pub(crate) fn seeded_kept() -> Vec<String> {
     if s.drops {
         names.push("loft_drop_closure".to_string());
     }
+    if s.named {
+        names.push("loft_type_named".to_string());
+    }
     names
 }
 
@@ -193,6 +212,15 @@ pub(crate) fn seed_link(cx: &Cx) {
             // a format of a value this build may never make.
             cx.name_types();
             cx.describe_type(tp);
+        }
+    }
+    for ident in &s.parses {
+        // The unit that parses the type was written, so its row can be: a refusal here would
+        // leave the constant out, and the link names it.
+        if let Some(&tp) = by_ident.get(ident)
+            && cx.parse_type(tp).is_ok()
+        {
+            cx.parse_number(tp);
         }
     }
     for d in seeded_functions(cx.data) {
@@ -331,18 +359,20 @@ fn recipe(
                     return None;
                 }
                 let c = part(f.content, out)?;
-                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
+                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), nulls(f));
+                push_range(&mut s, f.range);
             }
             s
         }
         Parts::Struct(fields) if row.field_groups.is_empty() => {
-            let mut s = format!("struct {}", c_ident(&row.name));
+            let mut s = format!("struct {}", c_ident(&recipe_name(cx, names, row, fields)));
             for f in fields {
                 if f.default.is_some() || f.target != u16::MAX {
                     return None;
                 }
                 let c = part(f.content, out)?;
-                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
+                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), nulls(f));
+                push_range(&mut s, f.range);
             }
             s
         }
@@ -350,6 +380,29 @@ fn recipe(
     };
     out.push(format!("{id} {how}"));
     Some(())
+}
+
+/// The name a recipe gives struct `row`: its own, but a vector's wrapper (`main_vector<T>`) by
+/// its element's identity.  The first type of a name keeps the plain wrapper
+/// (`Data::vector_wrapper_name`), and which one is first follows what else the program holds,
+/// while a file's unit is the same text in every build (`@FR-F-Order`).
+fn recipe_name(
+    cx: &Cx,
+    names: &crate::lib_ids::TypeNames,
+    row: &crate::database::Type,
+    fields: &[crate::database::Field],
+) -> String {
+    if row.name.starts_with("main_vector<")
+        && let [f] = fields
+        && let Some(Parts::Vector(c) | Parts::Array(c)) = cx
+            .stores
+            .types
+            .get(usize::from(f.content))
+            .map(|t| &t.parts)
+    {
+        return format!("main_vector<{}>", names.ident(*c));
+    }
+    row.name.clone()
 }
 
 /// [`c_ident`] read back.
@@ -410,6 +463,45 @@ pub fn adopt_seed_types(data: &Data, stores: &mut Stores) {
     if made {
         stores.finish();
     }
+}
+
+/// Where a field's declaration allows null, as its recipe's third word: the field itself in the
+/// lowest bit, its elements in the eight above it.  The bit after those says that the program
+/// computes its default.
+fn nulls(f: &crate::database::Field) -> u16 {
+    u16::from(f.nullable) | u16::from(f.elem_null) << 1 | u16::from(f.computed) << 9
+}
+
+/// What [`nulls`] wrote, back onto the field.
+fn read_nulls(stores: &mut Stores, structure: u16, field: &str, nulls: u16) {
+    if nulls & 1 != 0 {
+        stores.set_field_nullable(structure, field, true);
+    }
+    stores.set_field_elem_null(structure, field, (nulls >> 1) as u8);
+    if nulls & 512 != 0 {
+        stores.set_field_computed(structure, field);
+    }
+}
+
+/// Write a field's declared range onto its recipe: `:low:high`, and `:absent` where an element
+/// without a value holds a number.
+fn push_range(recipe: &mut String, range: Option<NumberRange>) {
+    if let Some(r) = range {
+        let _ = write!(recipe, ":{}:{}", r.low, r.high);
+        if r.absent != i64::MIN {
+            let _ = write!(recipe, ":{}", r.absent);
+        }
+    }
+}
+
+/// The range [`push_range`] wrote, from the words after a field's `nullable`.
+fn read_range(words: &mut std::str::Split<'_, char>) -> Option<NumberRange> {
+    let mut number = || words.next()?.parse().ok();
+    Some(NumberRange {
+        low: number()?,
+        high: number()?,
+        absent: number().unwrap_or(i64::MIN),
+    })
 }
 
 /// The program's type of `ident`: its own, else made by its recipe.
@@ -486,7 +578,8 @@ fn make_type(
                 let mut f = w.split(':');
                 let fname = from_c_ident(f.next()?)?;
                 let c = part(f.next(), stores)?;
-                fields.push((fname, c, f.next()? == "1"));
+                let nulls: u16 = f.next()?.parse().ok()?;
+                fields.push((fname, c, nulls, read_range(&mut f)));
             }
             // A row of this name the program has is another type: two can share a name only
             // under different keys, and this one is not the program's to rename.
@@ -494,11 +587,12 @@ fn make_type(
                 return None;
             }
             let s = stores.structure(&name, 0);
-            for (fname, c, nullable) in &fields {
+            for (fname, c, nulls, range) in &fields {
                 stores.field(s, fname, *c);
-                if *nullable {
-                    stores.set_field_nullable(s, fname, true);
+                if let Some(range) = range {
+                    stores.set_field_range(s, fname, *range);
                 }
+                read_nulls(stores, s, fname, *nulls);
             }
             if let Some((alignment, size)) = group {
                 stores.types[usize::from(s)]

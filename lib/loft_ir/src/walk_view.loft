@@ -116,8 +116,23 @@ pub fn non_free_mentions(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, x:
     NdSet { var: y, inner } => if y == x && !(unspan(inner) is NdNull) { k += 1; },
     _ => {}
   }
-  for c in binds::children(n) {
-    k += non_free_mentions(b, f, cx, c, x);
+  match n {
+    NdSpan { inner: sub } => { k += non_free_mentions(b, f, cx, sub, x); },
+    NdCall { args: kids } => for kid in kids { k += non_free_mentions(b, f, cx, kid, x); },
+    NdCallRef { args: kids } => for kid in kids { k += non_free_mentions(b, f, cx, kid, x); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { k += non_free_mentions(b, f, cx, kid, x); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { k += non_free_mentions(b, f, cx, kid, x); },
+    NdInsert { items: kids } => for kid in kids { k += non_free_mentions(b, f, cx, kid, x); },
+    NdTuple { items: kids } => for kid in kids { k += non_free_mentions(b, f, cx, kid, x); },
+    NdParallel { arms: kids } => for kid in kids { k += non_free_mentions(b, f, cx, kid, x); },
+    NdSet { inner: sub } => { k += non_free_mentions(b, f, cx, sub, x); },
+    NdReturn { inner: sub } => { k += non_free_mentions(b, f, cx, sub, x); },
+    NdDrop { inner: sub } => { k += non_free_mentions(b, f, cx, sub, x); },
+    NdYield { inner: sub } => { k += non_free_mentions(b, f, cx, sub, x); },
+    NdTuplePut { inner: sub } => { k += non_free_mentions(b, f, cx, sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { k += non_free_mentions(b, f, cx, when, x); k += non_free_mentions(b, f, cx, yes, x); k += non_free_mentions(b, f, cx, no, x); },
+    NdIter { create: made, next: walked, init: start } => { k += non_free_mentions(b, f, cx, made, x); k += non_free_mentions(b, f, cx, walked, x); k += non_free_mentions(b, f, cx, start, x); },
+    _ => {}
   }
   k
 }
@@ -182,11 +197,23 @@ pub fn find_bind(n: ir::Node, t: integer) -> Found? {
       }
     }
   }
-  for c in binds::children(n) {
-    r = find_bind(c, t);
-    if r != null {
-      return r;
-    }
+  match n {
+    NdSpan { inner: sub } => { r = find_bind(sub, t); if r != null { return r; } },
+    NdCall { args: kids } => for kid in kids { r = find_bind(kid, t); if r != null { return r; } },
+    NdCallRef { args: kids } => for kid in kids { r = find_bind(kid, t); if r != null { return r; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { r = find_bind(kid, t); if r != null { return r; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { r = find_bind(kid, t); if r != null { return r; } },
+    NdInsert { items: kids } => for kid in kids { r = find_bind(kid, t); if r != null { return r; } },
+    NdTuple { items: kids } => for kid in kids { r = find_bind(kid, t); if r != null { return r; } },
+    NdParallel { arms: kids } => for kid in kids { r = find_bind(kid, t); if r != null { return r; } },
+    NdSet { inner: sub } => { r = find_bind(sub, t); if r != null { return r; } },
+    NdReturn { inner: sub } => { r = find_bind(sub, t); if r != null { return r; } },
+    NdDrop { inner: sub } => { r = find_bind(sub, t); if r != null { return r; } },
+    NdYield { inner: sub } => { r = find_bind(sub, t); if r != null { return r; } },
+    NdTuplePut { inner: sub } => { r = find_bind(sub, t); if r != null { return r; } },
+    NdIf { cond: when, t: yes, f: no } => { r = find_bind(when, t); if r != null { return r; } r = find_bind(yes, t); if r != null { return r; } r = find_bind(no, t); if r != null { return r; } },
+    NdIter { create: made, next: walked, init: start } => { r = find_bind(made, t); if r != null { return r; } r = find_bind(walked, t); if r != null { return r; } r = find_bind(start, t); if r != null { return r; } },
+    _ => {}
   }
   null
 }
@@ -266,7 +293,7 @@ pub fn disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args: 
   if reader {
     return "";
   }
-  loft_fn = binds::is_loft_defined(def) && !nm.starts_with("Op");
+  loft_fn = binds::loft_defined(b, op) && !nm.starts_with("Op");
   for i in 0..len(args) {
     if !arg_reaches(b, f, cx, args[i]!, rd) {
       continue;
@@ -320,16 +347,27 @@ pub fn walk_deps(t: ir::TypeT) -> vector<integer> {
 }
 
 pub fn self_step_sets(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, t: integer, found: vector<integer>) {
-  if n is NdSpan {
-    self_step_sets(b, f, cx, unspan(n), t, found);
-    return;
-  }
+  match n { NdSpan { inner } => { self_step_sets(b, f, cx, inner, t, found); return; }, _ => {} }
   match n {
     NdSet { var: p, inner } => if p != t && is_self_step(b, f, cx, inner, t) && !own::has(found, p) { found += [p]; },
     _ => {}
   }
-  for c in binds::children(n) {
-    self_step_sets(b, f, cx, c, t, found);
+  match n {
+    NdCall { args: kids } => for kid in kids { self_step_sets(b, f, cx, kid, t, found); },
+    NdCallRef { args: kids } => for kid in kids { self_step_sets(b, f, cx, kid, t, found); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { self_step_sets(b, f, cx, kid, t, found); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { self_step_sets(b, f, cx, kid, t, found); },
+    NdInsert { items: kids } => for kid in kids { self_step_sets(b, f, cx, kid, t, found); },
+    NdTuple { items: kids } => for kid in kids { self_step_sets(b, f, cx, kid, t, found); },
+    NdParallel { arms: kids } => for kid in kids { self_step_sets(b, f, cx, kid, t, found); },
+    NdSet { inner: sub } => { self_step_sets(b, f, cx, sub, t, found); },
+    NdReturn { inner: sub } => { self_step_sets(b, f, cx, sub, t, found); },
+    NdDrop { inner: sub } => { self_step_sets(b, f, cx, sub, t, found); },
+    NdYield { inner: sub } => { self_step_sets(b, f, cx, sub, t, found); },
+    NdTuplePut { inner: sub } => { self_step_sets(b, f, cx, sub, t, found); },
+    NdIf { cond: when, t: yes, f: no } => { self_step_sets(b, f, cx, when, t, found); self_step_sets(b, f, cx, yes, t, found); self_step_sets(b, f, cx, no, t, found); },
+    NdIter { create: made, next: walked, init: start } => { self_step_sets(b, f, cx, made, t, found); self_step_sets(b, f, cx, walked, t, found); self_step_sets(b, f, cx, start, t, found); },
+    _ => {}
   }
 }
 
@@ -339,10 +377,23 @@ pub fn other_set(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, p: integer
     NdSet { var: x, inner } => if x == p && !(unspan(inner) is NdNull) && !is_self_step(b, f, cx, inner, t) { return true; },
     _ => {}
   }
-  for c in binds::children(n) {
-    if other_set(b, f, cx, c, p, t) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if other_set(b, f, cx, sub, p, t) { return true; } },
+    NdCall { args: kids } => for kid in kids { if other_set(b, f, cx, kid, p, t) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if other_set(b, f, cx, kid, p, t) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if other_set(b, f, cx, kid, p, t) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if other_set(b, f, cx, kid, p, t) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if other_set(b, f, cx, kid, p, t) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if other_set(b, f, cx, kid, p, t) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if other_set(b, f, cx, kid, p, t) { return true; } },
+    NdSet { inner: sub } => { if other_set(b, f, cx, sub, p, t) { return true; } },
+    NdReturn { inner: sub } => { if other_set(b, f, cx, sub, p, t) { return true; } },
+    NdDrop { inner: sub } => { if other_set(b, f, cx, sub, p, t) { return true; } },
+    NdYield { inner: sub } => { if other_set(b, f, cx, sub, p, t) { return true; } },
+    NdTuplePut { inner: sub } => { if other_set(b, f, cx, sub, p, t) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if other_set(b, f, cx, when, p, t) { return true; } if other_set(b, f, cx, yes, p, t) { return true; } if other_set(b, f, cx, no, p, t) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if other_set(b, f, cx, made, p, t) { return true; } if other_set(b, f, cx, walked, p, t) { return true; } if other_set(b, f, cx, start, p, t) { return true; } },
+    _ => {}
   }
   false
 }
@@ -389,10 +440,7 @@ pub struct Sources {
 }
 
 pub fn source_sets(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, t: integer, steps: vector<integer>, out: Sources) {
-  if n is NdSpan {
-    source_sets(b, f, cx, unspan(n), t, steps, out);
-    return;
-  }
+  match n { NdSpan { inner } => { source_sets(b, f, cx, inner, t, steps, out); return; }, _ => {} }
   match n {
     NdSet { var: x, inner } => if x == t && !(unspan(inner) is NdNull) {
       r = unspan(inner);
@@ -407,8 +455,22 @@ pub fn source_sets(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, t: integ
     },
     _ => {}
   }
-  for c in binds::children(n) {
-    source_sets(b, f, cx, c, t, steps, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { source_sets(b, f, cx, kid, t, steps, out); },
+    NdCallRef { args: kids } => for kid in kids { source_sets(b, f, cx, kid, t, steps, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { source_sets(b, f, cx, kid, t, steps, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { source_sets(b, f, cx, kid, t, steps, out); },
+    NdInsert { items: kids } => for kid in kids { source_sets(b, f, cx, kid, t, steps, out); },
+    NdTuple { items: kids } => for kid in kids { source_sets(b, f, cx, kid, t, steps, out); },
+    NdParallel { arms: kids } => for kid in kids { source_sets(b, f, cx, kid, t, steps, out); },
+    NdSet { inner: sub } => { source_sets(b, f, cx, sub, t, steps, out); },
+    NdReturn { inner: sub } => { source_sets(b, f, cx, sub, t, steps, out); },
+    NdDrop { inner: sub } => { source_sets(b, f, cx, sub, t, steps, out); },
+    NdYield { inner: sub } => { source_sets(b, f, cx, sub, t, steps, out); },
+    NdTuplePut { inner: sub } => { source_sets(b, f, cx, sub, t, steps, out); },
+    NdIf { cond: when, t: yes, f: no } => { source_sets(b, f, cx, when, t, steps, out); source_sets(b, f, cx, yes, t, steps, out); source_sets(b, f, cx, no, t, steps, out); },
+    NdIter { create: made, next: walked, init: start } => { source_sets(b, f, cx, made, t, steps, out); source_sets(b, f, cx, walked, t, steps, out); source_sets(b, f, cx, start, t, steps, out); },
+    _ => {}
   }
 }
 
@@ -422,8 +484,8 @@ pub fn walk_sources(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: i
 // Is every mention of `t` a read?  `w` is the owner witness (-1 none), `into` the cursor of a
 // step local (-1 none).
 pub fn walk_only_read(b: ir::Bundle, f: ir::Function, cx: Cx, node: ir::Node, t: integer, w: integer, into: integer, under: boolean) -> boolean {
-  u = unspan(node);
-  match u {
+  match node { NdSpan { inner } => { return walk_only_read(b, f, cx, inner, t, w, into, under); }, _ => {} }
+  match node {
     NdVar { n: x } => if x == t { return under; },
     NdSet { var: x, inner: rhs } => {
       if into >= 0 && x == into && match unspan(rhs) { NdVar { n: y } => y == t, _ => false } {
@@ -463,10 +525,22 @@ pub fn walk_only_read(b: ir::Bundle, f: ir::Function, cx: Cx, node: ir::Node, t:
     },
     _ => {}
   }
-  for c in binds::children(node) {
-    if !walk_only_read(b, f, cx, c, t, w, into, false) {
-      return false;
-    }
+  match node {
+    NdCall { args: kids } => for kid in kids { if !walk_only_read(b, f, cx, kid, t, w, into, false) { return false; } },
+    NdCallRef { args: kids } => for kid in kids { if !walk_only_read(b, f, cx, kid, t, w, into, false) { return false; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if !walk_only_read(b, f, cx, kid, t, w, into, false) { return false; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if !walk_only_read(b, f, cx, kid, t, w, into, false) { return false; } },
+    NdInsert { items: kids } => for kid in kids { if !walk_only_read(b, f, cx, kid, t, w, into, false) { return false; } },
+    NdTuple { items: kids } => for kid in kids { if !walk_only_read(b, f, cx, kid, t, w, into, false) { return false; } },
+    NdParallel { arms: kids } => for kid in kids { if !walk_only_read(b, f, cx, kid, t, w, into, false) { return false; } },
+    NdSet { inner: sub } => { if !walk_only_read(b, f, cx, sub, t, w, into, false) { return false; } },
+    NdReturn { inner: sub } => { if !walk_only_read(b, f, cx, sub, t, w, into, false) { return false; } },
+    NdDrop { inner: sub } => { if !walk_only_read(b, f, cx, sub, t, w, into, false) { return false; } },
+    NdYield { inner: sub } => { if !walk_only_read(b, f, cx, sub, t, w, into, false) { return false; } },
+    NdTuplePut { inner: sub } => { if !walk_only_read(b, f, cx, sub, t, w, into, false) { return false; } },
+    NdIf { cond: when, t: yes, f: no } => { if !walk_only_read(b, f, cx, when, t, w, into, false) { return false; } if !walk_only_read(b, f, cx, yes, t, w, into, false) { return false; } if !walk_only_read(b, f, cx, no, t, w, into, false) { return false; } },
+    NdIter { create: made, next: walked, init: start } => { if !walk_only_read(b, f, cx, made, t, w, into, false) { return false; } if !walk_only_read(b, f, cx, walked, t, w, into, false) { return false; } if !walk_only_read(b, f, cx, start, t, w, into, false) { return false; } },
+    _ => {}
   }
   true
 }
@@ -478,10 +552,23 @@ pub fn rebinds_or_frees(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, a: 
     NdCall { def_nr, args } => if own::has(cx.frees, def_nr) && len(args) > 0 && match unspan(args[0]!) { NdVar { n: x } => x == a, _ => false } { return true; },
     _ => {}
   }
-  for c in binds::children(n) {
-    if rebinds_or_frees(b, f, cx, c, a) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if rebinds_or_frees(b, f, cx, sub, a) { return true; } },
+    NdCall { args: kids } => for kid in kids { if rebinds_or_frees(b, f, cx, kid, a) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if rebinds_or_frees(b, f, cx, kid, a) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if rebinds_or_frees(b, f, cx, kid, a) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if rebinds_or_frees(b, f, cx, kid, a) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if rebinds_or_frees(b, f, cx, kid, a) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if rebinds_or_frees(b, f, cx, kid, a) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if rebinds_or_frees(b, f, cx, kid, a) { return true; } },
+    NdSet { inner: sub } => { if rebinds_or_frees(b, f, cx, sub, a) { return true; } },
+    NdReturn { inner: sub } => { if rebinds_or_frees(b, f, cx, sub, a) { return true; } },
+    NdDrop { inner: sub } => { if rebinds_or_frees(b, f, cx, sub, a) { return true; } },
+    NdYield { inner: sub } => { if rebinds_or_frees(b, f, cx, sub, a) { return true; } },
+    NdTuplePut { inner: sub } => { if rebinds_or_frees(b, f, cx, sub, a) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if rebinds_or_frees(b, f, cx, when, a) { return true; } if rebinds_or_frees(b, f, cx, yes, a) { return true; } if rebinds_or_frees(b, f, cx, no, a) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if rebinds_or_frees(b, f, cx, made, a) { return true; } if rebinds_or_frees(b, f, cx, walked, a) { return true; } if rebinds_or_frees(b, f, cx, start, a) { return true; } },
+    _ => {}
   }
   false
 }
@@ -519,9 +606,7 @@ pub struct WalkCx {
 
 // What in `n` disturbs the walk's sources in its live range, as a reason; "" for nothing.
 pub fn walk_disturbs(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, wx: WalkCx, sources: vector<integer>) -> text {
-  if n is NdSpan {
-    return walk_disturbs(b, f, cx, unspan(n), wx, sources);
-  }
+  match n { NdSpan { inner } => { return walk_disturbs(b, f, cx, inner, wx, sources); }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
       why = walk_disturbs_call(b, f, cx, def_nr, args, wx, sources);
@@ -534,11 +619,23 @@ pub fn walk_disturbs(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, wx: Wa
     NdParallel => return "its live range suspends or forks",
     _ => {}
   }
-  for c in binds::children(n) {
-    why = walk_disturbs(b, f, cx, c, wx, sources);
-    if why != "" {
-      return why;
-    }
+  match n {
+    NdSpan { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdCall { args: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdCallRef { args: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdInsert { items: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdTuple { items: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdParallel { arms: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdSet { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdReturn { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdDrop { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdYield { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdTuplePut { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdIf { cond: when, t: yes, f: no } => { w1 = walk_disturbs(b, f, cx, when, wx, sources); if w1 != "" { return w1; } w2 = walk_disturbs(b, f, cx, yes, wx, sources); if w2 != "" { return w2; } w3 = walk_disturbs(b, f, cx, no, wx, sources); if w3 != "" { return w3; } },
+    NdIter { create: made, next: walked, init: start } => { w1 = walk_disturbs(b, f, cx, made, wx, sources); if w1 != "" { return w1; } w2 = walk_disturbs(b, f, cx, walked, wx, sources); if w2 != "" { return w2; } w3 = walk_disturbs(b, f, cx, start, wx, sources); if w3 != "" { return w3; } },
+    _ => {}
   }
   ""
 }
@@ -556,7 +653,7 @@ pub fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, a
   if nm == "OpRefFromChildRec" || nm == "OpDistinctStore" || nm == "OpRefAlias" || (own::has(cx.frees, op) && len(args) > 0 && mine(args[0]!, wx)) {
     return "";
   }
-  owners_only = !binds::is_loft_defined(def) || nm.starts_with("Op");
+  owners_only = !binds::loft_defined(b, op) || nm.starts_with("Op");
   reaching: vector<ir::Node> = [];
   for a in args {
     if arg_reaches(b, f, cx, a, wx.rd) {
@@ -705,10 +802,23 @@ fn has_return(n: ir::Node) -> boolean {
   if n is NdReturn {
     return true;
   }
-  for c in binds::children(n) {
-    if has_return(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if has_return(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if has_return(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_return(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_return(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_return(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_return(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_return(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_return(kid) { return true; } },
+    NdSet { inner: sub } => { if has_return(sub) { return true; } },
+    NdReturn { inner: sub } => { if has_return(sub) { return true; } },
+    NdDrop { inner: sub } => { if has_return(sub) { return true; } },
+    NdYield { inner: sub } => { if has_return(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if has_return(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_return(when) { return true; } if has_return(yes) { return true; } if has_return(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_return(made) { return true; } if has_return(walked) { return true; } if has_return(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -724,10 +834,23 @@ fn binds_argument(b: ir::Bundle, f: ir::Function, n: ir::Node, t: integer) -> bo
     },
     _ => {}
   }
-  for c in binds::children(n) {
-    if binds_argument(b, f, c, t) {
-      return true;
-    }
+  match n {
+    NdSpan { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdCall { args } => for kid in args { if binds_argument(b, f, kid, t) { return true; } },
+    NdCallRef { args } => for kid in args { if binds_argument(b, f, kid, t) { return true; } },
+    NdBlock { block } => for kid in block[0]!.operators { if binds_argument(b, f, kid, t) { return true; } },
+    NdLoop { block } => for kid in block[0]!.operators { if binds_argument(b, f, kid, t) { return true; } },
+    NdInsert { items } => for kid in items { if binds_argument(b, f, kid, t) { return true; } },
+    NdTuple { items } => for kid in items { if binds_argument(b, f, kid, t) { return true; } },
+    NdParallel { arms } => for kid in arms { if binds_argument(b, f, kid, t) { return true; } },
+    NdSet { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdReturn { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdDrop { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdYield { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdTuplePut { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_argument(b, f, when, t) { return true; } if binds_argument(b, f, yes, t) { return true; } if binds_argument(b, f, no, t) { return true; } },
+    NdIter { create, next, init } => { if binds_argument(b, f, create, t) { return true; } if binds_argument(b, f, next, t) { return true; } if binds_argument(b, f, init, t) { return true; } },
+    _ => {}
   }
   false
 }
@@ -803,6 +926,18 @@ pub fn body_statements(code: ir::Node) -> vector<ir::Node>? {
   }
 }
 
+// The variable the last statement of `n` answers, by itself or by a `return`; -1 for any other tail.
+fn tail_var(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => tail_var(inner),
+    NdBlock { block } => if len(block[0]!.operators) == 0 { -1 } else { tail_var(block[0]!.operators[len(block[0]!.operators) - 1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { tail_var(items[len(items) - 1]!) },
+    NdReturn { inner } => tail_var(inner),
+    NdVar { n: v } => v,
+    _ => -1
+  }
+}
+
 // `@FR-O-Move` — the parameter function `d_nr` answers the borrow of through a walking tail local,
 // where its return names that parameter; -1 for every other function, which the oracle classes
 // from its body as before.  `copy_view::walks_into_return`.
@@ -810,8 +945,13 @@ pub fn walks_into_return(b: ir::Bundle, d_nr: integer) -> integer {
   if d_nr < 0 || d_nr >= len(b.data.definitions) {
     return -1;
   }
-  def = b.data.definitions[d_nr]!;
+  def = &b.data.definitions[d_nr]!;
   if len(def.code) == 0 || len(def.returned) == 0 {
+    return -1;
+  }
+  // Asked first: `body_statements` answers a copy of the body.
+  tail = tail_var(def.code[0]!);
+  if tail < 0 || own::is_argument(def.variables, tail) || len(own::depend_of(def.returned[0]!)) == 0 {
     return -1;
   }
   ops = body_statements(def.code[0]!);
@@ -824,7 +964,7 @@ pub fn walks_into_return(b: ir::Bundle, d_nr: integer) -> integer {
     NdReturn { inner } => match unspan(inner) { NdVar { n } => n, _ => -1 },
     _ => -1
   };
-  f = def.variables;
+  f = &def.variables;
   rdeps = own::depend_of(def.returned[0]!);
   if t < 0 || own::is_argument(f, t) || len(rdeps) == 0 {
     return -1;

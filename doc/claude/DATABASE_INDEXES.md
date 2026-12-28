@@ -268,11 +268,13 @@ apart, say so in the TYPES, where the reader can see it.
 Every combination of kinds is a valid group
 except **two `index` members with the same key**, which is refused where it is declared: it answers exactly what the first answers, so it is refused
 rather than given its own storage (loft#902, and
-[DESIGN_DECISIONS.md § @C113](DESIGN_DECISIONS.md)). **The records belong to exactly one member.** `types.rs` decides which when it
-builds the group: the first-declared member is the PRIMARY, and every later one gets a
-leading `u16::MAX` on its `other_indexes` marking it a VIEW. That marker is the only place
-the ownership fact lives, and three readers now share it — the JSON default-init, the
-struct teardown walk, and the clear.
+[DESIGN_DECISIONS.md § @C113](DESIGN_DECISIONS.md)). **The records belong to exactly one member.** `Stores::mark_group_views`
+decides which when the group is built: its first vector is the PRIMARY, wherever it is declared,
+or its first keyed member when it has no vector, and every other member gets a leading
+`u16::MAX` on its `other_indexes` marking it a VIEW. That marker is the only place the
+ownership fact lives, and its readers are the copy, the JSON default-init, the struct teardown
+walk, and the clear. A record's text and its comparison go through the first DECLARED member
+instead, whether or not it owns the records (`Field::group_written`).
 
 Because the group is auto-formed, a struct literal that gives RECORDS to two members
 reads as two collections and behaves as one. That is documented behaviour, so it is not
@@ -487,7 +489,9 @@ length * 2 >= elms        // LOFT_NO_HALF_LOAD=1: length * 4 >= elms * 3
 
 — a table is rebuilt at HALF full.  An inline table asks `hash::inline_full` instead: its
 entry area holds half its buckets, live entries and tombstones together (`(S-Inline)`), and
-it is rebuilt when that area is full.  A miss walks to the first empty bucket, through every
+it is rebuilt when that area is full, or when an add finds it far too large for the rows left
+in it (`hash::inline_due`); it gets four buckets per live entry either way
+(`hash::inline_target`).  A miss walks to the first empty bucket, through every
 tombstone, 2.5 buckets on average at half load against 8.5 at three quarters; a tag rejects a
 wrong bucket without shortening the walk.  It is a WRITER's policy: no reader assumes a load, so stores written
 under either rule read under both.  When it is met after an insertion, the table is rebuilt

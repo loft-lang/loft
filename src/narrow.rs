@@ -527,6 +527,23 @@ impl IntegerSpec {
         self.forced_size.is_none() && (self.is_signed32_template() || self.is_wide_template())
     }
 
+    /// The declared bounds where a slot of `width` bytes codes more numbers than the type has
+    /// (`limit(0, 100)` in one byte); `None` for a full width and for the plain `integer`.
+    #[must_use]
+    pub fn range_in_width(&self, width: u8) -> Option<(i64, i64)> {
+        let (low, high) = (i64::from(self.min), self.max);
+        let full = match width {
+            1 => high - low == 255,
+            2 => high - low == 65535,
+            4 => {
+                (low, high) == (i64::from(i32::MIN) + 1, i64::from(i32::MAX))
+                    || (low, high) == (0, i64::from(u32::MAX))
+            }
+            _ => self.is_full_integer(),
+        };
+        (!full).then_some((low, high))
+    }
+
     #[must_use]
     pub fn non_null_reads_null(&self) -> bool {
         self.is_wide_template() || self.is_signed32_template()

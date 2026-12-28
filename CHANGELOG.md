@@ -14,7 +14,355 @@ invariants, internal phase numbers)?  See
 
 ## 2027-01
 
+### May need a change in your setup
+
+**The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
+which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
+file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
+For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delete the old file.
+
 ### May need a change in your code
+
+**A built page carries only the files the program names.**  A page (`--html`), an Android app and an ESP
+app took `loft.toml` along with every program, and the program's source when it logged a line or held an
+`assert`; a file that `loft.toml` names could follow.  They now go in only when the program names them itself,
+as in `file("loft.toml")`.  A page that read such a file without naming it no longer has it: name it, or
+list it with `--assets`.  What the `[android]` table signs an app with is never packed, and `--assets` or an
+`[[embed]]` that names it is refused.  A file with a letter such as `é` in its name is now packed too.
+
+**A closure does not give a captured function name another function.**  After `g = nine;`, the closure in
+`h = fn() { g = eight; };` changed only its own copy: `g()` still called `nine` and nothing said so.  It is refused
+now.  Let the closure answer the function and write it outside, `g = h();`, or keep the function in a field of a
+struct.  A parameter cannot be written outside either: give the answer a new name, `g2 = h();` (#3279).
+
+**A closure that another closure captured is no arm of a choice.**  With `outer = fn() { s1() + 100 };`, the line
+`s2 = if p { nine } else { s1 };` is refused, and so are a `match` and `if p { s2 = s1; }`.  Handed out of the
+function, that closure read released memory.  A choice that stayed in the function was right, and is refused with the
+rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
+`return` (#3274).
+**A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
+the last closure that reads the value, and which one that is differs from run to run.  The closures read
+a value that was already released, and for a list of such values the hooks ran twice, or never.  It is an
+error now: read what the closures need into a variable of the loop first (`s = x.n;`), or make them
+after the loop (loft#3002, loft#3325).
+
+**A closure over a plain bind of a parameter's part keeps its own copy.**  In
+`fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the
+caller wrote into `o.i` afterwards, where every other plain bind is a copy.  To go on reading the caller's
+value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> integer { o.i.a }` (#3016).
+
+**A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
+`made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
+named before it, as a number or a text already did.  To use the changed index, make the value first:
+`r = made(); v[i] = r;`.
+
+**Two vectors of different kinds can no longer be added.**  `a + b` copies the elements of `b` as
+they are, so a `vector<integer>` and a `vector<float>` gave numbers that meant nothing, and nothing
+said so.  It is an error now.  Append one by one (`for x in b { a += [x]; }`), which converts each
+value.  `f + [7]` over floats gives a float wherever the sum stands (loft#3296).
+
+**A text or a record beside an `i32` in the arms of an `if` or a `match` is an error.**  It was one
+beside an `integer`; beside a number of a named width its address was the answer (loft#3290).
+
+**A call that walks a list and replaces what holds it is refused, whichever way the callee writes.**  `walk(b.d.xs, b)`
+was refused only where `walk` wrote `b.d = …` itself.  It is now refused too where `walk` writes through a link
+(`l = &b.d; l = D { … };`, `l.xs = […]`), hands the place on (`put(b.d)` or `put(l)` with `fn put(p: &D)`), or
+writes through an unwrap (`b.ds[0]!.xs = […]`): those calls answered null, or never ended.  Hand over a copy of the
+list: `copy = [for y in b.d.xs { y }]; walk(copy, b)`.  Adding to the list, writing a field or an element, and
+binding a link are allowed as before.  In one function, a loop over `b.d.xs` whose body writes in one of these ways
+now finishes the list it started with (#3323).
+
+**The body of a `par` loop writes nothing its workers read, through a closure either.**  A body that
+changed the list it loops over, or a value handed to the worker, was refused.  One that called a closure
+doing the same was not, and no worker saw the change.  It is refused now, also where the closure is a
+field, or is handed to a function the body calls.  Change a copy, or make the change after the loop (#3131).
+
+**An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
+value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
+ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep
+the value longer, give it a name outside the block: `t = may(k) ?? mk(7);` (#3276).
+
+**An `operator drop` runs earlier for a call's answer that no name holds.**  In `if c { r = shelf(1).v[0]!; … }`
+nothing names the shelf itself, and its hooks ran when the function ended.  They now run at the block's `}`,
+in a loop at the end of each pass, and for `for x in shelf(1).v[0]!.l { … }` once the walk is done.  Each hook
+still runs once.  To keep the answer longer, give it a name outside the block: `s = shelf(1);` (#3288).
+**A closure does not give a captured link to a function another function.**  With
+`fn replace(link: &fn() -> integer)`, `h = fn() { link = eight; };` changed only the closure's own
+copy: the caller kept its function and nothing said so.  It is refused now, as for a link to a number.
+Let the closure answer the function and write it outside, `link = choose();`, or write it in a named
+function that takes the link (#3273).
+
+**A file is not made beside one that differs only in case, under `#cwd` too.**  With `Kept.txt` in the
+working directory, writing `kept.TXT` made a second file on Linux, and would have written over the
+first on Windows.  It answers `FileResult.Other` and says which name is there, as it already did for
+a name with a directory in front.  Use the name as it is spelled.
+
+**`place! += e` stops the program where the place is absent.**  Reading `r.n!` always did; a compound
+assignment through it went on from the type's default, so `r.n! += 1` on an absent `n` gave 1.  It halts
+with "r.n is null" now, for a number, a text, an element, a collection and a record, and `n! += 1` on a
+local, which was refused, means the same.  Write `r.n? += 1` to start from the default (#3236).
+
+**A number in a JSON text that the field's `limit` excludes does not fit.**  With
+`p: integer limit(0, 100)`, the text `{"p": 200}` gave a record that held 200, a value the program
+itself cannot store there.  The field now takes its default, and `#errors` names it, as a number too
+big for an `i16` always did.  The same holds for the elements of a list.  Widen the `limit` where such
+numbers are right.
+
+**An arm of a `parallel { }` block writes nothing from outside the block, by whatever name.**  Assigning an
+outer variable in an arm was refused already; changing it through a loop over it, an element, a link, a
+function or a closure was not.  Such a change stopped the interpreter, and a compiled program kept it or
+lost it by chance.  It is refused now, and so are a `return` in an arm and a `break` or `continue` of a
+loop around the block, which ended the arm alone on the interpreter and did not compile.  Change a copy
+made in the arm, or make the change before or after the block.
+
+**A fraction in a JSON text does not fit a whole-number field.**  With `n: integer`, the text `{"n": 2.7}`
+gave 2 and said nothing, and `99999999999999999999` gave 9223372036854775807.  The field takes its default
+now, `#errors` names it, and `text as T?` answers null.  A number within 0.000001 of a whole number still is
+that number, so `28.999999999999996` reads as 29, and `2.0` and `2e0` as 2.  The same holds for a
+`character` given by its number and for `T.parse` of a `JsonValue`; `as_long()` cuts a fraction off as before.
+Declare the field `float` where fractions are right (#3227).
+
+**An element that a text gives no fitting value is no longer null.**  Read as a `vector<integer>`, the
+text `[1, null, "x"]` gave `[1,null,null]`, though the elements of that type are never null.  It gives
+`[1,0,0]` now, as a field declared `integer` does: a value that does not fit leaves the default and is
+named in `#errors` with its place, `[2]`, and a written `null` leaves the default.  This holds for every
+type of element; for an enum it is the first variant, and a name the enum does not have is named in
+`#errors` too, where it was passed over.  To find such elements by `v[i] == null`, as before, write
+`vector<integer?>` (#3238).
+
+**A `character` field keeps its declared default when a text is read.**  With `c: character = 'z'`, a
+text that leaves `c` out gave null; it gives `z` now, as a field of every other type did (#3244).
+
+**A package's sandbox policy judges its programs wherever they lie.**  `[sandbox]` in a `loft.toml` held
+for a program beside that file only: one in `src/`, where a package keeps its own, ran unjudged, though
+`loft test` did judge it.  A run, a build, `loft check`, `loft sandbox-check` and `loft debug` now take the
+policy of the nearest `loft.toml` at or above the program.  A program that breaks it stops with what it
+reached: grant that under its `[profile.<name>]`, or take the file off the list under `[sandbox]`.  `loft
+test` stops at the nearest `loft.toml` too, where it went on to one further up (#3179).
+
+**A compiled program started by another compiled loft program lies in its own directory.**  Its
+relative paths read and wrote beside the program that started it, over a file of the same name there.
+A program that relied on that now names the other directory itself (loft#3178).
+
+**A repeat written through a link in a generic makes whole copies.**  In `fn put<T>(v: &vector<T>, x: T)
+{ v += [x; 3]; }` the copies after the first were empty or zero in a compiled program, and the interpreter stopped
+with an internal error; `v = [x; 3]` did the same.  Both now hold three copies of the element. (#3322)
+
+**A generic that takes `vector<T?>` is held to what `vector<integer?>` is.**  A `vector<integer>` handed to
+`fn blank<T>(v: vector<T?>)` was accepted, and a `null` the generic wrote stayed in a list that promises
+none.  It is refused now, as for the function written for `integer`: declare the list `vector<integer?>`,
+or fill such a list with `[for x in list { x }]`.  A literal at the call is still taken, a `null` in it
+included.  A list of tuples is refused there as a written `vector<(integer, text)?>` is (#3216).
+
+**A generic is refused at a type its own spelling could not take.**  A field `d: T?` at a tuple is
+refused as a written `d: (integer, text)?` is: the interpreter read a `null` there as a value.  Make the
+members nullable, or give the tuple a struct.  A `vector<T>` at a `hash`, `sorted`, `index`, `spatial` or
+`trie` is refused as a written `vector<hash<…>>` is: its elements read back wrong.  Hold the collection in
+a struct and make a vector of that (#3201, #3202).
+
+**A sandboxed function is judged by every function of the program's own file that it calls**, whatever
+types the file declares.  One that no `[sandbox]` list names is refused by its name, also where a
+calculated default or the release of a list (`operator drop`) calls it.  Designate it too.
+
+**A load in a sandbox needs the grants of the defaults and `upgrade` routines it runs.**  A sandboxed
+function that calls `store_load` is judged as if it called them itself: where a type in the store has
+`at: integer = now()`, its profile needs `time#read` beside `fs#read`.  A default that is constant or only
+computes needs nothing more.  The refusal names the grant.
+
+**A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
+`data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
+text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
+
+**A compiled program holds a store it loads over the network to `LOFT_MAX_DOWNLOAD` too.**  The
+interpreter always did: past 512 MiB, or what the setting says, the load is refused.  A setting that
+does not read as a size is now said, and the standard limit stays.
+
+**A value of the wrong type is refused in two places that took it.**  A `hash`, `index`, `sorted`,
+`trie` or `spatial` field in a struct literal took a number, a text or a record, and a returned tuple
+with a text, a record or a collection in it took any value there (`-> (integer, text) { (1, 2) }`).
+Such a program crashed or answered wrong; the compiler now names the two types (#3150, #3151).  A
+member that may not fit a narrow one, as in `-> (u8, text) { (300, "t") }`, gave 0 and is refused too,
+as in every other tuple; it needs a fallback or a mask: `(v & 255, "t")` (#3157).
+
+**A tuple is written and answered at its declared member types.**  `w = two()` through a
+`w: &(integer, integer)` wrote nothing at all, and `w = (1, 2.5)` wrote the bits of the float; the
+first is now written and the second refused.  An integer returned beside a text where a `float` is
+declared read as a number near zero, and a member of a named tuple read where a `boolean` is declared
+was false for 0, 256 and 2.5; both are converted, as a value of its own is (#3153, #3161, #3162).
+
+**A character written into a `text` variable is refused.**  `x: text = c`, with `c` a `character`,
+stored `null` when interpreted, or stopped the program, and did not compile.  Write `"{c}"` or
+`c as text`; `x += c` appends the character, as before (#3172).
+
+**`text as T?` is null when a value in the text does not fit.**  It answered a record with the
+type's defaults in the places that did not fit, so a text that was no JSON at all gave a record
+too.  `text as vector<T>?` is null for one bad row, and `text as T ?? d` answers `d`.  A name the
+enum has no variant for and the text `null` count as well: neither was reported.  Without the
+`?` nothing changes: `text as T` and `T.parse(text)` keep what fits and list the rest in `#errors`.
+After a null, `json_errors()` says what did not fit.
+
+**An enum field that is left out takes the enum's first variant.**  `Player { name: "x" }`, `p?`,
+`Player.parse(text)` and `text as Player` with no `rank: Rank` were refused; the field is now the
+first variant of `Rank`, as a number that is left out is 0.  A field declared `rank: Rank = High`
+takes `High`, and `rank: Rank?` stays null.  Where the first variant holds the enum itself, as in
+`enum Tree { Node { left: Tree }, Leaf }`, the default is the first one that ends: `Leaf`.  A store
+written before the field existed loads the same way.
+
+**`text as Player?` no longer answers null when an enum field is left out.**  It gives the record,
+with the first variant in that field.  A `null` or an unknown name written there still answers null.
+To see that nothing was given, declare the field `rank: Rank?` and test it for null.
+
+**A nested record or a variant's field that a text leaves out holds no null enum.**  `{}` parsed
+into a record with a `Player` in it gave that player a null `rank`, and `{"Node": {"left": "Leaf"}}`
+gave a `Node` a null `right`, though neither type allows null.
+
+**A text that leaves a field out takes its declared default in two more places.**  With
+`struct W { rank: Rank? = High, small: u8? = 3 }`, a parsed `W` had null in `rank` when `enum Rank`
+stood below the struct, and in `small` always.  Both now hold what the literal `W {}` gives them, also
+in a store written before the field existed (#3196).
+
+**A list literal after `??` runs each `operator drop` once.**  In `v = maybe(i) ?? [Res { id: 9 }]`
+the hook of the literal's element never ran, and with a closure over `v` the list was freed twice.
+`Box { v: if c { [Res { id: 9 }] } else { make(i) } }` ran it twice.  Each hook now runs once, where
+the value that holds the element ends (#3133).
+
+**A `??` over a member keeps its record no longer than its loop pass.**  With a list, a record or an
+enum in a nullable field, `len(b.v ?? [])` kept `b` until the function ended.  A loop that makes a
+new `b` each pass then ran the `operator drop` of the last one only.  Each now runs at the end of
+its own pass.  Two such locals are now released last declared first, as all others are: a `??`
+over a member of each released them in the opposite order (#3141).
+
+**The `operator drop` of a list's elements also runs where nothing names the list.**  A list that a
+call answers ran the hooks of its elements only when it was bound plainly, `v = make(1)`.  It now also
+does so for `v = maybe(1)!`, `v = maybe(1) ?? return`, a member of a tuple, and where the list is read on
+the spot: `len(make(1))`, `show(maybe(1)!)`, `make(1)[0]!.id`.  The hooks run when the call that reads
+the list has returned.  A program that released such elements itself releases them twice now (#3134).
+
+**A slice of a call's list runs the drop hooks of the whole list.**  `for x in made()[0..2] { … }` ran the hook
+of no element.  Each element's hook now runs once, those outside the slice too, where the loop ends, as it
+does for `v = made(); for x in v[0..2] { … }`.  A slice of what a function in a variable answers,
+`f()[0..2]`, lost the list or stopped the program with a store freed twice; it now works (#3272).
+
+**A record that a function lends cannot be copied where it has an `operator drop`.**  With
+`fn one(s: S) -> &Res { s.r }`, `[one(s)]` and `Box { r: one(s) }` copied the record, and its hook ran
+for the copy and for `s`.  They are now refused, as `[s.r]` already was.  Build a new record from its
+fields, `Box { r: Res { id: one(s).id } }`, or read it in place.  `y = if c { one(s) } else { make(3) }`
+stays allowed: `y` is then the record in `s`, whose hook now runs once (#3185).
+
+**A text a `??` answers is released on every way out.**  Interpreted, `return s[i..] ?? "";` ahead of a
+function's last line left one text behind for each call, and so did a `??` answered by a block or
+an arm, and a call answered straight from a function of an imported module.  Every answer was
+right; a program that did this for long kept growing (#3144).
+
+**A stored empty value becomes the default once the field lost its `?`.**  Change `score: integer?`
+to `score: integer` and an old store loads without a routine: what was stored stays, and an empty one
+becomes the value a new record would get, `= 5` if you declared it and else 0.  The same holds for the
+elements of a list, for a struct and for an enum, and `i32?` to `i32`, which was refused, loads too.  Before, the
+empty value of an `integer` or a `text` came through the load, into a field that says it has none.  To
+give those records another value, write an `upgrade` routine.  The file stays as it is
+until your program writes it or you run `loft layout upgrade`.  To keep the empty value, keep the `?`.
+
+**`T.parse` of a `JsonValue` reads every field the text form reads.**  `T.parse(json_parse(t))` left an
+enum, a list in a list, a keyed collection, a nullable record and a `single` without their value and
+said nothing; a compiled program read memory there that nobody wrote.  Both forms are one reader now.
+More misfits are named in `#errors`: a number that is too large, `Small.a: 300 does not fit`, and an
+element by its place, `V.xs[1]: expected JNumber, got JString`, where it said `vector.integer`.  Of a key
+that an object holds twice, the last value counts, as in the text form; it was the first.
+
+**A `JsonValue` field is filled by the text form too.**  `T.parse(t)` left it `JNull` and named it in
+`#errors` whenever the text held something there; it now holds the JSON as `T.parse(json_parse(t))` does.
+
+**A JSON value that does not fit costs only its own field.**  Inside the fields of an enum's variant or
+of a `vector<S?>` element, the members after it were lost, and the interpreter read the field from memory
+nobody wrote.
+
+**A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
+dependency was passed over without a word; in your own package it is now an error, with the name
+you probably meant.  A name that a later loft brought, and that changes how the package is built,
+also asks that `loft = ">=…"` starts at that version.  A library you use is never refused for this.
+
+**A closure kept from a loop cannot read a list that the loop still changes.**  In
+`for e in v { if e.n == k { v.remove(0); f = fn() { e.n + len(v) }; } }` the closure keeps `e`, which
+belongs to one pass, and `v`, which later passes change.  It gave the right answer and left a record
+behind.  It is now refused.  Copy the list inside the loop, `own = v`, and use `own` in the closure.
+
+**A closure over a closure keeps its name, and so does the closure it calls.**  After
+`sent = fn() { price() + 2 }`, a new closure for `price` left `sent` calling the old one, which the
+line does not show, and some such programs released a value twice.  Giving `price` or `sent` another
+closure is now refused, also in another block of the function.  Give the new closure a name of its
+own: `price2 = fn() { … }`.  A function with a `return` beside
+two such closures released what they hold twice, or left it in memory.  That is right now where
+`price` holds closures written there, or closures a call answered (#3075).
+
+**A closure cannot call a name that may hold another name's closure.**  After
+`price = if member { off } else { add }`, a closure over `price` could release `off` twice or leave
+it in memory, depending on where the function returned.  It is now refused, and so is a closure over
+a name that holds a closure written there on one run and one a call answered on another.  Make the
+choice inside: `twice = fn(x: integer) -> integer { if member { off(x) * 2 } else { add(x) * 2 } }`
+(#3224).
+
+**A closure cannot keep a part of a value that has no name, where releasing that value runs an
+`operator drop`.**  After `v = (find(1) ?? Box { items: [] }).items`, a closure over `v` read a value
+that was already released, or its `drop` was lost; a few such programs were right and are refused
+with the rest.  Keep the whole value in a variable and read the part from it in the closure:
+`b = find(1) ?? Box { items: [] }`, then `b.items`.  Without an `operator drop` the closure keeps the
+part, or a copy of it, and `v = find(1)!.items` works in a loop too.
+
+**A `?` on a divisor is refused.**  `a / b?` reads as `a / (b?)`: the `?` gave a missing `b` the
+value 0, and dividing by 0 has no answer either, so for whole numbers it never changed anything,
+and for a `float` it turned "missing" into infinity.  The same goes for `a % b?`, `a /= b?` and
+`a %= b?` between numbers.  To give the answer a default, write `(a / b)?` or `a / b ?? 1`.
+
+**The size of a number read from a file is the number's own.**  `f#read(4) as integer` always
+answered null, since an `integer` takes 8 bytes, and `f#read(8) as i32` read 4 bytes and dropped
+4.  A written size that is not the type's is now refused.  Leave it out (`f#read as integer`), name
+the type of that size (`f#read as i32`), and skip bytes with `f#after += 4`.  A size the program
+computes works as before, and so do reads of a text, a struct or a list.
+
+**A library's private type is followed through every generic.**  For a `type Handle = integer` that
+a library keeps to itself, `sort(v)` was refused and `v.sort_by(|x| { x })` was not, though both
+compare the numbers behind it.  A type variable with a bound now refuses such a value wherever it
+stands in the call.  Give the key through the library: `v.sort_by(|x| { units::id_of(x) })`.  A
+generic that answers a tuple or a cursor of such values keeps their type too, so `h + 1` on one is
+refused as it is on the value itself.
+
+**Every arm of a `match` ends in a comma, or in a `{ … }` block.**  A `match` over a struct or a
+tuple, and an arm after `_ if …`, did not ask for the comma, and over a tuple a `;` passed too.
+They are now refused as in every other `match`.  Write the comma; the last arm needs none (#3126):
+
+```
+match p {
+  Pt { x: 0, y } => y,
+  Pt { x, y } => x + y
+}
+```
+
+**A right side may not change the place it is added to.**  `lines += [flush(word, lines)]`, where
+`flush` itself appends to `lines`, kept both additions for a list and lost the inner one for a
+number or a text, and nothing said so.  The same holds for the longer spelling `n = n + next(n)`.
+Such a line is now refused, for every type and operator.  Take the value first:
+
+```
+x = flush(word, lines);
+lines += [x];
+```
+
+For a list that is the answer the line gave before.  A function of the same file that writes
+another field of the record it is handed (`o.n += log(o)`) is accepted as before; one from another
+file is refused when it changes anything of what it is handed.
+
+**The key of a record is not written through a lookup.**  With `h: hash<K[n]>`, `h[1]!.n = 9`
+left the record filed under 1, where `h[9]` does not find it, and it put a `sorted` out of order.
+It is now refused, as it was through a `&` link, and so is the write through a function that
+answers the looked-up record (`fn at(h: hash<K[n]>) -> &K { h[1]! }`, `at(h).n = 9`).  Remove the record and add one with the new key.
+
+**A function declared without a body is refused unless it says where its code is.**
+`fn twice(a: integer) -> integer;` was accepted and a call of it printed a wrong number.  Write
+its body, or bind it to C code with `#c`.  A method declared in an `interface` is as it was.
+
+**One pattern binds a name once.**  `(x, x) => …` and `Rect { w: k, h: k } => …` were accepted
+with the last value winning, and read as a test for equality.  They are refused now: give each
+value a name of its own, and compare them in a guard, `(a, b) if a == b`.
 
 **A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
 `f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
@@ -22,18 +370,90 @@ It is now refused.  Write the source by its own name in the closure (`s = 7`, `o
 count the closure keeps to itself, copy it first (`c = q`) and count in `c`.  Links to records and
 collections write through as before.
 
+**Emptying a list ends the links into it.**  After `c = &v[0]`, a new value for `v` was refused
+while `c` was still in use, but `v = []` was accepted, and a write through `c` was lost.  It is now
+refused too.  Move the `v = []` after the last use of `c`, or bind without the `&` (`c = v[0]!`) to
+work on a copy.
+
+**A `&` link ends where its record is given one of several values.**  After `w = &m.items`, a new
+value `m = other()` was refused while `w` was still in use, but `m = find(1) ?? other()` and
+`m = if c { one() } else { other() }` were accepted.  `w` was then a copy: a write through it
+(`w += [9]`) never reached `m`.  They are refused too now.  Move the new value after the last use of
+`w`, or bind without the `&` (`w = m.items`) to work on a copy.
+
+**An object that refers to a record of a loop may not be kept past the loop.**  A graphics
+material refers to the shader it was made from.  In
+
+```
+for i in 0..3 { s = win.shader(vert, frag[i])!; mat = s.material(); }
+```
+
+each `s` ends with its pass, and a `mat` used after the loop silently drew with whatever shader
+was made next.  This is now refused, for any `reference<T>` field a function or method fills
+from its argument.  Three ways out: declare `s` before the loop, use `mat` inside the pass
+only, or keep the shaders in a vector declared beside `mat` and name them there
+(`shaders += [s]; mat = shaders[-1]!.material();`).  A plain `s = shaders[i]!` is a copy that
+ends with the pass too, so this program, which ran before, is refused:
+
+```
+for i in 0..3 { s = shaders[i]!; ms += [s.material()]; }
+```
+
+Write `s = &shaders[i]`, `for s in shaders`, or `ms += [shaders[i]!.material()]`.  A `mat` used
+only inside the pass is accepted with a plain `s`.
+The same holds for an object read out of a value made on the spot (`mat = load(s).material`),
+and for a list in a value a function answers: `fn f() -> Lot { d = Doc { … }; Lot { hs: [Held {
+doc: d }] } }` handed back a reference to a `d` that had ended.  Let the caller make `d` and pass
+it in.
+
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused
 already.  A library with such a method on the path changed what `g.filter(p)` did in a program
 that never named it.  The same holds for `len` on an `index`.  Give yours another name, such as
 `lazy_filter`.  No library or game we checked declares one.
 
+**A `match` over a tuple or a struct says which value its arms leave out.**
+`match (x, y) { (A, A) => 1, (B, B) => 2 }` answered null for `(A, B)` from a function declared
+`-> integer`, with nothing said.  Its type is `integer?` now, so storing it in an `integer` warns,
+and advice at the match names the value.  Add the missing arm or a `_ =>`.  Arms that together
+name every value, such as `(A, _)` with `(B, _)`, need no `_` and answer as they did.
+
+**A chain of `map` and `filter` over a vector is one walk, and never changes its source.**
+`for x in v.filter(p).map(f)`, `v.filter(p).map(f).reduce(a, g)` and `w = map(filter(v, p), f)`
+now run item by item — `p` of the first element, `f` of it, then the second — as the same
+chain over a cursor already did, build no vector between the stages, and stop where a `for`
+is left.  Four things can need a change.  A program whose `p` and `f` both print or count sees
+their calls in the new order.  A callback that writes through its record parameter
+(`map(rows, bump)` with `fn bump(r: Row) -> Row { r.n = 99; r }`) is refused: it used to change
+`rows`; build the changed record from a copy (`c = r; c.n = 99; c`) or change the elements in
+a `for` loop.  In a `for` directly over a `map` or `filter` call, `x#index`, `x#last` and
+`x#remove` are refused; `x#count` numbers the items, or bind the result first
+(`w = map(v, f); for x in w { … }`).  And such a loop follows an append to the collection it
+walks.  A result that is stored, passed to a function or walked with `rev` is built whole, as
+before.  A callback that captures a number or a text (`v.map(|x| { x * 2 + k })`) costs what
+one that captures nothing costs; one that captures a record, a vector or a variable it
+changes is still called as a function value, which is several times slower per item.
+
+**`map` and `filter` over a generator answer a cursor.**  `map(g, f)` and `filter(g, p)` with
+`g` a generator or any other cursor (`v as iterator<T>`) used to walk it to the end and answer
+a vector; they now answer a cursor that takes one item from `g` for each item asked of it,
+so a `for` that is left stops the generator.  Where a vector is wanted — to index it, take
+its length, or print it (a cursor in a format hole prints as `iterator`) — collect it:
+`[for y in map(g, f) { y }]`.  `reduce` over a generator is unchanged.
 **A plain bind of a field reached through a reference is a copy.**  `dev = self.win.dev`,
 where `win` is a `reference<Window>`, gives `dev` its own copy of the field, as a plain bind of
 any field does: a write through `dev` no longer reaches `self.win.dev`.  Where the field owns a
 resource, such as a GPU device, the copy is refused at the write; for a plain record, a write
 that is lost this way is reported.  Bind with `&` to work on the field in place:
 `dev = &self.win.dev`.  graphics 0.16.4 does this.
+**A plain bind keeps its value whatever writes the place it was taken from.**  `c = o.a` holds
+what `o.a` was at the bind.  A later write of `o.a` was still seen through `c` where it went
+by another route: through a link (`l = &o.a; l.n = 9`), the variable of a loop, a second
+parameter that is the same record, a function value, the consumer of a generator, a `sort` or
+`reverse` of the vector an element was taken from, or a bind in between
+(`k = o.a; c = k.v[0]; k.v[0].n = 9`).  A destructured member of a vector element
+(`(a, b) = v[0]` on a parameter) is such a bind too.  Bind with `&` to follow the place:
+`c = &o.a`.  Where the member owns a resource, the copy is refused at the write.
 **Comparing a value that may be missing with `<` warns.**  A missing value orders below every
 value, so `p.age < 18` is true for a person with no age, and `x - 3 < 0` is true when `x` is
 missing.  That order is unchanged; `<`, `<=`, `>` and `>=` with an operand that may be null now
@@ -76,6 +496,14 @@ games we checked, no program converts an enum this way.
 is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
 null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:
 integer, r: reference<Node>? }`.  A record held by value, `(integer, Leaf?)`, is unchanged.
+
+**A struct's pattern means the same in parentheses and among alternatives.**  Inside another
+pattern, `W { s: (S { a: 1 } | S { a: 2 }) }` compared the fields it leaves out with zero, so it
+missed an `S { a: 1, b: 7 }`, and `(S)` took only a record of zeros.  Nothing said so.  Such an arm
+now takes the values it names, and a `_` after an arm that takes them all is refused as elsewhere.
+`[(S)]`, `[(S { a: 1 } | S { a: 2 })]` and `[(x: S)]`, refused in 2026.12.0, are accepted.  A
+pattern that names another struct, `s: T` where the field holds an `S`, was accepted and is refused
+now.  Remove that arm, or name the right struct.
 
 **An absent value matches only `null` and `_`.**  A `match` on a `vector?`, `boolean?`, record
 or enum that may be null no longer lets an absent value take a value arm: `[]` does not take an
@@ -142,6 +570,12 @@ closure that takes a selector argument, or a struct that holds `v` with plain me
 Closures over different values, or over scalars, and two separate structs over `v`, are
 unchanged.
 
+**Closures over links into one value are refused where closures over the value are.**  With
+`q = &o.i; r = &o.j`, two closure fields of one struct can no longer capture `q` and `r`: both
+closures hold `o`, and replacing one ended `o` for the other.  Nor can `o` be copied while a
+closure captures `q`, where `o` has a drop hook.  Write `q = o.i` to give the closure a copy, or
+use one closure that takes a selector argument.
+
 **A closure in a variable no longer goes into a collection or a struct field.**  `g = mkf();
 fs += [g]` and `H { f: g }`, where `g` holds a closure a call made or one read out of a tuple,
 are refused as a lambda written there was: the stored function lost what it captured and
@@ -172,7 +606,8 @@ text cursor, `c#next` is now `c#after` — the byte offset past the character la
 (`t[c#index..c#after]`); on a `File`, `f#next` is `f#after`, and `f#after = pos` seeks.  `#next`
 is refused on all three with a message naming `#after`: the word is kept for a cursor's step.
 Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on a File that a
-loop walks is the loop's position, as on every other loop variable.  `f.position()` and
+loop walks is the loop's position, as on every other loop variable.  `f#offset` answers and cannot
+be set: `f#offset = 6` is refused, and `f#after = 6` moves the position.  `f.position()` and
 `f.seek(pos)` answer the same on this release and earlier ones.
 
 **The standard library's private names are yours.**  A name the standard library keeps
@@ -403,7 +838,55 @@ own (`c = p; set(c)`).  A link to a part (`l = &p.inner`), handing on a `&` para
 `&` parameter that is only linked whole (`cur = &l`) or handed on to another `&` parameter is
 no longer told to drop its `&`.
 
+**A pattern capture keeps the value it matched.**  A name bound by a `match` arm or an
+`if x is V { f }` is a view, and it followed the subject when the arm replaced that part:
+
+```
+match b { Box { k } => { b.k = Part { n: 50 }; println("{k.n}"); } }   // was 50, now what b.k had
+```
+
+It now answers what the pattern matched, for records, enums and lists as it already did for
+numbers and most texts.  Writes through the name still reach the subject until the arm replaces
+that part.  To read the new value, use its own path (`b.k.n`).  A write to the kept value that
+nothing reads afterwards is reported (`lost-write`).  The warning `variant-overwritten-binding`,
+which reported a payload read after its subject got another variant, is gone: that read is right
+now.
+
 ### New
+
+**`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
+exists, so a program that saves had to delete the old file first, and a stop between the two left none.
+With `over: true` the new file takes the place of the old one by the rename of the operating system.
+Without it nothing changes, and a directory is never replaced (#3237).
+
+**A function whose last parameters have a default fits a function type that leaves them out.**  With
+`fn mv(a: integer, b: integer, over: boolean = false) -> integer`, the name `mv` may be handed to a
+parameter, a field, a variable or an answer written `fn(integer, integer) -> integer`; each call fills
+the default.  Adding such a parameter to a function no longer breaks the places that hand it on (#3242).
+
+**A call through a variable fills the defaults of the function it holds.**  With `f = move;`, `f(a, b)`
+answers what `move(a, b)` does; it was refused for a missing argument.  A lambda with a default counts as
+well.  Where the variable may hold functions whose defaults differ, the call says so and the argument has
+to be written (#3240).
+
+**`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
+too many for every accented letter before the `w`: `find`, `rfind`, `size` and a text loop's
+`#index` and `#after` answer a place in bytes, and `char_slice` counts characters.  Slice up to
+such a place with `s[0..i]`; for a number of characters, write `s[0..i].len()`.  The opposite
+warning, for `s[0..len(t)]`, no longer fires on a function value's own parameter.
+
+**A `match` arm without its comma is refused in those words.**  `Dot => println("d");`, or an arm
+followed by the next one on a new line, was reported as `Expect token ,` and then as stray braces.
+The message now says that the arms of a `match` are separated by a comma, once per arm, and that
+an arm with a `{ … }` body needs none.
+
+**A `match` pattern reads the same wherever it stands.**  A slice pattern and a tuple pattern can
+be written in a field, a tuple and another slice (`Order { lines: [first, ..] }`, `([], _)`,
+`((1, b), c)`).  A name before a test (`n: 1..=9`), a group (`(A | B)`) and a qualified variant
+(`State::Paid`) work in a field, in a tuple and on both sides of a slice's `..`, and an
+alternative can test its own fields (`A | C { x: 2 }`).  `w: A | B` in a field or a slice names the value
+whichever of the two it is; it was null for `B`.  Reading a field through such a `w` in an arm
+now warns, as it does for any value whose variant is not checked.
 
 **An interpreted program starts at once, whatever libraries it uses.**  `loft --interpret` used
 to compile each library to C before the program ran: 48 seconds for a guide over seven map
@@ -421,6 +904,14 @@ definition to the end of its block.
 `a == b` and `a != b` now compile, without writing `T: Ordered + Equatable`.  They compare
 content, as they do everywhere: two values that your `operator compare` ranks alike can still be
 different.  When a generic lacks the bound an operator needs, the error names that bound.
+**A chain of `map` and `filter` over records copies only what its result keeps.**
+`k = rows.filter(p)`, `names = rows.map(|r| { r.name })`, `rows.filter(p).map(f)` and a `for`
+over any of them run as one loop that reads every record where the vector holds it; a chain
+used to build a vector of copies between its stages.  On `--ship`, a million records, against
+the last release: `rows.filter(p).map(f)` kept 0.090 s → 0.058 s, a `for` over `rows.map(f)`
+0.084 s → 0.058 s, `rows.filter(p)` kept 0.085 s → 0.078 s, `rows.map(f)` kept unchanged.
+The same holds for a function that answers such a chain (`fn odd(v: vector<Row>) ->
+vector<Row> { v.filter(p) }`): 0.080 s → 0.077 s.
 
 **`--native` builds a program one file at a time.**  Each library file is compiled once into a
 unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body
@@ -508,6 +999,718 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A call of a function that a text left out goes on.**  After `b = "{{\"n\":3}}" as Button;`, where `Button`
+also has a function field, `b.click()` stopped the interpreter with a memory fault or ran another function.
+It answers null now, as the compiled program does (#3334).
+
+**A function may answer a tuple with a closure in it.**  `(fn() -> integer { low.n }, 1)` as the answer read
+`low` after the function had released it: the closure gave null or another value, or left records behind, and an
+early `return` of such a tuple was refused by `--native`.  It answers what a struct with the closure does (#3260).
+
+**A library's own type may have a name the standard library uses, wherever it is named.**  In a library,
+`fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
+Euler's number.  The same text as a program was accepted, and now the library is too.
+
+**Adding to a text field costs what is added.**  `doc.out += "line"` read the whole text, added to a
+copy of it and wrote it back, so a text built from many small additions took longer for each one.  It
+now writes the addition behind the text that is there, on every way of running (#3297).
+
+**A `+=` writes the place you named.**  In `rows[i].name += f(i)`, where `f` moves `i`, the text went
+to the row `i` named afterwards; a list of records added or assigned that way was lost.  The place
+is settled before the right side runs, for every kind of place and every such operator (#3307).
+
+**An append keeps what its own values append.**  In `b.recs += [Item { n: f() }]`, where `f` is a
+closure that adds to `b.recs` as well, or a function handed a second name of the list, the elements
+were written over each other or lost.  Every value is made before the list grows, so both additions
+are there (#3001).  An append whose values call a function value no longer copies the whole list
+each time.
+
+**A number, a character or a record added to a text is not dropped.**  `row.note += 5` did nothing
+where `note` is a `text?`, `pair.0 += 5` left the text of a tuple empty, and a number added to a
+text that a closure writes crashed (#3308).
+
+**A formatted value added to an absent text leaves it absent.**  `t: text? = null; t += "{n}"` gave
+the number alone, where `t += "x"` and `t = t + "{n}"` gave null (#3310).
+
+**A `&` link reaches the list it names, whatever its index does.**  `p = &rows[f(0)]` was a link
+into a copy where `f` is a function value, or a function that writes `rows`: what you wrote through
+`p` was lost.  The same held for an argument taken by `&` and for a function that answers `-> &T`
+(#3305).  With a statement or a record literal inside the index, `p` was a plain copy, and a copy
+made in there was a link that changed the list it came from (#3315).
+
+**A lambda that answers a list from a branch answers the arm that ran.**  `if c { x } else { y }`
+as the last value of a `fn(c: boolean) -> vector<integer> { … }` gave a wrong or an empty list with
+`--native`, and `if c { [7] } else { b.v }`, with `b` a record of the lambda, an empty one on every
+way of running (#3312).
+
+**A link to a text field can be written with its type.**  `l: &text = &row.name` was refused with
+`Expect token ;`.  A link to a `text?` keeps its `?`, so a null stored through it no longer warns
+(#3311).
+
+**A generic with `vector<T?>` keeps an absent element apart from a present one.**  `v[i] = null` and
+`v += [null]` in it wrote a zero, a record of zeros or bytes of another element, and a compiled program
+could refuse to build.  Each instance now stores and reads what `vector<integer?>`, `vector<R?>` or
+`vector<vector<integer>?>` does (#3216).  An enum with fields written into such a list is whole (#3243),
+and a list that no variable holds, `"{two(x)}"`, prints its elements (#3251).
+
+**A comprehension fills a declared `vector<R?>` whole.**  `r: vector<R?> = [for e in v { e }]` left out
+that the element was there; into `vector<vector<integer>?>` it stopped with "a store was freed twice", and
+into a list of a struct that holds itself it wrote garbage (#3241, #3256, #3257).
+
+**A generic answers an element as a value of its own.**  `v[0] ?? d`, or `return e` in a loop over the
+list, handed back the list's own record: a write to the answer changed the list, which was then released
+twice (#3255, #3265).
+
+**A stream runs its callback once for each item.**  `map` over a stream, and a generator of your own
+with `yield f(x)`, called `f` twice for every item where `f` may answer `null` and did not (#3266).
+
+**A field of a value chosen by an `if`, a `match` or a `??` is copied into a local that other branches bind too.**
+`o = v[0]!; if c { o = (if d { mk(1) } else { mk(2) }).r; }`, with `v[0]` written before `o` is read, stopped with
+"a store was freed twice"; so did a field two deep of a call's answer, `o = mk(1).x.r` (#3286).
+
+**A list from a generic is released once, in whichever arm it stands.**  `v = if c { two(7) } else { [1] }`,
+where the generic `two<T>` answers a list, never released it; as an arm of a `match` beside a literal it was
+released twice, and `v = may(x) ?? [x]; v` inside a generic could crash (#3267, #3268).
+
+**A generator left early releases a local that may be null.**  A `break` out of the loop over it left the
+value of a local such as `x: R?` in memory (#3269).
+
+**An early return of a field of a call releases each value once.**  `b = if c { made(i) } else { o };
+return built(i, b).x;` stopped with "a store was freed twice" (#3264).
+
+**One name may hold a function's own closure on one path and a call's closure on another.**  After `f = fn() { k };
+if c { f = made(2); }` the function's own closure was released twice where `c` is false.  Where the function returns
+`f`, or a loop calls it, the program read released memory.  The value `f` captured now ends where it did before, on both
+paths (#2929).
+
+**A compiled program on Windows gets its arguments, variables and directory names as they were given.**  A
+character outside the machine's code page arrived as `?`, so a program could not open a file named on its command
+line, nor one beside itself when its own directory had such a name.  The interpreter was right already.
+
+**The elements of a list from a call run their `drop` when two closures share the list.**  With `x = made();`
+in an `if` and closures over `x` in two structs from outside it, the hooks never ran (loft#3325).
+
+**A value that two structs' closures share lives as long as those structs.**  `if c { x = Q { … };
+h = H { f: fn() { … x … } }; j = H { f: fn() { … x … } }; }` with `h` and `j` from outside the `if`
+released `x` at the end of the block.  The closures then read whatever took its place, and one that
+writes `x` changed that instead, with nothing said (loft#3002).
+
+**A program changed while it runs takes more of your edits.**  With `LOFT_LIVE_RELOAD=1` a function
+that got a local variable, a list or a lambda ended the running program in a panic, and so did an
+overload added for a variant.  A fault in a changed function now names its line in your file, and
+`LOFT_LIVE_RELOAD=0` watches nothing, as it said (loft#3284, loft#3285, loft#3306).
+
+**A constant with an escape inside an unescaped `{` is refused.**  `const P = "{\n}";` kept the compiler
+busy for ever without a word; it now gets the error the same text gets in a function (loft#3218).
+
+**A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
+mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was
+made next (#3276).
+
+**A field of a `??` is copied where the call in it took a value made in place.**  `o = (f(mk(1)) ?? d).r`, for an
+`o` that another branch binds too, stopped with "a store was freed twice" (#3300).
+
+**A function that hands on an absent list element answers `null` alone.**  Called through a function
+value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller release the list (#3299).
+
+**A generic generator over a list whose elements may be absent hands over copies.**  `for x in l { yield x; }`
+in an `each<T>`, over a `vector<vector<integer>?>`, handed over the list's own element, and the program
+stopped with "a store was freed twice".  An absent element arrives as `null` (#3298).
+
+**A local bound to an `if` owns the record its arm makes.**  `x = if c { null } else { find(1) ?? find(2) }`
+followed by a new value for `x`, or by an early `return`, stopped with "a store was freed twice" (#3291).
+
+**A local bound to `find(1) ?? pick(make(2))` releases the record.**  Where `pick` may answer its own argument and the
+local is bound once, a record stayed in memory for each call.
+
+**A local bound to `find(1) ?? find(2)!` owns the record.**  A new value for the local stopped with "a store was freed
+twice"; with the default `find(2)`, without the `!`, it was right (#3295).
+
+**A `match` on a call, in one arm of an `if` or a `match`, leaves the other arms alone.**  Where the matched value came
+out of a local that the same arm gave a new value (`match last(at.ops) { Run { parts } => { at = parts[0]; } … }`), a
+run through another arm could crash the interpreter, or stop it with "a store was freed twice" (#3313).
+
+**In a loop, a nullable local owns the record that an arm of its `if` builds.**  With `x: R? = if c { R { id: 1 } }
+else { find(2) }`, binding `x` that way a second time stopped with "a store was freed twice".  Where the record has an
+`operator drop`, the loop kept the memory of the replaced record on every pass (#3293).
+**A closure handed out beside one that stays reads its own values.**  Where two closures of one
+function capture the same local and one of them is handed out by a choice or under a second name,
+the closure that stayed took the value along, so the other read freed data or the value leaked
+(part of #3254).
+
+**A nullable local bound again in a loop owns the record of each bind.**  `y = find(1)` followed by
+`y = no ?? R { id: 2 }` stopped with "a store was freed twice" (#3344).  And a copy that the local had before it was
+given a part of another record and then a new `R { … }`, stayed in memory on every pass (#3346).
+
+**A local bound to an `if` with `find(1) ?? null` in an arm is released.**  Bound again after that, it left the new
+record in memory on every call (#3354).
+
+**The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
+parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
+
+**A closure handed out beside one that stays reads its own values.**  Where two closures of one
+function capture the same local and one of them is handed out by a choice or under a second name,
+the closure that stayed took the value along, so the other read freed data or the value leaked.  The same
+where the other was built for an early `return`, and where the name can hold either of them, or a closure that a
+call answered (`s2 = if p { s1 } else { outer }; s2`) (#3254).
+
+**A closure over a record read out of a tuple.**  `t = (made(4), 1); k = t.0; g = fn() -> integer { k.n };`
+stopped with "a store was freed twice" (#3074).
+
+**A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
+answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
+said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.
+
+**A command that only looks leaves your project as it was.**  `loft --check`, `loft check`,
+`loft layout check`, `loft introspect`, `--native-emit` and the other commands that do not run a
+program wrote `loft.lock` where it was missing or incomplete, and some of them an empty
+`.loft/log.txt`.  They now write nothing there.  Running a program and `loft test` still record the
+versions they used.
+
+**A name at a stop is the stopped function's.**  In the prompt's debugger, a name that both the
+session and the stopped function have answered the session's value, and so did a trace point.
+
+**A null reads as `null` at the prompt.**  A null `integer?` was shown as -9223372036854775808, a
+null `float?` as `NaN` and a null `boolean?` as `false`.  A name that took `null` later kept showing
+its old value, and `:vars` failed after `x = a[4]` where `a` has no such element.
+
+**A template in an arm builds the type of a field or a list's element.**  `Box { c: if n == 0 { "a{n}" }
+else { "b{n}" } }` was refused where `c: Cmd = if …` was accepted.  And a `match` that makes a record in
+one arm and builds it from a template in a later one no longer stops with "a store was freed twice".
+
+**What an arm of a `parallel { }` block makes is treated as anywhere else.**  A value with an
+`operator drop` made in an arm was let go without its `drop` (#3213), a closure in an arm that kept an
+element of an outer list left a copy behind (#3214), and two arms that each had a text of the same name
+could end the program on the interpreter (#3215).
+
+**Two arms of a `parallel { }` block may each give one name a closure in a loop.**  Since the daily
+builds of 28 December such a program ended with "a store was freed twice" (#3336).  And arms that kept many elements
+of one outer collection in closures ended a compiled program with a crash (#3337).
+
+**Two arms of a `parallel { }` block may walk one `hash` at the same time.**  A compiled program crashed
+when two of them did (#3230).
+
+**A closure that calls a closure it captured leaves it as it was.**  After such a call as a statement of
+its own, the captured function was written back over itself and ended with the call: the next use answered
+nothing or stopped the program (#3332).
+
+**A package's native tests run again after a file of its dependency changed.**  Where a file of the package names a
+module of the dependency by its bare name, `loft --native` said "Library 'x' not found" after a new declaration in that
+module, until `.loft` was removed (#3326).
+
+**A place in a constant handed to a `&` parameter is refused with a message.**  In a constant of a file,
+`K = take(T.right)` stopped the compiler with an internal error.  (#3333)
+
+**The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
+past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints
+the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows
+it and an exit code of 1.
+
+**A store that holds a null list can be read back.**  Where a field declared `vector<T>?`, or a hash,
+a sorted list or an index with a `?`, held null, `store_load` refused the file it had written itself.
+The files are good and load now.  `store_load_key` and the other loads of single keys read such a list
+as an empty one; it is null there too.
+
+**A generic that answers a part of its own record or one of its parameters is right on every path.**
+Where one arm answered `b.d` of a record built in the generic and another answered a parameter, the
+parameter's path handed up a value already released: a list came back empty, or the program stopped
+(#3223).
+
+**A `null` given for a generic's `T?` is absent where `T` is a tuple.**  `f(t, null)` at a tuple read the
+null as a value on the interpreter or crashed, and gave wrong answers in a compiled program.  A tuple that
+one generic hands to another to answer is freed by the caller; one stayed behind for each call in some
+programs (#3201, #3219).
+
+**A generic that reads a tuple answered by another generic gets its members.**  With
+`fn pair<T>(x: T, y: T) -> (T, T)`, a generic that wrote `t = pair(x, y); t.1`, `(a, b) = pair(x, y)`
+or `pair(x, y).1` read wrong members or crashed at a text, a record or a vector.  The same holds
+where one member has a known type (`(integer, T)`).
+
+**A generic writes a whole tuple through a link.**  `fn put<T>(w: &(T, T), x: T) { w = (x, x); }` wrote
+the members at the wrong places.
+
+**A generic that answers a part of its own record gives the caller a value of its own.**  In
+`b = D { c: x, d: y }; b.d` the part was read after `b` was released, where `T` was a record, a vector
+or a keyed collection; the same part by a name, an arm, a loop, a member of a tuple, or through another
+generic that hands it back.  It is a copy now, as in the same function written at one type.
+
+**A tuple with a text keeps it when a later argument runs statements.**  Natively, in
+`read(x, { w = "{n}"; (n, w) })` the text of `x` was released during the call, and `x` had lost it
+afterwards.
+
+**`a ?? b` is null when `b` is a null list element or a null field.**  `v[0] ?? v[1]` over a
+`vector<R?>`, and `h.r ?? k.r` over `R?` fields, answered a record with every field at zero where
+both sides were null (#3232).
+
+**A loop that feeds a record back to the call that made it reads the previous round.**  With
+`c = if stop { x.t } else { wrap(c) }`, where `c` could later borrow from another place too, the
+call built its answer over its own argument, and the result was wrong without a message (#3247).
+
+**`[for x in v { f(x) }]` with `f` a function parameter no longer leaves a record behind per element.**
+Neither do `y = { f(x) }` and `f(x)!`.  A long loop stopped with "store table exhausted" (#3362).
+
+**`(a() ?? b()) ?? c()` no longer frees its record twice.**  Bound to a name, a `??` chain in
+brackets with one more default after it, and a default after a value that is always there
+(`f()! ?? d`, `S { … } ?? d`), released the record twice or left one behind (#3248).
+
+**`x = f(a) ?? f(2)!` over a hash, a sorted list or an index no longer releases the default
+twice.**  The `!` on the default kept the collection as well as the name it was given to, and the
+program stopped or read released data.  A default that hands back its own argument,
+`f(a) ?? same(d)`, leaves `d` its collection (#3252).  So does one that answers another call's
+answer, `f(a) ?? same(g(2))`, and a default called through a variable, `f(a) ?? r(2)`, is no
+longer left behind.
+
+**A free function chosen by variant can take a `&` parameter.**  With `fn put(a: A, p: &P)` and
+`fn put(b: B, p: &P)`, `put(w, p)` on a `w` whose variant is known only at run time was refused
+with an error about a parameter `d1` that is not in the program; it now changes `p` as the chosen
+function says (#3259).
+
+**A free function chosen by variant can be called beside a nullable argument.**  With
+`fn put(a: A, p: P?)` and `fn put(b: B, p: P?)`, `put(w, p)` with `p: P?`, and `put(w, null)`, were
+refused, where `w.put(p)` was accepted; all three now choose by the variant of `w`.
+
+**A list literal before `??` is the value.**  `x = [a, a] ?? d` stopped the interpreter and was
+refused by `--native`, `x = [x[0], 5] ?? d` kept only the old items, and `[a, a] ?? null` was an
+empty list.  A `?? return`, a `?? panic(…)` or a `!` after a literal stopped the interpreter, and
+so did a literal for a keyed collection (#3253).
+
+**`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
+`map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
+wrong answer (#3229).
+
+**A closure built in a loop over a local that is bound again leaves nothing behind.**  Built as
+the argument of a call whose answer is used, `t = each(i, fn(n: integer) -> integer { rows[0]!.id + n })`,
+it kept one store per pass until the program ended (#3189).  A `return` out of such a loop stopped the
+program with "a store was freed twice" (#3190).
+
+**A function that joins the texts of two callbacks no longer crashes on the interpreter.**
+`fn both(a: fn(integer) -> text, b: fn(integer) -> text) -> text { a(1) + b(2) }` crashed when
+another function below it had the same parameters and needed more room for its text (#3186).
+
+**A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
+stopped at the call and the loop got what it had computed so far, without a word.  Only the main
+program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.
+**A closure can keep what `??`, `if` or `match` took out of a list.**  With `c = w[i] ?? spare`, a
+closure over `c` ended the program with "a store was freed twice", or left memory behind, when it was
+built in a block that gives an answer (`r = { c = w[i] ?? spare; f = fn() { c.x }; f() }`), returned,
+or kept beside a field, a hash entry or a tuple's member read that way.  2026.12.0 ran most of these
+right.  The closure now has a copy of its own, and the list keeps its element (#3198).
+
+**A match inside a larger value keeps what it matched.**  In `add(log(1), match e { B { k } => { e =
+other(); k.n }, … })` the arm read `k` out of the new `e`; it reads the value it matched.  In a loop,
+`x = if c { e = next(); P { n: match e { … } } } else { … }` could stop the interpreter with an
+internal error, depending on what ran before it.
+
+**A closure and the frame share a part of a value that has no name, where the part is bound once.**
+In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
+a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
+a list twice in others.  Name the whole value: `m = find(x)!; w = m.items;`.
+
+**A sandbox policy that loft cannot read refuses the program.**  Under `[sandbox]` or a profile, a
+bracket or a quote left open, a limit that is no number and a header without its `]` were passed over,
+and the program ran without a word.  Such a line is an error now, which says how to write it.
+
+**A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
+the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
+a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
+and what is there.
+
+**A lambda may end in a call that links what it captured.**  Where `f` takes its first argument by `&`
+and answers a record or a list, `fn(u: text) -> Answer { f(h, u) }` ended the compiler with an internal
+error (loft#3180).
+
+**A part of a captured record is a place too.**  `fn() { bump(o.h); }`, with `bump` taking a `&`, was
+refused inside the closure and accepted outside it, and the advice given, a local copy, lost the write.
+A field or an element, however deep, is linked in place now (loft#3181).
+
+**An empty `[]` is refused where no collection is asked for.** `P { n: [] }` with `n: integer`
+wrote 0 and said nothing, a text became null, an argument crashed the interpreter and a typed local
+stopped the compiler. Each is an error now that names the type (loft#3187).
+
+**A page waits for the answer of a fetch.** A `--html` page went on at the next frame whether the
+server had answered or not, so a store loaded by its URL was refused as having no layout sidecar beside
+it. Rebuild a page that loads one (loft#3191).
+
+**A `--html` page runs in a browser without WebGL.** A program that opened no window stopped at its first frame there
+(`Cannot read properties of null`), and one that asked for a window stopped at the question. The frame is yielded, and
+the window is answered `false`. Rebuild the page to get this (loft#3191).
+
+**A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
+the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
+Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not
+hold until now may be refused.
+
+**A script reads a bracket or a quote in a character as text.**  In a file without `fn main`, a line like
+`c = '('`, or one with a bracket in a backtick text or a `/* … */` comment, was joined to the next one or
+cut in two, and the script was refused.  The interactive prompt waited for more after such a line.
+
+**A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
+an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,
+and a compiled program writes the log record too.
+
+**An optional C library that is installed counts as available.**  Where a package names two optional
+libraries and one is missing, a compiled program answered `c_library_available` false for both.
+
+**A compiled loop over a list that a function shortens stops at the new end.**  In
+`for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program
+went on reading the removed ones, where the interpreter answers null for them.  Loops that keep their
+list to themselves are as fast as before.
+
+**A function that may answer no list gives the caller a copy of a parameter's list.**  A function
+declared `-> vector<T>?` that answered its parameter, or a field of it, handed out the list itself:
+`x = f(t); x += [9];` changed `t` as well.  Where another way out of the function answered a call, the
+list was released twice and the caller's own was lost.  A `return match` with a parameter in one arm
+did the same for a plain `vector<T>`.  A record that an early `return` builds no longer ends a compiled
+program with a segmentation fault.
+
+**A list built in a loop out of calls' answers is still there after the function returns it.**
+`w = [x]; for i in 0..n { w = make(i).items; } w` answered a list whose memory was already
+released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
+list bound that way on one branch stopped with "a store was freed twice".
+
+**An argument that is not valid text no longer stops loft with a panic.**  `loft` given such a
+file or directory name, or run on a program that lies in such a directory, names it and ends with
+code 2.  A program is given its arguments, its environment and its directories with the
+replacement character for what is not text, the same interpreted and compiled: an argument was
+empty before, a variable null, and `env_variables()` and `directory()` stopped the program (#3154).
+
+**A narrow number that was given no value is 0.**  A field of type `i16`, `i8` or a `limit` that
+starts below zero, left out of a JSON text or given `null` there, or added by the program to an
+older store, read as the lowest number of its range (-32768 for an `i16`).  It now holds what a
+literal that leaves the field out gives: 0, or the number of the range nearest to 0 (#3159).
+
+**An `upgrade` routine is asked when a stored field loses its `?`.**  A store of an older release
+that holds `i: i32?`, read by a program with `i: i32`, was refused with the advice to write a
+routine that did not help; with `integer?` the null arrived and the routine was not asked.  A
+routine whose `old` struct declares the field with its `?` now gives it a value
+(`item.i = old.i ?? -1`), and one that reads the field and never writes it gets a warning,
+`upgrade-null-dropped`.  A store read without such a routine loads as before (#3148).
+
+**A load by key says when it cannot compute a default.**  A store holds `n: integer?` with a null
+and the program now declares `n: integer = $.id * 10`: `store_load` gives the null its computed
+value, but `store_load_key` and the others that read only a part of the file run no expression.
+Asked for such a record they load nothing and name the field.  Load the store whole once with
+`store_load` and save it again with `store_persist_copy`.  Records that have their own value, and a
+fixed default such as `= 3`, load by key as they are (#3148).
+
+**A variant's new field gets its computed default from an older store.**  `V { id: integer }` became
+`V { id: integer, n: integer = seven() }`: a store of the older program gave `n` 0 and said nothing, where
+the same field in a struct got 7.  It gets 7 now, and so does a text or any other computed default (#3249).
+
+**A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
+value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
+depending on what the memory had held before (#3155).
+
+**A tuple written through a link to a local leaves nothing behind.**  `l = m` and `l = mk(4)`, with
+`l` a link to a tuple in a variable, kept the memory of a list or a record in it until the program
+ended, on the interpreter (#3161).
+
+**The closures of a loop pass run their drop hooks in reverse declaration order.**  Where one
+function value was copied to another in a loop (`g = a`), the hooks of the pass ran in an order that
+followed from a hash.  They now run last declared first, as they do outside a loop (#3152).
+
+**A parse error names the right column behind an accented letter.**  The column and the caret of
+`json_errors()`, and the column in a record's `#errors`, counted bytes, so each `é` or `中` before
+the fault moved them to the right.  They count characters; `(byte 10)` is still the byte (#3149).
+
+**A `&hash` parameter fills a keyed field of a struct literal.**  `H { items: h }` with `h` a
+`&hash` parameter stopped the program; it now copies the hash (#3150).
+
+**In a loop, a closure keeps what it captured in an inner block until the pass ends.**  With
+`k = f0; if c { q = D { n: i }; k = fn() { q.n }; } k()` in a loop, `q` was released at the end of
+the `if`: its drop hook ran before the call, and the call could read another record's value.  `q`
+now lives as long as `k`, as it already did outside a loop (#3137).
+
+**In a loop, `??` on a value struct that is not there answers its default.**  With `w` a list
+that the loop also writes, `(w[i] ?? V { x: -1 }).x` past the end of `w` gave the value of the pass
+before, in this loop and with a field, a hash or a payload in place of the list.  It gives -1 now
+(#3197).
+
+**A library that runs in a process of its own says why it does not load.**  With
+`placement = "process"`, a library that could not be loaded stopped the program with "malformed
+error frame".  The message now carries the reason, with the file and the line.
+
+**An append reads its list before a function value in it runs.**  With `f = count`,
+`c.items += [f(c), f(c)]` gave the second call a list that already held the first item; both
+calls now see the list as it was, as they do when `count` is called by its name (#3123).
+
+**A `match` that takes a hash, a sorted or an index out of a struct leaves the struct whole.**
+`match a { Box { h } => h[1]!.w }` in a function released the store of `a` when the function
+ended, and the caller read freed memory or stopped with "a store was freed twice" (#3109).
+
+**A name keeps the value it was bound to in more places.**  A plain bind is a copy, and these forms
+were not: they wrote into the record they came from, or read one that was already released.
+
+- a name taken out of a tuple, after the member or the tuple got a new value
+  (`(a, c) = t; t.0 = mk(50); a.n`), also in a `match` on the tuple;
+- a place inside a record that ends first, read after the block or in its next round
+  (`for i in 0..2 { r = mk(i); x = r.sub[0]; }  x.n`);
+- a place read through `!`, `?` or `??` put into a tuple (`t = (y.b!, 2); t.0.n = 9` wrote into `y`);
+- `x = k.o; x.n = 3; x = k.q ?? o`, which wrote 3 into `k.o`;
+- a part of a call's answer (`x = at(v, 0).o`), where the name takes another place in a second bind:
+  the program stopped, as a store was freed twice.
+
+**A default over a choice releases its record once.**  `r = (if c { f(a) } else { g(b) }) ?? R { n: 9 }`,
+with the arms fields, literals or calls, could stop the program with "a store was freed twice", or run
+an `operator drop` twice; the same over a `match`, and in a loop, a return or an argument (#3177).
+
+**A `!` over a choice of a stored record and a call releases what the call made.**  In
+`y = (if c { s.v[0] } else { maybe(3) })!`, where the record has an `operator drop`, the hook of the
+record `maybe` made never ran and the record stayed behind; `?? return` did the same (#3192).
+
+**A block that reads a list of droppable records answers what it read.**  As the last value of a
+function, `{ v = make(1); len(v) }` answered 0 where the elements have an `operator drop` (#3134).
+
+**`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
+where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
+
+**A part of a record keeps its value when the record's name is given an element.**  After `x = mk(5)`,
+`k = x.sub[0]!` and `x = o.sub[0]`, `k` read whatever was built next.  The same held for an entry of a
+hash (`x = q.h[1]`), and for the item of a loop over a part of `x`.  A `&` link into the old record is
+now refused there, as before a call's answer.
+
+**A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
+the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
+a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
+and what is there.  The same holds for a copy of the library that comes to lie where the search
+looks first: in a `--lib` directory, in `lib/`, or beside the script or the project.
+
+**A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
+an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,
+and a compiled program writes the log record too.
+
+**An optional C library that is installed counts as available.**  Where a package names two optional
+libraries and one is missing, a compiled program answered `c_library_available` false for both.
+
+**A `??` in an `else if` no longer leaks its text.**  Run with the interpreter,
+`if … { … } else if (name() ?? "") == "x" { … }` could leave the text of `name()` behind on every
+pass, so a long-running program grew.  Compiled programs were right.
+
+**`const P = S { … };` works in a program without `main`.**  A file of definitions alone that spelled
+such a constant with the word `const` was refused with "Expect token ;"; without the word it was
+accepted.
+
+**A record or list read out of a call's answer is released once.**  `s = boxed(2)!.s`, `v =
+boxed(2)!.v` or a list of a call's answer bound a second time could release the same memory twice,
+and the program stopped with "a store was freed twice" or crashed.  So did a `match` with an arm
+such as `2 => made(2)!`: the record the arm answered was already released when the caller read it.
+Each is now kept until its last reader is done.
+
+**A part of a `??` or `if` answer keeps its value.**  `b = (v[0] ?? d).inner` was a second name
+for the record inside `v`: after `v.remove(0)` it read the next element, after a new value it read
+that one, and a write through `b` landed in `v`.  It is now a view that is copied when its record
+moves or is written, as `v[0]!.inner` always was.
+
+**A `match` inside a guard no longer ends the names of the arm around it.**
+`(x, y) if (match x { 3 => true, _ => false }) => x + y` was refused with *Unknown variable 'x'*.
+
+**A nullable value built up in a loop and returned no longer stops the program.**
+`g: R? = null; for i in 1..4 { g = pick(g, mk(i).r); } g!`, where `pick` may hand back the value
+it is given, stopped with *a store was freed twice* on both backends.
+
+**A `match` can be handed straight to a call.**  In `f(match g(x) { A { v } => v, _ => d })` the
+value `g` answered was released before `f` read `v`, so `f` worked on freed memory and could answer a
+wrong number.  The same goes for a `match` written into a literal or in front of `.method()`.
+
+**A `return` in a loop releases the text a later line read.**  In a loop that starts with
+`if r == "end" { return n; }`, a text read further down through `v[0]!`, `f(r) ?? continue` or a
+block `{ … }` was left in memory by the interpreter, one per call.
+
+**A lambda that walks a captured list keeps its place when another name changes it.**  In
+`f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk
+skipped every other element, and an insert gave the new element again and again.  A lambda holding
+one record under two captured names read missing values from a `sorted`, `index` or `hash`.  The
+walk now gives each element once, as it does in a function handed the record twice, and a `sort`
+or `reverse` of the walked list through the other name stops the program instead of mixing up
+the walk.  Sort the list before the walk, or walk a copy (`c = o.items; for x in c { … }`); two
+different lists are sorted freely.
+
+**A function may answer a part of a document it parsed in the same line.**
+`fn first(raw: text) -> JsonValue { json_parse(raw).item(0) }` stopped the program with "a store was
+freed twice"; so did `field`, a `return` of such a part, and an `if` whose arms are such parts.  The
+function now answers a copy of the part.
+
+**A record named on a function's last line is released.**  Where an earlier `return` answered
+another call (`if bad { return failed(); } … out`) and texts were added to two of the record's
+lists, every call left one record behind, and its `operator drop` did not run.
+
+**A link to a nullable field's record works in a lambda.**  `q = &o.o!` with `o` captured stopped
+the compiler with an internal error, or lost the write where `q` was bound a second time.
+
+**A link to a captured record works in a lambda.**  `f = fn() { l = &o; l.k = 9; }` lost the write,
+read other bytes or stopped the program; it now writes `o`, as it does outside a lambda.  A
+record that may be null can be linked too, and one given to it through the link is seen by the
+function around the lambda.  Only a captured *parameter* that may be null is refused: use it by
+its own name in the lambda, or copy it into a local first.  A `&` parameter that a lambda writes
+only through a link is no longer refused as never modified.
+
+**A link to a field of one enum variant takes no other variant.**  With `a: A` a field, `l = &h.a;
+l = B { z: 7 }` left an `A` holding `B`'s bytes.  It is now refused, as `h.a = B { z: 7 }` is; give
+the field the enum's type if it must hold either.
+
+**Two closures over one value, built in different branches inside a loop.**  With
+`if i == 0 { f = fn() { len(v) }; } else { g = fn() { len(v) * 2 }; }` in a loop, both closures
+released `v`, and the program stopped with a store freed twice.  One of them now does.  Two such
+closures that both change one number are refused, as they are outside a loop.
+
+**A closure made in a loop keeps what it reads.**  `for x in v { if x.n == k { return fn() { x.n }; } }`
+handed out a closure that read a list already released, and gave a wrong number without a word.  So
+did a closure over a part of a value without a name (`v = made(i).items`), and one over an element
+of that part or a link into it.
+
+**A list that a closure may keep runs each `drop` when no closure kept it.**  With
+`v = rows(i); if c { f = fn() { v[0]!.n }; }` in a loop, the elements of the passes that made no
+closure were released without their `operator drop`, or at the function's end.
+
+**A list a call answers runs each `drop` in a function called from a loop.**  `x = pair(i)` in such a
+function was built in a buffer the caller uses again, and the elements' `operator drop` never ran.
+
+**A closure that keeps a loop's variable keeps the list it came from.**  After
+`for x in v { f = fn() { x.n }; }`, ending `f` ran the `drop` of one element and skipped the others.
+All of them now run, once, also for a list with no name of its own (`for x in made()`).
+
+**A record a function returns into a tuple inside a tuple is released.**  `t = ((mk(5), 2), 1)` never
+freed what `mk` returned and never ran its `drop`, and neither did `t.0 = (mk(7), 3)`.  Returning
+such a tuple built from a record written in place (`t = ((K { n: 5 }, 2), 1); t`) freed it twice.
+So did a record chosen inside any tuple, `t = (if c { K { n: 4 } } else { mk(5) }, 2)`.
+
+**A compound write inside a looked-up record is kept.**  `h[1]!.inner.n += 9` changed only a copy
+where that field lies at the same place in its record as the key of `h` does in its own.
+
+**A tuple copies what a function hands back.**  With `fn id(x: K) -> K { x }`, `t = (id(k), 2);
+k.n = 9` changed `t.0` as well, for a record, a `hash` and a `sorted`.  The tuple now holds a copy,
+as `u = id(k)` does.
+
+**A `match` arm without braces does what the same arm in braces does.**  `0 => show(open(i))` left
+what `open` answered unreleased where that is a vector, `_ => r = Res { id: 5 }` dropped the old
+record without running its hook, and `0 => v = less(v)` in a loop emptied `v`.
+
+**`v = next(v) ?? v` in a loop keeps `v`.**  It answered an empty vector from the second pass on, with
+any default after the `??`, and so did `v = next(v ?? [])` for a `v` that may be null.
+
+**Leaving a `par` loop early keeps the loops around it right.**  A `return`, a `?? return`, or a
+`#break` or `#continue` of a loop around it left the `par` loop's results in place, and an outer
+`par` loop then read them as its own; records and vectors leaked as well.
+
+**A `par` loop's result runs its `operator drop`.**  In `for x in v par(r = make(x), 4) { … }` the
+hook of `r` never ran.  It now runs at the end of each round, as for `r = make(x)` at the head of
+an ordinary body, unless the body moved `r` away.  After a `break` or a `return` the results not
+yet reached run theirs where the loop ends, in order.  A body may also give `r` another value.
+So a program whose hooks never ran now runs them, and one that reads `r` after moving it
+(`k += [r]; print(r.id)`) is refused, as the ordinary loop already was: read `r` before
+`k += [r]`.
+
+**An append that chooses its value runs each `operator drop` once.**  After `k += r ?? []`, `k += r!`
+or `k += if c { r } else { [] }` the hooks of `r`'s elements ran twice, for `k` and for `r`
+(loft#3097).  They now run once, for `k`; where the other value is taken, for `r`.
+
+**A vector with an `operator drop` can be appended a line after its call.**  `r = make(); k += r`
+stopped the compiler with `Incorrect var r` (loft#3098).
+
+**A moved value read again in a one-line block is refused.**  `{ h = r; print(r.id) }` on one line, or
+a loop's body like it, compiled and read a value that `h` had taken; it is now the error it already
+was over several lines (loft#3099).  Read `r` before you hand it over.
+
+**A `par` loop may answer any number of records or vectors.**  One of more than about 65,000 rows
+stopped the program, for every row held a store.  Each worker now hands its rows over in one.
+
+**A context argument of a `par` worker that names the element is refused with its reason.**
+`for x in v par(r = f(x, x + 1), 4)` stopped the compiler: the argument is evaluated once, before
+the loop.  Read what it needs of `x` inside the worker.  And `x#continue` in such a loop now
+offers `r#continue`, the name that works there.
+
+**A `par` loop inside a `par` loop's body no longer changes the outer result.**  In
+`for x in xs par(r = f(x), 4) { for y in ys par(q = g(y), 4) { … r … } }`, `r` read the inner
+loop's rows.  `r` is now a variable of its round: writing to it (`r += 1`) works too.
+
+**`continue` in the body of a `par` loop goes to the next row.**  It ran the same row for ever.
+
+**`s = r!` on a `par` result that may be missing copies the record.**  So do `r ?? d` and
+`r ?? return`; the record was freed twice.
+
+**Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
+table in a compiled program, and records could be lost or mixed.  Each thread now counts
+and writes on its own, and its counts are added to its starter's when it ends.
+The limit of `per_site` holds per thread while threads run side by side, so a loop with four
+workers may write four times as many records of one line, on both backends.  Logging from
+workers is also several times faster.  `loft` now reads a changed `log.conf` within about five
+seconds under the interpreter too, as the documentation says.
+
+**A failed check inside a `par` worker makes a production run exit 1 on the interpreter too.**  With
+`--production`, an `assert` that fails is logged and the program goes on, and the run exits 1 at its
+end.  When the check ran inside a `par` worker or an arm of `parallel`, the interpreter exited 0
+(loft#3046); `--native` exited 1.  A script that reads the exit status sees such a run as failed now.
+
+**A failed `assert` in a `par` worker that returns a text no longer crashes the interpreter.**  It
+ended in a segmentation fault; it now stops the program with the assertion's message (loft#3047).
+
+**A variant without fields that has a method of its own is no longer lost.**  With
+`enum Mix { Dot, Sq { side: integer }, Gap }` and a method on `Dot` and on `Gap`, `m: Mix = Mix.Gap`
+printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#3042).  It is now the
+value you wrote.  **If you saved such values, save them again:** a file written by 2026.12.0 or
+earlier holds `null` for each of them, and its method answers `null` where that release answered
+another variant's.  Which variant it was is not in the file, so it cannot be recovered.  A variant
+without a method of its own and the rest of the file read right, as does what you save from now on.
+
+**A constant works wherever its type is declared.**  With `ONE = Pk { a: 3 }` written above
+`struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
+`ROWS[1]!.a` there was refused.  Such a constant now reads the same from anywhere in the file.
+
+**`x = { f()! }` no longer stops the program.**  Where `f` answers a record that may be absent, a
+`f()!` or `f() ?? return` that ended a block, an arm of an `if` or `match` or the body of a
+comprehension stopped with *a store was freed twice* on both backends.
+
+**`f()!` over a `hash`, `sorted` or `index` releases what `f` built.**  `x = f()!` and
+`f() ?? return` kept one collection in memory for every call, and a `match` with such an arm could
+stop the program.
+
+**`h += { [ … ] }` adds to a keyed collection.**  Written directly, `h += [K { … }]` added the
+element.  Inside a block or an arm (`h += if c { [K { … }] } else { [] }`) the same literal
+replaced everything `h` held, and could stop the program.  It adds now.  `h += f()!`, with `f`
+answering a whole `hash`, is refused as `h += f()` is: it replaced `h` too.
+
+**A vector of records that may be absent keeps which ones are.**  With `pick` answering an `R?`,
+`v = [pick(0), pick(1)]`, `[for i in 0..3 { pick(i) }]` and `v.map(pick)` made a `vector<R>`: an
+absent record became one with every field at its zero, and nothing said so.  The vector is a
+`vector<R?>` now, and `v[i]` answers null where `pick` did.  Storing it in a `vector<R>` warns; use
+`pick(i)!` or `pick(i) ?? …` for a vector without absent records.
+
+**`f(1)!` through a function value gives its memory back** where the function answers a `hash`,
+`sorted` or `index`; it kept one collection for each call.
+
+**`"{len(o.g(2))}"` compiles where `o.g` answers a `hash`, `index`, `trie` or `spatial`.**
+It ran with the interpreter, and `--native` refused it.
+
+**A closure may use a vector you took from a field that is written later.**  With `vs = b.ds[0]!.vs`,
+a closure that reads `vs`, and then a write to `b`, the program stopped at the end with a memory error.
+
+**`(a, b) = (mk(1), mk(2))` works where `mk` answers a `hash`, `sorted` or `index`.**  Each member
+was released twice, which stopped the program, and a swap `(a, b) = (b, a)` kept both collections
+in memory.  Each name now has a collection of its own, as `a = t.0` gives.
+
+**`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
+hand each element to your function and never look at it.  A `map` over a keyed collection that
+answers such a value keeps its type as well.
+
+**A `match` that keeps a vector runs its elements' drop hooks at the end, not before.**  After
+`hs = match k { 0 => other, _ => hs }`, the hooks of the elements `hs` keeps ran at that line, while
+`hs` was still to be read.  They now run where `hs` ends, as they did with an `if`.
+
+**A vector built by a loop and used on the spot runs each drop hook once.**  In
+`len([for i in 0..2 { Res { id: i } }])`, where `Res` has a drop hook, each hook ran in the loop
+already and a second time when the vector ended.  The same held for a `for` over such a vector, an
+arm of an `if` and an operand of `+`.  Now each hook runs once, when the vector ends.
+
+**`loft registry list` and `loft registry check` find the registry again.**  Both answered "no
+registry file found", also right after `loft registry sync` (loft#3038).  They now read the signed
+index that `loft install` uses, also offline.  `list` names the yanked and deprecated versions of
+each package, and `check` fails when a yanked version is installed.
+
+**A `return` that is a whole match arm no longer stops the interpreter.**  With
+`Stop => return if found { E { a: 1 } } else { null },` beside an arm that goes on, the
+interpreter could stop a correct program with "a store was freed twice" (loft#3020).  A compiled
+program was right already.
+
 **`loft test --native` judges every function of a file that has a `main`.**  It ran the program
 once and gave that outcome to each of them, so a failing one was reported as passed.  A compiled
 `main` that takes the file's `@ARGS` now receives them too.
@@ -527,6 +1730,12 @@ named function too.  Both now answer what they say.  In the same shapes, a call 
 value that ends a block (`total({ …; f() })`), or whose answer is dropped, no longer leaks, and
 `w = if c { f() } else { g() }` no longer frees a store twice.
 
+**A closure made in a loop and kept after it has its own copy of what it uses from outside.**
+`for e in v { if e.n == k { c = e; f = fn() { c.n + len(v) }; } }` stopped with "a store was freed
+twice" once `f` was used behind the loop.  It runs now.  Where a copy could give another answer —
+`v` is written after the closure is made, or a `drop` runs when it is released — the closure is
+refused, and the message says what to write instead.
+
 **A closure that captures a value and a part of it frees the value once.**  `q = o.i;
 fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, freed `o` twice,
 and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a
@@ -538,9 +1747,32 @@ never ran and the new value's ran twice, once inside `swap`.  Now the old value 
 end of the write, and the new one once, by the variable that holds it.  The same holds for an
 enum, a value that may be null and a vector.
 
+**A choice written through a link to a variable.**  After `q = &v`, `q = if c { Res { id: 2 } }
+else { mk() }` stopped the program with "a store was freed twice", as `match` and `??` did, and a
+drop hook of the new value ran twice.  The value is now copied into what the link names, once.
+Where that may be null, an arm of `null` empties it.  A native build that refused such a program
+with a C error compiles it.
+
+**A choice whose condition reads the record it replaces.**  With an `operator drop` on `Res`,
+`b.r = if b.r.id == 1 { mk() } else { Res { id: 3 } }` ran the hook of the literal twice, and left
+the record `mk` made behind.  Each is now released once.
+
+**An element replaced by a record from inside itself.**  `a[0] = a[0]!.left[0]!` stored a stale
+value without its children; `a[0] = a[0].left[0]!` was right.  Both now store the record read.
+
 **Two records made in one function, each captured by a closure, compile.**  Where their elements
 had a drop hook and each record was handed to a function with its closure, the compiler never
 finished.
+
+**A closure that captures a part of a value runs every drop hook of the value.**  `q = &o.i;
+fn() { q.n }` captures `o` too, so the hooks in the rest of `o` run, and `o` is freed once.  Two
+programs that compiled before are now refused, as they were where the closure names `o` itself: a
+copy of `o` where it has a drop hook, and two closure fields of one struct that each capture a link
+to a part of `o`.
+
+**A closure keeps its own copy of what a plain bind holds.**  `c = o.i; d = o.j` captured by two
+closure fields of one struct read freed memory once one of them was replaced, and a closure in a
+field that changed `c` changed `o.i` as well.
 
 **A closure called straight from a call that may hand back its argument is released.**  In
 `f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
@@ -632,6 +1864,26 @@ now loads, and converts when its type has changed.
 **Stopping a generator early no longer crashes a compiled program.**  This happened when an item
 was read with `?? break` inside an `if` and the loop over the generator stopped at a later
 `yield`.
+**A bind from a branch in a loop no longer empties its vector.**
+`for … { v = if c { f(v) } else { v }; }` answered an empty vector from the second pass on,
+with nothing said, where `f` builds its result as a vector — also with a `match`, or a block,
+as the value.  The call was handed the storage `v` itself lived in, and `f` clears its result
+before it reads its argument.  The bind now takes storage of its own, as the plain
+`v = f(v)` in a loop always did, also where the function goes on to answer `v`.
+(loft#2988)
+
+**Cursor fixes.**  A walk over a cursor keeps the collection it started with when the write
+that replaces it stands in a callback the walk is handed
+(`map(h as iterator<P>, |p| { h = other(); … })` read the released collection).
+`v = [for y in v as iterator<integer> { y + 1 }]` inside a loop no longer answers `[]` from
+its second turn.  `v[1..3].map(f)` and `v[1..3].filter(p)` answer a vector, as `map(v[1..3], f)`
+does.  A cursor over a vector of functions (`fs as iterator<fn(integer) -> integer>`)
+and any generic function over one read the function; the interpreter crashed and `--native`
+refused the program.  A cursor over a keyed collection inside an interface's default method
+compiles.  In a sandbox, a function that reaches an ungated standard-library generic
+(`map` over a generator) is admitted without `allow_libs = ["coroutine"]`, and an instance of
+a gated generic function is held to the gate.
+
 **A match capture keeps what it bound when the subject is written another way.**  In
 `match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing
 it to a function that replaces it, replacing the vector element a loop is on, or the consumer
@@ -825,6 +2077,12 @@ now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to
 base, set off four more errors; it now says once that a generic enum's variant has no type of its
 own and names the `match`.
 
+**A closure can keep a struct whose field is a closure over an outer value.**  With
+`g = fn() -> integer { w = W { f: fn() -> integer { o.n } }; w.f() }`, a second write of the field
+inside `g`, or another function that writes it, stopped the program with "a store was freed twice".
+A closure kept there may also call an outer closure whose name another writer of the field uses for
+a value of its own; the compiler refused that.
+
 **A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
 match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,
 every arm a new variant over its own calls, answered right but left one store behind per child
@@ -910,6 +2168,71 @@ made, so a deep recursion grew in memory.
 
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
+
+**An arm that returns on every path leaves the other arms alone.**  In
+`cost = match kind { 1 => { if member { return 5; } else { return 6; } }, _ => 7 + kind }` the
+interpreter answered null for every other `kind`; a compiled program was right.  A record handed
+back straight from such a `match` was right in 2026.12.0, every other form was wrong there too.
+
+**A loop's item keeps its value when the body replaces the record it came from.**  In
+`for k in x.sub { x = y; s += "{k.n} "; }`, where `x.sub` holds more records of the type of `x`,
+the write to `x` released the record `k` lies in, so `k.n` answered another record's value in that
+round.  2026.12.0 was right.  `k` now keeps its value to the end of the round.
+
+**Two closures over one local that was bound twice may each be returned.**  In `k = lf(7); k = lf(i);
+g = fn() { k.n }; if c { return g; } return fn() { k.n }`, the closure that stayed released the record
+the returned one reads, which then answered another record's value.  It passes the record on now.
+
+**A loop over a field of a nullable local keeps the collection it walks.**  In
+`for k in x!.sub { x = mk(50); s += "{k.n} "; }`, with `x: K?`, the loop went on over the new value
+of `x`, so the first round was right and the next ones read the other record's elements.
+2026.12.0 was right.  The loop now goes on over the collection it started with, as
+`for k in x.sub` does.
+
+**A loop keeps the collection it walks, whatever names the record that holds it.**  When the body
+gave that record a new value, a loop over a field went on in the new collection if the record was a
+member of a tuple (`for k in t.0.sub { t.0 = mk(50); … }`), was read through `x?`, was bound by a
+pattern (`if x is Nd { ts } { for k in ts { x = k; … } }`), was reached through a `&` link of such a
+place, or was the item of an outer loop.  The loop now goes on over the collection it started with.
+
+**A returned closure keeps a value that was bound a second time through `!` or `??`.**  In
+`k = lf(7); k = b.o!; return fn() { k.n }`, and with `b[0]!`, `h[3]!.l!`, `t.0.o ?? d` or `mk().o!`,
+the function released the record the closure still reads, so the closure answered another
+record's value.  The closure now takes the record along.
+
+**A closure in a function called `u` runs like any other.**  In a function called `u`, or with a
+name starting with `u_`, a closure over a variable that was given a second value stopped the
+program ("a store was freed twice") or leaked one value.  Any other name was right.
+
+**A value answered by a function that was handed a `&` parameter keeps its value.**  With
+`fn rd(f: &H) { cur = first(f); f.a = []; … }`, where `first` answers an element of `f` or a new
+record, an interpreted program read the element after it was gone: it answered the new value, or
+stopped on freed memory.  `cur` is now a copy, as it was in a compiled program.
+
+**A returned value bound again to another variant holds that variant's fields.**  A function that
+built `x = V { n: 1 }`, then `x = I { c: …, t: …, f: … }` or `x = make()`, and returned `x`, could
+answer `null` or a wrong child for fields it had just written, or stop.  It is how a tree is built
+over several steps (#3076).
+
+**A write into a nullable field of a loop variable reaches the element, whatever is written.**  In
+`for k in x.m { k.o = f(1); }` the value was lost when it came from a call or was `null`; a literal
+arrived (#3070).
+
+**A returned closure keeps what the closure inside it captured.**  With `f` bound to one closure over
+`v`, and to another in a branch, `return fn() { f() + 1 }` could read `v` after it was released: a wrong
+answer, or a stop (#3073).
+
+**A closure over `k = part(x)` changes `k` only, also where a `??` read `k` first.**  With
+`y = k.o ?? k.f` before the closure, the program stopped ("a store was freed twice").
+
+**A closure over a variable whose name ends in `__exit` runs like any other.**  It stopped the
+program ("a store was freed twice") where the closure stands in a struct field, or where the
+variable came from a pattern.
+
+**A hash gives back the room of the rows it lost.**  A `hash` that held 20,000 rows and lost all but 100 kept
+the table of 20,000, and every walk over it read that whole table.  The next row added now makes the table
+again at the size of what is left, and `store_reclaim` can then return the memory.  A hash whose rows come and
+go keeps its size, where its table used to double each time it filled up with removed rows (#3116).
 
 ## 2026-12
 

@@ -129,7 +129,11 @@ owns their *operations + order*).
                 wherever an expression stands — an argument, a field's value, a return, a
                 tuple member, the operand of a postfix (`(a + b).len()`, `(a + b)[i]`) — and
                 neither operand is changed.  An operand literal written in a field's
-                destination (`S { v: [1] + b }`) is that destination's first part.
+                destination (`S { v: [1] + b }`) is that destination's first part.  Both
+                operands hold one τ: elements are copied as they are, so two kinds are refused
+                by name, and so are a `S?` and a `S` and two integer widths.  A literal on the
+                right is read as elements of the left operand's τ, wherever the sum stands
+                (`tests/scripts/a-sum-of-vectors-is-of-one-element-type.loft`).
   (Col-Len)     c.len()                        element count; O(1) (verified O(1) for spatial).
                 An ABSENT collection counts 0 at every kind — a `<kind>?` handed to `len` is
                 `(N-Store)`'s store (a warning), and 0 is the one value @C80 leaves it.
@@ -581,10 +585,14 @@ loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-
   (Col-Inline)  (@C105, @C152) a hash whose element type T is ADMITTED keeps its entries IN the
                 bucket table's record, in insertion order, each bucket naming its entry by the
                 insertion number beside its tag (S-Inline): a probe and the entry it answers
-                share the record, and an empty bucket holds no entry space.  An entry MOVES only when the table grows (a keyed add, which
-                ends every view already — binding.md B-Disturb) and when a store is loaded or
-                compacted; a removal leaves a tombstone, so a walk that removes as it goes sees
-                no entry move.  T is admitted when its entries are the table's own: no
+                share the record, and an empty bucket holds no entry space.  An entry MOVES only when the table is made again at a keyed
+                add, which ends every view already (binding.md B-Disturb), and when a store is
+                loaded or compacted; a removal leaves a tombstone, so a walk that removes as it
+                goes sees no entry move.  The add makes the table again when its entry area is
+                full, and when it is far too large for what was left in it: more than eight
+                tombstones per live entry, and one or more per eight buckets.  The new table has
+                four buckets per live entry: a full one doubles, one that lost most of its rows
+                shrinks, and one whose rows come and go keeps its size.  T is admitted when its entries are the table's own: no
                 `reference<T>` field in the program (heap.md H-LongRef: nothing stored names an
                 entry) and no other collection sharing T's records (Col-Group) — the type's
                 `linked` fact, decided when the program's types are finished.  A record handed
@@ -628,7 +636,8 @@ growth step on append and on insert, exact reservations, a smaller reservation k
                 (loft#1385).  Every member dense, or every member nullable, is one set.
                 A COPY of the struct is a group of its own: a member that is a VIEW starts
                 empty in the copy and indexes the copy's records, so a write through one copy
-                never reaches the other.
+                never reaches the other.  Every member of the copy holds what that member of
+                the source held, a vector its elements in their order.
                 Membership is the whole SET, not a pair: *at least one of THEM* is a question
                 about every collection over that element type in the struct, and the second
                 sentence settles the rest by being applied twice — if a and h are one record
@@ -699,13 +708,12 @@ plausible number rather than as a zero.
 Confirmed independently from a second checkout: 779 of that build's index entries are
 path-shaped link targets, matching the after-count exactly from a tree built before the fix.
 
-⚠ **Not settled by this rule: which member HOLDS the records.**  The first-declared member is
-the holder and the rest are views.  loft#1158 predicted that a keyed-first group would need the
-vector made holder regardless of order; measured, it does not — all four write routes
-(element-wise `+=`, whole vector value, keyed literal, keyed `+=`) read back complete through
-both members in both orders, on both backends, under `LOFT_STRICT_STORES=1`, with no holder
-machinery touched.  The holder choice is not observable through the rule, so the rule does not
-name one.
+**The member that OWNS the records is the group's first vector, wherever it is declared**
+(`Stores::mark_group_views`); a group without a vector is owned by its first keyed member.  The
+rule decides it: a copy of the struct copies the owner and indexes the views over it, and only a
+vector holds every record, in the order they came — a keyed member has its own order and has let
+go of a displaced one (`Col-Group-Dup`).  Which member the group is WRITTEN through is another
+question, and is the first declared one ([formatting.md](formatting.md)).
 
 *"By any write route"* is the clause the binding spellings broke and now hold to: a write
 through a variant's `match` / `is` payload binding is resolved back to the field it projects,

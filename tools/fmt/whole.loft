@@ -708,7 +708,7 @@ fn render_stmts(kids: vector<Node>, a: integer, b: integer, indent: integer) -> 
   s
 }
 
-fn format(src: text) -> text {
+pub fn format(src: text) -> text {
   nodes = parse(lex(src));
   body = render_stmts(nodes, 0, len(nodes), 0);
   // canonical files end with exactly one trailing newline (render_stmts emits none);

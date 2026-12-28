@@ -284,15 +284,19 @@ impl Parser {
         }
     }
 
+    /// The type a pending reflection asks of, carried in the body: an empty block whose result
+    /// it is, so the substitution makes it the instance's and a header renumbers it.
+    pub(super) fn pending_type(tp: &Type) -> Value {
+        v_block(Vec::new(), tp.without_deps(), Self::TV_TYPE)
+    }
+
     /// `@FR-G-Mono` — the value `type_name(tp)` lowers to: its display name, or a pending marker
     /// resolved per monomorph when `tp` mentions a type variable.
     pub(super) fn type_name_value(&mut self, tp: &Type) -> Value {
         if self.data.mentions_type_var(tp) {
-            let idx = self.pending_reflect_types.len();
-            self.pending_reflect_types.push(tp.clone());
             return Value::Call(
                 0,
-                vec![Value::Int(Self::TYPE_NAME_PENDING), Value::Int(idx as i32)],
+                vec![Value::Int(Self::TYPE_NAME_PENDING), Self::pending_type(tp)],
             );
         }
         Value::Text(self.data.display_type_name(tp))

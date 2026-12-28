@@ -397,8 +397,8 @@ skipping any invariant:
      runs it uncontended after the main pass finishes (CI runs it in the isolated `viewer-smoke` job).
    - A `tests/scripts/*.loft` guard in `changed_filter` selects `wrap` and `native` without
      pulling in `ir_schema_roundtrip` (`HEAVY_BINARIES`), and `--changed` carries the same
-     `ci_test_filter.py nightly` (`not test(/(^|::)rust_writer::/)`) and dedicated-step stdlib
-     round-trip exclusions as `curated_filter`.
+     `ci_test_filter.py nightly` (`not test(/(^|::)rust_writer::/)`) exclusion as
+     `curated_filter`.
    - A `selfhost/*` path in `changed_filter` selects `selfhost`, `crt_bodies`, and `doc_hygiene`,
      and `subject:*` / `changed:*` runs skip building crate-internal `--lib` unit tests since
      those filtersets target `tests/*.rs` integration binaries only.

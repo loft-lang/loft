@@ -1666,6 +1666,11 @@ fn emit_broken_links_array(links: vector<LinkRef>) -> integer {
 }
 
 fn main() {
+    if file(".git").format == Format.NotExists {
+        eprintln("indexer: start it in the root of a git repository; it reads the files git carries there");
+        exit(2);
+    }
+
     // Optional per-phase timing.  Set LOFT_INDEX_PROFILE=1 to
     // print microsecond deltas for each major phase to stderr.
     // Default off — keeps `make index`'s stderr clean.

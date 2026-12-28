@@ -95,7 +95,9 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
     return;
   }
   if rb.arm == "R1" {
-    if stash {
+    captured_call = !rb.owned_ref && !rb.witnessed && !rb.buffer_kept && !rb.s1 && !rb.reads_v && !rb.new_record
+      && binds::captured_call_bind(g.b, g.defs, g.b.data.definitions[g.d]!.variables, v, value);
+    if stash || captured_call {
       bgen::init_slot(g, v, "OpInitRefSentinel");
     }
     bgen::join_bind(g, v, value, rb.rec, rb.base, false);
@@ -153,7 +155,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
   };
   // `bind_lowering::vector_null_mints_at`: a null written to a vector that owns its store, or to
   // a lazy buffer, is a fresh store, at its first init and after (`@FR-O-Buffer`, loft#2919).
-  f = bgen::def_of(g, g.d).variables;
+  f = g.b.data.definitions[g.d]!.variables;
   owns = !(own::is_skip_free(f, v) || binds::is_inline_ref(f, v));
   if null_value && (var.lazy_buffer || owns) && owned_vector {
     bgen::owned_vector_store(g, v);
@@ -311,7 +313,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     return;
   }
   collection = op == "OpSetStackRef";
-  owned_writeback = collection && (own::ownership_of(g.b, g.ops, g.d, value) is Owned);
+  owned_writeback = collection && (own::ownership_of_with(g.b, g.ops, g.d, value, g.defs) is Owned);
   releases = binds::link_write_releases(f, v);
   iter_displaces = (tp is TyIterator) && releases;
   displaces = (owned_writeback || own::heap_def_nr(tp) != null) && releases;

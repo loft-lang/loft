@@ -826,7 +826,8 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  `size(h)` reports the representation, so it answers the reserved
                  table (@C150).
                  THE TEXT CLAUSE: a loop the gate declines only for its TEXT SETS —
-                 a text field or element assigned (`OpSetText`, `OpSetTextReplace`),
+                 a text field or element assigned (`OpSetText`, `OpSetTextReplace`,
+                 `OpSetTextAppend`),
                  its target and value still judged as any operand — holds its
                  headers all the same: a text set claims the new text's record and
                  frees the old one, which changes no vector's record or length.  It
@@ -1245,13 +1246,16 @@ now.  Cell r1, pin `a_mint_left_on_its_templates_is_still_a_growth`.
 
 **The counter clause.**  In `for i in 0..len(v)` — the range's end read from `v`'s length in
 the statement before the loop, its counter seeded at the start, the body assigning no counter —
-with `v` held for the loop, so its length is fixed there, every counter value lies in
+with `v` held for the loop and its length fixed there, every counter value lies in
 `[0, len(v))`, and an element read or field read of `v` at a counter takes no index test:
 `loft_vh_at_ref`, `loft_vh_at_int`, `loft_vh_at_float`, `loft_vh_at_addr`, each proving the
 index under `LOFT_VERIFY`.  An element WRITE of `v` at the counter takes no index test either: the same proof
 covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_put_float`,
 `loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
-guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  A read or
+guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  Held is not
+fixed: a header taken again after a statement of the loop that hands `v` out ((R-Refresh)) says
+the length changed, for a callee may remove as well as grow, and every access keeps its test
+(`FnWriter::length_fixed`, which the split clause asks too).  A read or
 write of ANOTHER held vector at the same counter keeps its test,
 since nothing ties the counter to that vector's length — except in the stretch the split clause
 below proves.  zttext `locate` with the field clause
@@ -3416,7 +3420,9 @@ in `Output::output_set`, the guard in the `Loop` arm of `Output::output_code_inn
                  the literal prefix, every literal and every hole appended to it, and
                  the work text appended to x — is the same appends made to x directly,
                  in order, PROVIDED no hole reads x (`x += "{x}!"` reads the text as it
-                 stood before the statement, which only the work text gives it) and
+                 stood before the statement, which only the work text gives it), x is
+                 not one that may be absent (a `text?`: an absent text stays absent, and
+                 only the append of the whole value asks) and
                  every part is a write of the format family on the work text (an
                  append of a text or a character, a formatted number, text or record).
                  A `for` hole, a part naming the work text anywhere but as its
@@ -4474,7 +4480,8 @@ whole program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/
                  view — a write, an append, a removal, a whole copy into a local that
                  borrows nothing, a field, an argument, a return, a tuple, a capture;
                  a buffer handed to two calls; a result local bound twice or
-                 nullable; a function answering a text, whose text buffer is numbered
+                 nullable; a τ that owns a droppable, whose hooks run where `x`'s
+                 scope ends (H-Drop), which no release of the caller's buffer does; a function answering a text, whose text buffer is numbered
                  after the ref; and every function the rule's own list declines.
 ```
 
@@ -5170,7 +5177,11 @@ ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-Work
                  result is answered as it is — where the parser renamed the answered local
                  onto the buffer, the local is split off and the copy into the buffer
                  (`materialized_view_return`) becomes the answer of the local.  Each result's
-                 one bind adopts the callee's record (`deferred_first_bind`).  Decided on the
+                 one bind adopts the callee's record (`deferred_first_bind`).  A tail self-call
+                 `(R-TailSelf)` goes with the others to the store body, which is the one that
+                 loops: its buffer is the same on every pass, and a result the jump drops is
+                 released as a record; the one-body form hands a call the store of an earlier
+                 result, which a jump would lose, so it declines such a function.  Decided on the
                  function's own settled IR, its frame laid out again
                  (`host_result::rewrite_program`).  22_expr `expr_simplify` 11.7× → 1.04× Rust;
                  `LOFT_NO_HOST_RESULT=1`; guards `…/R-HostStore/a-result-built-in-its-hosts-store-is-adopted-and-released-once.loft`,
@@ -6756,7 +6767,8 @@ planted defects named in its header; the fused hot operators' own guard is
                   loop whenever the main run's would (`State::worker_lean_ok`: no debugger,
                   no per-op instrument armed), with `#hot` operators inline as there.  A
                   worker's stop flag ends ITS loop only; a fault a worker raised is reported
-                  by the main loop, not taken over by another worker.  The definition a
+                  by the main loop, not taken over by another worker.  A worker that asks for
+                  a frame (`yield_frame`) goes on with its element.  The definition a
                   worker enters is found once per function position (`State::worker_d_nr`),
                   not by scanning every definition for each element.
 ```
@@ -6764,8 +6776,11 @@ planted defects named in its header; the fused hot operators' own guard is
 **In words.** Site: the interpreter's worker entry.  Allowed because a worker frame
 executes the same bytecode as the main run, and the lean loop differs from the checked one only
 in the per-op instruments it leaves out — which `worker_lean_ok` requires to be off.  The stop
-path is the one place they differ: the main loop also takes over a fault some worker set, so the
-worker instantiation leaves that test out (`lean_stop(true)`).  The remembered definition is
+path is the one place they differ: the main run hands a frame to the host and is resumed, and
+nothing resumes a worker, so the worker's loop leaves that test out (`lean_stop(true)`).  The two
+are separate instantiations for a second reason: a browser compiles the loop on the operators it
+has seen called and drops that code for every thread when another one turns up, and the main run
+and a worker see different ones.  The remembered definition is
 reset wherever `fn_positions` is rebuilt.  Effect on a one-thread `par` over a 1000-element
 vector: 306 → 175 ms, the same as the loop without `par`; four threads 92 → 49 ms.
 `LOFT_NO_WORKER_LEAN=1` runs a worker on the checked loop.  Guard
@@ -7096,7 +7111,8 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  value on the jump's path, so nothing of it is released there.  A result held
                  in a store is DELIVERED as the call would deliver it: through the place the
                  scope pass hands to the `return` — the `&text` buffer, the return buffer,
-                 the `__ret_N` temporary, the join's two-step `tmp = E; x = tmp` — which the
+                 the `__ret_N` temporary, the join's two-step `tmp = E; x = tmp`, where `x`
+                 may be the author's own text local that a `return x` made the buffer — which the
                  final arm writes, while the jump's path writes nothing (a `Set` on such a
                  place would release what it holds).  An ORDINARY CALL, with
                  `warning[tail-call-not-jumped]` (@C155) at the call — and for a generic at
@@ -7109,7 +7125,9 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  copy the jump cannot hand on (a tuple's, which brings its own backings), a
                  `&` local, a result of
                  another kind (a tuple holding a tuple or a closure, a closure), a
-                 generator, a `parallel` block or a closure in the body.  It is never left a call silently.  A self-call whose value is
+                 generator, a `parallel` block or a closure in the body.  It is never left a call silently: a
+                 lowered body the jump cannot read keeps the call with the same warning, at
+                 the function.  A self-call whose value is
                  bound to a local before it is returned (`r = f(…); r`) is not in tail
                  position: a call.  Two readers of a body learn the loop: `(O-Oracle)` reads
                  the jump's pointer writes as definitions (a parameter swapped there is one
@@ -7558,9 +7576,10 @@ Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-len
                  kept, and why.
 ```
 
-**In words.**  Each stage of a chain is its own loop over a fresh vector (`@FR-I-Map`,
-`@FR-I-Filter`, `@FR-I-Reduce`, `@FR-I-Comp`); the vector between two stages exists only to
-hand elements from one loop to the next.  The rule removes that hand-over and nothing else:
+**In words.**  A comprehension walked at once by a `for`, a fold or a called walker is its
+own loop over a fresh vector (`@FR-I-Comp`, `@FR-I-Reduce`); that vector exists only to hand
+elements from one loop to the next.  A chain of `map` and `filter` is one walk by its own
+rule (`@FR-I-Map`, `@FR-I-Filter`) and leaves no vector here to remove.  The rule removes that hand-over and nothing else:
 the producer's turns, the walk's body and their effects stay what they were, in an order no
 local walk can tell apart.  Site: `opt::stream::rewrite_program`, after the constructor
 literals and before `(R-ForwardWalk)`, bottom-up so a chain fuses stage by stage; it lays out
@@ -7589,6 +7608,10 @@ fused and kept.
                  the loop that walks it; here the same statements run in the same order, in
                  one frame.  The arguments are bound to fresh locals where `G` was made, in
                  their order.
+                 SCOPE.  The loop's body at the `yield` stands in a block of the LOOP's own
+                 scope: its locals were declared in that scope and end with that block, once
+                 for each item, as they ended with each turn of the loop (`(B-Scope)`).  The
+                 generator's own blocks and locals take the scope the loop stood in.
                  The CALLEE is admitted when what it holds needs no release: it is a loft
                  function (the chain may name one twice, `filter(filter(c, f), g)`); its
                  parameters are numbers, functions and cursors; it yields a number, at ONE
@@ -7598,6 +7621,16 @@ fused and kept.
                  a parallel or raw statement.  Its `return` is the end of the walk.
                  A FUNCTION parameter whose argument is a function by number, and which the
                  callee only calls, is called directly; any other is bound as a value.
+                 CAPTURE.  So is one whose argument is a closure made in place (`|x| { x *
+                 2 + k }`) that captured VALUES alone — numbers and texts, each a copy
+                 in its record: the closure is bound where `G` was made, as any function
+                 value is, so its record lives as every closure's does, and each call
+                 through the parameter calls its function by number with that record.
+                 Such a call reaches no vector the loop walks and no record it reads.  A
+                 record, a vector, or a variable the callback changes is captured as a
+                 reference; what a write through one reaches is no fact of the call, so
+                 that closure stays a function value, whose every call counts as
+                 writing.  Switch `LOFT_NO_GEN_CAPTURE=1` for this clause alone.
                  A CURSOR parameter the callee walks in one loop outside every other loop,
                  and names nowhere else but its release, whose argument is itself an
                  admitted generator call, is inlined the same way: a chain becomes one
@@ -7634,31 +7667,57 @@ fused and kept.
                  the cursor binds — IS that variable.  A TEXT item is then the value the
                  walk read at its step, as in a `for` the program wrote, where the
                  receiver reads it only as a text value (`(R-TextBorrow)`'s question).  A
-                 RECORD item is then a view, where (1) the receiver only reads it — a
-                 field read, through inline sub-records, or an argument to a loft
-                 function that writes nothing through that parameter and answers a number
-                 or nothing — and (2) nothing a turn runs, in that receiver or in any
-                 receiver around it, can change, move or free a record of the item's
-                 type: every operation there whose heap operand's TYPE can reach it only
-                 reads, and every loft function handed such an operand writes nothing
-                 through it; a call through a function value and a `yield` count as
-                 writing.  (2) is asked for a vector of records whatever the generator
-                 yields: its own walk views each element.  A site that fails keeps its
-                 copy, and with it the generator.
+                 text that is no such element — one the generator builds (`yield f(x)`),
+                 or one the receiver does more with than read — is bound at the `yield`
+                 as a number is: the receiver's variable owns the copy `(G-Own)` places.
+                 A RECORD item is then a view, where (1) the receiver only reads it — a
+                 field read, through inline sub-records; the SOURCE of a copy (`keep +=
+                 [r]`, the element a comprehension builds from it); the bind, once, of a
+                 second name for it (`_comp = { r }`), of which the same is asked; or an
+                 argument to a loft function that writes nothing through that parameter
+                 and answers a number, a text or nothing (a text is at most the value of
+                 a text field, which a field read answers too) — and (2) nothing a turn
+                 runs, in that receiver or in any receiver around it, can change, move
+                 or free a record of the item's type: every operation there whose heap
+                 operand's TYPE can reach it only reads, and every loft function handed
+                 such an operand writes nothing through it; a call through a function
+                 value and a `yield` count as writing.  One operand is not judged by its
+                 type: a place an OPERATION of the consumer's own frame writes in a
+                 store of ANOTHER OWNER — a local, or a field read rooted at one, whose
+                 every dependency ends at a local that owns its store, none at a walked
+                 vector, at anything one depends on, at the item or at a parameter.  Two
+                 owners an activation holds never share a store (`(R-CopyView)`'s walk
+                 clause), so that write cannot reach the walked vector: a chain
+                 COLLECTED into a vector (`k = v.filter(p)`, `d.kept = d.rows.filter(p)`,
+                 `v += v.filter(p)`: each builds a fresh vector first) reads every
+                 element where `v` holds it and copies it once.  The function's own
+                 VECTOR result buffer is such a place too, though it is a parameter:
+                 a caller never hands a buffer one of the call's other arguments
+                 reaches (`(O-Buffer)`), so a chain that IS the function's result
+                 (`fn odd(v: vector<P>) -> vector<P> { v.filter(p) }`) reads `v` in
+                 place as well.  A record buffer is not: it may be the record a
+                 by-value parameter names (`(H-CopySelf)`).  (2) is asked for a
+                 vector of records whatever the generator yields: its own walk views
+                 each element.  A site that fails keeps its copy, and with it the
+                 generator.
+                 A call through a function parameter, made by number, hands over the
+                 text buffers its target declares; the call through the value handed
+                 over those of the widest function of its signature.
                  JUMPS.  A `break` of the consuming loop leaves the generator's loops and
                  the rest of its body; a `continue` ends the turn at the `yield`; a jump to
                  a loop around the site, and a `return`, leave as they did.  Nothing the
                  generator held is skipped by them: an admitted callee holds no store.
                  Anything else keeps the generator.
                  Switch `LOFT_NO_GEN_INLINE=1`; `LOFT_TRACE_GEN_INLINE=1` names each site
-                 inlined or kept, and why.
+                 inlined or kept, and why, and each callback called with its record.
 ```
 
 **In words.**  A step of a generator is a call through the generator table: its frame is
 loaded, run to the next `yield` and saved (`@FR-G-Next`).  Where one loop is the generator's
 whole life, none of that can be observed, and the generator is the loop it describes.  The
 standard library's `map` and `filter` over a cursor (`@FR-I-Map`, `@FR-I-Filter`) are such
-generators, so a lazy chain over a generator of numbers is one loop that builds nothing.
+generators, so a chain — over a generator, or over a vector, whose `map` and `filter` are
+those generators over its cursor — is one loop that builds nothing between its stages.
 Site: `gen_inline::rewrite_program`, after `(R-Stream)`; it lays out the frame of each
 function it changes again.  The vector clause is `rewrite_program_early`, in the parser's
 `after_pass2` between the isolation of replaced sources and the walk decision: the standard
@@ -7669,8 +7728,8 @@ of texts: `for r in filter(ps as iterator<P>, keep) { total += r.b }` reads each
 `ps` holds it, as `for r in ps { if keep(r) { total += r.b } }` does, and the trace says of a
 site that keeps its copy which condition it failed (`copies its item: …`).  Not reached yet:
 a generator that holds a store of its own (a text or a vector local), a vector argument that
-is a literal or an element read, a generator that yields at two statements, an item
-the generator builds (`map` to a record or a text), and a record site that fails the view
+is a literal or an element read, a generator that yields at two statements, a record
+the generator builds (`map` to a record), and a record site that fails the view
 clause, which stays a generator where it could be the loop with its copy.  Guards
 `tests/coroutine_inline.rs`, `tests/coroutine_vector.rs`, `tests/coroutine_view.rs` and
 `tests/coroutine_call.rs`: every
@@ -7719,7 +7778,10 @@ and removes, and the trace names exactly the cursors that note nothing.
                    there before it is set.  A set kills, any other mention reads, an `if`
                    joins its arms, a loop runs to a fixed point, a jump takes the set of its
                    target; a node the walk cannot order reads every variable it names, and a
-                   `yield` inside one keeps every write;
+                   `yield` inside one keeps every write.  An operand that suspends is
+                   written ahead of its call, so the operands BEFORE it are read after its
+                   `yield` and are live across it (`x += { yield i; 5 }` reads `x` on the
+                   resume; `f(i, { yield i; 7 })` reads `i` there);
                  - a CURSOR or FUNCTION parameter the body only steps, tests, calls and
                    releases keeps the value the frame was made with, so it is not written —
                    unless a `yield` can follow its release, which would leave the field
@@ -7735,7 +7797,8 @@ and removes, and the trace names exactly the cursors that note nothing.
 usually one or two numbers.  The standard library's `map` and `filter` over a cursor change
 nothing a later step reads, and write nothing at their `yield`.  Site: `c::body::gen_live`
 decides, `FnWriter::write_gen` writes.  The interpreter keeps a frame as the bytes of its
-stack span and moves them whole.  Guard `tests/coroutine_step.rs`.
+stack span and moves them whole.  Guards `tests/coroutine_step.rs` and
+`g_next_an_operand_before_a_suspending_operand_is_kept` in `tests/coroutine_matrix.rs`.
 
 ### A for over a cursor steps and tests it in one call
 
@@ -8459,7 +8522,9 @@ of S could tell: by reading dst — which it does only through its length, serve
 the growth — or by never reaching the append, which no statement of S can.  The rewritten
 append is (R-AppendTwin)'s shape, so on native f builds its result after dst's elements, and
 neither k's buffer nor the copy exists; the interpreter makes the same calls in the same order
-with one local fewer.  cbor's `encode_map` encodes each key into k, records its offset and
+with one local fewer.  k's type stops naming the call's buffer, so where the elements run a drop
+hook no release asks k (guard `loft-suite/rules/rewrites/R-BoundAppend/3098-a-bound-call-whose-elements-have-a-drop-hook-is-appended.loft`).
+cbor's `encode_map` encodes each key into k, records its offset and
 length, and appends it: `encode` 7.04 → 5.78 ms native (−17.9 %, the hand-written form exactly),
 hash unchanged.  `LOFT_NO_BOUND_APPEND=1` keeps the bind and the copy;
 `LOFT_TRACE_BOUND_APPEND=1` names each append moved.  Site: `src/bound_append.rs`, in the scope

@@ -18,6 +18,7 @@ use el_expressions;
 use el_ex_base;
 use el_buffers;
 use own;
+use per_file;
 use el_ex_text_return;
 use el_ex_substitute;
 
@@ -28,31 +29,55 @@ pub fn promote_text_returns(e: el::El) {
   // (A generic instance whose text answer took a hidden buffer while it was filled: its
   // callers were built against the shorter signature.)
   if len(e.tret_instances) > 0 {
-    patch_callers(e, e.tret_instances, true);
+    _callers = patch_callers(e, e.tret_instances, true);
   }
+  // A function that answers a call to one just promoted now answers a text of its own frame: its
+  // callers are asked again, until nothing gains a buffer (loft#3144).
+  asked: vector<integer> = [for d in e.b.data.definitions { d#index }];
+  // (Each round gives at least one function its buffer, and a function takes one once.)
+  rounds = len(asked);
+  for round in 1..=rounds {
+    promote = to_promote(e, asked);
+    if len(promote) == 0 && !per_file::waits_for_late_text(e.placed) {
+      break;
+    }
+    for d in promote {
+      before = len(e.b.data.definitions[d]!.attributes);
+      borrows = el_types::deps(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid);
+      promote_def(e, d);
+      if len(e.b.data.definitions[d]!.attributes) > before {
+        e.placed.late_text += [per_file::LateText { d: d, round: round, attr: before, borrows: borrows, withheld: false, buffer: [], full: [] }];
+      }
+    }
+    // A function of another file that got its buffer in this round gets it back here, so its
+    // callers take it where the whole build's do.
+    asked = patch_callers(e, promote + per_file::give_late_text(e.b, e.placed, round));
+  }
+}
+
+// Which of `asked` answer a text of their own frame and can take a buffer for it: a function whose
+// address is taken keeps its signature, and only a body that is a block of statements can.
+fn to_promote(e: el::El, asked: vector<integer>) -> vector<integer> {
   flagged: vector<integer> = [];
-  for d in e.b.data.definitions {
-    if el::is_active_source(e, d.source) && d.def_type == el::DT_FUNCTION && own::text_return_orphan_risk(e.b, d#index) != "" {
-      flagged += [d#index];
+  for nr in asked {
+    d = e.b.data.definitions[nr]!;
+    if el::is_active_source(e, d.source) && d.def_type == el::DT_FUNCTION && has_statements(d) && own::text_return_orphan_risk(e.b, nr) != "" {
+      flagged += [nr];
     }
   }
   if len(flagged) == 0 {
-    return;
+    return flagged;
   }
   // (A `par` worker is no `FnRef` value: `targeted_tret_promotion` promotes it.)
   taken = el_buffers::address_taken(e, workers: false);
-  promote: vector<integer> = [];
-  for d in flagged {
-    if taken.contains(d) {
-      el::refuse(e, "a text answered by value from a function whose address is taken");
-      continue;
-    }
-    promote += [d];
+  [for d in flagged if !taken.contains(d) { d }]
+}
+
+fn has_statements(d: ir::Definition) -> boolean {
+  match d.code[0] ?? ir::NdNull {
+    NdBlock { block } => len(block[0]!.operators) > 0,
+    _ => false
   }
-  for d in promote {
-    promote_def(e, d);
-  }
-  patch_callers(e, promote);
 }
 
 // `promote_text_return_def` (Phase A): the answer of `d` written into a fresh `___tret_N` —
@@ -257,13 +282,18 @@ fn renumber_list(l: vector<ir::Node>, from: integer, to: integer) -> vector<ir::
 // `patch_tret_callers` (Phase B): every call of a promoted function that hands fewer arguments
 // than it now takes is given a fresh `__work_cN` buffer (`add_defaults`' `&text` arm), each new
 // buffer set empty at the head of the caller's body — never one already live in the call, which
-// would hand the callee the buffer holding its own argument (loft#671).
-fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = false) {
+// would hand the callee the buffer holding its own argument (loft#671).  Answers the callers.
+fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = false) -> vector<integer> {
+  callers: vector<integer> = [];
   for c in e.b.data.definitions {
     cd = c#index;
     body = c.code[0] ?? ir::NdNull;
     if el_ir::is_null(body) || !calls_short(e, body, promoted) {
       continue;
+    }
+    callers += [cd];
+    if c.def_type == el::DT_GENERIC && !after_decls && len([for tb in e.placed.templates_before if tb.d == cd { 1 }]) == 0 {
+      e.placed.templates_before += [per_file::TemplateBody { d: cd, code: c.code, variables: c.variables }];
     }
     vars = el_vars::load(c.variables);
     before = len(vars.vars);
@@ -293,6 +323,7 @@ fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = fa
     e.b.data.definitions[cd].code = [code];
     e.b.data.definitions[cd].variables = el_vars::stored(vars);
   }
+  callers
 }
 
 fn calls_short(e: el::El, n: ir::Node, promoted: vector<integer>) -> boolean {

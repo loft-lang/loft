@@ -1,0 +1,119 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 driver: Rust-free BearSSL + TLS/SSH static archive builder (@PLN203 C5)
+
+use loft_ir;
+use loft_cgen;
+use ir;
+use cgen_tls;
+use process;
+use lil_shim;
+
+fn archiver_program() -> text {
+  ar = env_variable("LOFT_AR") ?? (env_variable("AR") ?? "");
+  if ar != "" { ar } else { "ar" }
+}
+
+fn tls_jobs() -> integer {
+  raw = env_variable("LOFT_C_UNITS_JOBS") ?? "";
+  n = raw as integer ?? 0;
+  if n > 0 { n } else { 8 }
+}
+
+// Does `b` contain any definition that triggers `LOFT_NET` or `http_fetch` in C emission?
+pub fn bundle_uses_tls(b: ir::Bundle) -> boolean {
+  for d in b.data.definitions {
+    n = d.name;
+    if n == "n_store_load_url" || n == "n_store_load_url_trusted" || n == "n_store_bind_lazy" || d.native == "loft_kernel_http_fetch" || d.native == "loft_pg_load_keys" {
+      return true;
+    }
+  }
+  false
+}
+
+// Stage the BearSSL + TLS/SSH sources from `runtime_dir` and build `libloft_tls.a` if not yet cached.
+pub fn ensure_archive(runtime_dir: text, cc_in: text, err: &text) -> text {
+  dir = cgen_tls::stage_sources(runtime_dir, err);
+  if err != "" || dir == "" {
+    return "";
+  }
+  archive = cgen_tls::archive_path_in(dir);
+  if exists(archive) {
+    return archive;
+  }
+  cc = if cc_in != "" { cc_in } else { env_variable("LOFT_CC") ?? (env_variable("CC") ?? "cc") };
+  ar_prog = archiver_program();
+  tag = "{now()}_{ticks()}";
+  stage = "{dir}/.stage-a.{tag}";
+  if !mkdir_all(stage).ok() && !exists(stage) {
+    err = "cannot create {stage}";
+    return "";
+  }
+  w32 = (env_variable("LOFT_WIDTH") ?? "") == "32";
+  sources = cgen_tls::compiled_sources();
+  objs: vector<text> = [];
+  cmds: vector<process::Command> = [];
+  for i in 0..len(sources) {
+    src = "{dir}/{sources[i]!}";
+    obj = "{stage}/{i}.o";
+    objs += [obj];
+    cargs: vector<text> = ["-std=c11", "-O2", "-fPIC", "-w", "-I{dir}"];
+    if w32 {
+      cargs += ["-DLOFT_WIDTH32"];
+    }
+    cargs += ["-c", src, "-o", obj];
+    cmds += [lil_shim::command(cc, cargs)];
+  }
+  batch = tls_jobs();
+  at = 0;
+  failed_msg = "";
+  #decreases len(cmds) - at
+  while at < len(cmds) && failed_msg == "" {
+    end = if at + batch < len(cmds) { at + batch } else { len(cmds) };
+    slice: vector<process::Command> = [for k in at..end { cmds[k]! }];
+    started: vector<process::Process> = [for c in slice { c.start() }];
+    for p in started {
+      if !p.wait(120000) {
+        p.stop();
+      }
+      if (p.code != 0 || p.error != "") && failed_msg == "" {
+        // What the compiler says of it is read from a run of its own.
+        r = slice[p#index]!.run(timeout: 120000);
+        if r.ok {
+          continue;
+        }
+        said = "{r.stdout}{r.stderr}".trim();
+        failed_msg = if said != "" { "did not compile.\n{said}" } else { "did not compile" };
+      }
+    }
+    at = end;
+  }
+  if failed_msg == "" {
+    staged_ar = "{stage}/libloft_tls.a";
+    ar_res = lil_shim::command(ar_prog, ["rcs", staged_ar] + objs).run(timeout: 60000);
+    if !ar_res.ok || !exists(staged_ar) {
+      said = "{ar_res.stdout}{ar_res.stderr}".trim();
+      failed_msg = if said != "" { "archiver failed: {said}" } else { "archiver `{ar_prog}` failed" };
+    } else if !move(staged_ar, archive).ok() && !exists(archive) {
+      failed_msg = "cannot move {staged_ar} to {archive}";
+    }
+  }
+  for o in objs {
+    _ = delete(o);
+  }
+  _ = delete("{stage}/libloft_tls.a");
+  _ = rmdir(stage);
+  if failed_msg != "" && !exists(archive) {
+    err = failed_msg;
+    return "";
+  }
+  archive
+}
+
+// Produce `Bundle.tls_lines` (`#define LOFT_HTTPS 1` + `/* link: ... */` or `LOFT_TLS_UNAVAILABLE`).
+pub fn unit_lines(runtime_dir: text, cc_in: text) -> text {
+  err = "";
+  ar = ensure_archive(runtime_dir, cc_in, err);
+  cgen_tls::unit_lines_from_build(ar, err)
+}

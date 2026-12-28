@@ -81,6 +81,11 @@ pub struct VecLink {
   pub b: integer
 }
 
+pub struct LoopLenBound {
+  pub lv: integer,
+  pub key: text
+}
+
 // A work ref and the syntax node it was minted at.
 pub struct RefSite {
   pub nr: integer,
@@ -151,7 +156,9 @@ pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
   pub scratch_var: integer = -1,
-  pub db_tp: integer = -1
+  pub db_tp: integer = -1,
+  // Is it an `index<T[…]>`, whose cursor is an internal record number?
+  pub index: boolean = false
 }
 
 // `Iterator::element_place` (`@FR-I-LoopNoAssign`, `@FR-B-Ref-Source`): the element loop
@@ -184,7 +191,10 @@ pub struct FnSources {
   pub named: vector<integer> = [],
   pub binds: integer = 0,
   pub plain: boolean = false,
-  pub unnamed: boolean = false
+  pub unnamed: boolean = false,
+  // The functions named or built, and whether the text does not say one: a call's answer, an element.
+  pub made: vector<integer> = [],
+  pub opaque: boolean = false
 }
 
 // A plain write of local `nr`: how often the local was read by then, and the token after it.
@@ -251,6 +261,10 @@ pub struct Vars {
   pub adopted: vector<integer>,
   // The visible parameters a mid-body `return` hands back as they are (`mid_return_param_deps`).
   pub mid_params: vector<integer>,
+  // The visible parameters a mid-body `return` of a vector borrows, by attribute, and those of
+  // them it hands back whole (`return w`).
+  pub mid_vec_params: vector<integer> = [],
+  pub mid_vec_whole: vector<integer> = [],
   // The `SIndex` node an assignment is about to bind, whose vector slice it lowers itself
   // (`materialize_iterator`); -1 for none.
   pub slice_node: integer = -1,
@@ -280,6 +294,9 @@ pub struct Vars {
   pub ref_sites: vector<RefSite>,
   // The syntax node being elaborated: where a work ref is minted (`lexer.at()` in Rust).
   pub site: integer = -1,
+  // Pass 1 alone: the body of the loop just read where it builds a closure, else empty.  The loop
+  // keeps it as its code, for the question whether two closures are built on one run (`@FR-L-CapOne`).
+  pub closure_loop: vector<ir::Node> = [],
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.
   pub capture_ok: boolean = false,
@@ -334,6 +351,9 @@ pub struct Vars {
   // first arm's syntax node: Rust's `vec_arm_handled`, a tail its ladder is never asked about.
   pub buffer_arms_at: vector<integer> = [],
   pub in_tuple_member: boolean = false,
+  // The value being read is the right side of a `+=`: an arm of it that answers a vector is
+  // appended where the arm stands (`scope_arm_binds`, `@FR-H-Move`).
+  pub appended_value: boolean = false,
   // `Variable::created_in_loop`: the variables made while any loop — a `for` or a `while` — was
   // open (`new_var`); the first pass's list is kept on `El` (`loop_made`) for the second.
   pub loop_made: vector<integer>,
@@ -341,6 +361,11 @@ pub struct Vars {
   pub loops_started: integer = 0,
   // The ordinals of the loops begun and not closed, and of each closed `for` by its variable.
   pub ord_stack: vector<LoopOrd>,
+  // The open loops, each by an id no other loop of this body has (`open_loops`): one per
+  // `active_loops` entry, given when something inside it first asks, and one per open `while`.
+  pub reach_ids: vector<integer> = [],
+  pub while_ids: vector<integer> = [],
+  pub reach_seq: integer = 0,
   // The ended binding the bind being read may split from per loop (loft#1145), or -1.
   pub loop_split_old: integer = -1,
   // …and the loop that binding was made in (its loop variable), read before this bind records it.
@@ -378,8 +403,12 @@ pub struct Vars {
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
+  pub loop_len_bounds: vector<LoopLenBound> = [],
   // The locals holding a count of a text's characters (`el_length::track_char_count`)
   pub char_count_locals: vector<integer> = [],
+  // Their mirror, the locals holding a byte offset into a text, a text loop's `#index` and
+  // `#after` among them
+  pub byte_offset_locals: vector<integer> = [],
   // The syntax node of the body being elaborated
   pub body: integer = -1,
   // `Function::loop_binds`: how many loops have bound each spelling, per pass
@@ -437,6 +466,12 @@ pub struct Vars {
   // through a local's field (one per appended literal), that local
   pub allocs: vector<integer>,
   pub viewed_argument: vector<integer> = [],
+  // The parameters an earlier statement of the second pass bound: a local renamed onto the
+  // return buffer that holds a value already (loft#3076).
+  pub buffer_bound: vector<integer> = [],
+  // On the first pass: the locals a bind may leave viewing a temporary of its statement
+  // (`el_ex_copy::note_temp_view`)
+  pub temp_viewed: vector<integer> = [],
   pub referenced_members_seen: vector<integer> = [],
   // `Function::mark_inline_ref`: the `__ref_p2_N` a projection out of a call result is bound
   // in, each set to null just before the statement that fills it
@@ -484,6 +519,10 @@ pub struct Vars {
   pub fcap_var: vector<integer>,
   // the cast being read is the left side of a `??`, which makes a narrowing one checked
   pub dn4_coalesce: boolean = false,
+  // loft#1593: pending `redundant-coalesce` notices cancelled if `guard_discharge` narrows them.
+  pub ncc_warn_var: vector<integer> = [],
+  pub ncc_warn_tp: vector<ir::TypeT> = [],
+  pub ncc_warn_diag: vector<integer> = [],
   // A `??`'s subject that is a text parse to an enum built nothing on the first pass: Rust's
   // first pass mints no holder for it.
   pub p1_no_holder: boolean = false,
@@ -508,6 +547,11 @@ pub struct Vars {
   // `match_cursor`: the cursor a cursor match's patterns advance — [cursor variable, its
   // struct, the `pos` attribute, the entry position's variable]; empty outside one.
   pub cursor: vector<integer> = [],
+  // `cursor_consumed`: the cursors an enclosing arm's pattern took a token of, while its body is
+  // read.
+  pub cursor_taken: vector<integer> = [],
+  // The value of the `x ?? return value` being read, -1 outside one: a void call may stand there.
+  pub exit_value: integer = -1,
   // The place a comprehension pushes into where it fills a FIELD (one node), else empty.
   pub comp_place: vector<ir::Node> = [],
   // A keyed write's collection root while its value is read (-1 outside one), and the field
@@ -567,6 +611,11 @@ pub struct Vars {
   // (`set_amp_link`'s place) — the field's syntax, by local.
   // The empty `[]` tail of a vector body with early returns, built into a store of its own.
   pub empty_tail: integer = -1,
+  // The place of a `place! op= e` being read (`@FR-E-Asgn-Discharge`), by syntax node: it is there.
+  pub present_place: integer = -1,
+  // The place the last scalar `place op= e` read and wrote, as read, and its type.
+  pub compound_place: ir::Node = ir::NdNull,
+  pub compound_type: ir::TypeT = ir::TyVoid,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the
@@ -693,8 +742,9 @@ pub struct Vars {
   // C23-R7 — `Function::made_loop_labels`: the loop variables' names the compiler minted (a
   // destructuring `for`'s `__destructure_t_<line>_<pos>`), so `loop_kind` gives them their kind.
   pub made_loop_labels: vector<text> = [],
-  // The receiver literal (`recv_literal`) is subscripted directly (`[..][i]`): no inline mark.
-  pub recv_subscripted: boolean = false,
+  // The receiver literal (`recv_literal`) is known as one before it is built — subscripted
+  // directly (`[..][i]`), or bound to a variable that has a type already: no inline mark.
+  pub recv_known: boolean = false,
   // A `__place_N` holding an element reached through an effectful index whose COLLECTION field
   // is written (`k[bump()].mpts += […]`): Rust's F2 hoist writes that field through
   // `OpGetField(place, off, tp)`, the port through the place itself.
@@ -710,6 +760,7 @@ pub struct Vars {
   pub lambda_hint: ir::TypeT = ir::TyVoid,
   // the local a `+` chain of vectors is bound to (`a = v + w` builds into it), or -1
   pub concat_dest: integer = -1,
+  pub append_dest: integer = -1,
   // The vector literal a bind's value chain starts with (`t = [..].map(f)`): Rust's first pass
   // builds it into the bound local, so its element temp is minted before its accumulator.
   pub recv_literal: integer = -1,
@@ -725,12 +776,17 @@ pub struct Vars {
   // `parse_var`'s `into` arm: the syntax node of a local bind's right-hand side read first,
   // into the destination — a text read there keeps its own type (-1: none)
   pub read_into: integer = -1,
+  // That node stands in parentheses a step reads a part of (`(x ?? d).sub[0]`): what they hold
+  // is no whole value of the destination, so it is not read into it.
+  pub reads_part: boolean = false,
   pub copy_into: integer = -1,
   // Parsing the value of a plain local's `=` (`Parser::in_bind_rhs`).
   pub bind_rhs: boolean = false,
   // The `??` being read is a bind's whole right side (`b = x ?? f()`): its join borrows nothing
   // there (`coalesce` strips the subject's read), so no call arm is homed.
   pub coalesce_is_bind: boolean = false,
+  // The token after the default of the `??` being built: where a default of another type is told
+  pub coalesce_past: integer = -1,
   // The leftmost syntax node of a record item a vector literal reads INTO its element, or -1.
   pub item_into: integer = -1,
   // The keyed locals a closure of this pass captured (`@FR-L-CapRebind`'s detach guard).
@@ -902,7 +958,7 @@ pub fn node_kind(made: boolean) -> NameKind {
 }
 
 // `Function::var`: the variable `name` names, or -1 (`u16::MAX`).
-pub fn var(v: Vars, name: text, kind: NameKind = NameKind::Spelled) -> integer {
+pub fn var(v: Vars, name: text, kind: NameKind = NameKind::Written) -> integer {
   find(v, name, kind)
 }
 
@@ -911,7 +967,7 @@ pub fn tp(v: Vars, nr: integer) -> ir::TypeT {
 }
 
 // `Function::new_var`: a fresh variable; the first variable of a spelling takes the name.
-pub fn new_var(v: Vars, name: text, tp: ir::TypeT, kind: NameKind = NameKind::Spelled) -> integer {
+pub fn new_var(v: Vars, name: text, tp: ir::TypeT, kind: NameKind = NameKind::Written) -> integer {
   nr = len(v.vars);
   if find(v, name, kind) < 0 {
     bind(v, name, kind, nr);
@@ -1040,7 +1096,7 @@ pub fn fresh_variable(name: text, tp: ir::TypeT) -> ir::Variable {
 
 // `Function::add_variable`: the variable `name` already names (its type settled when it was
 // still unknown), or a fresh one.
-pub fn add_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) -> integer {
+pub fn add_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Written) -> integer {
   nr = find(v, name, kind);
   if nr >= 0 {
     // A work ref's counter can name another site on each pass: there the second pass's type
@@ -1054,6 +1110,26 @@ pub fn add_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind
     return nr;
   }
   new_var(v, name, t, kind)
+}
+
+// The counter `{id}#index` of a loop, spelled as the program reads it.  A later loop of the same
+// name takes the same local over, so what an earlier one counted in ends here
+// (`byte_offset_locals`; a text walk says it again, `text_walk_counters`).
+pub fn index_variable(v: Vars, id: text, t: ir::TypeT) -> integer {
+  nr = add_variable(v, "{id}#index", t, loop_kind(v, id));
+  if v.byte_offset_locals.contains(nr) {
+    v.byte_offset_locals = [for b in v.byte_offset_locals if b != nr { b }];
+  }
+  nr
+}
+
+// A walk over a text counts in bytes: where its character starts, and where the next one does.
+pub fn text_walk_counters(v: Vars, index: integer, after: integer) {
+  for nr in [index, after] {
+    if !v.byte_offset_locals.contains(nr) {
+      v.byte_offset_locals += [nr];
+    }
+  }
 }
 
 pub fn become_argument(v: Vars, nr: integer) {
@@ -1155,6 +1231,28 @@ pub fn work_text(v: Vars) -> integer {
   v.work_text += 1;
   nr = add_variable(v, "__work_{v.work_text}", ir::TyText { dep: [] }, NameKind::Made);
   add_work_text(v, nr);
+  nr
+}
+
+// A text's own type, `text?` where it may be absent.
+pub fn text_as(absent: boolean) -> ir::TypeT {
+  if absent { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } }
+}
+
+// `Function::may_be_absent`: can `nr` hold an absent value — a `τ?`, a link to one, or the return
+// buffer a `text?` local became, whose type no longer says so (`nullable_buffer`)?
+pub fn may_be_absent(v: Vars, nr: integer) -> boolean {
+  el_types::link_nullable(tp(v, nr)) || v.vars[nr]!.nullable_buffer
+}
+
+// `Function::work_text_of`: `work_text` for a text built from what a PLACE holds: absent where the
+// place may be (`absent`), and typed so.  A write that is allowed only into a present text
+// (`@FR-R-FormatAppend`) reads the type.
+pub fn work_text_of(v: Vars, absent: boolean) -> integer {
+  nr = work_text(v);
+  if absent {
+    set_type(v, nr, text_as(true));
+  }
   nr
 }
 
@@ -1326,8 +1424,8 @@ pub fn mark_user_named(v: Vars, nr: integer, why: text) {
 
 // `Function::is_compiler_generated`: a local the parser made (`__ref_p2_1`, `_elm_1`), which the
 // program cannot name and so cannot read — its label starts with `_` (`@FR-B-Name`).
-// A value-struct parameter's shadow (`__tp_<name>` of a record type, `@FR-F-ParamValue`) is the
-// parameter's own variable, no temporary.
+// A value-struct or promoted text parameter's shadow (`__tp_<name>`, `@FR-F-ParamValue`, loft#1837)
+// is the parameter's own variable, no temporary.
 pub fn is_compiler_generated(v: Vars, nr: integer) -> boolean {
   label(v, nr).starts_with("_") && !(label(v, nr).starts_with("__tp_") && v.promoted_shadows.contains(nr) && el_types::base(tp(v, nr)) is TyReference)
 }
@@ -1411,9 +1509,9 @@ pub fn put_out_proofs(v: Vars, nr: integer, all: boolean) {
   if !all {
     return;
   }
-  for pv in v.proven {
-    if el_ir::mentions(pv.place, nr) > 0 {
-      pv.place = ir::NdNull;
+  for pvi in 0..len(v.proven) {
+    if el_ir::mentions(v.proven[pvi]!.place, nr) > 0 {
+      v.proven[pvi].place = ir::NdNull;
     }
   }
   for b in v.bounded {
@@ -1454,6 +1552,24 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       }
     },
     _ => {}
+  }
+  // loft#663: adopt a declared integer element width over an undeclared pass-1 width.
+  adopt_width = match cur {
+    TyVector { inner: ci } => match t {
+      TyVector { inner: ni } => match ci {
+        TyInteger { spec: cs } => match ni {
+          TyInteger { spec: ns } => cs.forced_size == 0 && ns.forced_size != 0,
+          _ => false
+        },
+        _ => false
+      },
+      _ => false
+    },
+    _ => false
+  };
+  if adopt_width {
+    set_type(v, nr, t);
+    return true;
   }
   if cur is TyUnknown && !(t is TyUnknown) {
     set_type(v, nr, t);
@@ -1701,6 +1817,9 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 // `Function::append(other)`: this table takes over the one a definition kept from the pass
 // before — its variables with their uses reset, and its names.
 pub fn take_over(v: Vars, kept: ir::Function) {
+  if kept.name != "" && !starts_with(kept.name, "n_") {
+    v.name = kept.name;
+  }
   v.vars = [];
   v.target_mentions = [];
   v.place_reads = [];
@@ -1741,8 +1860,11 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.built = [];
   v.adopted = [];
   v.mid_params = [];
+  v.mid_vec_params = [];
+  v.mid_vec_whole = [];
   v.allocs = [];
   v.viewed_argument = [];
+  v.buffer_bound = [];
   // `append` keeps the inline marks: a work-ref the first pass marked stays marked.
   v.inline_refs = kept.inline_refs;
   v.annotated = [];
@@ -1760,7 +1882,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
         if orig.argument && orig.name == sh.name[5..] {
           v.promoted_params += [orig#index];
           v.promoted_shadows += [sh#index];
-          set_name(v, orig.name, sh#index);
+          set_name(v, orig.name, sh#index, var_kind(v, orig#index));
           v.defined[sh#index] = true;
         }
       }
@@ -1776,6 +1898,9 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.ref_sites = [];
   v.site = -1;
   v.active_loops = [];
+  v.reach_ids = [];
+  v.while_ids = [];
+  v.reach_seq = 0;
   v.loop_counts = [];
   v.whiles = 0;
   v.reversed = [];
@@ -1787,7 +1912,9 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.pending_loop_write = [];
   v.unlink_word = false;
   v.len_locals = [];
+  v.loop_len_bounds = [];
   v.char_count_locals = [];
+  v.byte_offset_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
   v.sign_vars = [];
@@ -1821,13 +1948,13 @@ pub fn loop_binding(v: Vars, name: text) -> text {
 }
 
 // `Function::set_name`: the spelling now names that variable.
-pub fn set_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind::Spelled) {
+pub fn set_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind::Written) {
   bind(v, name, kind, nr);
 }
 
 // `Function::set_name` / `remove_name` undoing a binding's alias: the spelling names `nr`
 // again, or nothing where it named nothing (-1).
-pub fn restore_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind::Spelled) {
+pub fn restore_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind::Written) {
   if nr < 0 {
     unbind(v, name, kind);
   } else {
@@ -1839,7 +1966,7 @@ pub fn restore_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind:
 // second by its `name#bind` key — the spelling itself may name a later loop's variable by then —
 // adopting the second pass's borrows where the first had none (loft#950), the spelling pointed
 // at it.
-pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) -> integer {
+pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Written) -> integer {
   key = "{name}#bind";
   found = find(v, key, kind);
   if found >= 0 {
@@ -1890,6 +2017,16 @@ pub fn loop_value_of_index(v: Vars, nr: integer) -> ir::Node {
     k -= 1;
   }
   ir::NdNull
+}
+
+// `Variable::was_loop_var` on each of `on`, a function's variables so far: the elaborator keeps the
+// fact in `loop_vars`, across its passes, and a reader of the variables alone finds it here.
+pub fn mark_loop_vars(v: Vars, on: vector<ir::Variable>) {
+  for l in v.loop_vars {
+    if l >= 0 && l < len(on) {
+      on[l].was_loop_var = true;
+    }
+  }
 }
 
 // `Function::was_loop_var`: has `nr` served as a loop's variable in this function?  Its own header
@@ -2018,6 +2155,16 @@ pub fn record_amp_link(v: Vars, link: integer, target: integer) {
     }
   }
   v.link_edges += [LinkEdge { link: link, target: target }];
+}
+
+// Is `nr` a local bound `&t`, `t` a local here (`record_amp_link`)?
+pub fn links_a_local(v: Vars, nr: integer) -> boolean {
+  for ed in v.link_edges {
+    if ed.link == nr {
+      return true;
+    }
+  }
+  false
 }
 
 // The place key `same_place_names` compares two `&` parameters' declared types by: the type's
@@ -2150,7 +2297,7 @@ pub fn add_join_owners(v: Vars, tmp: integer, owners: vector<integer>) {
 
 // A variable minted again under the name `full` takes type `t` where only its deps differ, so it
 // keeps pass 2's borrows (`@FR-O-Borrow-Final`).
-pub fn adopt_remint_deps(v: Vars, full: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) {
+pub fn adopt_remint_deps(v: Vars, full: text, t: ir::TypeT, kind: NameKind = NameKind::Written) {
   e = find(v, full, kind);
   if e >= 0 && !is_unknown(t) && tp(v, e) != t && el_types::without_deps(tp(v, e)) == el_types::without_deps(t) {
     set_type(v, e, t);
@@ -2265,11 +2412,12 @@ pub fn minted_parameters(v: Vars) -> vector<RefSite> {
 // `Parser::promote_text_param`: a text PARAMETER that is written takes an owned local,
 // `__tp_<name>`, which its name reads as from here on (`@FR-F-ParamScalar`'s copy): the parameter
 // is the caller's text, passed borrowed.  It inherits the const mark; first pass only.
+// The copy may be absent where the parameter may be, and says so (`@FR-N-Shape`).
 pub fn promote_text_param(v: Vars, p: integer) -> integer {
   name = v.vars[p]!.name;
-  sh = new_var(v, "__tp_{name}", ir::TyText { dep: [] }, NameKind::Made);
+  sh = new_var(v, "__tp_{name}", text_as(may_be_absent(v, p)), NameKind::Made);
   v.vars[sh].value_const = v.vars[p]!.value_const;
-  set_name(v, name, sh);
+  set_name(v, name, sh, var_kind(v, p));
   v.promoted_params += [p];
   v.promoted_shadows += [sh];
   sh
@@ -2280,7 +2428,7 @@ pub fn promote_text_param(v: Vars, p: integer) -> integer {
 pub fn promote_tuple_param(v: Vars, p: integer) -> integer {
   name = v.vars[p]!.name;
   sh = new_var(v, "__tp_{name}", el_types::without_deps(tp(v, p)), NameKind::Made);
-  set_name(v, name, sh);
+  set_name(v, name, sh, var_kind(v, p));
   v.promoted_params += [p];
   v.promoted_shadows += [sh];
   sh
@@ -2361,6 +2509,13 @@ pub fn depend(v: Vars, nr: integer, on: integer) {
 // The variable's type replaced.
 pub fn set_type(v: Vars, nr: integer, t: ir::TypeT) {
   v.vars[nr].type_def = [t];
+}
+
+// A bind of `nr` finished: where that is the return buffer, it holds a value from here on.
+pub fn note_buffer_bind(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) && v.vars[nr].argument && !v.buffer_bound.contains(nr) {
+    v.buffer_bound += [nr];
+  }
 }
 
 // `Function::note_bind`: a bind of `nr` finished on the second pass, its borrows remembered.
@@ -2483,12 +2638,7 @@ pub fn stored(v: Vars) -> ir::Function {
       f.variables[x#index].viewed = [for d in x { d }];
     }
   }
-  // `Variable::was_loop_var`: a variable that has served as a loop's (`loop_var`).
-  for l in v.loop_vars {
-    if l >= 0 && l < len(f.variables) {
-      f.variables[l].was_loop_var = true;
-    }
-  }
+  mark_loop_vars(v, f.variables);
   for c in v.pattern_captures {
     if c >= 0 && c < len(f.variables) {
       f.variables[c].pattern_capture = true;
@@ -2525,13 +2675,27 @@ pub fn push_loop(v: Vars, lv: integer) {
   v.loop_writes += [set_writes_aside(v)];
 }
 
+pub fn loop_len_bound(v: Vars, lv: integer) -> text {
+  out = "";
+  for lb in v.loop_len_bounds {
+    if lb.lv == lv {
+      out = lb.key;
+    }
+  }
+  out
+}
+
 // The innermost open loop closed: its `x#count` counter, or -1 where its body asked for none.
 pub fn pop_loop(v: Vars) -> integer {
   lv = v.active_loops[-1] ?? -1;
   v.active_loops = v.active_loops[..-1];
+  v.loop_len_bounds = [for lb in v.loop_len_bounds if lb.lv != lv { lb }];
   if len(v.loop_writes) > 0 {
     put_writes_back(v, v.loop_writes[-1]!);
     v.loop_writes = v.loop_writes[..-1];
+  }
+  if len(v.reach_ids) > len(v.active_loops) {
+    v.reach_ids = v.reach_ids[..len(v.active_loops)];
   }
   // (The closed loop's ordinal is kept by its variable: a later split registers the binding it
   // splits from under it.)
@@ -2548,7 +2712,7 @@ pub fn pop_loop(v: Vars) -> integer {
   }
   for ls in v.loop_spellings {
     if ls.lv == lv {
-      set_name(v, ls.name, ls.prior);
+      set_name(v, ls.name, ls.prior, if ls.name == "_" { NameKind::Made } else { loop_kind(v, ls.name) });
     }
   }
   v.loop_spellings = [for ls2 in v.loop_spellings if ls2.lv != lv { ls2 }];
@@ -2613,7 +2777,7 @@ pub fn ensure_loop_step_var(v: Vars, lv: integer, pos: ir::Position) -> integer 
     return lv;
   }
   nm = "__cur_{name_of(v, lv)}#@{pos.line}:{pos.pos}";
-  step = add_variable(v, nm, t);
+  step = add_variable(v, nm, t, NameKind::Made);
   set_defined(v, step);
   set_skip_free(v, step, "ensure_loop_step_var");
   if !v.loop_vars.contains(step) {
@@ -2648,9 +2812,10 @@ pub fn loop_count(v: Vars, lv: integer) -> integer {
     }
   }
   nm = "{name_of(v, lv)}#count";
-  c = var(v, nm);
+  kind = loop_kind(v, nm);
+  c = var(v, nm, kind);
   if c < 0 {
-    c = add_variable(v, nm, ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
+    c = add_variable(v, nm, ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } }, kind);
   }
   set_defined(v, c);
   if in_active {
@@ -2723,6 +2888,20 @@ pub fn loop_ord_of(v: Vars, lv: integer) -> integer {
 // The innermost open loop (its loop variable), or -1.
 pub fn current_loop(v: Vars) -> integer {
   if len(v.active_loops) > 0 { v.active_loops[-1]! } else { -1 }
+}
+
+// The loops open here — every `for` and `while` around this point — each by an id of its own:
+// what `Function::loops_meet` reads as a loop and the loops around it.
+pub fn open_loops(v: Vars) -> vector<integer> {
+  if len(v.reach_ids) > len(v.active_loops) {
+    v.reach_ids = v.reach_ids[..len(v.active_loops)];
+  }
+  need = len(v.active_loops) - len(v.reach_ids);
+  for k in 0..need {
+    v.reach_ids += [v.reach_seq + k + 1];
+  }
+  v.reach_seq += need;
+  v.reach_ids + v.while_ids
 }
 
 // `Parser::binding_loop`: the loop `nr`'s binding was last recorded in, or -1.

@@ -50,16 +50,37 @@ static void loft_jv_push_cp(loft_cx *cx, loft_text *t, uint32_t cp) {
     if (n) loft_push(cx, t, buf, n);
 }
 
+/* Release a tree of any depth: a value with children waits in a list of its own, so nothing here
+ * goes a call deeper per level (`@FR-F-Render-Child`). */
 static void loft_jv_free(loft_cx *cx, loft_jv *v) {
-    loft_text_free(cx, &v->s);
-    for (size_t i = 0; i < v->nkids; i++) {
-        loft_jv_free(cx, &v->kids[i]);
-        if (v->keys) loft_text_free(cx, &v->keys[i]);
-    }
-    free(v->kids);
-    free(v->keys);
-    free(v->key_offs);
+    loft_jv room[8], *todo = room, at = *v;
+    size_t n = 0, cap = 8;
     memset(v, 0, sizeof *v);
+    for (;;) {
+        loft_text_free(cx, &at.s);
+        for (size_t i = 0; i < at.nkids; i++) {
+            if (at.keys) loft_text_free(cx, &at.keys[i]);
+            if (!at.kids[i].nkids && !at.kids[i].kids) {
+                loft_text_free(cx, &at.kids[i].s);
+                continue;
+            }
+            if (n == cap) {
+                loft_jv *more = (loft_jv *) malloc(cap * 2 * sizeof *more);
+                if (!more) { fputs("loft: out of memory\n", stderr); abort(); }
+                memcpy(more, todo, n * sizeof *more);
+                if (todo != room) free(todo);
+                todo = more;
+                cap *= 2;
+            }
+            todo[n++] = at.kids[i];
+        }
+        free(at.kids);
+        free(at.keys);
+        free(at.key_offs);
+        if (!n) break;
+        at = todo[--n];
+    }
+    if (todo != room) free(todo);
 }
 
 static loft_jv *loft_jv_push(loft_cx *cx, loft_jv *v, int keyed) {
@@ -111,6 +132,10 @@ typedef struct {
     size_t value_end;
     size_t cur;   /* the lexer's cursor */
     uint32_t depth; /* the arrays and objects that enclose the value being parsed */
+    int typed;      /* a typed read (`T.parse`), which takes a document of any depth */
+#if defined(__wasm__)
+    uint32_t nest;  /* the same, counted from the top of the document a typed read is in */
+#endif
     loft_jtok pk; /* the token at the cursor */
     /* `err_path`: the JSON pointer segments of a failing value, innermost first. */
     loft_text *path;
@@ -533,11 +558,6 @@ static int loft_jp_scan_number(loft_cx *cx, const loft_jp *p, size_t start, loft
         if (i >= len || b[i] < '0' || b[i] > '9') return loft_jfail(cx, f, i, "expected digit in exponent");
         while (i < len && b[i] >= '0' && b[i] <= '9') i++;
     }
-    char buf[400];
-    size_t n = i - start;
-    if (n >= sizeof buf) n = sizeof buf - 1;
-    memcpy(buf, b + start, n);
-    buf[n] = 0;
     if (!fractional) {
         /* What `strtoll` over the whole span answers, read in place: an optional `-` and digits
          * only, within int64 — anything else (an exponent, an overflow) is the float parse's. */
@@ -559,7 +579,7 @@ static int loft_jp_scan_number(loft_cx *cx, const loft_jp *p, size_t start, loft
         }
     }
     v->kind = LOFT_JV_NUMBER;
-    v->n = strtod(buf, 0);
+    v->n = loft_float_of_text(cx, (loft_str) { (const char *) b + start, i - start });
     *end = i;
     return 1;
 }
@@ -624,7 +644,7 @@ static int loft_jp_word(loft_cx *cx, loft_jp *p, loft_jv *v, size_t *off) {
     return v->kind == LOFT_JV_IDENT && loft_jp_is(cx, p, '{');
 }
 
-static int loft_jp_object(loft_cx *cx, loft_jp *p, loft_jv *v, loft_jfault *f);
+static int loft_jp_nested(loft_cx *cx, loft_jp *p, size_t at, loft_jv *v, loft_jfault *f);
 
 static int loft_jp_ident_value(loft_cx *cx, loft_jp *p, loft_jv *v, loft_jfault *f) {
     if (p->lenient) {
@@ -633,8 +653,7 @@ static int loft_jp_ident_value(loft_cx *cx, loft_jp *p, loft_jv *v, loft_jfault 
             /* `Tag{…}`: the tag, its offset, and the object as the one child. */
             v->kind = LOFT_JV_CTOR;
             v->off = off;
-            loft_jv *body = loft_jv_push(cx, v, 0);
-            return loft_jp_object(cx, p, body, f);
+            return loft_jp_nested(cx, p, off, loft_jv_push(cx, v, 0), f);
         }
         return 1;
     }
@@ -659,6 +678,23 @@ static int loft_jp_ident_value(loft_cx *cx, loft_jp *p, loft_jv *v, loft_jfault 
     return loft_jfail(cx, f, off, m);
 }
 
+/* `@FR-F-Render-Child`: how deep a document may nest on wasm, where every level a read goes
+ * deeper is on the one stack the host gave the module.  The bound is `json_parse`'s, counted the
+ * same way: every `[` and `{` from the top of the document.  The other targets have none. */
+#if defined(__wasm__)
+#define LOFT_JP_ENTER(p) ((p)->nest++)
+#define LOFT_JP_LEAVE(p) ((p)->nest--)
+static int loft_jp_too_deep(loft_cx *cx, loft_jp *p, loft_jfault *f) {
+    if (p->nest < LOFT_JSON_MAX_NESTING) return 0;
+    loft_jfail(cx, f, (size_t) -1, "nested more than 512 deep");
+    return 1;
+}
+#else
+#define LOFT_JP_ENTER(p) ((void) 0)
+#define LOFT_JP_LEAVE(p) ((void) 0)
+#define loft_jp_too_deep(cx, p, f) 0
+#endif
+
 /* `JParser::open_array`: the array's offset, and where its first element is expected, or
  * none for `[]`, read in full. */
 static int loft_jp_open_array(loft_cx *cx, loft_jp *p, size_t *start, size_t *at) {
@@ -671,6 +707,7 @@ static int loft_jp_open_array(loft_cx *cx, loft_jp *p, size_t *start, size_t *at
         return 0;
     }
     *at = loft_jl_ws(cx, p->b, p->len, *start + 1);
+    LOFT_JP_ENTER(p);
     return 1;
 }
 
@@ -686,6 +723,7 @@ static int loft_jp_next_item(loft_cx *cx, loft_jp *p, size_t start, size_t *at, 
     if (p->b[d] == ']') {
         loft_jp_cont(cx, p);
         p->value_end = d + 1;
+        LOFT_JP_LEAVE(p);
         return 0;
     }
     char m[64];
@@ -751,6 +789,7 @@ static int loft_jp_next_member(loft_cx *cx, loft_jp *p, size_t start, loft_jfaul
     if (p->b[d] == '}') {
         loft_jp_cont(cx, p);
         p->value_end = d + 1;
+        LOFT_JP_LEAVE(p);
         return 0;
     }
     char m[64];
@@ -768,6 +807,7 @@ static int loft_jp_open_object(loft_cx *cx, loft_jp *p, size_t *start) {
         p->value_end = close + 1;
         return 0;
     }
+    LOFT_JP_ENTER(p);
     return 1;
 }
 
@@ -787,6 +827,33 @@ static int loft_jp_object(loft_cx *cx, loft_jp *p, loft_jv *v, loft_jfault *f) {
         if (more < 0) return 0;
     }
     return 1;
+}
+
+/* `JParser::nested` (`MAX_NESTING`): the array or object at the cursor, one level deeper.  The
+ * parser goes a call deeper per level, so the input decides how deep: past 512 a document read as
+ * JSON is refused, and a typed read goes on over a fresh stack (`@FR-F-Render-Child`,
+ * `loft_deep_call`), which on wasm it has not (`loft_jp_too_deep`). */
+typedef struct {
+    loft_cx *cx;
+    loft_jp *p;
+    loft_jv *v;
+    loft_jfault *f;
+    int ok;
+} loft_jp_nest;
+static void loft_jp_nest_run(void *a) {
+    loft_jp_nest *n = (loft_jp_nest *) a;
+    n->ok = n->p->pk.tok == '[' ? loft_jp_array(n->cx, n->p, n->v, n->f) : loft_jp_object(n->cx, n->p, n->v, n->f);
+}
+static int loft_jp_nested(loft_cx *cx, loft_jp *p, size_t at, loft_jv *v, loft_jfault *f) {
+    if (!p->typed && p->depth >= LOFT_JSON_MAX_NESTING) return loft_jfail(cx, f, at, "nested more than 512 deep");
+    if (loft_jp_too_deep(cx, p, f)) return 0;
+    loft_jp_nest n = { cx, p, v, f, 0 };
+    p->depth++;
+    if (p->depth % LOFT_DEEP_SEGMENT) loft_jp_nest_run(&n);
+    else if (!loft_deep_call(loft_jp_nest_run, &n))
+        n.ok = loft_jfail(cx, f, (size_t) -1, "out of memory: no stack to read a document nested this deep");
+    p->depth--;
+    return n.ok;
 }
 
 /* `JParser::parse_value`: the value expected at `at`. */
@@ -821,13 +888,7 @@ static int loft_jp_value(loft_cx *cx, loft_jp *p, size_t at, loft_jv *v, loft_jf
     case LOFT_JT_TOK:
         if (p->pk.tok == '-') return loft_jp_number(cx, p, v, f);
         if (p->pk.tok == '[' || p->pk.tok == '{') {
-            /* `JParser::nested` (`MAX_NESTING`): the parser goes one call deeper per level, so
-             * the input decides how deep, and past 512 it is refused. */
-            if (p->depth >= LOFT_JSON_MAX_NESTING) return loft_jfail(cx, f, at, "nested more than 512 deep");
-            p->depth++;
-            int ok = p->pk.tok == '[' ? loft_jp_array(cx, p, v, f) : loft_jp_object(cx, p, v, f);
-            p->depth--;
-            return ok;
+            return loft_jp_nested(cx, p, at, v, f);
         }
         /* fall through - a misplaced structural token */
     default: {
@@ -1005,11 +1066,8 @@ static loft_ref loft_jv_null(loft_cx *cx) {
  * the fault with a caret under its column. */
 static void loft_json_format_error(loft_cx *cx, loft_text *out, const uint8_t *in, size_t len, const loft_jfault *f,
                                    loft_str path) {
-    size_t cap = f->at < len ? f->at : len;
-    size_t line = 1, col_start = 0;
-    for (size_t i = 0; i < cap; i++)
-        if (in[i] == '\n') { line++; col_start = i + 1; }
-    size_t col = cap - col_start + 1;
+    size_t line, col;
+    loft_line_col(in, len, f->at, &line, &col);
     char head[160];
     int n = snprintf(head, sizeof head, "parse error at line %zu col %zu (byte %zu):\n  path: ", line, col, f->at);
     loft_push(cx, out, head, (size_t) n);

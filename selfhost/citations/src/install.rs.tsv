@@ -1,0 +1,14 @@
+uncarried	0
+port	selfhost/src/lil_install.loft
+port	selfhost/src/lil_install_shim.loft
+port	selfhost/src/lil_auto_install.loft
+port	selfhost/src/lil_registry_cmd.loft
+port	selfhost/src/el_def_package.loft
+port	selfhost/src/lil_release.loft
+port	selfhost/src/el_ask_registry.loft
+port	selfhost/src/lil_registry_cache.loft
+registered	@PLN143	Plan tags on the resolution under the lock; no plan file is in the repo.	selfhost/src/lil_release.loft
+registered	@PLN183	The REPL's look-up of a library in the index on this machine, which the port does not replace.
+registered	@PLN78	A plan tag on the refusal to install the toolchain as a library; no plan file is in the repo, and the port keeps the refusal.	selfhost/src/lil_release.loft
+registered	GOALS.md	Why the note of a download is printed only when something is fetched; the port prints it at the same place.	selfhost/src/lil_install.loft
+registered	loft#1448	The example of a yanked release in the Rust test of the message, which the port writes too.	selfhost/src/lil_release.loft

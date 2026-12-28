@@ -101,6 +101,12 @@ absent from the data envelope, its raw writes unattributed. That is right for a 
 library the host vetted, and wrong for the sandboxed module's own code — so the
 policy has to cover the whole unit, not just its entry point.
 
+The policy is that of the package the program lies in: the nearest `loft.toml` at or above the
+program's directory (`sandbox::policy_file`), which its dependencies come from too.  Every way to run,
+build, test, check or debug a program judges by it, from whichever directory the command is given.  A
+package of its own inside another one, without a `[sandbox]`, has no policy.  `loft sandbox-check` names
+the `loft.toml` it read when nothing is designated.
+
 Two selector forms, both host-controlled (a script can never designate itself):
 
 ```toml
@@ -111,6 +117,10 @@ plug = ["src/oplog.loft"]     # every function in a file — `*`, `**`, `?` allo
 [profile.plug]                # ⚠ REQUIRED — `plug` above is a PROFILE NAME, not a keyword
 allow = ["io#append"]         # the grants live HERE; under `[sandbox]` they are ignored
 ```
+
+Each line is read on its own: a list stands on one line, with its texts in double quotes.  A line of
+the policy that is not read whole refuses the program (`sandbox::read_whole`), since what it means to
+guard would run unguarded.
 
 ⚠⚠ **`plug` is a name you chose, and every key under `[sandbox]` reads as
 `<profile> = [selectors]`.** Call it `ui` or `mods` and the two lines change with
@@ -138,6 +148,11 @@ script.  The stdlib functions that reach the host each carry a gate the profile 
 | `fs#read` / `fs#update` | files, directories, `store_load*`, `store_bind_lazy`, `store_lazy_query`, `store_lazy_range` |
 | `thread#update` | `for … par(…)` loops and `parallel { … }` blocks |
 | `host#read` / `host#append` | `host_input` / `host_output` |
+
+A load of a whole store (`store_load` and its forms by web address) runs the computed defaults and the
+`upgrade` routines of the types it holds, so the function that loads needs their grants too: with
+`at: integer = now()` in a loaded type that is `time#read`.  A default that only computes needs
+none.
 
 `index/stdlib_ungated.txt` is the reviewed list of the ungated rest; a stdlib function added
 without a gate fails `the_ungated_stdlib_surface_is_the_reviewed_list` until it is gated or

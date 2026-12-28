@@ -802,6 +802,17 @@ pub struct State {
   // The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written, on
   // every path here: a hook run on `v` again walks nothing (loft#2983).
   pub emptied: vector<integer>,
+  // The `&` variables whose record was copied out, or released by its hook, on some path here since a
+  // whole value was last written over it (loft#3004).
+  pub set_aside: vector<integer>,
+  // The `&` variables a record was just installed behind, on every path here (`param_install`, the
+  // place held null): it holds no value yet, so the write into it replaces none.
+  pub installed: vector<integer>,
+  // The `par` loops this path is inside, innermost last, from each `n_parallel_queue…` until its
+  // `n_parallel_buf_drop…`.  The lowering drops a loop's results on every way out of it
+  // (`@FR-O-Complete`, loft#3054), so a join keeps the side with more still open: they were left
+  // standing on that path.
+  pub par_open: vector<ParQueue>,
   // Per holder, the stores a reference written into its fields names but does not own
   // (`@FR-H-RefHome`).
   pub points: vector<VarPts>,
@@ -868,6 +879,19 @@ pub fn sum_eq(x: Summary, y: Summary) -> boolean {
   x.kind == y.kind && x.a == y.a && x.b == y.b
 }
 
+pub struct TakenSlot { off: integer, sk: integer }
+// `Refill`: the references the record a call made in `buffer` holds.  A bind of the answer to the
+// buffer's own variable (`h = f(s, h)`) forgets what the variable held before it; these are what it
+// holds after.
+pub struct Refill {
+  pub buffer: integer,
+  pub points: vector<Pt>,
+  pub linked: vector<Pt>,
+}
+
+pub struct HostedIn { record: integer, h: integer, slot: integer }
+pub struct FieldTook { h: integer, slot: integer, sk: integer, ends: boolean }
+
 pub struct SiteRec {
   pub origin_kind: integer,
   pub origin_nr: integer,
@@ -909,8 +933,11 @@ pub struct PendingEntry {
   pub pts: vector<Pt>,
 }
 
-pub struct ParSource {
-  pub val: Val,
+// A `par` loop's results while its body runs (`State.par_open`): whether they are references
+// (`n_parallel_queue_ref`), the vector it iterates and its worker.
+pub struct ParQueue {
+  pub refs: boolean,
+  pub input: Val,
   pub worker: integer,
 }
 
@@ -964,6 +991,9 @@ pub struct Run {
   // `@FR-L-CapOwn` — the functions whose answer holds, in a record's slot, a store the function
   // made: the caller's cascade of the answer releases it.
   pub holds: vector<boolean>,
+  // The functions some return of which answers null: what a `-> T?` allows and the body never
+  // does is no path of the caller's.
+  pub nulls: vector<boolean>,
   // `@FR-G-Own` — per generator of fn values, the argument positions whose stores a yield hands
   // the consumer (`yield p`): the closure record its CALLER built (loft#2909).
   pub yields: vector<vector<integer>>,
@@ -984,15 +1014,37 @@ pub struct Run {
   pub pending: vector<PendingEntry>,
   pub end_lines: vector<EndLine>,
   pub reminted: vector<integer>,
+  pub keyed_ended: vector<integer> = [],
+  pub field_views: vector<integer> = [],
+  pub escape_moved: vector<integer> = [],
+  // The scope of the block or loop being read.  An inlined call's body carries the scope of the
+  // block it stands in, so its end is no scope's.
+  pub block_scope: integer = -1,
   pub distinct_guards: vector<integer>,
+  // The return temp the node about to be read answers into, or -1: set at its bind, handed down to
+  // the value of a block and the arms of an `if`, and dropped by every other node (`read_into`).
+  pub answers_into: integer,
   // The function's return buffer, where its type runs a hook (`store_records_unbuilt`); -1: none.
   pub buffer: integer,
   // The function's return buffer, where it is a vector whose elements run a hook; -1 for none.
   pub vector_buffer: integer,
   // The statement just read is a guarded drop hook: a clear right after it is the scope end's.
   pub after_hook: boolean,
+  // The slots the closure build being read has handed a store to (`place_taken`): the record, and
+  // per slot its offset and the store.
+  pub taken_by: integer,
+  pub taken: vector<TakenSlot>,
+  // The struct and field each closure record built in a field stands in, and the stores those
+  // records hold, with whether the record releases each.
+  pub hosted_in: vector<HostedIn>,
+  // `Run::refilled`: what the last call left in the buffer it was handed (`@FR-H-RefHome`), or
+  // none.
+  pub refilled: vector<Refill>,
+  pub fields_took: vector<FieldTook>,
   pub answer: Summary,
   pub answer_holds: boolean,
+  // Some return answers null.
+  pub answer_null: boolean,
   pub imprecise: boolean,
   pub traced: boolean,
   pub facts_enabled: boolean,
@@ -1058,7 +1110,9 @@ pub struct Run {
   pub bracket_nid: integer,
   pub bracket_stores: vector<integer>,
   pub freed_temps: vector<integer>,
-  pub par_sources: vector<ParSource>,
+  // Exits reached with a `par` loop's results standing (`State.par_open`): a buffer, which the
+  // heap graphs do not follow, so they veto none of them.
+  pub par_left_found: vector<Finding>,
   pub member_tuple: boolean,
   // Is the value being read an operand of a store identity test (`OpDistinctStore`)?  A fn-ref's
   // closure asked for there (`OpFnRefClosure(f)`) is a reference compared, no read of its record.

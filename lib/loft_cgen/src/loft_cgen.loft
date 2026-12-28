@@ -59,3 +59,8 @@ use cgen_w;
 use cgen_win;
 use cgen_units;
 use cgen_link;
+use cgen_bodies;
+use cgen_tls;
+use cgen_device;
+use cgen_page;
+use cgen_wide_ledger;

@@ -1,0 +1,284 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn` (loft#3137) — in a loop, a captured local lives as long as what holds the closure.
+//
+// A closure held by a local of the pass ends with the pass, so its record borrows what it captured.
+// A captured local of a deeper block ends with that block, ahead of the closure:
+//
+// `for … { k = f0; if c { q = D { … }; k = fn() { q.n }; } k() }` reads a released `q`.
+//
+// So `q` is declared where `k` is: both end with the pass, and `q` is still filled in the block.
+// Where a loop lies between the two, the closure's record owns, and nothing is moved.  Part of the
+// scope and lifetime tracker (`@I60`).
+
+use ir;
+use type_hooks;
+use ir_pass_tree;
+use scope_fn;
+use scope_loop_names;
+
+struct Span {
+  b: ir::Bundle,
+  f: ir::Function,
+  set_ref: integer,
+  // How often the whole body names each local.
+  all: vector<integer>,
+}
+
+// Declare each captured local of a loop's inner block where the local that holds the closure is, in
+// every body from `from` on.
+pub fn declare_with_holder(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_CAPTURE_SPAN") != null {
+    return;
+  }
+  set_ref = scope_fn::def_nr(b, "OpSetDbRef");
+  for d_nr in from..len(b.data.definitions) {
+    for d in b.data.definitions[d_nr..d_nr + 1] {
+      if d.def_type != 1 || len(d.code) == 0 || len([for x in d.variables.variables if x.captured { 1 }]) == 0 || !captures_in_loop(d.code[0]!, false, set_ref) {
+        continue;
+      }
+      // A closure may hold another: each round moves what one of them holds a step out.
+      moved = true;
+      while moved {
+        s = Span { b: b, f: d.variables, set_ref: set_ref, all: mentions(d.code[0]!, d.variables) };
+        done = declare(s, d.code[0]!, []);
+        moved = done.moved;
+        if moved {
+          d.code = [done.node];
+        }
+      }
+    }
+  }
+}
+
+// Does a loop of `n` hand a store to a closure's record?
+fn captures_in_loop(n: ir::Node, in_loop: boolean, into: integer) -> boolean {
+  if in_loop && n is NdCall { def_nr } {
+    if def_nr == into {
+      return true;
+    }
+  }
+  deeper = in_loop || n is NdLoop;
+  for c in scope_fn::children(n) {
+    if captures_in_loop(c, deeper, into) {
+      return true;
+    }
+  }
+  false
+}
+
+// How often `n` names each local.
+fn mentions(n: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [for _ in f.variables { 0 }];
+  count(n, out);
+  out
+}
+
+fn count(n: ir::Node, out: vector<integer>) {
+  v = scope_loop_names::mentioned(n);
+  if v >= 0 && v < len(out) {
+    out[v] = out[v]! + 1;
+  }
+  for c in scope_fn::children(n) {
+    count(c, out);
+  }
+}
+
+struct Moved { node: ir::Node, moved: boolean }
+
+// `n` with the first local that must live longer declared in the innermost list that can.  `pass`
+// counts the mentions in the innermost loop, empty outside any.
+fn declare(s: Span, n: ir::Node, pass: const vector<integer>) -> Moved {
+  if n is NdSpan { pos, inner } {
+    a = declare(s, inner, pass);
+    return if a.moved { Moved { node: ir::NdSpan { pos: pos, inner: a.node }, moved: true } } else { a };
+  }
+  here = if n is NdLoop { mentions(n, s.f) } else { pass };
+  kids = scope_fn::children(n);
+  for c in kids {
+    a = declare(s, c, here);
+    if a.moved {
+      return Moved { node: ir_pass_tree::with_children(n, [for k in kids { if k#index == c#index { a.node } else { k } }]), moved: true };
+    }
+  }
+  if len(here) == 0 {
+    return Moved { node: n, moved: false };
+  }
+  match n {
+    NdBlock { block } => {
+      ops = declared_in(s, block[0].operators, here);
+      if len(ops) > 0 {
+        return Moved { node: ir::NdBlock { block: [with_ops(block[0], ops)] }, moved: true };
+      }
+    },
+    NdLoop { block } => {
+      ops = declared_in(s, block[0].operators, here);
+      if len(ops) > 0 {
+        return Moved { node: ir::NdLoop { block: [with_ops(block[0], ops)] }, moved: true };
+      }
+    },
+    _ => {}
+  }
+  Moved { node: n, moved: false }
+}
+
+fn with_ops(bl: ir::Block, ops: vector<ir::Node>) -> ir::Block {
+  ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }
+}
+
+// `ops` with a captured local of a deeper list declared ahead of the statement that fills it, empty
+// where none has to be.
+fn declared_in(s: Span, ops: vector<ir::Node>, pass: const vector<integer>) -> vector<ir::Node> {
+  for op in ops {
+    q = outlived(s, ops, op#index, pass);
+    if q >= 0 {
+      // A record literal starts with the null that declares it: that one moves.
+      filled = undeclare(op, q).node;
+      out: vector<ir::Node> = [];
+      for o in ops {
+        if o#index == op#index {
+          out += [ir::NdSet { var: q, inner: ir::NdNull }, filled];
+        } else {
+          out += [o];
+        }
+      }
+      return out;
+    }
+  }
+  []
+}
+
+// `n` without the null that declares `q`, where a list's first mention of `q` is one; `moved` once
+// the first mention is found, whatever it was.
+fn undeclare(n: ir::Node, q: integer) -> Moved {
+  match n {
+    NdBlock { block } => {
+      at = declared_at(block[0].operators, q);
+      if at >= 0 {
+        return Moved { node: ir::NdBlock { block: [with_ops(block[0], without(block[0].operators, at))] }, moved: true };
+      }
+    },
+    NdInsert { items } => {
+      at = declared_at(items, q);
+      if at >= 0 {
+        return Moved { node: ir::NdInsert { items: without(items, at) }, moved: true };
+      }
+    },
+    _ => {}
+  }
+  if scope_loop_names::mentioned(n) == q {
+    return Moved { node: n, moved: true };
+  }
+  kids = scope_fn::children(n);
+  for c in kids {
+    a = undeclare(c, q);
+    if a.moved {
+      return Moved { node: ir_pass_tree::with_children(n, [for k in kids { if k#index == c#index { a.node } else { k } }]), moved: true };
+    }
+  }
+  Moved { node: n, moved: false }
+}
+
+// Where the first statement of `ops` that names `q` is the null that declares it, -1 elsewhere.
+fn declared_at(ops: vector<ir::Node>, q: integer) -> integer {
+  for op in ops {
+    if names(op, q) {
+      return match scope_fn::unspan(op) {
+        NdSet { var: v, inner } => if v == q && scope_fn::is_null(inner) { op#index } else { -1 },
+        _ => -1
+      };
+    }
+  }
+  -1
+}
+
+fn without(ops: vector<ir::Node>, at: integer) -> vector<ir::Node> {
+  [for op in ops if op#index != at { op }]
+}
+
+fn names(n: ir::Node, x: integer) -> boolean {
+  if scope_loop_names::mentioned(n) == x {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if names(c, x) {
+      return true;
+    }
+  }
+  false
+}
+
+// The local that only statement `i` of `ops` names, in a list below it, where a closure over it is
+// bound to a local of the pass that another statement of `ops` names; -1 for none.
+fn outlived(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integer>) -> integer {
+  held: vector<integer> = [];
+  below(s, ops, i, pass, ops[i]!, true, held);
+  if len(held) == 0 {
+    return -1;
+  }
+  here = mentions(ops[i]!, s.f);
+  for q in held {
+    if here[q] == s.all[q] && !scope_fn::is_argument(s.f, q) && !scope_fn::is_compiler_generated(s.f, q) {
+      return q;
+    }
+  }
+  -1
+}
+
+// What each bind in a list below statement `n` may hold, up to the next loop: that one ends what
+// its own pass declares.
+fn below(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integer>, n: ir::Node, top: boolean, held: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdLoop { block } => return,
+    NdSet { var: k, inner } => if !top && outlives(s, ops, i, pass, k) { held_by(s, inner, held); },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    below(s, ops, i, pass, c, false, held);
+  }
+}
+
+// Is `k` a holder of the pass that another statement of `ops` than `i` names?
+fn outlives(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integer>, k: integer) -> boolean {
+  if pass[k] != s.all[k] {
+    return false;
+  }
+  for o in ops {
+    if o#index != i && names(o, k) {
+      return true;
+    }
+  }
+  false
+}
+
+// The locals whose store the closure `n` answers may read: what a record built in it captures, and
+// each function value it names.
+fn held_by(s: Span, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdCall { def_nr: d, args } => if d == s.set_ref && len(args) > 2 {
+      q = match scope_fn::unspan(args[2]!) { NdVar { n: v } => v, _ => -1 };
+      if q >= 0 && owns_a_store(s, q) {
+        out += [q];
+      }
+    },
+    NdVar { n: v } => if is_fn(s, v) { out += [v]; },
+    NdFnRefDnr { n: v } => if is_fn(s, v) { out += [v]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    held_by(s, c, out);
+  }
+}
+
+fn is_fn(s: Span, v: integer) -> boolean {
+  scope_fn::base(scope_fn::tp(s.f, v)) is TyFunction
+}
+
+// Is local `v` released where its block ends?  The backing of a vector whose elements run no hook
+// is the function's.
+fn owns_a_store(s: Span, v: integer) -> boolean {
+  tp = scope_fn::tp(s.f, v);
+  !(scope_fn::base(tp) is TyVector) || type_hooks::owns_droppable(s.b, tp)
+}

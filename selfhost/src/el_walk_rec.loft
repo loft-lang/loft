@@ -17,7 +17,10 @@ pub struct PlaceStep {
 pub struct ReplacePlace {
   pub valid: boolean,
   pub root: integer,
-  pub steps: vector<PlaceStep>
+  pub steps: vector<PlaceStep>,
+  // The written place of `l = &x`, which gives the name `l` a link and writes nothing at `x`
+  // (`@FR-B-Ref-Repoint`): `resolve_place_links` keeps it the name.
+  pub binds_link: boolean
 }
 
 pub const RW_NONE = 0;
@@ -66,6 +69,8 @@ pub struct MarkedWrite {
 pub struct WriteEvent {
   pub seq: integer,
   pub loop_nr: integer,
+  // Every loop open around it (`el_vars::open_loops`).
+  pub loops: vector<integer>,
   pub place: ReplacePlace
 }
 
@@ -73,6 +78,8 @@ pub struct WriteEvent {
 pub struct CursorSite {
   pub seq: integer,
   pub loop_nr: integer,
+  // Every loop open around it (`el_vars::open_loops`).
+  pub loops: vector<integer>,
   pub line: integer,
   pub cursor_dnr: integer,
   pub occurrence: integer,

@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iter API — Loft, a programming language for small browser games</title>
+  <meta name="description" content="The public API of the loft library iter — every function, struct and enum it exports, with its documentation.">
+<link rel="canonical" href="https://loft-lang.org/loft/lib-iter-api.html">
+<meta property="og:title" content="iter API — Loft, a programming language for small browser games">
+<meta property="og:description" content="The public API of the loft library iter — every function, struct and enum it exports, with its documentation.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://loft-lang.org/loft/lib-iter-api.html">
+<meta property="og:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<meta property="og:site_name" content="Loft">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="iter API — Loft, a programming language for small browser games">
+<meta name="twitter:description" content="The public API of the loft library iter — every function, struct and enum it exports, with its documentation.">
+<meta name="twitter:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<link rel="stylesheet" href="style.css">
+<style>.playground-link{display:inline-block;margin:0.3em 0 0.8em;padding:4px 12px;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none;font-size:0.85em}.playground-link:hover{filter:brightness(1.15)}@media print{.playground-link{display:none}}</style>
+</head>
+<body>
+<nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-lazy-map-and-filter.html">Lazy map and filter</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
+<h1>iter API</h1>
+<article>
+<p><a href="lib-iter.html">← iter</a> · version 0.1.0</p>
+<p class="lib-legend">53 public items, in source order. Generated from the registry index, which re-derives them from the package source at publish time — so a signature here is the one that version actually ships.</p>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> lazy&lt;<span class="en">T</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items of the vector <code>self</code>, one at a time: the way a vector enters a pipeline, as in <code>names.lazy().lazy_filter(is_long).take(3)</code>.  The vector is not copied: an item appended while the pipeline runs is given in its turn.  For any other collection write <code>x as iterator&lt;T&gt;</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">count_from</span>(start: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>, step: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">1</span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;</code></pre>
+<p><code>start</code>, <code>start + step</code>, <code>start + 2 * step</code> and so on, without end: the numbering for a <code>zip</code>, or a source for <code>take</code> and <code>take_while</code>.  Bound the pipeline that reads it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> repeat&lt;<span class="en">T</span>&gt;(item: <span class="en">T</span>, times: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p><code>item</code>, <code>times</code> times; nothing when <code>times</code> is 0 or less.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> forever&lt;<span class="en">T</span>&gt;(item: <span class="en">T</span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p><code>item</code> again and again, without end: the filler for a <code>zip</code> against a source that ends.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> successors&lt;<span class="en">T</span>&gt;(first: <span class="en">T</span>, step: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">T</span>?) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p><code>first</code>, then <code>step(first)</code>, then <code>step</code> of that, until <code>step</code> answers null: a walk along anything that knows its successor — a parent link, a halving, a retry delay.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> lazy_map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; iterator&lt;<span class="en">U</span>&gt;</code></pre>
+<p><code>f</code> of each item, made when it is asked for.  The standard library's <code>map</code> answers a vector of every result; this answers the next result and stops there.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> lazy_filter&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, keep: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items <code>keep</code> accepts, tested when they are asked for.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> reject&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, drop: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items <code>drop</code> does not accept: <code>lazy_filter</code> with the test turned around.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> filter_map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">U</span>?) -&gt; iterator&lt;<span class="en">U</span>&gt;</code></pre>
+<p><code>f</code> of each item, leaving out the items <code>f</code> answers null for: a map and a filter in one, for a conversion that can fail (<code>words.lazy().filter_map(|w| { w as integer })</code>).</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> inspect&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, look: <span class="kw">fn</span>(<span class="en">T</span>)) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>Each item, after <code>look</code> has seen it: a place to log or count in the middle of a pipeline without changing what flows through it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> enumerate&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, start: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>) -&gt; iterator&lt;(<span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="en">T</span>)&gt;</code></pre>
+<p>Each item with its number, counted from <code>start</code>: <code>(0, a)</code>, <code>(1, b)</code>, …</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> take&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>At most the first <code>n</code> items.  Exactly <code>n</code> are taken from <code>self</code>, never one more, so <code>self</code> goes on where <code>take</code> stopped: <code>head = g.take(10).to_vector()</code> and the next <code>g#next</code> is the eleventh item.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> skip&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items after the first <code>n</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> take_while&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, keep: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items up to the first one <code>keep</code> refuses.  That item has been taken from <code>self</code> to be tested, and it is not given: a later step of <code>self</code> gives the item after it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> skip_while&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, drop: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items from the first one <code>drop</code> refuses, onward.  <code>drop</code> is not asked again after that.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> step_by&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The first item and every <code>n</code>-th after it: <code>step_by(3)</code> of <code>0, 1, 2, …</code> is <code>0, 3, 6, …</code>. A step of 1 or less gives every item.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> chain&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, other: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items of <code>self</code>, then the items of <code>other</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> zip&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, other: iterator&lt;<span class="en">U</span>&gt;) -&gt; iterator&lt;(<span class="en">T</span>, <span class="en">U</span>)&gt;</code></pre>
+<p>Pairs of the items at the same position, until the shorter side ends.  <code>self</code> is asked first: when <code>other</code> is the side that ends, one item of <code>self</code> has been taken that no pair holds, and when <code>self</code> ends, <code>other</code> goes on where <code>zip</code> stopped.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> zip_longest&lt;<span class="en">T</span>, <span class="en">U</span>&gt;( self: iterator&lt;<span class="en">T</span>&gt;, other: iterator&lt;<span class="en">U</span>&gt;, fill_self: <span class="en">T</span>, fill_other: <span class="en">U</span> ) -&gt; iterator&lt;(<span class="en">T</span>, <span class="en">U</span>)&gt;</code></pre>
+<p>Pairs of the items at the same position, until BOTH sides end: the side that ends first is filled with <code>fill_self</code> or <code>fill_other</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> interleave&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, other: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>One item of <code>self</code>, one of <code>other</code>, and so on in turn; when one side ends the rest of the other follows.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> intersperse&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, sep: <span class="en">T</span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items with <code>sep</code> between each two: <code>a, sep, b, sep, c</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> cycle&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items of <code>self</code> again and again, without end.  The first pass keeps every item, so the memory used is the length of <code>self</code>; an empty <code>self</code> gives nothing.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> pairwise&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;(<span class="en">T</span>, <span class="en">T</span>)&gt;</code></pre>
+<p>Each item with the one after it: <code>(a, b)</code>, <code>(b, c)</code>, <code>(c, d)</code>.  Fewer than two items give nothing.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> windows&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt;</code></pre>
+<p>Every run of <code>n</code> items in a row, each one item further than the last: <code>windows(3)</code> of <code>1, 2, 3, 4</code> is <code>[1, 2, 3]</code>, <code>[2, 3, 4]</code>.  Fewer than <code>n</code> items, or an <code>n</code> of 0 or less, give nothing.  Each window is a vector of its own.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> chunks&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt;</code></pre>
+<p>The items in vectors of <code>n</code>, the last one shorter when the items run out: <code>chunks(3)</code> of seven items is three vectors of 3, 3 and 1.  An <code>n</code> of 0 or less gives nothing.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> group_runs&lt;<span class="en">T</span>, <span class="en">K</span>: <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span>&gt;( self: iterator&lt;<span class="en">T</span>&gt;, key: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">K</span> ) -&gt; iterator&lt;(<span class="en">K</span>, <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;)&gt;</code></pre>
+<p>Each run of items in a row that <code>key</code> answers alike, as the key and the run: <code>(&quot;a&quot;, [apple, avocado])</code>, <code>(&quot;b&quot;, [banana])</code>, <code>(&quot;a&quot;, [apricot])</code>.  Only neighbours are grouped, so sort by the key first for one group per key.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> running&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>, <span class="en">T</span>) -&gt; <span class="en">T</span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The running result of <code>f</code> over the items: the first item, then <code>f</code> of that and the second, and so on — <code>running(|a, b| { a + b })</code> of <code>1, 2, 3, 4</code> is <code>1, 3, 6, 10</code>. Where <code>reduce</code> answers the last of these, <code>running</code> gives each one.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> scan&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, init: <span class="en">U</span>, f: <span class="kw">fn</span>(<span class="en">U</span>, <span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; iterator&lt;<span class="en">U</span>&gt;</code></pre>
+<p>The running result of <code>f</code> from <code>init</code>: <code>f(init, a)</code>, then <code>f</code> of that and <code>b</code>, and so on. Where <code>running</code> stays in the items' own type, <code>scan</code> builds a value of another one — <code>scan(&quot;&quot;, |line, word| { &quot;{line} {word}&quot; })</code> gives the line as it grows.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> dedup&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items with each run of equal neighbours reduced to its first: <code>1, 1, 2, 2, 1</code> gives <code>1, 2, 1</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> unique&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>Each different item once, in the order of its first appearance.  Every item given is kept and compared with each later one, so the cost grows with the number of DIFFERENT items: meant for tens or hundreds of them.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> flatten&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items of each vector in turn: a walk of vectors as one walk of their items.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> flat_map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">U</span>&gt;) -&gt; iterator&lt;<span class="en">U</span>&gt;</code></pre>
+<p>The items of <code>f</code> of each item, in turn: one item in, any number out.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> to_vector&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;</code></pre>
+<p>Every remaining item, as a vector: where a pipeline ends when its whole answer is wanted.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> any&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<p>Whether <code>test</code> accepts an item: the standard library's <code>any(v, test)</code>, over a cursor. Stops at the first one it accepts, which is the last item taken from <code>self</code>; false for no items.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> all&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<p>Whether <code>test</code> accepts every item.  Stops at the first one it refuses; true for no items.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> none&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<p>Whether <code>test</code> accepts no item.  Stops at the first one it accepts; true for no items.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> first_where&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="en">T</span>?</code></pre>
+<p>The first item <code>test</code> accepts, or null when there is none: the search that can miss, read with <code>??</code> — <code>users.lazy().first_where(is_adult) ?? nobody</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> index_where&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>?</code></pre>
+<p>How many items come before the first one <code>test</code> accepts, or null when there is none.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> nth&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">T</span>?</code></pre>
+<p>The item with <code>n</code> items before it — <code>nth(0)</code> is the next one — or null when the items run out first.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> last&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>?</code></pre>
+<p>The last item, or null for no items.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> count&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
+<p>The number of items left.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> count_if&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
+<p>The number of items <code>test</code> accepts: the standard library's <code>count_if(v, test)</code>, over a cursor.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> smallest&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>?</code></pre>
+<p>The smallest item, or null for no items; of equal ones, the first.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> largest&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>?</code></pre>
+<p>The largest item, or null for no items; of equal ones, the first.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> min_by&lt;<span class="en">T</span>, <span class="en">K</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, key: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">K</span>) -&gt; <span class="en">T</span>?</code></pre>
+<p>The item whose <code>key</code> is smallest, or null for no items; of equal keys, the first.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> max_by&lt;<span class="en">T</span>, <span class="en">K</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, key: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">K</span>) -&gt; <span class="en">T</span>?</code></pre>
+<p>The item whose <code>key</code> is largest, or null for no items; of equal keys, the first.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> total&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Addable</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, init: <span class="en">T</span>) -&gt; <span class="en">T</span></code></pre>
+<p><code>init</code> plus every item: <code>prices.lazy().total(0.0)</code>.  <code>init</code> is the answer for no items, and names the type of the sum.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> joined&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, sep: <span class="ty"><a href="stdlib-types.html">text</a></span> = <span class="st">", "</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span></code></pre>
+<p>The items as one text with <code>sep</code> between each two, each written as <code>&quot;{item}&quot;</code> writes it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> partition&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; (<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;)</code></pre>
+<p>The items <code>test</code> accepts and the items it refuses, each in the order they came.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> product&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, other: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">U</span>&gt;) -&gt; iterator&lt;(<span class="en">T</span>, <span class="en">U</span>)&gt;</code></pre>
+<p>Every pair of an item of <code>self</code> with an item of <code>other</code>, <code>self</code> varying slowest: <code>[1, 2].product([&quot;a&quot;, &quot;b&quot;])</code> is <code>(1, a)</code>, <code>(1, b)</code>, <code>(2, a)</code>, <code>(2, b)</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> combinations&lt;<span class="en">T</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt;</code></pre>
+<p>Every way to pick <code>r</code> items of <code>self</code> keeping their order, each as a vector, in the order of the positions picked: <code>[&quot;a&quot;, &quot;b&quot;, &quot;c&quot;].combinations(2)</code> is <code>[a, b]</code>, <code>[a, c]</code>, <code>[b, c]</code>.  Items are told apart by position, not by value.  An <code>r</code> above the length, or below 0, gives nothing; an <code>r</code> of 0 gives the one empty pick.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> combinations_with_repeats&lt;<span class="en">T</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt;</code></pre>
+<p>Every way to pick <code>r</code> items of <code>self</code> in non-decreasing position, an item allowed more than once: <code>[&quot;a&quot;, &quot;b&quot;].combinations_with_repeats(2)</code> is <code>[a, a]</code>, <code>[a, b]</code>, <code>[b, b]</code>. A negative <code>r</code>, or an empty <code>self</code> with <code>r</code> above 0, gives nothing.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> permutations&lt;<span class="en">T</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>? = <span class="kw">null</span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt;</code></pre>
+<p>Every ordering of <code>r</code> items of <code>self</code>, each as a vector, in the order of the positions used: <code>[1, 2, 3].permutations(2)</code> is <code>[1, 2]</code>, <code>[1, 3]</code>, <code>[2, 1]</code>, <code>[2, 3]</code>, <code>[3, 1]</code>, <code>[3, 2]</code>.  Without <code>r</code> every item is ordered: <code>n!</code> vectors for <code>n</code> items.  Items are told apart by position, not by value.  An <code>r</code> above the length, or below 0, gives nothing.</p>
+</div>
+
+  </article>
+<script src="search-index.js"></script>
+<script src="search.js"></script>
+<script>
+(function(){
+var m={"Keywords":"keywords","Texts":"texts","Integers":"integers","Boolean":"boolean","Float":"float","Functions":"functions","Vector":"vector","Structs":"structs","Enums":"enums","Sorted":"sorted","Index":"index","Hash":"hash","File":"file","Lexer":"lexer","Parser":"parser","Libraries":"libraries","Store Locks":"store_locks","Parallel execution":"parallel_execution","Logging":"logging","Time":"time","Safety":"safety","JSON":"json","Generics":"generics","Closures":"closures","Coroutines":"coroutines","Tuples":"tuples","Match":"match","Formatting":"formatting"};
+var h=document.querySelector('h1');
+if(!h)return;
+var key=m[h.textContent];
+if(!key)return;
+var a=document.createElement('a');
+a.className='playground-link';
+a.href='playground.html?example='+key;
+a.textContent='\u25B6 Try in Playground';
+h.parentNode.insertBefore(a,h.nextSibling);
+})();
+</script>
+</body>
+</html>

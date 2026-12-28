@@ -84,7 +84,7 @@ pub fn admit_frame_detail(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
     for p in params {
       i = p#index;
       tp = var_type(f, p);
-      if is_scalar(tp) {
+      if own::is_scalar(tp) {
         continue;
       }
       arg = call[i];
@@ -126,37 +126,9 @@ fn var_type(f: ir::Function, v: integer) -> ir::TypeT {
   if x == null { ir::TyVoid } else { x.type_def[0] ?? ir::TyVoid }
 }
 
-// `data::is_scalar`
-pub fn is_scalar(t: ir::TypeT) -> boolean {
-  match cgen_types::base(t) {
-    TyInteger => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyBoolean => true,
-    TyEnum { is_ref } => !is_ref,
-    _ => false
-  }
-}
-
-// `data::is_dbref` (of a type as it stands)
-pub fn is_dbref(t: ir::TypeT) -> boolean {
-  match t {
-    TyReference => true,
-    TyVector => true,
-    TySorted => true,
-    TyIndex => true,
-    TyHash => true,
-    TyRadix => true,
-    TyTrie => true,
-    TyEnum { is_ref } => is_ref,
-    _ => false
-  }
-}
-
 // `data::is_dbref_slot`
 pub fn is_dbref_slot(t: ir::TypeT) -> boolean {
-  is_dbref(t) || t is TyIterator
+  own::is_dbref(t) || t is TyIterator
 }
 
 // `admit_frame_clause`: "" when the frame can be reused by a jump, else the clause refusing it: the
@@ -192,7 +164,7 @@ pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
     for p in params {
       i = p#index;
       tp = var_type(f, p);
-      if is_scalar(tp) {
+      if own::is_scalar(tp) {
         continue;
       }
       arg = call[i];
@@ -231,7 +203,7 @@ pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
 }
 
 fn by_value(t: ir::TypeT) -> boolean {
-  is_scalar(t) || is_dbref(cgen_types::base(t))
+  own::is_scalar(t) || own::is_dbref(cgen_types::base(t))
 }
 
 fn blocked(n: ir::Node) -> boolean {
@@ -242,10 +214,23 @@ fn blocked(n: ir::Node) -> boolean {
     NdFnRefDnr => return true,
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if blocked(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if blocked(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if blocked(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if blocked(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdSet { inner: sub } => { if blocked(sub) { return true; } },
+    NdReturn { inner: sub } => { if blocked(sub) { return true; } },
+    NdDrop { inner: sub } => { if blocked(sub) { return true; } },
+    NdYield { inner: sub } => { if blocked(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if blocked(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if blocked(when) { return true; } if blocked(yes) { return true; } if blocked(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if blocked(made) { return true; } if blocked(walked) { return true; } if blocked(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -271,10 +256,23 @@ fn op_writes_variable(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if op_writes_variable(b, c, v) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdCall { args: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if op_writes_variable(b, kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if op_writes_variable(b, kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdSet { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdReturn { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdDrop { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdYield { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if op_writes_variable(b, when, v) { return true; } if op_writes_variable(b, yes, v) { return true; } if op_writes_variable(b, no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if op_writes_variable(b, made, v) { return true; } if op_writes_variable(b, walked, v) { return true; } if op_writes_variable(b, start, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -324,14 +322,29 @@ struct Parts { ok: boolean }
 fn parts_walk(b: ir::Bundle, n: ir::Node, q: integer, params: vector<integer>, code: ir::Node, depth: integer, s: Parts) {
   match n {
     NdSet { var, inner } => {
-      if var == q && !(scope_fn::unspan(inner) is NdNull) && !part_of_params(b, inner, params, code, depth) {
+      if var == q && !(scope_fn::is_null(inner)) && !part_of_params(b, inner, params, code, depth) {
         s.ok = false;
       }
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    parts_walk(b, c, q, params, code, depth, s);
+  match n {
+    NdSpan { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdCall { args: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdCallRef { args: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { parts_walk(b, kid, q, params, code, depth, s); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { parts_walk(b, kid, q, params, code, depth, s); },
+    NdInsert { items: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdTuple { items: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdParallel { arms: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdSet { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdReturn { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdDrop { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdYield { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdTuplePut { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdIf { cond: when, t: yes, f: no } => { parts_walk(b, when, q, params, code, depth, s); parts_walk(b, yes, q, params, code, depth, s); parts_walk(b, no, q, params, code, depth, s); },
+    NdIter { create: made, next: walked, init: start } => { parts_walk(b, made, q, params, code, depth, s); parts_walk(b, walked, q, params, code, depth, s); parts_walk(b, start, q, params, code, depth, s); },
+    _ => {}
   }
 }
 
@@ -448,13 +461,13 @@ pub fn is_release(b: ir::Bundle, v: ir::Node) -> boolean {
       name = ir_pass_tree::def_name(b, def_nr);
       name.starts_with("OpFree") || name.starts_with("OpClear") || name == "OpDropFnRef"
     },
-    NdIf { t, f } => is_release(b, t) && (scope_fn::unspan(f) is NdNull || is_release(b, f)),
+    NdIf { t, f } => is_release(b, t) && (scope_fn::is_null(f) || is_release(b, f)),
     _ => false
   }
 }
 
 pub fn is_line(v: ir::Node) -> boolean {
-  scope_fn::unspan(v) is NdLine
+  scope_fn::is_line(v)
 }
 
 // `last_value`: the last operator that is not a line marker, -1 none.
@@ -467,13 +480,14 @@ pub fn last_value(ops: vector<ir::Node>) -> integer {
   -1
 }
 
-fn is_delivery_place(x: integer, f: ir::Function) -> boolean {
+pub fn is_delivery_place(x: integer, f: ir::Function) -> boolean {
   x >= 0 && x < len(f.variables) && scope_fn::fn_label(f, x).starts_with("__")
 }
 
 // `delivery`: `[m, j, x]`, empty for none.  Where the statement writing `x` is the second step
 // of a two-step delivery (`tmp = E; x = tmp`: a text result's buffer written from the call's
-// temporary, which is released after), the first step is the delivery: `[m - 1, j, tmp]`.
+// temporary, which is released after), the first step is the delivery: `[k, j, tmp]`.  There `x`
+// may be the author's own local, which the parser made the result's buffer.
 pub fn delivery(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, in_value: boolean) -> vector<integer> {
   j = last_value(ops);
   if j < 0 {
@@ -486,9 +500,6 @@ pub fn delivery(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, in_value:
     _ => return []
   };
   x = match e { NdVar { n } => n, _ => return [] };
-  if !is_delivery_place(x, f) {
-    return [];
-  }
   m = j;
   #decreases m
   while m > 0 && (is_release(b, ops[m - 1]!) || is_line(ops[m - 1]!)) {
@@ -503,26 +514,27 @@ pub fn delivery(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, in_value:
   }
   k = m - 1;
   #decreases k
-  while k >= 0 && is_line(ops[k]!) {
+  while k >= 0 && (is_line(ops[k]!) || is_release(b, ops[k]!)) {
     k -= 1;
   }
   if k >= 0 {
-    tmp = two_step(ops, k, x, f);
+    tmp = two_step(b, ops, k, x, f);
     if tmp >= 0 {
       return [k, j, tmp];
     }
   }
-  [m, j, x]
+  if is_delivery_place(x, f) { [m, j, x] } else { [] }
 }
 
-// `two_step`: the temporary of a `tmp = E; x = tmp` starting at `ops[i]`, -1 none.
-pub fn two_step(ops: vector<ir::Node>, i: integer, x: integer, f: ir::Function) -> integer {
+// `two_step`: the temporary of a `tmp = E; x = tmp` starting at `ops[i]`, line markers and
+// releases of what `E` read aside, -1 none.
+pub fn two_step(b: ir::Bundle, ops: vector<ir::Node>, i: integer, x: integer, f: ir::Function) -> integer {
   tmp = match scope_fn::unspan(ops[i]!) { NdSet { var } => var, _ => return -1 };
   if tmp == x || !is_delivery_place(tmp, f) {
     return -1;
   }
   for k in i + 1..len(ops) {
-    if !is_line(ops[k]!) {
+    if !is_line(ops[k]!) && !is_release(b, ops[k]!) {
       match scope_fn::unspan(ops[k]!) {
         NdSet { var: y, inner } => if y == x && is_var(inner, tmp) { return tmp; },
         _ => {}
@@ -640,7 +652,7 @@ fn fd_ops(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, in_value: boole
       fd_deliver(b, f, op, deliver[2]!, s);
     } else if len(deliver) == 3 && i == deliver[1]! {
       // the delivery's own `return x`
-    } else if len(pat) == 2 && i == pat[0]! && scope_fn::unspan(op) is NdSet {
+    } else if len(pat) == 2 && i == pat[0]! && scope_fn::is_set(op) {
       match scope_fn::unspan(op) { NdSet { inner } => fd_value(b, f, inner, s), _ => {} }
     } else if len(pat) == 2 && i == pat[1]! {
       // the pattern's own `__ret_N`
@@ -669,7 +681,7 @@ fn fd_deliver(b: ir::Bundle, f: ir::Function, v: ir::Node, x: integer, s: Finder
       ops = block[0]!.operators;
       for op in ops {
         i = op#index;
-        if two_step(ops, i, x, f) >= 0 && scope_fn::unspan(op) is NdSet {
+        if two_step(b, ops, i, x, f) >= 0 && scope_fn::is_set(op) {
           match op {
             NdSpan { pos: sp_p } => {
               prev2 = s.cur_pos;
@@ -726,8 +738,23 @@ fn fd_statement(b: ir::Bundle, f: ir::Function, v: ir::Node, s: Finder) {
     NdReturn { inner } => fd_value(b, f, inner, s),
     NdBlock { block } => fd_ops(b, f, block[0]!.operators, false, s),
     _ => {
-      for c in scope_fn::children(v) {
-        fd_statement(b, f, c, s);
+      match v {
+        NdSpan { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdCall { args: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdCallRef { args: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { fd_statement(b, f, kid, s); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { fd_statement(b, f, kid, s); },
+        NdInsert { items: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdTuple { items: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdParallel { arms: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdSet { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdReturn { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdDrop { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdYield { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdTuplePut { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdIf { cond: when, t: yes, f: no } => { fd_statement(b, f, when, s); fd_statement(b, f, yes, s); fd_statement(b, f, no, s); },
+        NdIter { create: made, next: walked, init: start } => { fd_statement(b, f, made, s); fd_statement(b, f, walked, s); fd_statement(b, f, start, s); },
+        _ => {}
       }
     }
   }

@@ -228,6 +228,12 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    releases the text the slot held, or writes `t` over its block when `t`
                    fits, once no borrow of that text is live.  A record LITERAL's write is
                    an initialisation: it never reads the slot it fills.
+  (H-TextAppend)   `o.s += t` has the value of `o.s = o.s ++ t` with `o.s` read before `t` is
+                   evaluated, null when either is null.  Where evaluating `t` can neither write
+                   the field nor change which place it is, only `t` is written: behind the text,
+                   in its block when there is room, else in a block with room for twice the
+                   text.  Bytes already in the text are never written, so a borrow of it stays
+                   right; the block left behind is released as (H-TextReplace) allows.
 ```
 
 **In words.** A write updates the byte(s) at the target and yields the written value. A write
@@ -268,6 +274,12 @@ different write because the slot it fills can hold bytes that are not a block: a
 without zero-filling (`(R-CompleteWrite)`) or an element slot handed to a callee
 (`(R-Place)`).  The guard is
 `loft-suite/rules/heap/H-TextReplace/1873-an-assigned-text-field-releases-the-text-it-replaces.loft`.
+An append writes the addition alone (`H-TextAppend`), so a text built by n appends copies O(n)
+bytes.  The scope pass decides it per site (`scopes::text_append`): the right side may read, call
+functions that change nothing but their answer, and fill records and texts of its own; anything
+else, such as a call through a function value, keeps the read of the whole text and the write
+back.  `s.docs[i].out += f(e)` whose `f` writes that same text through another name is such a
+site: the text read first counts, and the write `f` made is replaced.
 Crucially, a write's target ROOT decides whose state it touches: a
 write whose root is a **parameter** mutates the caller's value; a write to a **local** touches
 only that local's own store (see `H-Copy`) — the exact fact [capabilities.md](capabilities.md)'s
@@ -524,12 +536,28 @@ through calls: what it cannot see, no `deps` can.
   local's member a stored reference was set to; `Parser::refuse_referenced_member_write`
   refuses a whole write of it where the reference may name its record
   (`LOFT_NO_MEMBER_HOME_REFUSAL=1` lets it through: the bisect step).
-- `LOFT_NO_REF_HOME=1` withholds all four: the bisect step ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
+- A reference is followed through each value it may take (`Walk::answers`: every arm of a
+  choice, a staged temp, a hidden view), through the reference another holder carries (`h.r`, in
+  the caller too: `ParamPair::carried`), and from a call's answer or a view of a holder into the
+  local or place that takes it (`Walk::view_bind`, `Walk::copy`).
+- *A refilled temporary.* The record `xs[i]?` or `xs[i] ?? mk(i)` makes is refilled by the next
+  pass.  A holder outside the loop keeps it only where that same statement writes the reference
+  anew and nothing reads the old one after the refill (`Walk::refilled_with`,
+  `Walk::reads_values`); its hold then ends in no block, so every other name it is copied to is
+  refused.
+- A name of a place holds no record of its own (a loop variable, a `&` link, the temporary of
+  `xs[i]!`: `Walk::viewed`): what it names lasts as long as the variable that owns the place, of
+  several the one that ends first (`Walk::home_life`).  A plain `s = xs[i]!` is a copy (`(B-Copy)`),
+  whose record ends with `s`.
+- `LOFT_NO_REF_HOME=1` withholds all of it: the bisect step ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
 
 **Where `(H-RefSet)` holds in the code.** `Parser::towards_set` lowers an assignment to a
 pointer field as `OpSetDbRef`.  A record literal reaches it as a record of its own:
 `Parser::reads_a_pointer_field` keeps `(R-InPlaceLiteral)` off a pointer field, whose read is
-the record it points at, not a place of the holder's.
+the record it points at, not a place of the holder's.  A pointer field IN a literal stores the
+record its value names: where the literal's own fields are computed ahead of its first write
+(`(R-InPlaceLiteral)`), `Parser::stage_reference` holds the reference, never a copy of the record
+(`LOFT_NO_STAGED_REFERENCE=1` copies: the bisect step).
 
 **Where `(H-ShortRef)` holds in the code.**
 - *User views.* The scope pass finds the views live across a disturbance
@@ -955,7 +983,9 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              the runtime releases the record's claims there too.  The handle closes when
              the last lease returns, so a `File` placed where it MOVES (H-Move) keeps the
              handle open for the structure that holds it, and a handle still open at exit
-             is a residue (H-FreeAll).
+             is a residue (H-FreeAll).  A handle belongs to the process that opened it, so a
+             `File` read from an image — whole, by key, or converted from another layout —
+             names none, and opens the file its path names on first use.
   (H-Handle-Copy) a COPY of a structure that holds a `File` is LEGAL and takes a lease of its
              own (H-Handle): the copies share the one OS handle, and each keeps its OWN
              position — an access starts at the record's `#after`, wherever another copy

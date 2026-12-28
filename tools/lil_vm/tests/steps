@@ -1,0 +1,5 @@
+# A program prints and exits in the loft-written interpreter as it does in the Rust one.
+{loft} --emit-image {out}/program.img {program}
+{loft} --interpret {program} > {out}/rust.txt
+{tool} --pure {out}/program.img {program} > {out}/loft.txt
+same {out}/loft.txt {out}/rust.txt

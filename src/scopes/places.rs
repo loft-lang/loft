@@ -294,6 +294,12 @@ fn view_place_in<'a>(
                     // the walk resolves the capture on to the subject's place.  Dropped, a whole
                     // write of the subject from `inner` copied a released record (`null`).
                     !function.is_hidden_container(*c)
+                        // The temp a pattern reads its subject from, where the subject is a
+                        // place itself (`match v[0]! { B { k } => … }`): the walk resolves it
+                        // on to that place.
+                        || (function.label(*c).starts_with("_match_subj")
+                            && !function.tp(*c).depend().is_empty()
+                            && super::capture_keep::enabled())
                         || (function.pattern_captures.contains(c)
                             && !crate::env_once!(
                                 std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
@@ -314,8 +320,112 @@ fn view_place_in<'a>(
                     Some((_, d)) => *d = (*d).max(elems),
                     None => out.push((place, elems)),
                 }
+            } else if crate::use_analysis::view_source_place_depth(data, other).is_none()
+                && crate::use_analysis::choice_projection(data, other, true)
+            {
+                choice_places(other, data, function, env, depth, out);
             }
         }
+    }
+}
+
+/// `@FR-B-View`, `@FR-B-Disturb` — the places a part of a CHOICE views (`(v[0] ?? d).inner`,
+/// `(if c { a } else { b }).inner`): those the choice names, one per arm, with the projections
+/// applied below each.  Unnamed, a removal from `v` or a write of `a` never reached the binding
+/// and it read the record that moved into its place.
+fn choice_places<'a>(
+    value: &'a Value,
+    data: &Data,
+    function: &Function,
+    env: &[(u16, &'a Value)],
+    depth: u32,
+    out: &mut Vec<((u16, u32), u8)>,
+) {
+    if depth > 16 {
+        return;
+    }
+    if let Some(read) = crate::use_analysis::borrowing_unwrap(value) {
+        choice_places(read, data, function, env, depth + 1, out);
+        return;
+    }
+    let (d, args) = match value.unspan() {
+        Value::Call(d, args) if crate::use_analysis::choice_projection(data, value, true) => {
+            (d, args)
+        }
+        _ => {
+            choice_arm_places(value, data, function, env, depth, out);
+            return;
+        }
+    };
+    let mut inner = Vec::new();
+    choice_places(&args[0], data, function, env, depth + 1, &mut inner);
+    let is_field = data.def(*d).name() == "OpGetField";
+    let off = match args.get(1).map(Value::unspan) {
+        Some(Value::Int(off)) if is_field => Some(*off as u32),
+        _ => None,
+    };
+    for ((c, field), elems) in inner {
+        let place = match off {
+            Some(off) if elems == 0 => (c, add_offset(field, off)),
+            _ => (c, field),
+        };
+        let elems = if is_field {
+            elems
+        } else {
+            elems.saturating_add(1)
+        };
+        note_place(out, place, elems);
+    }
+}
+
+/// The places the arms of a choice answer, for a projection below it.  [`view_place_in`] with a
+/// whole LOCAL counted: `a` itself is no view of `a`, and a part read out of it is.
+fn choice_arm_places<'a>(
+    value: &'a Value,
+    data: &Data,
+    function: &Function,
+    env: &[(u16, &'a Value)],
+    depth: u32,
+    out: &mut Vec<((u16, u32), u8)>,
+) {
+    if depth > 16 {
+        return;
+    }
+    match value.unspan() {
+        Value::If(_, t, e) if crate::use_analysis::variant_check_subject(data, t, e).is_none() => {
+            choice_arm_places(t, data, function, env, depth + 1, out);
+            choice_arm_places(e, data, function, env, depth + 1, out);
+        }
+        Value::Block(bl)
+            if crate::use_analysis::borrowing_unwrap(value).is_none()
+                && Value::place_ref_call_inner(value).is_none() =>
+        {
+            let mut inner: Vec<(u16, &'a Value)> = env.to_vec();
+            for op in &bl.operators {
+                if let Value::Set(v, val) = op.unspan() {
+                    inner.push((*v, val.as_ref()));
+                }
+            }
+            if let Some(tail) = bl.operators.last() {
+                choice_arm_places(tail, data, function, &inner, depth + 1, out);
+            }
+        }
+        Value::Var(x) if function.loop_step_view_places(*x).is_none() => {
+            if let Some((_, bound)) = env.iter().rev().find(|(v, _)| v == x) {
+                choice_arm_places(bound, data, function, env, depth + 1, out);
+            } else if !function.is_hidden_container(*x) {
+                note_place(out, (*x, ANY_FIELD), 0);
+            }
+        }
+        _ => view_place_in(value, data, function, env, depth + 1, out),
+    }
+}
+
+/// Add a viewed place; one already there keeps the deeper of the two depths.
+fn note_place(out: &mut Vec<((u16, u32), u8)>, place: (u16, u32), elems: u8) {
+    match out.iter_mut().find(|(p, _)| *p == place) {
+        Some((_, d)) => *d = (*d).max(elems),
+        None => out.push((place, elems)),
     }
 }
 
@@ -445,6 +555,17 @@ pub fn add_offset(base: u32, inner: u32) -> u32 {
     match (base, inner) {
         (ANY_FIELD, off) | (off, ANY_FIELD) => off,
         (b, i) => b + i,
+    }
+}
+
+/// The field of a text at `off` in the record at `field`: past an element read the field is the
+/// collection's.
+pub(super) fn text_field(field: u32, depth: u8, off: &Value) -> u32 {
+    match off.unspan() {
+        Value::Int(off) if depth == 0 => {
+            u32::try_from(*off).map_or(field, |off| add_offset(field, off))
+        }
+        _ => field,
     }
 }
 

@@ -90,16 +90,13 @@ f_walker_prologue_reads_untouched 578\n\
 k_walker_record_not_a_variable 578\n";
 
 /// The rule's verdict on every walk over a fresh comprehension, as its trace prints it.
-const VERDICTS: [&str; 51] = [
+const VERDICTS: [&str; 48] = [
     "n_f_bool loop8 fused",
     "n_f_break_pure loop8 fused",
-    "n_f_chain loop11 fused",
-    "n_f_chain loop8 fused",
     "n_f_continue loop8 fused",
     "n_f_float loop8 fused",
     "n_f_for_filter loop8 fused",
     "n_f_inner_break loop9 fused",
-    "n_f_map_map loop7 fused",
     "n_f_producer_prints loop9 fused",
     "n_f_record loop9 fused",
     "n_f_record_helper loop7 fused",

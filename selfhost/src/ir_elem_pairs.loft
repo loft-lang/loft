@@ -19,7 +19,7 @@ use binds;
 use opt_vr_layout;
 use opt_vr_disturb;
 use ir_pass_tree;
-use scope_view_walk;
+use scope_view_places;
 
 pub const NONE = 65535;
 pub const ANY = 4294967295;
@@ -72,7 +72,8 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 
 // `call_named`: the arguments of a call of `name` under any spans; null for any other node.
 fn call_named(b: ir::Bundle, v: ir::Node, name: text) -> vector<ir::Node>? {
-  match scope_fn::unspan(v) {
+  match v {
+    NdSpan { inner } => call_named(b, inner, name),
     NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == name { args } else { null },
     _ => null,
   }
@@ -171,10 +172,23 @@ fn yields_or_parallel(n: ir::Node) -> boolean {
   if n is NdYield || n is NdParallel {
     return true;
   }
-  for k in scope_fn::children(n) {
-    if yields_or_parallel(k) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if yields_or_parallel(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if yields_or_parallel(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if yields_or_parallel(kid) { return true; } },
+    NdSet { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdReturn { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdDrop { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdYield { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if yields_or_parallel(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if yields_or_parallel(when) { return true; } if yields_or_parallel(yes) { return true; } if yields_or_parallel(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if yields_or_parallel(made) { return true; } if yields_or_parallel(walked) { return true; } if yields_or_parallel(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -192,7 +206,7 @@ fn has(list: vector<integer>, x: integer) -> boolean {
 fn code_idx(ops: vector<ir::Node>) -> vector<integer> {
   out: vector<integer> = [];
   for o in ops {
-    if !(scope_fn::unspan(o) is NdLine) {
+    if !(scope_fn::is_line(o)) {
       out += [o#index];
     }
   }
@@ -326,7 +340,7 @@ struct VPlace {
 // `use_analysis::view_source_place_depth`: `projection_walk` counting the two nullable element
 // reads as projections; null for no place.
 fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
-  vp = scope_view_walk::view_source_place_depth(b, value);
+  vp = scope_view_places::view_source_place_depth(b, value);
   if vp == null { null } else { VPlace { v: vp!.v, f: vp!.f, depth: vp!.depth } }
 }
 
@@ -400,7 +414,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
 fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
   #decreases k
-  while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+  while k >= 0 && (scope_fn::is_line(ops[k]!)) {
     k -= 1;
   }
   if k < 0 {
@@ -448,7 +462,7 @@ fn sibling(b: ir::Bundle, body: ir::Node, f: ir::Function, out: integer, dest: i
 fn sibling_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: integer, dest: integer, w: integer, st: vector<boolean>) {
   match n {
     NdSet { var, inner } => {
-      if var == w && !(scope_fn::unspan(inner) is NdNull) {
+      if var == w && !(scope_fn::is_null(inner)) {
         st[0] = true;
         places = value_view_places_depth(b, scope_fn::unspan(inner), f);
         all = len(places) > 0;
@@ -476,7 +490,7 @@ fn sibling_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: integer, dest:
 fn lazy_buffer_guard(b: ir::Bundle, stmt: ir::Node) -> integer {
   match scope_fn::unspan(stmt) {
     NdIf { cond, t, f } => {
-      if !(scope_fn::unspan(f) is NdNull) {
+      if !(scope_fn::is_null(f)) {
         return -1;
       }
       ca = call_named(b, cond, "OpRefIsNull") ?? return -1;
@@ -487,7 +501,7 @@ fn lazy_buffer_guard(b: ir::Bundle, stmt: ir::Node) -> integer {
       ok = match scope_fn::unspan(t) {
         NdInsert { items } => only_null_set(items, buf),
         NdBlock { block } => only_null_set(block[0]!.operators, buf),
-        NdSet { var, inner } => var == buf && (scope_fn::unspan(inner) is NdNull),
+        NdSet { var, inner } => var == buf && (scope_fn::is_null(inner)),
         _ => false,
       };
       if ok { buf } else { -1 }
@@ -501,7 +515,7 @@ fn only_null_set(ops: vector<ir::Node>, buf: integer) -> boolean {
     return false;
   }
   match scope_fn::unspan(ops[0]!) {
-    NdSet { var, inner } => var == buf && (scope_fn::unspan(inner) is NdNull),
+    NdSet { var, inner } => var == buf && (scope_fn::is_null(inner)),
     _ => false,
   }
 }
@@ -509,9 +523,13 @@ fn only_null_set(ops: vector<ir::Node>, buf: integer) -> boolean {
 // Does `g` fill the buffer it is handed, as
 // `@FR-R-Place`'s buffer-is-the-place clause asks: a loft-defined body with no `OpDatabase` into
 // any argument slot.
-fn fills_its_buffer(b: ir::Bundle, g: integer) -> boolean {
+pub fn fills_its_buffer(b: ir::Bundle, g: integer, filled: vector<integer>) -> boolean {
   if g < 0 || g >= len(b.data.definitions) {
     return false;
+  }
+  // A function placed from its file's header has no body here to ask.
+  if filled.contains(g) {
+    return true;
   }
   def = b.data.definitions[g]!;
   if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
@@ -528,10 +546,23 @@ fn mints_into_argument(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
       return true;
     }
   }
-  for k in scope_fn::children(n) {
-    if mints_into_argument(b, k, f) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if mints_into_argument(b, sub, f) { return true; } },
+    NdCall { args: kids } => for kid in kids { if mints_into_argument(b, kid, f) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if mints_into_argument(b, kid, f) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if mints_into_argument(b, kid, f) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if mints_into_argument(b, kid, f) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if mints_into_argument(b, kid, f) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if mints_into_argument(b, kid, f) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if mints_into_argument(b, kid, f) { return true; } },
+    NdSet { inner: sub } => { if mints_into_argument(b, sub, f) { return true; } },
+    NdReturn { inner: sub } => { if mints_into_argument(b, sub, f) { return true; } },
+    NdDrop { inner: sub } => { if mints_into_argument(b, sub, f) { return true; } },
+    NdYield { inner: sub } => { if mints_into_argument(b, sub, f) { return true; } },
+    NdTuplePut { inner: sub } => { if mints_into_argument(b, sub, f) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if mints_into_argument(b, when, f) { return true; } if mints_into_argument(b, yes, f) { return true; } if mints_into_argument(b, no, f) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if mints_into_argument(b, made, f) { return true; } if mints_into_argument(b, walked, f) { return true; } if mints_into_argument(b, start, f) { return true; } },
+    _ => {}
   }
   false
 }
@@ -573,10 +604,12 @@ struct Cx {
   body: ir::Node,
   place_on: boolean,
   set_counts: vector<integer>,
+  // The functions placed from a header that fill the buffer they are handed.
+  filled: vector<integer>,
 }
 
 // Pair the temps with their one consuming append.
-pub fn element_first(b: ir::Bundle, d: integer) -> ElemFirstMap {
+pub fn element_first(b: ir::Bundle, d: integer, filled: vector<integer> = []) -> ElemFirstMap {
   def = b.data.definitions[d]!;
   f = def.variables;
   body = def.code[0]!;
@@ -588,7 +621,7 @@ pub fn element_first(b: ir::Bundle, d: integer) -> ElemFirstMap {
   // Rebind counts, decl-style Sets excluded (the move-append convention).
   counts: vector<integer> = [for _ in f.variables { 0 }];
   count_sets(b, body, f, counts);
-  cx = Cx { d: d, f: f, body: body, place_on: place_on, set_counts: counts };
+  cx = Cx { d: d, f: f, body: body, place_on: place_on, set_counts: counts, filled: filled };
   walk_blocks(b, cx, body, out_map);
   comprehension_rows(b, cx, body, out_map);
   // A temp or an element serving TWO admitted pairs is beyond this keying.
@@ -621,8 +654,23 @@ fn count_sets(b: ir::Bundle, n: ir::Node, f: ir::Function, counts: vector<intege
     },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    count_sets(b, k, f, counts);
+  match n {
+    NdSpan { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdCall { args: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdCallRef { args: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count_sets(b, kid, f, counts); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count_sets(b, kid, f, counts); },
+    NdInsert { items: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdTuple { items: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdParallel { arms: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdSet { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdReturn { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdDrop { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdYield { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdTuplePut { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdIf { cond: when, t: yes, f: no } => { count_sets(b, when, f, counts); count_sets(b, yes, f, counts); count_sets(b, no, f, counts); },
+    NdIter { create: made, next: walked, init: start } => { count_sets(b, made, f, counts); count_sets(b, walked, f, counts); count_sets(b, start, f, counts); },
+    _ => {}
   }
 }
 
@@ -639,14 +687,14 @@ fn serve_walk(b: ir::Bundle, n: ir::Node, buf: integer, st: vector<integer>) {
     NdVar { n: w } => if w == buf { st[0] = st[0]! + 1; },
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
-        callee = b.data.definitions[def_nr]!;
+        callee = &b.data.definitions[def_nr]!;
         nm = callee.name;
         is_release = nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct" || nm == "OpDistinctStore" || nm == "OpRefIsNull";
         for a in args {
-          if (ir_pass_tree::var_of(a) ?? -1) == buf && (scope_fn::unspan(a) is NdVar) {
+          if (ir_pass_tree::var_of(a) ?? -1) == buf && (scope_fn::is_var(a)) {
             if is_release {
               st[1] = st[1]! + 1;
-            } else if binds::is_loft_defined(callee) {
+            } else if binds::loft_defined(b, def_nr) {
               st[2] = st[2]! + 1;
             }
           }
@@ -655,8 +703,23 @@ fn serve_walk(b: ir::Bundle, n: ir::Node, buf: integer, st: vector<integer>) {
     },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    serve_walk(b, k, buf, st);
+  match n {
+    NdSpan { inner: sub } => { serve_walk(b, sub, buf, st); },
+    NdCall { args: kids } => for kid in kids { serve_walk(b, kid, buf, st); },
+    NdCallRef { args: kids } => for kid in kids { serve_walk(b, kid, buf, st); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { serve_walk(b, kid, buf, st); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { serve_walk(b, kid, buf, st); },
+    NdInsert { items: kids } => for kid in kids { serve_walk(b, kid, buf, st); },
+    NdTuple { items: kids } => for kid in kids { serve_walk(b, kid, buf, st); },
+    NdParallel { arms: kids } => for kid in kids { serve_walk(b, kid, buf, st); },
+    NdSet { inner: sub } => { serve_walk(b, sub, buf, st); },
+    NdReturn { inner: sub } => { serve_walk(b, sub, buf, st); },
+    NdDrop { inner: sub } => { serve_walk(b, sub, buf, st); },
+    NdYield { inner: sub } => { serve_walk(b, sub, buf, st); },
+    NdTuplePut { inner: sub } => { serve_walk(b, sub, buf, st); },
+    NdIf { cond: when, t: yes, f: no } => { serve_walk(b, when, buf, st); serve_walk(b, yes, buf, st); serve_walk(b, no, buf, st); },
+    NdIter { create: made, next: walked, init: start } => { serve_walk(b, made, buf, st); serve_walk(b, walked, buf, st); serve_walk(b, start, buf, st); },
+    _ => {}
   }
 }
 
@@ -974,7 +1037,7 @@ fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap)
           NdCall { def_nr, args } => {
             hi = if def_nr >= 0 && def_nr < len(b.data.definitions) { binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!) } else { null };
             deps = own::tp_depend(f, var);
-            if fills_its_buffer(b, def_nr) && hi != null && arg_var(args, hi!) == buf && len(deps) == 1 && deps[0]! == buf && buffer_serves_one_call(b, cx.body, buf) {
+            if fills_its_buffer(b, def_nr, cx.filled) && hi != null && arg_var(args, hi!) == buf && len(deps) == 1 && deps[0]! == buf && buffer_serves_one_call(b, cx.body, buf) {
               decls += [Decl { tmp: var, key: buf, k: k, kend: k + 1, call: true, cargs: args }];
             }
           },
@@ -1216,8 +1279,23 @@ fn rows_walk(b: ir::Bundle, cx: Cx, n: ir::Node, found: vector<ElemFirst>, comps
       }
     }
   }
-  for k in scope_fn::children(n) {
-    rows_walk(b, cx, k, found, comps);
+  match n {
+    NdSpan { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdCall { args: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdCallRef { args: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { rows_walk(b, cx, kid, found, comps); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { rows_walk(b, cx, kid, found, comps); },
+    NdInsert { items: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdTuple { items: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdParallel { arms: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdSet { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdReturn { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdDrop { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdYield { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdTuplePut { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdIf { cond: when, t: yes, f: no } => { rows_walk(b, cx, when, found, comps); rows_walk(b, cx, yes, found, comps); rows_walk(b, cx, no, found, comps); },
+    NdIter { create: made, next: walked, init: start } => { rows_walk(b, cx, made, found, comps); rows_walk(b, cx, walked, found, comps); rows_walk(b, cx, start, found, comps); },
+    _ => {}
   }
 }
 
@@ -1229,7 +1307,7 @@ fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBl
     nxt = match inner {
       NdBlock { block } => {
         ops = block[0]!.operators;
-        if len(ops) > 0 && (scope_fn::unspan(ops[len(ops) - 1]!) is NdBlock) { scope_fn::unspan(ops[len(ops) - 1]!) } else { ir::NdNull }
+        if len(ops) > 0 && (scope_fn::is_block(ops[len(ops) - 1]!)) { scope_fn::unspan(ops[len(ops) - 1]!) } else { ir::NdNull }
       },
       _ => ir::NdNull,
     };
@@ -1248,7 +1326,7 @@ fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBl
   vec = ir_pass_tree::var_of(vops[len(vops) - 1]!) ?? return null;
   code: vector<ir::Node> = [];
   for o in vops {
-    if !(scope_fn::unspan(o) is NdLine) {
+    if !(scope_fn::is_line(o)) {
       code += [o];
     }
   }
@@ -1271,7 +1349,7 @@ fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBl
   match scope_fn::unspan(code[di + 1]!) {
     NdSet { var, inner: x } => {
       ga = call_named(b, x, "OpGetField") ?? return null;
-      if var != vec || arg_var(ga, 0) != vdb || (arg_int(ga, 1) ?? -1) != 0 || !(scope_fn::unspan(ga[1] ?? ir::NdNull) is NdInt) {
+      if var != vec || arg_var(ga, 0) != vdb || (arg_int(ga, 1) ?? -1) != 0 || !(scope_fn::is_int(ga[1] ?? ir::NdNull)) {
         return null;
       }
       vtp = arg_int(ga, 2) ?? return null;
@@ -1343,7 +1421,7 @@ fn row_append_group(b: ir::Bundle, ops: vector<ir::Node>, idx: vector<integer>, 
 // `decl_and_free_mentions`: `w`'s null declarations and frees.
 fn decl_and_free_mentions(b: ir::Bundle, n: ir::Node, w: integer) -> integer {
   c = match n {
-    NdSet { var, inner } => if var == w && (scope_fn::unspan(inner) is NdNull) { 1 } else { 0 },
+    NdSet { var, inner } => if var == w && (scope_fn::is_null(inner)) { 1 } else { 0 },
     NdCall { def_nr, args } => {
       nm = def_name(b, def_nr);
       if (nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct" || nm == "OpClear") && arg_var(args, 0) == w { 1 } else { 0 }

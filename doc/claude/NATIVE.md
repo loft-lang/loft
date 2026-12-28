@@ -136,7 +136,8 @@ not execution).  Guards: `tests/n3_use_native.rs::require_native_*`.
 **An interpreted run builds no library unit.**  It adopts a unit that is there and fresh, and
 interprets the library otherwise, as the test runner does (`native_adopt::find_unit`), so it
 starts at once and writes nothing into the package.  Two things build one: `loft build-native
-<lib>`, and a run under `LOFT_REQUIRE_NATIVE=1`, which stops when a library does not build.
+<lib>`, and a run under `LOFT_REQUIRE_NATIVE=1`, which stops when a library does not build
+(a debug session names the library and goes on, interpreting it).
 `LOFT_NO_NATIVE_LIBS=1` leaves a fresh unit unused too.
 
 ## N9 — native-library shared-store dispatch (C71)

@@ -1,0 +1,52 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-WF-Term`: a sub-rule runs before the arm has read anything, so one that comes back to
+// itself on that path would never end, and is refused with the way round.  A call after a token
+// was read, in the pattern or in the body of the arm that read it, is no such path.
+//
+// CHANNEL: the refusals; each expectation is met by its own function only.
+//
+// @EXPECT_ERROR: sub-rule `alone` is left-recursive (alone -> alone)
+// @EXPECT_ERROR: sub-rule `later` is left-recursive (later -> later)
+
+enum Tok { Num { x: integer }, Open, Close }
+
+struct Cur { src: vector<Tok>, pos: integer }
+
+// After a token in the pattern.
+fn nested(c: Cur) -> integer? {
+  match c {
+    [Open, e: nested, Close] => e + 1,
+    [Num { x }] => x,
+    _ => null
+  }
+}
+
+// After a token the arm took.
+fn listed(c: Cur) -> integer? {
+  match c {
+    [Num { x }] => match c {
+      [r: listed] => x + r,
+      _ => x
+    },
+    _ => null
+  }
+}
+
+fn alone(c: Cur) -> integer? {
+  match c {
+    [Num { x }] => x,
+    [e: alone] => e,
+    _ => null
+  }
+}
+
+// A call before the recursion is no progress: it may match without reading.
+fn later(c: Cur) -> integer? {
+  match c {
+    [Num { x }] => x,
+    [_o: nested, e: later] => e,
+    _ => null
+  }
+}

@@ -9,17 +9,6 @@ use super::{
 use crate::data::AliasFact;
 use crate::variables::VarName;
 
-/// @PLN196 — the functions that load a store image, by key: a call of one is wrapped in the
-/// upgrade drain (`Parser::synth_upgrade_drain`).  By name in every source: `swap_world` is
-/// declared by the `engine_host` library, which `def_nr` (this source and the stdlib) does not
-/// search.
-pub(crate) const STORE_LOADS: [&str; 4] = [
-    "n_store_load",
-    "n_store_load_url",
-    "n_store_load_url_trusted",
-    "n_swap_world",
-];
-
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.
 ///
 /// Two halves, because they reach different arms.  A VISIBLE parameter is one the author wrote
@@ -1208,6 +1197,26 @@ impl Parser {
                     let v_nr = self.data.variant_of(d_nr, &v_name);
                     if v_nr != u32::MAX {
                         self.data.definitions[v_nr as usize].returned = parent_returned.clone();
+                        // `@FR-F-Order` — the tag is a variant's first attribute, so a variant
+                        // without fields takes it here too: a method declared on it is an
+                        // attribute as well, and every reader of the tag takes the first.
+                        if self.data.attributes(v_nr) == 0 {
+                            let e_attr = self.data.add_attribute(
+                                &mut self.lexer,
+                                v_nr,
+                                "enum",
+                                Type::Enum(
+                                    self.data.def_nr("enumerate"),
+                                    false,
+                                    crate::data::Deps::none(),
+                                ),
+                            );
+                            self.data.set_attr_value(
+                                v_nr,
+                                e_attr,
+                                Value::Enum(a_nr as u8 + 1, u16::MAX),
+                            );
+                        }
                     }
                     self.data.definitions[d_nr as usize].attributes[a_nr].typedef =
                         parent_returned.clone();
@@ -1316,6 +1325,7 @@ impl Parser {
             d_nr = self.data.add_def(&type_name, pos, DefType::Enum);
         } else if self.first_pass && self.data.def_type(d_nr) == DefType::Unknown {
             self.data.definitions[d_nr as usize].def_type = DefType::Enum;
+            self.data.note_kind(d_nr);
             self.data.definitions[d_nr as usize].position = *self.lexer.pos();
             self.data.note_stub_adopted(d_nr);
         } else if self.first_pass {
@@ -2480,7 +2490,8 @@ impl Parser {
                     });
                 }
             }
-            if self.first_pass {
+            self.untyped_constant = self.sweeping_headers() && tp.has_unknown();
+            if self.first_pass && !self.sweeping_bodies() {
                 // detect a name collision before calling `add_def`,
                 // which would otherwise panic with `Dual definition of <name>`.
                 let mut existing = self.data.def_nr(&id);
@@ -2546,6 +2557,10 @@ impl Parser {
                 //
                 // The struct-valued kind too (`@FR-H-ConstRecord`): its body is the constant
                 // store's literal, built from pass 2's field offsets.
+                //
+                // The body sweep's answer stands the same way for a constant the header sweep
+                // could not type (`read_forward_constant`): pass 2 then reads a use above the
+                // declaration at its type.
                 let c_nr = self.data.def_nr(&id);
                 if c_nr != u32::MAX && self.data.def(c_nr).def_type() == DefType::Constant {
                     // Written straight into the slot rather than through `set_returned`,
@@ -3517,10 +3532,6 @@ impl Parser {
             self.first_pass,
         );
         self.vars = Function::new(&fn_name, self.lexer.pos().file.as_str());
-        // Var numbers are per-function, so a stale `len(X)` binding from the previous body
-        // would attach to an unrelated local here.
-        self.len_bound_locals.clear();
-        self.char_count_locals.clear();
         // @PLN25 E2 — clear any type-var from a previous function before parsing
         // this one; set below if this function is generic.
         self.cur_type_vars.clear();
@@ -4450,7 +4461,11 @@ impl Parser {
             self.lexer.to(warn_pos);
         }
         self.lexer.has_token(";");
+        let errors = self.lexer.diagnostics().error_count();
         self.parse_rust();
+        if !self.fn_has_body && self.lexer.diagnostics().error_count() == errors {
+            self.check_has_code(&as_written, &name_at);
+        }
         self.check_drop_signature();
         self.data.op_code(self.context);
         self.body_end(self.context);
@@ -4462,6 +4477,39 @@ impl Parser {
         // follows is never depth-guarded.
         self.in_sandbox = false;
         true
+    }
+
+    /// `@FR-F-Code` — a function has a body, or an annotation that says where its code is
+    /// (`#c`, `#native`).  One that has neither is refused here, for every route: a call of it
+    /// ran whatever stood at position 0 and answered a wrong number.  A standard-library
+    /// declaration may also be a template (`#rust`), a form the compiler lowers (`#builtin`) or a
+    /// native this binary carries under its name; one it does not carry is another tree's.
+    /// (An interface's method declaration is read by `parse_interface`, not here.)
+    fn check_has_code(&mut self, written: &str, at: &Position) {
+        if self.first_pass {
+            return;
+        }
+        let def = self.data.def(self.context);
+        if !def.native().is_empty() || !def.c_symbol.is_empty() || !def.rust().is_empty() {
+            return;
+        }
+        if !self.default {
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`{written}` has no body, and nothing says where its code is — write its body, or \
+                 bind it to C code with `#c`"
+            );
+        } else if !def.is_operator() && !def.builtin && !crate::native::has_builtin(def.name()) {
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`{written}` has no body, and this loft binary has no native code for it — \
+                 rebuild loft from the tree that owns this standard library"
+            );
+        }
     }
 
     /// @PLN24 arc A — `#c "<symbol>" "<c-signature>"`.
@@ -5089,6 +5137,7 @@ impl Parser {
                 let unresolved_before = self.unresolved_names;
                 let unresolved_types_before = self.unresolved_types;
                 let unplaced_fields_before = self.unplaced_fields;
+                let fitted_names_before = self.fitted_names;
                 // Parsed as a VALUE (`Null`), not into the slot `Var(arguments.len())`: no variable
                 // occupies that number while the default is parsed, so a literal building
                 // "into" it met its own element temporary minted at the same number, and a
@@ -5210,6 +5259,8 @@ impl Parser {
                 // the read is in a body, which pass 2 reads with the layout.
                 let reads_a_field =
                     self.first_pass && self.unplaced_fields != unplaced_fields_before;
+                let names_a_fitted_function =
+                    self.first_pass && self.fitted_names != fitted_names_before;
                 let hoisted_in_pass_1 =
                     !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
                 // A default meeting a nullable narrow parameter takes the checked narrowing
@@ -5239,6 +5290,7 @@ impl Parser {
                     named_a_forward_reference
                         || typed_against_a_forward_declaration
                         || reads_a_field
+                        || names_a_fitted_function
                         || checked_narrow_in_pass_2
                         || unit_record_in_pass_2
                         || !default_replayable_in_place(&t, site)
@@ -6280,15 +6332,7 @@ impl Parser {
             // A `?` after `)` is a syntactic fact, so no resolution can change the answer.
             // `formal/types-history.md` D-Opt-NoNull.
             if self.lexer.has_token("?") {
-                let spelled = Type::Tuple(types.clone()).source_name(&self.data);
-                // @C119 — a tuple type is never nullable.
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "`{spelled}?` is not allowed — a tuple is its members' bytes, with no \
-                     sentinel and no discriminant to spend on absence; make the MEMBERS nullable \
-                     (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`"
-                );
+                self.refuse_nullable_tuple(&Type::Tuple(types.clone()));
             }
             Some(Type::Tuple(types))
         } else if self.lexer.has_token("fn") {
@@ -6300,6 +6344,18 @@ impl Parser {
         } else {
             None
         }
+    }
+
+    /// @C119 — a tuple type is never nullable: the refusal of `tuple` with a `?`.
+    pub(crate) fn refuse_nullable_tuple(&mut self, tuple: &Type) {
+        let spelled = tuple.source_name(&self.data);
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{spelled}?` is not allowed — a tuple is its members' bytes, with no \
+             sentinel and no discriminant to spend on absence; make the MEMBERS nullable \
+             (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`"
+        );
     }
 
     pub(crate) fn sub_type(&mut self, on_d: u32, type_name: &str, link: Link) -> Option<Type> {
@@ -8881,8 +8937,6 @@ impl Parser {
         let saved_type_vars =
             std::mem::replace(&mut self.cur_type_vars, vec![("Self".to_string(), holder)]);
         let saved_fn_has_body = self.fn_has_body;
-        let saved_len_bound = std::mem::take(&mut self.len_bound_locals);
-        let saved_char_counts = std::mem::take(&mut self.char_count_locals);
         self.context = tmpl_nr;
         self.fn_has_body = true;
         self.parse_depth = 0;
@@ -9016,8 +9070,6 @@ impl Parser {
         self.vars = saved_vars;
         self.cur_type_vars = saved_type_vars;
         self.fn_has_body = saved_fn_has_body;
-        self.len_bound_locals = saved_len_bound;
-        self.char_count_locals = saved_char_counts;
         self.context = saved_context;
     }
 
@@ -10618,36 +10670,33 @@ impl Parser {
             .clone()
     }
 
-    /// @PLN196 — the name of the function that fills field `a_nr` of struct `d_nr` with its
-    /// default, for a store upgrade: `__fill_<Struct>__<field>`, called by name through the
-    /// host API (`n_` is the key every plain function is registered under).
+    /// Is `d_nr` a record whose computed defaults a store upgrade runs: a struct, or a variant with
+    /// fields of an enum the program declares?
     #[must_use]
-    pub fn upgrade_fill_name(data: &crate::data::Data, d_nr: u32, a_nr: usize) -> String {
-        let clean = |s: &str| -> String {
-            s.chars()
-                .map(|c| if c.is_alphanumeric() { c } else { '_' })
-                .collect()
-        };
-        format!(
-            "__fill_{}__{}",
-            clean(data.def(d_nr).name()),
-            clean(&data.def(d_nr).attributes()[a_nr].name)
-        )
+    pub fn has_upgrade_fills(data: &crate::data::Data, d_nr: u32) -> bool {
+        let def = data.def(d_nr);
+        match def.def_type() {
+            DefType::Struct => !def.name().starts_with("__"),
+            DefType::EnumValue => {
+                def.parent != u32::MAX && !data.def(def.parent).name().starts_with("__")
+            }
+            _ => false,
+        }
     }
 
-    /// Every upgrade fill function ([`Parser::upgrade_fill_name`]) and routine wrapper
-    /// ([`Parser::upgrade_routine_name`]) the program holds.  Only the upgrade drain calls one,
+    /// Every upgrade fill function ([`crate::upgrade_names::fill_name`]) and routine wrapper
+    /// ([`crate::upgrade_names::routine_name`]) the program holds.  Only the upgrade drain calls one,
     /// and the drain is the program's (@PLN249 B10: the link unit), so a per-file build writes
     /// each with the file that declares its struct or its routine.
     #[must_use]
     pub fn upgrade_fill_defs(data: &crate::data::Data) -> Vec<u32> {
         let mut out = Vec::new();
         for d_nr in 0..data.definitions() {
-            if data.def_type(d_nr) != DefType::Struct {
+            if !Self::has_upgrade_fills(data, d_nr) {
                 continue;
             }
             for a_nr in 0..data.def(d_nr).attributes().len() {
-                let name = Self::upgrade_fill_name(data, d_nr, a_nr);
+                let name = crate::upgrade_names::fill_name(data, d_nr, a_nr);
                 let f = data.def_nr(&format!("n_{name}"));
                 if f != u32::MAX {
                     out.push(f);
@@ -10655,7 +10704,10 @@ impl Parser {
             }
         }
         for r in Self::upgrade_routine_defs(data) {
-            let f = data.def_nr(&format!("n_{}", Self::upgrade_routine_name(data, r.item)));
+            let f = data.def_nr(&format!(
+                "n_{}",
+                crate::upgrade_names::routine_name(data, r.item)
+            ));
             if f != u32::MAX {
                 out.push(f);
             }
@@ -10674,9 +10726,8 @@ impl Parser {
         for d_nr in 0..self.data.definitions() {
             // An instance whose arguments still name a type variable is never a record a store
             // holds: a per-file build is handed one by a library's header.
-            if self.data.def_type(d_nr) != DefType::Struct
+            if !Self::has_upgrade_fills(&self.data, d_nr)
                 || self.data.def(d_nr).known_type() == u16::MAX
-                || self.data.def(d_nr).name().starts_with("__")
                 || self.data.is_open_instance(d_nr)
             {
                 continue;
@@ -10698,7 +10749,7 @@ impl Parser {
 
     /// One fill function — see [`Self::synth_upgrade_fills`].
     fn synth_upgrade_fill(&mut self, d_nr: u32, a_nr: usize) {
-        let name = Self::upgrade_fill_name(&self.data, d_nr, a_nr);
+        let name = crate::upgrade_names::fill_name(&self.data, d_nr, a_nr);
         let key = format!("n_{name}");
         if self.data.def_nr(&key) != u32::MAX {
             return;
@@ -10815,27 +10866,14 @@ impl Parser {
                     crate::database::Routine {
                         old: kt(r.old),
                         version: kt(r.version),
-                        name: Self::upgrade_routine_name(data, r.item),
+                        name: crate::upgrade_names::routine_name(data, r.item),
                     },
                 )
             })
             .collect()
     }
 
-    /// The function an `upgrade` routine for struct `item` is called through:
-    /// `__upgrade_<Struct>`, by name through the host API as a fill function is.
-    #[must_use]
-    pub fn upgrade_routine_name(data: &crate::data::Data, item: u32) -> String {
-        let clean: String = data
-            .def(item)
-            .name()
-            .chars()
-            .map(|c| if c.is_alphanumeric() { c } else { '_' })
-            .collect();
-        format!("__upgrade_{clean}")
-    }
-
-    /// Give each `upgrade` routine its wrapper ([`Self::upgrade_routine_name`]), which takes
+    /// Give each `upgrade` routine its wrapper ([`crate::upgrade_names::routine_name`]), which takes
     /// the three records as the drain and the host hand them over and calls the routine.
     pub(crate) fn synth_upgrade_routines(&mut self) {
         for r in Self::upgrade_routine_defs(&self.data) {
@@ -10844,7 +10882,7 @@ impl Parser {
     }
 
     fn synth_upgrade_routine(&mut self, r: &UpgradeRoutineDef) {
-        let name = Self::upgrade_routine_name(&self.data, r.item);
+        let name = crate::upgrade_names::routine_name(&self.data, r.item);
         let key = format!("n_{name}");
         if self.data.def_nr(&key) != u32::MAX {
             return;
@@ -10919,7 +10957,7 @@ impl Parser {
         let loads: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| {
                 self.data.def_type(d) == DefType::Function
-                    && STORE_LOADS.contains(&self.data.def(d).name())
+                    && crate::upgrade_names::STORE_LOADS.contains(&self.data.def(d).name())
             })
             .collect();
         if loads.is_empty() {
@@ -11040,7 +11078,7 @@ impl Parser {
         for r in Self::upgrade_routine_defs(&self.data) {
             let wrapper = self.data.def_nr(&format!(
                 "n_{}",
-                Self::upgrade_routine_name(&self.data, r.item)
+                crate::upgrade_names::routine_name(&self.data, r.item)
             ));
             let key = crate::database::routine_key(self.data.def(r.item).known_type());
             let lit = i32::try_from(key).map_or(Value::Long(key), Value::Int);
@@ -11078,22 +11116,24 @@ impl Parser {
     }
 
     /// Each fill function [`Self::synth_upgrade_fills`] made, with the key the converter owes
-    /// its field under: the struct's type and the field's position in it.
+    /// its field under: the record's type and the field's position in it.
     fn upgrade_fill_keys(&self) -> Vec<(i64, u32)> {
         let mut keys = Vec::new();
         for d_nr in 0..self.data.definitions() {
             let kt = self.data.def(d_nr).known_type();
-            if self.data.def_type(d_nr) != DefType::Struct || kt == u16::MAX {
+            if !Self::has_upgrade_fills(&self.data, d_nr) || kt == u16::MAX {
                 continue;
             }
-            let crate::database::Parts::Struct(fields) = &self.database.types[kt as usize].parts
+            let (crate::database::Parts::Struct(fields)
+            | crate::database::Parts::EnumValue(_, fields)) =
+                &self.database.types[kt as usize].parts
             else {
                 continue;
             };
             for a_nr in 0..self.data.def(d_nr).attributes().len() {
                 let fill = self.data.def_nr(&format!(
                     "n_{}",
-                    Self::upgrade_fill_name(&self.data, d_nr, a_nr)
+                    crate::upgrade_names::fill_name(&self.data, d_nr, a_nr)
                 ));
                 let name = &self.data.def(d_nr).attributes()[a_nr].name;
                 if fill == u32::MAX {

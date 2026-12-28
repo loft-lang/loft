@@ -314,13 +314,20 @@ pub fn delete(path: text) -> FileResult fs#update {
   fs_result(OpDelete(path))
 }
 #impure(io)
-/// Use to rename or relocate a file.  The destination must not already exist
-/// (FileResult.Other if it does), and a missing source is FileResult.NotFound.
+/// Use to rename or relocate a file.  An existing destination is refused with
+/// FileResult.Other; `over: true` puts the file in its place in one step instead, so a
+/// reader finds the old contents or the new ones and never a missing file.  A directory
+/// is not replaced and replaces nothing.  A missing source is FileResult.NotFound, and a
+/// move that fails leaves the destination as it was.
 /// Neither path is confined to the project directory.
+/// Example: @STD-013
 
-pub fn move(from: text, to: text) -> FileResult fs#update {
-  // A missing source is NotFound and a refused one Other, both from the operation.
-  if exists(to) { return FileResult.Other }
+pub fn move(from: text, to: text, over: boolean = false) -> FileResult fs#update {
+  // A missing source is NotFound and a refused one Other, both from the operation, which
+  // replaces a file that is there: the rename of the operating system.
+  there = file(to).format;
+  if there != Format.NotExists
+    && (!over || there == Format.Directory || file(from).format == Format.Directory) { return FileResult.Other }
   fs_result(OpMoveFile(from, to))
 }
 #impure(io)
@@ -438,7 +445,9 @@ pub fn mtime(path: text) -> i64 fs#read;
 ///
 /// A `reference<T>` to a record in the same collection is carried: it names the
 /// same record in the image.  Returns `false` on an I/O or format error, and for a
-/// collection the image cannot carry — one holding a reference into another store.
+/// collection the image cannot carry: one holding a reference into another store, or to a
+/// struct kept inside another one (`g.at = r.pos`: point at `r` and read its `pos`).
+/// Nothing is written then.
 /// The image is sized to its content, with none of the growth slack the live store
 /// keeps.  Beside it goes its layout (`<path>.dschema`).  A guard (`<path>.guard`,
 /// the SHA-256 of both files) is not written here: whoever wants one writes it, and
@@ -611,6 +620,9 @@ pub fn store_verify(r: const reference) -> boolean;
 /// contiguously merge 2004 free blocks down to 7 and hand back 25400 bytes, while
 /// dropped alternately they leave 1997 blocks standing forever — the live records
 /// between them are what keeps them apart — and hand back 16312.
+///
+/// A `hash` that lost most of its rows still has the table it needed for them. The next row
+/// added makes that table again at the size of what is left, so call this after that add.
 ///
 /// Example: @FTR-001
 /// Example: @FTR-002

@@ -12,6 +12,7 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
+use el_schema;
 use el_trace;
 use el_ex_link;
 use el_ex_vector;
@@ -712,6 +713,12 @@ pub fn leaves_on_every_path(v: ir::Node) -> boolean {
   }
 }
 
+pub fn returns_in(n: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  returns_of(n, out);
+  out
+}
+
 // Every `return` value of `n`, in source order.
 fn returns_of(n: ir::Node, out: vector<ir::Node>) {
   // (Every node, as Rust's `Value::walk` visits them: a `return` met inside an assignment's
@@ -773,14 +780,30 @@ fn build_literal_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer,
   }
 }
 
+// The buffer a literal exit may be built into: the unpromoted `__retbuf` (`rbuf`), or the one only
+// chain exits renamed (`el_ex_link::chain_buffer`); -1 where the body took it for its own.
+pub fn exit_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rbuf: integer) -> integer {
+  if attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
+    return rbuf;
+  }
+  match code {
+    NdBlock { block } => el_ex_link::chain_buffer(e, vars, block[0].operators),
+    _ => -1
+  }
+}
+
 // `Parser::literal_exits_into_buffer` (@PLN164 B2, `@FR-R-Place`) for the unpromoted `__retbuf`:
 // when EVERY mid-body exit is a fresh literal of the buffer's type, a chain over the buffer or a
 // by-value parameter of its type (`@FR-R-Rebind`), each `return S { … }` builds into the buffer,
 // so the callee answers one store whichever exit it takes; any other exit keeps every per-exit
-// store.  (The chain-renamed buffer's half, `chain_return_buffer_var`, is not carried here.)
-pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
+// store.  A buffer only chains renamed is taken alike (`exit_buffer`).
+pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rbuf: integer, result: ir::TypeT) -> ir::Node {
   // A `null` tail is no record: Rust's delivery arms, which run this pass, are never reached.
-  if e.first_pass || attr_nr(el::def(e, e.context), "__retbuf") < 0 || el::def(e, e.context).name.contains("__lambda") || el_ex_copy::null_sentinel_tail(e, code) || el_ir::unspan(el_expressions::body_tail(code)) is NdNull {
+  if e.first_pass || el::def(e, e.context).name.contains("__lambda") || el_ex_copy::null_sentinel_tail(e, code) || el_ir::unspan(el_expressions::body_tail(code)) is NdNull {
+    return code;
+  }
+  rb = exit_buffer(e, vars, code, rbuf);
+  if rb < 0 {
     return code;
   }
   td = heap_def(el_vars::tp(vars, rb));
@@ -790,7 +813,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
   params: vector<integer> = [];
   for a in el::def(e, e.context).attributes {
     if !a.hidden && heap_def(a.typedef[0] ?? ir::TyVoid) == td {
-      pv = el_vars::var(vars, a.name);
+      pv = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
       if pv >= 0 && vars.vars[pv].argument {
         params += [pv];
       }
@@ -857,6 +880,10 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
 // The tail of a body and the value of a mid-body `return` are both delivered this way.  Null when
 // `x` is not such a literal.
 pub fn object_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb: integer, result: ir::TypeT, stage: boolean = true) -> ir::Node? {
+  rb_td = match el_types::base(el_types::peel_link(el_vars::tp(vars, rb))) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  if !el_schema::record_fully_written_by_literal(e, rb_td) {
+    return null;
+  }
   w = -1;
   ops: vector<ir::Node> = [];
   lit_t = result;

@@ -1,0 +1,6 @@
+[sandbox]
+deny = ["fn:loops", "fn:rec"]
+
+[profile.deny]
+allow_libs = ["code"]
+allow = []

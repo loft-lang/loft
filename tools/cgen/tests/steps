@@ -1,0 +1,5 @@
+# The generator writes the C that the Rust compiler writes for the same program, byte for byte.
+{loft} --emit-image {out}/program.img {program}
+{tool} {out}/program.img {out}/cgen.c {root}/src/c
+{loft} --native-emit {out}/rust.c {program}
+same {out}/cgen.c {out}/rust.c

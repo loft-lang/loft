@@ -8,6 +8,7 @@
 
 use ir;
 use binds;
+use scope_fn;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -69,6 +70,12 @@ pub fn only_call_answers(r: Run, st: State, x: integer) -> boolean {
     }
   }
   true
+}
+
+// The stores `x` names that no other local does, a call's return buffer apart.
+fn answers_only(r: Run, st: State, x: integer) -> vector<integer> {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  [for sk in stores_of(state_pts(st, x)) if len([for ve in st.vars if ve.v != x && pts_has(ve.pts, pt_store(sk)) && !scope_fn::fn_label(f, ve.v).starts_with("__ref_") { 1 }]) == 0 { sk }]
 }
 
 pub fn record_null_possible(st: State, x: integer) -> boolean {
@@ -625,13 +632,8 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
             vars = r.b.data.definitions[r.d_nr]!.variables.variables;
             if g_nm == "OpGetInt4" && (const_offset(ga, 1) ?? -1) == 0 && xv != null && xv! >= 0 && xv! < len(vars) {
               vtp = vars[xv!]!.type_def[0] ?? ir::TyVoid;
-              opt_senum = match vtp {
-                TyOptional { inner } => match binds::base(inner) {
-                  TyEnum { n: _, is_ref, dep: _ } => is_ref,
-                  _ => false,
-                },
-                _ => false,
-              };
+              // (A default's holder is typed as the value it is left with, `text as E ?? d`.)
+              opt_senum = match binds::base(vtp) { TyEnum { is_ref } => is_ref, _ => false };
               if opt_senum {
                 nt = null_test(xv!, clone_state(st));
                 absent = clone_state(st);
@@ -684,6 +686,15 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
                   }
                 }
                 x_stores = stores_of(state_pts(s, xv!));
+                // `@FR-L-CapOwn` — the record releases what this slot holds, hooks and all, so `x`
+                // owes none for the elements a call delivered in that store.
+                record = match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[rw!]!.type_def[0] ?? ir::TyVoid) { TyReference { n, dep: _ } => n, _ => -1 };
+                slot_off = const_offset(ga, 1);
+                if record >= 0 && slot_off != null && iset_has(type_cascade_frees(r, record), slot_off!) && !env_on("LOFT_RECORDS_NO_SLOT_OWES_HOOK") {
+                  for sk in x_stores {
+                    s.owed = iset_rem(s.owed, sk);
+                  }
+                }
                 x_clos = is_closure_record(r, xv!);
                 next_s: vector<SInfo> = [];
                 for info in s.stores {
@@ -783,12 +794,19 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
             if p.kind != PT_NULL { only_null = false; }
           }
         }
-        if op == r.ops.ref_is_null {
-          return null_test(xv!, st);
-        }
-        // A collection a call answered is null only as the null sentinel (loft#1150).
-        if op == r.ops.vector_is_null && (only_null || only_call_answers(r, st, xv!)) {
-          return null_test(xv!, st);
+        if op == r.ops.ref_is_null || op == r.ops.vector_is_null {
+          undelivered = answers_only(r, st, xv!);
+          // A collection a call answered is null only as the null sentinel (loft#1150).
+          decided = op == r.ops.ref_is_null || only_null || only_call_answers(r, st, xv!);
+          nt = if decided { null_test(xv!, st) } else { ArmPair { t_st: clone_state(st), f_st: clone_state(st) } };
+          // A call that answered null delivered nothing in the buffer it was handed, so on the null
+          // arm no hook is owed for it, decided or not (`maybe(i) ?? [R {}]` in a loop, loft#3133).
+          if nt.t_st != null {
+            for sk in undelivered {
+              nt.t_st!.owed = iset_rem(nt.t_st!.owed, sk);
+            }
+          }
+          return nt;
         }
         if op == r.ops.ref_present {
           nt = null_test(xv!, st);

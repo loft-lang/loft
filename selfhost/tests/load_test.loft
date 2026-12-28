@@ -6,6 +6,13 @@
 // in `LOFT_SELFHOST_IMAGE`.
 use loft_ir;
 use load;
+use ir;
+
+// `DefType::Function` and `STD_SOURCE`.
+const FUNCTION = 1;
+const LIBRARY = 0;
+
+struct Seen { name: text }
 
 #test
 fn test_an_image_opens_as_the_ir() {
@@ -17,7 +24,96 @@ fn test_an_image_opens_as_the_ir() {
   assert(load::definition(b, "n_nowhere") == null, "a name the program lacks is not");
 }
 
+fn cleared(at: text) {
+  _ = delete(at);
+  _ = delete("{at}.dschema");
+}
+
+// Every field of every definition, type and import comes back as it was written.  An image that lost
+// one would give a warm run another program than the cold one, and say nothing.
+//
+// @falsified-at: 90451ce94d — with a `cap` cleared on one definition after the load, that definition
+// is named.
+#test
+fn test_an_image_written_again_reads_back_whole() {
+  one = load::load(env_variable("LOFT_SELFHOST_IMAGE"))!;
+  at = "{temp_dir() ?? "."}/loft-image-{now()}-{ticks()}.store";
+  assert(load::save(one, at), "the image is written");
+  two = load::load(at)!;
+  assert(load::definitions(one) == load::definitions(two), "as many definitions");
+  for i in 0..load::definitions(one) {
+    before = "{one.data.definitions[i]!}";
+    assert(before == "{two.data.definitions[i]!}", "`{one.data.definitions[i]!.name}` came back as another: {before}");
+  }
+  assert("{one.types}" == "{two.types}", "the types");
+  assert("{one.data.imports}{one.data.use_names}{one.data.source_labels}" == "{two.data.imports}{two.data.use_names}{two.data.source_labels}", "the imports");
+  // and the fields that few definitions carry are there to be lost
+  marks = [0, 0, 0, 0, 0];
+  for d in two.data.definitions {
+    if d.cap != "" { marks[0] += 1; }
+    if d.superseded != "" { marks[1] += 1; }
+    if d.null_safe { marks[2] += 1; }
+    if d.rust != "" { marks[3] += 1; }
+    if len(d.returned) > 0 && d.returned[0]! is ir::TyOptional { marks[4] += 1; }
+  }
+  for i in 0..len(marks) { assert(marks[i]! > 0, "no definition of the library carries mark {i}"); }
+  cleared(at);
+}
+
+// The marks no function of the library carries, on one that carries them all.
+#test
+fn test_what_a_definition_declares_survives_its_image() {
+  b = load::load(env_variable("LOFT_SELFHOST_IMAGE"))!;
+  at = "{temp_dir() ?? "."}/loft-marks-{now()}-{ticks()}.store";
+  at_nr = -1;
+  for i in 0..load::definitions(b) { if b.data.definitions[i]!.name == "n_twice" { at_nr = i; } }
+  b.data.definitions[at_nr].cap = "ask#it";
+  b.data.definitions[at_nr].superseded = "thrice";
+  b.data.definitions[at_nr].c_symbol = "twice_c";
+  b.data.definitions[at_nr].c_sig = "int(int)";
+  b.data.definitions[at_nr].null_safe = true;
+  b.data.definitions[at_nr].returned = [ir::TyOptional { inner: ir::TyVoid }];
+  b.data.definitions[at_nr].made = true;
+  want = "{b.data.definitions[at_nr]!}";
+  assert(load::save(b, at), "the image is written");
+  got = load::load(at)!.data.definitions[at_nr]!;
+  assert("{got}" == want, "came back as {got}, not {want}");
+  assert(got.c_sig == "int(int)" && got.cap == "ask#it" && got.made, "and as was set");
+  cleared(at);
+}
+
 #test
 fn test_a_file_that_is_no_image_is_null() {
   assert(load::load(env_variable("LOFT_SELFHOST_NOT_AN_IMAGE")) == null, "not an image");
+}
+
+// `@FR-Cap-Deny`: a function of the standard library without a `#cap` is admitted in every sandbox, so
+// each one was read and stands in `index/stdlib_ungated.txt`.  One that is new there reaches the host
+// (a file, the environment, the clock, the output, a process, a thread) and wants a `#cap`, or does not
+// and wants a line in the list.
+// @falsified-at: babd425b — two names taken out of the list are named here.
+#test
+fn test_every_ungated_function_of_the_library_was_reviewed() {
+  b = load::load(env_variable("LOFT_SELFHOST_IMAGE"));
+  assert(b != null, "the image opens");
+  reviewed = file("{source_dir()}/../../index/stdlib_ungated.txt").content() ?? "";
+  listed: sorted<Seen[name]> = [];
+  for l in reviewed.split('\n') {
+    if l != "" { listed[l] = Seen { name: l }; }
+  }
+  assert(len(listed) > 500, "the list is read: {len(listed)}");
+  here: sorted<Seen[name]> = [];
+  unread = "";
+  for d in b!.data.definitions {
+    if d.def_type == FUNCTION && d.source == LIBRARY && d.synthetic == "" && d.cap == "" {
+      here[d.name] = Seen { name: d.name };
+      if listed[d.name] == null { unread += " {d.name}"; }
+    }
+  }
+  gone = "";
+  for l in listed {
+    if here[l.name] == null { gone += " {l.name}"; }
+  }
+  assert(unread == "", "without a gate and not in the list:{unread}");
+  assert(gone == "", "in the list, and gone or given a gate:{gone}");
 }

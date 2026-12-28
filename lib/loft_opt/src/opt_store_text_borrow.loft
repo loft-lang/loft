@@ -596,7 +596,7 @@ fn foreign_call(b: ir::Bundle, w: opt_writes::Writes, callee: integer, args: vec
         return true;
       }
       named = true;
-    } else if !(opt_writes::is_scalar(at.typedef[0]!) || is_text(at.typedef[0]!)) {
+    } else if !(own::is_scalar(at.typedef[0]!) || is_text(at.typedef[0]!)) {
       return true;
     }
   }
@@ -1111,9 +1111,9 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
       }
       clean = if narrow >= 0 { !foreign_store_writer(b, w, plains[narrow]!, minted_rb, d) } else { !foreign_store_writer(b, w, body, minted_rb, d) };
       if clean {
-        roots = param_roots_of(b, def, body, v);
-        if len(roots) > 0 {
-          out.tested += [Tested { var: v, roots: roots }];
+        tested = param_roots_of(b, def, body, v);
+        if len(tested) > 0 {
+          out.tested += [Tested { var: v, roots: tested }];
           continue;
         }
       }

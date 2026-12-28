@@ -18,6 +18,7 @@
 //! trusted symbol is a leaf: its body is the host's contract and is not walked.
 
 use crate::data::{Data, DefType, Position, Type, Value};
+use crate::upgrade_names::{self, STORE_LOADS};
 use std::collections::{HashMap, HashSet};
 
 /// A named admission profile: which capability **groups** a sandboxed script may
@@ -170,13 +171,16 @@ pub struct SandboxConfig {
     /// (selector, profile-name) — which sources compile under which profile.
     /// A selector is a file glob (`"mods/**/*.loft"`) or `"fn:<name>"`.
     pub designations: Vec<(String, String)>,
+    /// The first line of the policy that this reader cannot read whole.  The program is refused
+    /// for it: the code the line means to guard would run unguarded.
+    pub unread: Option<u32>,
 }
 
 impl SandboxConfig {
     /// True when this config designates any sandboxed source at all.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        !self.designations.is_empty()
+        !self.designations.is_empty() || self.unread.is_some()
     }
 
     /// The profile a selector maps to, if designated.
@@ -212,6 +216,14 @@ impl SandboxConfig {
     /// Designating the FILE covers every helper in it and keeps them analysed.
     #[must_use]
     pub fn designation_for(&self, fn_name: &str, file: &str) -> Option<&str> {
+        if self.designations.is_empty() {
+            return None;
+        }
+        // The debugger names a file as it was typed: `mod.loft` from inside `src/` is
+        // `src/mod.loft` to a selector.
+        let whole = (!crate::file_access::is_absolute(file))
+            .then(|| crate::file_access::plain_canonical_str(file));
+        let file = whole.as_deref().unwrap_or(file);
         let selector = format!("fn:{fn_name}");
         self.designations
             .iter()
@@ -276,6 +288,46 @@ fn glob_matches(pat: &[u8], text: &[u8]) -> bool {
     }
 }
 
+/// The `loft.toml` whose `[sandbox]` policy judges `program`: the nearest one at or above the
+/// program's own directory, which is the package its dependencies come from too
+/// ([`crate::resolution_scope::project_root`]).  That one alone: where it holds no policy there
+/// is none, whatever a `loft.toml` further up says.  `None` for a program without a package.
+#[must_use]
+pub fn policy_file(program: &str) -> Option<std::path::PathBuf> {
+    if program.is_empty() {
+        return None;
+    }
+    crate::resolution_scope::project_root(program).map(|root| root.join("loft.toml"))
+}
+
+/// The policy that judges `program`, read from its [`policy_file`]; one that designates nothing
+/// where there is no such file or no `[sandbox]` in it.  Every way to run, build, test or check
+/// a program asks this.
+#[must_use]
+pub fn policy_of(program: &str) -> SandboxConfig {
+    policy_file(program)
+        .and_then(|toml| crate::file_access::read_to_string(toml).ok())
+        .map(|content| parse_sandbox_config(&content))
+        .unwrap_or_default()
+}
+
+/// What `loft sandbox-check` says of a `program` in which no code is designated: where it looked
+/// for the policy.
+#[must_use]
+pub fn nothing_designated(program: &str) -> String {
+    let looked = match policy_file(program) {
+        None => "no loft.toml stands beside the program or above it".to_string(),
+        Some(toml) if policy_of(program).is_active() => {
+            format!(
+                "nothing in the program matches the [sandbox] policy of {}",
+                toml.display()
+            )
+        }
+        Some(toml) => format!("{} has no [sandbox] policy", toml.display()),
+    };
+    format!("Admitted: no sandboxed code is designated ({looked}).")
+}
+
 /// Parse the `[sandbox]` + `[profile.*]` sections of a `loft.toml` body into a
 /// [`SandboxConfig`].  Mirrors `manifest::read_manifest`'s hand-rolled line
 /// reader (loft.toml is not full TOML); unknown sections/keys are ignored so the
@@ -289,11 +341,8 @@ fn glob_matches(pat: &[u8], text: &[u8]) -> bool {
 pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
     let mut config = SandboxConfig::default();
     let mut section = String::new();
-    for line in content.lines() {
-        let line = strip_comment(line).trim();
-        if line.is_empty() {
-            continue;
-        }
+    for (nr, line) in statements(content) {
+        let line = line.as_str();
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = name.trim().to_string();
             // A named profile section pre-registers the profile so an empty
@@ -303,11 +352,17 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
             }
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
+        let policy = section == "sandbox" || section.starts_with("profile.");
+        let header = line.strip_prefix('[').map_or("", str::trim_start);
+        let (key, value) = line.split_once('=').unwrap_or_default();
         let key = key.trim();
         let value = value.trim();
+        if (policy && !read_whole(key, value))
+            || header.starts_with("sandbox")
+            || header.starts_with("profile.")
+        {
+            config.unread = config.unread.or(Some(nr));
+        }
         if section == "sandbox" {
             // `profile = ["selector", …]` — each selector designates that profile.
             for selector in parse_str_list(value) {
@@ -332,6 +387,79 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
         }
     }
     config
+}
+
+/// Does the line `key = value` of a policy hold its whole value, in a form [`parse_str_list`] and
+/// [`parse_u64`] read?  A list or a quote left open does not.  `@FR-Cap-Deny`: what is not read guards nothing, so the program is refused.
+fn read_whole(key: &str, value: &str) -> bool {
+    let plain = |s: &str| !s.contains(['"', '\'', '[', ']', '{', '}']);
+    let quoted = |s: &str| {
+        s.len() > 1
+            && ['"', '\'']
+                .iter()
+                .any(|&q| s.starts_with(q) && s.ends_with(q))
+    };
+    let text = |s: &str| {
+        let bare = plain(s) && !s.contains(char::is_whitespace);
+        bare || (quoted(s) && plain(&s[1..s.len() - 1]))
+    };
+    match key {
+        "native_ffi" => matches!(value, "true" | "false"),
+        "max_input_n" | "max_depth" | "max_string_len" | "data_budget" => {
+            let figure = value.trim_matches('"').replace(['_', ','], "");
+            text(value) && figure.parse::<u64>().is_ok()
+        }
+        _ => match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(list) => list.split(',').all(|item| text(item.trim())),
+            None => !value.is_empty() && text(value),
+        },
+    }
+}
+
+/// What `content` says, one section or `key = value` each, with the line it starts on and without
+/// comments and empty lines.  A list may stand on several lines and is one of them here, so a
+/// policy written that way guards every name in it (`@FR-Cap-Deny`).
+fn statements(content: &str) -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = Vec::new();
+    let mut open = String::new();
+    let mut from = 0;
+    for (nr, line) in (1..).zip(content.lines()) {
+        let line = strip_comment(line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let whole = if open.is_empty() {
+            from = nr;
+            line.to_string()
+        } else {
+            format!("{open} {line}")
+        };
+        if (!open.is_empty() || !line.starts_with('[')) && open_brackets(&whole) > 0 {
+            open = whole;
+        } else {
+            open.clear();
+            out.push((from, whole));
+        }
+    }
+    // A list nothing closes is one the policy cannot read ([`read_whole`]).
+    if !open.is_empty() {
+        out.push((from, open));
+    }
+    out
+}
+
+/// How far the brackets of `text` that lie in no string stay open.
+fn open_brackets(text: &str) -> i32 {
+    let mut in_quotes = false;
+    text.chars().fold(0, |depth, c| match c {
+        '"' => {
+            in_quotes = !in_quotes;
+            depth
+        }
+        '[' | '{' if !in_quotes => depth + 1,
+        ']' | '}' if !in_quotes => depth - 1,
+        _ => depth,
+    })
 }
 
 /// Drop a trailing `# comment` (loft.toml line comments).  Quote-aware: a `#`
@@ -366,14 +494,13 @@ fn parse_u64(value: &str) -> u64 {
 }
 
 fn parse_str_list(value: &str) -> Vec<String> {
-    let inner = value
-        .trim()
-        .strip_prefix('[')
-        .and_then(|v| v.strip_suffix(']'))
-        .unwrap_or(value);
+    let value = value.trim();
+    let inner = value.strip_prefix('[').unwrap_or(value);
     inner
+        .strip_suffix(']')
+        .unwrap_or(inner)
         .split(',')
-        .map(|s| s.trim().trim_matches('"').trim())
+        .map(|s| s.trim().trim_matches(['"', '\'']).trim())
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect()
@@ -408,8 +535,7 @@ pub fn reachable_set(
         }
         reachable.insert(d);
         let mut refs = HashSet::new();
-        referenced_defs(data, d, &mut refs);
-        add_recorded_fn_refs(fn_refs, d, &mut refs);
+        referenced_defs(data, fn_refs, d, &mut refs);
         for r in refs {
             reachable.insert(r);
             // Descend ONLY into sandboxed defs; trusted symbols are leaves.
@@ -445,12 +571,77 @@ fn add_recorded_fn_refs(fn_refs: &HashMap<u32, HashSet<u32>>, f: u32, out: &mut 
 /// contract (§4 / L-host: trusted APIs do not hand untrusted code arbitrary
 /// fn-refs) covers the trusted-boundary case; the sandboxed-internal vectors are
 /// the follow-up.
-fn referenced_defs(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>) {
+///
+/// `@FR-Cap-Safe`, `@FR-L-Upgrade-Routine` — a load of a store runs the computed defaults and the
+/// `upgrade` routines of the types it holds, and a call may be of a function the compiler wrote
+/// ([`compiler_wrote`]): what those reach, the function here reaches.
+fn referenced_defs(
+    data: &Data,
+    fn_refs: &HashMap<u32, HashSet<u32>>,
+    fn_dnr: u32,
+    out: &mut HashSet<u32>,
+) {
+    let mut followed = HashSet::from([fn_dnr]);
+    let mut work = vec![fn_dnr];
+    while let Some(f) = work.pop() {
+        let (mut named, mut loads) = (HashSet::new(), Vec::new());
+        referenced_by_body(data, f, &mut named, &mut loads);
+        add_recorded_fn_refs(fn_refs, f, &mut named);
+        for load in &loads {
+            work.extend(
+                run_by_load(data, load.as_ref())
+                    .into_iter()
+                    .filter(|&m| followed.insert(m)),
+            );
+        }
+        for &d in &named {
+            if compiler_wrote(data, d)
+                && !upgrade_names::is_drain(data.def(d))
+                && followed.insert(d)
+            {
+                work.push(d);
+            }
+        }
+        out.extend(named);
+    }
+}
+
+/// Is `d` a function the compiler wrote for the program and no program names: the function a
+/// default is computed in, the release or copy of a value with a hook inside it, the drain of a
+/// load?  Admission judges what its body reaches, as part of the function that calls it.  A
+/// lambda is the program's own text and is judged as its own function.
+fn compiler_wrote(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    let name = def.name();
+    def.def_type == DefType::Function
+        && ((def.made && !def.label().starts_with("n___lambda_"))
+            || name.starts_with("__frames_")
+            || [
+                "_OpDropAll",
+                "_OpDropAllExcept",
+                "_OpCopyAll",
+                "_OpCopyTail",
+            ]
+            .iter()
+            .any(|s| name.ends_with(s)))
+}
+
+/// What the body of `fn_dnr` names itself; `loads` gains the type a loaded store is known by, per
+/// call of a loader, or `None` where the call does not say.
+fn referenced_by_body(
+    data: &Data,
+    fn_dnr: u32,
+    out: &mut HashSet<u32>,
+    loads: &mut Vec<Option<Type>>,
+) {
     let def = data.def(fn_dnr);
     let func = &def.variables;
     def.code.walk(&mut |v| match v {
         Value::Call(d, args) => {
             out.insert(*d);
+            if STORE_LOADS.contains(&data.def(*d).name()) {
+                loads.push(args.first().and_then(|a| store_owner(func, a)));
+            }
             // A `fn(...)`-typed parameter receives its argument as a fn-ref.
             let callee = &data.def(*d).variables;
             let params = callee.arguments();
@@ -484,6 +675,85 @@ fn referenced_defs(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>) {
         }
         _ => {}
     });
+}
+
+/// The type of the variable whose store the value `v` lies in: `t` for `t.world`.
+fn store_owner(func: &crate::variables::Function, v: &Value) -> Option<Type> {
+    match v.unspan() {
+        Value::Var(n) => Some(func.tp(*n).clone()),
+        Value::Call(_, args) => args.first().and_then(|a| store_owner(func, a)),
+        _ => None,
+    }
+}
+
+/// The functions made for computed defaults and `upgrade` routines that a load through a value of
+/// type `owner` may run.  The value may be a part of the record its store holds, so every type
+/// that holds `owner` counts with all it holds itself; without an `owner`, every type counts.
+fn run_by_load(data: &Data, owner: Option<&Type>) -> Vec<u32> {
+    let mut own = HashSet::new();
+    if let Some(tp) = owner {
+        named_defs(tp, &mut |d| {
+            own.insert(d);
+        });
+    }
+    let mut held: HashSet<u32> = HashSet::new();
+    for d in 0..data.definitions() {
+        if held.contains(&d) {
+            continue;
+        }
+        let mut within = HashSet::new();
+        defs_within(data, d, &mut within);
+        if own.is_empty() || !own.is_disjoint(&within) {
+            held.extend(within);
+        }
+    }
+    let mut run = Vec::new();
+    for d in held {
+        for a_nr in 0..data.def(d).attributes().len() {
+            run.push(upgrade_names::fill_name(data, d, a_nr));
+        }
+        run.push(upgrade_names::routine_name(data, d));
+    }
+    run.iter()
+        .map(|name| data.def_nr(&format!("n_{name}")))
+        .filter(|&f| f != u32::MAX)
+        .collect()
+}
+
+/// `d` and every definition a value of it holds: its fields' types, its variants, its elements.
+fn defs_within(data: &Data, d: u32, seen: &mut HashSet<u32>) {
+    if !matches!(
+        data.def_type(d),
+        DefType::Struct | DefType::Enum | DefType::EnumValue | DefType::Vector
+    ) || !seen.insert(d)
+    {
+        return;
+    }
+    for a in data.def(d).attributes() {
+        named_defs(&a.typedef, &mut |n| defs_within(data, n, seen));
+    }
+    for v in data.children_of(d) {
+        defs_within(data, v, seen);
+    }
+    named_defs(data.def(d).returned(), &mut |n| defs_within(data, n, seen));
+}
+
+/// `found` for each struct or enum with fields that `t` names itself.
+fn named_defs(t: &Type, found: &mut dyn FnMut(u32)) {
+    match t {
+        Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Hash(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _) => found(*d),
+        Type::Vector(i, _) | Type::Optional(i) | Type::RefVar(i) | Type::Rewritten(i) => {
+            named_defs(i, found);
+        }
+        Type::Tuple(es) => es.iter().for_each(|e| named_defs(e, found)),
+        _ => {}
+    }
 }
 
 /// Extract the referenced function def_nr from a value used in a `Function`-typed
@@ -605,16 +875,29 @@ pub fn admit_capabilities(
     let mut violations = Vec::new();
     let mut entries: Vec<u32> = sandboxed.keys().copied().collect();
     entries.sort_unstable();
+    // `@FR-Cap-Safe`, `@FR-G-Mono` — an instance of a stdlib template is that template's body
+    // at the program's types: it is declared where the template is, and carries its gate.
+    // Only a written template says so: a type the program made (`vector<W>`) also counts as the
+    // standard library's, and it stands in the program's own file.
+    let std_files: HashSet<&str> = data
+        .definitions
+        .iter()
+        .filter(|d| {
+            d.source == crate::data::STD_SOURCE && d.def_type == DefType::Generic && !d.made
+        })
+        .map(|d| d.position.file.as_str())
+        .filter(|f| !f.is_empty())
+        .collect();
     for from in entries {
         let profile = config.profiles.get(&sandboxed[&from]);
         let mut refs = HashSet::new();
-        referenced_defs(data, from, &mut refs);
-        add_recorded_fn_refs(fn_refs, from, &mut refs);
+        referenced_defs(data, fn_refs, from, &mut refs);
         let mut refs: Vec<u32> = refs.into_iter().collect();
         refs.sort_unstable();
         for symbol in refs {
-            // Another sandboxed def: admitted under its own profile, not a leaf.
-            if sandboxed.contains_key(&symbol) {
+            // Another sandboxed def: admitted under its own profile, not a leaf.  One the compiler
+            // wrote: what it reaches is among `refs`.
+            if sandboxed.contains_key(&symbol) || compiler_wrote(data, symbol) {
                 continue;
             }
             // LIBRARY-FIRST: a wholesale-allowed library admits every symbol in
@@ -668,7 +951,10 @@ pub fn admit_capabilities(
             // So it is admitted under every profile, with no
             // `allow_libs = ["code"]` needed to multiply.  An ungated function of any other
             // library is still the host's to vet.
-            if cap.is_empty() && def.source == crate::data::STD_SOURCE {
+            if cap.is_empty()
+                && (def.source == crate::data::STD_SOURCE
+                    || std_files.contains(def.position.file.as_str()))
+            {
                 continue;
             }
             if cap.is_empty() {
@@ -751,10 +1037,16 @@ fn display_name(data: &Data, def_nr: u32) -> String {
 /// `from`'s body, for pointing the diagnostic at the exact construct.  Tracks the
 /// nearest enclosing `Span` as it descends.  `None` (caller falls back to the
 /// function's own position) when the reference is a bare `Int` fn-ref with no
-/// span — rare, and the function position is still actionable.
+/// span — rare, and the function position is still actionable.  A `symbol` that only a load or a
+/// function the compiler wrote reaches ([`referenced_defs`]) is at the first call of one.
 #[must_use]
 pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Position> {
-    fn scan(v: &Value, target: u32, cur: Option<&Position>, found: &mut Option<Position>) {
+    fn scan(
+        v: &Value,
+        target: &dyn Fn(u32) -> bool,
+        cur: Option<&Position>,
+        found: &mut Option<Position>,
+    ) {
         if found.is_some() {
             return;
         }
@@ -763,11 +1055,11 @@ pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Positio
             return;
         }
         match v {
-            Value::Call(d, _) if *d == target => {
+            Value::Call(d, _) if target(*d) => {
                 *found = cur.copied();
                 return;
             }
-            Value::FnRef(d, _, _) if *d >= 0 && *d as u32 == target => {
+            Value::FnRef(d, _, _) if *d >= 0 && target(*d as u32) => {
                 *found = cur.copied();
                 return;
             }
@@ -776,7 +1068,13 @@ pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Positio
         v.for_each_child(&mut |c| scan(c, target, cur, found));
     }
     let mut found = None;
-    scan(&data.def(from).code, symbol, None, &mut found);
+    let code = &data.def(from).code;
+    scan(code, &|d| d == symbol, None, &mut found);
+    let runs_more = |d| {
+        STORE_LOADS.contains(&data.def(d).name())
+            || (compiler_wrote(data, d) && !upgrade_names::is_drain(data.def(d)))
+    };
+    scan(code, &runs_more, None, &mut found);
     found
 }
 
@@ -1019,8 +1317,7 @@ fn sandboxed_calls(
     from: u32,
 ) -> Vec<u32> {
     let mut refs = HashSet::new();
-    referenced_defs(data, from, &mut refs);
-    add_recorded_fn_refs(fn_refs, from, &mut refs); // L4 — indirect calls are edges too
+    referenced_defs(data, fn_refs, from, &mut refs);
     let mut calls: Vec<u32> = refs
         .into_iter()
         .filter(|r| sandboxed.contains_key(r))
@@ -1286,8 +1583,7 @@ pub fn admit_totality(
     entries.sort_unstable();
     for def in entries {
         let mut refs = HashSet::new();
-        referenced_defs(data, def, &mut refs);
-        add_recorded_fn_refs(fn_refs, def, &mut refs); // L4 — fn-ref'd abort ops too
+        referenced_defs(data, fn_refs, def, &mut refs);
         let mut refs: Vec<u32> = refs.into_iter().collect();
         refs.sort_unstable();
         for op in refs {
@@ -1399,8 +1695,7 @@ pub fn capability_totality_violations(
                 continue;
             }
             let mut refs = HashSet::new();
-            referenced_defs(data, d, &mut refs);
-            add_recorded_fn_refs(fn_refs, d, &mut refs);
+            referenced_defs(data, fn_refs, d, &mut refs);
             work.extend(refs);
         }
         // Any reached explicit-abort op (3.3) ⇒ the capability is NOT total.
@@ -1610,7 +1905,12 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
                 // capacity prealloc for an appended element (`OpPreAlloc*` — what
                 // `r += [x]` lowers to).  On a var not reset in the loop it
                 // ACCUMULATES across the iterations.
-                if nm.starts_with("OpAppend") || nm.starts_with("OpPreAlloc") {
+                // A format (`OpFormatInt`, `t += "{i}"`) writes behind the text it is
+                // given, as an append does.
+                if nm.starts_with("OpAppend")
+                    || nm.starts_with("OpPreAlloc")
+                    || nm.starts_with("OpFormat")
+                {
                     if nesting > 0
                         && let Some(Value::Var(t)) = args.first().map(Value::unspan)
                         && !st.reset.contains(t)
@@ -1651,7 +1951,7 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
 }
 
 /// @PLN86 §8 (F10) — does any sandboxed def grow a dynamic STRING unboundedly (an
-/// `OpAppend*` to a `text` var inside a loop, not reset there)?  Such a build has no
+/// `OpAppend*` or `OpFormat*` to a `text` var inside a loop, not reset there)?  Such a build has no
 /// fixed record stride, so the F9 coefficient is blind to it; F10 rejects it unless the
 /// profile caps strings with `max_string_len`.  Intra-procedural (the append + its
 /// enclosing loop in one def) — a string grown across a call boundary is a documented
@@ -2263,6 +2563,33 @@ data_budget = "8_000_000"
         assert!(p.allow_libs.is_empty(), "{:?}", p.allow_libs);
         assert!(!p.allows("game#read")); // deny-all by default
         assert!(!p.native_ffi); // safe default
+    }
+
+    /// @falsified-at 7a55ad76c — each designated nothing, or `[`
+    #[test]
+    fn a_list_on_several_lines_designates_as_one_line_does() {
+        for list in [
+            "[\n  \"a.loft\",\n  \"b.loft\"\n]",
+            "[\"a.loft\", # the first\n\n  \"b.loft\" ] # both",
+            "['a.loft', 'b.loft']",
+        ] {
+            let c = parse_sandbox_config(&format!("[sandbox]\nmod = {list}\n"));
+            assert_eq!(c.unread, None, "{list}");
+            let named: Vec<&str> = c.designations.iter().map(|(s, _)| s.as_str()).collect();
+            assert_eq!(named, ["a.loft", "b.loft"], "{list}");
+        }
+        let open = parse_sandbox_config("[sandbox]\n\nmod = [\"a.loft\",\n \"b.loft\",\n");
+        assert_eq!(
+            open.unread,
+            Some(3),
+            "a list nothing closes, where it starts"
+        );
+        let c = parse_sandbox_config(
+            "[sandbox]\nmod = [\n\"a = [b\", # ]\n]\n[profile.mod]\nallow = [\n\"fs#read\"\n]\nmax_depth = 3\n",
+        );
+        assert_eq!(c.designations, [("a = [b".to_string(), "mod".to_string())]);
+        assert_eq!(c.profiles["mod"].allow, ["fs#read"]);
+        assert_eq!(c.profiles["mod"].max_depth, 3);
     }
 
     #[test]

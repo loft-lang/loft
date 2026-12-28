@@ -75,7 +75,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
       }
       tpos = el::pos_at(e, hd + 1);
       td = if el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
-      if td >= 0 && el::def(e, td).def_type == el::DT_UNKNOWN && el::def(e, td).source != el::STD_SOURCE {
+      if td >= 0 && el::def(e, td).def_type == el::DT_UNKNOWN && el::may_adopt(e, td) {
         e.b.data.definitions[td].def_type = el::DT_STRUCT;
         e.b.data.definitions[td].position = tpos;
         e.adopted += [td];
@@ -148,7 +148,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
     // A stub this file claimed for the name (`claim_declared_type_names`) is adopted — and so is
     // one a module this file imports left by constructing the type above it (loft#797,
     // loft#801: the stub keeps its number and its source).
-    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source != el::STD_SOURCE {
+    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
       e.b.data.definitions[d].def_type = el::DT_STRUCT;
       e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
       e.adopted += [d];
@@ -235,6 +235,7 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           }
         }
         if !e.first_pass {
+          check_field_vec_elem(e, t!, tn!);
           el_diag::reject_duplicate_index(e, d, fname, t!, e.p.nodes[f].at);
           // The second pass converts the default to the field (`set_attr_value`).
           cvx = field_computed(e, mods);
@@ -361,6 +362,18 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
     order_of_defaults(e, fills, circular_init(e, fills));
   }
   e.context = ctx;
+}
+
+// @C114, loft#923: a keyed collection cannot be a vector element in a declared struct field.
+fn check_field_vec_elem(e: el::El, tp: ir::TypeT, tn: integer) {
+  match el_types::base(tp) {
+    TyVector { inner } => if el_ex_base::keyed_kind(el_types::base(inner)) {
+      el_ex_base::refuse_keyed_element(e, el_types::base(inner), el::past_node(e, tn));
+    } else {
+      check_field_vec_elem(e, inner, tn);
+    },
+    _ => {}
+  }
 }
 
 // `Parser::parse_struct`'s `FieldFill`: one field in declaration order, with what fills it at a
@@ -709,30 +722,59 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   }
 }
 
+fn has_declared_callable(e: el::El, cn: text) -> boolean {
+  cdn = el::def_nr(e, "n_{cn}");
+  if cdn >= 0 {
+    return !el_types::is_unknown(el::def(e, cdn).returned[0] ?? ir::TyVoid);
+  }
+  suf = "_{cn}";
+  for d in e.b.data.definitions {
+    if d.def_type == el::DT_FUNCTION && (d.name.starts_with("t_") || d.name.starts_with("f_") || d.name.starts_with("i_")) && d.name.ends_with(suf) && el_dispatch::original_name(d.name) == cn && !el_types::is_unknown(d.returned[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
 // `@FR-F-Order` — does the syntax under `n` call, by name, a function no definition holds yet:
 // one declared below?  (`params`: the earlier parameters, which a call by name may also reach.)
 // Rust's first-pass reading of such a default lost the call — a name it could not resolve, or a
 // tree that built nothing — so it hoists the default with every earlier parameter.
 pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean {
   match e.p.nodes[n] {
-    SCall { f } => {
+    SCall { f, args } => {
       if f != null {
         match e.p.nodes[f!] {
           SName { name: cn, member } => {
-            if member == "" && !params.contains(cn) {
-              cdn = el::def_nr(e, "n_{cn}");
-              if cdn < 0 || el_types::is_unknown(el::def(e, cdn).returned[0] ?? ir::TyVoid) {
+            if member == "" {
+              if !params.contains(cn) && !has_declared_callable(e, cn) {
                 return true;
               }
+              for ca in args {
+                if calls_undeclared(e, ca, params) {
+                  return true;
+                }
+              }
+              return false;
             }
           },
           _ => {}
         }
       }
     },
-    SName { name: nm, member } => {
-      if member == "" && !params.contains(nm) && el::def_nr(e, nm) < 0 && el::def_nr(e, "n_{nm}") < 0 {
+    SMember { name: mn, call } => {
+      if call && mn != "" && !has_declared_callable(e, mn) {
         return true;
+      }
+    },
+    SName { name: nm, member } => {
+      if member == "" && !params.contains(nm) && el::def_nr(e, "n_{nm}") < 0 {
+        // (An earlier reader of the name left a definition without a kind: a second field with
+        // the same default is no more declared than the first.)
+        nd = el::def_nr(e, nm);
+        if nd < 0 || el::def(e, nd).def_type == el::DT_UNKNOWN {
+          return true;
+        }
       }
     },
     _ => {}
@@ -846,6 +888,44 @@ pub fn reads_field(e: el::El, n: integer) -> boolean {
   false
 }
 
+// `default_replayable_in_place`: a tuple's member (`b: integer = a.0`) names its parameter in a form a
+// call site cannot replay, so a default reading one is a function of its own (`@FR-F-Default`).
+pub fn reads_tuple_member(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    STupleGet { index: _ } => { return true; },
+    SMember { name: fname, call } => { if !call && fname != "" && is_numeric(fname[0..1]) { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if reads_tuple_member(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does default `n` call one of `names`, a parameter that holds a function (`b: integer = g(3)`)?  A
+// call through a variable of the function's frame cannot be replayed at the call site.
+pub fn calls_parameter(e: el::El, n: integer, names: vector<text>) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f: callee } => {
+      if callee != null {
+        match e.p.nodes[callee!] {
+          SName { name: cn, member: cm } => { if cm == "" && names.contains(cn) { return true; } },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if calls_parameter(e, c, names) {
+      return true;
+    }
+  }
+  false
+}
+
 fn has_coalesce(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SBin { op: cop } => { if cop == "??" { return true; } },
@@ -897,7 +977,7 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
         match el_types::parse_type(e, tn) {
           TyVector { inner: vin } => {
             vnm = el_types::elem_name(e, vin);
-            if vnm != "" && el_schema::wants_vector_def(e, vnm) {
+            if vnm != "" && el_schema::wants_vector_def(e, vnm, vin) {
               el_schema::make_vector_def(e, vin, vnm, el::pos_at(e, el_ex_base::closing_bracket(e, lat)), true);
             }
           },
@@ -1003,7 +1083,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   vars = field_table(e);
   match el_types::base(ft) {
     TyEnum { n: fen, is_ref: fer } => if !fer { vars.enum_hint = fen; },
-    TyFunction { } => if e.p.nodes[init] is SLambda {
+    TyFunction { } => if e.p.nodes[init] is SLambda || e.p.nodes[init] is SName {
       vars.lambda_node = init;
       vars.lambda_hint = el_types::base(ft);
     },
@@ -1068,9 +1148,17 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   }
   // A default is a store into the field, so it meets the field's conversion (`@FR-C-Num`); one
   // it does not take is the program's error (`validate_convert`, "on default value").
+  // (Where the lexer stands: past the default.)
+  stood = e.at;
+  e.at = el::past_node(e, init) - 1;
   cv = el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false);
+  narrows = cv == null && el_convert::report_narrowing_if_applicable(e, vars, x.code, x.tp, ft);
+  e.at = stood;
+  if narrows {
+    return null;
+  }
   if cv == null {
-    el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_ex_base::display_type_name(e, ft)}, got {el_ex_base::display_type_name(e, x.tp)} on default value");
+    el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, ft)}, got {el_convert::source_type_name(e, x.tp)} on default value{el_convert::present_list_cure(e, x.tp, ft)}");
   }
   cv
 }
@@ -1140,7 +1228,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
   base_vars = len(vars.vars);
   // A lambda default is typed by its parameter's function type, as the same lambda passed as
   // the argument is (`@FR-F-Default`).
-  if el_types::base(pt) is TyFunction && e.p.nodes[init] is SLambda {
+  if el_types::base(pt) is TyFunction && (e.p.nodes[init] is SLambda || e.p.nodes[init] is SName) {
     vars.lambda_node = init;
     vars.lambda_hint = el_types::base(pt);
   }

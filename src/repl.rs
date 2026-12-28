@@ -734,16 +734,7 @@ fn process_line<W: Write>(
             Ok(res) => res,
             Err(payload) => {
                 session.abort_debug();
-                // Surface the panic payload and make clear that the paused debug
-                // session has ended while the outer REPL session stays open.
-                writeln!(
-                    chrome,
-                    "runtime error in the paused run: {}\n  \
-                     the debug session ended (the REPL session is preserved) — \
-                     step/continue no longer apply; re-run `loft debug <file>:<line>` \
-                     to start a new one",
-                    panic_message(&payload)
-                )?;
+                print_failed_run(&panic_message(&payload), chrome)?;
                 return Ok(false);
             }
         };
@@ -1145,10 +1136,24 @@ fn step_and_report<W: Write>(
     }
     if paused {
         print_pause(session, chrome)?;
+    } else if let Some(failure) = session.take_failure() {
+        print_failed_run(&failure.message_at(), chrome)?;
     } else {
         writeln!(chrome, "▶ resumed — run finished")?;
     }
     Ok(())
+}
+
+/// Say what ended the paused run, and that the debug session went with it while the outer REPL
+/// session stays open.
+fn print_failed_run<W: Write>(what: &str, chrome: &mut W) -> std::io::Result<()> {
+    writeln!(
+        chrome,
+        "runtime error in the paused run: {what}\n  \
+         the debug session ended (the REPL session is preserved) — \
+         step/continue no longer apply; re-run `loft debug <file>:<line>` \
+         to start a new one"
+    )
 }
 
 /// Print the tracepoint emissions from the most recent resume, one
@@ -1316,7 +1321,7 @@ fn render_capture(
         // rather than the narrower `== 255` — one home for the two to agree on.
         Type::Boolean => {
             let raw = state.get_stack::<u8>();
-            *captured = Some(Captured::Scalar(ScalarValue::Boolean(raw == 1)));
+            *captured = Some(Captured::Scalar(ScalarValue::Boolean(raw)));
             Some(
                 match raw {
                     0 => "false",
@@ -1462,7 +1467,8 @@ enum ScalarValue {
     Integer(i64),
     Float(f64),
     Single(f32),
-    Boolean(bool),
+    /// The raw byte: `0` and `1` are the values, any other is null (@C73).
+    Boolean(u8),
     /// The raw `u32` scalar value, already known to be a valid `char`.
     Character(u32),
     Text(String),
@@ -1494,6 +1500,23 @@ impl ScalarValue {
             ScalarValue::Character(_) => ScalarKind::Character,
             ScalarValue::Text(_) => ScalarKind::Text,
             ScalarValue::SimpleEnum(_) => ScalarKind::SimpleEnum,
+        }
+    }
+}
+
+/// `@FR-L-Null` — is the scalar boxed in record `rec` of the session store the null of its kind?  Its
+/// bytes are read as they are, so each road that shows one asks here before it reads the value.
+fn scalar_is_null(kind: ScalarKind, store: &crate::store::Store, rec: u32) -> bool {
+    match kind {
+        ScalarKind::Integer => store.get_int(rec, 8) == i64::MIN,
+        ScalarKind::Float => store.get_float(rec, 8).is_nan(),
+        ScalarKind::Single => store.get_single(rec, 8).is_nan(),
+        ScalarKind::Boolean => !matches!(store.get_int(rec, 8), 0 | 1),
+        ScalarKind::Character => store.get_u32_raw(rec, 8) == 0,
+        // A null text is boxed as a one-element vector (`SessionShape::TextInVector`).
+        ScalarKind::Text => false,
+        ScalarKind::SimpleEnum => {
+            crate::database::Stores::enum_is_null(u8::try_from(store.get_int(rec, 8)).unwrap_or(0))
         }
     }
 }
@@ -1695,6 +1718,24 @@ impl ResolutionContext {
     }
 }
 
+/// How a run under the debugger ended when it did not reach its end.
+enum StoppedEarly {
+    /// A failed `assert`, a `panic` or a fault site.
+    Failed(DiagEntry),
+    /// The program called `exit`, which is no failure.
+    Exited,
+}
+
+impl StoppedEarly {
+    fn by(err: &crate::runtime_error::RuntimeError) -> Self {
+        if let crate::runtime_error::RuntimeErrorKind::Exit { .. } = err.kind {
+            Self::Exited
+        } else {
+            Self::Failed(err.to_diag_entry())
+        }
+    }
+}
+
 /// A live REPL session: stdlib + the statements entered so far.
 // The flags below (`replaying`, `stepping`, `reverse_armed`, `store_observe`) are
 // INDEPENDENT session modes, not the states of one machine: a session can be
@@ -1752,6 +1793,8 @@ pub struct ReplSession {
     /// inspect the frame, edit a value, and step.  `None` unless paused.  Boxed
     /// because `State` is large and the paused case is rare.
     paused: Option<Box<State>>,
+    /// How the last run ended, where it did not reach its end: read by [`Self::take_failure`].
+    stopped_early: Option<StoppedEarly>,
     /// Output of finished runs since the last [`Self::capture_take`], while the
     /// session captures ([`Self::capture_begin`]).
     captured: String,
@@ -1898,6 +1941,7 @@ impl ReplSession {
             last_hits: Vec::new(),
             stepping: false,
             paused: None,
+            stopped_early: None,
             captured: String::new(),
             capturing: false,
             workspace_file: None,
@@ -1975,6 +2019,18 @@ impl ReplSession {
     fn drop_paused(&mut self) {
         if let Some(mut state) = self.paused.take() {
             self.keep_output(&mut state);
+            if let Some(err) = state.database.runtime_error.take() {
+                self.stopped_early = Some(StoppedEarly::by(&err));
+            }
+        }
+    }
+
+    /// The fault that ended the last run under the debugger, once: a failed `assert`, a `panic`, a
+    /// fault site.  `None` for a run that reached its end or called `exit`.
+    pub fn take_failure(&mut self) -> Option<DiagEntry> {
+        match self.stopped_early.take()? {
+            StoppedEarly::Failed(entry) => Some(entry),
+            StoppedEarly::Exited => None,
         }
     }
 
@@ -2029,6 +2085,7 @@ impl ReplSession {
             last_hits: Vec::new(),
             stepping: false,
             paused: None,
+            stopped_early: None,
             captured: String::new(),
             capturing: false,
             workspace_file: None,
@@ -2106,6 +2163,7 @@ impl ReplSession {
         if !json
             && self.store_observe
             && let Some(name) = self.store_resident_name(expr)
+            && !self.frame_has_local(&name)
             && let Some(v) = self.env_value(&name)
         {
             return Some(v);
@@ -2117,6 +2175,14 @@ impl ReplSession {
             Capture::Done(lit) => Some(lit),
             Capture::Skip | Capture::Failed(_) => None,
         }
+    }
+
+    /// Is `name` a local of the function the session is stopped in?  It hides a variable of the
+    /// session with the same name, as a function's own name does in a program (`@FR-B-Scope`).
+    fn frame_has_local(&self, name: &str) -> bool {
+        self.paused
+            .as_deref()
+            .is_some_and(|s| s.frame_local_state(name, &self.parser.data).is_some())
     }
 
     /// Serialise `expr` to JSON via loft's inbuilt `.to_json()` method, captured as
@@ -2241,12 +2307,27 @@ impl ReplSession {
         let flag_lib_dirs = std::mem::take(&mut self.parser.flag_lib_dirs);
         self.parser = Parser::open_program(&self.stdlib_dir, &lib_dirs)?;
         self.parser.flag_lib_dirs = flag_lib_dirs;
-        let loaded = self.load_program_str(&src, path);
+        self.parser
+            .set_sandbox_config(crate::sandbox::policy_of(path));
+        let mut loaded = self.load_program_str(&src, path);
+        let refused = Self::refused_by_the_policy(&self.parser, path);
+        if loaded.is_ok() && !refused.is_empty() {
+            // Nothing of a refused program stays in the session.
+            let lib_dirs = std::mem::take(&mut self.parser.lib_dirs);
+            let flag_lib_dirs = std::mem::take(&mut self.parser.flag_lib_dirs);
+            self.parser = Parser::open_program(&self.stdlib_dir, &lib_dirs)?;
+            self.parser.flag_lib_dirs = flag_lib_dirs;
+            loaded = Err(refused);
+        }
         // Libraries run compiled, as in a plain run; a routine the debugger wants
         // runs interpreted (`Debugger::wants`).
         if loaded.is_ok() {
             let entry = crate::file_access::plain_canonical(std::path::Path::new(path));
-            crate::native_artifact::adopt_for_session(&mut self.parser, &entry.to_string_lossy());
+            crate::native_artifact::adopt_for_session(
+                &mut self.parser,
+                &entry.to_string_lossy(),
+                &self.stdlib_dir,
+            );
             if self.native_program
                 && let Err(e) = crate::native_artifact::adopt_program_for_session(
                     &mut self.parser,
@@ -2258,6 +2339,38 @@ impl ReplSession {
             }
         }
         Ok(loaded)
+    }
+
+    /// `@FR-Cap-Deny` — what the package's `[sandbox]` policy refuses in the program `parser`
+    /// has read from `path`: a debugged program is admitted as a run of it is.
+    fn refused_by_the_policy(parser: &Parser, path: &str) -> Vec<DiagEntry> {
+        if !parser.has_sandboxed_defs() {
+            return Vec::new();
+        }
+        parser
+            .sandbox_admission_errors()
+            .into_iter()
+            .map(|e| {
+                // Each refusal opens with its own place, `<file>:<line>:<col>: `.
+                let place = e.split_once(": ").and_then(|(at, said)| {
+                    let mut parts = at.rsplitn(3, ':');
+                    let col = parts.next()?.parse().ok()?;
+                    let line = parts.next()?.parse().ok()?;
+                    Some((parts.next()?.to_string(), line, col, said))
+                });
+                let (file, line, col, said) = place.unwrap_or((path.to_string(), 1, 1, &e));
+                DiagEntry {
+                    level: Level::Error,
+                    message: format!("sandboxed code rejected: {said}"),
+                    file,
+                    line,
+                    col,
+                    code: None,
+                    suggestion: None,
+                    fixes: Vec::new(),
+                }
+            })
+            .collect()
     }
 
     /// Run the program's own functions compiled under the debugger
@@ -2339,6 +2452,7 @@ impl ReplSession {
             }
         }
         parser.parse_stdlib(&self.stdlib_dir)?;
+        parser.set_sandbox_config(crate::sandbox::policy_of(&abs));
         let pre_diag = parser.diagnostics.entries().len();
         let parse_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             parser.parse(&abs, false);
@@ -2351,8 +2465,10 @@ impl ReplSession {
                 line: 1,
             }]);
         }
+        let refused = Self::refused_by_the_policy(&parser, path);
         let errors: Vec<DiagEntry> = parser.diagnostics.entries()[pre_diag..]
             .iter()
+            .chain(&refused)
             .filter(|d| {
                 matches!(
                     d.level,
@@ -2715,7 +2831,13 @@ impl ReplSession {
     /// Run `input` as an observing statement (the RPC `run` request), returning
     /// whether it suspended at a breakpoint (vs ran to completion).
     pub fn eval_observe(&mut self, input: &str) -> bool {
-        let _ = self.eval(input);
+        self.stopped_early = None;
+        if let Eval::Error(diags) = self.eval(input)
+            && self.stopped_early.is_none()
+        {
+            let entry = diags.into_iter().find(|d| d.level >= Level::Error);
+            self.stopped_early = entry.map(StoppedEarly::Failed);
+        }
         self.is_debugging()
     }
 
@@ -3049,6 +3171,8 @@ impl ReplSession {
     /// whether still paused.
     fn resume_continue_with(&mut self, mode: crate::interp::debugger::StepMode) -> bool {
         let armed = self.reverse_armed;
+        // Per resume: a breakpoint's condition that failed on the way is not how the run ended.
+        self.stopped_early = None;
         let Some(state) = self.paused.as_deref_mut() else {
             return false;
         };
@@ -3247,7 +3371,7 @@ impl ReplSession {
                 diagnostics: Vec::new(),
             };
         }
-        if Parser::statement_incomplete(input) {
+        if crate::source_scan::statement_incomplete(input) {
             return ReplOutcome {
                 context: "top",
                 more: true,
@@ -3737,7 +3861,7 @@ impl ReplSession {
     /// Because execution runs on a throwaway clone of the database, the session
     /// itself survives such a panic when the caller wraps this in `catch_unwind`.
     pub fn eval(&mut self, input: &str) -> Eval {
-        if Parser::statement_incomplete(input) {
+        if crate::source_scan::statement_incomplete(input) {
             return Eval::NeedMore;
         }
         if Parser::starts_top_level_def(input) {
@@ -3762,45 +3886,7 @@ impl ReplSession {
             return Eval::Ran;
         }
         if let Some((var, declared)) = Self::binding_parts(input) {
-            // Value-snapshot: run the RHS once, capture the value, and store the
-            // binding as a literal (`name = 42`) so re-running `body` on a later
-            // input does not repeat a side effect.
-            let rhs = input.split_once('=').map_or("", |(_, r)| r.trim());
-            // A declared type is the RHS's type: the capture runs it as that type.
-            let captured = declared.as_ref().map_or_else(
-                || rhs.to_string(),
-                |ty| format!("{{\n__typed: {ty} = {rhs};\n__typed\n}}"),
-            );
-            if !rhs.is_empty() {
-                match self.capture_binding(&captured, false) {
-                    Capture::Done(lit) => {
-                        let materialized = self.pending_materialized.take();
-                        let var_typed = declared
-                            .as_ref()
-                            .map_or_else(|| var.clone(), |ty| format!("{var}: {ty}"));
-                        if self.commit_snapshot_as(&var, &var_typed, &lit, materialized) {
-                            return Eval::Ran;
-                        }
-                        // (rare) the rendered literal didn't recompile — fall through.
-                    }
-                    // The RHS faulted while we snapshotted it: surface the error at
-                    // the binding and store NOTHING — the effect ran once and no
-                    // re-running source binding can poison later observes.
-                    Capture::Failed(diags) => return Eval::Error(self.map_input_lines(diags)),
-                    Capture::Skip => {} // not capturable — fall back to source
-                }
-            }
-            // Fall back: record the binding as source (validate only).  It is
-            // recompiled, in use, when a later input observes it.
-            let bound = format!("{}{};\n", self.body, input);
-            return match self.compile_generation(&bound, false, false) {
-                Ok(()) => {
-                    self.body = bound;
-                    self.record_input(input);
-                    Eval::Ran
-                }
-                Err(diags) => Eval::Error(self.map_input_lines(diags)),
-            };
+            return self.eval_binding(input, &var, declared.as_ref());
         }
         // Observing: show the value.  Bind it to a temp first, then print the
         // temp — `__replval = <input>; println("{__replval}")`.  Binding first
@@ -3827,6 +3913,11 @@ impl ReplSession {
         if let Some(done) = self.eval_mutation(input) {
             return match done {
                 Err(diags) => Eval::Error(diags),
+                // `null` has no type to be printed at.
+                Ok(Some(lit)) if lit == "null" => {
+                    println!("null");
+                    Eval::Ran
+                }
                 Ok(Some(lit)) => {
                     // The input's value, shown as the observing path shows one: a pure
                     // run, since the body now holds every variable as a literal.
@@ -3851,10 +3942,72 @@ impl ReplSession {
                 Eval::Ran
             };
         }
+        // A name bound to nothing but `null` (`y = null`) has no type to be printed at either.
+        if self.infer_type(input).as_deref() == Some("null") {
+            println!("null");
+            return Eval::Ran;
+        }
         let plain = format!("{}{};\n", self.body, input);
         match self.compile_generation(&plain, true, true) {
             Ok(()) if self.is_debugging() => Eval::Paused,
             Ok(()) => Eval::Ran,
+            Err(diags) => Eval::Error(self.map_input_lines(diags)),
+        }
+    }
+
+    /// The binding half of [`eval`](Self::eval): `var = <value>` or `var: <type> = <value>`.
+    fn eval_binding(&mut self, input: &str, var: &str, declared: Option<&String>) -> Eval {
+        // Value-snapshot: run the RHS once, capture the value, and store the
+        // binding as a literal (`name = 42`) so re-running `body` on a later
+        // input does not repeat a side effect.
+        let rhs = input.split_once('=').map_or("", |(_, r)| r.trim());
+        // A declared type is the RHS's type: the capture runs it as that type.
+        let captured = declared.map_or_else(
+            || rhs.to_string(),
+            |ty| format!("{{\n__typed: {ty} = {rhs};\n__typed\n}}"),
+        );
+        if !rhs.is_empty() {
+            match self.capture_binding(&captured, false) {
+                Capture::Done(lit) => {
+                    let materialized = self.pending_materialized.take();
+                    // `null` carries no type, so a name first bound to one names the type of
+                    // the value it had (`x = a[4]` is kept as `x: integer? = null`): without
+                    // it the next replay of the body has no type to show `x` at.
+                    let untyped = declared.is_none()
+                        && lit == "null"
+                        && !self.bound_var_names().iter().any(|n| n == var);
+                    let of_value = untyped
+                        .then(|| self.infer_type(rhs))
+                        .flatten()
+                        .map(|ty| format!("{}?", base_type_name(&ty).trim_end_matches('?')));
+                    let var_typed = declared
+                        .or(of_value.as_ref())
+                        .map_or_else(|| var.to_string(), |ty| format!("{var}: {ty}"));
+                    if self.commit_snapshot_as(var, &var_typed, &lit, materialized) {
+                        return Eval::Ran;
+                    }
+                    // (rare) the rendered literal didn't recompile — fall through.
+                }
+                // The RHS faulted while we snapshotted it: surface the error at
+                // the binding and store NOTHING — the effect ran once and no
+                // re-running source binding can poison later observes.
+                Capture::Failed(diags) => return Eval::Error(self.map_input_lines(diags)),
+                Capture::Skip => {} // not capturable — fall back to source
+            }
+        }
+        // Fall back: record the binding as source (validate only).  It is
+        // recompiled, in use, when a later input observes it.
+        let bound = format!("{}{};\n", self.body, input);
+        match self.compile_generation(&bound, false, false) {
+            Ok(()) => {
+                self.body = bound;
+                // The store holds the value of the name's last binding, not of this one.
+                if let Some(old) = self.env.remove(var) {
+                    self.free_session_value(&old);
+                }
+                self.record_input(input);
+                Eval::Ran
+            }
             Err(diags) => Eval::Error(self.map_input_lines(diags)),
         }
     }
@@ -3963,6 +4116,7 @@ impl ReplSession {
             // surface it as an error instead of silently swallowing it.  Roll the
             // throwaway gen back so the failed line leaves no def behind.
             if let Some(err) = state.database.runtime_error.take() {
+                self.stopped_early = Some(StoppedEarly::by(&err));
                 self.rewind(sp);
                 return Err(vec![err.to_diag_entry()]);
             }
@@ -4003,10 +4157,11 @@ impl ReplSession {
             return false;
         }
         self.body = bound;
+        // The store never keeps the value of an earlier binding of the name.
+        if let Some(old) = self.env.remove(var) {
+            self.free_session_value(&old);
+        }
         if let Some(v) = materialized {
-            if let Some(old) = self.env.remove(var) {
-                self.free_session_value(&old);
-            }
             self.env.insert(var.to_string(), v);
         }
         self.record_input(&snap);
@@ -4533,6 +4688,11 @@ impl ReplSession {
         tp: u16,
     ) -> Option<String> {
         let store = state.database.store(db);
+        if let SessionShape::Scalar(kind) = entry.shape
+            && scalar_is_null(kind, store, db.rec)
+        {
+            return Some("null".to_string());
+        }
         match entry.shape {
             SessionShape::Scalar(ScalarKind::Integer) => Some(store.get_int(db.rec, 8).to_string()),
             SessionShape::Scalar(ScalarKind::Float) => {
@@ -4558,9 +4718,7 @@ impl ReplSession {
             }
             SessionShape::Scalar(ScalarKind::SimpleEnum) => {
                 let disc = u8::try_from(store.get_int(db.rec, 8)).unwrap_or(0);
-                if crate::database::Stores::enum_is_null(disc) {
-                    Some("null".to_string())
-                } else if tp == u16::MAX {
+                if tp == u16::MAX {
                     None
                 } else {
                     Some(format!(
@@ -4757,7 +4915,7 @@ impl ReplSession {
                     .addr_mut::<f32>(dest.rec, dest.pos) = v;
             }
             ScalarKind::Boolean => {
-                let v = u8::from(store.get_int(src.rec, src.pos) != 0);
+                let v = u8::try_from(store.get_int(src.rec, src.pos)).unwrap_or(u8::MAX);
                 *state
                     .database
                     .store_mut(dest)
@@ -4849,6 +5007,16 @@ impl ReplSession {
         tp: u16,
     ) -> Option<String> {
         let store = state.database.store(db);
+        // `@FR-F-Render`: a null shows as the word, and a null character as nothing.
+        if let SessionShape::Scalar(kind) = entry.shape
+            && scalar_is_null(kind, store, db.rec)
+        {
+            return Some(if kind == ScalarKind::Character {
+                String::new()
+            } else {
+                "null".to_string()
+            });
+        }
         match entry.shape {
             SessionShape::Scalar(ScalarKind::Integer) => Some(store.get_int(db.rec, 8).to_string()),
             // Display drops the own-format decimal point: `3.0` shows as `3`.
@@ -4874,9 +5042,7 @@ impl ReplSession {
             // Display is the variant alone, without the enum's name.
             SessionShape::Scalar(ScalarKind::SimpleEnum) => {
                 let disc = u8::try_from(store.get_int(db.rec, 8)).unwrap_or(0);
-                if crate::database::Stores::enum_is_null(disc) {
-                    Some("null".to_string())
-                } else if tp == u16::MAX {
+                if tp == u16::MAX {
                     None
                 } else {
                     Some(state.database.enum_val(tp, disc).to_string())
@@ -5069,7 +5235,7 @@ impl ReplSession {
     /// # Errors
     /// Returns the diagnostics when the input does not parse or the run faults.
     pub fn eval_value(&mut self, input: &str) -> Result<Option<String>, Vec<DiagEntry>> {
-        if Parser::statement_incomplete(input) {
+        if crate::source_scan::statement_incomplete(input) {
             return Ok(None);
         }
         // A bare name with a store-resident value: answer from the store, no
@@ -5500,7 +5666,15 @@ impl ReplSession {
         // expression uses.
         let mut gen_src = self.body.clone();
         for n in &names {
-            let _ = writeln!(gen_src, "println(\"{n} = {{{n}}}\");");
+            // A name bound to nothing but `null` has no type to be printed at.
+            let shown = if self.current_snapshot(n) == Some("null")
+                && self.infer_type(n).as_deref() == Some("null")
+            {
+                "null".to_string()
+            } else {
+                format!("{{{n}}}")
+            };
+            let _ = writeln!(gen_src, "println(\"{n} = {shown}\");");
         }
         self.compile_generation(&gen_src, true, false)?;
         Ok(true)

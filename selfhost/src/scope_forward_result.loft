@@ -24,8 +24,7 @@ struct Site {
 }
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x!.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // `peel_link()` — through `?`, `&` and `Rewritten`.
@@ -60,8 +59,23 @@ fn mentions(v: ir::Node, x: integer) -> integer {
     NdSet { var } => if var == x { n += 1; },
     _ => {}
   }
-  for c in scope_fn::children(v) {
-    n += mentions(c, x);
+  match v {
+    NdSpan { inner: sub } => { n += mentions(sub, x); },
+    NdCall { args: kids } => for kid in kids { n += mentions(kid, x); },
+    NdCallRef { args: kids } => for kid in kids { n += mentions(kid, x); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { n += mentions(kid, x); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { n += mentions(kid, x); },
+    NdInsert { items: kids } => for kid in kids { n += mentions(kid, x); },
+    NdTuple { items: kids } => for kid in kids { n += mentions(kid, x); },
+    NdParallel { arms: kids } => for kid in kids { n += mentions(kid, x); },
+    NdSet { inner: sub } => { n += mentions(sub, x); },
+    NdReturn { inner: sub } => { n += mentions(sub, x); },
+    NdDrop { inner: sub } => { n += mentions(sub, x); },
+    NdYield { inner: sub } => { n += mentions(sub, x); },
+    NdTuplePut { inner: sub } => { n += mentions(sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { n += mentions(when, x); n += mentions(yes, x); n += mentions(no, x); },
+    NdIter { create: made, next: walked, init: start } => { n += mentions(made, x); n += mentions(walked, x); n += mentions(start, x); },
+    _ => {}
   }
   n
 }
@@ -69,7 +83,7 @@ fn mentions(v: ir::Node, x: integer) -> integer {
 fn count_null_sets(v: ir::Node, x: integer) -> integer {
   n = 0;
   match v {
-    NdSet { var, inner } => if var == x && scope_fn::unspan(inner) is NdNull { n += 1; },
+    NdSet { var, inner } => if var == x && scope_fn::is_null(inner) { n += 1; },
     _ => {}
   }
   for c in scope_fn::children(v) {
@@ -136,7 +150,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, 
   while k + 1 < len(ops) {
     ca = call_args(b, ops[k]!, "OpClearVector");
     aa = call_args(b, ops[k + 1]!, "OpAppendVector");
-    if ca != null && len(ca!) > 0 && is_var(ca![0]!, rb) && aa != null && len(aa!) > 1 && is_var(aa![0]!, rb) && scope_fn::unspan(aa![1]!) is NdVar {
+    if ca != null && len(ca!) > 0 && is_var(ca![0]!, rb) && aa != null && len(aa!) > 1 && is_var(aa![0]!, rb) && scope_fn::is_var(aa![1]!) {
       clear = k;
       break;
     }
@@ -186,7 +200,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, 
     return null;
   }
   callee = b.data.definitions[fnr]!;
-  if !binds::is_loft_defined(callee) || (binds::hidden_return_buffer_attr(callee) ?? -1) != len(args) - 1 || own::returns_borrowed_view(callee) || !(peel_link(callee.returned[0] ?? ir::TyVoid) is TyVector) {
+  if !binds::loft_defined(b, fnr) || (binds::hidden_return_buffer_attr(callee) ?? -1) != len(args) - 1 || own::returns_borrowed_view(callee) || !(peel_link(callee.returned[0] ?? ir::TyVoid) is TyVector) {
     return null;
   }
   if !scope_fn::fn_label(f, h).starts_with("__ref_") {
@@ -254,8 +268,23 @@ fn find(b: ir::Bundle, v: ir::Node, code: ir::Node, f: ir::Function, rb: integer
     },
     _ => {}
   }
-  for c in scope_fn::children(v) {
-    find(b, c, code, f, rb, out);
+  match v {
+    NdSpan { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdCall { args: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdCallRef { args: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(b, kid, code, f, rb, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(b, kid, code, f, rb, out); },
+    NdInsert { items: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdTuple { items: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdParallel { arms: kids } => for kid in kids { find(b, kid, code, f, rb, out); },
+    NdSet { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdReturn { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdDrop { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdYield { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdTuplePut { inner: sub } => { find(b, sub, code, f, rb, out); },
+    NdIf { cond: when, t: yes, f: no } => { find(b, when, code, f, rb, out); find(b, yes, code, f, rb, out); find(b, no, code, f, rb, out); },
+    NdIter { create: made, next: walked, init: start } => { find(b, made, code, f, rb, out); find(b, walked, code, f, rb, out); find(b, start, code, f, rb, out); },
+    _ => {}
   }
 }
 
@@ -380,10 +409,23 @@ fn has_par_or_yield(n: ir::Node) -> boolean {
   if n is NdParallel || n is NdYield {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if has_par_or_yield(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if has_par_or_yield(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if has_par_or_yield(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_par_or_yield(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_par_or_yield(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_par_or_yield(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_par_or_yield(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_par_or_yield(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_par_or_yield(kid) { return true; } },
+    NdSet { inner: sub } => { if has_par_or_yield(sub) { return true; } },
+    NdReturn { inner: sub } => { if has_par_or_yield(sub) { return true; } },
+    NdDrop { inner: sub } => { if has_par_or_yield(sub) { return true; } },
+    NdYield { inner: sub } => { if has_par_or_yield(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if has_par_or_yield(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_par_or_yield(when) { return true; } if has_par_or_yield(yes) { return true; } if has_par_or_yield(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_par_or_yield(made) { return true; } if has_par_or_yield(walked) { return true; } if has_par_or_yield(start) { return true; } },
+    _ => {}
   }
   false
 }

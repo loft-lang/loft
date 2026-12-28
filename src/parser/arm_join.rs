@@ -10,7 +10,7 @@
 
 use super::control::{FORWARD_CALL, arm_body_is_null, behind_a_halt, is_block_divergent};
 use super::match_arms::{EnumArm, match_arm_types_unify};
-use super::{DefType, Level, Parser, Type, Value, diagnostic_format};
+use super::{DefType, Level, Parser, Position, Type, Value, diagnostic_format};
 use crate::data::Deps;
 
 /// `LOFT_NO_CAPTURE_ARM_COPY=1` ([`Parser::copy_captured_record`]).
@@ -23,6 +23,8 @@ impl Parser {
     /// answering the bound type, which then views the copy.  The value is the capture itself
     /// (`x = d`), or a branch, a `match` or a `??` with an arm that is (`x = if c { d } else …`).
     ///
+    /// A `&` bind copies nothing (`@FR-B-Ref-Alias`): `l = &o` names the captured record itself.
+    ///
     /// The copy is a work-ref's, which this frame frees; one serves every arm, since one arm
     /// runs.  Any other arm keeps what it has: a projection is a view (`@FR-B-View`), and a
     /// literal or a call owns.  `LOFT_NO_CAPTURE_ARM_COPY=1` copies the bare capture alone,
@@ -34,11 +36,11 @@ impl Parser {
             _ => return tp,
         };
         let bare = self.reads_a_capture_whole(code);
-        if !bare
-            && (self.assign_rhs_link
-                || self.nullable_payload_struct(td).is_some()
-                || !self.hands_over_a_capture(code)
-                || arm_copy_off())
+        if self.assign_rhs_link
+            || !bare
+                && (self.nullable_payload_struct(td).is_some()
+                    || !self.hands_over_a_capture(code)
+                    || arm_copy_off())
         {
             return tp;
         }
@@ -72,6 +74,20 @@ impl Parser {
             };
         }
         self.views_the_copy(&tp, w, code, &named)
+    }
+
+    /// `@FR-L-CapHeap` — on pass 1, does `v` stand for a captured record?  Pass 2 reads it out of
+    /// the closure (`Parser::reads_a_capture_whole`).
+    pub(super) fn is_captured_record(&self, v: u16) -> bool {
+        self.first_pass
+            && matches!(
+                self.vars.tp(v).base(),
+                Type::Reference(..) | Type::Enum(_, true, _)
+            )
+            && self
+                .captured_names
+                .iter()
+                .any(|(n, _)| n == self.vars.name(v))
     }
 
     /// Does a path of `code` hand over a captured record whole?  Every tail not named here has a
@@ -463,7 +479,7 @@ impl Parser {
     }
 
     fn read_leaves_through_tag(&mut self, v: &mut Value, slot: &Type) {
-        match v {
+        match v.unspan_mut() {
             Value::Block(bl) => {
                 if let Some(last) = bl.operators.last_mut() {
                     self.read_leaves_through_tag(last, slot);
@@ -472,11 +488,17 @@ impl Parser {
                     bl.result = pointer;
                 }
             }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.read_leaves_through_tag(last, slot);
+                }
+            }
             Value::If(_, then_v, else_v) => {
                 self.read_leaves_through_tag(then_v, slot);
                 self.read_leaves_through_tag(else_v, slot);
             }
-            Value::Null => {}
+            // A leaf that leaves the function answers nothing here.
+            Value::Null | Value::Return(_) => {}
             Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => {}
             other => {
                 let mut t = slot.clone();
@@ -567,8 +589,17 @@ impl Parser {
         // `LOFT_NO_MATCH_ARM_RECORD_DEP=1` drops it again.
         let fn_ref = matches!(tp.base(), Type::Function(..))
             && !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_RECORD_DEP").is_some());
+        // A TEMPLATE arm's record is its builder's, `__fmt_N`, which the frame releases: the arm
+        // lends it (`@FR-F-Target-Pos`), where a literal's `__ref_p2_N` hands its record over.
+        // Dropped here, `match n { 0 => Cmd { … }, _ => "b{n}" }` typed the join an owner, and
+        // the binding and the builder each released the record (`@FR-H-FreeTwice`).
+        // `LOFT_NO_MATCH_ARM_TEMPLATE_DEP=1` drops it again.
+        let template =
+            !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_TEMPLATE_DEP").is_some());
         kept.retain(|v| {
-            !minted.contains(v) || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
+            !minted.contains(v)
+                || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
+                || (template && self.vars.label(*v).starts_with("__fmt_"))
         });
         if kept.len() == deps.len() {
             return tp.clone();
@@ -701,12 +732,13 @@ impl Parser {
         };
         match self.tagged_pointer_type(sibling) {
             Some((_, pointer)) if self.return_leaves_its_slot(&returned) => pointer,
-            _ => Self::arm_expectation(sibling),
+            _ => self.arm_expectation(sibling),
         }
     }
 
-    pub(super) fn arm_expectation(sibling: &Type) -> Type {
+    pub(super) fn arm_expectation(&self, sibling: &Type) -> Type {
         match sibling.base() {
+            Type::Function(..) => self.sibling_function(sibling),
             Type::Integer(_) if matches!(sibling, Type::Optional(_)) => {
                 Type::optional(crate::data::I64.clone())
             }
@@ -740,6 +772,37 @@ impl Parser {
         }
         let (lo, hi) = self.int_range(arm)?;
         (lo >= i64::from(sp.min) && hi <= sp.max).then(|| sibling.clone())
+    }
+
+    /// `@FR-I-Join` — an arm that is no number beside one of a NAMED width.  The sibling asks
+    /// nothing of it ([`Self::arm_expectation`]), so it is asked here: `if c { a } else { "t" }`
+    /// over `a: i32` read the text as a number.
+    pub(super) fn misfits_named_width(sibling: &Type, arm: &Type) -> bool {
+        matches!(sibling.base(), Type::Integer(sp) if sp.forced_size.is_some())
+            && !matches!(
+                arm.peel_link().base(),
+                Type::Integer(_)
+                    | Type::Float
+                    | Type::Single
+                    | Type::Character
+                    | Type::Null
+                    | Type::Never
+                    | Type::Void
+                    | Type::Unknown(_)
+            )
+    }
+
+    pub(super) fn refuse_misfit(
+        &mut self,
+        context: &str,
+        arm: &Type,
+        sibling: &Type,
+        at: &Position,
+    ) {
+        if !self.first_pass {
+            self.refuse_convert(context, arm, sibling, at);
+            self.arm_convert_reported = true;
+        }
     }
 
     /// `@FR-I-Join` — two integer arms join to the UNION of their ranges, optional when either
@@ -1040,6 +1103,16 @@ impl Parser {
             *arm_type = pointer.clone();
             return Some(pointer);
         }
+        if Self::misfits_named_width(result_type, arm_type) {
+            if !self.arm_convert_reported {
+                let at = arm_body
+                    .span_pos()
+                    .copied()
+                    .unwrap_or_else(|| *self.lexer.pos());
+                self.refuse_misfit("match_arm", &arm_type.clone(), result_type, &at);
+            }
+            return None;
+        }
         if !self.tuple_join_open(result_type) {
             return None;
         }
@@ -1114,7 +1187,17 @@ impl Parser {
     pub(super) fn join_arm_into(&self, so_far: &Type, arm: &Value, tp: &Type) -> Type {
         let fitted = self.arm_fits_named_width(so_far, arm, tp);
         let tp = fitted.as_ref().unwrap_or(tp);
-        let joined = so_far.joined_deps(&self.arm_join_type(arm, tp));
+        // `@FR-H-FreeTwice` — beside an arm that answers a list of its own (a generic's call), a
+        // literal's list keeps its marker: its buffer releases it, so the join is a view and the
+        // first arm takes a home (`own_joined_call_arms`).  Dropped, the join read as the owner
+        // of both lists and released the literal's a second time.
+        // @FR-O-Proxy asks alloc: a vector with no deps is a list its arm made.
+        let owner_so_far = matches!(so_far.base(), Type::Vector(_, d) if d.is_empty());
+        let joined = if owner_so_far {
+            so_far.joined_deps(tp)
+        } else {
+            so_far.joined_deps(&self.arm_join_type(arm, tp))
+        };
         // `@FR-I-Join` — two integer arms join to the UNION of their ranges: `joined_deps`
         // keeps the first arm's, which an arithmetic arm (`@FR-N-Arith`) makes narrower.
         let joined = self.integer_arm_union(&joined, tp).unwrap_or(joined);

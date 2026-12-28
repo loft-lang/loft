@@ -1,0 +1,4 @@
+fn main() {
+  x = 1.12ea;
+  println("{x}");
+}

@@ -8,6 +8,7 @@
 // `@I60`.  Unhandled exit shapes call `scope_scan::refuse` by name.
 
 use scope_arm_release;
+use scope_convert;
 use scope_displaced_closure;
 use ir;
 use scope_fn;
@@ -29,6 +30,8 @@ use scope_alias_partition;
 use scope_backings;
 use scope_store_flow;
 use scope_return_field;
+use scope_buffers;
+use ir_tail_frame;
 
 // The return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -37,7 +40,28 @@ pub struct Delivered {
   pub sources: vector<integer>,
   pub arm_dropped: vector<integer>,
   pub moved_x: integer,
-  pub moved_holders: vector<integer>
+  pub moved_holders: vector<integer>,
+  // `@FR-L-CapKeep` — the closure records the returned value itself builds (`built_records`): the
+  // one that was built leaves with the value.
+  pub built: vector<integer> = []
+}
+
+// The record local of each closure `v` builds and answers (`return fn() { … }`, a local bound to one
+// and returned at once, the arms of a choice between them).  No name holds that record yet when the
+// exit's sweep asks the frame's fn-refs who keeps it, so the sweep would release the closure it
+// returns.  The record of an arm that did not run is null: a build site has a local of its own, and
+// what runs it here leaves the frame.
+fn built_records(v: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(v) {
+    NdFnRef { var } => if var != scope_fn::NONE && env_variable("LOFT_NO_BUILT_RECORD_LEAVES") == null { out += [var]; },
+    NdBlock { block } => built_records(block[0]!.operators[-1] ?? ir::NdNull, out),
+    NdInsert { items } => built_records(items[-1] ?? ir::NdNull, out),
+    NdIf { t, f } => {
+      built_records(t, out);
+      built_records(f, out);
+    },
+    _ => {}
+  }
 }
 
 pub fn no_delivery() -> Delivered {
@@ -94,7 +118,7 @@ fn renumber_text_buffer(tp: ir::TypeT, bufs: vector<integer>, args: vector<integ
         return null;
       }
       tuple = ir::TyTuple { elems: out };
-      return if tp is TyOptional { scope_inline_returns::optional(tuple) } else { tuple };
+      return if tp is TyOptional { scope_fn::optional(tuple) } else { tuple };
     },
     _ => {}
   }
@@ -174,12 +198,13 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     if len([for e in released if !scope_fn::has(link_delivered, e.v) { 1 }]) > 0 && env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") == null && scope_fn::base(tp) is TyFunction {
       expr = scope_arm_release::stage_arm_calls(s, b, f, expr, tp);
     }
+    in_scope = scope_scan::variables(s, to_scope);
     for e in released {
       if scope_fn::has(link_delivered, e.v) {
         continue;
       }
-      release = scope_arm_release::arm_release(s, b, f, adopters, released, e.v, record_capture_slots(s.def_code, e.v, s.ops.set_dbref));
-      expr = scope_capture_adoption::free_record_in_omitting_arms(expr, e.v, f, tp, release);
+      release = scope_arm_release::arm_release(s, b, f, adopters, released, in_scope, e.v, record_capture_slots(s.def_code, e.v, s.ops.set_dbref));
+      expr = scope_capture_adoption::free_record_in_omitting_arms(b, expr, e.v, f, tp, release);
       scope_scan::set_add(s.arm_released_records, e.v);
     }
     // `move_join_hooks_into_arms`, `return_copies_whole_local`, `return_copies_view_holders`,
@@ -223,7 +248,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       }
     }
   }
-  ret_var = returned_var_null_unified(expr, s.ops.null_ref_sentinel);
+  ret_var = scope_fn::returned_var_null_unified(expr, s.ops.null_ref_sentinel);
   sources: vector<integer> = [];
   // Record sources whose free is decided at run time against the value returned
   // (`null_arm_record_sources`): a source with a reachable null arm, or one of several mixing an
@@ -341,8 +366,17 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       }
     }
   }
-  ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, Delivered { sources: sources, arm_dropped: arm_dropped, moved_x: moved_x, moved_holders: moved_holders });
+  built: vector<integer> = [];
+  if is_return {
+    built_records(expr, built);
+  }
+  ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, Delivered { sources: sources, arm_dropped: arm_dropped, moved_x: moved_x, moved_holders: moved_holders, built: built });
   s.arm_released_records = [];
+  // `@FR-L-CapOwn` — a record that captured the closure this return hands out lets go of it ahead
+  // of every release (`return f` while a closure that calls `f` stays): the caller has it now.
+  if is_return && ret_var != scope_fn::NONE && scope_fn::base(scope_fn::tp(f, ret_var)) is TyFunction {
+    ls = scope_arm_release::captors_let_go(s, b, f, scope_arm_release::captured_record(f, s.def_code, ret_var), ret_var, []) + ls;
+  }
   // loft#2671 — a backing the sweep already releases is that free's; and a buffer guarded against
   // a source that owns nothing needs the join leg's temp to be re-keyed on.
   if len(join_backings) > 0 {
@@ -366,10 +400,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // A null-arm or joined record return: hoist the value to `__ret_N`, run the sweep's frees
   // against it, then free each join source unless it is the value returned.
   if is_return && !expr_is_terminal && (len(null_arm) > 0 || len(rebound_sources) > 0 || view_guarded) {
-    s.ret_temp_counter += 1;
-    tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
-    scope_scan::set_scope_of(s, tmp, s.scope);
-    s.var_order += [tmp];
+    tmp = returned_temp(s, f, tp);
     // A function whose published return names its `__closure` keeps the guarded release on
     // every arm, never the per-arm one: the store it hands back may be its closure's, and only
     // the identity guard tells the two apart.  Its callers reach it through a function value
@@ -471,7 +502,10 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // stands (loft#2032).
   expr_is_argument_text_view = is_return && scope_fn::is_text(tp) && is_argument_text_view(b, expr, f) && any_text_return_buffer(b, f, s.d_nr) < 0;
   plain_expr = expr is NdNull || expr is NdVar || expr is NdText;
-  if len(ls) == 0 || ((plain_expr || expr_is_null_text_sentinel || expr_is_argument_text_view) && !var_is_place_ref) {
+  // A text that lives in a `??` temp of this frame goes through the caller's buffer though nothing
+  // else is freed here: returned as it stands, nobody frees the temp (loft#3144).
+  answers_ncc = is_return && scope_fn::is_text(tp) && any_text_return_buffer(b, f, s.d_nr) >= 0 && scope_convert::answers_ncc_text(expr, f);
+  if (len(ls) == 0 && !answers_ncc) || ((plain_expr || expr_is_null_text_sentinel || expr_is_argument_text_view) && !var_is_place_ref) {
     if is_return && !expr_is_terminal {
       ls += [ir::NdReturn { inner: expr }];
     } else if !(expr is NdNull) {
@@ -487,10 +521,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     _ => {}
   }
   if is_return && is_value_return_type(tp) {
-    s.ret_temp_counter += 1;
-    tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
-    scope_scan::set_scope_of(s, tmp, s.scope);
-    s.var_order += [tmp];
+    tmp = returned_temp(s, f, tp);
     result = bind_return_temp(s, b, tmp, expr, f);
     free_copied_text_sources(b, s, result, expr, ls, f);
     result += ls;
@@ -499,10 +530,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   }
   // loft#754 — a HEAP return whose tail is a PLACE read: evaluate, free, return the value.
   if is_return && ret_var == scope_fn::NONE && is_heap_return_type(tp) && !(expr is NdVar) && is_place_read(b, expr) {
-    s.ret_temp_counter += 1;
-    tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
-    scope_scan::set_scope_of(s, tmp, s.scope);
-    s.var_order += [tmp];
+    tmp = returned_temp(s, f, tp);
     result = bind_return_temp(s, b, tmp, expr, f);
     result += ls;
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
@@ -511,10 +539,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // loft#793 — the CALL sibling for a heap return with no return buffer (a nullable one): hoist
   // the call, each pending record or vector free conditional on not being the hoisted store.
   if is_return && ret_var == scope_fn::NONE && is_heap_return_type(tp) && !has_return_buffer(def) && tail_is_value_call(b, expr) {
-    s.ret_temp_counter += 1;
-    tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
-    scope_scan::set_scope_of(s, tmp, s.scope);
-    s.var_order += [tmp];
+    tmp = returned_temp(s, f, tp);
     for i in 0..len(ls) {
       match ls[i]! {
         NdCall { def_nr, args } => if def_nr == s.ops.free_ref && len(args) > 0 {
@@ -540,7 +565,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   }
   // An owned text return is delivered through the caller's hidden `&text` buffer, each arm
   // written into it, and the frame frees every local it owns (`@FR-F-Ret`, `@FR-F-Call`).
-  if is_return && scope_fn::is_text(tp) && !(scope_fn::unspan(expr) is NdNull) {
+  if is_return && scope_fn::is_text(tp) && !(scope_fn::is_null(expr)) {
     buf = text_return_buffer_for(b, expr, f, s.d_nr);
     if buf >= 0 {
       delivered = push_text_arms(b, expr, buf);
@@ -659,7 +684,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   if is_return {
     ux = scope_fn::unspan(expr);
     call_tail = ux is NdCall || ux is NdCallRef || ux is NdIf || match ux {
-      NdInsert { items } => len(items) > 0 && (scope_fn::unspan(items[len(items) - 1]!) is NdCall || scope_fn::unspan(items[len(items) - 1]!) is NdCallRef),
+      NdInsert { items } => len(items) > 0 && (scope_fn::is_call(items[len(items) - 1]!) || scope_fn::unspan(items[len(items) - 1]!) is NdCallRef || scope_fn::is_if(items[len(items) - 1]!)),
       _ => false
     };
     // loft#1097 — a null arm folded onto a COLLECTION (or a var the caller hands in, loft#1934)
@@ -679,9 +704,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     } else if ret_var != scope_fn::NONE {
       out += [ir::NdReturn { inner: wrap_ret_var(s, b, ret_var, f) }];
     // A tail call — bodiless native (loft#957), behind a lifted argument's preamble
-    // (loft#2383) — or any fn-ref return (a lambda's def-number, loft#1470) is hoisted ahead of
+    // or a generic instance's hoisted declarations (loft#2383) — or any fn-ref return (a lambda's def-number, loft#1470) is hoisted ahead of
     // the frees rather than run as a dropped statement before a fabricated `null`.
-    } else if frees_follow && !(tp is TyVoid) && (call_tail || scope_fn::base(tp) is TyFunction) && !(scope_fn::base(tp) is TyIterator) {
+    } else if frees_follow && !(tp is TyVoid) && (call_tail || answers_a_function(tp)) && !(scope_fn::base(tp) is TyIterator) {
       s.ret_temp_counter += 1;
       tmp = scope_fn::add_temp_var(f, "__ret_tail_{s.ret_temp_counter}", tp);
       wrapped = wrap_ret_var(s, b, tmp, f);
@@ -870,7 +895,7 @@ fn hook_of(s: scope_scan::Scopes, n: ir::Node, w: integer) -> boolean {
         },
         _ => {}
       }
-      (scope_fn::unspan(f) is NdNull && hook_of(s, t, w)) || (scope_fn::unspan(t) is NdNull && hook_of(s, f, w))
+      (scope_fn::is_null(f) && hook_of(s, t, w)) || (scope_fn::is_null(t) && hook_of(s, f, w))
     },
     _ => false
   }
@@ -1077,7 +1102,7 @@ fn rearm_return(s: scope_scan::Scopes, v: ir::Node, join: ir::Node) -> ir::Node 
 // Each arm of the join given the hooks its own path owes.
 fn inject_per_arm(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: ir::Function, sources: vector<integer>) -> ir::Node {
   match value {
-    NdSpan { pos, inner } => if scope_fn::unspan(inner) is NdIf {
+    NdSpan { pos, inner } => if scope_fn::is_if(inner) {
       return ir::NdSpan { pos: pos, inner: inject_per_arm(s, b, inner, f, sources) };
     },
     NdIf { cond, t, f: e } => {
@@ -1252,6 +1277,20 @@ fn sink_borrowing_branch(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, exp
   []
 }
 
+// `@FR-H-Free` — the temp `__ret_N` a `return` binds its value to while the frame's frees run.  The
+// return hands the value out on every path that writes the temp, so no sweep owes it a release and
+// it stays out of `var_order`.  Swept, the end of an enclosing scope freed the slot on the path
+// that did not return, where nothing wrote it.
+fn returned_temp(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> integer {
+  s.ret_temp_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
+  scope_scan::set_scope_of(s, tmp, s.scope);
+  if env_variable("LOFT_NO_RETURN_TEMP_LEAVES") != null {
+    s.var_order += [tmp];
+  }
+  tmp
+}
+
 // A value branch an arm of which borrows a frame
 // local is written out per arm (`sink_return_branch`), behind the temp's null, so each arm's
 // bind is the call bind that copies a borrowed result (`@FR-O-Complete`, loft#2021).  A lifted
@@ -1269,7 +1308,7 @@ fn bind_return_temp(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir
       if k >= 2 {
         last = items[k - 1]!;
         lu = scope_fn::unspan(last);
-        if lu is NdCall || lu is NdCallRef {
+        if lu is NdCall || lu is NdCallRef || lu is NdIf {
           out: vector<ir::Node> = [for x in items[0..k - 1] { x }];
           out += [scope_fn::v_set(tmp, last)];
           return out;
@@ -1310,7 +1349,7 @@ fn branch_arm_borrows_a_frame_local(s: scope_scan::Scopes, b: ir::Bundle, n: ir:
     },
     NdCall { def_nr } => {
       d = b.data.definitions[def_nr]!;
-      if !binds::is_loft_defined(d) || !scope_fn::is_record(d.returned[0] ?? ir::TyVoid) {
+      if !binds::loft_defined(b, def_nr) || !scope_fn::is_record(d.returned[0] ?? ir::TyVoid) {
         return false;
       }
       base = match scope_scan::ownership(s, b, u) {
@@ -1388,6 +1427,21 @@ fn sink(s: scope_scan::Scopes, n: ir::Node, tmp: integer) -> ir::Node {
   }
 }
 
+// Is the answer a function value, bare or a member of a tuple?  What its closure captured is
+// released by whoever holds it, so the answer is computed ahead of the frame's releases
+// (`@FR-L-CapOwn`, loft#3260).  A tuple with a text member takes the tuple-of-text path.
+pub fn answers_a_function(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyFunction => true,
+    TyTuple { elems } => {
+      functions = [for e in elems if answers_a_function(e) { 1 }];
+      texts = [for e in elems if scope_fn::is_text(e) { 1 }];
+      len(functions) > 0 && len(texts) == 0 && env_variable("LOFT_NO_TUPLE_FN_HOIST") == null
+    },
+    _ => false
+  }
+}
+
 pub fn is_value_return_type(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyTuple { elems } => {
@@ -1431,50 +1485,6 @@ fn tail_is_branch(n: ir::Node) -> boolean {
     NdInsert { items } => len(items) > 0 && tail_is_branch(items[len(items) - 1]!),
     NdSpan { inner } => tail_is_branch(inner),
     _ => false
-  }
-}
-
-fn is_null_terminal(n: ir::Node, null_nr: integer) -> boolean {
-  match scope_fn::unspan(n) {
-    NdNull => true,
-    NdCall { def_nr } => def_nr == null_nr,
-    NdBlock { block } => {
-      k = len(block[0].operators);
-      k > 0 && is_null_terminal(block[0].operators[k - 1]!, null_nr)
-    },
-    NdInsert { items } => len(items) > 0 && is_null_terminal(items[len(items) - 1]!, null_nr),
-    NdReturn { inner } => is_null_terminal(inner, null_nr),
-    NdDrop { inner } => is_null_terminal(inner, null_nr),
-    _ => false
-  }
-}
-
-pub fn returned_var_null_unified(n: ir::Node, null_nr: integer) -> integer {
-  match n {
-    NdVar { n: v } => v,
-    NdBlock { block } => {
-      v = scope_fn::NONE;
-      for o in block[0].operators {
-        v = returned_var_null_unified(o, null_nr);
-      }
-      v
-    },
-    NdReturn { inner } => returned_var_null_unified(inner, null_nr),
-    NdDrop { inner } => returned_var_null_unified(inner, null_nr),
-    NdInsert { items } => if len(items) == 0 { scope_fn::NONE } else { returned_var_null_unified(items[len(items) - 1]!, null_nr) },
-    NdIf { t, f } => {
-      tv = returned_var_null_unified(t, null_nr);
-      fv = returned_var_null_unified(f, null_nr);
-      if tv == fv || (fv == scope_fn::NONE && is_null_terminal(f, null_nr)) {
-        tv
-      } else if tv == scope_fn::NONE && is_null_terminal(t, null_nr) {
-        fv
-      } else {
-        scope_fn::NONE
-      }
-    },
-    NdSpan { inner } => returned_var_null_unified(inner, null_nr),
-    _ => scope_fn::NONE
   }
 }
 
@@ -1568,7 +1578,7 @@ pub fn last_result(o: scope_scan::Ops, ops: vector<ir::Node>) -> integer {
   i = k - 1;
   while i >= 0 {
     op = ops[i]!;
-    if !is_cleanup(o, op) && !(scope_fn::unspan(op) is NdLine) {
+    if !is_cleanup(o, op) && !(scope_fn::is_line(op)) {
       return i;
     }
     i -= 1;
@@ -1587,7 +1597,9 @@ pub fn is_scope_exit_cleanup(s: scope_scan::Scopes, op: ir::Node) -> boolean {
 }
 
 pub fn is_cleanup(o: scope_scan::Ops, op: ir::Node) -> boolean {
-  if scope_scan::freed_var(o, op) >= 0 {
+  // A drop hook comes ahead of the emptying of the store it reads: `{ v = mk(1); len(v) }` as a
+  // function's answer was read off the hook (loft#3134).
+  if scope_scan::freed_var(o, op) >= 0 || scope_scan::is_emptying(o, op) || scope_scan::is_drop_hook(o, op) {
     return true;
   }
   match scope_fn::unspan(op) {
@@ -1597,7 +1609,7 @@ pub fn is_cleanup(o: scope_scan::Ops, op: ir::Node) -> boolean {
       _ => false
     },
     NdIf { cond, t, f } => {
-      (is_distinct_op(o, cond) && scope_fn::unspan(f) is NdNull && is_cleanup(o, t)) || (scope_fn::unspan(t) is NdNull && is_cleanup(o, f))
+      (is_distinct_op(o, cond) && scope_fn::is_null(f) && is_cleanup(o, t)) || (scope_fn::is_null(t) && is_cleanup(o, f))
     },
     NdInsert { items } => len(items) > 0 && is_cleanup(o, items[len(items) - 1]!),
     _ => false
@@ -1620,14 +1632,14 @@ pub fn expr_ends_in_return(n: ir::Node) -> boolean {
   tail(n) is NdReturn
 }
 
-fn tail(n: ir::Node) -> ir::Node {
+pub fn tail(n: ir::Node) -> ir::Node {
   match n {
     NdSpan { inner } => tail(inner),
     NdBlock { block } => {
       ops = block[0].operators;
       i = len(ops) - 1;
       while i >= 0 {
-        if !(scope_fn::unspan(ops[i]!) is NdLine) {
+        if !(scope_fn::is_line(ops[i]!)) {
           return tail(ops[i]!);
         }
         i -= 1;
@@ -1637,7 +1649,7 @@ fn tail(n: ir::Node) -> ir::Node {
     NdInsert { items } => {
       i = len(items) - 1;
       while i >= 0 {
-        if !(scope_fn::unspan(items[i]!) is NdLine) {
+        if !(scope_fn::is_line(items[i]!)) {
           return tail(items[i]!);
         }
         i -= 1;
@@ -1688,14 +1700,22 @@ fn collect_reads(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// -1 for none.
+// -1 for none.  (`@FR-R-TailSelf`: a tail self-call is not written into a buffer that is the
+// author's own local — a written bind of the call lowers to the same — but staged.
+// `LOFT_TAIL_CALL_IN_NAMED_BUFFER=1` writes it directly.)
 pub fn text_return_buffer_for(b: ir::Bundle, expr: ir::Node, f: ir::Function, d_nr: integer) -> integer {
   read: vector<integer> = [];
   collect_reads(expr, read);
+  jumps = false;
+  if scope_fn::has(b.tail_self_admitted, d_nr) && (env_variable("LOFT_TAIL_CALL_IN_NAMED_BUFFER") ?? "") == "" {
+    for c in scope_buffers::tail_calls(expr) {
+      match c { NdCall { def_nr } => if def_nr == d_nr { jumps = true; }, _ => {} }
+    }
+  }
   for a in b.data.definitions[d_nr]!.attributes {
     if is_text_buffer_attr(a) {
       v = var_named(f, a.name);
-      if v >= 0 && !scope_fn::has(read, v) {
+      if v >= 0 && !scope_fn::has(read, v) && !(jumps && !ir_tail_frame::is_delivery_place(v, f)) {
         return v;
       }
     }
@@ -1767,7 +1787,7 @@ fn names_a_local(n: ir::Node, f: ir::Function) -> boolean {
   false
 }
 
-// port: parser/text_return.rs fn push_text_arms — a text tail delivered into the buffer `av`.
+// A text tail delivered into the buffer `av`.
 fn push_text_arms(b: ir::Bundle, n: ir::Node, av: integer) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: push_text_arms(b, inner, av) },
@@ -1874,13 +1894,16 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
       _ => true
     };
     is_text_result = scope_fn::is_text(result);
-    is_heap_ref_result = match scope_fn::base(result) { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => false };
-    is_fnref_result = scope_fn::base(result) is TyFunction;
+    is_heap_ref_result = match scope_fn::base(result) { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => scope_fn::is_keyed(result) };
+    is_fnref_result = answers_a_function(result);
     hoist_tmp = -1;
-    if is_return && (len(free) > 0 || len(trailing_frees) > 0) && (is_value_return_type(result) || is_text_result || is_heap_ref_result || is_fnref_result) && tail_needs_eval && !expr_ends_in_return(o) && !(is_text_result && is_argument_text_view(b, o, f) && any_text_return_buffer(b, f, s.d_nr) < 0) {
+    // The text of a `??` temp goes through the caller's buffer though nothing else is freed here
+    // (loft#3144).
+    answers_ncc = is_text_result && (block.name == "ncc" || scope_convert::answers_ncc_text(o, f)) && any_text_return_buffer(b, f, s.d_nr) >= 0;
+    if is_return && (len(free) > 0 || len(trailing_frees) > 0 || answers_ncc) && (is_value_return_type(result) || is_text_result || is_heap_ref_result || is_fnref_result) && tail_needs_eval && !expr_ends_in_return(o) && !(is_text_result && is_argument_text_view(b, o, f) && any_text_return_buffer(b, f, s.d_nr) < 0) {
       pending: vector<ir::Node> = [for x in trailing_frees { x }];
       pending += free;
-      tb = if is_text_result && !(scope_fn::unspan(o) is NdNull) { text_return_buffer_for(b, o, f, s.d_nr) } else { -1 };
+      tb = if is_text_result && !(scope_fn::is_null(o)) { text_return_buffer_for(b, o, f, s.d_nr) } else { -1 };
       if tb >= 0 {
         ls += [push_text_arms(b, o, tb)];
         free_copied_text_sources(b, s, ls, o, pending, f);
@@ -1905,7 +1928,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
           free_copied_text_sources(b, s, ls, o, pending, f);
         }
         hoist_tmp = tmp;
-        if is_text_result && !(scope_fn::unspan(o) is NdNull) {
+        if is_text_result && !(scope_fn::is_null(o)) {
           buf = any_text_return_buffer(b, f, s.d_nr);
           if buf >= 0 {
             ls += [scope_fn::v_set(buf, ir::NdVar { n: tmp }), free_text(s, tmp)];
@@ -1928,7 +1951,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
       ret_frees += [fr];
     }
     is_refvar_text = match scope_fn::base(result) { TyRefVar { inner } => scope_fn::is_text(inner), _ => false };
-    if hoist_tmp < 0 && is_return && is_refvar_text && len(ret_frees) > 0 && scope_fn::unspan(o) is NdIf {
+    if hoist_tmp < 0 && is_return && is_refvar_text && len(ret_frees) > 0 && scope_fn::is_if(o) {
       scope_scan::refuse(s, "insert_free::push_frees_into_arms: a `&text` branch returned");
       ls += [ir::NdReturn { inner: o }];
     } else if hoist_tmp < 0 && !is_return {
@@ -2041,28 +2064,52 @@ fn join_released_per_arm(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f
 
 // Does `n` read (`Var`) any of `vars`?
 fn reads_any(n: ir::Node, vars: vector<integer>) -> boolean {
-  u = scope_fn::unspan(n);
-  if match u { NdVar { n: x } => scope_fn::has(vars, x), _ => false } {
+  match n { NdSpan { inner } => { return reads_any(inner, vars); }, _ => {} }
+  if match n { NdVar { n: x } => scope_fn::has(vars, x), _ => false } {
     return true;
   }
-  for c in scope_fn::children(u) {
-    if reads_any(c, vars) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if reads_any(kid, vars) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if reads_any(kid, vars) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if reads_any(kid, vars) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if reads_any(kid, vars) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if reads_any(kid, vars) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if reads_any(kid, vars) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if reads_any(kid, vars) { return true; } },
+    NdSet { inner: sub } => { if reads_any(sub, vars) { return true; } },
+    NdReturn { inner: sub } => { if reads_any(sub, vars) { return true; } },
+    NdDrop { inner: sub } => { if reads_any(sub, vars) { return true; } },
+    NdYield { inner: sub } => { if reads_any(sub, vars) { return true; } },
+    NdTuplePut { inner: sub } => { if reads_any(sub, vars) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if reads_any(when, vars) { return true; } if reads_any(yes, vars) { return true; } if reads_any(no, vars) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if reads_any(made, vars) { return true; } if reads_any(walked, vars) { return true; } if reads_any(start, vars) { return true; } },
+    _ => {}
   }
   false
 }
 
 // Is there a `materialized_view_return` block anywhere in `n`?
 fn has_takeable_view_return(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
-  u = scope_fn::unspan(n);
-  if match u { NdBlock { block } => block[0].name == "materialized_view_return" && scope_return_field::may_take(b, b.data.definitions[s.d_nr]!, s.def_code, f, block[0].operators), _ => false } {
+  match n { NdSpan { inner } => { return has_takeable_view_return(s, b, f, inner); }, _ => {} }
+  if match n { NdBlock { block } => block[0].name == "materialized_view_return" && scope_return_field::may_take(b, b.data.definitions[s.d_nr]!, s.def_code, f, block[0].operators), _ => false } {
     return true;
   }
-  for c in scope_fn::children(u) {
-    if has_takeable_view_return(s, b, f, c) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if has_takeable_view_return(s, b, f, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_takeable_view_return(s, b, f, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_takeable_view_return(s, b, f, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_takeable_view_return(s, b, f, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_takeable_view_return(s, b, f, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_takeable_view_return(s, b, f, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_takeable_view_return(s, b, f, kid) { return true; } },
+    NdSet { inner: sub } => { if has_takeable_view_return(s, b, f, sub) { return true; } },
+    NdReturn { inner: sub } => { if has_takeable_view_return(s, b, f, sub) { return true; } },
+    NdDrop { inner: sub } => { if has_takeable_view_return(s, b, f, sub) { return true; } },
+    NdYield { inner: sub } => { if has_takeable_view_return(s, b, f, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if has_takeable_view_return(s, b, f, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_takeable_view_return(s, b, f, when) { return true; } if has_takeable_view_return(s, b, f, yes) { return true; } if has_takeable_view_return(s, b, f, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_takeable_view_return(s, b, f, made) { return true; } if has_takeable_view_return(s, b, f, walked) { return true; } if has_takeable_view_return(s, b, f, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2100,7 +2147,7 @@ fn witness_pair(s: scope_scan::Scopes, op: ir::Node, sources: vector<integer>) -
       src = var_of(args[1]!);
     },
     NdIf { cond, t: tn, f: fa } => {
-      if !(scope_fn::unspan(fa) is NdNull) {
+      if !(scope_fn::is_null(fa)) {
         return [];
       }
       match scope_fn::unspan(cond) {

@@ -42,7 +42,6 @@
 1 scripts/ci-run.sh
 1 scripts/ci_budget.sh
 2 scripts/ci_failure_digest.py
-1 scripts/claim.py
 8 scripts/clippy-review.py
 1 scripts/disk_headroom.sh
 2 scripts/disk_janitor.sh

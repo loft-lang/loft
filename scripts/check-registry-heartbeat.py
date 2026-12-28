@@ -10,7 +10,7 @@ moment of signing (`scripts/registry-heartbeat.sh`, run before a PR is opened). 
 `updated` therefore says the document was current no earlier than that, and a client can
 refuse one too old to be the current document — an old feed served again cannot hide an
 advisory for longer than that.  This check keeps the heartbeat going: the `registry-heartbeat`
-job of ci.yml runs it on every PR and every day.
+job of ci.yml runs it on every PR, and `scripts/weekly.py` names it a day before PRs are blocked.
 
 Exit codes, one per answer:
 
@@ -39,6 +39,23 @@ def stamp(text):
     return datetime.datetime.strptime(text, FMT).replace(tzinfo=datetime.timezone.utc)
 
 
+class Unread(Exception):
+    """A document, or its `updated`, could not be read."""
+
+
+def oldest_signature(base=BASE):
+    """The document signed longest ago, and when."""
+    signed = {}
+    for doc in DOCS:
+        url = f"{base}/{doc}"
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                signed[doc] = stamp(json.loads(r.read())["updated"])
+        except Exception as e:  # noqa: BLE001 — any failure is "not measured", said with its cause
+            raise Unread(f"cannot read the `updated` of {url}: {e}") from None
+    return min(signed.items(), key=lambda kv: kv[1])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default=BASE, help="where the two documents are read from")
@@ -46,17 +63,12 @@ def main():
     a = ap.parse_args()
     now = stamp(a.now) if a.now else datetime.datetime.now(datetime.timezone.utc)
 
-    signed = {}
-    for doc in DOCS:
-        url = f"{a.base}/{doc}"
-        try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                signed[doc] = stamp(json.loads(r.read())["updated"])
-        except Exception as e:  # noqa: BLE001 — any failure is "not measured", said with its cause
-            print(f"registry heartbeat: cannot read the `updated` of {url}: {e}")
-            return 3
+    try:
+        doc, oldest = oldest_signature(a.base)
+    except Unread as e:
+        print(f"registry heartbeat: {e}")
+        return 3
 
-    doc, oldest = min(signed.items(), key=lambda kv: kv[1])
     age = now - oldest
     days = age.days
     blocks = oldest + datetime.timedelta(days=BLOCK_DAYS)

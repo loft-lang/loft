@@ -421,7 +421,7 @@ inline and has no null to hold.  A null written there — a bare `null`, or a `�
 `(N-Store)`'s warning — is the slot type's default, `construct_default(τ)`: what `e?` gives and
 what the literal `S { rec: null }` already gave.  The default is the SLOT's type, so a `Circle?`
 written into a `Shape` field takes `Shape`'s first-declared variant.  A type with no default
-(`has_default` false: a record with a bare enum field and no `= <variant>`) refuses the store
+(`has_default` false: a record with a `reference<T>` field) refuses the store
 at compile time, as it refuses `e?`.  A keyed collection's element is outside it: absence
 under a key is a state the collection has (`(Col-Remove)`).  The warning stays: the program still stored a value that
 can be null into a slot that cannot.  **Why.** Most loft types have a default, and a slot that
@@ -688,6 +688,80 @@ Decided 2026-12-09 (owner, @PLN236 P5-F1, "C25: B") — [record](plans/236-featu
 **Guard:** `loft-suite/rules/operators/Op-Home/a-number-on-the-left-is-written-by-the-type-on-the-right.loft`,
 `…/a-number-on-the-left-of-another-packages-type-is-refused.loft`.
 
+## C215 — A construction whose result a reader would guess wrong is refused, with a plain way out
+
+**Decision.** Where a glance at a line gives the wrong idea of what it does, and a plain spelling
+says the same thing, the line is refused and the message names that spelling.  It is not given a
+mechanism that makes it work.  Two constructions are refused by it:
+
+- `place op= e`, and `place = place op e`, where a body shows that `e` changes `place` itself:
+  take the value first (`x = f(o); o.n += x;`);
+- two closures in fields of one struct that capture one value with a release of its own: give
+  each closure a value of its own.
+
+**Why.** `o.n += f(o)` with `f` writing `o.n` has two defensible answers, and a reader takes
+whichever comes to mind.  An answer chosen by the language makes the line run and leaves the
+wrong idea in place, for people and for agents alike; the machinery behind it is hard to get
+right and is there for programs nobody should write.  The way out costs one line and says what
+happens.
+
+**What it is not.** A refusal needs a body that SHOWS the clash.  A write loft cannot see —
+through a function value, or two names of one record — is not refused on suspicion: the rule of
+the construction states what it answers.
+
+**Revisit when.** A refused shape turns up in programs that have no plain way out.  Decided
+2026-12-25 (owner) — [record](DESIGN_DECISIONS-history.md#c215--a-construction-whose-result-a-reader-would-guess-wrong-is-refused-with-a-plain-way-out).
+**Holds at:** `@C215` — `src/parser/compound_writes.rs`, `src/parser/vectors.rs`; guards
+`loft-suite/rules/operational/E-Asgn-Compound/a-right-side-that-changes-the-place-it-is-added-to-is-refused.loft`,
+`loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
+**Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
+
+## C218 — A closure over a closure has one name, and so has the closure it calls
+
+**Decision.** After `sent = fn() { price() + 2 }`, `price` is not given another closure, and
+`sent` is not given one either.  The refusal names the other closure and the cure: a name of its
+own for the new one (`price2 = fn(…)`).  A name bound again BEFORE a closure captures it, and a
+name whose closure calls no other closure, are free.
+**Why.** `sent` goes on calling the closure `price` held when `sent` was made, and a reader of
+`price = fn(…)` two lines later expects `sent` to charge the new price: the line reads wrong
+(@C215).  It is also the shape in which who releases the first closure was a fact of the run.  Of
+1120 generated programs that rebind such a name, the 952 refused ones held every double release and
+wrong answer, and the 168 that remain are right.  What a captured name may hold when it is bound
+once is @C217.
+**What it costs.** Programs that were right are refused with the rest, also where the two binds lie
+in blocks that never run together.  The libraries, the games and the compiler's own sources hold
+none.
+**Revisit when.** A program has no plain way to give the second closure a name of its own.
+Decided 2026-12-27 (owner, loft#3075).
+**Holds at:** `@C218` — `src/scopes/kept_closure.rs` (`rebound_closure_refusals`); `(L-CapOnce)` in
+[formal/closures.md](formal/closures.md); switch `LOFT_NO_REBOUND_CLOSURE_REFUSAL=1`; guard
+`loft-suite/rules/closures/L-CapOnce/a-name-in-a-chain-of-closures-is-bound-once-refused.loft`.
+**Catalogue:** `formal/closures.md` `(L-CapOnce)` · narrows `(L-CapKeep)`.
+
+## C217 — A captured name holds the closure of one owner
+
+**Decision.** A closure does not capture a name that may hold another name's closure
+(`price = if member { off } else { add }`), nor one that holds a closure written in the function on
+one run and one a call answered on another.  The refusal names the capture, the line that gives the
+name its closure, and the cure: a name for each closure, and the choice inside the closure that
+calls them (`twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`).  Nor is a closure that
+another closure captured an arm of a choice (`s2 = if p { nine } else { s1 }`): the cure is the choice inside a
+closure, or a `return` for each.
+**Why.** Who releases the closure such a name holds is a fact of the run, so the compiler guessed:
+in a function that returns in two places the closure was released twice, left in memory, or read
+after its release.  With a name for each, the owner is read off the text, and so is what the closure
+calls.
+**What it costs.** Programs that return in one place were right and are refused with the rest.  The
+libraries, the games and the compiler's own sources hold none.
+**Revisit when.** A closure is a value with a copy of its own (@PLN239 P5).
+Decided 2026-12-27 (owner, loft#3224); the arm of a choice 2026-12-28 (owner, loft#3274).
+**Holds at:** `@C217` — `src/scopes/kept_closure.rs` (`Body::unowned`, `Body::chosen_after_capture`);
+`(L-CapName)` in [formal/closures.md](formal/closures.md); switches `LOFT_NO_MIXED_CLOSURE_REFUSAL=1`,
+`LOFT_NO_CHOSEN_CAPTURE_REFUSAL=1`; guards
+`loft-suite/rules/closures/L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`,
+`loft-suite/rules/closures/L-CapName/3274-a-captured-closure-is-no-arm-of-a-choice-refused.loft`.
+**Catalogue:** `formal/closures.md` `(L-CapName)` · narrows `(L-CapOne)`.
+
 ## C213 — A loop has no `else` arm; a search that can miss is a function answering `T?`
 
 **Decision.** A `for` and a `while` take no `else` arm.  `else` after a loop is refused, by the
@@ -724,7 +798,7 @@ routine over any cursor in the `iter` library.  Decided 2026-12-23 (owner, on th
 
 **Decision.** One name each, and the receiver decides what it answers:
 
-- over a vector or a keyed collection, `map` and `filter` answer a fresh vector at once;
+- over a vector or a keyed collection, `map` and `filter` answer a fresh vector;
 - over a cursor (`iterator<T>`: a generator, `x as iterator<T>`), they answer a cursor: `f`
   runs for an item when a step takes it, and never for an item no step reaches;
 - a vector slice (`v[1..3]`) is a vector here.
@@ -745,24 +819,38 @@ vector changes: `len` and an index are refused at compile time, and a format pri
 `iterator` where it printed the items.  A program's own `map` or `filter` on `iterator<T>` is
 refused, as any redefinition of a standard-library method is.
 
-**Open — to build.** One evaluation, whatever the chain is over.  `map(filter(v, p), f)`
-over a vector is to run item by item, as it does over a cursor (`p` of the first item, `f` of
-it, then the second), to stop where its loop stops, and to build its vector where the result
-is stored: a bind, an argument, a field.  A `for` over the chain builds nothing.  Today the
-chain over a vector runs stage by stage — every `p`, then every `f`, also when the loop
-leaves at its first item — so the same text makes its calls in two orders by the receiver's
-kind.  The types above stay.  A stage a program stores (`s = filter(v, p);`) completes there,
-which the statement shows.  The change alters the output of a program whose two functions
-both have a visible effect: it is recorded as `freeze:broken` when it lands.  It waits on
-`@FR-R-GenInline` reaching text and record items and a vector that is a field or a call's
-result; before that the chain over those would run several times slower.
+**One evaluation, whatever the chain is over.**  `map(filter(v, p), f)` over a vector runs
+item by item, as it does over a cursor (`p` of the first item, `f` of it, then the second),
+stops where its loop stops, and builds its vector where the result is stored: a bind, an
+argument, a field.  A `for`, a comprehension or a `reduce` over the chain builds nothing.  A
+stage a program stores (`s = filter(v, p);`) completes there, which the statement shows; so
+does one walked in reverse (`rev(…)`) or in a format loop.  The vector form is the cursor
+form collected (`[for y in map(v as iterator<T>, f) { y }]`): there is one implementation.
+
+**A combinator never changes its source.**  The callback is handed what a cursor yields, so
+a write through its parameter cannot reach the collection.  A callback named at the call (a
+function or a lambda) that makes one is refused, naming the parameter; the cure is a copy
+(`c = r; c.n = 9; c`) or a `for` loop.  A callback held in a variable is not read: its write
+is to its own copy.
+
+**What the one evaluation costs.**  Four things a program could rely on changed (recorded as
+`freeze:broken`): the order of the calls in a chain whose functions both have a visible
+effect; a callback that wrote its record parameter to change the source (now refused); a
+`for` directly over a chain is a cursor walk, so `x#index`, `x#last` and `x#remove` are
+refused there (`x#count` numbers the items); and such a loop follows an append to the
+collection it walks, where the vector built first had the old length.
 
 **Revisit when.** A consumer's code needs the whole vector of a cursor often enough that
 `[for x in cur.map(f) { x }]` is a burden.  Decided 2026-12-23 (owner) —
 [record](DESIGN_DECISIONS-history.md#c212--map-and-filter-give-back-the-kind-they-were-given).
 **Holds at:** `@C212` — `src/parser/call_forms.rs` (`dispatch_call`: a cursor receiver leaves the
-vector lowering), `default/05_coroutine.loft` (the two generators); guards
-`c212_filter_over_a_cursor_runs_its_test_per_item_taken`, `c212_map_over_a_cursor_is_a_cursor`
-and `c212_a_vector_keeps_its_vector` in `tests/coroutine_matrix.rs`.
+vector lowering; a fold takes a chain's cursor), `src/parser/collections.rs` (`stage_cursor`,
+`collect_stage`, `walk_chain_cursor`, `report_chain_callback_writes`), `src/parser/fields.rs`
+(`slice_receiver_method`: a slice receiver is a vector, so its `map` is the vector's),
+`default/05_coroutine.loft` (the generators and the vector forms over them); guards
+`c212_filter_over_a_cursor_runs_its_test_per_item_taken`, `c212_map_over_a_cursor_is_a_cursor`,
+`c212_a_vector_keeps_its_vector`, `c212_a_chain_over_a_vector_is_one_walk` and
+`c212_a_combinator_never_changes_its_source` in `tests/coroutine_matrix.rs`, and the four
+refusals after `a_map_callback_that_writes_its_parameter_is_refused` in `tests/parse_errors.rs`.
 **Catalogue:** `formal/iteration.md` `(I-Map)`, `(I-Filter)` · [STDLIB.md](STDLIB.md).
 

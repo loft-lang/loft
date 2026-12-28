@@ -5454,6 +5454,51 @@ fn a_builtin_methods_callback_over_a_const_collection_is_const() {
         .error("Cannot modify const parameter 'p'; remove 'const' or use a local copy at a_builtin_methods_callback_over_a_const_collection_is_const:2:67");
 }
 
+/// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a combinator never changes its source, so a callback
+/// that writes its record parameter is refused where it is handed over: a function, declared
+/// above or below, in the call spelling.
+#[test]
+fn a_map_callback_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn test() { rows = [R { n: 1 }]; b = map(rows, bump); assert(len(b) == 1, \"\"); }\nfn bump(r: R) -> R { r.n = 99; r }")
+        .error("map: `bump` writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_map_callback_that_writes_its_parameter_is_refused:2:48");
+}
+
+/// The same for a lambda in the method spelling, and for a write a callee makes.
+#[test]
+fn a_filter_lambda_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn zero(r: R) { r.n = 0; }\nfn test() { rows = [R { n: 1 }]; b = rows.filter(|r| { zero(r); true }); assert(len(b) == 1, \"\"); }")
+        .error("filter: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_filter_lambda_that_writes_its_parameter_is_refused:3:50");
+}
+
+/// And over a cursor: the write would land in the item the cursor yielded.
+#[test]
+fn a_map_callback_over_a_cursor_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn test() { rows = [R { n: 1 }]; t = 0; for x in map(rows as iterator<R>, |r| { r.n += 1; r.n }) { t += x; } assert(t == 2, \"\"); }")
+        .error("map: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_map_callback_over_a_cursor_that_writes_its_parameter_is_refused:2:75");
+}
+
+/// And in the method spelling over a cursor, which reaches the library's generator as any
+/// method does: a function over a cast cursor, a lambda over a generator.
+#[test]
+fn a_cursor_methods_callback_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn bump(r: R) -> integer { r.n += 1; r.n }\nfn test() { rows = [R { n: 1 }]; t = 0; for x in (rows as iterator<R>).map(bump) { t += x; } assert(t == 2, \"\"); }")
+        .error("map: `bump` writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_cursor_methods_callback_that_writes_its_parameter_is_refused:3:76");
+}
+
+#[test]
+fn a_generator_methods_lambda_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn rows() -> iterator<R> { yield R { n: 1 }; }\nfn test() { t = 0; for x in rows().filter(|r| { r.n = 0; true }) { t += x.n; } assert(t == 0, \"\"); }")
+        .error("filter: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_generator_methods_lambda_that_writes_its_parameter_is_refused:3:43");
+}
+
+/// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a `for` over a chain walks its cursor, which has no
+/// positions: `#index` is refused there as over any generator, naming `#count`.
+#[test]
+fn a_for_over_a_chain_has_no_index() {
+    code!("fn test() { v = [1, 2, 3]; t = 0; for x in map(v, |x| { x + 1 }) { t += x#index; } assert(t == 3, \"\"); }")
+        .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at a_for_over_a_chain_has_no_index:1:81");
+}
+
 /// @PLN165 arc E — `#builtin` sends a call to the compiler's special form of the name; it marks
 /// a standard-library declaration, and a program's function is its own body.
 #[test]
@@ -5861,8 +5906,9 @@ fn statements_after_a_return_do_not_make_the_body_fall_off() {
     );
 }
 
-// Replacing a vector while a `&` link into it is live is refused as a REPLACEMENT: the refill
-// is carried by appends, and the refusal named them ("cannot grow `v`").
+// `@FR-B-Ref-Reshape` — a new value for a vector ends every place inside the old one, so it is
+// refused as a REPLACEMENT while a `&` link into the vector is live, never as the appends that
+// fill the new store ("cannot grow `v`").
 #[test]
 fn replacing_a_container_under_a_live_link_says_replace() {
     code!(
@@ -5870,10 +5916,42 @@ fn replacing_a_container_under_a_live_link_says_replace() {
          fn test() {\n  v = [R { n: 1 }, R { n: 2 }];\n  c = &v[0];\n  v = [R { n: 5 }];\n  println(\"{c.n}\");\n}"
     )
     .error(
-        "cannot give `v` a new value while `c` references a place inside it — `c` names an \
-         element of the value `v` held before, so a write through `c` would no longer reach `v`. \
+        "cannot give `v` a new value while `c` references a place inside it — `c` names a \
+         place inside `v`, and replacing `v` leaves that place with nothing to point at. \
          Move it after the last use of `c`, or bind without `&` to work on a copy at \
          replacing_a_container_under_a_live_link_says_replace:5:1",
+    );
+}
+
+// `@FR-B-Ref-Reshape` — an EMPTY literal is a new value too: nothing is appended, and a write
+// through the link would be lost all the same.
+#[test]
+fn emptying_a_container_under_a_live_link_says_replace() {
+    code!(
+        "struct R { n: integer }\n\
+         fn test() {\n  v = [R { n: 1 }, R { n: 2 }];\n  c = &v[0];\n  v = [];\n  c.n = 9;\n  println(\"{len(v)}\");\n}"
+    )
+    .error(
+        "cannot give `v` a new value while `c` references a place inside it — `c` names a \
+         place inside `v`, and replacing `v` leaves that place with nothing to point at. \
+         Move it after the last use of `c`, or bind without `&` to work on a copy at \
+         emptying_a_container_under_a_live_link_says_replace:5:1",
+    );
+}
+
+// `@FR-B-Ref-Reshape` — a keyed collection's refill is seen as its inserts, and is named as the
+// replacement the line performs.
+#[test]
+fn replacing_a_hash_under_a_live_link_says_replace() {
+    code!(
+        "struct K { k: text, n: integer }\n\
+         fn test() {\n  h: hash<K[k]> = [K { k: \"a\", n: 1 }];\n  c = &h[\"a\"];\n  h = [K { k: \"b\", n: 5 }];\n  println(\"{c.n}\");\n}"
+    )
+    .error(
+        "cannot give `h` a new value while `c` references a place inside it — `c` names an \
+         element of the value `h` held before, so a write through `c` would no longer reach \
+         `h`. Move it after the last use of `c`, or bind without `&` to work on a copy at \
+         replacing_a_hash_under_a_live_link_says_replace:5:1",
     );
 }
 
@@ -6408,7 +6486,7 @@ fn f(e: Arm) -> integer {
   r
 }"
     )
-    .error("Expect token , at an_expression_bodied_match_arm_still_needs_its_comma:5:21");
+    .error("the arms of a `match` are separated by a comma — write `,` after this arm at an_expression_bodied_match_arm_still_needs_its_comma:5:21");
     code!(
         "enum Arm { A { v: integer }, B { w: integer }, C }
 fn f(e: Arm) -> integer {
@@ -6420,7 +6498,7 @@ fn f(e: Arm) -> integer {
   r
 }"
     )
-    .error("Expect token , at an_expression_bodied_match_arm_still_needs_its_comma:5:53");
+    .error("the arms of a `match` are separated by a comma — write `,` after this arm at an_expression_bodied_match_arm_still_needs_its_comma:5:53");
 }
 
 // loft#2312 — `(F-Block)` asks a `;` only of a construct that ends in a VALUE.  A `match`

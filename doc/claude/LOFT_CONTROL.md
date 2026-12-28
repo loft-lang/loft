@@ -116,12 +116,12 @@ loop `c#index` is a **byte offset** into the underlying UTF-8 (so it advances by
 `if c#index == 5 { … }` — works on ASCII, then quietly stops working when an
 emoji or accented letter is added.  When you want a 0-based character count
 that matches vector semantics, use `c#count`; when you want byte offsets for
-slicing (e.g. `txt[c#index..c#next]`), use `c#index`.
+slicing (e.g. `txt[c#index..c#after]`), use `c#index`.
 
-Text iteration example — `#index` and `#next` are consistent: `c#next == c#index + len(c)`,
+Text iteration example — `#index` and `#after` are consistent: `c#after == c#index + len(c)`,
 with one exception.  A NUL character reports `len(c) == 0` (`character`'s null IS code
 point 0, so the two are one value), while the walk still steps over its one byte — there
-`c#next == c#index + 1`.  Slicing `txt[c#index..c#next]` stays correct either way; only
+`c#after == c#index + 1`.  Slicing `txt[c#index..c#after]` stays correct either way; only
 `len(c)` under-reports.  Guaranteeing forward progress is what stops a NUL from ending
 the loop, or spinning it forever (loft#755).
 ```
@@ -149,14 +149,13 @@ when elements are removed, inserted, or cleared through a helper or `&` link dur
 slice walk: the walk follows the element it gave last, while reordering (`sort`, `reverse`) under an
 active walk is refused ([formal/iteration.md](formal/iteration.md) `(I-Position)`).
 
-**Mutation guard:** Appending to a collection while iterating over it is a compile error:
+**Mutation guard:** Appending to a vector while iterating over it is a compile error:
 
 ```
 for e in v { v += [4]; }  // ERROR: Cannot add elements to 'v' while it is being iterated
 ```
 
-This protects a vector walk, which re-reads its length each step, against never ending, and
-a `hash`, `spatial` or `trie` walk, which would not see the record.
+This protects a vector walk, which re-reads its length each step, against never ending.
 
 Exceptions:
 - `e#remove` is safe and allowed — it adjusts the iterator position after removal, so every
@@ -165,6 +164,7 @@ Exceptions:
 - Field accesses are not blocked: `db.items += x` is allowed even if `db.items` is iterated via a local variable.
 - A `sorted` or an `index` may be added to: its walk resumes by key (below), so a record added
   past the walk's place is given in its turn and one added behind it is not.
+- A `hash`, a `spatial` or a `trie` may be added to: its walk does not give the new record.
 
 **A walk over a `sorted` or an `index` resumes by key.**  Its place is the key it gave last, so
 a write between two steps changes nothing it gives wrongly — whether the body makes it, a
@@ -471,6 +471,9 @@ result = match direction {
 }
 ```
 
+In every `match` a comma follows each arm; it may be left out after the last arm and after an arm
+whose body is a `{ … }` block (`@FR-M-Sep`).
+
 **Enum match:** each arm names a variant. All variants must be covered or a `_` wildcard
 must be present. The `_` comes last: an arm written after it, or after any unguarded arm
 that takes every value (a bare name, `x: _`, a tuple pattern of only names and `_`), is refused,
@@ -516,10 +519,32 @@ match (a, b) {
 }
 ```
 
+Arms that together name every value of a tuple's or a struct's enum and boolean positions need
+no `_`: `(A, _)` with `(B, _)` covers an `(E, integer)`.  Where they leave a value out, the match
+answers `null` for it, its type is nullable, and advice at the match names the value
+(`@FR-M-Total`).
+
 An alternative may also stand inside one tuple element — `(Circle { r } | Square { r }, k) =>
 r + k` — and a plain-struct subject lists patterns the same way: `P { x: 0, y: v } | P { x: v,
 y: 0 } => v` (a field's bare name, `y: v`, binds it).  A field's pattern lists alternatives the
 same way as a tuple element's: `Box { s: Circle { r } | Square { r }, n } => r + n`.
+
+**A pattern reads the same wherever it stands** (`@FR-P-Position`): in an arm, a field, a tuple
+element, and a slice element before or after the `..`.
+
+| written below the arm | takes |
+|---|---|
+| `Order { lines: [first, ..] }`, `([], _)`, `[[1, ..], ..]` | a slice pattern over a vector |
+| `Rect { at: (0, y) }`, `((1, b), c)` | a tuple pattern over a tuple |
+| `Order { n: count: 1..=9 }`, `[.., last: 7 \| 8]` | a name, then the test of the value it names |
+| `[(A \| B), ..]`, `(A \| B) => …` | alternatives grouped by parentheses |
+| `Order { state: State::Paid }` | a variant named through its enum |
+
+`w: A | B` names the value whichever alternative takes it.  Reading a field through `w` then
+warns unless the body checks the variant first, for `w` may hold either.
+
+One pattern binds a name once: `(x, x)` is refused, and two values are compared in a guard,
+`(a, b) if a == b` (`@FR-P-Linear`).
 
 **Bind a variant's fields or leave.**  A `match` is a value, and an arm that leaves — `return`,
 `break`, `continue` — fits any type (`(C-Never)`), so one line takes a field out of the variant
@@ -559,14 +584,15 @@ match e {
 }
 
 match n {
-    Num { v } => { v = 9; }                    // scalar: `n` is unchanged
+    Num { v } => { v += 9; }                   // scalar: `n` is unchanged
     _ => { }
 }
 ```
 
 The view rule holds for a `text` payload as well as a heap one (loft#673) and through
 nested patterns (`Wrap { inner: Holder { items } }`).  To change a scalar payload, build
-the variant again (`n = Num { v: 9 }`).
+the variant again (`n = Num { v: 9 }`).  A whole new value takes a name of its own: `v = 9` is
+refused.
 
 A whole-value BIND is a third case and always copies — `b = e.items; b += "y"` leaves
 `e` alone (@C86); the difference is that a pattern binding is not a bind, and you never
@@ -612,10 +638,7 @@ struct-enum, so pattern matching is the canonical way to dispatch on a parsed
 JSON value.  Each arm names a variant; the destructured field exposes the
 inner payload (`items` for `JArray`, `fields` for `JObject`, `value` for the
 primitive variants).  A wildcard or `JNull` arm covers parse failures.
-Assign the parse result to a variable first, as below — the inline form
-`match json_parse(raw) { … }` compiles and dispatches correctly, but the
-interpreter currently leaks one store per inline parse (the hoisted
-temporary is never freed), so the assign-first form is the reliable one.
+`match json_parse(raw) { … }` does the same without the variable.
 
 ```
 v = json_parse(raw);
@@ -658,8 +681,12 @@ match v {
 }
 ```
 
-**`..` skips the middle.** Put it between the elements you care about. The vector may be any
-length that leaves room for them:
+An element takes what an arm takes: `[1 | 2, x]` asks for 1 or 2 first, and `[7..9]` is one
+element from 7 up to, not including, 9. The same holds in a tuple pattern: `(1 | 2, "x" | "y")`,
+`(10..20, s)`. An UPPER_CASE name is a constant and is compared: `LIMIT => …`, `[LIMIT, ..]`.
+
+**`..` skips the middle.** Put it between the elements you care about, with a comma on each
+side that has an element. The vector may be any length that leaves room for them:
 
 ```
 match v {
@@ -736,6 +763,13 @@ Note the one place this differs from an enum arm: a `text` **payload** of a vari
 touches the vector it came from, which is what makes it safe to return.  A capture is never the
 target of `=` (`(P-CapNoAssign)`): give a new value a name of its own; `+=` and a write to a
 part are allowed.
+
+A capture answers the value the pattern **matched**.  After the arm gives the place a new value,
+it still reads the old one, and a write through it from there on does not reach the subject:
+
+```
+match b { Box { k } => { k.n = 9; b.k = Part { n: 50 }; k.n = 3; } }   // b.k.n is 50, not 3
+```
 
 **Element patterns.** Beyond a name, a `_` and a literal, an element of a struct-enum vector
 can be matched by its variant, and a run of elements can be collected into one binding. This is
@@ -860,23 +894,21 @@ under its own name; to bind one under another name (`radius: r`), use `match` �
 
 Variables are declared implicitly on first assignment. Their type is inferred:
 
-**Struct assignment copies the record — but vector-element READS are
-views.**  `a = b` for struct-typed VARIABLES deep-copies `b`'s record into
-a fresh store owned by `a` — the two variables do NOT alias afterwards
-(`b.v = 42` leaves `a.v` unchanged).  Reading a struct ELEMENT into a
-local (`e = v[i]`) is different: it yields a dep-tracked VIEW of the
-slot's record (`e.f = x` mutates `v[i]`, and a later write to `v[i]`
-changes what `e` reads) — see the swap warning under § Vectors.  Other
-explicit aliasing: `reference<T>` struct fields share by pointer (#328),
-and closure captures of struct references share the live record (capture
-rules above).
+**A plain bind copies, whatever it reads.**  After `a = b` for struct-typed
+variables the two do not alias (`b.v = 42` leaves `a.v` unchanged), and a
+field or an element is no different: `e = v[i]` holds the record as it was
+at the bind, so `e.f = x` leaves `v[i]` alone and a later write to `v[i]`
+does not reach `e`.  To share, say so: `e = &v[i]` links the element
+([LOFT_DECLARATIONS.md § References](LOFT_DECLARATIONS.md)).  Two things share
+without a `&`: a `reference<T>` struct field, which is a pointer, and a
+closure's capture of a struct or a collection
+([LOFT_LITERALS.md § Closures](LOFT_LITERALS.md)).
 
 **A `reference<T>` field may be nullable, and the `?` costs it nothing.**
 `next: reference<Node>?` is the linked-list terminator: the field keeps the
 pointer's own bytes and spells absence inside them, so it is the same size
-and still shares.  This works on a type that points back at ITSELF — a list,
-a tree, a mutual pair — where a plain `Node?` field cannot, because that one
-stores the record INLINE and a record cannot contain itself.  The two are
+and still shares.  A plain `Node?` field may point back at its own type too — a
+list, a tree ([LOFT.md](LOFT.md)) — and holds a child of its own.  The two are
 different types, not two spellings of one: `reference<Leaf>?` links, `Leaf?`
 copies.
 ```
@@ -890,4 +922,4 @@ Variables may be explicitly initialized from expressions:
 data = configuration as Program
 ```
 
-Rules: [formal/binding.md](formal/binding.md) `(B-Copy)` (a plain bind copies), `(B-View)` (a struct-typed projection is a view).
+Rules: [formal/binding.md](formal/binding.md) `(B-Copy)` (a plain bind copies), `(B-Ref-Alias)` (`&` links).

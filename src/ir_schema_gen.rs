@@ -726,10 +726,13 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "made", t4);
     db.field(t77, "join_moved", t4);
     db.field(t77, "amp_container_link", t4);
+    db.field(t77, "nullable_buffer", t4);
     let vec_viewed = db.vector(t0);
     db.field(t77, "viewed", vec_viewed);
     let vec_join_owners = db.vector(t0);
     db.field(t77, "join_owners", vec_join_owners);
+    let vec_place_literals = db.vector(t0);
+    db.field(t77, "place_literals", vec_place_literals);
     db.field(t77, "owner_witness", 0);
     db.field(t77, "rebind_orig", 0);
     db.field(t77, "scope", 0);
@@ -834,6 +837,12 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t84, "source_labels", vec_source_labels);
     let vec_walk_replaced = db.vector(t0);
     db.field(t84, "walk_replaced", vec_walk_replaced);
+    let vec_answers_elsewhere = db.vector(t0);
+    db.field(t84, "answers_elsewhere", vec_answers_elsewhere);
+    let vec_params_elsewhere = db.vector(t0);
+    db.field(t84, "params_elsewhere", vec_params_elsewhere);
+    let vec_facts_elsewhere = db.vector(t14);
+    db.field(t84, "facts_elsewhere", vec_facts_elsewhere);
     let t136 = db.vector(t80);
     let _ = t136; // may be unused
     let t137 = db.vector(t81);
@@ -863,6 +872,11 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t89, "other_indexes", vec_other_indexes);
     db.field(t89, "nullable", t4);
     db.field(t89, "target", 0);
+    let vec_range = db.vector(t0);
+    db.field(t89, "range", vec_range);
+    let levels = db.byte(0, false);
+    db.field(t89, "elem_null", levels);
+    db.field(t89, "computed", t4);
     let t140 = db.vector(t9);
     let _ = t140; // may be unused
     db.field(t90, "nr", 0);
@@ -961,6 +975,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t111, "align", 0);
     let vec_field_groups = db.vector(t79);
     db.field(t111, "field_groups", vec_field_groups);
+    let tag = db.byte(0, false);
+    db.field(t111, "default_tag", tag);
     let t144 = db.vector(t10);
     let _ = t144; // may be unused
     db.field(t112, "data", t84);
@@ -1038,6 +1054,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t112, "consts", vec_consts);
     let vec_tail_self_admitted = db.vector(t0);
     db.field(t112, "tail_self_admitted", vec_tail_self_admitted);
+    db.field(t112, "target", 0);
     let t145 = db.vector(t111);
     let _ = t145; // may be unused
     let t146 = db.vector(t113);
@@ -1087,6 +1104,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t123, "dests", 0);
     let vec_row = db.vector(t0);
     db.field(t123, "row", vec_row);
+    db.field(t123, "pack", 0);
+    db.field(t123, "pack_size", 0);
     db.field(t124, "format", 0);
     let vec_code = db.vector(t125);
     db.field(t124, "code", vec_code);
@@ -1131,6 +1150,9 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t124, "lines", vec_lines);
     let vec_cnatives = db.vector(t5);
     db.field(t124, "cnatives", vec_cnatives);
+    let vec_upgrades = db.vector(t115);
+    db.field(t124, "upgrades", vec_upgrades);
+    db.field(t124, "version", t5);
     let t155 = db.vector(t154);
     let _ = t155; // may be unused
     let t156 = db.vector(t120);

@@ -66,11 +66,20 @@ make falsify GUARD=<guard.loft>          # does the guard FAIL on the build it c
 make lil-diff P=prog.loft                # loft in loft against Rust: every debug output, earliest difference first
 make work                                # the open issues to pick up;  ./scripts/idx tag:@P259 to look a ref up
 scripts/join.py run [SRC …]              # join sibling branches (JOINING.md)
+scripts/integration.py update            # merge integration-ready, fetch its built loft and check tools
+scripts/integration.py check             # the short check of what you changed, before you name your cut; the
+                                         #   full build, suite and scan run on GitHub, on `integration`
+scripts/lil_tools_fetch.py loft          # only target/release/loft, ready from GitHub: no Rust build
 ```
 
 The rest — the release gate, the censuses, the perf portal and trend tools, `stats.py`, the
 profiler, disk and scratch housekeeping, `derive-ci.sh`, the viewer — and the longer form of
 each line above: [COMMANDS.md](doc/claude/COMMANDS.md).
+
+**Start from a ready build, in a cloud container above all**: `integration-ready` is the branch whose
+loft and check tools can be downloaded, without a login — the commands, what they fit and when a
+build is still needed: [DEVELOPMENT.md § Ready
+executables](doc/claude/DEVELOPMENT.md#ready-executables-also-in-a-cloud-container).
 
 **Never wait on a process by NAME** — a `pgrep -f` loop matches its own command line, and `pkill -f`
 by name has killed a sibling checkout's run.  Wait on the PID or the output file:
@@ -232,6 +241,10 @@ src/main.rs            CLI; loads default/ then user file
    "switch branch"). "fix X" / "push" / "retry" are not such asks; a prior ask doesn't carry
    over, and "the work looks finished" is not one either — the owner decides when an arc is
    stable. If a protected branch blocks a commit, surface it and ask.
+   ⚠ **A PR is cut from `integration-ready`** (owner), once that holds the regression cures and the
+   number of cures the owner named; extra fixes may go on top before the push, and are named.  Never
+   from a branch gathered beside it.  A small PR is the exception: an egregious regression or an acute
+   security problem.
    ⚠ **A merge never waits:** once a PR is open, arm `gh pr merge --auto --squash`.  A
    `loft-libs-*` change is a branch + PR + auto-merge with no ask (their `main` needs a PR);
    publish only from the merged `main`.
@@ -247,13 +260,13 @@ src/main.rs            CLI; loads default/ then user file
    later red that does not hold auto-merge waits on that branch for the NEXT PR
    ([DEVELOPMENT.md § The PR cycle](doc/claude/DEVELOPMENT.md#the-pr-cycle)).
 5. **While a PR is unmerged, branch from the TIP of that in-flight work, not from `main`** — new
-   work almost always needs what is still in the open PR; rebase the stack onto `main` after it
-   merges.  That couples the stack to the PR's merge clock, so keep the PR mergeable.  Branch
+   work almost always needs what is still in the open PR; get current by MERGING
+   `integration-ready` (`scripts/integration.py update`), never `main`, never by a rebase.  Branch
    names: `<host>-work`, the monthly release branch `YYYY-MM`, a specific name only for a
    substantial plan.
 6. **Before opening a PR and before requesting merge, verify the head is current on `origin/main`**
-   (`git fetch`; `git merge-base --is-ancestor origin/main <head>`). `mergeStateStatus: BEHIND`
-   merges as BLOCKED even when `mergeable=MERGEABLE` — rebase + re-push first.
+   (`git fetch`; `git merge-base --is-ancestor origin/main <head>`). `BEHIND` merges as BLOCKED:
+   the merger joins `main` into the pass, and the PR is cut from a ready commit.
 
 ## Debugging policy
 
@@ -333,6 +346,12 @@ and recorded in the commit, not filed
 
 **Claim before you fix:** `scripts/claim.py take N`, or `scripts/claim.py file …` for a bug you find
 and fix at once ([ISSUE_TRACKING.md § Claiming an issue](doc/claude/ISSUE_TRACKING.md)).
+
+**Look at the set before you fix (owner):** name the formal rule the issue breaks, read the other
+open issues under it, and cure it at the place where the rule should hold, not where the symptom
+shows.  The issue's body ends in `Rules: <rule>, …`, and the offer says which issues of the set the
+cure closes, which not, and why.  A look, not a study
+([ISSUE_TRACKING.md § Look at the set first](doc/claude/ISSUE_TRACKING.md#look-at-the-set-first)).
 
 **File only when NOT fixing now** (it blocks the current task — bookmark it and work around — or it
 is M+/needs a design): a GitHub Issue (`bug_report` template, never a PROBLEMS.md row) with a minimal
@@ -422,7 +441,7 @@ Networked runs: `LOFT_NET_PROFILE` (PERFORMANCE.md § LOFT_NET_PROFILE).
 [SLOT_MATRIX.md](doc/claude/SLOT_MATRIX.md) every operand position with every form of expression, generated ·
 [RUN_BOUNDS.md](doc/claude/RUN_BOUNDS.md) · [TEST_ENVIRONMENTS.md](doc/claude/TEST_ENVIRONMENTS.md) ·
 [LOFT_TEST.md](doc/claude/LOFT_TEST.md) · [DEBUG.md](doc/claude/DEBUG.md) ·
-[DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md) loft in loft against Rust · [CAVEATS.md](doc/claude/CAVEATS.md) · bisect switches:
+[LOFT_IN_LOFT_WORKFLOW.md](doc/claude/LOFT_IN_LOFT_WORKFLOW.md) a change in both halves, from update to cut · [DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md) loft in loft against Rust · [CAVEATS.md](doc/claude/CAVEATS.md) · bisect switches:
 [NATIVE_SWITCHES.md](doc/claude/NATIVE_SWITCHES.md) / [BOTH_BACKEND_SWITCHES.md](doc/claude/BOTH_BACKEND_SWITCHES.md) ·
 [PROFILING.md](doc/claude/PROFILING.md) · [PERFORMANCE.md](doc/claude/PERFORMANCE.md) / [PROFILE_ORACLE.md](doc/claude/PROFILE_ORACLE.md) ·
 [REWRITE_REASONS.md](doc/claude/REWRITE_REASONS.md) which rewrites say why, and what is owed ·

@@ -1,0 +1,250 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F54 — a browser page around a program (`lil_html.loft`), and what a module says of itself
+// (`lil_wasm.loft`).
+//
+// CHANNEL: what a manifest declares, the sentence a declaration is refused with, the script a page is
+// given, and the page around a module written out here by hand.  That a page runs is
+// `tests/wasm/`'s to show.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src --lib lib/loft_ir/src
+use lil_html;
+use lil_wasm;
+use lil_shim;
+
+fn font(family: text, native: text, url: text, sheet: text) -> lil_html::Font {
+  lil_html::Font { family: family, native: native, url: url, stylesheet: sheet }
+}
+
+fn embed(path: text, source: text, root: text) -> lil_html::Embed {
+  lil_html::Embed { path: path, source: source, root: root }
+}
+
+fn font_fault(list: vector<lil_html::Font>) -> text {
+  wrong: vector<text> = [];
+  _ = lil_html::fonts(list, wrong);
+  wrong.join("\n")
+}
+
+fn embed_fault(list: vector<lil_html::Embed>) -> text {
+  wrong: vector<text> = [];
+  _ = lil_html::embeds(list, wrong);
+  wrong.join("\n")
+}
+
+fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in: {whole}"); }
+
+fn here(name: text) -> text {
+  dir = "{temp_dir() ?? "."}/loft_html_test_{ticks()}_{name}";
+  assert(mkdir_all(dir).ok(), dir);
+  dir
+}
+
+fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
+
+fn test_what_a_manifest_declares() {
+  d = lil_html::Declared { fonts: [], embeds: [], scripts: [] };
+  toml = "[package]\nname = \"game\"\n\n[[font]]\nfamily = \"Foo\"   # as it is opened\nnative = \"fonts/Foo.ttf\"\nurl = \"fonts/Foo.woff2\"\n\n[[embed]]\npath = \"a/b.pack\"\nsource = \"build/b.pack\"\n\n[[embed]]\npath = \"c.txt\"\n\n[wasm.bridge]\nhost_js = \"wasm/host.js\"\n";
+  lil_html::declare(d, toml, "/app/src", "");
+  assert(len(d.fonts) == 1 && d.fonts[0] == font("Foo", "fonts/Foo.ttf", "fonts/Foo.woff2", ""), "{d.fonts}");
+  assert(len(d.embeds) == 2 && d.embeds[0] == embed("a/b.pack", "build/b.pack", "/app/src") && d.embeds[1] == embed("c.txt", "", "/app/src"), "{d.embeds}");
+  assert(len(d.scripts) == 0, "the program's own manifest brings no script: {d.scripts}");
+  lil_html::declare(d, toml, "/lib/game", "/lib/game");
+  assert(len(d.fonts) == 1 && len(d.embeds) == 4 && d.scripts == ["/lib/game/wasm/host.js"], "{d}");
+}
+
+// The program's paths are from the program, a library's from the library.
+fn test_whose_files_they_are() {
+  dir = here("whose");
+  _ = mkdir_all("{dir}/src");
+  _ = mkdir_all("{dir}/dep/src");
+  put("{dir}/loft.toml", "[package]\nname = \"game\"\n[[embed]]\npath = \"own.txt\"\n[wasm.bridge]\nhost_js = \"own.js\"\n");
+  put("{dir}/dep/loft.toml", "[package]\nname = \"dep\"\n[[embed]]\npath = \"dep.txt\"\n[wasm.bridge]\nhost_js = \"dep.js\"\n");
+  main = "{dir}/src/main.loft";
+  beside = "{dir}/src/part.loft";
+  d = lil_html::declared(main, [main, beside, "{dir}/dep/src/dep.loft", "{dir}/dep/src/more.loft"]);
+  assert(len(d.embeds) == 2 && d.embeds[0] == embed("own.txt", "", "{dir}/src") && d.embeds[1] == embed("dep.txt", "", "{dir}/dep"), "{d.embeds}");
+  assert(d.scripts == ["{dir}/dep/dep.js"], "{d.scripts}");
+  lil_shim::clear(dir);
+}
+
+fn test_the_base_name_a_browser_sees() {
+  assert(lil_html::base_name("fonts/Press.ttf") == "Press", "path");
+  assert(lil_html::base_name("Press.ttf") == "Press", "bare");
+  assert(lil_html::base_name("Press") == "Press", "no ending");
+  assert(lil_html::base_name("a\\b\\Press.Start.ttf") == "Press.Start", "the last ending alone");
+  assert(lil_html::base_name("fonts/.ttf") == ".ttf", "a name that is all ending");
+}
+
+fn test_a_font_that_cannot_hold_is_refused() {
+  drift = font_fault([font("Foo", "fonts/Bar.ttf", "", "")]);
+  has(drift, "whose base name is `Bar`");
+  has(drift, "silently draw in a fallback");
+  has(font_fault([font(" ", "", "", "")]), "declares no `family`");
+  has(font_fault([font("Foo", "", "a.woff2", "https://b")]), "both `url` and `stylesheet`");
+  has(font_fault([font("Foo", "", "a.woff2", ""), font("Foo", "", "b.woff2", "")]), "declared twice with different sources");
+  has(font_fault([font("Fo\"o", "", "", "")]), "family `Fo\"o` contains `\"`");
+  has(font_fault([font("Foo", "", "a<b", "")]), "url `a<b` contains `<`");
+  wrong: vector<text> = [];
+  one = lil_html::fonts([font("Foo", "x/Foo.ttf", "a.woff2", ""), font("Foo", "Foo.ttf", "a.woff2", "")], wrong);
+  assert(len(one) == 1 && len(wrong) == 0, "agreeing twice is no fault: {wrong}");
+}
+
+fn test_each_font_source_has_its_shape() {
+  assert(lil_html::fonts_head([font("Foo", "", "f/Foo.woff2?v=2", "")]) == "\n<style>@font-face{{font-family:\"Foo\";src:url(\"f/Foo.woff2?v=2\") format(\"woff2\")}}</style>", "a file");
+  assert(lil_html::fonts_head([font("Foo", "", "f/Foo.TTF", "")]).contains(") format(\"truetype\")"), "a ttf");
+  assert(!lil_html::fonts_head([font("Foo", "", "f/Foo.bin", "")]).contains("format("), "an ending nobody knows");
+  assert(lil_html::fonts_head([font("Foo", "", "", "https://x/y")]) == "\n<link rel=\"stylesheet\" href=\"https://x/y\">", "a sheet");
+  assert(lil_html::fonts_head([font("Foo", "", "", "")]) == "", "one the browser has");
+  has(lil_html::fonts_await([font("Foo", "", "", ""), font("Bar", "", "", "")]), "[\"Foo\",\"Bar\"].map(");
+  assert(lil_html::fonts_await([]) == "", "nothing to wait for");
+}
+
+fn test_a_file_is_carried_under_the_name_it_is_read_by() {
+  dir = here("embed");
+  _ = mkdir_all("{dir}/assets");
+  put("{dir}/assets/game.pack", "Man");
+  wrong: vector<text> = [];
+  list = lil_html::embeds([embed("assets/game.pack", "", dir), embed("other.pack", "assets/game.pack", dir), embed("assets/game.pack", "assets/game.pack", dir)], wrong);
+  assert(len(wrong) == 0 && len(list) == 2, "{wrong} {list}");
+  assert(list[0].key == "/assets/game.pack" && list[1].key == "/other.pack" && list[1].source == "{dir}/assets/game.pack", "{list}");
+  why = "";
+  seed = lil_html::files_script(list, why);
+  has(seed, "Object.assign(globalThis.loftBaseFS||{{}},{{");
+  has(seed, "\"/assets/game.pack\":Uint8Array.from(atob(\"TWFu\")");
+  assert(lil_html::files_script([], why) == "" && why == "", "nothing declared, nothing written");
+  gone = lil_html::files_script([lil_html::PageFile { key: "/x", source: "{dir}/none" }], why);
+  assert(gone == "" && why.contains("{dir}/none"), "a file that went since is named: {why}");
+  lil_shim::clear(dir);
+}
+
+fn test_a_store_brings_the_description_beside_it() {
+  dir = here("sidecar");
+  put("{dir}/a.store", "a");
+  put("{dir}/a.store.dschema", "b");
+  put("{dir}/b.store", "a");
+  wrong: vector<text> = [];
+  list = lil_html::embeds([embed("s/a.store", "a.store", dir), embed("b.store", "", dir)], wrong);
+  assert([for f in list { f.key }] == ["/s/a.store", "/b.store", "/s/a.store.dschema"], "{list}");
+  named = lil_html::embeds([embed("a.store", "", dir), embed("a.store.dschema", "b.store", dir)], wrong);
+  assert(len(named) == 2 && named[1].source == "{dir}/b.store", "the manifest's own word goes first: {named}");
+  lil_shim::clear(dir);
+}
+
+fn test_a_path_the_program_cannot_pass_is_refused() {
+  for p in ["/abs/x", "C:/x", "a\\b"] { has(embed_fault([embed(p, "", "")]), "is not a relative path"); }
+  for p in ["./a", "a/../b", "a//b", "a/"] { has(embed_fault([embed(p, "", "")]), "is not in normal form"); }
+  has(embed_fault([embed("", "", "")]), "declares no `path`");
+  has(embed_fault([embed("a\"b", "", "")]), "contains `\"`");
+  has(embed_fault([embed("none.pack", "", "/nowhere")]), "has no file at `/nowhere/none.pack`");
+  dir = here("twice");
+  put("{dir}/a", "a");
+  put("{dir}/b", "b");
+  has(embed_fault([embed("x", "a", dir), embed("x", "b", dir)]), "declared twice from different sources");
+  lil_shim::clear(dir);
+}
+
+fn test_bytes_in_the_64_letters() {
+  assert(lil_html::base64([]) == "", "none");
+  assert(lil_html::base64([77 as u8]) == "TQ==", "one");
+  assert(lil_html::base64([77 as u8, 97 as u8]) == "TWE=", "two");
+  assert(lil_html::base64([77 as u8, 97 as u8, 110 as u8]) == "TWFu", "three");
+  assert(lil_html::base64([255 as u8, 239 as u8, 254 as u8, 0 as u8]) == "/+/+AA==", "the last letters");
+}
+
+// ---- what a script defines ----
+
+fn test_a_definition_is_told_from_a_mention() {
+  assert(lil_html::defines("x = {{ ws_yield(a) {{ }} }}", "ws_yield"), "a method");
+  assert(lil_html::defines("ws_yield: () => 0", "ws_yield"), "a property");
+  assert(lil_html::defines("ns.ws_yield = function", "ws_yield"), "an assignment");
+  assert(lil_html::defines("ns.ws_yield=function", "ws_yield"), "an assignment without spaces");
+  assert(!lil_html::defines("// ws_yield is the shim", "ws_yield"), "prose");
+  assert(!lil_html::defines("if (x.ws_yield === 1)", "ws_yield"), "a comparison");
+  assert(!lil_html::defines("ws_yield_all: 1", "ws_yield") && !lil_html::defines("my_ws_yield: 1", "ws_yield"), "a longer name");
+  assert(lil_html::defines("ws_yield_all: 1, ws_yield: 2", "ws_yield"), "the longer one first");
+  gl = file("{lil_shim::runtime_dir()}/../../doc/loft-gl-wasm.js").content() ?? "";
+  assert(lil_html::defines(gl, "loft_gl_window_width"), "a call the page's own script serves");
+}
+
+// ---- a module by hand ----
+
+fn named(list: &vector<u8>, name: text) {
+  list += [(name.size() & 255) as u8];
+  for k in 0..name.size() { list += [(name.byte_at(k) & 255) as u8]; }
+}
+
+// Imports each `module`, `name` pair as a function that takes nothing: the first type answers nothing, the
+// second an i64.
+fn module(pairs: vector<text>, kind: integer) -> vector<u8> {
+  out: vector<u8> = [0 as u8, 97 as u8, 115 as u8, 109 as u8, 1 as u8, 0 as u8, 0 as u8, 0 as u8];
+  out += [1 as u8, 8 as u8, 2 as u8, 96 as u8, 0 as u8, 0 as u8, 96 as u8, 0 as u8, 1 as u8, 126 as u8];
+  body: vector<u8> = [(len(pairs) / 2 & 255) as u8];
+  for k in 0..len(pairs) {
+    if k % 2 == 1 { continue; }
+    named(body, pairs[k]!);
+    named(body, pairs[k + 1]!);
+    body += [0 as u8, (kind & 255) as u8];
+  }
+  out + [2 as u8, (len(body) & 255) as u8] + body
+}
+
+fn imported(m: vector<u8>) -> text {
+  l = lil_wasm::imports(m);
+  if l == null { "unread" } else { [for i in l! { "{i.module}.{i.name}:{i.kind}:{i.answers}" }].join(" ") }
+}
+
+fn test_what_a_module_takes_from_its_host() {
+  two = module(["loft_io", "print", "loft_gl", "swap"], 1);
+  assert(imported(two) == "loft_gl.swap:0:126 loft_io.print:0:126", imported(two));
+  assert(imported(module([], 0)) == "", "none");
+  assert(imported(two[0..20]) == "unread" && imported([1 as u8, 2 as u8]) == "unread", "a module cut off, and no module");
+  assert(lil_wasm::named_functions(two) == 0, "it names none");
+}
+
+fn test_what_the_page_has_nothing_for() {
+  l = lil_wasm::imports(module(["loft_io", "a", "__wbindgen_placeholder__", "b", "wasi_snapshot_preview1", "c", "env", "d"], 0))!;
+  assert(lil_html::foreign(l) == ["__wbindgen_placeholder__", "env"], "{lil_html::foreign(l)}");
+  assert(lil_html::missing(l, "a: 1") == [] && lil_html::missing(l, "b: 1") == ["loft_io.a"], "{lil_html::missing(l, "b: 1")}");
+}
+
+fn test_what_cannot_be_served_answers_its_zero() {
+  s = lil_html::stand_ins(lil_wasm::imports(module(["loft_gl", "big"], 1))!);
+  has(s, "[\"loft_gl\",\"big\",0n],");
+  has(s, "if(f in mod)continue;");
+  has(lil_html::stand_ins(lil_wasm::imports(module(["loft_gl", "nothing"], 0))!), "[\"loft_gl\",\"nothing\",undefined],");
+  assert(lil_html::stand_ins(lil_wasm::imports(module(["wasi_snapshot_preview1", "x"], 0))!) == "", "what is not loft's stays an error");
+}
+
+fn test_a_slot_is_filled_once() {
+  got = lil_html::filled("a @@x@@ b @@y@@@@z@@ c", ["x", "@@y@@", "y", "1", "z", "{{}}"]);
+  assert(got == "a @@y@@ b 1{{}} c", got);
+  assert(lil_html::filled("an @@ alone", []) == "an @@ alone", "no slot");
+}
+
+fn a_page(ship: boolean, host_provided: boolean, m: vector<u8>, wrong: &text, notes: &vector<text>) -> text {
+  p = lil_html::Page { title: "a<b", dir: "tests/data", rt_dir: lil_shim::runtime_dir(), ship: ship, fonts: [font("Foo", "", "", "")], files: [], scripts: [], host_provided: host_provided };
+  lil_html::page(p, m, wrong, notes)
+}
+
+fn test_the_page_around_a_module() {
+  wrong = "";
+  notes: vector<text> = [];
+  m = module(["loft_io", "loft_host_print", "loft_gl", "loft_no_such_call"], 0);
+  html = a_page(false, false, m, wrong, notes);
+  assert(wrong == "", wrong);
+  has(html, "<title>a&lt;b</title>");
+  has(html, "const wasmB64=\"{lil_html::base64(m)}\"");
+  has(html, "[\"Foo\"].map(");
+  assert(!html.contains("@@"), "a slot is left open");
+  assert(!html.contains("\nexport "), "a script of the page is no module");
+  assert(!html.contains("the WASI layer"), "a module that asks no WASI brings none");
+  has(html, "URLSearchParams");
+  assert(len(notes) == 1 && notes[0].contains("a function the browser host does not provide:\n    loft_gl.loft_no_such_call\n"), "{notes}");
+  notes = [];
+  shipped = a_page(true, true, m, wrong, notes);
+  has(shipped, "function loftInstallEnv() {{}}");
+  assert(len(notes) == 1 && notes[0].contains("Building anyway (--host-provided)"), "{notes}");
+  none = a_page(false, false, module(["wbg", "x"], 0), wrong, notes);
+  assert(none == "" && wrong.contains("imports module(s) wbg"), wrong);
+}

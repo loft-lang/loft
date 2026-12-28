@@ -1,0 +1,126 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The files loft keeps to run again (`lil_kept_file`, @I73): one that others may write, a link and one
+// that lends its owner's rights are not used, and make way for a fresh one.
+//
+// CHANNEL: the assertions — what is taken, and what stands under the name afterwards.
+use lil_kept_file;
+use crt;
+use process;
+
+fn room() -> text {
+  d = "{temp_dir() ?? "."}/loft-kept-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn mode(path: text, bits: text) {
+  c: process::Command = "chmod {bits} {process::path(path)}";
+  assert(c.run().ok, "chmod {bits}");
+}
+
+// Windows has no such bits, its files are closed by the user's profile, and a link there takes a
+// right the user may not have.  (`path_sep()` does not tell: it is '/' on every platform.)
+fn has_modes() -> boolean { !crt::windows() }
+
+#test
+fn test_what_is_kept_is_taken() {
+  d = room();
+  _ = file("{d}/built").write("mine");
+  assert(!lil_kept_file::take("{d}/kept", "{d}/to"), "none yet");
+  assert(lil_kept_file::keep("{d}/built", "{d}/kept", "t"), "kept");
+  assert(lil_kept_file::take("{d}/kept", "{d}/to") && file("{d}/to").content() == "mine", "taken");
+  assert((list_dir(d) ?? []).join(" ") == "built kept to", (list_dir(d) ?? []).join(" "));
+}
+
+#test
+fn test_a_file_others_may_reach_is_not() {
+  if !has_modes() { return; }
+  d = room();
+  _ = file("{d}/built").write("mine");
+  for bits in ["755", "720", "702", "4700", "2700"] {
+    _ = file("{d}/kept").write("planted");
+    mode("{d}/kept", bits);
+    assert(!crt::own_file("{d}/kept") && !lil_kept_file::take("{d}/kept", "{d}/to"), bits);
+    assert(lil_kept_file::keep("{d}/built", "{d}/kept", "t") && file("{d}/kept").content() == "mine", "{bits}: replaced");
+    _ = delete("{d}/kept");
+  }
+}
+
+#test
+fn test_a_link_and_a_directory_are_not() {
+  if !has_modes() { return; }
+  d = room();
+  _ = file("{d}/built").write("mine");
+  _ = file("{d}/elsewhere").write("planted");
+  mode("{d}/elsewhere", "700");
+  assert(crt::own_file("{d}/elsewhere"), "the file itself would do");
+  c: process::Command = "ln -s {process::path("{d}/elsewhere")} {process::path("{d}/kept")}";
+  assert(c.run().ok, "link");
+  assert(!lil_kept_file::take("{d}/kept", "{d}/to"), "a link");
+  assert(lil_kept_file::keep("{d}/built", "{d}/kept", "t") && !is_symlink("{d}/kept"), "replaced");
+  assert(file("{d}/elsewhere").content() == "planted", "what it named is untouched");
+  mode(d, "700");
+  assert(!crt::own_file(d) && !crt::own_file("{d}/none") && !crt::own_file(""), "no file");
+}
+
+#test
+fn test_another_builds_file_stays() {
+  d = room();
+  _ = file("{d}/first").write("one");
+  _ = file("{d}/second").write("two");
+  assert(lil_kept_file::keep("{d}/first", "{d}/kept", "a") && lil_kept_file::keep("{d}/second", "{d}/kept", "b"), "both answer");
+  assert(file("{d}/kept").content() == "one", "the first stays");
+}
+
+// Of two builds that want one object only the one that claims it compiles; a build that fails keeps
+// nothing and gives its claim back, so the next compiles; and what was kept is taken by the one after it.
+#test
+fn test_one_build_makes_what_two_want() {
+  d = room();
+  _ = file("{d}/built").write("object");
+  first = crt::claim("{d}/kept.claim", 0);
+  assert(first != crt::CLAIMED_ELSEWHERE, "the first has it");
+  if first >= 0 {
+    before = ticks();
+    assert(crt::claim("{d}/kept.claim", 0) == crt::CLAIMED_ELSEWHERE, "a second is told so");
+    assert(crt::claim("{d}/kept.claim", 60) == crt::CLAIMED_ELSEWHERE && ticks() - before >= 50000, "also after waiting");
+    crt::unclaim(first, "{d}/kept.claim");
+    assert(!lil_kept_file::take("{d}/kept", "{d}/to"), "it failed: nothing is kept");
+    next = crt::claim("{d}/kept.claim", 0);
+    assert(next >= 0, "the next compiles");
+    assert(lil_kept_file::keep("{d}/built", "{d}/kept", "t"), "and keeps it");
+    crt::unclaim(next, "{d}/kept.claim");
+    assert(!exists("{d}/kept.claim"), "no claim is left lying");
+    assert(lil_kept_file::take("{d}/kept", "{d}/to") && file("{d}/to").content() == "object", "the one after it takes it");
+  }
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// Four of three that may stay: the one used again, the newest and the one just made do; a file of another
+// name is nobody's to remove, a program that is called `native-c` among them.
+// @falsified-at: a9391e63d — nothing was ever removed.
+#test
+fn test_the_least_used_go() {
+  if !has_modes() { return; }
+  d = room();
+  names = [for k in ["a", "b", "c", "d"] { "native-c-{k}000000000000000" }];
+  others = ["native-c-prog", "native-c-gggggggggggggggg", "native-c", "unit-aaaaaaaaaaaaaaaa.o", "native-c-eeeeeeeeeeeeeeee.txt"];
+  for n in names + others { _ = file("{d}/{n}").write(n); }
+  _ = file("{d}/{names[1]!}.dschema").write("beside");
+  for n in names {
+    old: process::Command = "touch -d 2020-01-0{n#index + 1} {process::path("{d}/{n}")}";
+    assert(old.run().ok, "a time of its own");
+  }
+  mode("{d}/{names[0]!}", "700");
+  assert(lil_kept_file::take("{d}/{names[0]!}", "{d}/to"), "the oldest is used again");
+  lil_kept_file::bound(d, "native-c-", "", 3, [names[2]!]);
+  got = list_dir(d) ?? [];
+  assert(got.contains(names[0]!) && !got.contains(names[1]!) && got.contains(names[2]!) && got.contains(names[3]!), "{got}");
+  assert(!got.contains("{names[1]!}.dschema"), "with what lay beside it");
+  for n in others { assert(got.contains(n), n); }
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}

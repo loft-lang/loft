@@ -133,7 +133,7 @@ pub fn c_name_mode(b: ir::Bundle, dups: vector<boolean>, d: integer, per_f: bool
   // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md): the
   // same in every checkout and run, and in a placed worker handed `LOFT_SOURCE_ROOTS`.
   h = 2166136261;
-  file = name_from(def.position.file, program_dir(main_file(b)), std_dir(b));
+  file = name_from(def.position.file, opt_names::main_dir(b), std_dir(b));
   for i in 0..file.size() {
     h = h ^ file.byte_at(i);
     h = (h * 16777619) & 4294967295;
@@ -187,10 +187,6 @@ pub fn main_index(b: ir::Bundle) -> integer {
 
 pub fn parent_of(p: text) -> text {
   opt_names::parent_of(p)
-}
-
-pub fn main_file(b: ir::Bundle) -> text {
-  opt_names::main_file(b)
 }
 
 pub fn std_dir(b: ir::Bundle) -> text {

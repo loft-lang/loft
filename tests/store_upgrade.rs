@@ -22,7 +22,13 @@ fn parse(src: &str) -> Parser {
     let mut p = Parser::new();
     p.data = data;
     p.database = db;
-    p.parse_str(src, "upgrade_test", false);
+    // A file, as a program is: a text parsed beside the library reads `vector<i32?>` as `vector<i32>`.
+    static NR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let nr = NR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file = std::env::temp_dir().join(format!("loft_upgrade_{}_{nr}.loft", std::process::id()));
+    loft::file_access::write(&file, src).unwrap();
+    p.parse(&file.to_string_lossy(), false);
+    let _ = loft::file_access::remove_file(&file);
     assert_eq!(
         p.diagnostics.error_count(),
         0,
@@ -47,11 +53,14 @@ fn id_of(d: &LayoutDesc, name: &str) -> u16 {
 }
 
 /// The map from `old` to `new` for the store rooted at struct `root`, with the old layout
-/// taken as a sidecar gives it: the dump text, read back.
+/// taken as a sidecar gives it: the texts of its dump and its facts, read back.
 fn map_of(old: &str, new: &str, root: &str) -> UpgradeMap {
     let (po, pn) = (parse(old), parse(new));
-    let dump = po.database.layout_dump(&[known(&po, root)]);
-    let od = LayoutDesc::from_dump(&dump).expect("the old dump reads back");
+    let was = [known(&po, root)];
+    let mut od =
+        LayoutDesc::from_dump(&po.database.layout_dump(&was)).expect("the old dump reads back");
+    od.apply_facts(&po.database.layout_descriptor(&was).render_facts())
+        .expect("the old facts read back");
     let nr = known(&pn, root);
     let nd = pn.database.layout_descriptor(&[nr]);
     UpgradeMap::derive(&od, id_of(&od, root), &nd, nr)
@@ -152,13 +161,20 @@ fn a_shifted_range_of_the_same_width_is_refused() {
     );
 }
 
+/// @FR-L-Upgrade-Null — a number that lost its `?` is carried, and the report says what a stored
+/// null becomes; so do the elements of a list, a struct and the member of a tuple.
 #[test]
-fn a_nullable_number_cannot_become_non_null() {
-    refuses(
-        "struct W { a: u8? }\n",
-        "struct W { a: integer limit(0, 255) }\n",
+fn a_value_that_lost_its_question_mark_is_admitted() {
+    admits(
+        "struct S { x: integer }\nstruct W { a: u8?, b: vector<i32?>, c: S?, d: vector<vector<integer?>>, e: (integer, i32?) }\n",
+        "struct S { x: integer }\nstruct W { a: integer limit(0, 255), b: vector<i32>, c: S, d: vector<vector<integer>>, e: (integer, i32) }\n",
         "W",
-        "cannot hold null",
+        &[
+            "W.a holds no null: a stored one becomes its default",
+            "W.b[] holds no null: a stored one becomes its default",
+            "W.c holds no null: a stored one becomes its default",
+            "W.d[][] holds no null: a stored one becomes its default",
+        ],
     );
 }
 
@@ -315,11 +331,23 @@ fn the_linked_flip_both_directions() {
 #[test]
 fn a_reference_without_its_recorded_target_is_refused() {
     // The old layout as a version-1 sidecar gives it: the dump alone, no target.
-    refuses(
-        "struct T { k: integer }\nstruct W { items: vector<T>, r: reference<T>?, n: integer }\n",
-        "struct T { k: integer }\nstruct W { items: vector<T>, r: reference<T>?, n: integer, m: integer }\n",
-        "W",
-        "does not say what `W.r` points at",
+    let old =
+        "struct T { k: integer }\nstruct W { items: vector<T>, r: reference<T>?, n: integer }\n";
+    let new = "struct T { k: integer }\nstruct W { items: vector<T>, r: reference<T>?, n: integer, m: integer }\n";
+    let (po, pn) = (parse(old), parse(new));
+    let dump = po.database.layout_dump(&[known(&po, "W")]);
+    let od = LayoutDesc::from_dump(&dump).expect("the old dump reads back");
+    let nr = known(&pn, "W");
+    let m = UpgradeMap::derive(
+        &od,
+        id_of(&od, "W"),
+        &pn.database.layout_descriptor(&[nr]),
+        nr,
+    );
+    let text = m.describe();
+    assert!(
+        !m.refusals.is_empty() && text.contains("does not say what `W.r` points at"),
+        "{text}"
     );
 }
 
@@ -518,6 +546,30 @@ fn cell_field_added_at_the_top() {
             "  println(\"{w.a} {w.b} {w.c} {len(w.items)} {w.items[0].n} {w.items[2].n}\");\n",
         ),
         "5 dflt 0 3 t0 t2\n",
+    );
+}
+
+/// `@FR-D-Enum`: an enum field the old store lacks takes the variant its enum defaults to, a
+/// declared default first, and null where its type has a `?` — at the top, in a tuple and in
+/// the elements of a list.
+#[test]
+fn cell_enum_field_added() {
+    let enums = "enum Rank { Low, High }\nenum Sh { Sq { a: integer, r: Rank }, Dot }\n\
+                 enum Tree { Node { left: Tree }, Leaf }\n";
+    upgrades(
+        "add_enum",
+        &writer_w(&format!("{enums}{T_W}")),
+        &reader(
+            &format!(
+                "{enums}struct T {{ k: integer, n: text, r: Rank, o: Rank?, d: Late = Two }}\n\
+                 struct W {{ a: integer, items: vector<T>, r: Rank, d: Rank = High, o: Rank?, \
+                 s: Sh, sd: Sh = Dot, so: Sh?, t: Tree, l: Late? = Two, p: (integer, Rank) }}\n\
+                 enum Late {{ One, Two }}\n"
+            ),
+            "  println(\"{w.a} {w.r} {w.d} {w.o} {w.s} {w.sd} {w.so} {w.t} {w.l} {w.p.1}\");\n  \
+             t = w.items[2];\n  println(\"{len(w.items)} {t.n} {t.r} {t.o} {t.d}\");\n",
+        ),
+        "5 Low High null Sq {a:0,r:Low} Dot {} null Leaf {} Two Low\n3 t2 Low null Two\n",
     );
 }
 
@@ -955,7 +1007,7 @@ fn a_stored_reference_survives_a_load_into_another_slot() {
 }
 
 /// A reference into a store that is not part of the image cannot be carried by it: the write
-/// answers `false`, leaves no file, and says why under `LOFT_LOADER_STATS`.
+/// answers `false`, leaves no file, and says which reference it is, on both backends.
 #[test]
 fn a_reference_into_another_store_refuses_the_write() {
     let writer = format!(
@@ -963,22 +1015,14 @@ fn a_reference_into_another_store_refuses_the_write() {
     );
     let dir = cell_dir("ref_foreign");
     loft::file_access::write(dir.join("a.loft"), &writer).unwrap();
-    let out = loft::platform::process::harness_command(loft_bin())
-        .arg("a.loft")
-        .current_dir(&dir)
-        .env("LOFT_TIMEOUT", "120")
-        .env("LOFT_LOADER_STATS", "1")
-        .output()
-        .expect("loft runs");
-    let (stdout, stderr) = (
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    );
-    assert_eq!(stdout, "saved false 0\n", "{stderr}");
-    assert!(
-        stderr.contains("a reference into another store"),
-        "{stderr}"
-    );
+    for mode in ["--interpret", "--native"] {
+        let (_, out, err) = run_loft(&dir, &[mode, "a.loft"]);
+        assert_eq!(out, "saved false 0\n", "{mode}: {err}");
+        assert!(
+            err.contains("which is not part of the file"),
+            "{mode}: {err}"
+        );
+    }
     let _ = loft::file_access::remove_dir_all(&dir);
 }
 
@@ -1201,6 +1245,29 @@ fn cell_expression_defaults_fill_an_upgrade() {
         &format!(
             "{FILLED_PEN}\n{FILLED_INK}\n{FILLED_PEN}\n{FILLED_INK}\n{FILLED_INK}\n{FILLED_PEN}\n"
         ),
+    );
+}
+
+/// @FR-F-Default-Field, loft#3249 — a field an enum's variant gained gets the default the program
+/// computes, wherever the enum stands: beside a second enum, in a list, behind a `?`, inside a
+/// struct field, and in the variant a new enum field takes.
+/// @falsified-at a393b2caf2 (every computed field of a variant 0, or empty)
+#[test]
+fn cell_a_variants_computed_default_fills_an_upgrade() {
+    let types = |n: &str, more: &str| {
+        format!(
+            "fn seven() -> integer {{ 7 }}\nfn abc() -> text {{ c = \"c\"; \"ab{{c}}\" }}\nenum E {{ V {{ id: integer{n} }}, U }}\nenum F {{ G {{ g: integer }}, H {{ id: integer{n} }} }}\nstruct P {{ e: E, q: integer }}\nstruct R {{ k: integer, e: E, f: F, l: vector<E>, o: E?, p: P{more} }}\nstruct W {{ h: hash<R[k]> }}\n"
+        )
+    };
+    let writer = types("", "")
+        + "fn main() {\n  w = W {};\n  w.h += [R { k: 1, e: V { id: 1 }, f: H { id: 2 }, l: [V { id: 3 }, U, V { id: 4 }], o: V { id: 5 }, p: P { e: V { id: 6 }, q: 8 } }];\n  w.h += [R { k: 2, e: U, f: G { g: 9 }, l: [], o: null, p: P { e: U, q: 8 } }];\n  println(\"saved {store_persist_copy(w, \\\"a.store\\\")}\");\n}\n";
+    let reader = types(", n: integer = seven(), t: text = abc()", ", z: D")
+        + "enum D { Q { m: integer = seven() + 1 }, X }\nfn main() {\n  w = W {};\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  for k in 1..3 { r = w.h[k]!; println(\"{r.e} {r.f} {r.l} {r.o} {r.p} {r.z}\"); }\n}\n";
+    upgrades(
+        "variant_computed",
+        &writer,
+        &reader,
+        "V {id:1,n:7,t:\"abc\"} H {id:2,n:7,t:\"abc\"} [V {id:3,n:7,t:\"abc\"},U {},V {id:4,n:7,t:\"abc\"}] V {id:5,n:7,t:\"abc\"} {e:V {id:6,n:7,t:\"abc\"},q:8} Q {m:8}\nU {} G {g:9} [] null {e:U {},q:8} Q {m:8}\n",
     );
 }
 
@@ -1675,6 +1742,410 @@ fn cell_a_routine_field_the_store_lacks_is_absent() {
         "9 10:1 20:4 30:7\n",
         "absent old field",
     );
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// A field that lost its `?`, of every type a slot can hold null in: `Seen` for the writer and
+/// the routine's `old`, `Item` for the reader.  The first record holds values, the second nulls.
+const NULLABLE: &str = "a: integer?, b: i32?, c: u8?, d: text?, e: float?, f: boolean?, g: character?, h: single?, k: Tone?, m: i16?, n: u32?, o: u16?";
+const PRESENT: &str = "a: integer, b: i32, c: u8, d: text, e: float, f: boolean, g: character, h: single, k: Tone, m: i16, n: u32, o: u16";
+const TONE: &str = "enum Tone { Low, High }\n";
+
+fn writer_nullable() -> String {
+    format!(
+        "{TONE}struct Item {{ id: integer, {NULLABLE} }}\nstruct S {{ items: hash<Item[id]> }}\nfn main() {{\n  s = S {{}};\n  s.items += [Item {{ id: 1, a: 5, b: 6, c: 7, d: \"x\", e: 1.5, f: true, g: 'q', h: 2.5f, k: High, m: 8, n: 9, o: 10 }}];\n  s.items += [Item {{ id: 2 }}];\n  println(\"saved {{store_persist_copy(s, \\\"a.store\\\")}}\");\n}}\n"
+    )
+}
+
+fn reader_present(routine: &str) -> String {
+    let show = "{v.a} {v.b} {v.c} [{v.d}] {v.e} {v.f} {v.g} {v.h} {v.k} {v.m} {v.n} {v.o}";
+    format!(
+        "{TONE}struct Item {{ id: integer, {PRESENT} }}\nstruct S {{ items: hash<Item[id]> }}\nstruct Seen {{ {NULLABLE} }}\n{routine}fn main() {{\n  s = S {{}};\n  if !store_load(s, \"a.store\") {{ println(\"not loaded\"); return; }}\n  for i in 1..3 {{ v = s.items[i]; if v != null {{ println(\"{show}\") }} }}\n}}\n"
+    )
+}
+
+/// @FR-L-Upgrade-Null — a routine that reads the nullable field is asked when the `?` goes, on
+/// every type: a stored value is carried, and a stored null is what the routine says.
+/// @falsified-at c9ba869746 (refused: `i32` cannot hold null)
+#[test]
+fn cell_a_routine_gives_a_lost_null_its_value() {
+    let dir = write_store_as("null_value", "1.0", &writer_nullable());
+    manifest(&dir, "2.0", "");
+    let routine = "fn upgrade(from: Release, old: Seen, item: Item) {\n  item.a = old.a ?? -1;\n  item.b = old.b ?? -2;\n  item.c = old.c ?? 3;\n  item.d = old.d ?? \"none\";\n  item.e = old.e ?? -4.5;\n  if old.f == null { item.f = true }\n  item.g = old.g ?? 'z';\n  item.h = old.h ?? -5.5f;\n  if old.k == null { item.k = High }\n  item.m = old.m ?? -6;\n  item.n = old.n ?? 77;\n  item.o = old.o ?? 88;\n}\n";
+    loft::file_access::write(dir.join("b.loft"), reader_present(routine)).unwrap();
+    let want =
+        "5 6 7 [x] 1.5 true q 2.5 High 8 9 10\n-1 -2 3 [none] -4.5 true z -5.5 High -6 77 88\n";
+    reads("null_value", &dir, want, "converting in memory");
+    let (code, out, err) = run_loft(&dir, &["layout", "upgrade", "b.loft", "a.store"]);
+    assert_eq!(code, 0, "the upgrade was refused:\n{out}\n{err}");
+    reads("null_value", &dir, want, "after the upgrade");
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// @FR-L-Upgrade-Null — a routine that reads the field and writes nothing leaves the default a
+/// constructor gives, never the null; a stored value stays.  An enum's is its first variant.
+/// @falsified-at c9ba869746 (refused: `i32` cannot hold null)
+#[test]
+fn cell_a_routine_that_writes_nothing_leaves_the_default() {
+    let dir = write_store_as("null_default", "1.0", &writer_nullable());
+    manifest(&dir, "2.0", "");
+    let routine =
+        "fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }\n";
+    let made = "d = Item { id: 3, k: High };\n  println(\"{d.a} {d.b} {d.c} [{d.d}] {d.e} {d.f} {d.g} {d.h} {d.k} {d.m} {d.n} {d.o}\");\n}\n";
+    let program = reader_present(routine);
+    let program = format!("{}  {made}", program.trim_end().trim_end_matches('}'));
+    loft::file_access::write(dir.join("b.loft"), program).unwrap();
+    for mode in ["--interpret", "--native-c"] {
+        let (code, out, err) = run_loft(&dir, &[mode, "b.loft"]);
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(
+            code == 0
+                && lines.len() == 3
+                && lines[0] == "5 6 7 [x] 1.5 true q 2.5 High 8 9 10"
+                && lines[1] == lines[2].replace("High", "Low")
+                && lines[1].starts_with("0 0 0 [] 0"),
+            "{mode}: ({code})\n{out}\n{err}"
+        );
+    }
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// @FR-L-Upgrade-Null — a routine that reads one of two fields gives that one its value, and the
+/// other takes its default; a store that is not older runs no routine, and both do.
+/// @falsified-at 176fbba813 (refused: `i32` cannot hold null)
+#[test]
+fn cell_a_null_the_routine_does_not_read_becomes_the_default() {
+    let writer = "struct Item { a: i32?, b: i32? }\nstruct S { items: vector<Item> }\nfn main() {\n  s = S {};\n  s.items += [Item { a: 1, b: 2 }, Item { a: null, b: null }];\n  println(\"saved {store_persist_copy(s, \\\"a.store\\\")}\");\n}\n";
+    let reader = |old: &str| {
+        format!(
+            "struct Item {{ a: i32, b: i32 = 6 }}\nstruct S {{ items: vector<Item> }}\nstruct Old {{ {old} }}\nfn upgrade(from: Release, old: Old, item: Item) {{ item.a = old.a ?? 4; }}\nfn main() {{\n  s = S {{}};\n  println(\"{{store_load(s, \\\"a.store\\\")}} {{s}}\");\n}}\n"
+        )
+    };
+    for (name, version, old, want) in [
+        ("null_unread", "1.0", "a: i32?", 4),
+        ("null_newer", "3.0", "a: i32?, b: i32?", 0),
+    ] {
+        let dir = write_store_as(name, version, writer);
+        manifest(&dir, "2.0", "");
+        loft::file_access::write(dir.join("b.loft"), reader(old)).unwrap();
+        let want = format!("true {{items:[{{a:1,b:2}},{{a:{want},b:6}}]}}\n");
+        reads(name, &dir, &want, "store_load");
+        let _ = loft::file_access::remove_dir_all(&dir);
+    }
+}
+
+/// @FR-L-Upgrade-Null, @C216 — without a routine a stored null becomes the default, the value a
+/// constructor gives an omitted field, wherever the `?` went: a declared constant, a computed
+/// default, the bound of a range, a struct with its own computed default, a list, its elements at
+/// any level, a tuple's member and a record of a keyed collection.  Stored values stay.
+/// @falsified-at 176fbba813 (`store_load` answers false: `i32` cannot hold null)
+#[test]
+fn a_stored_null_becomes_the_default_of_a_field_that_lost_its_question_mark() {
+    let program = |q: &str, own: &str, main: &str| {
+        let d = |v: &str| {
+            if q.is_empty() {
+                format!(" = {v}")
+            } else {
+                String::new()
+            }
+        };
+        format!(
+            "enum Tone {{ Low, High }}\nenum Shape {{ Sq {{ a: integer, t: Tone }}, Dot }}\nstruct In {{ a: integer, b: text = \"bb\", c: integer = $.a + 1 }}\nstruct E {{ k: integer, v: i32{q} }}\nstruct T {{ id: integer, i: integer{q}, d: integer{q}{}, c: integer{q}{}, n: i32{q}, r: integer limit(5, 9){q}, t: text{q}, b: boolean{q}, f: float{q}, s: In{q}, k: Tone{q}{}, l: vector<integer>{q}, e: vector<integer{q}>, en: vector<i32{q}>, er: vector<integer limit(5, 9){q}>, et: vector<text{q}>, es: vector<In{q}>, nn: vector<vector<integer{q}>>, p: (integer, i32{q}), h: hash<E[k]>, m: Tone{q}, w: Shape{q}, ek: vector<Tone{q}> }}\nstruct G {{ ts: vector<T> }}\n{own}fn main() {{\n{main}\n}}\n",
+            d("5"),
+            d("$.id * 10"),
+            d("High"),
+        )
+    };
+    let writer = program(
+        "?",
+        "",
+        "  g = G { ts: [\n    T { id: 1, i: 1, d: 2, c: 3, n: 4, r: 6, t: \"x\", b: true, f: 1.5, s: In { a: 3 }, k: Low, l: [1], e: [1, 2], en: [3], er: [7], et: [\"y\"], es: [In { a: 4, c: 9 }], nn: [[1], [2]], p: (1, 2), h: [E { k: 1, v: 2 }], m: High, w: Dot, ek: [High] },\n    T { id: 2, i: null, d: null, c: null, n: null, r: null, t: null, b: null, f: null, s: null, k: null, l: null, e: [1, null], en: [null, 3], er: [null], et: [null, \"y\"], es: [null, In { a: 4, c: 9 }], nn: [[1, null], []], p: (1, null), h: [E { k: 1, v: null }], m: null, w: null, ek: [null, High] }] };\n  println(\"saved {store_persist_copy(g, \\\"a.store\\\")}\");",
+    );
+    let reader = program(
+        "",
+        "",
+        "  g = G { ts: [] };\n  println(\"{store_load(g, \\\"a.store\\\")}\");\n  for t in g.ts {\n    println(\"{t.i} {t.d} {t.c} {t.n} {t.r} [{t.t}] {t.b} {t.f} {t.s} {t.k} {t.l}\");\n    println(\"{t.e} {t.en} {t.er} {t.et} {t.es} {t.nn} {t.p.0},{t.p.1} {t.h[1]} {t.m} {t.w} {t.ek}\");\n  }",
+    );
+    upgrades(
+        "null_defaults",
+        &writer,
+        &reader,
+        "true\n1 2 3 4 6 [x] true 1.5 {a:3,b:\"bb\",c:4} Low [1]\n[1,2] [3] [7] [\"y\"] [{a:4,b:\"bb\",c:9}] [[1],[2]] 1,2 {k:1,v:2} High Dot {} [High]\n0 5 20 0 5 [] false 0 {a:0,b:\"bb\",c:1} High []\n[1,0] [0,3] [5] [\"\",\"y\"] [{a:0,b:\"bb\",c:1},{a:4,b:\"bb\",c:9}] [[1,0],[]] 1,0 {k:1,v:0} Low Sq {a:0,t:Low} [Low,High]\n",
+    );
+}
+
+/// @FR-L-Upgrade-Null, @FR-S-Paged — the loaders that read page by page do the same to each entry
+/// they copy: by key, by a list of keys, by a range, by a prefix, in a box and through a lazy
+/// binding, for a field, a list's elements, and the records inside an entry.
+/// @falsified-at c58bc468e9 (`a:null`, `v:null` and `t:null` in the loaded entry)
+#[test]
+fn a_page_by_page_loader_gives_a_stored_null_its_default() {
+    let types = |q: &str, d: &str| {
+        format!(
+            "enum Tone {{ Low, High }}\nstruct In {{ x: integer{q}, n: vector<integer{q}> }}\nstruct P {{ k: integer, v: vector<integer>{q}, a: integer{q}{d}, e: vector<integer{q}>, t: text{q}, m: Tone{q}, i: In, l: vector<In> }}\nstruct R {{ t: text, a: integer{q}{d}, x: integer, y: integer }}\n"
+        )
+    };
+    let writer = types("?", "")
+        + r#"fn row(k: integer) -> P { P { k: k, v: null, a: null, e: [null, 3], t: null, m: null, i: In { x: null, n: [null] }, l: [In { x: null, n: [5, null] }] } }
+fn full(k: integer) -> P { P { k: k, v: [7], a: 8, e: [9], t: "x", m: High, i: In { x: 1, n: [] }, l: [] } }
+fn main() {
+  h: hash<P[k]> = [row(1), full(2)];
+  s: sorted<P[k]> = [row(1), full(2), row(3)];
+  t: trie<R[t]> = [R { t: "kerk", a: null, x: 1, y: 1 }, R { t: "kerkweg", a: 3, x: 2, y: 2 }, R { t: "plein", a: null, x: 9, y: 9 }];
+  b: spatial<R[x, y]> = [R { t: "a", a: null, x: 1, y: 1 }, R { t: "b", a: 3, x: 2, y: 2 }, R { t: "c", a: null, x: 9, y: 9 }];
+  println("saved {store_persist_copy(h, "a.store") && store_persist_copy(s, "s.store") && store_persist_copy(t, "t.store") && store_persist_copy(b, "b.store")}");
+}
+"#;
+    let reader = types("", " = 4")
+        + r#"fn main() {
+  h: hash<P[k]> = [];
+  println("{store_load_key(h, "a.store", 1)} {h}");
+  g: hash<P[k]> = [];
+  println("{store_load_keys(g, "a.store", [2, 1, 9])} {g[1]?.a} {g[2]?.a}");
+  z: hash<P[k]> = [];
+  println("{store_bind_lazy(z, "a.store")} {z[1]?.a} {z[2]?.t}");
+  s: sorted<P[k]> = [];
+  println("{store_load_range(s, "s.store", 1, 2)} {s}");
+  t: trie<R[t]> = [];
+  println("{store_load_prefix(t, "t.store", "kerk", 9)} {t}");
+  b: spatial<R[x, y]> = [];
+  println("{store_load_box(b, "b.store", [0, 0], [5, 5], 9)} {b}");
+}
+"#;
+    let row = "{k:1,v:[],a:4,e:[0,3],t:\"\",m:Low,i:{x:0,n:[0]},l:[{x:0,n:[5,0]}]}";
+    let expect = format!(
+        "true [{row}]\n2 4 8\ntrue 4 x\n2 [{row},{{k:2,v:[7],a:8,e:[9],t:\"x\",m:High,i:{{x:1,n:[]}},l:[]}}]\n2 [{{t:\"kerk\",a:4,x:1,y:1}},{{t:\"kerkweg\",a:3,x:2,y:2}}]\n2 [{{t:\"a\",a:4,x:1,y:1}},{{t:\"b\",a:3,x:2,y:2}}]\n"
+    );
+    let dir = write_store("paged_nulls", &writer);
+    loft::file_access::write(dir.join("b.loft"), reader).unwrap();
+    let before = store_bytes(&dir);
+    reads("paged_nulls", &dir, &expect, "page by page");
+    assert!(store_bytes(&dir) == before, "a paged load changed the file");
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// @FR-L-Upgrade-Null, @FR-S-Paged, loft#3148 — a loader that reads page by page runs no expression:
+/// a load that needs a computed default is refused before it files anything, and one whose records
+/// have their own values goes on.  Loaded whole and saved again, the store answers by key.
+/// @falsified-at a393b2caf2 (`key true 1 true 5`, and `n` 0)
+#[test]
+fn a_page_by_page_loader_refuses_a_default_it_would_have_to_compute() {
+    let types = |q: &str, d: &str| {
+        format!("struct Row {{ id: integer, t: text, x: integer, y: integer, n: integer{q}{d} }}\n")
+    };
+    let writer = types("?", "")
+        + r#"fn rows() -> vector<Row> {
+  [Row { id: 7, t: "kerk", x: 1, y: 1, n: null }, Row { id: 8, t: "kerkweg", x: 2, y: 2, n: 5 }, Row { id: 9, t: "plein", x: 9, y: 9, n: null }]
+}
+fn main() {
+  h: hash<Row[id]> = [];
+  g: hash<Row[t]> = [];
+  s: sorted<Row[id]> = [];
+  t: trie<Row[t]> = [];
+  b: spatial<Row[x, y]> = [];
+  for r in rows() {
+    h += [r];
+    g += [r];
+    s += [r];
+    t += [r];
+    b += [r];
+  }
+  ok = store_persist_copy(h, "a.store") && store_persist_copy(g, "g.store") && store_persist_copy(s, "s.store");
+  println("saved {ok && store_persist_copy(t, "t.store") && store_persist_copy(b, "b.store")}");
+}
+"#;
+    let reader = types("", " = $.id * 10")
+        + r#"fn main() {
+  h: hash<Row[id]> = [];
+  println("key {store_load_key(h, "a.store", 7)} {len(h)} {store_load_key(h, "a.store", 8)} {h[8]?.n}");
+  k: hash<Row[id]> = [];
+  println("keys {store_load_keys(k, "a.store", [8, 7])} {len(k)} {store_load_keys(k, "a.store", [8, 1])} {len(k)}");
+  g: hash<Row[t]> = [];
+  println("key_text {store_load_key_text(g, "g.store", "kerk")} {len(g)} {store_load_key_text(g, "g.store", "kerkweg")} {len(g)}");
+  l: hash<Row[t]> = [];
+  println("keys_text {store_load_keys_text(l, "g.store", ["kerkweg", "plein"])} {len(l)} {store_load_keys_text(l, "g.store", ["kerkweg"])} {len(l)}");
+  s: sorted<Row[id]> = [];
+  println("range {store_load_range(s, "s.store", 7, 8)} {len(s)} {store_load_range(s, "s.store", 8, 8)} {s[8]?.n}");
+  t: trie<Row[t]> = [];
+  println("prefix {store_load_prefix(t, "t.store", "kerk", 9)} {len(t)} {store_load_prefix(t, "t.store", "kerkw", 9)} {len(t)}");
+  b: spatial<Row[x, y]> = [];
+  println("box {store_load_box(b, "b.store", [0, 0], [5, 5], 9)} {len(b)} {store_load_box(b, "b.store", [2, 2], [5, 5], 9)} {len(b)}");
+  z: hash<Row[id]> = [];
+  println("lazy {store_bind_lazy(z, "a.store")} {z[8]?.n} {z[7] == null} {(store_lazy_error(z) ?? "").contains("`Row.n` holds no null")}");
+  w: hash<Row[id]> = [];
+  println("whole {store_load(w, "a.store")} {w[7]?.n} {w[8]?.n} {w[9]?.n} {store_persist_copy(w, "c.store")}");
+  a: hash<Row[id]> = [];
+  println("again {store_load_keys(a, "c.store", [7, 8])} {a[7]?.n} {a[8]?.n}");
+}
+"#;
+    let why = |file: &str| {
+        format!(
+            "{file} — `Row.n` holds no null, the store holds a null there, and its default is computed, which a loader that reads page by page does not do: load the store whole once with `store_load` and save it again with `store_persist_copy`"
+        )
+    };
+    let expect = [
+        "key false 0 true 5",
+        "keys 0 0 1 1",
+        "key_text false 0 true 1",
+        "keys_text 0 0 1 1",
+        "range 0 0 1 5",
+        "prefix 0 0 1 1",
+        "box 0 0 1 1",
+        "lazy true 5 true true",
+        "whole true 70 5 90 true",
+        "again 2 70 5",
+        "",
+    ]
+    .join("\n");
+    let dir = write_store("paged_computed", &writer);
+    loft::file_access::write(dir.join("b.loft"), reader).unwrap();
+    reads("paged_computed", &dir, &expect, "page by page");
+    for mode in [&[][..], &["--native-c"][..]] {
+        let mut args: Vec<&str> = mode.to_vec();
+        args.push("b.loft");
+        let (_, _, err) = run_loft(&dir, &args);
+        for file in ["s.store", "g.store", "t.store", "b.store"] {
+            assert!(err.contains(&why(file)), "{mode:?}: no {file} in\n{err}");
+        }
+    }
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// @FR-L-Upgrade-Null — a stored null of an enum that has no default (@FR-D-Enum) has no value to
+/// become: the load is refused by the field's name, a list's element too, and a store without one loads.
+#[test]
+fn a_stored_null_without_a_default_is_refused() {
+    let program = |q: &str, value: &str, main: &str| {
+        format!(
+            "struct P {{ n: integer }}\nenum No {{ Only {{ r: reference<P> }} }}\nstruct T {{ id: integer, f: vector<No{q}>, g: No{q}{value} }}\nstruct W {{ t: vector<T> }}\nfn main() {{\n{main}\n}}\n"
+        )
+    };
+    let write = |f: &str| {
+        program(
+            "?",
+            "",
+            &format!(
+                "  w = W {{ t: [T {{ id: 1, f: {f}, g: null }}] }};\n  println(\"saved {{store_persist_copy(w, \\\"a.store\\\")}}\");"
+            ),
+        )
+    };
+    let read = program(
+        "",
+        "",
+        "  w = W { t: [] };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  println(\"{len(w.t)}\");",
+    );
+    upgrade_refused(
+        "null_no_default",
+        &write("[]"),
+        &read,
+        "`T.g` holds no null and has no default",
+    );
+    upgrade_refused(
+        "null_no_default_element",
+        &write("[null]"),
+        &read,
+        "`T.f[]` holds no null and has no default",
+    );
+}
+
+/// @FR-S-Sound — a store that holds a null collection, of each kind, is read back by the program
+/// that wrote it (loft#3188).
+/// @falsified-at 176fbba813 (refused: vector record 4294967295 is not a record)
+#[test]
+fn a_null_collection_is_read_back() {
+    let program = |main: &str| {
+        format!(
+            "struct E {{ k: integer, t: text, v: integer }}\nstruct F {{ k: integer, v: integer }}\nstruct H {{ k: integer, v: integer }}\nstruct T {{ id: integer, a: vector<integer>?, b: vector<text>?, c: hash<E[k]>?, d: sorted<F[k]>?, e: index<H[v]>?, f: vector<vector<integer>?> }}\nstruct G {{ ts: vector<T> }}\nfn main() {{\n{main}\n}}\n"
+        )
+    };
+    let name = "null_lists";
+    let dir = write_store(
+        name,
+        &program(
+            "  g = G { ts: [T { id: 1, a: [4], b: [], c: null, d: null, e: null, f: [null, [3]] }, T { id: 2, a: null, b: null, c: [E { k: 1, t: \"u\", v: 2 }], d: [F { k: 3, v: 4 }], e: [H { k: 5, v: 6 }], f: [] }] };\n  println(\"saved {store_persist_copy(g, \\\"a.store\\\")}\");",
+        ),
+    );
+    loft::file_access::write(
+        dir.join("b.loft"),
+        program(
+            "  g = G { ts: [] };\n  println(\"{store_load(g, \\\"a.store\\\")}\");\n  for t in g.ts { println(\"{t.a == null} {t.b == null} {t.c == null} {t.d == null} {t.e == null} {t.f}\"); }",
+        ),
+    )
+    .unwrap();
+    reads(
+        name,
+        &dir,
+        "true\nfalse false true true true [null,[3]]\ntrue true false false false []\n",
+        "store_load",
+    );
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// @FR-L-Upgrade-Null — `integer?` and `integer` are one layout, so nothing but the lost `?`
+/// says the store differs: the routine is asked of an older store and of no other, where the
+/// default stands.
+/// @falsified-at c9ba869746 (the routine is not asked: `true 4 null`)
+#[test]
+fn cell_a_lost_null_alone_asks_the_routine() {
+    let writer = "struct W { k: integer, v: integer? }\nfn main() {\n  w = W { k: 4 };\n  println(\"saved {store_persist_copy(w, \\\"a.store\\\")}\");\n}\n";
+    let reader = "struct W { k: integer, v: integer }\nstruct Old { v: integer? }\nfn upgrade(from: Release, old: Old, item: W) { println(\"asked\"); item.v = old.v ?? 7; }\nfn main() {\n  w = W { k: 0 };\n  println(\"{store_load(w, \\\"a.store\\\")} {w.k} {w.v}\");\n}\n";
+    for (name, version, want) in [
+        ("null_alone", "1.0", "asked\ntrue 4 7\n"),
+        ("null_alone_same", "2.0", "true 4 0\n"),
+    ] {
+        let dir = write_store_as(name, version, writer);
+        manifest(&dir, "2.0", "");
+        loft::file_access::write(dir.join("b.loft"), reader).unwrap();
+        reads(name, &dir, want, "store_load");
+        let _ = loft::file_access::remove_dir_all(&dir);
+    }
+}
+
+/// @FR-D-Scalar — a narrow field the program added holds 0 in an older record, or the bound of its
+/// range nearest to it, as in a record the program makes; not the lowest number of the range
+/// (loft#3159).
+/// @falsified-at caea887418 (`-32768 -128 -10 5 -30 0`)
+#[test]
+fn cell_an_added_narrow_field_holds_its_default() {
+    upgrades(
+        "added_narrow",
+        "struct S { k: integer }\nstruct W { s: S }\nfn main() {\n  w = W { s: S { k: 4 } };\n  println(\"saved {store_persist_copy(w, \\\"a.store\\\")}\");\n}\n",
+        "struct T { t: i16 }\nstruct S { k: integer, a: i16, b: i8, c: integer limit(-10, 10), d: integer limit(5, 300), e: integer limit(-30, -20), f: integer limit(100000, 200000), g: T }\nstruct W { s: S }\nfn main() {\n  w = W { s: S { k: 0 } };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  s = w.s;\n  println(\"{s.k} {s.a} {s.b} {s.c} {s.d} {s.e} {s.f} {s.g.t}\");\n}\n",
+        "4 0 0 0 5 -20 100000 0\n",
+    );
+}
+
+/// @FR-L-Upgrade-Null — a routine that never writes the field is told so at compile time; one that
+/// writes it on some path, or hands the record on, is not, nor is a field that keeps its `?`.
+/// @falsified-at caea887418 (no warning)
+#[test]
+fn a_routine_that_drops_a_stored_null_is_warned_about() {
+    let dir = cell_dir("null_dropped");
+    let program = |body: &str| {
+        format!(
+            "struct T {{ k: integer, i: i32, e: integer? }}\nstruct Old {{ i: i32?, e: integer? }}\nfn put(t: T) {{ t.i = 3; }}\nfn upgrade(from: Release, old: Old, item: T) {{ if from < \"2.0\" {{ {body} }} }}\nfn main() {{ t = T {{ k: 1, i: 2 }}; println(\"{{t.i}}\"); }}\n"
+        )
+    };
+    for (body, warned) in [
+        ("item.k = (old.i ?? 7) as integer;", true),
+        ("println(\"{old.i} {item.i}\");", true),
+        ("item.i = old.i ?? 7;", false),
+        ("if old.i == null { item.i = 7; }", false),
+        ("put(item);", false),
+    ] {
+        loft::file_access::write(dir.join("b.loft"), program(body)).unwrap();
+        let (code, out, err) = run_loft(&dir, &["--interpret", "b.loft"]);
+        assert!(
+            code == 0
+                && out == "2\n"
+                && err
+                    .matches("warning[upgrade-null-dropped]: `i` lost its `?`")
+                    .count()
+                    == usize::from(warned)
+                && !err.contains("`e` lost"),
+            "{body}: ({code})\n{out}\n{err}"
+        );
+    }
     let _ = loft::file_access::remove_dir_all(&dir);
 }
 
@@ -2436,7 +2907,7 @@ fn lib_package(libs: &std::path::Path, name: &str, src: &str) {
     loft::file_access::create_dir_all(dir.join("src")).unwrap();
     loft::file_access::write(
         dir.join("loft.toml"),
-        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\nentry = \"src/{name}.loft\"\n"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\n\n[library]\nentry = \"src/{name}.loft\"\n"),
     )
     .unwrap();
     loft::file_access::write(dir.join("src").join(format!("{name}.loft")), src).unwrap();
@@ -2586,5 +3057,118 @@ fn main() {
         );
     }
     assert!(store_bytes(&dir) == before, "reading the image changed it");
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// `@FR-S-Sound`, `@FR-M-Unit` — a variant without fields and with a method is stored as
+/// itself, and a store whose layout gives it no size is converted.
+///
+/// Such a variant had no tag in the layout and size 0 (loft#3042).  A check that asked every
+/// type of a layout for a size refused such a store.
+///
+/// Expected, fixed in advance: each variant answers its own number (1, 7, or its side squared)
+/// as a field, in a vector and in a keyed record.  The image release 2026.12.0 wrote of the
+/// same values (`tests/golden/images/unit-variant.loft`) holds tag 0 for each one without
+/// fields: those read as null, and all else as it was written.
+///
+/// @falsified-at: 7ed71edc8c — under the earlier layout `store_load` refused on both backends:
+/// "the type `Dot` has no size"; the store as written answered null for `Dot` and `Gap`.
+#[test]
+fn a_variant_without_fields_and_with_a_method_is_carried() {
+    let types = |extra: &str| {
+        format!(
+            r#"enum Mix {{ Dot, Sq {{ side: integer }}, Gap }}
+fn area(self: Dot) -> integer {{ 1 }}
+fn area(self: Sq) -> integer {{ self.side * self.side }}
+fn area(self: Gap) -> integer {{ 7 }}
+struct R {{ k: integer, m: Mix }}
+struct W {{ a: integer, {extra}one: Mix, two: Mix, v: vector<Mix>, h: hash<R[k]> }}
+"#
+        )
+    };
+    let writer = types("")
+        + r#"fn main() {
+  w = W { a: 5, one: Mix.Gap, two: Sq { side: 4 } };
+  w.v = [Mix.Gap, Sq { side: 3 }, Mix.Dot];
+  w.h += [R { k: 1, m: Mix.Gap }, R { k: 2, m: Sq { side: 6 } }];
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+"#;
+    let reader = types("z: integer, ")
+        + r#"fn main() {
+  w = W { one: Mix.Dot, two: Mix.Dot };
+  println("{store_load(w, "a.store")} {w.a} {w.z} {w.one.area()} {w.two.area()}");
+  for m in w.v { print("{m.area()} "); }
+  println("{w.h[1]!.m.area()} {w.h[2]!.m.area()}");
+}
+"#;
+    let name = "variant_without_fields";
+    upgrades(name, &writer, &reader, "true 5 0 7 16\n7 9 1 7 36\n");
+
+    let images = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden/images/unit-variant-2026.12.0");
+    let dir = cell_dir("variant_without_fields_golden");
+    for file in ["root.store", "root.store.dschema"] {
+        loft::file_access::write(
+            dir.join(file.replacen("root", "a", 1)),
+            loft::file_access::read(images.join(file)).unwrap(),
+        )
+        .unwrap();
+    }
+    let layout = loft::file_access::read_to_string(dir.join("a.store.dschema")).unwrap();
+    assert!(
+        layout.contains("Dot\tsize=0\tenumvalue[1]{}"),
+        "the earlier layout:\n{layout}"
+    );
+    let whole = types("z: integer, ")
+        + r#"fn main() {
+  w = W { one: Mix.Dot, two: Mix.Dot };
+  println("{store_load(w, "a.store")} {store_verify(w)} {w}");
+}
+"#;
+    loft::file_access::write(dir.join("b.loft"), whole).unwrap();
+    reads(
+        "variant_without_fields_golden",
+        &dir,
+        "true true {a:5,z:0,one:null,two:Sq {side:4},v:[null,Sq {side:3},null],\
+         h:[{k:1,m:null},{k:2,m:Sq {side:6}}]}\n",
+        "the image of release 2026.12.0",
+    );
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
+/// `@FR-S-Sound` — the layout baseline of a program with a generic reads back.
+///
+/// The baseline lists the type variable of a bounded generic, of size 0 and held by nothing.
+///
+/// Expected, fixed in advance: `check` against the baseline names the field added since and
+/// answers 0.
+///
+/// @falsified-at: 7ed71edc8c — `check` answered 1: "the type `__typevar_T#…` has no size".
+#[test]
+fn the_baseline_of_a_program_with_a_generic_reads_back() {
+    let dir = cell_dir("baseline_generic");
+    let program = |extra: &str| {
+        format!(
+            r#"pub interface Source {{ fn rows(self: Self) -> integer; }}
+pub fn count<T: Source>(v: T) -> integer {{ v.rows() }}
+pub struct R {{ k: integer{extra} }}
+pub fn keep(r: R, p: text) -> boolean {{ store_persist_copy(r, p) }}
+"#
+        )
+    };
+    let write = |text: String| loft::file_access::write(dir.join("p.loft"), text).unwrap();
+    write(program(""));
+    let (code, out, err) = run_loft(&dir, &["layout", "accept", "p.loft"]);
+    assert_eq!(code, 0, "accept:\n{out}\n{err}");
+    let baseline = loft::file_access::read_to_string(dir.join("layout.lock")).unwrap();
+    assert!(
+        baseline.contains("\tsize=0\t"),
+        "the cell needs a type without a size:\n{baseline}"
+    );
+    write(program(", b: integer"));
+    let (code, out, err) = run_loft(&dir, &["layout", "check", "p.loft"]);
+    assert_eq!(code, 0, "check:\n{out}\n{err}");
+    assert!(out.contains("R.b added"), "{out}\n{err}");
     let _ = loft::file_access::remove_dir_all(&dir);
 }

@@ -39,7 +39,7 @@ impl Parser {
                 "'{name}' is the variable this lambda is being assigned to — a lambda captures \
                  its variables when it is created, so here it would use the previous '{name}', \
                  not itself; for recursion define it as 'fn {name}(…)', and to wrap the \
-                 previous function give it a name of its own first ('base = {name}')"
+                 previous function give the new one a name of its own ('{name}2 = fn(…)')"
             )
         } else {
             format!(
@@ -159,8 +159,10 @@ impl Parser {
                     // types, but the set may cover every variant tuple of the enum-held
                     // positions — then the dispatcher is total and the call is covered; a
                     // tuple it does not cover is refused naming that tuple, and the ladder
-                    // answers for a name that is no dynamic site at all.
-                    match self.dynamic_dispatcher(source, name, &routed, None) {
+                    // answers for a name that is no dynamic site at all.  Asked of the types as
+                    // the call holds them: an enum beside a nullable argument is no less dense.
+                    let held = self.data.held_types(types);
+                    match self.dynamic_dispatcher(source, name, &held, None) {
                         Some(dd) => dd,
                         None if !self.first_pass && self.reported_dynamic_refusal => {
                             self.reported_dynamic_refusal = false;
@@ -1594,6 +1596,7 @@ impl Parser {
         }
         self.wrap_arg_write_backs(code, &tp, pres, posts);
         self.warn_text_len_byte_index(d_nr, code);
+        self.warn_char_slice_byte_bound(d_nr, code);
         // @PLN102 arc C step 3 — the recommended-idiom STEER.  A resolved call FROM
         // OWNED source (the entry project) to a `#superseded "Y"` symbol warns the
         // author toward `Y`; the old form keeps working (a never-break signpost, not

@@ -3,7 +3,7 @@
 // staged `U.parse(json_parse(text))` listed every mismatch in `json_errors()` but left
 // `#errors` empty.  Both now fill it, one entry per mismatch (@C148; owner, 2026-10-16).  A
 // value that did not fit leaves its field at the type's default and the values around it
-// are read; a vector element that did not fit keeps its slot, null for a leaf.
+// are read; a vector element that did not fit keeps its slot, at the default too.
 //
 // @falsified-at: d50460de7 — interpret and native: one-step answered 1 of 3, staged 0 of 3;
 //   the mixed record read `ok=false email=` after the misfit (nothing after it was written),
@@ -71,10 +71,10 @@ fn vector_elements() {
   v1 = V.parse(t);
   v2 = V.parse(json_parse(t));
   assert_eq("{len(v1#errors)}{len(v2#errors)}", "22", "two misfit elements, both forms");
-  assert_eq("{v1.xs}", "[1,null,3,null]", "a misfit leaf element keeps its slot as null (one-step)");
-  assert_eq("{v2.xs}", "[1,null,3,null]", "a misfit leaf element keeps its slot as null (staged)");
+  assert_eq("{v1.xs}", "[1,0,3,0]", "a misfit leaf element keeps its slot, at the default (one-step)");
+  assert_eq("{v2.xs}", "[1,0,3,0]", "a misfit leaf element keeps its slot, at the default (staged)");
   xs = vector<integer>.parse(`[1,"b",3]`);
-  assert_eq("{xs} {len(xs#errors)}", "[1,null,3] 1", "a plain vector parse");
+  assert_eq("{xs} {len(xs#errors)}", "[1,0,3] 1", "a plain vector parse");
   rs = vector<S>.parse(`[{{"value":"x"}},{{"value":2}}]`);
   assert_eq("{len(rs)} {rs[0].value} {rs[1].value} {len(rs#errors)}", "2 0 2 1", "a misfit record element keeps its slot at the defaults");
 }

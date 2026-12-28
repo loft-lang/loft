@@ -46,10 +46,8 @@ handlers' install.
 
 | Lock | Guards | Threads | Why | Instead | Visible |
 |---|---|---|---|---|---|
-| `Stores.logger` (`database/mod.rs`) | the run's logger: file, rotation, rate limits | main, workers, arms | one file, one rotation, one rate limit for every thread | **a logger per context buffering its records; the starter appends a worker's buffer after the join and alone writes the file** — more memory, a rate map per worker | worker lines arrive after the join, grouped per worker; a per-site rate limit becomes per worker; a crash mid-`par` must flush the buffers |
-| `PRODUCTION_LOGGER` (`runtime_error.rs`) | the production logger a store fault finds | any thread at a locked-store write | a global stands in for the context | a `production` flag on the store, the log through the context (`C-Boundary`) | none; also stops test threads overwriting each other's |
+| `PRODUCTION_LOGGER` (`runtime_error.rs`) | the production logger a store fault finds | any thread at a locked-store write | a global stands in for the context; what is left of the logger's shared state | a `production` flag on the store, the log through the context (`C-Boundary`) | none; also stops test threads overwriting each other's |
 | `REPORTING` (`runtime_error.rs`) | report a halting fault once, then exit | workers | a second worker must not print or exit mid-report | one atomic swap, as the C's `loft_halt_claimed` | none |
-| `WORKER_FATAL` (`parallel.rs`) | the first worker halt, handed to the parent | workers → parent | carries an error across threads | each worker returns its error with its result; the parent raises the lowest index after the join | the reported halt is the lowest worker index, not the first in time — deterministic |
 | `WorkerTrace` (`par_pool.rs`, trace only) | the pool indices a dispatch used | workers | a set filled from several threads | an atomic bit per pool index | none |
 | `HostInputPump` state and condvar (`database/format.rs`) | stdin bytes a background reader drains | the reader, main, arms | stdin is one per process | a channel of chunks | none — program-wide by nature |
 | `CONNECTIONS` (`database/sql_source.rs`) | the open SQLite handle per target | any thread that misses a lazy store | reuse across the program | a connection per `Stores`, opened before workers start | separate snapshots unless opened before the start |
@@ -74,6 +72,7 @@ handlers' install.
 
 | Lock | Guards | Threads | Why | Instead | Visible |
 |---|---|---|---|---|---|
+| `Found` (`source_name.rs`) | the absolute path of each file a per-file build read by a relative name | the compiling thread; the roots that hold it are shared program-wide | only so `Roots` stays shareable — never contended | a compile-session object that names the files (`C-Own`) | none |
 | `PassCell` (`data.rs`: catch-up, trace, depth), `PassAny` (`data.rs`: range, non-null, copy-manifest — typed by their passes at each use), `ScopedCell` (`data.rs`: the definitions, ownership-span, parameter-write and written-parameter memos), `LazyDriverCache`, `OpSetCache`, `NameOnlyCache` (`data.rs`) | memos and scratch about one program | the compiling thread; `Data` is shared read-only with the interpreter's `par` workers | only so `Data` stays shareable — never contended | a compile-session object the passes take by `&mut`, holding these memos (`C-Own`) | none |
 | `FOUND` (`spent.rs`), `WHERE` and the counts (`rewrite_census.rs`), `SEEN` (`timeout.rs` give-up reports) | per-program compile state | the compiling thread; test threads race on them | process globals for a program's state | the compile session; census totals merged into a process total at exit | none; stops cross-talk between test threads |
 | `NAMES` (`lexer.rs` `intern_file`), `POOL` (`diagnostics.rs`), `SEEN` (`ir_read.rs`) | interned file names, codes and block names as `&'static str` | every compile and the runtime | `'static` names need a process table | a per-`Data` interner (names live as long as the program) — a large change | none |
@@ -106,5 +105,4 @@ The locks marked **not needed**, and the hot ones, go first: `store_budget` (eve
 under a ceiling), then `DECLARED_LIBS` and `LIB_SYMBOLS` (a program's tables that test threads
 replace).  Then the
 compile session that takes the `Data` memos (`PassCell`, `PassAny`, `ScopedCell`) and the per-program
-globals of the compiler.  The logger and the tallies follow the per-thread-then-merged form once
-the order of their lines is agreed.  @PLN226 P4b carries them.
+globals of the compiler.  The tallies follow the per-thread-then-merged form, as the logger does.  @PLN226 P4b carries them.

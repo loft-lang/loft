@@ -212,7 +212,11 @@ jobs:
       # the atomics sysroot drops every library the current build did not provide.
       - name: Nightly version (cache key)
         id: nightly
-        run: echo "v=$(rustup run nightly rustc -V | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(rustup run nightly rustc -V)
+          echo "v=$(printf '%s\n' "$v" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          # The nightly moves by itself: two runs that differ are compared by this line.
+          echo "Threaded pages built with $v" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cache cargo
         id: cargo-cache

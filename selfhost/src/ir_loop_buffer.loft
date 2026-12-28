@@ -45,17 +45,30 @@ pub fn calls_a_generator(b: ir::Bundle, n: ir::Node) -> boolean {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if calls_a_generator(b, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if calls_a_generator(b, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if calls_a_generator(b, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls_a_generator(b, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls_a_generator(b, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls_a_generator(b, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls_a_generator(b, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls_a_generator(b, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls_a_generator(b, kid) { return true; } },
+    NdSet { inner: sub } => { if calls_a_generator(b, sub) { return true; } },
+    NdReturn { inner: sub } => { if calls_a_generator(b, sub) { return true; } },
+    NdDrop { inner: sub } => { if calls_a_generator(b, sub) { return true; } },
+    NdYield { inner: sub } => { if calls_a_generator(b, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if calls_a_generator(b, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls_a_generator(b, when) { return true; } if calls_a_generator(b, yes) { return true; } if calls_a_generator(b, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls_a_generator(b, made) { return true; } if calls_a_generator(b, walked) { return true; } if calls_a_generator(b, start) { return true; } },
+    _ => {}
   }
   false
 }
 
 // Every buffer another rewrite owns is left.
-fn leave_owned(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, buffers: vector<integer>) -> vector<integer> {
-  owners = ir_buffer_owner::owners(b, d, apr);
+fn leave_owned(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, buffers: vector<integer>, filled: vector<integer>) -> vector<integer> {
+  owners = ir_buffer_owner::owners(b, d, apr, filled);
   [for v in buffers if ir_buffer_owner::owner_of(owners, v) == "" { v }]
 }
 
@@ -96,7 +109,7 @@ fn declaration(stmts: vector<ir::Node>, at: integer, buffers: vector<integer>, o
   }
   gu = scope_fn::unspan(gf);
   gargs = ir_pass_tree::args_of(gu);
-  if !ir_pass_tree::is_call(gu, ops.get_field) || len(gargs) < 2 || (ir_pass_tree::var_of(gargs[0]!) ?? -1) != vdb || !(scope_fn::unspan(gargs[1]!) is NdInt) || (ir_pass_tree::int_of(gargs[1]!) ?? -1) != 0 {
+  if !ir_pass_tree::is_call(gu, ops.get_field) || len(gargs) < 2 || (ir_pass_tree::var_of(gargs[0]!) ?? -1) != vdb || !(scope_fn::is_int(gargs[1]!)) || (ir_pass_tree::int_of(gargs[1]!) ?? -1) != 0 {
     out += [stmt];
     return 1;
   }
@@ -159,7 +172,7 @@ fn rewrite_top(v: ir::Node, buffers: vector<integer>, ops: Ops, done: Done) -> i
 
 // Every admitted buffer of the program rewritten;
 // answers how many.
-pub fn rewrite_program(b: ir::Bundle) -> integer {
+pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> integer {
   if (env_variable("LOFT_NO_LOOP_BUFFER_REUSE") ?? "") != "" {
     return 0;
   }
@@ -189,7 +202,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if len(buffers) == 0 {
       continue;
     }
-    buffers = leave_owned(b, d_nr, apr, buffers);
+    buffers = leave_owned(b, d_nr, apr, buffers, filled);
     if len(buffers) == 0 {
       continue;
     }

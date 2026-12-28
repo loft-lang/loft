@@ -635,6 +635,9 @@ pub(crate) struct CaptureBuilds {
     /// Every backing a capture named at ANY of its builds: `backing` keeps the last, while a
     /// record built before a reassignment still holds the earlier one (`@FR-O-Latest`).
     pub(crate) backings_at_builds: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// `(record local, capture)` → the backing that record's own build took: a second closure over
+    /// a local bound again in between holds another buffer than the first (loft#3120).
+    pub(crate) built_backing: crate::fxhash::FxHashMap<(u16, u16), u16>,
     /// `(record local, capture)` → the ROOT local whose store the capture named at that build,
     /// and the root's assignment count when the capture was bound to it: a capture bound as a
     /// view of another local (`p = s.inner`) or as a fn alias (`pick = fwd`) names that local's
@@ -650,6 +653,9 @@ pub(crate) struct CaptureBuilds {
     /// Captures whose closure BUILD sits inside a loop, so the record's slot is rewritten on
     /// every pass and only the LAST adoption is the one it still holds.
     pub(crate) rebuilt_in_loop: crate::fxhash::FxHashSet<u16>,
+    /// loft#3079 — the closure record LOCALS a build inside a loop fills.  Any other is built
+    /// once, and holds the store its captures had then however often a loop binds them again.
+    pub(crate) records_built_in_loop: crate::fxhash::FxHashSet<u16>,
     /// loft#2352 — the captures among `rebuilt_in_loop` that are also ASSIGNED inside a loop
     /// holding their build, so each pass's record may adopt a different store.  A capture
     /// assigned only outside the loop hands every pass's record the same store.
@@ -669,6 +675,12 @@ pub(crate) struct CaptureBuilds {
     /// the field again and release the record it replaces, so that record ends before the frame
     /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
     pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
+    /// `(record, capture)`: a record that stays in the frame over a local that another record,
+    /// which may leave, captured too (`scopes::capture_adoption::stays_beside_a_leaver`).
+    pub(crate) stays_beside_a_leaver: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// Those of them that borrow because a name of the frame holds them beside a call's closure
+    /// (`scopes::mixed_names`).
+    pub(crate) named_beside_a_call: crate::fxhash::FxHashSet<u32>,
     /// loft#2889, `@FR-L-CapOwn` — the closure record LOCALS this frame builds in a fn field of
     /// a struct it hands to a call and that leaves the frame (its answer, or an argument): per
     /// record local, the field's place (`OpGetField(host, …)`) and the field's record type.
@@ -701,6 +713,10 @@ pub(crate) struct CaptureBuilds {
     /// — so the capture NAME cannot decide which of them owns, and grouping by it made one
     /// borrow a store the other never held (measured as a leaked `S`).
     pub(crate) adopted: crate::fxhash::FxHashMap<u16, Vec<(u16, u32)>>,
+    /// `@FR-L-CapOwn` — `(record local, byte position)` of each slot a build in a lambda fills
+    /// from the lambda's OWN closure record (`OpGetDbRef(__closure, off)`): a capture relayed
+    /// from further out, which no local of this frame names.
+    pub(crate) relayed: Vec<(u16, i32)>,
     /// Per literal BUFFER: the `(closure record, capture local)` pairs that adopted the store
     /// THAT buffer minted.
     ///
@@ -716,6 +732,11 @@ pub(crate) struct CaptureBuilds {
     /// again — a type's dep list is the whole body's, and the reassignment's store is on it —
     /// so the arms are read off the assignment that reached the build.  loft#1725.
     pub(crate) join_arms_at_build: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// Captures bound from a value branch.  An arm that names a place takes a copy of its own
+    /// where the bind needs one (`@FR-B-Copy`), made by the scope pass, so no arm at the build
+    /// says it yet; the owner slot of such a capture stays the record's, empty where no arm
+    /// took a copy.
+    pub(crate) branch_bound: crate::fxhash::FxHashSet<u16>,
     /// The function's captured locals, ascending, listed where these facts are gathered: only
     /// the parser marks a local captured, and a local made after it starts uncaptured, so the
     /// list holds for every later question.  `None` where the facts were made otherwise.
@@ -748,6 +769,19 @@ pub struct FnSources {
     pub plain: bool,
     /// A value with a closure and no name of its own: a capturing lambda, a call's answer.
     pub unnamed: bool,
+    /// The functions named or built.
+    pub made: Vec<u32>,
+    /// A value whose function the text does not say: a call's answer, an element, a field.
+    pub opaque: bool,
+}
+
+/// One place of `Function::place_literals`: the byte offset the place starts at (`ANY_FIELD`
+/// for the whole parameter), the element reads on the way, and the type row of what it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceLiteral {
+    pub field: u32,
+    pub depth: u8,
+    pub row: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -862,6 +896,20 @@ pub struct Function {
     /// `i490_enum_field_return_inline` leak case then read a store the substitution had
     /// redirected.  Regenerated by the binding sites on every pass, like `unique`.
     pub mv_field_origin: HashMap<u16, (Value, Type)>,
+    /// @PLN110 3a — locals currently holding a `len(X)` result (`n = len(s)`), so `for i in
+    /// 0..n` carries the same strict-index bound as the inline `for i in 0..len(s)`.  Any other
+    /// assignment to the local drops its entry: an unclear binding is a miss, never a false
+    /// warning.  This and the two below are the FUNCTION's, as the numbers they hold are: a
+    /// lambda's locals are numbered from 0 again.
+    pub(crate) len_bound_locals: HashMap<u16, VecKey>,
+    /// The locals that hold a count of a text's characters: assigned from a `len(text)` or a
+    /// sum with one (`n = len(p)`, `i += len(pat)`).  A text bound read from one lands short on
+    /// multi-byte text (`Parser::counts_text_chars`).
+    pub(crate) char_count_locals: HashSet<u16>,
+    /// Their mirror: the locals that hold a byte offset into a text, a text loop's `#index` and
+    /// `#after` among them.  A bound of `char_slice` read from one lands too far
+    /// (`Parser::holds_byte_offset`).
+    pub(crate) byte_offset_locals: HashSet<u16>,
     /// The tuple member each `_tuphold_N` in this function was projected from — its base
     /// variable, and the member index when the projection named one.
     ///
@@ -904,6 +952,11 @@ pub struct Function {
     /// `bind_multi_is_captures`): a pattern's capture for `@FR-P-CapNoAssign`, kept apart from
     /// `pattern_captures` because the copy rule's walk reads that set and does not take these.
     pub is_captures: std::collections::HashSet<u16>,
+    /// Per parameter, the places reached through it that a record literal is written into field
+    /// by field (`@FR-R-InPlaceLiteral`): a whole new value no single statement gives, which ends
+    /// a caller's captures there (`@FR-P-Cap-View`, `scopes::disturbance`).  Stored with the
+    /// variable, so a function read back keeps it.
+    pub place_literals: HashMap<u16, Vec<PlaceLiteral>>,
     /// The compiler temporaries that stand for an author's `=` (`@FR-B-Copy`): a staged record
     /// update binds each named value to one before any field is written
     /// (`Parser::parse_object_update`), and the update means the copy the author's own
@@ -1116,6 +1169,9 @@ pub struct Function {
     /// Call buffers that release the collection they hold through THEMSELVES — see
     /// [`Self::mark_self_dropping_buffer`].  Set and read by the scope pass only.
     self_dropping_buffers: BTreeSet<u16>,
+    /// The variables that hold a row of a `par` loop whose end runs a hook — see
+    /// [`Self::mark_par_row`].  Set and read by the scope pass only.
+    par_rows: BTreeSet<u16>,
     // The names store only the last known instance of this variable in the function.
     /// C23-R7 — the names the program wrote, each bound to its variable.
     names: HashMap<String, u16>,
@@ -1175,6 +1231,9 @@ pub struct Function {
 
 /// @PLN104 — swap membership of two indices in a set (for `Function::swap_variables`).
 /// An index in the set moves to the other; if both or neither are present, no change.
+/// The label of the variable left at a number [`Function::move_to_end`] moved one away from.
+const MOVED_LABEL: &str = "__moved_";
+
 fn swap_in_bset(s: &mut BTreeSet<u16>, a: u16, b: u16) {
     let (ha, hb) = (s.contains(&a), s.contains(&b));
     if ha != hb {
@@ -1235,7 +1294,6 @@ impl Function {
         self.capture_builds = Some(builds);
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn capture_builds(&self) -> Option<&CaptureBuilds> {
         self.capture_builds.as_ref()
     }
@@ -1274,12 +1332,16 @@ impl Function {
             made_loop_labels: HashSet::new(),
             subject_sites: HashMap::new(),
             mv_field_origin: HashMap::new(),
+            len_bound_locals: HashMap::new(),
+            char_count_locals: HashSet::new(),
+            byte_offset_locals: HashSet::new(),
             tuphold_origin: HashMap::new(),
             loop_step_views: HashMap::new(),
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
             pattern_captures: std::collections::HashSet::new(),
             is_captures: std::collections::HashSet::new(),
+            place_literals: HashMap::new(),
             author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
@@ -1314,6 +1376,7 @@ impl Function {
             caller_record_vars: BTreeSet::new(),
             buffer_witnessed_vars: BTreeSet::new(),
             self_dropping_buffers: BTreeSet::new(),
+            par_rows: BTreeSet::new(),
             names: HashMap::new(),
             made_names: HashMap::new(),
             loop_scopes: HashSet::new(),
@@ -1587,6 +1650,7 @@ impl Function {
             .clone_from(&other.text_payload_views);
         self.pattern_captures.clone_from(&other.pattern_captures);
         self.is_captures.clone_from(&other.is_captures);
+        self.place_literals.clone_from(&other.place_literals);
         self.author_binds.clone_from(&other.author_binds);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
@@ -1727,6 +1791,9 @@ impl Function {
             made_loop_labels: HashSet::new(),
             subject_sites: other.subject_sites.clone(),
             mv_field_origin: HashMap::new(),
+            len_bound_locals: HashMap::new(),
+            char_count_locals: HashSet::new(),
+            byte_offset_locals: HashSet::new(),
             // Carried for the same reason `append` carries it: the scope pass reads this map
             // off the copy it works on, long after parsing.
             tuphold_origin: other.tuphold_origin.clone(),
@@ -1735,6 +1802,7 @@ impl Function {
             text_payload_views: other.text_payload_views.clone(),
             pattern_captures: other.pattern_captures.clone(),
             is_captures: other.is_captures.clone(),
+            place_literals: other.place_literals.clone(),
             author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
@@ -1786,6 +1854,7 @@ impl Function {
             caller_record_vars: other.caller_record_vars.clone(),
             buffer_witnessed_vars: other.buffer_witnessed_vars.clone(),
             self_dropping_buffers: other.self_dropping_buffers.clone(),
+            par_rows: other.par_rows.clone(),
             names: other.names.clone(),
             made_names: other.made_names.clone(),
             loop_scopes: other.loop_scopes.clone(),
@@ -2010,6 +2079,14 @@ impl Function {
             c = self.loops[c as usize].inside;
         }
         None
+    }
+
+    /// `counter`, a loop's `x#index` just made: a later loop of the same name takes the same
+    /// local over, so what an earlier one counted in ends here (`byte_offset_locals`; a text
+    /// walk says it again).
+    pub(crate) fn renew_counter(&mut self, counter: u16) -> u16 {
+        self.byte_offset_locals.remove(&counter);
+        counter
     }
 
     /// @PLN102 strict-index lint — the `len(...)` bound recorded for the active for-loop
@@ -2258,7 +2335,7 @@ impl Function {
         while c != u16::MAX {
             let v = self.loops[c as usize].variable;
             if v != u16::MAX {
-                let n = self.written_name(v);
+                let n = self.shown_name(v);
                 if !n.is_empty() && !out.iter().any(|s: &String| s == n) {
                     out.push(n.to_string());
                 }
@@ -2491,6 +2568,14 @@ impl Function {
         }
     }
 
+    /// `@FR-P-Cap-View` — the captures of a pattern a name in scope stands for.
+    pub fn captures_in_scope(&self) -> impl std::iter::Iterator<Item = u16> + '_ {
+        self.names
+            .values()
+            .copied()
+            .filter(|&v| self.pattern_captures.contains(&v) || self.label(v).starts_with("_mv_"))
+    }
+
     /// C23-R7 — whose name variable `var_nr` has.
     #[must_use]
     pub fn name_kind(&self, var_nr: u16) -> NameKind {
@@ -2547,6 +2632,27 @@ impl Function {
     #[must_use]
     pub fn written_name(&self, var_nr: u16) -> &str {
         without_binding_number(self.name(var_nr))
+    }
+
+    /// [`Self::written_name`], and for the result of a `par` loop the name its clause gives it:
+    /// the loop's local is `_r_par1` where the author wrote `par(r = …)`.  For a message only.
+    #[must_use]
+    pub fn shown_name(&self, var_nr: u16) -> &str {
+        let name = self.written_name(var_nr);
+        // Asked of the KIND: the row stands for the author's name, so it counts as named by them.
+        if self
+            .variables
+            .get(var_nr as usize)
+            .is_none_or(|v| v.kind == NameKind::Written)
+        {
+            return name;
+        }
+        name.strip_prefix('_')
+            .and_then(|rest| rest.rsplit_once("_par"))
+            .filter(|(written, nr)| {
+                !written.is_empty() && !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit())
+            })
+            .map_or(name, |(written, _)| written)
     }
 
     /// Move `var_nr`, which has a scope already, to `scope` — for a pass that hoists the
@@ -4051,6 +4157,19 @@ impl Function {
         }
     }
 
+    /// The local that holds the vector a slice reads out of a call, named for its SITE as
+    /// [`Self::site_temp`] names a temp.  `slice#source1` starts with no `_`: it stands for a
+    /// local the program could have written (`v = made(); v[0..2]`), and owns as one does.
+    pub fn slice_source(&mut self, site: (u32, u32), tp: &Type, lexer: &mut Lexer) -> u16 {
+        const FAMILY: &str = "slice#source";
+        let count = self.subject_sites.keys().filter(|k| k.0 == FAMILY).count() as u16;
+        let nr = *self
+            .subject_sites
+            .entry((FAMILY, site.0, site.1))
+            .or_insert(count + 1);
+        self.add_variable(VarName::written(&format!("{FAMILY}{nr}")), tp, lexer)
+    }
+
     /// loft#2326 — `v` is a match capture pass 1 bound at `Unknown` (its subject's enum not
     /// declared yet); pass 2 types it by its field ([`Self::unique`]).
     pub fn mark_blind_capture(&mut self, v: u16) {
@@ -4429,6 +4548,18 @@ impl Function {
         if matches!(self.tp(var_nr), Type::Optional(_)) {
             self.nullable_text_buffers.insert(var_nr);
         }
+    }
+
+    /// The mark read back from an image, where the buffer's type is already the promoted one.
+    pub(crate) fn restore_nullable_text_buffer(&mut self, var_nr: u16) {
+        self.nullable_text_buffers.insert(var_nr);
+    }
+
+    /// Can `var_nr` hold an absent value: a `τ?`, a link to one, or the return buffer a `text?`
+    /// local is held in, whose own type is a plain `text` (`Function::mark_nullable_text_buffer`)?
+    #[must_use]
+    pub fn may_be_absent(&self, var_nr: u16) -> bool {
+        self.tp(var_nr).link_nullable() || self.is_nullable_text_buffer(var_nr)
     }
 
     /// Record that `??` temp `tmp` may instead deliver the stores `owners` hold — its DEFAULT
@@ -5152,7 +5283,13 @@ impl Function {
     ///
     /// Everything else keeps the general message: for a genuine type change (`sorted<…>`
     /// → `T`) `as` is the right instrument, which is what it was written for.
-    fn reject_retype(&self, var_nr: u16, type_def: &Type, data: &Data, lexer: &mut Lexer) {
+    pub(crate) fn reject_retype(
+        &self,
+        var_nr: u16,
+        type_def: &Type,
+        data: &Data,
+        lexer: &mut Lexer,
+    ) {
         let var_tp = &self.variables[var_nr as usize].type_def;
         // `Never` is the POISON an already-reported expression leaves behind, not
         // a type the author wrote — there is no source spelling for it, so "cannot change
@@ -5219,6 +5356,18 @@ impl Function {
             );
             return;
         }
+        let cure = data.fewer_parameters_cure(type_def, var_tp);
+        if !cure.is_empty() {
+            diagnostic!(
+                lexer,
+                Level::Error,
+                "Variable '{}' cannot change type from {} to {}{cure}",
+                self.name(var_nr),
+                data.written_type_name(var_tp),
+                data.written_type_name(type_def)
+            );
+            return;
+        }
         diagnostic!(
             lexer,
             Level::Error,
@@ -5237,6 +5386,16 @@ impl Function {
         self.variables[var_nr as usize].argument = true;
         self.variables[var_nr as usize].defined = true;
         self.variables[var_nr as usize].stack_allocated = true;
+    }
+
+    /// No variable is a parameter: what a function made of a part of this one's body starts from.
+    pub fn no_arguments(&mut self) {
+        for v in &mut self.variables {
+            if v.argument {
+                v.argument = false;
+                v.stack_allocated = false;
+            }
+        }
     }
 
     /// @PLN104 — renumber a FRAME variable `from` → `to` through every variable's
@@ -5290,6 +5449,27 @@ impl Function {
             .collect();
         swap_map_indices(&mut self.rebind_orig, a, b);
         swap_map_indices(&mut self.owner_witness, a, b);
+    }
+
+    /// Give variable `v` a new number at the end of the table and answer it.  Its old number
+    /// goes to a variable nothing names ([`MOVED_LABEL`]), which no backend writes.  The
+    /// CALLER renumbers the IR and the types' deps (`Parser::past_arguments`).
+    pub fn move_to_end(&mut self, v: u16, lexer: &mut Lexer) -> u16 {
+        let name = format!("{MOVED_LABEL}{}", self.count());
+        let new = self.new_var(VarName::made(&name), &Type::Boolean, lexer);
+        self.swap_variables(v, new);
+        for c in &mut self.work_claims {
+            if *c == v {
+                *c = new;
+            }
+        }
+        new
+    }
+
+    /// Is `v` the number a variable moved away from ([`Self::move_to_end`])?
+    #[must_use]
+    pub fn is_moved_from(&self, v: u16) -> bool {
+        self.made(v) && self.label(v).starts_with(MOVED_LABEL)
     }
 
     /// Drop a var from the argument set — used to retire the
@@ -6468,6 +6648,18 @@ impl Function {
         v
     }
 
+    /// [`Function::work_text`] for a text built from what a PLACE of type `place` holds: absent
+    /// where the place may be, and typed so.  A write that is allowed only into a present text
+    /// (`@FR-R-FormatAppend`) reads the type, so a buffer typed plain hid the absent text.
+    #[track_caller]
+    pub fn work_text_of(&mut self, place: &Type, lexer: &mut Lexer) -> u16 {
+        let v = self.work_text(lexer);
+        if place.link_nullable() {
+            self.set_type(v, Type::Optional(Box::new(Type::Text(Deps::none()))));
+        }
+        v
+    }
+
     /// The pass-2-only twin of [`Function::work_text`] — same buffer, own sequence.
     ///
     /// Use it at any mint site that cannot fire on pass 1 (typically one gated
@@ -6910,6 +7102,19 @@ impl Function {
         self.self_dropping_buffers.insert(b);
     }
 
+    /// `@FR-H-Drop` — `v` is the programmer's result variable of a `par` loop under the
+    /// name the lowering gave it, and its loop owns the rows: `v`'s round runs the row's hook, and
+    /// a move out of `v` takes that hook with it, as for any local the programmer wrote.
+    pub fn mark_par_row(&mut self, v: u16) {
+        self.par_rows.insert(v);
+    }
+
+    /// Is `v` a `par` loop's row whose round runs its hook — see [`Self::mark_par_row`]?
+    #[must_use]
+    pub fn is_par_row(&self, v: u16) -> bool {
+        self.par_rows.contains(&v)
+    }
+
     /// Does buffer `b` release through itself — see [`Self::mark_self_dropping_buffer`]?
     #[must_use]
     pub fn is_self_dropping_buffer(&self, b: u16) -> bool {
@@ -7177,14 +7382,15 @@ impl Function {
     /// why `vector` was the control in that issue's own measurements.
     ///
     /// Both facts are required: the PREFIX says which kind of temp this is, and `skip_free`
-    /// confirms the parser marked it as a view rather than an owner.
+    /// confirms the parser marked it as a view rather than an owner.  A capture that has the
+    /// name the program wrote (`Box { h } =>` over a plain struct) is the same binding.
     #[must_use]
     pub fn is_overwritten_view(&self, v: u16) -> bool {
         if !self.is_skip_free(v) {
             return false;
         }
         let n = self.label(v);
-        n.starts_with("_mv_") || n.starts_with("__ncc_")
+        n.starts_with("_mv_") || n.starts_with("__ncc_") || self.pattern_captures.contains(&v)
     }
 
     pub fn is_skip_free(&self, v: u16) -> bool {
@@ -7406,6 +7612,12 @@ impl Function {
         self.variables[v as usize].captured = true;
     }
 
+    /// No closure of this function keeps `v`: the one that does went to another function with a
+    /// part of the body (`scopes::arm_bodies`).
+    pub fn not_captured(&mut self, v: u16) {
+        self.variables[v as usize].captured = false;
+    }
+
     /// `LOFT_TRACE_VARFLAGS=<name>|*` — which line set a variable flag the image carries
     /// (`skip_free`, `value_const`, `inline_ref`, `captured`, `user_named`, `user_appended`,
     /// `copy_bound`): the flags `LOFT_REPORT_STATE` compares.  The function enclosing the
@@ -7542,6 +7754,24 @@ impl Function {
     #[must_use]
     pub fn is_place_temp(&self, v: u16) -> bool {
         self.is_compiler_generated(v) && self.label(v).starts_with("__place_")
+    }
+
+    /// `@FR-B-Ref-Write` — is `v` bound to a PLACE, which a write through `v` must reach: a `&`
+    /// link the author wrote, the temp that carries a place to a `&` parameter, or a hoisted
+    /// write place?  What it is bound to is then never read out of a copy.
+    #[must_use]
+    pub fn names_a_place(&self, v: u16) -> bool {
+        self.is_place_temp(v)
+            || self.is_amp_link(v)
+            || self.is_amp_container_link(v)
+            || self.is_place_argument_link(v)
+            || (!self.is_argument(v) && matches!(self.tp(v).base(), Type::RefVar(_)))
+    }
+
+    /// The temp the parser holds a body's tail value in while the body's releases run.
+    #[must_use]
+    pub fn is_return_tail(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && self.label(v).starts_with("__ret_tail_")
     }
 
     /// `@FR-T-Record` — does tuple variable `v`'s frame slot OWN its `text` members — each the
@@ -7689,6 +7919,30 @@ impl Function {
         }
     }
 
+    /// The locals `code` does not name went with a part of the body to another function
+    /// (`scopes::arm_bodies`), and what the parser marked on them went too: the table keeps their
+    /// numbers alone.
+    pub fn retire_unnamed(&mut self, code: &Value) {
+        let mut named = vec![false; self.variables.len()];
+        code.walk(&mut |n| {
+            if let Some(v) = n.frame_var()
+                && let Some(slot) = named.get_mut(v as usize)
+            {
+                *slot = true;
+            }
+        });
+        for (var, named) in self.variables.iter_mut().zip(named) {
+            if !named && !var.argument {
+                var.user_named = false;
+                var.user_appended = false;
+                var.value_const = false;
+                // (No pass may take it for a local of its type: a closure record nothing here
+                // builds reads as one that borrows its captures.)
+                var.type_def = crate::data::I32.clone();
+            }
+        }
+    }
+
     /// A user identifier names `v` (loft#1834).
     #[track_caller]
     pub fn mark_user_named(&mut self, v: u16) {
@@ -7794,9 +8048,20 @@ impl Function {
                 entry.named.push(n);
             }
         }
+        for d in given.made {
+            if !entry.made.contains(&d) {
+                entry.made.push(d);
+            }
+        }
         entry.binds += 1;
+        entry.opaque |= given.opaque;
         entry.plain |= given.plain;
         entry.unnamed |= given.unnamed;
+    }
+
+    /// Fn local `fn_ref` is handed on by `&`: it may hold any function.
+    pub fn note_linked_fn(&mut self, fn_ref: u16) {
+        self.fn_sources.entry(fn_ref).or_default().opaque = true;
     }
 
     /// What the assignments of `fn_ref` so far may have given it.
@@ -7818,6 +8083,60 @@ impl Function {
         self.fn_sources.insert(name, first.unwrap_or_default());
         if !self.first_closures.contains(&(fn_ref, name)) {
             self.first_closures.push((fn_ref, name));
+        }
+    }
+
+    /// loft#3007, `@FR-L-CapOne` — the locals of this frame that hold the values local `v` names a
+    /// place in: `o` for `q = &o.i`, and `o` and `p` for `q = if c { o.i } else { p.i }` where the
+    /// place owns a droppable.  None for a value of its own, which a plain bind of anything that can
+    /// be copied is (`@FR-B-Copy`); `droppable` says what cannot.  A parameter's value is the
+    /// caller's, and a hidden local is no name a lambda can capture, so it is walked through: a
+    /// loop variable reads the walked vector through the loop's own name for it, and the value is
+    /// the one that name holds (loft#3055, `Parser::name_loop_source`).
+    pub fn viewed_values(&self, v: u16, droppable: &dyn Fn(&Type) -> bool, out: &mut Vec<u16>) {
+        let named = |v: u16| -> Vec<u16> {
+            // A loop variable over records is a place in the walked vector whatever it holds.
+            let walks = self.was_loop_var(v) && matches!(self.tp(v).base(), Type::Reference(..));
+            if !self.is_amp_link(v)
+                && !self.is_amp_container_link(v)
+                && !walks
+                && !droppable(self.tp(v))
+            {
+                return Vec::new();
+            }
+            let mut deps = Vec::new();
+            let mut hidden = self.tp(v).depend();
+            let mut at = 0;
+            while let Some(&r) = hidden.get(at) {
+                at += 1;
+                if r == v || r >= self.count() || self.is_argument(r) {
+                    continue;
+                }
+                if self.label(r).starts_with('_') {
+                    // The loop's own name for what it walks: the value is what that one names.
+                    for d in self.tp(r).depend() {
+                        if !hidden.contains(&d) {
+                            hidden.push(d);
+                        }
+                    }
+                } else if !matches!(self.tp(r).base(), Type::Function(..)) {
+                    deps.push(r);
+                }
+            }
+            deps
+        };
+        let mut seen = vec![v];
+        let mut work = named(v);
+        while let Some(r) = work.pop() {
+            if seen.contains(&r) {
+                continue;
+            }
+            seen.push(r);
+            let through = named(r);
+            if through.is_empty() && !out.contains(&r) {
+                out.push(r);
+            }
+            work.extend(through);
         }
     }
 
@@ -8073,6 +8392,7 @@ impl Function {
         }
     }
 
+    #[track_caller]
     pub fn set_type(&mut self, var_nr: u16, tp: Type) {
         self.trace_type_change(var_nr, &tp, "set_type");
         self.variables[var_nr as usize].type_def = tp;

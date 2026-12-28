@@ -1,4 +1,4 @@
-[library]
+[package]
 name = "duckdb"
 version = "0.0.1"
 

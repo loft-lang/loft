@@ -100,7 +100,7 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 
 | Function | Description |
 |----------|-------------|
-| `seek(self: File, pos: integer) -> boolean` | Moves the read/write position to `pos` bytes from the start — random access into a binary file. `false` (a no-op) for a directory, an absent file, a negative `pos`, or a file this process has not read from or written to yet (the OS handle opens on first I/O). Seeking PAST the end is allowed: a following write extends the file. Operator form: `f#after = pos`. |
+| `seek(self: File, pos: integer) -> boolean` | Moves the read/write position to `pos` bytes from the start — random access into a binary file. `false` (a no-op) for a directory, an absent file, or a negative `pos`. Before the first read or write the position is remembered and applies to it. Seeking PAST the end is allowed: a following write extends the file. Operator form: `f#after = pos`. |
 | `position(self: File) -> integer` | The byte offset the next read or write will land at — the read side of `seek`. Operator form: `f#after`. Distinct from `f#offset`, which is where the LAST read *started*: after one `f#read as i32` on a fresh file, `position` is 4 and `f#offset` is 0. **Null** for a file this process has not opened yet (0 is a real position, so it cannot also mean "no position"). |
 
 **Binary attribute operators on `f: File`:**
@@ -110,25 +110,25 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 | `f += value` | Writes `value` at the width of its declared type — `i32`/`u32` → 4B, `u8` → 1B, `u16` → 2B, range-constrained `integer limit(0,255)` → 1B, bare `integer` (i64 storage) → 8B, `single` → 4B, `float` → 8B, `text` → raw UTF-8 bytes, `vector<T>` → each element at its declared width. |
 | `f#read as T` | **Preferred** — reads `T`'s natural byte width and returns a value of type `T`. `as i32` reads 4B, `as u8` reads 1B, `as u16` reads 2B, `as integer` reads 8B. |
 | `s.field = f#read` | **LHS-inferred** — width comes from `s.field`'s declared type; symmetric with `f += s.field`. No `as T` needed. |
-| `f#read(n) as T` | Legacy explicit form — reads exactly `n` bytes and interprets as `T`. **Null** when the file holds fewer than `n` bytes past the position, or when `n` is less than `T`'s storage width; the position does not move then. |
+| `f#read(n) as T` | Explicit form — reads exactly `n` bytes and interprets as `T`. For a number type a constant `n` must be `T`'s own size (`read-size-not-type-size`); skip bytes with `f#after += k`. **Null** when the file holds fewer than `n` bytes past the position, or when a computed `n` is less than `T`'s storage width; the position does not move then. |
 | `f#read(n) as text` | Reads exactly `n` bytes (or fewer at EOF) as a UTF-8 string. The `(n)` is REQUIRED for text — variable-width types have no inferable count. |
 | `f#size` | The file size in bytes as `integer`, as it was when the handle was opened — a handle's own `+=` writes are not counted until the file is reopened (both backends; `tests/reference/skill-files.loft`). |
-| `f#offset` | Returns the byte offset where the last read started (the `current` field). `f#index` is a loop's word, refused on a File that is not one. |
+| `f#offset` | Returns the byte offset where the last read started (the `current` field). It cannot be set: move the position with `f#after = pos`. `f#index` is a loop's word, refused on a File that is not one. |
 | `f#after` | Returns the current byte position (after last read). `f#next` is refused, naming it. |
-| `f#after = pos` | Seeks the file to `pos` (integer). Only works after the file has been opened by a prior read or write. |
+| `f#after = pos` | Seeks the file to `pos` (integer), also before the first read or write. |
 | `f#exists` | Returns `true` if the file or directory exists (format ≠ `Format.NotExists`). |
-| `f#format` | Reads the `Format` enum value of `f`.  **Avoid on binary files** — accessing `.format` on a file with unrecognized magic panics in `src/database/io.rs:276`.  Use `exists(path)` instead for existence checks. |
+| `f#format` | Reads the `Format` enum value of `f`: `TextFile` for any ordinary file until the program sets another, `Directory` for a directory, `NotExists` for a missing path. |
 | `f#format = Format.X` | Sets the format of `f`. |
 
 **Notes:**
 - `f += "text"` writes raw UTF-8 bytes; supported for TextFile, LittleEndian, and BigEndian modes.
 - A `File` is one handle for reading and writing, whichever came first: a write after a read lands at the read's position (`f#after`), and a read after a write starts after what was written.
 - For new files (format=NotExists), `f += value` defaults to TextFile mode and creates the file.  An EXISTING file is opened without truncation, so `f += value` appends after its last byte; `delete(path)` or `f.set_file_size(0)` first to start over.
-- `f#after = pos` (and the `seek` method above) is a no-op if called before the first read or write — the OS file handle does not exist until first I/O. Always perform a read or write before seeking. `seek` returns `false` in that case; the operator form reports nothing, which is why the method is the better choice when the position matters.
+- `f#after = pos` and `seek` may come before the first read or write, which then starts there.  A negative `pos` changes nothing; `seek` answers `false` for it, the operator form reports nothing.
 
-#### Struct and vector binary round-trip (@PLN47 — shipped 2026-07-09)
+#### Struct and vector binary round-trip
 
-`f += my_struct` and `s = f#read as MyStruct` now round-trip for any
+`f += my_struct` and `s = f#read as MyStruct` round-trip for any
 struct whose fields are all fixed-width scalars (integer, float, single,
 boolean, character, i8/u8/i16/u16/i32/u32).  Nested plain structs (a
 struct field of struct type) also round-trip.  The record is allocated
@@ -161,18 +161,7 @@ prefix.  Callers that manage their own length tracking (e.g. GLB chunks
 with the count in the outer header) continue to use this form and read
 with `f#read(N) as text` / `f#read(N) as vector<T>`.
 
-**Retained caveat (@P293)**: `u32`/`i32` values ≥ 2³¹ round-trip via
-raw bytes but read back as negative i64 in loft expressions.
-
-**Known limitation**: `q = f#read as Struct` leaks one record per read.
-This is a pre-existing general loft ownership bug — `x = { …; struct_temp }`
-leaks the temp store even with no file I/O (function returns and direct
-struct literals are clean; only the inline-block-returning-a-struct form
-leaks).  Tracked separately as an ownership-model issue.
-
-Test harness: `tests/binary_io_matrix.rs` (32 cross-mode cells,
-`#[ignore]`, run with
-`cargo test --release --test binary_io_matrix -- --ignored`).
+Guard: `tests/binary_io_matrix.rs`, on both backends.
 
 ### Directories
 
@@ -203,7 +192,7 @@ validation, returning `Other` on refused paths and `NotFound` when the path is a
 | `exists(path: text) -> boolean` | Returns `true` if the path exists. |
 | `exists(self: const File) -> boolean` | Method form: `f.exists()` or `exists(f)`. |
 | `delete(path: text) -> FileResult` | Removes a file. |
-| `move(from: text, to: text) -> FileResult` | Renames or relocates a file. |
+| `move(from: text, to: text, over: boolean = false) -> FileResult` | Renames or relocates a file. An existing destination is refused with `Other`; `over: true` replaces an existing file in one step, so a stop leaves the old contents or the new ones. A directory is not replaced and replaces nothing. To save safely, write a file beside the old one, then move it over. |
 | `mkdir(path: text) -> FileResult` | Creates a single directory level. |
 | `mkdir_all(path: text) -> FileResult` | Creates a directory and all missing parents. |
 | `rmdir(path: text) -> FileResult` | Removes an EMPTY directory; `NotEmpty` when it still holds entries. A recursive removal is the caller's walk — `list_dir`, `delete`, then `rmdir` deepest-first. |
@@ -226,7 +215,7 @@ records the layout they were written under.  `store_persist_copy` writes one and
 
 | Function | Description |
 |----------|-------------|
-| `store_persist_copy(r: reference, path: text) -> boolean` | Writes an image of `r` and leaves the live collection where it is — nothing moves, so every reference stays valid, and writes after the call do not reach the file.  The image is REBUILT, each record in its collection's own order (key order for a `trie`), which is what makes a paged prefix query cheap: 4.9 requests / 0.32 MB against 19.9 / 1.28 MB for the store's bytes as they stood, on a 74,692-word vocabulary.  Sized to its content.  A `reference<T>` to a record in the same collection names the same record in the image; one into another store cannot be carried, and the call answers `false`, as it does on an I/O error. @PLN134 |
+| `store_persist_copy(r: reference, path: text) -> boolean` | Writes an image of `r` and leaves the live collection where it is — nothing moves, so every reference stays valid, and writes after the call do not reach the file.  The image is REBUILT, each record in its collection's own order (key order for a `trie`), which is what makes a paged prefix query cheap: 4.9 requests / 0.32 MB against 19.9 / 1.28 MB for the store's bytes as they stood, on a 74,692-word vocabulary.  Sized to its content.  A `reference<T>` to a record in the same collection names the same record in the image; one into another store, or to a struct kept inside another one (`g.at = r.pos`; point at `r` instead) cannot be carried: the call answers `false` and writes nothing, as it does on an I/O error. @PLN134 |
 | `store_load(r: reference, path: text) -> boolean` | Copies the image at `path` into the empty collection `r`; works on every backend, wasm included.  A file whose `.dschema` records an older layout is converted in memory — every added field takes its default, which may read the record through `$` — and the file is left as it is.  Before it adopts the file it walks the record numbers and lengths inside it (the walk `store_verify` runs), so a crafted, corrupt or edited file is refused, never read outside its own data; a `.guard` beside it that does not match is reported on stderr and the file read.  Returns `false` on a missing, truncated, wrong-format or unsound file and on a change the conversion cannot carry (the reason on stderr). |
 | `store_load_url(r: reference, url: text, sha256: text, schema_sha256: text = "") -> boolean` | Fetches a whole store image over `http(s)://` or `file://`, verifies its SHA-256 against `sha256` (and `.dschema` against `schema_sha256` when given) before loading into `r`; returns `false` on any fetch, hash, or layout failure. |
 | `store_load_url_trusted(r: reference, url: text) -> boolean` | Loads a whole store image over `http(s)://` or `file://` from a trusted origin without a SHA-256 pin, still validating structure and `.dschema` layout. |

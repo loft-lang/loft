@@ -171,6 +171,132 @@ fn a_name_that_is_not_text_is_listed_and_never_reached() {
     let _ = fa::remove_file(&program);
 }
 
+/// `@FR-Path-Utf8` — an argument, a variable and a directory name arrive as they were given, on both
+/// backends: characters the machine's code page lacks, a quote, a backslash at the end, `*`, and an
+/// argument that is empty.  A compiled program on Windows read them in the code page, so `\u{65E5}`
+/// was `?`, and a file beside a program in such a directory was not found.
+/// @falsified-at e7f78b3ecb (`arg ??` on Windows; elsewhere the test holds what was right)
+#[test]
+fn text_outside_the_code_page_reaches_a_program_whole() {
+    let name = "\u{65E5}\u{672C} \u{E9}\u{1F600}";
+    let dir = std::env::temp_dir().join(format!("loft_wide_{}_{name}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch dir");
+    let source = "fn main() {\n  for a in arguments() { println(\"arg <{a}>\"); }\n  \
+                  v = env_variable(\"LOFT_TEST_WIDE\"); println(\"var {v}\");\n  \
+                  for e in env_variables() { if e.name == \"LOFT_TEST_WIDE\" { println(\"in the list {e.value}\"); } }\n  \
+                  println(\"beside {file(\"beside.txt\").content()}\");\n  \
+                  d = directory().replace(\"\\\\\", \"/\").split('/'); println(\"in {d[len(d) - 1]}\");\n}\n";
+    let program = dir.join("a.loft");
+    fa::write(&program, source).expect("program");
+    fa::write(dir.join("beside.txt"), "found").expect("the file beside it");
+    let args = [
+        name,
+        "a \"b\" c",
+        "back\\",
+        "in side\\",
+        "*.loft",
+        "",
+        "x\ty",
+    ];
+    let mut want = String::new();
+    for a in args {
+        want += &format!("arg <{a}>\n");
+    }
+    let last = fa::file_name(&dir).expect("a name");
+    want += &format!("var {name}\nin the list {name}\nbeside found\nin {last}\n");
+    for backend in ["--interpret", "--native"] {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .env("LOFT_TEST_WIDE", name)
+            .env("LOFT_TIMEOUT", "240")
+            .arg(backend)
+            .arg(&program)
+            .args(args)
+            .output()
+            .expect("run loft");
+        assert_eq!(
+            (out.status.code(), String::from_utf8_lossy(&out.stdout)),
+            (Some(0), want.as_str().into()),
+            "{backend}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-Path-Utf8` — what the host gives a program as text (an argument, an environment
+/// variable, the working directory) shows U+FFFD for bytes that are none, the same on both
+/// backends, and an argument loft itself reads is refused by name with the usage code.  Neither
+/// is a panic: `std::env::args` and an `unwrap` on the working directory were.
+/// @falsified-at caea887418 (a panic, an empty argument, a null variable)
+#[test]
+fn an_argument_that_is_not_text_is_shown_or_refused() {
+    let dir = std::env::temp_dir().join(format!("loft_arg_not_text_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch dir");
+    let source = "fn main() {\n  for a in arguments() { println(\"arg {a}\"); }\n  \
+                  v = env_variable(\"LOFT_TEST_NOT_TEXT\"); println(\"var {v}\");\n  \
+                  for e in env_variables() { if e.name == \"LOFT_TEST_NOT_TEXT\" { println(\"in the list {e.value}\"); } }\n  \
+                  d = directory().replace(\"\\\\\", \"/\").split('/'); println(\"in {d[len(d) - 1]}\");\n}\n";
+    let program = dir.join("a.loft");
+    fa::write(&program, source).expect("program");
+    let bad = loft::platform::name_that_is_not_text("n", ".loft");
+    // macOS holds only valid UTF-8 names: there the program runs beside its file.
+    let odd = dir.join(&bad);
+    let odd_holds = fa::create_dir(&odd).is_ok();
+    let cwd = if odd_holds { &odd } else { &dir };
+    let shown = "n\u{FFFD}.loft";
+    // A program runs in the directory of its file, wherever it was started from.
+    let last = format!("loft_arg_not_text_{}", std::process::id());
+    let want = format!("arg {shown}\narg b\nvar {shown}\nin the list {shown}\nin {last}\n");
+    let run = |cwd: &std::path::Path, args: &[&std::ffi::OsStr]| {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .current_dir(cwd)
+            .env("LOFT_TEST_NOT_TEXT", &bad)
+            .env("LOFT_TIMEOUT", "240")
+            .args(args)
+            .output()
+            .expect("run loft");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for backend in ["--interpret", "--native"] {
+        let (code, out, err) = run(
+            cwd,
+            &[backend.as_ref(), program.as_os_str(), &bad, "b".as_ref()],
+        );
+        assert_eq!((code, &out), (Some(0), &want), "{backend}\n{err}");
+    }
+    let refused = "is not valid UTF-8, so loft cannot name it";
+    for args in [
+        vec![bad.as_os_str()],
+        vec!["test".as_ref(), bad.as_os_str()],
+        vec!["--lib".as_ref(), bad.as_os_str(), "a.loft".as_ref()],
+        vec!["a.loft".as_ref(), "--lib".as_ref(), bad.as_os_str()],
+    ] {
+        let (code, out, err) = run(&dir, &args);
+        assert!(
+            code == Some(2) && out.is_empty() && err.contains(refused),
+            "{args:?}: {code:?}\n{out}\n{err}"
+        );
+    }
+    if odd_holds {
+        fa::write(odd.join("a.loft"), source).expect("program in the odd directory");
+        for args in [["--interpret", "a.loft"], ["test", "."]] {
+            let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+            let (code, out, err) = run(&odd, &args);
+            assert!(
+                code == Some(2) && out.is_empty() && err.contains(refused),
+                "standing in it, {args:?}: {code:?}\n{out}\n{err}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN184 P7 — P0's tree-stop cell written as a loft program: the program `start()`s a
 /// child (`loft` running [`INNER`]) whose own `run()` started the grandchild, then `stop()`s
 /// it.  The grandchild is this binary as `beat_role`, beating into a file; the test watches

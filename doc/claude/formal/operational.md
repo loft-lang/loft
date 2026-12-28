@@ -458,7 +458,7 @@ parenthesisation — the one place they are not interchangeable by eye:
 a = 10;  b = 0;
 a / b ?? 0      // 0     — `??` is LOOSEST, so it discharges the division
 (a / b)?        // 0     — same, parenthesised
-a / b?          // null  — `?` is TIGHTEST: this is `a / (b?)`, and the DIVISION is undischarged
+a / b?          // refused — `?` is TIGHTEST: this is `a / (b?)`, a divisor of 0 (types.md `(N-Default-Div)`)
 ```
 
 ### Observability — a dropped write is reported where it is UNGUARDED
@@ -563,6 +563,18 @@ into the place, as `=` does there. Oracles:
 `loft-suite/rules/operational/E-Asgn-Compound/1819-a-compound-assignment-computes-its-operator-on-both-operand-types.loft`,
 `loft-suite/rules/operational/E-Asgn-Compound/1819b-a-compound-result-the-place-cannot-hold-is-refused.loft`.
 
+**A right side whose body shows a write of the place is refused (@C215)**, with the way out in
+the message: take the value first (`x = f(o); o.n += x;`).  The written-out `place = place op e`
+is the same statement and is refused with it; `place = e op place` reads the place after `e` and
+is not.  Shown is an assignment or a list operation inside `e`; a call of the same file whose
+body writes the same field or the whole record, or hands it to a call that changes anything of
+it; and a call of another file that changes anything of what it is handed, whose body a file
+built alone does not read.  A write no body shows — through a function value, or through two
+names of one record — is not refused, and such a line answers by the steps above for a number
+and a text, while a list keeps both additions.  Oracles:
+`loft-suite/rules/operational/E-Asgn-Compound/a-right-side-that-changes-the-place-it-is-added-to-is-refused.loft`,
+`loft-suite/rules/operational/E-Asgn-Compound/a-right-side-that-leaves-its-place-alone-is-added.loft`.
+
 ### Compound assignment through a discharge — the `?` is on the READ
 
 ```
@@ -575,6 +587,11 @@ into the place, as `=` does there. Oracles:
                       place is null.  The write lands in `place`.
                       `place? = e` therefore means `place = e` — a plain assignment has
                       no read to discharge.
+                      ⟨place! op= e, σ⟩  →  halt "place is null"      when σ(place) = null
+                                         →  ⟨place op= e, σ⟩        otherwise
+                      — the `!` says the value is there (N-Present), so an absent place
+                      halts as reading `place!` does, BEFORE `e` runs, for every type a
+                      place has.  `place! = e` reads nothing and is `place = e`.
                       An explicit `(a ?? d)` names two values and no place; it takes no
                       assignment at all.  ENFORCED at the assignment dispatcher, above
                       `assign_var_nr` — reached any later, a `text` target is an ICE
@@ -594,6 +611,7 @@ binds, never off the spelling the author wrote. `w[idx()]? += 1` therefore calls
 **once**, and the discharge and the operation land on the element that one call named; read
 off the original spelling instead it calls twice and reads one element while writing the
 next, which is the corruption the once-only rule exists to prevent.
+`x! += 3` halts on a null `x`, a collection included, and is `x += 3` otherwise.
 [DESIGN_DECISIONS.md @C92](../DESIGN_DECISIONS.md), [types.md (N-Default)](types.md);
 verified both backends — `loft-suite/attic/scripts/1205-a-discharged-place-writes-through-to-its-place.loft`.
 

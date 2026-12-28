@@ -86,15 +86,15 @@ fn main() {
   // starting from a specific position.
   result = "";
   positions = [];
-  nexts = [];
+  ends = [];
   for c in "Hi 😊!" {
     positions += [c#index];
-    nexts += [c#after];
+    ends += [c#after];
     if c#index >= 3 { result += c; }
   }
   assert(result == "😊!", "Character iteration was {result}");
   assert("{positions}" == "[0,1,2,3,7]", "Character positions was {positions}");
-  assert("{nexts}" == "[1,2,3,7,8]", "Character nexts was {nexts}");
+  assert("{ends}" == "[1,2,3,7,8]", "Character ends was {ends}");
   // ## Searching inside text
   // These built-in functions answer common "does this text contain…?" questions.
   // 'starts_with' and 'ends_with' check the boundaries.

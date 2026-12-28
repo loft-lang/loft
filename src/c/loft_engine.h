@@ -400,6 +400,8 @@ static int loft_eh_admits(loft_cx *cx, const char *head, size_t n) {
     const char *want = loft_eh_debug_token(cx);
     if (!want) return 0;
     size_t wn = strlen(want);
+    const char *nl = (const char *) memchr(head, '\n', n);
+    if (nl) n = (size_t) (nl - head);
     const char *sp = (const char *) memchr(head, ' ', n);
     if (!sp) return 0;
     const char *t = sp + 1, *end = head + n;
@@ -899,6 +901,31 @@ static int loft_eh_debug_dispatch(loft_cx *cx, const char *cmd, size_t n, loft_t
     return 1;
 }
 
+/* The live tier of a program that is interpreted by the loft built on this runtime: the commands only
+ * the running interpreter can answer wait here, each as `<cid> <command>` and a line end, until it takes
+ * them between two operators.  Armed by the interpreter; nothing else reads it. */
+LOFT_STATE int loft_eh_live LOFT_INIT(0);
+LOFT_STATE loft_text loft_eh_live_asked LOFT_INIT({ 0, 0, 0 });
+
+/* 1 where the interpreter answers `cmd`, which waits for it then.  An `apply` is answered at once as
+ * well: what it brings is told by the program's own output. */
+static int loft_eh_live_take(loft_cx *cx, int64_t cid, const char *cmd, size_t n) {
+    static const char *const own[] = { "bp", "flip", "eval", "resume", "reload", "apply" };
+    if (!loft_eh_live) return 0;
+    const char *sp = (const char *) memchr(cmd, ' ', n);
+    size_t vl = sp ? (size_t) (sp - cmd) : n;
+    for (size_t i = 0; i < sizeof own / sizeof *own; i++) {
+        if (strlen(own[i]) != vl || memcmp(cmd, own[i], vl) != 0 || memchr(cmd, '\n', n)) continue;
+        char head[32];
+        snprintf(head, sizeof head, "%lld ", (long long) cid);
+        loft_push_cstr(cx, &loft_eh_live_asked, head);
+        loft_push(cx, &loft_eh_live_asked, cmd, n);
+        loft_push(cx, &loft_eh_live_asked, "\n", 1);
+        return i < 5;
+    }
+    return 0;
+}
+
 static void loft_eh_trim(loft_cx *cx, const char **p, size_t *n) {
     while (*n && isspace((unsigned char) **p)) { (*p)++; (*n)--; }
     while (*n && isspace((unsigned char) (*p)[*n - 1])) (*n)--;
@@ -1055,6 +1082,7 @@ static void loft_ehk_debug(loft_cx *cx, size_t cid, const char *cmd, size_t n) {
         free(r.p);
         return;
     }
+    if (loft_eh_live_take(cx, (int64_t) cid, cmd, n)) return;
     if (loft_eh_debug_dispatch(cx, cmd, n, &r)) loft_ehk_deliver(cx, cid, r.p, r.len, 0);
     free(r.p);
     if (loft_eh_quit) {
@@ -1490,7 +1518,7 @@ static void loft_ehc_pump_ctl(loft_cx *cx) {
                 size_t n = msg.len - 3;
                 loft_eh_trim(cx, &cmd, &n);
                 loft_text r = { 0, 0, 0 };
-                if (loft_eh_debug_dispatch(cx, cmd, n, &r)) loft_eh_write_frame(cx, loft_ehc.ctl_conns[i], 1, r.p, r.len, 0);
+                if (!loft_eh_live_take(cx, (int64_t) i, cmd, n) && loft_eh_debug_dispatch(cx, cmd, n, &r)) loft_eh_write_frame(cx, loft_ehc.ctl_conns[i], 1, r.p, r.len, 0);
                 free(r.p);
                 if (loft_eh_quit) {
                     fflush(0);
@@ -2007,7 +2035,7 @@ static uint8_t loft_swap_world(loft_cx *cx, loft_ref w, const loft_sidecar *sc, 
         return 0;
     }
 #ifdef LOFT_UPGRADE
-    loft_ref parsed = loft_record_from_text(cx, loft_up_ptypes(cx), loft_lit(cx, json, n), kt);
+    loft_ref parsed = loft_record_from_text(cx, loft_up_ptypes(cx), loft_lit(cx, json, n), kt, 0);
     free(json);
     if (parsed.store_nr != 0xFFFF) loft_copy_record(cx, loft_T, kt, parsed, w, 1);
     fprintf(stderr, "loft-swap: world restored from %s\n", snap);
@@ -2467,6 +2495,22 @@ static loft_text loft_kernel_rebuild_artifact(loft_cx *cx) {
     if (loft_rb.state == 2 && loft_rb.artifact) loft_push_cstr(cx, &t, loft_rb.artifact);
     return t;
 }
+/* `debug_send` / `debug_pump`: the interpreter's answer to the peer that asked, on whichever role is up;
+ * and the sockets served for a moment while the program stands still: what is not a command waits for it. */
+static void loft_eh_live_send(loft_cx *cx, int64_t cid, const char *msg, size_t n) {
+#if defined(LOFT_SOCKETS)
+    if (cid < 0) return;
+    if (loft_ehk.up) loft_ehk_deliver(cx, (size_t) cid, msg, n, 0);
+    else if (loft_ehc.up && (size_t) cid < loft_ehc.nctl && loft_ehc.ctl_conns[cid] >= 0)
+        loft_eh_write_frame(cx, loft_ehc.ctl_conns[cid], 1, msg, n, 0);
+#endif
+}
+static void loft_eh_live_pump(loft_cx *cx) {
+    if (loft_ehk.up) loft_kernel_pump(cx);
+    if (loft_ehc.up) loft_kernel_client_pump(cx);
+    loft_eh_sleep_us(cx, 2000);
+}
+
 /* `live_flip`: no live tier to flip a function into. */
 static uint8_t loft_live_flip(loft_cx *cx, loft_str name, uint8_t on) {
     (void) name;

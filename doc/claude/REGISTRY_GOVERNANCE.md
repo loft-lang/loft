@@ -10,12 +10,7 @@ Procedures for adding third-party libraries to the package registry and for resp
 Procedures for adding third-party libraries to the central Loft package registry
 and for responding when problems are discovered in listed packages.
 
-> **What shipped**: the registry is the signed `index.json` in `loft-lang/registry`, and a
-> yank sets the version's `yanked` field ([LIBRARY_PUBLISH.md § 5b](LIBRARY_PUBLISH.md)).
-> The procedures below were written for the earlier `registry.txt` design; their roles and
-> rules still hold, and where they name `registry.txt`, read `index.json`.
-
-The registry is a plain text file (`registry.txt`) maintained in a GitHub
+The registry is one signed file, `index.json`, maintained in a GitHub
 repository.  It starts as a personal repository (`loft-lang/registry`)
 and can migrate to a shared GitHub organisation (`loft-lang/registry` or
 similar) when the community grows to the point where one person cannot handle
@@ -28,7 +23,7 @@ may add entries and what happens when an entry must be restricted or removed.
 ## Contents
 - [Principles](#principles)
 - [Shared Registry Hosting](#shared-registry-hosting)
-- [Registry Format — Extended Fields](#registry-format--extended-fields)
+- [The status of a release](#the-status-of-a-release)
 - [Submission Requirements](#submission-requirements)
 - [Review Checklist](#review-checklist)
 - [Approval Workflow](#approval-workflow)
@@ -46,7 +41,7 @@ may add entries and what happens when an entry must be restricted or removed.
 
 1. **Source-visible** — every registered package must have a publicly readable
    source repository.  Binary-only packages are not accepted.
-2. **Fast to restrict** — yanking a package is a one-line edit to `registry.txt`
+2. **Fast to restrict** — yanking a package is a one-line edit to `index.json`
    and takes effect immediately for new installs.  Security response must not
    be slowed by process.
 3. **Proportionate** — minor bugs do not trigger yanks.  The response matches
@@ -67,7 +62,7 @@ may add entries and what happens when an entry must be restricted or removed.
 
 The registry begins as a personal repository owned by the project author
 (`loft-lang/registry`).  One person handles all submissions, yanks, and
-deprecations.  The compiled-in `source:` URL in the interpreter points here.
+deprecations.  The compiled-in address of the index points here.
 
 This model works for a small package ecosystem.  When the submission queue
 regularly takes more than one person can process within the response windows,
@@ -76,17 +71,15 @@ it is time to migrate to the team model.
 ### Team model — GitHub organisation
 
 Create a GitHub organisation (e.g. `loft-lang`) and transfer the repository
-to `loft-lang/registry`.  Update the compiled-in `source:` URL in
-`src/registry.rs` and the official registry file header at the same time.
-Users who run `loft registry sync` will pick up the new URL on their next sync;
-no interpreter release is required.
+to `loft-lang/registry`.  Update the compiled-in address (`DEFAULT_REGISTRY_URL` in
+`src/registry_index.rs`) in the next loft release.
 
 #### Roles
 
 | Role | Count | Permissions |
 |------|-------|-------------|
 | **Admin** | 1–2 | Add/remove Maintainers; change branch protection; modify this governance document |
-| **Maintainer** | 2–5 | Approve submissions; yank/deprecate entries; merge PRs to `registry.txt` |
+| **Maintainer** | 2–5 | Approve submissions; yank/deprecate entries; merge PRs to `index.json` |
 | **Reviewer** | optional | Review pull requests and issues; no merge permission |
 
 **Reviewer** is an informal role — anyone with a GitHub account can comment on
@@ -172,44 +165,40 @@ initially: it is safer to over-restrict and loosen later than the reverse.
 
 ---
 
-## Registry Format — Extended Fields
+## The status of a release
 
-The base format (`name version url`) is extended with an optional fourth field
-to record governance status:
+`index.json` ([PKG_REGISTRY.md](PKG_REGISTRY.md) has its schema) says of each release of a
+package that it is active, deprecated or yanked:
 
+```json
+"graphics": {
+  "yanked": ["0.1.0"],
+  "versions": {
+    "0.1.0": {"url": "…", "sha256": "…"},
+    "0.2.0": {"url": "…", "sha256": "…", "deprecated": "needs a loft before 2026.12"},
+    "0.3.0": {"url": "…", "sha256": "…"}
+  }
+}
 ```
-# name  version  url  [status[:detail]]
-graphics  0.2.0  https://example.com/graphics-0.2.0.zip
-graphics  0.1.0  https://example.com/graphics-0.1.0.zip  yanked:CVE-2026-001
-opengl    0.1.0  https://example.com/opengl-0.1.0.zip    deprecated:use-graphics
-math      1.0.0  https://example.com/math-1.0.0.zip      yanked:malicious
-```
 
-### Status values
+| Status | How it is written | Meaning |
+|--------|-------------------|---------|
+| Active | nothing | any range may land on it |
+| Deprecated | `"deprecated": "<reason>"` in the version's entry | no range lands on it; a lock or an exact version still names it |
+| Yanked | the version stands in the package's `yanked` list | as deprecated, and `loft registry check` fails for an installed copy |
 
-| Status | Meaning |
-|--------|---------|
-| *(absent)* | Active — installable without warning |
-| `deprecated:<reason>` | Installable but warns; excluded from "latest" selection |
-| `yanked:<reason>` | Not installable; excluded from "latest"; existing installs unaffected |
-
-The `reason` field is a short slug used in diagnostics.  It may reference a
-CVE identifier, a GitHub issue number, or a brief human-readable label.
+A security hole or a wrong answer is described in an advisory (`advisories.json`), which
+`loft audit` and an install read; a yank carries no reason of its own.
 
 ### Installer behaviour
 
-| User action | Active | Deprecated | Yanked |
-|-------------|--------|------------|--------|
-| `install name` (latest) | installs | skipped — next active version is used | skipped |
-| `install name@version` (exact) | installs | installs + warning | fails with reason |
-| Existing install | works | works | works (no change to local files) |
+| User action | Active | Deprecated or yanked |
+|-------------|--------|----------------------|
+| `loft install name`, or a range | installs the newest | skipped: the newest active version is used |
+| `loft install name@version`, or a lock | installs | installs: neither withdraws a release |
+| Existing install | works | works (no change to local files) |
 
-When a deprecated version is the only available version:
-
-```
-warning: graphics 0.1.0 is deprecated (use-graphics).
-  No other version is available.  Installing deprecated version.
-```
+A name or range that only such versions meet is refused, and the message names them.
 
 ---
 
@@ -318,7 +307,7 @@ the team.
 
 After the review period any Maintainer may act:
 
-- **Approves** — adds the entry to `registry.txt` via a pull request, closes
+- **Approves** — adds the entry to `index.json` via a pull request, closes
   the issue with a link to the commit.
 - **Requests changes** — lists specific blockers in the issue.  The author
   addresses them and re-requests review.  The same or a different Maintainer
@@ -410,7 +399,7 @@ suggested severity is taken as input, not as binding.
 ### P0 — Critical
 
 1. **Any single Maintainer** yanks all affected versions immediately — a
-   direct push to `registry.txt` is allowed under branch protection for exactly
+   direct push to `index.json` is allowed under branch protection for exactly
    this case.  No approval from other Maintainers is needed; speed is paramount.
 2. The acting Maintainer posts a team notification (GitHub team mention or email)
    within 1 hour of the yank explaining what was done and why.
@@ -420,14 +409,14 @@ suggested severity is taken as input, not as binding.
    opportunity to release a fixed version before the public issue is opened.
    This window is at most **24 hours**.
 5. If the package was malicious or the author is unresponsive, the package is
-   permanently removed from the registry (all versions yanked with
-   `yanked:malicious` or `yanked:removed`).
+   permanently removed from the registry (all versions yanked, with
+   an advisory that says why).
 6. The public issue references the yank commit and summarises the nature of the
    problem.
 
 ### P1 — High
 
-1. Maintainer marks affected versions `deprecated:<issue-number>` within 48 h.
+1. Maintainer marks affected versions deprecated, naming the issue, within 48 h.
 2. Maintainer notifies the package author via the GitHub issue and, if possible,
    via the source repository's issue tracker.
 3. Author has **14 days** to release a patched version.
@@ -458,37 +447,20 @@ suggested severity is taken as input, not as binding.
 
 ### What yanking does
 
-- The status field for the entry in `registry.txt` changes to `yanked:<reason>`.
-- `loft install name` (latest) skips yanked entries.
-- `loft install name@version` for a yanked version fails with the reason:
-  ```
-  error: graphics 0.1.0 has been yanked (CVE-2026-001).
-    Install a different version or check the project repository for a fix.
-  ```
-- Existing local installations are **not removed**.  Yanking affects new installs only.
-- A yanked entry is never removed from `registry.txt` entirely — the line
-  remains so that users who already have that version can understand why it is
-  flagged.
+- The version is added to the package's `yanked` list.
+- `loft install name` and every range skip it.
+- `loft install name@version` and a lock that names it still install it: projects built
+  against it keep building.  What must not be installed any more gets an advisory.
+- Existing local installations are **not removed**; `loft registry check` reports them.
+- A yanked version is never removed from `index.json`, so users who already have it can
+  see why it is flagged.
 
 ### What deprecation does
 
-- The status field changes to `deprecated:<reason>`.
-- `loft install name` (latest) skips deprecated entries and selects the next
-  active version.  If no active version exists, the deprecated one is installed
-  with a warning.
-- `loft install name@version` installs the deprecated version with a warning:
-  ```
-  warning: graphics 0.1.0 is deprecated (outdated).
-    Consider upgrading to graphics 0.2.0.
-  ```
+- The version's entry gains `"deprecated": "<reason>"`.
+- `loft install name` and every range skip it; an exact version or a lock still installs it.
+- `loft registry check` shows the reason for an installed copy, and does not fail for it.
 - Existing installations are unaffected.
-
-### Permanent removal
-
-In cases of confirmed malicious packages, the entry status is set to
-`yanked:removed` and a note is added to the registry changelog.  The URL field
-is replaced with a placeholder (`-`) so no download is possible even if a user
-edits the status field manually.
 
 ---
 
@@ -518,7 +490,7 @@ Users can check their installed packages against the latest registry at any time
 using two commands (see [PKG_REGISTRY.md](PKG_REGISTRY.md)):
 
 ```sh
-loft registry sync     # pull latest registry.txt from GitHub
+loft registry sync     # fetch the signed index.json
 loft registry check    # compare installed packages against registry
 ```
 
@@ -533,15 +505,16 @@ loft registry sync && loft registry check
 Typical output when a yank is relevant to the user:
 
 ```
-  utils  0.3.0  YANKED  CVE-2026-001 — run: loft install utils
+utils                0.3.0        YANKED      withdrawn by the registry — run: loft install utils
 ```
 
-The staleness warning (registry older than 7 days) reminds users to sync
-regularly without being an error.
+`loft registry list` shows every package with its newest version, what is installed of it, and
+its yanked and deprecated versions.  Both commands read the index as `loft install` does: its
+signature is checked, `--offline` takes the cached copy, and an old copy is told, not refused.
 
 ### How yanks reach users
 
-1. Maintainer edits `registry.txt` — adds `yanked:<reason>` to the affected line.
+1. Maintainer edits `index.json` — adds the version to the package's `yanked` list.
 2. The change is committed and pushed to `loft-lang/registry` on GitHub.
 3. Any user who runs `loft registry sync` gets the updated file immediately.
 4. `loft registry check` then surfaces the yank in the terminal and in CI.
@@ -571,13 +544,13 @@ these are personal commitments; in the team model they are collective ones.
 
 ### Record-keeping (all Maintainers)
 
-- `registry.txt` is kept in a git repository with a public commit history.
+- `index.json` is kept in a git repository with a public commit history.
   Every addition, yank, and deprecation is a traceable commit with the acting
   Maintainer's identity visible in `git log`.
 - `REGISTRY_CHANGELOG.md` in the same repository summarises all yanks and
   deprecations in human-readable form, updated with every status change.
-- Entries are never removed from `registry.txt` — only the `status` field is
-  added.  The file is a permanent auditable record.
+- Entries are never removed from `index.json` — a version is only marked yanked or
+  deprecated.  The file is a permanent auditable record.
 
 ### Additional responsibilities in the team model
 
@@ -599,8 +572,8 @@ When the solo maintainer decides to migrate to the team model:
 1. Create the GitHub organisation and transfer the repository.
 2. Invite 2–4 people who have already been reviewing submissions as community
    members; they become the first Maintainers.
-3. Update the `source:` URL in the registry file and the compiled-in default
-   in `src/registry.rs` in a coordinated interpreter patch release.
+3. Update the compiled-in address of the index (`DEFAULT_REGISTRY_URL` in
+   `src/registry_index.rs`) in a loft release.
 4. Publish a `REGISTRY_CHANGELOG.md` entry and a GitHub release note explaining
    the transition.
 

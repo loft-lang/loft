@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `Parser::after_pass2`'s steps between a replaced walk source getting its copy
+// (`el_walk_replace::isolate_replaced_walk_sources`) and the walks being decided
+// (`el_walk_position::register_moved_vector_walks`), in its order: one home, so every driver
+// that settles a program runs the same three.
+use el;
+use el_ex_chain;
+use ir_gen_inline;
+use ir_cursor_plain;
+
+pub fn run(e: el::El, observes_entries: boolean = false) {
+  // `@FR-I-Map`, `@FR-I-Filter` — a callback that writes its parameter is refused where it
+  // was handed over, now that every body is elaborated.
+  el_ex_chain::report_callback_writes(e);
+  // `@FR-R-GenInline`, the vector clause — after a replaced source has its copy and before
+  // the walks are decided, so the generator's walk is judged with the body of the loop it now
+  // stands in.  A run that counts function entries keeps every generator, here as in the
+  // pipeline's later passes.
+  _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count, observes_entries: observes_entries);
+  // `@FR-R-CursorPlain` — a cursor that stays one notes its position and its removal only
+  // for a receiver whose type keeps them.
+  _ = ir_cursor_plain::rewrite_program(e.b, e.base_def_count);
+}

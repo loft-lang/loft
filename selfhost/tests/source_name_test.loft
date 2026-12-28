@@ -1,0 +1,98 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I68 — the name a source file has in what loft writes, whatever directory loft and the program lie
+// in: a function's C name, a stored header, the place a fault names (`src/source_name.rs`).
+//
+// A file reached through a symbolic link is not among them: loft has no way to ask where a link leads.
+//
+// CHANNEL: the name itself.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src
+use ir;
+use opt_names;
+use per_file;
+
+APP = "/work/app";
+STD = "/opt/loft/default";
+
+fn named(file: text) -> text { opt_names::name_from(file, APP, STD) }
+
+fn names(got: text, want: text, why: text) {
+  assert(got == want, "{why}: `{got}`, not `{want}`");
+}
+
+fn test_a_file_is_named_from_its_root() {
+  names(named("/opt/loft/default/02_files.loft"), "default/02_files.loft", "the standard library");
+  names(named("/work/app/main.loft"), "main.loft", "the program's directory");
+  names(named("/work/app/lib/shapes.loft"), "lib/shapes.loft", "a directory in it");
+  names(named("lib/shapes.loft"), "lib/shapes.loft", "a relative name is kept");
+}
+
+fn test_a_file_outside_every_root_has_its_own_name() {
+  names(named("/elsewhere/odd/x.loft"), "x.loft", "nothing above it");
+  names(named("/work/application/m.loft"), "m.loft", "a directory whose name begins as the root's");
+  names(named("/opt/loft/default2/m.loft"), "m.loft", "and as the standard library's");
+}
+
+// A separator behind a directory's name, or two, says nothing.
+fn test_a_root_is_the_same_with_a_separator_behind_it() {
+  for behind in ["", "/", "//"] {
+    names(opt_names::name_from("/work/app/lib/shapes.loft", "{APP}{behind}", "{STD}{behind}"), "lib/shapes.loft", "`{behind}` behind the program's");
+    names(opt_names::name_from("/work/application/m.loft", "{APP}{behind}", "{STD}{behind}"), "m.loft", "`{behind}`, and not in it");
+    names(opt_names::name_from("{STD}/02_files.loft", "{APP}{behind}", "{STD}{behind}"), "default/02_files.loft", "`{behind}` behind the library's");
+  }
+}
+
+fn put(at: text) {
+  _ = file(at).write("");
+}
+
+// A dependency lies beside the program: it is named from its package's parent by every road to it.
+fn test_a_file_has_one_name_by_whatever_path() {
+  d = "{temp_dir() ?? "."}/loft-name-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/app/bench");
+  _ = mkdir_all("{d}/lib/p/src");
+  put("{d}/app/loft.toml");
+  put("{d}/lib/p/loft.toml");
+  put("{d}/lib/p/src/p.loft");
+  for path in ["lib/p/src/p.loft", "app/../lib/p/src/p.loft", "app/./bench/../../lib/p/src/p.loft"] {
+    names(opt_names::name_from("{d}/{path}", "{d}/app", ""), "p/src/p.loft", "by {path}");
+  }
+  names(opt_names::name_from("{d}/app/x/../gone.loft", "{d}/app", ""), "gone.loft", "a file that is not there");
+}
+
+// The standard library's files are those below a directory `default`, however the path is spelled; what
+// is taken for them is judged by the library's rules and not by a program's.
+fn test_the_standard_library_is_known_by_its_directory() {
+  for at in ["default/01_code.loft", "/usr/local/share/loft/default/01_code.loft", "a/../default/x.loft", "./default/./x.loft", "a/default/", "default/b/../x.loft"] {
+    assert(ir::is_stdlib_source(at), "{at} is of the library");
+  }
+  for at in ["default/../x.loft", "a/default/../../x.loft", "src/default", "default", "defaults/x.loft", "/work/app/main.loft", ""] {
+    assert(!ir::is_stdlib_source(at), "{at} is not");
+  }
+}
+
+// A header in a state names its sources by the way to them, so it reads the same in a checkout that
+// lies elsewhere; both on a host with drives and on one without.
+fn test_a_stored_name_reads_back_in_another_checkout() {
+  for root in ["", "C:"] {
+    one = "{root}/one/prog/.loft/per-file/a";
+    two = "{root}/two/deeper/prog/.loft/per-file/a";
+    for c in [["prog/b.loft", "../../../b.loft"], ["lib/p/src/p.loft", "../../../../lib/p/src/p.loft"], ["prog/.loft/per-file/a/c.loft", "./c.loft"]] {
+      at = c[0]!;
+      names(per_file::stored_file(one, "{root}/one/{at}"), c[1]!, "stored");
+      names(per_file::found_file(one, c[1]!), "{root}/one/{at}", "found where it was");
+      names(per_file::found_file(two, c[1]!), "{root}/two/deeper/{at}", "found in the other checkout");
+    }
+    names(per_file::stored_file(one, "{root}/opt/loft/default/01_code.loft"), "default/01_code.loft", "the standard library");
+    names(per_file::found_file(two, "<probe>"), "<probe>", "no file");
+  }
+  names(per_file::stored_file("Q:/state", "C:/work/x.loft"), "C:/work/x.loft", "another drive");
+  names(per_file::found_file("Q:/state", "C:/work/x.loft"), "C:/work/x.loft", "found there");
+}
+
+fn test_a_name_that_climbs_past_the_root_is_no_file() {
+  names(per_file::found_file("/a", "../../x.loft"), "<../../x.loft>", "one step too many");
+  names(per_file::found_file("C:/a", "../../x.loft"), "<../../x.loft>", "past the drive");
+  names(per_file::found_file("/a", "../x.loft"), "/x.loft", "as far as the root");
+}

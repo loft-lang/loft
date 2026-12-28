@@ -39,6 +39,7 @@ fn rule_of(kind: &str) -> &'static str {
         "use-after-end" => "@FR-H-Read",
         "out-of-scope" => "@FR-B-Scope",
         "unwritten-free" => "@FR-H-Free",
+        "unwritten-read" => "@FR-H-Read",
         "copied-lease" => "@FR-H-Lease",
         "reset-read" => "@FR-O-Detach",
         // A double end and a wrong end both break the single owner's one release.
@@ -74,11 +75,7 @@ fn record_row(data: &Data, d: u32, finding: &str) -> Row {
     }
 }
 
-/// The observer entry point, at the end of `close_program`.
-pub fn observe(data: &Data) {
-    let Some(out) = std::env::var_os("LOFT_LIFETIME_CHECK") else {
-        return;
-    };
+fn collect_rows(data: &Data) -> Vec<Row> {
     let mut rows: Vec<Row> = crate::store_records::findings(data)
         .iter()
         .map(|(d, f)| record_row(data, *d, f))
@@ -105,22 +102,57 @@ pub fn observe(data: &Data) {
             reason: u.reason(&def.variables),
         });
     }
+    for (d, u) in crate::scope_check::unwritten_read_findings(data) {
+        let def = data.def(d);
+        rows.push(Row {
+            file: def.variables.file.clone(),
+            function: def.name().to_string(),
+            line: u.line,
+            kind: "unwritten-read".to_string(),
+            rule: rule_of("unwritten-read"),
+            reason: u.reason(&def.variables),
+        });
+    }
     rows.sort();
     rows.dedup();
+    rows
+}
+
+fn format_row(r: &Row) -> String {
+    let site = if r.line == 0 {
+        "-".to_string()
+    } else {
+        format!("line {}", r.line)
+    };
+    format!(
+        "{}\t{}\t{}\t{}\t{site}\t{}",
+        r.file, r.function, r.rule, r.kind, r.reason
+    )
+}
+
+/// The lifetime report's sorted, deduplicated lines grouped by `(file, function)` for
+/// `loft introspect --show-ownership`.
+#[must_use]
+pub fn lines_by_function(data: &Data) -> BTreeMap<(String, String), Vec<String>> {
+    let mut out: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for r in collect_rows(data) {
+        let line = format_row(&r);
+        out.entry((r.file, r.function)).or_default().push(line);
+    }
+    out
+}
+
+/// The observer entry point, at the end of `close_program`.
+pub fn observe(data: &Data) {
+    let Some(out) = std::env::var_os("LOFT_LIFETIME_CHECK") else {
+        return;
+    };
+    let rows = collect_rows(data);
     let mut text = String::new();
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     let mut functions: Vec<(&str, &str)> = Vec::new();
     for r in &rows {
-        let site = if r.line == 0 {
-            "-".to_string()
-        } else {
-            format!("line {}", r.line)
-        };
-        let _ = writeln!(
-            text,
-            "{}\t{}\t{}\t{}\t{site}\t{}",
-            r.file, r.function, r.rule, r.kind, r.reason
-        );
+        let _ = writeln!(text, "{}", format_row(r));
         *kinds.entry(&r.kind).or_default() += 1;
         if !functions.contains(&(&r.file, &r.function)) {
             functions.push((&r.file, &r.function));

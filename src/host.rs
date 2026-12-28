@@ -217,6 +217,7 @@ impl Program {
         stdlib_dir: &std::path::Path,
     ) -> Result<Program, LoftError> {
         let mut p = parser::Parser::new();
+        p.load_for_a_consumer();
         // Parsed against again after compiling: no whole-program signature rewrite.
         p.data.open_world = true;
         p.parse_stdlib(&stdlib_dir.to_string_lossy()).map_err(|e| {
@@ -282,11 +283,11 @@ impl Program {
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
             let kt = def.known_type();
-            if self.data.def_type(d_nr) != crate::data::DefType::Struct || kt == u16::MAX {
+            if !parser::Parser::has_upgrade_fills(&self.data, d_nr) || kt == u16::MAX {
                 continue;
             }
             for (a_nr, a) in def.attributes().iter().enumerate() {
-                let name = parser::Parser::upgrade_fill_name(&self.data, d_nr, a_nr);
+                let name = crate::upgrade_names::fill_name(&self.data, d_nr, a_nr);
                 if self.data.def_nr(&format!("n_{name}")) != u32::MAX {
                     fills.insert((kt, a.name.clone()), name);
                 }

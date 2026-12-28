@@ -26,25 +26,29 @@
 # Usage:  scripts/work-issues.sh [--count] [--repo owner/name] [--label L]
 #
 #   --label L   restrict to issues carrying L (e.g. `bug`), repeatable
+#
+# The repository is loft-lang/loft unless --repo names another.  Every request is a plain one,
+# `gh api repos/…`: an agent in the cloud reaches GitHub through a proxy that refuses GraphQL,
+# which `gh issue` and `gh label` use.
 set -u
 
-repo=""; count_only=0; labels=()
+repo="loft-lang/loft"; count_only=0; labels=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --count) count_only=1 ;;
         --repo) shift; repo="$1" ;;
         --label) shift; labels+=("$1") ;;
-        -h|--help) sed -n '2,29p' "$0" | sed -E 's/^# ?//'; exit 0 ;;
+        -h|--help) sed -n '2,33p' "$0" | sed -E 's/^# ?//'; exit 0 ;;
         *) echo "work-issues: unknown argument $1" >&2; exit 2 ;;
     esac
     shift
 done
 
-# ⚠ `gh issue list --label` on a label that does not EXIST succeeds and returns an
+# ⚠ Asking for the issues of a label that does not EXIST succeeds and returns an
 # empty list, so a typo reads as a clear board — the likelier half of the false clean,
 # since a label name is typed far more often than a repo name.  Check each one first.
 if [ ${#labels[@]} -gt 0 ]; then
-    known="$(gh label list --limit 300 --json name --jq '.[].name' ${repo:+--repo "$repo"} 2>&1)" || {
+    known="$(gh api "repos/$repo/labels?per_page=100" --paginate --jq '.[].name' 2>&1)" || {
         echo "work-issues: cannot ask the tracker for its labels — $known" >&2; exit 2; }
     for l in "${labels[@]}"; do
         printf '%s\n' "$known" | grep -Fxq -- "$l" || {
@@ -53,24 +57,26 @@ if [ ${#labels[@]} -gt 0 ]; then
     done
 fi
 
-args=(issue list --state open --limit 200 --json number,title,labels)
-[ -z "$repo" ] || args+=(--repo "$repo")
-for l in ${labels+"${labels[@]}"}; do args+=(--label "$l"); done
+wanted="$(IFS=,; printf '%s' "${labels[*]-}")"
+open_issues() {  # the open issues that carry every wanted label and $1, through the jq program $2
+    local names="$wanted${1:+${wanted:+,}$1}"
+    gh api "repos/$repo/issues" -X GET -f state=open -f per_page=100 ${names:+-f "labels=$names"} \
+        --paginate --jq "$2" 2>&1
+}
 
-# One jq: drop the four "no work due" labels, then render severity first so the
+# One jq: drop pull requests and the four "no work due" labels, then put the severity first, so the
 # list reads in the order it should be picked up in.  `in-progress` is a live claim
 # (scripts/claim.py): another stream is fixing it, on this machine or another.
 jq_prog='
-  [ .[]
+  .[]
+    | select(.pull_request | not)
     | select([.labels[].name] as $l
              | ($l | index("fixed-pending-merge")) == null
                and ($l | index("status:planned")) == null
                and ($l | index("next-release")) == null
                and ($l | index("in-progress")) == null)
-  ]
-  | sort_by([.labels[].name] | map(select(startswith("sev:"))) | .[0] // "sev:zzz")
-  | .[]
-  | "#\(.number)  \([.labels[].name] | map(select(startswith("sev:") or startswith("area:"))) | join(" "))  \(.title)"
+    | ([.labels[].name] | map(select(startswith("sev:"))) | .[0] // "sev:zzz") as $sev
+    | "\($sev)\t#\(.number)  \([.labels[].name] | map(select(startswith("sev:") or startswith("area:"))) | join(" "))  \(.title)"
 '
 
 # ⚠ A query that FAILED must not read as "no work".  An unreachable tracker, a bad
@@ -78,21 +84,21 @@ jq_prog='
 # "none" as a genuinely clear board — the false clean this repo treats as a defect in
 # the instrument (GUARDS.md § How a guard reads green while the defect stands).  So
 # the empty LIST is exit 0 and failing to ASK is exit 2.
-if ! out="$(gh "${args[@]}" --jq "$jq_prog" 2>&1)"; then
+if ! out="$(open_issues "" "$jq_prog")"; then
     echo "work-issues: cannot ask the tracker — $out" >&2
     exit 2
 fi
+# The answer comes in pages, so the severity orders it here.
+out="$(printf '%s' "$out" | sort -s -t "$(printf '\t')" -k1,1 | cut -f2-)"
 
 n=$(printf '%s' "$out" | grep -c . || true)
 
 # The parked half, counted so a `next-release` item is never out of sight.
-parked_args=(issue list --state open --limit 200 --label next-release --json number --jq length)
-[ -z "$repo" ] || parked_args+=(--repo "$repo")
-for l in ${labels+"${labels[@]}"}; do parked_args+=(--label "$l"); done
-if ! parked="$(gh "${parked_args[@]}" 2>&1)"; then
+if ! parked="$(open_issues next-release '.[] | select(.pull_request | not) | .number')"; then
     echo "work-issues: cannot ask the tracker — $parked" >&2
     exit 2
 fi
+parked=$(printf '%s' "$parked" | grep -c . || true)
 parked_line=""
 [ "$parked" = 0 ] || parked_line="parked for the next release: $parked (label next-release — publishing the release returns them here)"
 
@@ -101,7 +107,7 @@ if [ "$count_only" = 1 ]; then echo "$n"; exit 0; fi
 # A claimed issue is hidden above from everyone, its claimer included: a claim taken and set
 # aside would never come back.  So this checkout's own claims with no fix pushed are listed
 # apart, and the rest are counted (`scripts/claim.py mine`).
-claimed="$(python3 "$(dirname "$0")/claim.py" ${repo:+--repo "$repo"} mine 2>&1)" || {
+claimed="$(python3 "$(dirname "$0")/claim.py" --repo "$repo" mine 2>&1)" || {
     echo "work-issues: cannot ask the tracker for the claims — $claimed" >&2; exit 2; }
 
 if [ "$n" = 0 ]; then

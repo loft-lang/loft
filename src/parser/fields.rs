@@ -103,7 +103,8 @@ impl Parser {
     }
 
     /// Is the member about to be read off a slice receiver a METHOD call that a vector
-    /// declares and no iterator does (`@FR-Slice-Value`)?  Looked at, not consumed.
+    /// declares (`@FR-Slice-Value`)?  Looked at, not consumed.  A method an iterator declares
+    /// too (`map`, `filter`: @C212) is the vector's here, because a slice is a vector.
     fn slice_receiver_method(&mut self) -> bool {
         let link = self.lexer.link();
         let name = self.lexer.has_identifier();
@@ -116,7 +117,7 @@ impl Parser {
             return false;
         }
         let (receivers, _) = self.find_method_receivers(&name);
-        receivers.iter().any(|r| r == "vector") && !receivers.iter().any(|r| r == "iterator")
+        receivers.iter().any(|r| r == "vector")
     }
 
     /// The loft spelling of a member another language gives a vector or a text, for a name that
@@ -2095,6 +2096,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             if let Some(value) = iter_value {
                 return value;
             }
+            if let Some((read, tp)) = self.element_value(code.clone(), &elm_type) {
+                *code = read;
+                return tp;
+            }
             // @PLN25 DN3 (index): a scalar `v[i]` read is nullable (OOB → the null sentinel) unless
             // the index is provably in-bounds (`parse_vector_index` set `last_index_fit` from a
             // constant / for-loop iter var / `if idx < len(v)` guard). Wrap the element type
@@ -2677,11 +2682,24 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // declare the name with.  Rebuilt from the element type rather than threaded down: this
         // is the vector arm, so `etp` IS the element and the dep list belongs to the name's
         // SOURCE, which borrows (`skip_free`) and frees nothing.
-        let subject_tp = Type::Vector(Box::new(etp.clone()), crate::data::Deps::none());
+        // One that a local of its own is to hold keeps them: that local is an owner.
+        let named_source = self.names_slice_source(code, full_subject_tp);
+        let subject_tp = if named_source {
+            full_subject_tp.base().clone()
+        } else {
+            Type::Vector(Box::new(etp.clone()), crate::data::Deps::none())
+        };
         // The index's first token, for a diagnostic about a value with no span of its own.
         let index_start = *self.lexer.peek_pos();
         let index_t = self.parse_in_range(&mut p, code, &subject_tp, "$");
         let raw_slice = self.last_slice_bounds.take();
+        // An element of a slice whose source has a local of its own views that local, as one of
+        // `v[a..b]` views `v`.
+        let of_source = match code.unspan() {
+            Value::Var(v) if named_source => Some(elm_type.without_deps().depending(*v)),
+            _ => None,
+        };
+        let elm_type = of_source.as_ref().unwrap_or(elm_type);
         // @PLN25 — a nullable `τ?` INDEX is ACCEPTED (not an (N-Store) violation): `v[i]`
         // is already `τ?` (out-of-bounds → null), so the caller must null-check the result
         // regardless, and a null index just propagates to that null result. (N-Store) governs
@@ -3200,28 +3218,47 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// the work-ref (`@FR-H-FreeTwice`).  Any other `code` answers `elems` unchanged.
     /// `LOFT_NO_UNBOX_MEMBER_DEPS=1` leaves the members owning.
     pub(crate) fn unboxed_member_types(code: &Value, elems: &[Type]) -> Vec<Type> {
-        let source = match code.unspan() {
-            Value::Block(b) if b.name == "tuple_unbox" => {
-                match b.operators.first().map(Value::unspan) {
-                    Some(Value::Set(w, _)) => Some(*w),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        match source {
-            Some(w) if !unbox_member_deps_off() => elems
-                .iter()
-                .map(|e| {
-                    if e.heap_dep().is_some() {
-                        e.with_deps(&crate::data::Deps::frame1(w))
-                    } else {
-                        e.clone()
+        /// The work-refs the unboxes `code` answers bind, one per arm of a branch.
+        fn sources(code: &Value, out: &mut Vec<u16>) {
+            match code.unspan() {
+                Value::Block(b) if b.name == "tuple_unbox" => {
+                    if let Some(Value::Set(w, _)) = b.operators.first().map(Value::unspan) {
+                        out.push(*w);
                     }
-                })
-                .collect(),
-            _ => elems.to_vec(),
+                }
+                Value::Block(b) => {
+                    if let Some(last) = b.operators.last() {
+                        sources(last, out);
+                    }
+                }
+                Value::Insert(ops) => {
+                    if let Some(last) = ops.last() {
+                        sources(last, out);
+                    }
+                }
+                Value::If(_, then, other) => {
+                    sources(then, out);
+                    sources(other, out);
+                }
+                _ => {}
+            }
         }
+        /// `tp` as a read of the records `held` name; a tuple in a tuple reads its members there.
+        fn view(tp: &Type, held: &[u16]) -> Type {
+            match tp.base() {
+                Type::Tuple(inner) => Type::Tuple(inner.iter().map(|e| view(e, held)).collect()),
+                _ if tp.heap_dep().is_some() => {
+                    tp.with_deps(&crate::data::Deps::frame(held.to_vec()))
+                }
+                _ => tp.clone(),
+            }
+        }
+        let mut held = Vec::new();
+        sources(code, &mut held);
+        if held.is_empty() || unbox_member_deps_off() {
+            return elems.to_vec();
+        }
+        elems.iter().map(|e| view(e, &held)).collect()
     }
 
     /// loft#821 — the DbRef a [`Parser::unbox_tuple_from_dbref`] block reads FROM, if
@@ -3535,7 +3572,33 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 "OpAddInt" | "OpMinInt" => args.iter().any(|a| self.counts_text_chars(a)),
                 _ => false,
             },
-            Value::Var(n) => self.char_count_locals.contains(n),
+            Value::Var(n) => self.vars.char_count_locals.contains(n),
+            _ => false,
+        }
+    }
+
+    /// `@F97` — whether `v`, a bound of `char_slice` as written, is a BYTE offset: what a
+    /// text's `find`, `rfind` or `size` answers, a text loop's `#index` or `#after`, a sum or
+    /// difference with one as a term, one behind a `??` or a `!`, or a local holding one
+    /// (`byte_offset_locals`).  A term that counts characters says the author converts, so such
+    /// a bound is not judged.  The mirror of `counts_text_chars`; what it does not recognise is
+    /// a miss, never a false warning.
+    pub(crate) fn holds_byte_offset(&self, v: &Value) -> bool {
+        if self.counts_text_chars(v) {
+            return false;
+        }
+        match v.unspan() {
+            Value::Call(d, args) => match self.data.def(*d).name() {
+                "t_4text_find" | "t_4text_rfind" | "t_4text_size" | "OpSizeText"
+                | "OpCursorNextPos" => true,
+                "OpAddInt" | "OpMinInt" => args.iter().any(|a| self.holds_byte_offset(a)),
+                _ => false,
+            },
+            Value::Var(n) => self.vars.byte_offset_locals.contains(n),
+            // The value a `??` or a `!` tests is the first thing its block binds.
+            Value::Block(b) if matches!(b.name, "ncc" | "ncr") => b.operators.first().is_some_and(
+                |o| matches!(o.unspan(), Value::Set(_, x) if self.holds_byte_offset(x)),
+            ),
             _ => false,
         }
     }
@@ -3603,7 +3666,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             {
                 crate::parser::operators::vec_key(&largs[0], &self.data)
             }
-            Value::Var(n) => self.len_bound_locals.get(n).copied(),
+            Value::Var(n) => self.vars.len_bound_locals.get(n).copied(),
             _ => None,
         };
         if bound.is_none() || bound != crate::parser::operators::vec_key(subject, &self.data) {
@@ -4154,6 +4217,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 .without_deps()
                 .with_deps(&crate::data::Deps::frame(buffers));
             return Some(self.bind_inline_container(root, &root_tp));
+        }
+        // A discharged call (`f()![k]`) is held by the work-ref its `!` bound it to.
+        if let Value::Block(bl) = code.unspan()
+            && bl.name == "ncr"
+            && let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan)
+            && self.vars.is_inline_ref(*w)
+        {
+            return Some(*w);
         }
         let Value::Call(d_nr, _) = code.unspan() else {
             return None;

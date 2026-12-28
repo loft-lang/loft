@@ -1,0 +1,39 @@
+// What a shipped build keeps of an assertion: the effect of its condition, and of a helper's
+// argument; only the halt goes: @FR-E-Assert.  A program of the C comparison
+// (scripts/emit_compare.py --form ship).
+struct Count { calls: integer }
+
+fn told(n: integer) -> boolean {
+  println("told {n}");
+  n >= 0
+}
+
+fn counted(c: Count) -> integer {
+  c.calls += 1;
+  c.calls
+}
+
+fn pop(v: &vector<integer>) -> integer {
+  r = v[len(v) - 1] ?? 0;
+  v.remove(len(v) - 1);
+  r
+}
+
+// It asserts and prints: a helper with an effect of its own, so its call stays.
+fn check_aloud(n: integer) {
+  assert(n > 0, "n is {n}");
+  println("checked {n}");
+}
+
+fn main() {
+  n = 5;
+  c = Count { calls: 0 };
+  v = [7, 8];
+  assert(told(n), "an effect");
+  assert(n == 5 && told(n + 1), "a pure part and an effect");
+  assert(counted(c) == 1, "a field written");
+  assert(n == 5, "pure");
+  assert_eq(pop(v), 8, "a helper's argument");
+  check_aloud(n);
+  println("{len(v)} {c.calls}");
+}

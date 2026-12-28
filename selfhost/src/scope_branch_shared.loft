@@ -196,7 +196,7 @@ fn visit(b: ir::Bundle, sw: SharedWalk, n: ir::Node) {
       visit(b, sw, inner);
       // A name set to null holds nothing to share: the scope pass empties each name where it
       // lets go, and this walk answers the same before that pass and after.
-      if v >= 0 && is_fn_local(sw.f, v) && !(scope_fn::unspan(inner) is NdNull) {
+      if v >= 0 && is_fn_local(sw.f, v) && !(scope_fn::is_null(inner)) {
         k = scope_scan::get(sw.count, v);
         k = if k < 0 { 1 } else { k + 1 };
         scope_scan::put(sw.count, v, k);
@@ -267,7 +267,7 @@ pub fn branch_shared_captures(b: ir::Bundle, f: ir::Function, set_dbref: integer
       }
       at += 1;
     }
-    borrow_group(f, code, caps, group, confined, out);
+    borrow_group(b, f, code, caps, group, confined, out);
   }
   out
 }
@@ -281,7 +281,7 @@ fn shares_root(a: FnCapture, o: FnCapture) -> boolean {
   false
 }
 
-fn borrow_group(f: ir::Function, code: ir::Node, caps: vector<FnCapture>, group: vector<integer>, confined: vector<integer>, out: vector<integer>) {
+fn borrow_group(b: ir::Bundle, f: ir::Function, code: ir::Node, caps: vector<FnCapture>, group: vector<integer>, confined: vector<integer>, out: vector<integer>) {
   joined = false;
   coexist = false;
   leavers: vector<integer> = [];
@@ -293,7 +293,7 @@ fn borrow_group(f: ir::Function, code: ir::Node, caps: vector<FnCapture>, group:
       leavers += [i];
     }
     for j in group {
-      if j#index > i#index && (caps[i]!.w == caps[j]!.w || !scope_capture_adoption::builds_are_mutually_exclusive(code, caps[i]!.w, caps[j]!.w)) {
+      if j#index > i#index && (caps[i]!.w == caps[j]!.w || !scope_capture_adoption::builds_are_mutually_exclusive(b, code, caps[i]!.w, caps[j]!.w, [for r in caps[i]!.roots { r / ROOT }])) {
         coexist = true;
       }
     }

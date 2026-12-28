@@ -209,7 +209,7 @@ fn read(b: ir::Bundle, v: ir::Node, assigned: vector<integer>, nodes: Nodes) -> 
     return false;
   }
   t = match of[0]! { NdVar { n } => n, _ => return false };
-  if ir_pass_tree::def_name(b, ir_pass_tree::call_def(slot)) != "OpCreateStack" || !(scope_fn::unspan(args[0]!) is NdVar) {
+  if ir_pass_tree::def_name(b, ir_pass_tree::call_def(slot)) != "OpCreateStack" || !(scope_fn::is_var(args[0]!)) {
     return false;
   }
   add_assigned(assigned, t);
@@ -265,7 +265,7 @@ fn push(b: ir::Bundle, v: ir::Node, records: vector<integer>, assigned: vector<i
     return false;
   }
   r = ir_pass_tree::var_of(field[0]!) ?? -1;
-  if !(scope_fn::unspan(field[0]!) is NdVar) || !records.contains(r) || !literal(field[1]!) || !literal(field[2]!) {
+  if !(scope_fn::is_var(field[0]!)) || !records.contains(r) || !literal(field[1]!) || !literal(field[2]!) {
     return false;
   }
   for k in 1..len(args) {
@@ -525,7 +525,7 @@ fn expand(l: Leaf, args: vector<ir::Node>, scope: integer, f: ir::Function, fres
   // A plain variable argument is read in place as well, when no argument can write.
   simple = true;
   for a in args {
-    if !literal(a) && !(scope_fn::unspan(a) is NdVar) {
+    if !literal(a) && !(scope_fn::is_var(a)) {
       simple = false;
     }
   }
@@ -536,7 +536,7 @@ fn expand(l: Leaf, args: vector<ir::Node>, scope: integer, f: ir::Function, fres
       m.node[p] = scope_fn::unspan(arg);
       continue;
     }
-    in_place = literal(arg) || (simple && scope_fn::unspan(arg) is NdVar);
+    in_place = literal(arg) || (simple && scope_fn::is_var(arg));
     if !l.assigned.contains(p) && in_place {
       m.has[p] = true;
       m.node[p] = scope_fn::unspan(arg);
@@ -860,8 +860,8 @@ fn coalesce(b: ir::Bundle, r: Reduce, node: ir::Node, x: Facts) -> ir::Node {
   }
   targs = ir_pass_tree::args_of(test);
   if !ir_pass_tree::is_call(test, r.ops.conv_bool_from_float) || len(targs) != 1
-    || !(scope_fn::unspan(targs[0]!) is NdVar) || (ir_pass_tree::var_of(targs[0]!) ?? -1) != tmp
-    || !(scope_fn::unspan(then_arm) is NdVar) || (ir_pass_tree::var_of(then_arm) ?? -1) != tmp {
+    || !(scope_fn::is_var(targs[0]!)) || (ir_pass_tree::var_of(targs[0]!) ?? -1) != tmp
+    || !(scope_fn::is_var(then_arm)) || (ir_pass_tree::var_of(then_arm) ?? -1) != tmp {
     return ir::NdNull;
   }
   ir::NdCall { def_nr: r.ops.div_float, args: [dargs[0]!, dargs[1]!] }
@@ -1098,10 +1098,23 @@ fn blocked(n: ir::Node) -> boolean {
   if n is NdYield || n is NdParallel {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if blocked(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if blocked(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if blocked(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if blocked(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdSet { inner: sub } => { if blocked(sub) { return true; } },
+    NdReturn { inner: sub } => { if blocked(sub) { return true; } },
+    NdDrop { inner: sub } => { if blocked(sub) { return true; } },
+    NdYield { inner: sub } => { if blocked(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if blocked(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if blocked(when) { return true; } if blocked(yes) { return true; } if blocked(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if blocked(made) { return true; } if blocked(walked) { return true; } if blocked(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -1122,13 +1135,21 @@ fn calls_a_leaf(n: ir::Node, caller: integer, leaf_of: vector<integer>) -> boole
 // Every admitted leaf call inlined and the bodies
 // reduced; answers how many calls were inlined.
 pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> integer {
-  if env_on("LOFT_NO_INLINE_LEAF") || b.open_world || observes_entries || profiled() {
+  lambdas_only = b.open_world;
+  if env_on("LOFT_NO_INLINE_LEAF")
+    || (b.open_world && (env_variable("LOFT_INLINE_OPEN_LAMBDAS") ?? "").trim() == "0")
+    || (lambdas_only && env_on("LOFT_NO_INLINE_OPEN_LAMBDA"))
+    || observes_entries
+    || profiled() {
     return 0;
   }
   leaves: vector<Leaf> = [];
   leaf_of: vector<integer> = [for _ in b.data.definitions { -1 }];
   for d in b.data.definitions {
     if d.def_type != 1 {
+      continue;
+    }
+    if lambdas_only && !ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     l = admit(b, d#index);

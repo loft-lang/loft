@@ -147,11 +147,11 @@ fn verdict(vs: Verdicts, key: integer, ok: boolean) {
 }
 
 fn member_verdicts(b: ir::Bundle, n: ir::Node, f: ir::Function, vs: Verdicts) {
-  u = scope_fn::unspan(n);
+  match n { NdSpan { inner } => { member_verdicts(b, inner, f, vs); return; }, _ => {} }
   v = -1;
   rhs = ir::NdNull;
   only = -1;
-  match u {
+  match n {
     NdSet { var, inner } => {
       v = var;
       rhs = inner;
@@ -183,8 +183,22 @@ fn member_verdicts(b: ir::Bundle, n: ir::Node, f: ir::Function, vs: Verdicts) {
       _ => {}
     }
   }
-  for c in scope_fn::children(u) {
-    member_verdicts(b, c, f, vs);
+  match n {
+    NdCall { args: kids } => for kid in kids { member_verdicts(b, kid, f, vs); },
+    NdCallRef { args: kids } => for kid in kids { member_verdicts(b, kid, f, vs); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { member_verdicts(b, kid, f, vs); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { member_verdicts(b, kid, f, vs); },
+    NdInsert { items: kids } => for kid in kids { member_verdicts(b, kid, f, vs); },
+    NdTuple { items: kids } => for kid in kids { member_verdicts(b, kid, f, vs); },
+    NdParallel { arms: kids } => for kid in kids { member_verdicts(b, kid, f, vs); },
+    NdSet { inner: sub } => { member_verdicts(b, sub, f, vs); },
+    NdReturn { inner: sub } => { member_verdicts(b, sub, f, vs); },
+    NdDrop { inner: sub } => { member_verdicts(b, sub, f, vs); },
+    NdYield { inner: sub } => { member_verdicts(b, sub, f, vs); },
+    NdTuplePut { inner: sub } => { member_verdicts(b, sub, f, vs); },
+    NdIf { cond: when, t: yes, f: no } => { member_verdicts(b, when, f, vs); member_verdicts(b, yes, f, vs); member_verdicts(b, no, f, vs); },
+    NdIter { create: made, next: walked, init: start } => { member_verdicts(b, made, f, vs); member_verdicts(b, walked, f, vs); member_verdicts(b, start, f, vs); },
+    _ => {}
   }
 }
 
@@ -203,8 +217,8 @@ pub fn owned_handle_members(b: ir::Bundle, code: ir::Node, f: ir::Function) -> v
 }
 
 fn handle_view_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, views: &vector<integer>, owned: &vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { handle_view_walk(b, inner, f, views, owned); return; }, _ => {} }
+  match n {
     NdSet { var: v, inner } => if scope_fn::base(scope_fn::tp(f, v)) is TyIterator && scope_fn::is_skip_free(f, v) {
       k = handle_rhs_kinds(b, inner);
       if k[0]! && !views.contains(v) {
@@ -216,8 +230,22 @@ fn handle_view_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, views: &vector<
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    handle_view_walk(b, c, f, views, owned);
+  match n {
+    NdCall { args: kids } => for kid in kids { handle_view_walk(b, kid, f, views, owned); },
+    NdCallRef { args: kids } => for kid in kids { handle_view_walk(b, kid, f, views, owned); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { handle_view_walk(b, kid, f, views, owned); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { handle_view_walk(b, kid, f, views, owned); },
+    NdInsert { items: kids } => for kid in kids { handle_view_walk(b, kid, f, views, owned); },
+    NdTuple { items: kids } => for kid in kids { handle_view_walk(b, kid, f, views, owned); },
+    NdParallel { arms: kids } => for kid in kids { handle_view_walk(b, kid, f, views, owned); },
+    NdSet { inner: sub } => { handle_view_walk(b, sub, f, views, owned); },
+    NdReturn { inner: sub } => { handle_view_walk(b, sub, f, views, owned); },
+    NdDrop { inner: sub } => { handle_view_walk(b, sub, f, views, owned); },
+    NdYield { inner: sub } => { handle_view_walk(b, sub, f, views, owned); },
+    NdTuplePut { inner: sub } => { handle_view_walk(b, sub, f, views, owned); },
+    NdIf { cond: when, t: yes, f: no } => { handle_view_walk(b, when, f, views, owned); handle_view_walk(b, yes, f, views, owned); handle_view_walk(b, no, f, views, owned); },
+    NdIter { create: made, next: walked, init: start } => { handle_view_walk(b, made, f, views, owned); handle_view_walk(b, walked, f, views, owned); handle_view_walk(b, start, f, views, owned); },
+    _ => {}
   }
 }
 
@@ -261,6 +289,10 @@ pub fn retain_shared_handles(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir
     return code;
   }
   cx = RetainCx { retain: retain, set_dbref: scope_fn::def_nr(b, "OpSetDbRef"), get_dbref: scope_fn::def_nr(b, "OpGetDbRef") };
+  // Most functions hold no handle: the answer is then the tree as it stands.
+  if !may_retain(b, f, cx, code) {
+    return code;
+  }
   out = rewrite(b, f, cx, code);
   if scope_fn::base(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) is TyTuple {
     out = rewrite_tuple_members(b, f, cx, out);
@@ -374,11 +406,7 @@ fn wrap(cx: RetainCx, v: ir::Node) -> ir::Node {
 }
 
 fn is_generator(b: ir::Bundle, d: integer) -> boolean {
-  def = b.data.definitions[d];
-  if d < 0 || def == null {
-    return false;
-  }
-  binds::is_loft_defined(def!) && len(def!.code) > 0 && !(def!.code[0]! is NdNull) && scope_fn::base(def!.returned[0] ?? ir::TyVoid) is TyIterator
+  binds::answers_generator(b, d)
 }
 
 // The tail tuple of `v` with each kept generator-handle member wrapped.
@@ -397,6 +425,35 @@ fn rewrite_tuple_members(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::No
 }
 
 // `v` with every shared generator handle retained, children first, then the node.
+// Does the tree hold a node `rewrite` can answer otherwise than it stands?
+fn may_retain(b: ir::Bundle, f: ir::Function, cx: RetainCx, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr } => if def_nr == cx.set_dbref || is_generator(b, def_nr) { return true; },
+    NdSet { var: x } => if is_handle_link(f, x) || is_handle_var(f, x) || scope_fn::base(scope_fn::tp(f, x)) is TyTuple { return true; },
+    NdTuple => { return true; },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => { if may_retain(b, f, cx, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if may_retain(b, f, cx, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if may_retain(b, f, cx, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if may_retain(b, f, cx, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if may_retain(b, f, cx, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if may_retain(b, f, cx, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if may_retain(b, f, cx, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if may_retain(b, f, cx, kid) { return true; } },
+    NdSet { inner: sub } => { if may_retain(b, f, cx, sub) { return true; } },
+    NdReturn { inner: sub } => { if may_retain(b, f, cx, sub) { return true; } },
+    NdDrop { inner: sub } => { if may_retain(b, f, cx, sub) { return true; } },
+    NdYield { inner: sub } => { if may_retain(b, f, cx, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if may_retain(b, f, cx, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if may_retain(b, f, cx, when) { return true; } if may_retain(b, f, cx, yes) { return true; } if may_retain(b, f, cx, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if may_retain(b, f, cx, made) { return true; } if may_retain(b, f, cx, walked) { return true; } if may_retain(b, f, cx, start) { return true; } },
+    _ => {}
+  }
+  false
+}
+
 fn rewrite(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Node {
   kids = scope_fn::children(v);
   n = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for c in kids { rewrite(b, f, cx, c) }]) };

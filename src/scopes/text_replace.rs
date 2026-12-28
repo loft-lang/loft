@@ -29,6 +29,14 @@ pub(super) fn admit(data: &mut Data, fresh: &[u32]) {
         return;
     }
     let safe = safe_params(data, fresh, replace);
+    // `@FR-H-TextAppend`: the operator, and what a `+=`'s right side may do.
+    let append = data.def_nr("OpSetTextAppend");
+    let ops = super::text_append::Ops {
+        read: data.def_nr("OpGetText"),
+        replace,
+        set,
+    };
+    let mut quiet = None;
     for &d_nr in fresh {
         let d = d_nr as usize;
         if !data.definitions[d]
@@ -37,6 +45,12 @@ pub(super) fn admit(data: &mut Data, fresh: &[u32]) {
         {
             continue;
         }
+        let tails = if append == u32::MAX || !crate::keys::text_append_enabled() {
+            crate::fxhash::FxHashSet::default()
+        } else {
+            let facts = Facts::of(&data.definitions[d].variables);
+            super::text_append::accepted(data, d_nr, ops, &facts, &mut quiet)
+        };
         let mut code = std::mem::replace(&mut data.definitions[d].code, Value::Null);
         let facts = Facts::of(&data.definitions[d].variables);
         let at = Site {
@@ -44,6 +58,8 @@ pub(super) fn admit(data: &mut Data, fresh: &[u32]) {
             safe: &safe,
             replace,
             set,
+            append,
+            tails: &tails,
         };
         visit(&mut code, false, &at, data, &facts);
         data.definitions[d].code = code;
@@ -58,7 +74,7 @@ pub(super) fn admit(data: &mut Data, fresh: &[u32]) {
 /// are declined over any block in which a write that is not in place can run — a text
 /// release is not in place.  What borrows across a release is a `text` PARAMETER and an
 /// argument already evaluated, and both are checked where the release is admitted.
-struct Facts<'a> {
+pub(super) struct Facts<'a> {
     deps: Vec<Cow<'a, [u16]>>,
     argument: Vec<bool>,
 }
@@ -66,7 +82,7 @@ struct Facts<'a> {
 impl<'a> Facts<'a> {
     /// The deps are BORROWED from the table (`Type::deps_ref`); only a tuple, whose deps are
     /// the union of its members', is built (`Type::depend`).
-    fn of(vars: &'a Function) -> Facts<'a> {
+    pub(super) fn of(vars: &'a Function) -> Facts<'a> {
         let deps: Vec<Cow<'a, [u16]>> = (0..vars.count())
             .map(|v| match vars.tp(v).deps_ref() {
                 Some(d) => Cow::Borrowed(d.as_slice()),
@@ -82,7 +98,7 @@ impl<'a> Facts<'a> {
 
     /// Follow single deps from `v` to the variable that owns its store; `None` for a chain
     /// that branches (two deps) or does not end within the table's size (a cycle).
-    fn owner_of(&self, v: u16) -> Option<u16> {
+    pub(super) fn owner_of(&self, v: u16) -> Option<u16> {
         let mut at = v;
         for _ in 0..=self.deps.len() {
             match &**self.deps.get(usize::from(at))? {
@@ -117,7 +133,15 @@ fn visit(n: &mut Value, under_call: bool, at: &Site<'_>, data: &Data, facts: &Fa
                 visit(a, held, at, data, facts);
                 held = held || borrows_text(a, data, vars);
             }
+            if (*d == at.replace || *d == at.set)
+                && args.len() == 3
+                && matches!(args[2].unspan(), Value::Var(w) if at.tails.contains(w))
+            {
+                args.push(Value::Boolean(*d == at.replace));
+                *d = at.append;
+            }
         }
+        Value::Set(w, read) if at.tails.contains(w) => **read = Value::Text(String::new()),
         Value::CallRef(..) | Value::Parallel(_) | Value::Iter(..) => {
             n.for_each_child_mut(&mut |c| visit(c, true, at, data, facts));
         }
@@ -169,6 +193,9 @@ struct Site<'a> {
     safe: &'a HashSet<(u32, u16)>,
     replace: u32,
     set: u32,
+    append: u32,
+    /// The work texts that hold only what a `+=` adds (`text_append::accepted`).
+    tails: &'a crate::fxhash::FxHashSet<u16>,
 }
 
 /// One direct call of a checked function: who calls, with which arguments, and whether the

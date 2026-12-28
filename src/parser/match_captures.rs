@@ -33,6 +33,8 @@ impl Parser {
                     "duplicate field binding '{}' in match arm",
                     field_name
                 );
+                // Reported: the binding below is this same mistake, not a second one.
+                self.pattern_names.retain(|n| *n != field_name);
             }
             seen_fields.insert(field_name.clone());
 
@@ -58,7 +60,8 @@ impl Parser {
                         // `r` (a silent wrong arm) or refused an unknown one.  Only the plain
                         // name followed by `,` / `}` — `r..5`, `_`, a variant and a literal keep
                         // their sub-pattern meaning.
-                        if let Some(bind_name) = self.field_pattern_rename() {
+                        let (bind_name, whole) = self.field_pattern_name(&field_type);
+                        if let Some(bind_name) = bind_name {
                             self.bind_match_field_capture(
                                 variant_def_nr,
                                 attr_idx,
@@ -68,13 +71,16 @@ impl Parser {
                                 arm_stmts,
                                 name_aliases,
                             );
-                        } else if let Some(cond) = self.parse_field_sub_pattern(
-                            field_read,
-                            &field_type,
-                            arm_stmts,
-                            field_conditions,
-                            name_aliases,
-                        ) {
+                        }
+                        if !whole
+                            && let Some(cond) = self.parse_field_sub_pattern(
+                                field_read,
+                                &field_type,
+                                arm_stmts,
+                                field_conditions,
+                                name_aliases,
+                            )
+                        {
                             field_conditions.push(cond);
                         }
                     } else {
@@ -233,6 +239,78 @@ impl Parser {
         }
     }
 
+    /// `@FR-P-Position` — the name a field's pattern gives the field, consumed: `f: r` (the
+    /// whole pattern, [`Self::field_pattern_rename`]) or the `r:` of `f: r: <pattern>`
+    /// (`@FR-P-Cap`), which still tests the field.  The flag says the pattern ends there.
+    pub(super) fn field_pattern_name(&mut self, field_type: &Type) -> (Option<String>, bool) {
+        if let Some(name) = self.field_pattern_rename() {
+            return (Some(name), true);
+        }
+        (self.pattern_capture_name(field_type), false)
+    }
+
+    /// `A | w: B =>` — an arm's name stands before its first alternative and holds whichever one
+    /// matched (`@FR-P-Cap`); before a later one it is refused by name and stepped over
+    /// (`@FR-P-Position`).
+    pub(super) fn refuse_later_alternative_name(&mut self, subject_type: &Type) {
+        let Some(name) = self.lexer.peek_named_arg() else {
+            return;
+        };
+        if !Self::is_binding_name(&name) {
+            return;
+        }
+        if !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{name}:` stands before one of an arm's later alternatives — write it before the \
+                 first, `{name}: A | B`, where it names whichever one matched"
+            );
+        }
+        // Bound all the same, so the body does not report the same mistake again.
+        let v = self.pattern_binding(&name, subject_type);
+        self.vars.defined(v);
+        self.vars.in_use(v, true);
+        self.lexer.has_identifier();
+        self.lexer.token(":");
+    }
+
+    /// `@FR-P-Cap` — the `name:` in front of a pattern over a value of type `tp`, consumed.  A
+    /// struct enum's alternatives keep it: their reader gives each branch its own names
+    /// ([`Self::parse_slice_alternation_element`]).
+    pub(super) fn pattern_capture_name(&mut self, tp: &Type) -> Option<String> {
+        let name = self.lexer.peek_named_arg()?;
+        if !Self::is_binding_name(&name)
+            || (matches!(self.pattern_variant_enum(tp), Some((_, true)))
+                && self.sub_pattern_lists_alternatives())
+        {
+            return None;
+        }
+        self.lexer.has_identifier();
+        self.lexer.token(":");
+        Some(name)
+    }
+
+    /// The name a pattern stands at — `V`, `Enum::V`, `lib::Enum::V` — consumed; the last name
+    /// of the path is the answer, as an arm reads it ([`Self::pattern_path_tail`]).
+    pub(super) fn has_pattern_name(&mut self) -> Option<String> {
+        let first = self.lexer.has_identifier()?;
+        self.pattern_path_tail(&first)
+    }
+
+    /// [`Self::has_pattern_name`] as a pure peek, and whether the name is a path.
+    pub(super) fn peek_pattern_name(&mut self) -> Option<(String, bool)> {
+        if !matches!(&self.lexer.peek().has, LexItem::Identifier(_)) {
+            return None;
+        }
+        let at = self.lexer.link();
+        let first = self.lexer.has_identifier()?;
+        let path = self.lexer.peek_token("::");
+        let last = self.pattern_path_tail(&first);
+        self.lexer.revert(at);
+        Some((last?, path))
+    }
+
     /// A lowercase identifier other than `_` — the spelling that BINDS in a pattern.
     pub(super) fn is_binding_name(name: &str) -> bool {
         name != "_"
@@ -240,6 +318,104 @@ impl Parser {
                 .chars()
                 .next()
                 .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+    }
+
+    /// `@FR-P-Position`, the NAME clause — the capitalised name the parser stands at, which
+    /// never binds: an UPPER_CASE name is a constant, any other a variant or a struct.  A pure
+    /// peek; `None` at a lower-case name, `_` and every other token, which name no such thing.
+    pub(super) fn peek_capital_name(&self) -> Option<String> {
+        match &self.lexer.peek().has {
+            LexItem::Identifier(id) if id.starts_with(char::is_uppercase) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// Is the parser at a CONSTANT, over a value of the scalar type `tp` it is compared with?
+    /// Judged by the spelling, not by a lookup: pass 1 has not declared a constant written
+    /// below its use, and both passes must read the pattern alike.  False over any other type,
+    /// where a capitalised name is a variant or a struct.
+    pub(super) fn peek_constant_pattern(&self, tp: &Type) -> bool {
+        matches!(
+            tp.base(),
+            Type::Integer(_)
+                | Type::Float
+                | Type::Single
+                | Type::Boolean
+                | Type::Character
+                | Type::Text(_)
+        ) && self
+            .peek_capital_name()
+            .is_some_and(|id| super::is_upper(&id))
+    }
+
+    /// Refuse the capitalised name `id` over a value of type `tp`, `what` naming the value: it
+    /// is no variant of the value's enum, or the value has no variants.  A payload written
+    /// after it is stepped over whole, so the arm reaches its `=>` with one diagnostic.
+    pub(super) fn refuse_capital_name(&mut self, id: &str, tp: &Type, what: &str) {
+        if !self.first_pass {
+            if let Some((e_nr, _)) = self.pattern_variant_enum(tp) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "'{}' is not a variant of {}",
+                    id,
+                    self.data.def(e_nr).name()
+                );
+            } else {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "'{}' is not a variant — this {} is {}, which has no variants; a binding is \
+                     lower_case",
+                    id,
+                    what,
+                    tp.source_name(&self.data)
+                );
+            }
+        }
+        // Step INSIDE the group first: `recover_to` skips a nested group as a unit, so asked
+        // from the `{` it would walk past the matching `}` and on through what follows it.
+        if self.lexer.has_token("{") {
+            self.lexer.recover_to(&["}"]);
+            self.lexer.has_token("}");
+        }
+    }
+
+    /// `@FR-P-Linear` inside a slice group, whose branches bind their names together once the
+    /// group is read: `added` against the names its branch bound at `earlier` positions.
+    pub(super) fn note_branch_names<'a>(
+        &mut self,
+        earlier: impl Iterator<Item = &'a (String, usize, Type)>,
+        added: &[(String, usize, Type)],
+    ) {
+        let outer = std::mem::replace(
+            &mut self.pattern_names,
+            earlier.map(|(n, _, _)| n.clone()).collect(),
+        );
+        for (name, _, _) in added {
+            self.note_pattern_name(name);
+        }
+        self.pattern_names = outer;
+    }
+
+    /// `@FR-P-Linear` — the pattern binds `name` here; a name it bound already is refused.
+    /// Every capture is made by `pattern_binding` or `bind_match_field_capture`, which ask this,
+    /// as does an alternative that writes an earlier one's slot.  An arm's next alternative, its
+    /// guard (`in_guard`) and its `=>` each start from no names (`pattern_names.clear()`).
+    pub(super) fn note_pattern_name(&mut self, name: &str) {
+        if !self.pattern_names.iter().any(|n| n == name) {
+            self.pattern_names.push(name.to_string());
+            return;
+        }
+        if !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "'{}' is bound twice in this pattern — give each value a name of its own, and \
+                 compare them in a guard: `if a == b`",
+                name
+            );
+        }
     }
 
     /// The discriminant integer for `variant_def_nr` (a variant of enum `e_nr`).
@@ -397,16 +573,22 @@ impl Parser {
         if let Type::Reference(s_nr, _) = elm_tp.peel_link()
             && self.data.def_type(*s_nr) == DefType::Struct
         {
-            return matches!(&self.lexer.peek().has, LexItem::Identifier(id) if *id == self.data.def(*s_nr).name());
+            let s_nr = *s_nr;
+            return self
+                .peek_pattern_name()
+                .is_some_and(|(id, _)| id == self.data.def(s_nr).name());
         }
-        let Some((elm_e_nr, _)) = self.pattern_variant_enum(elm_tp) else {
+        let Some((elm_e_nr, payload)) = self.pattern_variant_enum(elm_tp) else {
             return false;
         };
-        if let LexItem::Identifier(pname) = &self.lexer.peek().has.clone() {
-            self.data.variant_of(elm_e_nr, pname) != u32::MAX
-        } else {
-            false
+        // `a: V | b: W` — each branch of a struct enum's alternatives keeps its own name.
+        if payload && self.lexer.peek_named_arg().is_some() {
+            return self.sub_pattern_lists_alternatives();
         }
+        // A path (`E::V`) names a variant and nothing else, so a wrong one is refused by the
+        // reader that knows the enum.
+        self.peek_pattern_name()
+            .is_some_and(|(id, path)| path || self.data.variant_of(elm_e_nr, &id) != u32::MAX)
     }
 
     /// How many fixed elements follow a slice `..`, counted without consuming them.
@@ -508,7 +690,17 @@ impl Parser {
     }
 
     pub(super) fn skip_rest_of_slice(&mut self) {
-        while !self.lexer.peek_token("]") && !matches!(self.lexer.peek().has, LexItem::None) {
+        // A slice pattern may hold another one, whose `]` is not this one's.
+        let mut inner = 0;
+        while !matches!(self.lexer.peek().has, LexItem::None) {
+            if self.lexer.peek_token("[") {
+                inner += 1;
+            } else if self.lexer.peek_token("]") {
+                if inner == 0 {
+                    break;
+                }
+                inner -= 1;
+            }
             self.lexer.cont();
         }
         self.lexer.token("]");
@@ -561,7 +753,10 @@ impl Parser {
         // binds it: the read stays bare at the variable's stride marker, and the monomorph
         // gives it both, as it does `v[i]`'s (P7-D3).
         if self.type_var_elem_stride(elm_tp).is_some() {
-            return get;
+            return match self.element_value(get.clone(), elm_tp) {
+                Some((read, _)) => read,
+                None => get,
+            };
         }
         // @FR-H-Stride — the WIDTH of the read is the declared TYPE's.  The general path below
         // reaches `get_val` through `get_field(_, usize::MAX, _)`, which re-derives the type from
@@ -988,6 +1183,25 @@ impl Parser {
             // these the element read `[true]` as nothing and the arm did not parse (P7-G1).
             || self.lexer.peek_token("true")
             || self.lexer.peek_token("false")
+    }
+
+    /// `@FR-P-Alt`, `@FR-P-Range` — does the literal the parser stands at go on as an alternation
+    /// (`7 | 8`) or a range (`7..9`, `7..=9`)?  One token past the literal is read and given
+    /// back: nothing is consumed.  False at any token that starts no literal.
+    pub(super) fn peek_literal_goes_on(&mut self) -> bool {
+        if !self.peek_is_slice_literal() {
+            return false;
+        }
+        let link = self.lexer.link();
+        if self.lexer.peek_token("-") {
+            self.lexer.cont();
+        }
+        self.lexer.cont();
+        let on = self.lexer.peek_token("|")
+            || self.lexer.peek_token("..")
+            || self.lexer.peek_token("..=");
+        self.lexer.revert(link);
+        on
     }
 
     /// @PLN35 Phase 6.3 — may a literal of `lit_tp` match a slice element of `elm_tp`?  Same

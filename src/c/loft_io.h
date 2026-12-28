@@ -31,38 +31,6 @@
 #include <io.h>
 /* `@FR-Path-Utf8`: a path goes to Windows in its wide form, `loft_wpath` (loft_rt.h). */
 
-/* A name the OS gives in UTF-16 as loft shows it (malloc'd UTF-8): an unpaired surrogate — a
- * name that is not text — is U+FFFD, as Rust's `to_string_lossy` shows it, and sets `*lossy`. */
-static char *loft_wname(const wchar_t *w, int *lossy) {
-    size_t n = wcslen(w), o = 0;
-    char *s = (char *) malloc(n * 3 + 1);
-    if (!s) { fputs("loft: out of memory\n", stderr); abort(); }
-    for (size_t i = 0; i < n; i++) {
-        uint32_t c = (uint32_t) w[i];
-        if (c >= 0xD800 && c < 0xDC00 && i + 1 < n && w[i + 1] >= 0xDC00 && w[i + 1] < 0xE000) {
-            c = 0x10000 + ((c - 0xD800) << 10) + ((uint32_t) w[i + 1] - 0xDC00);
-            i++;
-        } else if (c >= 0xD800 && c < 0xE000) {
-            c = 0xFFFD;
-            *lossy = 1;
-        }
-        if (c < 0x80) s[o++] = (char) c;
-        else if (c < 0x800) { s[o++] = (char) (0xC0 | (c >> 6)); s[o++] = (char) (0x80 | (c & 0x3F)); }
-        else if (c < 0x10000) {
-            s[o++] = (char) (0xE0 | (c >> 12));
-            s[o++] = (char) (0x80 | ((c >> 6) & 0x3F));
-            s[o++] = (char) (0x80 | (c & 0x3F));
-        } else {
-            s[o++] = (char) (0xF0 | (c >> 18));
-            s[o++] = (char) (0x80 | ((c >> 12) & 0x3F));
-            s[o++] = (char) (0x80 | ((c >> 6) & 0x3F));
-            s[o++] = (char) (0x80 | (c & 0x3F));
-        }
-    }
-    s[o] = 0;
-    return s;
-}
-
 static FILE *loft_fopen(const char *path, const char *mode) {
     wchar_t *wp = loft_wpath(path), wm[8];
     size_t i = 0;
@@ -126,6 +94,40 @@ static void loft_wfind_close(loft_wfind *f) {
 #define loft_fopen(path, mode) fopen(path, mode)
 #endif
 
+/* `@FR-Path-Utf8`: the environment variable `name` as the host has it, for the caller to free; 0
+ * where it is not set.  On Windows `getenv` answers in the machine's code page, with `?` for a
+ * character outside it: what a program sees, or opens a file by, comes from here. */
+static char *loft_host_env(const char *name) {
+#if defined(_WIN32)
+    return loft_win_env(name);
+#else
+    const char *v = getenv(name);
+    char *own = v ? (char *) malloc(strlen(v) + 1) : 0;
+    if (v && !own) { fputs("loft: out of memory\n", stderr); abort(); }
+    return own ? strcpy(own, v) : 0;
+#endif
+}
+
+/* The working directory, or 0 where the host has none or it does not fit in `len` bytes. */
+static const char *loft_cwd(char *buf, size_t len) {
+#if defined(LOFT_POSIX)
+    return getcwd(buf, len);
+#elif defined(_WIN32)
+    wchar_t *w = _wgetcwd(0, 0);
+    int lossy = 0;
+    char *s = w ? loft_wname(w, &lossy) : 0;
+    int fits = s && strlen(s) < len;
+    if (fits) strcpy(buf, s);
+    free(s);
+    free(w);
+    return fits ? buf : 0;
+#else
+    (void) buf;
+    (void) len;
+    return 0;
+#endif
+}
+
 #define LOFT_FS_OK 0
 #define LOFT_FS_NOT_FOUND 1
 #define LOFT_FS_PERMISSION_DENIED 2
@@ -143,9 +145,11 @@ LOFT_STATE int loft_program_relative LOFT_INIT(1);
 
 static loft_text loft_program_directory(loft_cx *cx, loft_str sub);
 static void loft_set_anchor(loft_cx *cx, int program_relative) {
-    const char *env = getenv("LOFT_SOURCE_DIR");
-    if (env && *env) loft_anchor = env;
+    char *given = loft_host_env("LOFT_SOURCE_DIR");
+    const char *env;
+    if (given && *given) loft_anchor = given;   /* kept for the whole run */
     else {
+        free(given);
         loft_text dir = loft_program_directory(cx, loft_lit(cx, "", 0));
         if (dir.len > 1 && (dir.p[dir.len - 1] == '/' || dir.p[dir.len - 1] == '\\')) dir.len--;
         /* The anchor is read as a C string (`chdir`, `strlen`): a text carries no terminator. */
@@ -161,7 +165,7 @@ static void loft_set_anchor(loft_cx *cx, int program_relative) {
 #if defined(LOFT_POSIX)
     if (loft_program_relative && *loft_anchor && chdir(loft_anchor) != 0) {}
 #elif defined(_WIN32)
-    if (loft_program_relative && *loft_anchor && _chdir(loft_anchor) != 0) {}
+    if (loft_program_relative && *loft_anchor && loft_wcall(loft_anchor, _wchdir) != 0) {}
 #endif
 }
 
@@ -391,6 +395,8 @@ static char *loft_normalize(loft_cx *cx, loft_str raw, const char *base, int che
         memcpy(out + o, parts, used - 1);
         o += used - 1;
     }
+    /* Nothing left of a relative name is the working directory, as `PathText` spells it. */
+    if (o == 0) out[o++] = '.';
     out[o] = 0;
     LOFT_NORM_END();
 #undef LOFT_NORM_END
@@ -449,6 +455,15 @@ static char *loft_case_clash(loft_cx *cx, const char *full) {
     char *missing = 0;
     while (!loft_path_exists(cx, existing)) {
         char *slash = strrchr(existing, '/');
+        if (!slash && existing[0] && strcmp(existing, ".") != 0) {
+            /* A bare name is an entry of the working directory (`#cwd`). */
+            if (missing) loft_scratch_end(cx, missing, m_room, m_n);
+            m_n = strlen(existing) + 1;
+            missing = (char *) loft_scratch(cx, m_room, sizeof m_room, m_n);
+            strcpy(missing, existing);
+            strcpy(existing, ".");
+            continue;
+        }
         /* The walk ends at the root: where even `/` cannot be stat'ed (WASI reaches only its
          * pre-opened directories), no prefix exists to compare spellings against. */
         if (!slash || (slash == existing && existing[1] == 0)) {
@@ -627,16 +642,31 @@ static char *loft_resolve(loft_cx *cx, loft_str raw) {
     return full;
 }
 
-/* file_access::given: a directory the OS hands the program, in the portable form. */
+/* `loft_resolve` for a question or a read, which creates no name (`@FR-Path-Case`): where the file
+ * system keeps case apart a second spelling names nothing, so there is nothing to look for. */
+static char *loft_resolve_read(loft_cx *cx, loft_str raw) {
+#if defined(__APPLE__) || defined(_WIN32)
+    return loft_resolve(cx, raw);
+#else
+    return loft_normalize(cx, raw, loft_program_relative ? loft_anchor : "", 1);
+#endif
+}
+
+/* file_access::given: a directory the OS hands the program, in the portable form, as text
+ * (`@FR-Path-Utf8`). */
 static loft_text loft_given(loft_cx *cx, const char *path) {
     char *p = loft_normalize(cx, loft_lit(cx, path, strlen(path)), "", 0);
-    loft_text t = loft_text_own(cx, loft_lit(cx, p, strlen(p)));
+    loft_text t = loft_text_from_cstr(cx, p);
     loft_path_free(cx, p);
     return t;
 }
 
 static char *loft_file_path(loft_cx *cx, loft_ref f) {
     return loft_resolve(cx, loft_get_text(cx, f, 24));
+}
+
+static char *loft_file_path_read(loft_cx *cx, loft_ref f) {
+    return loft_resolve_read(cx, loft_get_text(cx, f, 24));
 }
 
 /* A File record's handle (byte 28) is the OS descriptor it reads and writes through, kept PLUS
@@ -803,6 +833,7 @@ static int32_t loft_file_fd(loft_cx *cx, loft_ref f) {
 #endif
 
 static char *loft_file_path(loft_cx *cx, loft_ref f);
+static char *loft_file_path_read(loft_cx *cx, loft_ref f);
 
 /* `f`'s handle for a read or a write: its open descriptor, else its path opened as `how` says —
  * kept in the record where a build has descriptors.  0 when it does not open, with `*path` the
@@ -817,7 +848,7 @@ static int loft_file_get(loft_cx *cx, loft_ref f, int how, loft_fh *h, char **pa
         return 1;
     }
 #endif
-    *path = loft_file_path(cx, f);
+    *path = how == LOFT_OPEN_EXISTING ? loft_file_path_read(cx, f) : loft_file_path(cx, f);
     if (!*path) return 0;
     *h = loft_fh_open(cx, *path, how);
 #if defined(LOFT_FD)
@@ -979,6 +1010,8 @@ static uint8_t loft_file_format(loft_cx *cx, loft_ref f) {
 
 /* The path's kind (1 file, 4 directory, 5 neither, 0 absent) and its size. */
 static int loft_stat(loft_cx *cx, const char *path, int64_t *size) {
+    /* The empty path names nothing; WASI's library reads it as the working directory. */
+    if (!*path) return 0;
 #if defined(LOFT_POSIX)
     struct stat st;
     if (stat(path, &st) != 0) return 0;
@@ -1029,7 +1062,7 @@ static int loft_fill_file(loft_cx *cx, loft_ref f, const char *path) {
 /* OpGetFile (Stores::get_file): what the File's path names. */
 static uint8_t loft_get_file(loft_cx *cx, loft_ref f) {
     if (f.store_nr == 0xFFFF || f.rec == 0) return 0;
-    char *path = loft_file_path(cx, f);
+    char *path = loft_file_path_read(cx, f);
     if (!path) {
         loft_fill_absent(cx, f);
         return 0;
@@ -1044,7 +1077,7 @@ static uint8_t loft_get_file(loft_cx *cx, loft_ref f) {
 static void loft_get_file_text(loft_cx *cx, loft_ref f, loft_text *out) {
     if (f.store_nr == 0xFFFF || f.rec == 0) return;
     out->len = 0;
-    char *path = loft_file_path(cx, f);
+    char *path = loft_file_path_read(cx, f);
     if (!path) return;
     FILE *h = loft_fopen(path, "rb");
     if (!h) { loft_path_free(cx, path); return; }
@@ -1074,7 +1107,7 @@ static void loft_write_file(loft_cx *cx, loft_ref f, const loft_text *bytes) {
     if (format != 1 && format != 2 && format != 3 && format != 5) return;
     int64_t next = loft_file_long(cx, f, 16);
     if (next == LOFT_NULL) {
-        char *path = loft_file_path(cx, f);
+        char *path = loft_file_path_read(cx, f);
         int64_t size = 0;
         next = path && loft_stat(cx, path, &size) != 0 ? size : 0;
         loft_path_free(cx, path);
@@ -1166,7 +1199,7 @@ static void loft_seek_file(loft_cx *cx, loft_ref f, int64_t pos) {
 /* OpSizeFile: the file's size now, or null. */
 static int64_t loft_size_file(loft_cx *cx, loft_ref f) {
     if (f.store_nr == 0xFFFF || f.rec == 0) return LOFT_NULL;
-    char *path = loft_file_path(cx, f);
+    char *path = loft_file_path_read(cx, f);
     int64_t size = 0;
     int kind = path ? loft_stat(cx, path, &size) : 0;
     loft_path_free(cx, path);
@@ -1193,7 +1226,7 @@ static uint8_t loft_truncate_file(loft_cx *cx, loft_ref f, int64_t size) {
         loft_file_set_long(cx, f, 8, LOFT_NULL);
         loft_file_set_long(cx, f, 16, LOFT_NULL);
     }
-    char *path = loft_file_path(cx, f);
+    char *path = loft_file_path_read(cx, f);
     if (!path) return 0;
     int ok;
 #if defined(LOFT_POSIX)
@@ -1238,14 +1271,8 @@ static int loft_is_dir(loft_cx *cx, const char *path) {
  * still relative), then folded — `../x` and `<cwd>/../x` and `<parent>/x` are one key. */
 static char *loft_path_key(loft_cx *cx, const char *path) {
     char buf[4096];
-    const char *cwd = "";
-#if defined(LOFT_POSIX)
-    if (getcwd(buf, sizeof buf)) cwd = buf;
-#elif defined(_WIN32)
-    if (_getcwd(buf, (int) sizeof buf)) cwd = buf;
-#else
-    (void) buf;
-#endif
+    const char *cwd = loft_cwd(buf, sizeof buf);
+    if (!cwd) cwd = "";
     char *joined = loft_normalize(cx, loft_lit(cx, path, strlen(path)), cwd, 0);
     char *key = loft_normalize(cx, loft_lit(cx, joined, strlen(joined)), "", 0);
     loft_path_free(cx, joined);
@@ -1296,12 +1323,11 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
     char *path = loft_resolve(cx, raw);
     if (!path) return LOFT_FS_OTHER;
     int64_t code = LOFT_FS_OTHER;
-    /* A path that resolves to nothing (`.`, `q/..` or "" under `#cwd`) is the working
-     * directory, as the interpreter reads it: the walks below start one past the path's first
-     * character, so they are given that directory's own name.  An empty name makes no single
-     * directory, as the interpreter answers it. */
+    /* The empty path under `#cwd` is the working directory where parents are made too, as the
+     * interpreter reads it: the walks below start one past the path's first character, so they
+     * are given that directory's own name.  It makes no single directory. */
     if (!path[0]) {
-        if (!raw.len && !all) {
+        if (!all) {
             loft_path_free(cx, path);
             return loft_fs_code(cx, ENOENT);
         }
@@ -1360,11 +1386,25 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
     return code;
 }
 
+static char **loft_dir_names(loft_cx *cx, const char *dir, size_t *n);
+
+/* Windows refuses to remove a directory a program works in (ERROR_SHARING_VIOLATION), and its C
+ * library calls that EACCES as well: no permission is missing. */
+#if defined(_WIN32)
+#define LOFT_DIR_IN_USE (_doserrno == 32)
+#else
+#define LOFT_DIR_IN_USE 0
+#endif
+
 /* OpRmdir: the EMPTY directory goes. */
 static int64_t loft_fs_rmdir(loft_cx *cx, loft_str raw) {
     char *path = loft_resolve(cx, raw);
     if (!path) return LOFT_FS_OTHER;
     int64_t code = LOFT_FS_OTHER;
+    if (!*path) {
+        loft_path_free(cx, path);
+        return LOFT_FS_NOT_FOUND;
+    }
 #if defined(LOFT_POSIX) || defined(_WIN32)
 #if defined(LOFT_POSIX)
     if (rmdir(path) == 0) code = LOFT_FS_OK;
@@ -1372,8 +1412,19 @@ static int64_t loft_fs_rmdir(loft_cx *cx, loft_str raw) {
     if (loft_wcall(path, _wrmdir) == 0) code = LOFT_FS_OK;
 #endif
     else if (errno == ENOENT) code = LOFT_FS_NOT_FOUND;
-    else if (errno == EACCES || errno == EPERM) code = LOFT_FS_PERMISSION_DENIED;
+    else if ((errno == EACCES || errno == EPERM) && !LOFT_DIR_IN_USE) code = LOFT_FS_PERMISSION_DENIED;
     else if (errno == ENOTEMPTY || errno == EEXIST) code = LOFT_FS_NOT_EMPTY;
+    else {
+        /* The system refuses `.` by its name or as a directory in use, whatever it holds: the
+         * entries answer. */
+        size_t n = 0;
+        char **names = loft_dir_names(cx, path, &n);
+        if (n > 0) code = LOFT_FS_NOT_EMPTY;
+        if (names) {
+            for (size_t i = 0; i < n; i++) free(names[i]);
+            free(names);
+        }
+    }
 #endif
     loft_path_free(cx, path);
     return code;
@@ -1427,6 +1478,7 @@ static char **loft_dir_names(loft_cx *cx, const char *dir, size_t *n) {
     char **names = 0;
     size_t cap = 0;
     *n = 0;
+    if (!*dir) return 0;
 #if defined(LOFT_POSIX)
     DIR *d = opendir(dir);
     if (!d) return 0;
@@ -1471,18 +1523,21 @@ static char **loft_dir_names(loft_cx *cx, const char *dir, size_t *n) {
  * filled as `file()` fills one; `size` is a File record's.  True whenever the path is not
  * refused, whether or not it could be listed. */
 static uint8_t loft_get_dir(loft_cx *cx, loft_str raw, loft_ref v, uint32_t size) {
-    char *dir = loft_resolve(cx, raw);
+    char *dir = loft_resolve_read(cx, raw);
     if (!dir) return 0;
     size_t n = 0;
     char **names = loft_dir_names(cx, dir, &n);
-    size_t dl = strlen(dir);
+    /* An entry's path is `PathText::join`'s: its bare name in the working directory, and one
+     * `/` under a root. */
+    size_t dl = strcmp(dir, ".") == 0 ? 0 : strlen(dir);
+    int slash = dl > 0 && dir[dl - 1] != '/';
     for (size_t i = 0; i < n; i++) {
         size_t nl = strlen(names[i]);
         char *full = (char *) malloc(dl + nl + 2);
         if (!full) { fputs("loft: out of memory\n", stderr); abort(); }
         memcpy(full, dir, dl);
-        full[dl] = '/';
-        memcpy(full + dl + 1, names[i], nl + 1);
+        if (slash) full[dl] = '/';
+        memcpy(full + dl + slash, names[i], nl + 1);
         loft_ref el = loft_vec_append(cx, v, size);
         if (el.rec != 0) {
             loft_set_text(cx, el, 24, loft_lit(cx, full, strlen(full)));
@@ -1692,7 +1747,7 @@ static void loft_de6(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n
 /* read_bytes (Stores::fs_read_bytes): the whole file as a `vector<u8>` in a store of its own,
  * or null for a missing or unreadable one. */
 static loft_ref loft_read_bytes(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     FILE *h = path ? loft_fopen(path, "rb") : 0;
     loft_path_free(cx, path);
     if (!h) return loft_ref_null(cx);
@@ -1766,7 +1821,7 @@ static void loft_unmap(void *bytes, size_t n) {
  * every POSIX host, where a private map on macOS goes on answering the bytes it already read. */
 static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
 #if defined(_WIN32)
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     if (!path) return loft_ref_null(cx);
     struct _stat64 st;
     if (loft_wstat64(path, &st) != 0 || (uint64_t) st.st_size > UINT32_MAX) {
@@ -1791,7 +1846,7 @@ static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
     if (m) CloseHandle(m);
     if (!map) return loft_ref_null(cx);
 #elif defined(LOFT_POSIX_HOST)
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     if (!path) return loft_ref_null(cx);
     int fd = open(path, O_RDONLY);
     loft_path_free(cx, path);
@@ -1876,7 +1931,7 @@ static uint8_t loft_write_text_raw(loft_cx *cx, loft_ref f, loft_str v) {
 /* list_dir (Stores::fs_list_dir): the entries' names in order, or null for a path that is not a
  * readable directory. */
 static loft_ref loft_list_dir(loft_cx *cx, loft_str raw) {
-    char *dir = loft_resolve(cx, raw);
+    char *dir = loft_resolve_read(cx, raw);
     if (!dir) return loft_ref_null(cx);
     loft_ref r = loft_ref_null(cx);
     size_t n = 0;
@@ -1897,7 +1952,7 @@ static loft_ref loft_list_dir(loft_cx *cx, loft_str raw) {
 
 /* mtime: the path's modification time in Unix seconds, 0 when unknown. */
 static int64_t loft_mtime(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     int64_t t = 0;
 #if defined(LOFT_POSIX)
     struct stat st;
@@ -1911,7 +1966,7 @@ static int64_t loft_mtime(loft_cx *cx, loft_str raw) {
 }
 
 static uint8_t loft_is_dir_at(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     uint8_t r = (uint8_t) (path && loft_is_dir(cx, path));
     loft_path_free(cx, path);
     return r;
@@ -1920,7 +1975,7 @@ static uint8_t loft_is_dir_at(loft_cx *cx, loft_str raw) {
 /* is_symlink (Stores::fs_is_symlink_at): the path itself is a link, not followed; false
  * without POSIX, where no link is seen. */
 static uint8_t loft_is_symlink_at(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     uint8_t r = 0;
 #if defined(LOFT_POSIX)
     struct stat st;
@@ -1931,7 +1986,7 @@ static uint8_t loft_is_symlink_at(loft_cx *cx, loft_str raw) {
 }
 
 static uint8_t loft_is_file_at(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     int64_t size;
     uint8_t r = (uint8_t) (path && loft_stat(cx, path, &size) == 1);
     loft_path_free(cx, path);
@@ -1944,8 +1999,13 @@ static loft_text loft_os_temp_dir(loft_cx *cx) {
 #if defined(_WIN32)
     static const char *const vars[] = { "TMP", "TEMP", "USERPROFILE", "SystemRoot" };
     for (size_t i = 0; i < sizeof vars / sizeof *vars; i++) {
-        const char *t = getenv(vars[i]);
-        if (t && *t) return loft_given(cx, t);
+        char *t = loft_host_env(vars[i]);
+        if (t && *t) {
+            loft_text r = loft_given(cx, t);
+            free(t);
+            return r;
+        }
+        free(t);
     }
     return loft_given(cx, "C:\\Windows");
 #else
@@ -2007,26 +2067,21 @@ static loft_text loft_dir_with_sub(loft_cx *cx, const char *base, loft_str sub) 
 /* directory (Stores::os_directory_native): the working directory, `sub` joined to it. */
 static loft_text loft_directory(loft_cx *cx, loft_str sub) {
     char buf[4096];
-    const char *base = "";
-#if defined(LOFT_POSIX)
-    if (getcwd(buf, sizeof buf)) base = buf;
-#elif defined(_WIN32)
-    if (_getcwd(buf, (int) sizeof buf)) base = buf;
-#else
-    (void) buf;
-#endif
-    return loft_dir_with_sub(cx, base, sub);
+    const char *base = loft_cwd(buf, sizeof buf);
+    return loft_dir_with_sub(cx, base ? base : "", sub);
 }
 
 /* user_directory (Stores::os_home_native): the home directory, `sub` joined to it — `HOME`, or
  * on Windows the profile directory `dirs::home_dir` answers there (`USERPROFILE`). */
 static loft_text loft_user_directory(loft_cx *cx, loft_str sub) {
 #if defined(_WIN32)
-    const char *h = getenv("USERPROFILE");
+    char *h = loft_host_env("USERPROFILE");
 #else
-    const char *h = getenv("HOME");
+    char *h = loft_host_env("HOME");
 #endif
-    return loft_dir_with_sub(cx, h ? h : "", sub);
+    loft_text r = loft_dir_with_sub(cx, h ? h : "", sub);
+    free(h);
+    return r;
 }
 
 /* program_directory (Stores::os_executable_native): the directory holding the running
@@ -2046,10 +2101,7 @@ static loft_text loft_program_directory(loft_cx *cx, loft_str sub) {
     uint32_t size = sizeof buf;
     if (_NSGetExecutablePath(buf, &size) != 0) buf[0] = 0;
 #elif defined(_WIN32)
-    /* The CRT's full path of the program (`stdlib.h`) — no Win32 declaration, which would have
-     * to agree with `windows.h`'s where a socket unit includes it. */
-    char *pg = 0;
-    if (_get_pgmptr(&pg) == 0 && pg && strlen(pg) < sizeof buf) strcpy(buf, pg);
+    loft_win_program(buf, sizeof buf);
 #endif
 #if defined(LOFT_POSIX_HOST)
     if (!buf[0] && loft_argv && loft_argv[0]) {
@@ -2075,7 +2127,11 @@ static loft_text loft_program_directory(loft_cx *cx, loft_str sub) {
  * shared one is one another local user can fill first. */
 static loft_text loft_os_cache_dir(loft_cx *cx) {
     loft_text t = { 0, 0, 0 };
-    const char *x = getenv("XDG_CACHE_HOME"), *h = getenv("HOME");
+    char *xdg = loft_host_env("XDG_CACHE_HOME"), *home = loft_host_env("HOME");
+    const char *x = xdg, *h = home;
+    /* A directory whose name is not UTF-8 is one no loft path reaches (`@FR-Path-Utf8`). */
+    if (x && !loft_utf8_valid(cx, (const unsigned char *) x, strlen(x))) x = 0;
+    if (h && !loft_utf8_valid(cx, (const unsigned char *) h, strlen(h))) h = 0;
     if (x) {
         loft_push_cstr(cx, &t, x);
     } else if (h) {
@@ -2086,6 +2142,8 @@ static loft_text loft_os_cache_dir(loft_cx *cx) {
         loft_text_append(cx, &t, loft_view(cx, &td));
         loft_text_free(cx, &td);
     }
+    free(xdg);
+    free(home);
     if (t.len && t.p[t.len - 1] != '/') loft_push_char(cx, &t, '/');
     loft_push_cstr(cx, &t, "loft");
     loft_push_char(cx, &t, 0);
@@ -2118,24 +2176,38 @@ static loft_text loft_ymd_days_ago(loft_cx *cx, int64_t days) {
  * value at 4) of `size` bytes, in the environment's order, in a vector of its own store. */
 #if defined(LOFT_POSIX)
 extern char **environ;
-#define LOFT_ENVIRON environ
-#elif defined(_WIN32)
-/* The CRT's own copy of the environment (`stdlib.h`). */
-#define LOFT_ENVIRON _environ
 #endif
+/* One `NAME=value` of the environment.  An `=` that starts it is part of the name, as Rust's std
+ * reads it (Windows keeps each drive's directory in one, named `=C:`).  What is not UTF-8 is shown
+ * as U+FFFD (`@FR-Path-Utf8`); an `=` is never part of that. */
+static void loft_env_push(loft_cx *cx, loft_ref vec, uint32_t size, const char *entry) {
+    if (!*entry || !strchr(entry + 1, '=')) return;
+    loft_ref el = loft_vec_append(cx, vec, size);
+    loft_text pair = loft_text_from_cstr(cx, entry);
+    size_t at = (size_t) (strchr(pair.p + 1, '=') - pair.p);
+    loft_set_text(cx, el, 0, loft_lit(cx, pair.p, at));
+    loft_set_text(cx, el, 4, loft_lit(cx, pair.p + at + 1, pair.len - at - 1));
+    loft_text_free(cx, &pair);
+    loft_vec_finish(cx, vec);
+}
 static loft_ref loft_env_variables(loft_cx *cx, uint32_t size) {
     loft_ref vec = loft_ref_null(cx);
     loft_database(cx, &vec, size * 8 - 8);
     loft_set_u32(cx, loft_store_of(cx, vec), vec.rec, vec.pos, 0);
-#if defined(LOFT_ENVIRON)
-    for (char **e = LOFT_ENVIRON; e && *e; e++) {
-        const char *eq = strchr(*e, '=');
-        if (!eq) continue;
-        loft_ref el = loft_vec_append(cx, vec, size);
-        loft_set_text(cx, el, 0, loft_lit(cx, *e, (size_t) (eq - *e)));
-        loft_set_text(cx, el, 4, loft_lit(cx, eq + 1, strlen(eq + 1)));
-        loft_vec_finish(cx, vec);
+#if defined(LOFT_POSIX)
+    for (char **e = environ; e && *e; e++) loft_env_push(cx, vec, size, *e);
+#elif defined(_WIN32)
+    /* The system's own copy: the CRT's is in the machine's code page. */
+    wchar_t *all = GetEnvironmentStringsW();
+    for (const wchar_t *e = all; e && *e; e += wcslen(e) + 1) {
+        int lossy = 0;
+        char *entry = loft_wname(e, &lossy);
+        loft_env_push(cx, vec, size, entry);
+        free(entry);
     }
+    if (all) FreeEnvironmentStringsW(all);
+#else
+    (void) loft_env_push;
 #endif
     return vec;
 }
@@ -2153,7 +2225,9 @@ static loft_text loft_env_variable(loft_cx *cx, loft_str name) {
     if (!n) { fputs("loft: out of memory\n", stderr); abort(); }
     if (name.len) memcpy(n, name.p, name.len);
     n[name.len] = 0;
-    const char *v = getenv(n);
+    char *v = loft_host_env(n);
     free(n);
-    return loft_text_own(cx, v ? loft_lit(cx, v, strlen(v)) : loft_null_text(cx));
+    loft_text t = loft_text_from_cstr(cx, v);
+    free(v);
+    return t;
 }

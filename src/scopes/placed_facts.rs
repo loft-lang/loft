@@ -60,6 +60,11 @@ pub(crate) const FACT_PAR_WRITE: &str = "par_write";
 /// The `&` parameters a call removes from, closed over calls
 /// (`disturbance::removed_params_map`).
 pub(crate) const FACT_REMOVES: &str = "removes";
+
+/// The parameters the function hands to a call through a function value, itself or through a
+/// callee (`use_analysis::hands_to_a_value_call`): which function runs is no fact of its body,
+/// so the caller counts what it handed over as written (`@FR-B-Copy`).
+pub(crate) const FACT_HANDS_ON: &str = "hands_on";
 /// The `&` parameters a body reassigns whole, its own statements only
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
@@ -92,6 +97,9 @@ pub(crate) const FACT_HOST_ANSWERS: &str = "host_answers";
 /// The parameters whose vector a body writes, and at which depths of the walk below an append
 /// (`args::vector_writes_fact`): `<parameter>:<depths>`.
 pub(crate) const FACT_VECTOR_WRITES: &str = "vector_writes";
+/// The function got its text buffer after the second pass, when its callers were already read
+/// ([`crate::data::LateText::encode`]).
+pub(crate) const FACT_LATE_TEXT: &str = "late_text";
 /// The hidden return buffer whose offered record a function keeps
 /// (`place_result::callee_keeps_an_offered_record`): its number.
 pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
@@ -102,6 +110,10 @@ pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
 /// (`parser::buffer_exits`): `fills` when every exit answers the buffer, `exits` when some exit
 /// answers a store the caller never owns; absent when it may not be placed.
 pub(crate) const FACT_BUFFER_EXITS: &str = "buffer_exits";
+/// A function with a hidden return buffer mints into none of its arguments, so a caller may
+/// hand it the field its answer goes to (`opt::hoist::fills_its_buffer`, `@FR-R-ElemFirst`):
+/// present when it does not.
+pub(crate) const FACT_FILLS_BUFFER: &str = "fills_buffer";
 /// The refusal a C build meets in a function's reach, closed over calls: `<native>: <why>`, a
 /// body-less native's own refusal (`c::native_refusal`) as the one-unit build words it.  A
 /// per-file build does not write a function no program reaches that has one, and a program
@@ -132,7 +144,7 @@ pub(crate) struct FactCx<'a> {
     pub stores: &'a Stores,
     hooks: FactHooks,
     all: std::collections::HashMap<&'static str, std::collections::HashMap<u32, String>>,
-    _spans: [crate::data::ScopedSpan; 3],
+    _spans: [crate::data::ScopedSpan; 4],
     /// The parameter walks over one header pass (`headers::params_of`), one per kind.
     pub(crate) param_walks: [crate::parser::ParamWalk; 3],
 }
@@ -143,6 +155,8 @@ pub(crate) struct FactCx<'a> {
 pub struct FactHooks {
     /// Does the function answer a non-sentinel value on every exit?
     pub returns_non_sentinel: fn(&Data, u32) -> bool,
+    /// `opt::hoist::fills_its_buffer`, for [`FACT_FILLS_BUFFER`].
+    pub fills_its_buffer: fn(&Data, u32) -> bool,
     /// [`FACT_TUPLE_READS`] of every function with a body here.
     pub tuple_reads: fn(&Data, &Stores) -> std::collections::HashMap<u32, String>,
     /// Why a C build refuses a body-less native, if it does (`c::native_refusal`).
@@ -152,6 +166,7 @@ pub struct FactHooks {
 impl<'a> FactCx<'a> {
     #[must_use]
     pub(crate) fn new(data: &'a Data, stores: &'a Stores, hooks: FactHooks) -> FactCx<'a> {
+        let (bodies, droppable) = crate::use_analysis::ownership_memo_scope(data);
         FactCx {
             data,
             stores,
@@ -161,7 +176,8 @@ impl<'a> FactCx<'a> {
             _spans: [
                 crate::parser::param_writes_summary_lazy(data),
                 crate::use_analysis::written_params_summary_lazy(data),
-                crate::use_analysis::ownership_memo_scope(data),
+                bodies,
+                droppable,
             ],
         }
     }
@@ -298,6 +314,10 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| crate::rebind_place::rebind_safe_fact(cx.data, cx.stores, d)),
     },
     Fact {
+        name: FACT_LATE_TEXT,
+        compute: Compute::One(|cx, d| cx.data.late_text.get(&d).map(crate::data::LateText::encode)),
+    },
+    Fact {
         name: FACT_WRITES_BUFFER,
         compute: Compute::One(|cx, d| {
             buffer_where(
@@ -343,6 +363,15 @@ pub(crate) const FACTS: &[Fact] = &[
         }),
     },
     Fact {
+        name: FACT_FILLS_BUFFER,
+        compute: Compute::One(|cx, d| {
+            flag(
+                cx.data.def(d).hidden_return_buffer_attr().is_some()
+                    && (cx.hooks.fills_its_buffer)(cx.data, d),
+            )
+        }),
+    },
+    Fact {
         name: FACT_RETURNS_NON_SENTINEL,
         compute: Compute::One(|cx, d| flag((cx.hooks.returns_non_sentinel)(cx.data, d))),
     },
@@ -353,6 +382,10 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_KEEPS_CLOSURE,
         compute: Compute::One(|cx, d| crate::parser::closure_keeps_fact(cx.data, d)),
+    },
+    Fact {
+        name: FACT_HANDS_ON,
+        compute: Compute::One(|cx, d| list(crate::use_analysis::hand_ons(cx.data, d).into_iter())),
     },
     Fact {
         name: FACT_REMOVES,
@@ -473,12 +506,12 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) 
     data.parse_facts = taken;
     data.parse_facts_taken = true;
     data.parse_bodies = (0..data.definitions())
-        .filter(|&d| data.body_travels(d) && *data.def(d).code() != crate::data::Value::Null)
+        .filter(|&d| data.body_carried(d) && *data.def(d).code() != crate::data::Value::Null)
         .map(|d| {
-            (
-                d,
-                (data.def(d).code().clone(), data.def(d).variables().clone()),
-            )
+            let before = data.templates_before_late_text.get(&d).cloned();
+            let body = before
+                .unwrap_or_else(|| (data.def(d).code().clone(), data.def(d).variables().clone()));
+            (d, body)
         })
         .collect();
 }

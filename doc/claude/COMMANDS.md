@@ -87,11 +87,13 @@ make release-gate                        # every nightly against THIS commit in 
                                          #   reads it by HEAD's sha).  The 03:00 daily starts
                                          #   03:34–14:45 UTC on whatever main was; this does not
                                          #   excuse a red nightly — fix those the day they appear
+scripts/weekly.py                        # the work that is due every week: what is overdue, and its command
 scripts/integration.py update            # merge integration-ready and the suite commit it pins,
                                          #   then fetch its loft and check tools; `check` checks
                                          #   what the branch changed since, `offer` hands the
-                                         #   checked, pushed commit to the joins, `offers` lists
-                                         #   what is offered — DEVELOPMENT.md § The integration branch
+                                         #   checked, pushed commit to the queue, `offers` lists
+                                         #   what is offered and what the queue says of it —
+                                         #   DEVELOPMENT.md § The integration branch
 scripts/lil_tools_fetch.py loft          # target/release/loft for these sources from GitHub, no
                                          #   Rust build, where `integration` had the same ones
 scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools from GitHub's build
@@ -100,9 +102,15 @@ scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools fr
                                          #   LOFT_LIL_TOOLS=local builds here instead
                                          #   (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)
 scripts/pr_checks.py                     # the quick checks a pull request and integration-ready run, by the same commands (--list)
-scripts/ready_overview.py [COMMIT]       # can integration-ready carry `daily-pr`: what is fixed on it,
-                                         #   what was found by way of that, the round on it, how the loft-written
-                                         #   compiler stands beside the Rust one, and whether a PR can be cut
+src/c/tests/run.py [TEST ...]            # the C runtime's own tests, in C: needs a C compiler alone, seconds
+scripts/source_rules.py                  # the rules about the source's text that Rust tests hold, in seconds (--list); one of the above
+scripts/ready_state.py                   # how integration-ready, the open PRs and main stand: green, red with
+                                         #   the first error lines, and NOT TESTED by name
+scripts/ready_overview.py [COMMIT]       # that, and whether a PR can be cut from it; --issues: what is fixed on
+                                         #   it and found by way of that; --without-rust: how the loft-written
+                                         #   compiler stands beside the Rust one
+scripts/changed_cells.py --loft PATH     # the language cells new or changed since the last green commit, with
+                                         #   LOFT_POISON, the leak check and AddressSanitizer
 scripts/chain_times.py keep --run ID     # what a pass of tools-build.yml cost, kept in the pre-release
                                          #   timings-<month>: each job and step, program, suite cell and
                                          #   built file.  Its own last job runs it; add `--dry-run --out DIR`
@@ -189,6 +197,12 @@ make slot-matrix [ARGS="--filler all"]     # THE SLOT MATRIX (@PLN221): each ope
                                          #   which `scripts/wait_for.sh` waits for.  `explain
                                          #   <cell>` lays one failing cell open: its program kept,
                                          #   loft's diagnostics on, its IR diffed with its twin's
+scripts/pattern_matrix.py [--list]       # EVERY PATTERN AT EVERY POSITION: one program per (pattern form,
+                                         #   place a pattern stands) — the arm, a field, a tuple or
+                                         #   slice element — compared with the answer the form
+                                         #   fixes; `ok`, `WRONG` or `refused` per cell, `--list`
+                                         #   the first diagnostic of each cell that is not `ok`.
+                                         #   A report, no gate (bars/OCAML_BAR_PATTERNS.md)
 make reason-census                       # WHICH REWRITES SAY WHY: per R- rule, the source sites
                                          #   that report why it refused a site and which site it
                                          #   admitted (a scan of `src/`, no build), and its state:
@@ -290,6 +304,8 @@ make work                                # the open issues that are PICK-UP work
                                          #   exit 2, never an empty list — ISSUE_TRACKING.md.
                                          #   This checkout's own claims with no fix pushed are
                                          #   listed below it: they come FIRST
+scripts/issue_rules.py [--issue N]       # the open issues per formal rule and chapter; with N the
+                                         #   set to look at before curing N — ISSUE_TRACKING.md
 make disk-headroom                       # ROOM FOR A GATE: every gate runs this first; by hand
                                          #   when a build says `No space left on device`.  This
                                          #   checkout's scratch only, never a sibling's live run

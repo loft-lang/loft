@@ -287,12 +287,17 @@ fn handed_at_exit(n: &Value, data: &Data) -> Option<u16> {
 }
 
 /// The slot by which record local `r` owns the vector captured as `x` where the slot the closure
-/// reads only borrows it (`<x>__exit`).
+/// reads only borrows it (`<x>#exit`).
 fn owner_slot(data: &Data, stores: &Stores, vars: &Function, r: u16, x: u16) -> Option<u16> {
     let Type::Reference(record, _) = vars.tp(r).base() else {
         return None;
     };
-    let a = capture_slot(data, vars, *record, &format!("{}__exit", vars.name(x)));
+    let a = capture_slot(
+        data,
+        vars,
+        *record,
+        &format!("{}{}", vars.name(x), crate::data::EXIT_SLOT),
+    );
     (a != usize::MAX)
         .then(|| stores.position(data.def(*record).known_type(), &data.attr_name(*record, a)))
 }
@@ -453,6 +458,7 @@ struct Moves {
     set_ref: u32,
     database: u32,
     is_null: u32,
+    distinct: u32,
     free_if: u32,
 }
 
@@ -504,6 +510,7 @@ pub(super) fn hand_over_each_pass(data: &mut Data, stores: &Stores, d_nr: u32) {
         set_ref: data.def_nr("OpSetDbRef"),
         database: data.def_nr("OpDatabase"),
         is_null: data.def_nr("OpRefIsNull"),
+        distinct: data.def_nr("OpDistinctStore"),
         free_if: data.def_nr("OpFreeRefIfDistinct"),
     };
     let vars = &mut data.definitions[d_nr as usize].variables;
@@ -686,6 +693,10 @@ impl Found {
         if let Some(settle) = self.settle(at, made, takers, data, stores, vars)
             && (is_struct || !settle.shares)
         {
+            // Every struct ends with the pass, and after them the value (`capture_home`).
+            if settle.shares && settle.holders.is_empty() {
+                return None;
+            }
             return Some(Given {
                 at,
                 owner: Owner::new(made),
@@ -925,6 +936,23 @@ impl Moves {
         }
     }
 
+    /// The local a release first asks a closure's slot about (`if <built and held elsewhere> …`).
+    fn asked_of_a_slot(&self, n: &Value) -> Option<u16> {
+        let Value::If(ask, _, _) = n else {
+            return None;
+        };
+        let Value::If(_, elsewhere, _) = ask.unspan() else {
+            return None;
+        };
+        match elsewhere.unspan() {
+            Value::Call(d, args) if *d == self.distinct => match args.first()?.unspan() {
+                Value::Var(b) => Some(*b),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// `around` holds the loops around `n`, the innermost last.
     fn place(
         &self,
@@ -952,6 +980,18 @@ impl Moves {
         {
             let rest = Value::Call(self.names.free, vec![Value::Var(g.owner.owns(k))]);
             *n = Value::Insert(vec![hand, rest]);
+            return;
+        }
+        // A release that asks a closure's slot whether it holds the store asks the owning name
+        // instead, which is null once a build took it: the slot names one store, and the frame may
+        // still own another (loft#3125).
+        if let Some((g, k)) = self.asked_of_a_slot(n).and_then(named)
+            && let Value::If(_, release, _) = n
+        {
+            self.place(release, loops, around, data, vars);
+            let release = std::mem::replace(&mut **release, Value::Null);
+            let taken = Value::Call(self.is_null, vec![Value::Var(g.owner.owns(k))]);
+            *n = v_if(taken, Value::Null, release);
             return;
         }
         // A release of the store frees what the frame still owns.

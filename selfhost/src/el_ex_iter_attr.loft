@@ -50,6 +50,21 @@ pub fn push_last_cursor(vars: el_vars::Vars, lv: integer, filtered: boolean, c: 
   }
 }
 
+// Is `lv` the variable of a loop over an `index<T[…]>`, whose cursor is an internal record number?
+pub fn walks_an_index(vars: el_vars::Vars, lv: integer) -> boolean {
+  for k in vars.key_loops {
+    if k.lv == lv && (k.on & 63) == 1 {
+      return true;
+    }
+  }
+  for c in vars.loop_colls {
+    if c.lv == lv && c.index {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::break_cursor`: `name` names a cursor — a variable of an iterator type or `operator next`
 // struct that is no active loop's element — or -1.
 pub fn named_cursor(e: el::El, vars: el_vars::Vars, name: text) -> integer {
@@ -90,7 +105,7 @@ pub fn cursor_last(e: el::El, vars: el_vars::Vars, c: integer) -> Ex? {
   seen_tp = if el_ex_loop::handed_over(item) { el_types::with_deps(item, [c]) } else { item };
   // (One temporary per cursor, named by its variable number: two passes give it one type.)
   name = "__peek{c}";
-  seen = el_vars::var(vars, name);
+  seen = el_vars::var(vars, name, el_vars::Made);
   if seen < 0 {
     seen = el_vars::new_var(vars, name, seen_tp, el_vars::Made);
   } else if !(el_vars::tp(vars, seen) == seen_tp) {
@@ -507,6 +522,8 @@ pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
   gone = if len(names) == 1 { "the node `{link}` names" } else { "{len(names)} nodes from the one `{link}` names on" };
   path = join(names, ".");
   el::diag_error(e, at, "`{link} = {link}.{path}` through a link to a list removes {gone}, and differs from the step `{link} = &{link}.{path}` by one `&` only: to remove, write `{word}`; to step on, write `{link} = &{link}.{path}`");
+  diagnostics::fix_last(e.diags, "remove with `{word}`", "the node `{link}` names is meant to go", "references `&T` · @F21");
+  diagnostics::fix_last(e.diags, "step with `{link} = &{link}.{path}`", "the code walks the list", "references `&T` · @F21");
   true
 }
 
@@ -677,7 +694,8 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   if vct is TyVoid && lc != null && lc!.coll_var >= 0 {
     vct = el_types::base(el_types::peel_link(el_vars::tp(vars, lc!.coll_var)));
   }
-  idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#index");
+  idx_nm = "{el_vars::name_of(vars, lv)}#index";
+  idx = el_vars::var(vars, idx_nm, el_vars::loop_kind(vars, idx_nm));
   if e.first_pass && !(vcu is NdNull) && (vct is TyVector || el_types::is_unknown(vct) || el_types::is_unknown(elem)) {
     if idx >= 0 {
       el_vars::in_use(vars, idx, true);
@@ -743,7 +761,8 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    kst = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#iter_state");
+    kst_nm = "{el_vars::name_of(vars, lv)}#iter_state";
+    kst = el_vars::var(vars, kst_nm, el_vars::loop_kind(vars, kst_nm));
     krd = el_types::keyed_elem(kct);
     if kst >= 0 && krd >= 0 {
       kkn = el_schema::keyed_type(e, kct);

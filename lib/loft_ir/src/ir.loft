@@ -275,12 +275,19 @@ pub struct Variable {
   // `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
   // the link re-aim follows a `&` vector-field link by it (@C191), so the loft port reads it
   pub amp_container_link: boolean,
+  // `@FR-N-Shape` — a `text?` local promoted to the return buffer, whose type no longer says that
+  // it may be absent (`Function::is_nullable_text_buffer`): both C writers read it (loft#3310)
+  pub nullable_buffer: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,
   // @PLN91 — the other stores a `??` temp or an arm-bound vector may deliver
   // (`Function::join_owners`, loft#1721 / loft#1726): read by the scope pass's capture analysis
   pub join_owners: vector<integer>,
+  // `@FR-P-Cap-View` — the places reached through this parameter that a record literal is written
+  // into field by field (`Function::place_literals`), three numbers each: the byte offset (-1 for
+  // the whole parameter), the element reads on the way, the type row of what it holds
+  pub place_literals: vector<integer>,
   // @FR-O-Witness — the owner witness `__own_<name>` of a mixed-ownership local (u16::MAX = none);
   // read by both emitters, so it must survive the snapshot exactly as `skip_free` does
   pub owner_witness: integer,
@@ -419,6 +426,14 @@ pub struct Data {
   // @PLN237 H4 — `(callee_def_nr, param_idx)` pairs where a callee replaces its `&` collection
   // parameter (`Data::walk_replaced`), read by the store checker
   pub walk_replaced: vector<integer>,
+  // By definition number: what a function placed from its header answers its caller, packed
+  // (`own::pack_answer`); 0 for any other.  Empty where the program places no function.
+  pub answers_elsewhere: vector<integer>,
+  // What placed functions do to their parameters (`param_walk::pack_param`), sorted.
+  pub params_elsewhere: vector<integer>,
+  // By definition number: every `@fact` a function placed from its header carries, one
+  // `<name> <answer>` line each (`own::placed_fact`); "" for any other.
+  pub facts_elsewhere: vector<NameRef>,
 }
 
 // ---- Database type schema (src/database) ------------------------------------
@@ -450,6 +465,16 @@ pub struct DbField {
   // `default` and `nullable` it is carried, never rendered, so the layout identity (@PLN97) does
   // not see it.
   pub target: integer, // @C91 — u16 known_type a stored `reference<T>` names; 65535 otherwise
+  // The lowest and highest number of the declared type, or of a vector's elements, where the
+  // storage codes more (`@FR-L-Narrow-Spare`), and what such an element holds without a value;
+  // empty otherwise.  Carried like `target`.
+  pub range: vector<integer>,
+  // Which elements of a collection are declared nullable: bit `n` for those `n + 1` levels in
+  // (`@FR-L-Upgrade-Null`).  Carried like `target`.
+  pub elem_null: u8,
+  // The program computes the declared default (`integer = $.id * 10`), which no loader that reads
+  // page by page can write (`@FR-L-Upgrade-Null`).  Carried like `target`.
+  pub computed: boolean,
 }
 
 pub struct EnumPair {
@@ -503,6 +528,9 @@ pub struct DbType {
   pub size: integer,
   pub align: integer,
   pub field_groups: vector<LinkedFieldGroup>,
+  // For an enum, the tag of the variant it defaults to (`@FR-D-Enum`); 0 for one that has no
+  // default, and for any other type.
+  pub default_tag: u8,
 }
 
 // `types::declared_name` (`@FR-F-Order`): a type's name without the source qualifier a clash put
@@ -558,7 +586,15 @@ pub struct Bundle {
   // `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
   // the parser admitted, which the pass must find again in the lowered body.
   pub tail_self_admitted: vector<integer>,
+  // What the C is built into: a program of this machine, a WASI module, a page's module, which opens no
+  // library and waits by giving the stack back (`cgen_page.loft`), or an ESP-IDF app (`cgen_device.loft`).
+  pub target: integer,
 }
+
+pub const HOST = 0;
+pub const WASM = 1;
+pub const PAGE = 2;
+pub const DEVICE = 3;
 
 // The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
 // rewritten or optional wrapper; -1 for any other type.
@@ -643,7 +679,7 @@ pub fn narrow_to_tests(data: Data, fns: vector<integer>) -> vector<integer> {
 // schema for the same graph falls out of it
 // The empty bundle a program image is read into (`load.loft`).
 pub fn empty_bundle() -> Bundle {
-  Bundle { data: Data { definitions: [], source: 0 }, types: [], cwd: false, c_libraries: [], sidecars: [], upgrades: [], upgrade_types: [], oldest: "", bridge: "", version: "", reflect: "", tls_lines: "", sql_plans: [], lazy_drivers: [], lazy_refusal: "", open_world: false, consts: [] }
+  Bundle { data: Data { definitions: [], source: 0 }, types: [], cwd: false, c_libraries: [], sidecars: [], upgrades: [], upgrade_types: [], oldest: "", bridge: "", version: "", reflect: "", tls_lines: "", sql_plans: [], lazy_drivers: [], lazy_refusal: "", open_world: false, consts: [], target: HOST }
 }
 
 // @PLN91 the RUN image (`loft --emit-run-image`): the bytecode the Rust writer produced
@@ -705,6 +741,8 @@ pub struct RunGen {
 // row how each element moves from the row to the argument (`parallel::tuple_row_plan`): per
 // element its offset in the row, its stored width, its argument width and its kind (0 copied,
 // 1 a text inflated to a `Str`, 2 a function number widened to a fn-ref with no closure).
+// `pack` is the type a queue's rows are packed as in one store (`lower::par_packed_type`), -1
+// where each keeps the store its worker made, and `pack_size` the bytes of one.
 pub struct RunWorker {
   pub def: integer,
   pub input: integer,
@@ -712,6 +750,8 @@ pub struct RunWorker {
   pub texts: integer,
   pub dests: integer,
   pub row: vector<integer>,
+  pub pack: integer,
+  pub pack_size: integer,
 }
 
 // A persisted root type's sidecar (`schema_sidecar::LayoutIdentity`, as the C backend's
@@ -794,11 +834,15 @@ pub struct RunImage {
   // width (`b` a byte, `c` four bytes, `i` eight), the return's C width and sign (`s8`…`u64`,
   // `v` for none) and the answer's slot width — or "".
   pub cnatives: vector<text>,
+  // What a load of a store of another layout converts by (`Bundle::upgrades`), and the release the
+  // program is.
+  pub upgrades: vector<ImageUpgrade>,
+  pub version: text,
 }
 
 // The empty run image one is read into.
 pub fn empty_run_image() -> RunImage {
-  RunImage { format: RUN_IMAGE_FORMAT, code: [], starts: [], ops: [], layouts: [], natives: [], consts: [], fnrefs: [], types: [], gens: [], shared: [], workers: [], sidecars: [], oldest: "", bridge: "", source: "", store_insts: [], main: 0, cwd: false, names: [], def_files: [], files: [], lines: [], cnatives: [] }
+  RunImage { format: RUN_IMAGE_FORMAT, code: [], starts: [], ops: [], layouts: [], natives: [], consts: [], fnrefs: [], types: [], gens: [], shared: [], workers: [], sidecars: [], oldest: "", bridge: "", source: "", store_insts: [], main: 0, cwd: false, names: [], def_files: [], files: [], lines: [], cnatives: [], upgrades: [], version: "" }
 }
 
 // One C library a package declares (`CLibrary`): its soname or the path of a
@@ -956,10 +1000,29 @@ pub fn reader_name_of_key(key: text) -> text {
 // host, and a Windows one names `D:\a\loft\default\01_code.loft` (loft#1860).
 pub fn is_stdlib_source(file: text) -> boolean {
   parts = file.replace("\\", "/").split('/');
-  for p in parts {
-    if p#index < len(parts) - 1 && p == "default" {
-      return true;
+  // A `..` leaves the directory before it: `default/../x.loft` lies beside the library.
+  up = 0;
+  for i in rev(0..len(parts) - 1) {
+    if parts[i]! == ".." {
+      up += 1;
+    } else if parts[i]! != "" && parts[i]! != "." {
+      if up > 0 {
+        up -= 1;
+      } else if parts[i]! == "default" {
+        return true;
+      }
     }
   }
   false
+}
+
+pub fn shipped_units() -> boolean {
+  s = (env_variable("LOFT_SHIP") ?? "").trim();
+  p = (env_variable("LOFT_RELEASE_PASS_PROBE") ?? "").trim();
+  (s != "" && s != "0") || (p != "" && p != "0")
+}
+
+pub fn inline_open_lambdas() -> boolean {
+  v = (env_variable("LOFT_INLINE_OPEN_LAMBDAS") ?? "").trim();
+  v != "" && v != "0"
 }

@@ -8,6 +8,7 @@
 // A part of `el_ex_assign`.
 use el_ex_base::*;
 use ir;
+use per_file;
 use syntax::*;
 use lex;
 use el;
@@ -34,6 +35,7 @@ use el_ex_null;
 use el_ex_return;
 use el_ex_match;
 use el_ex_literal;
+use el_fitted_functions;
 use el_head_cells;
 use el_ex_vector;
 use el_cell;
@@ -208,6 +210,37 @@ fn const_has_slot_var(n: ir::Node) -> boolean {
   false
 }
 
+// The value a function named without a call is: `d` by its bare number, or — in a body other files'
+// units copy (`per_file::body_travels`) — as the typed node a lambda's value is.  A header numbers
+// a definition anew for each program that places it, and a bare number cannot be told from an
+// integer the author wrote (`Parser::named_fn_value`).
+pub fn named_fn_value(e: el::El, d: integer) -> ir::Node {
+  fn_number_value(e, d, el_types::function_value_type(e, d))
+}
+
+// `named_fn_value` of the function numbered `d`, of type `tp`.
+pub fn fn_number_value(e: el::El, d: integer, tp: ir::TypeT) -> ir::Node {
+  if e.context >= 0 && per_file::body_travels(e.b, e.context) {
+    ir::NdFnRef { def_nr: d, var: el::NO_TYPE, t: [tp] }
+  } else {
+    ir::NdInt { n: d }
+  }
+}
+
+// The type a pending reflection asks of, carried in the body: an empty block whose result it is,
+// so a header renumbers it with the block (`Parser::pending_type`).
+fn pending_type(t: ir::TypeT) -> ir::Node {
+  el_ir::v_block([], el_types::without_deps(t), "tvtype")
+}
+
+// The type a `pending_type` block holds.
+fn asked_type(n: ir::Node) -> ir::TypeT? {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if block[0].name == "tvtype" { block[0].result[0] } else { null },
+    _ => null
+  }
+}
+
 pub fn type_name_value(e: el::El, t: ir::TypeT) -> Ex {
   text_t = ir::TyText { dep: [] };
   if e.first_pass {
@@ -217,9 +250,7 @@ pub fn type_name_value(e: el::El, t: ir::TypeT) -> Ex {
     return ex(ir::NdNull, text_t);
   }
   if el_types::names_type_var(e, t) {
-    idx = len(e.pending_reflect_types);
-    e.pending_reflect_types += [t];
-    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: idx }] }, text_t);
+    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(t)] }, text_t);
   }
   ex(ir::NdText { s: display_type_name(e, t) }, text_t)
 }
@@ -252,9 +283,7 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
       return ex(ir::NdText { s: "" }, text_t);
     }
     if el_types::names_type_var(e, aft!) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [aft!];
-      return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: idx }] }, text_t);
+      return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(aft!)] }, text_t);
     }
     return ex(ir::NdText { s: display_type_name(e, aft!) }, text_t);
   }
@@ -289,9 +318,7 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
     return ex(ir::NdText { s: "" }, text_t);
   }
   if el_types::names_type_var(e, t) {
-    idx = len(e.pending_reflect_types);
-    e.pending_reflect_types += [t];
-    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: idx }] }, text_t);
+    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(t)] }, text_t);
   }
   ex(ir::NdText { s: display_type_name(e, t) }, text_t)
 }
@@ -320,7 +347,14 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
     }
     if plain_name != "" && !tv_found && el_vars::var(vars, plain_name) < 0 && (d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN) {
       if !e.first_pass {
-        el::diag_error(e, e.p.nodes[st!].at, "Undefined type {plain_name} — sizeof needs a variable or a declared type");
+        // (A capitalised name is a type's, `Parser::parse_size`: refused as one, once.)
+        initial = plain_name[0..1];
+        if initial >= "A" && initial <= "Z" {
+          el::error_past(e, el::past_node(e, st!), "Undefined type {plain_name} — sizeof needs a variable or a declared type");
+        } else {
+          el::diag_error(e, e.p.nodes[st!].at, "Unknown variable '{plain_name}'");
+          el::error_past(e, el::past_node(e, st!), "Expect a variable or type after sizeof");
+        }
       }
       return ex(ir::NdNull, int_t);
     }
@@ -586,7 +620,6 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   resolved: vector<IsArmInfo> = [];
   en_name = el::def(e, en).name;
   en_base = if en_name.contains("<") { en_name[0..en_name.find("<") ?? len(en_name)] } else { en_name };
-  en_lib = el::source_label(e, el::def(e, en).source);
   for avn2 in arm_names {
     aq = arm_quals[avn2#index]!;
     if aq.ends_with(".") {
@@ -595,19 +628,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
         el::diag_error(e, e.at, "qualify a variant in `is` with `::` (`{aq}::{avn2}`), or write bare `{avn2}`");
       }
     }
-    // `lib::Enum::V` (loft#2863): the library and the enum, both the subject's.
-    aq_lib = if aq.contains("::") { aq[0..aq.find("::") ?? 0] } else { "" };
-    aq_enum = if aq.contains("::") { aq[(aq.find("::") ?? 0) + 2..] } else { "" };
-    if aq_lib != "" && (aq_lib != en_lib || (aq_enum != en_name && aq_enum != en_base)) {
-      if !e.first_pass {
-        el::diag_error(e, e.at, "'{aq}::{avn2}' is not a variant of {en_name}");
-      }
-      return ex(ir::NdNull, ir::TyBoolean);
-    }
-    if aq_lib == "" && aq != "" && aq != en_name && aq != en_base && aq != en_lib {
-      if !e.first_pass {
-        el::diag_error(e, e.at, "'{aq}::{avn2}' is not a variant of {en_name}");
-      }
+    if aq != "" && !is_qualifier(e, en, en_name, en_base, aq, avn2) {
       return ex(ir::NdNull, ir::TyBoolean);
     }
     a = attr_nr(el::def(e, en), avn2);
@@ -644,7 +665,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   raw_subj = el_ir::unspan(x.code);
   rep = repeatable_place(e, raw_subj);
   stable = raw_subj;
-  if (captures && !(raw_subj is NdVar)) || (len(resolved) > 1 && !rep) {
+  if (captures || len(resolved) > 1) && !rep {
     tmp = el_vars::create_unique(vars, "is_subj", stp);
     el_vars::set_defined(vars, tmp);
     cond += [el_ir::v_set(tmp, x.code)];
@@ -845,6 +866,11 @@ pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
         }
       },
       NdCall { def_nr, args } => {
+        // `@FR-L-CapHeap` — a capture is read out of the closure record at a fixed offset: the
+        // lambda's name for the value, as a variable is the frame's.
+        if el::def(e, def_nr).name == "OpGetDbRef" {
+          return len(args) == 2 && el_ir::unspan(args[0]!) is NdVar && el_ir::unspan(args[1]!) is NdInt;
+        }
         if !el_ex_base::projection_op(el::def(e, def_nr).name) || len(args) == 0 {
           return false;
         }
@@ -1163,18 +1189,28 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   }
   if fd >= 0 && el::def(e, fd).def_type == el::DT_FUNCTION {
     el_head_cells::refuse_breaking_fn_value(e, fd, e.at);
+    fit_hint = el_fitted_functions::function_hint(e, vars);
+    named = el_fitted_functions::fits_by_defaults(e, fd, fit_hint);
+    if named >= 0 {
+      if e.first_pass {
+        // The small function is made on pass 2, once every signature is known; the name has its
+        // type from here on.
+        return ex(named_fn_value(e, fd), el_types::without_deps(fit_hint));
+      }
+      fd = el_fitted_functions::fitted_function(e, fd, named);
+    }
     // (`Parser::fn_value_def`: a vector answer that may borrow a parameter is called through its
     // value body, whose answer is the caller's — its type names no parameter, `fn_value_return`.)
     vb = el_ex_closure::value_body(e, fd, after_name(e, vars));
     if vb != fd {
       match el_types::function_value_type(e, vb) {
         TyFunction { args, result, dep, consts } => {
-          return ex(ir::NdInt { n: vb }, ir::TyFunction { args: args, result: el_types::with_deps(el_types::without_deps(result), []), dep: dep, consts: consts });
+          return ex(named_fn_value(e, vb), ir::TyFunction { args: args, result: el_types::with_deps(el_types::without_deps(result), []), dep: dep, consts: consts });
         },
         _ => {}
       }
     }
-    return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
+    return ex(named_fn_value(e, fd), el_types::function_value_type(e, fd));
   }
   if fd >= 0 && el::def(e, fd).def_type == el::DT_GENERIC && source < 0 {
     if e.first_pass {
@@ -1199,7 +1235,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       receivers: vector<text> = [];
       for md in e.b.data.definitions {
         if md.source == source && md.pub_visible && md.name.starts_with("t_") && md.name.ends_with("_{name}") && len(md.attributes) > 0 {
-          rtn = el_convert::source_type_name(e, el_types::base(el_types::peel_link(md.attributes[0]!.typedef[0] ?? ir::TyVoid)));
+          rtn = receiver_of(md.name);
+          // (Its spelling in the key, as the program writes it: `integer` whatever its width.)
           if rtn != "" && !receivers.contains(rtn) {
             receivers += [rtn];
           }
@@ -1241,7 +1278,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     // `T.N` / `U.Ua` — leaves a stub of the name the declaration adopts in place, loft#801,
     // loft#1047; a foreign `<T>` placeholder occupies no name in this source, `@FR-G-Gen-Scope`.)
     if d < 0 && type_spelled && visible_def_nr(e, name) < 0 && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
-      e.speculative += [el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN)];
+      stub = el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN);
+      e.speculative += [stub];
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1323,6 +1361,13 @@ fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -
   if len(fits) == 1 {
     return fits[0]!;
   }
+  // `@FR-F-Default-Fit` — else the one that has the type by its defaults.
+  if len(fits) == 0 {
+    by_defaults = [for m in members if el_fitted_functions::fits_by_defaults(e, m, hint) >= 0 { m }];
+    if len(by_defaults) == 1 {
+      return by_defaults[0]!;
+    }
+  }
   if !e.first_pass {
     sigs: vector<text> = [];
     for m in members {
@@ -1345,13 +1390,47 @@ fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -
   -1
 }
 
+// Does the qualifier `aq` of `is aq::V` name the subject's enum `en`: a library that declares it, by
+// the name a `use` gave that library (one file may be loaded under another), `lib::Enum`, or the
+// enum itself?  Refused by name when it does not, as `parse_is_variant_name` of the Rust compiler.
+fn is_qualifier(e: el::El, en: integer, en_name: text, en_base: text, aq: text, variant: text) -> boolean {
+  cut = aq.find("::");
+  lib = if cut == null { aq } else { aq[0..cut!] };
+  via = if cut == null { "" } else { aq[cut! + 2..] };
+  if e.first_pass {
+    return true;
+  }
+  if el::use_exists(e, lib) {
+    source = el::get_source(e, lib);
+    _ = el_diag::check_qualified_visibility(e, source, lib, if via != "" { via } else { variant }, e.at);
+    if el::def(e, en).source == source && (via == "" || via == en_base) {
+      return true;
+    }
+    el::diag_error(e, e.at, "'{aq}::{variant}' is not a variant of {en_name}");
+    return false;
+  }
+  if via != "" {
+    el_def_package::unknown_library(e, lib, e.at);
+    return false;
+  }
+  if aq == en_name || aq == en_base {
+    return true;
+  }
+  if el::def_nr(e, aq) < 0 {
+    el::diag_error(e, e.at, "Unknown library or enum '{aq}'");
+  } else {
+    el::diag_error(e, e.at, "'{aq}::{variant}' is not a variant of {en_name}");
+  }
+  false
+}
+
 // The enum `lib::Enum::V` names (`@FR-F-Surface`, loft#2863): library `lib`'s enum `via`, which
 // must hold variant `member` — as Rust's `parse_var` reads the path; -1, with the error said,
 // when it does not.
 pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
   if !el::use_exists(e, lib) {
-    if !e.first_pass && !el_def_package::unknown_library(e, lib, e.at) {
-      el::diag_error(e, e.at, "Unknown library '{lib}'");
+    if !e.first_pass {
+      el_def_package::unknown_library(e, lib, e.at);
     }
     return -1;
   }
@@ -1407,14 +1486,16 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     // keeping its number — as a type's spelling read above its declaration does.)
     if e.first_pass && (qen < 0 || el::def(e, qen).def_type == el::DT_UNKNOWN) && !el::use_exists(e, name) {
       if qen < 0 && (looks_like_a_type(name) || starts_uppercase(name)) && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
-        e.speculative += [el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN)];
+        stub = el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN);
+        e.speculative += [stub];
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if !el::use_exists(e, name) {
       // (`@FR-F-Reach`: a library file of that name is there, so the qualifier is a `use` this
       // file forgot — reported as a call to an unknown function is, `Never`.)
-      if !e.first_pass && el::def_nr(e, name) < 0 && el_def_package::unknown_library(e, name, e.at) {
+      if !e.first_pass && el::def_nr(e, name) < 0 {
+        el_def_package::unknown_library(e, name, e.at);
         return ex(ir::NdNull, ir::TyNever);
       }
       el::refuse(e, "a qualified name");
@@ -1514,7 +1595,12 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     return el_cell::read(e, ir::NdVar { n: v }, bc);
   }
   if el_ex_vector::store_text_link(vars, v) {
-    return ex(el_ex_vector::store_link_read(e, v), ir::TyText { dep: [v] });
+    // What the place holds may be absent (`@FR-N-Shape`), unless a guard proved it.
+    link_t: ir::TypeT = ir::TyText { dep: [v] };
+    if el_vars::may_be_absent(vars, v) && !vars.present.contains(v) {
+      link_t = ir::TyOptional { inner: ir::TyText { dep: [v] } };
+    }
+    return ex(el_ex_vector::store_link_read(e, v), link_t);
   }
   match t {
     TyRefVar { inner } => {
@@ -1547,7 +1633,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
       return ex(ir::NdVar { n: v }, if t is TyOptional { ir::TyOptional { inner: bare } } else { bare });
     }
   }
-  ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) })
+  // An element of a template's `vector<T?>` a callback was handed reads as its `T?`.
+  element_value(e, ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) }))
 }
 
 // `Parser::emit_variant_value` for unit variant `vd` of struct enum `en`: on the second pass a
@@ -1641,7 +1728,7 @@ fn site_followed_by_dot(e: el::El, vars: el_vars::Vars) -> boolean {
 }
 
 // `def_nr` / `any_source_nr` skipping another source's `<T>` placeholder (`@FR-G-Gen-Scope`).
-fn visible_def_nr(e: el::El, name: text) -> integer {
+pub fn visible_def_nr(e: el::El, name: text) -> integer {
   d = el::def_nr(e, name);
   if d >= 0 && el_types::is_type_var_placeholder(e, d) && el::def(e, d).source != e.source { -1 } else { d }
 }
@@ -1715,9 +1802,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
       return ex(ir::NdNull, ret_ti);
     }
     if el_types::names_type_var(e, types[0]!) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [types[0]!];
-      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, list[0]!, ir::NdInt { n: idx }] }, ret_ti);
+      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, list[0]!, pending_type(types[0]!)] }, ret_ti);
     }
     kt = reflect_type_id(e, types[0]!);
     return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: kt }] }, ret_ti);
@@ -1757,10 +1842,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
       return ex(ir::NdNull, ret_fv);
     }
     if el_types::names_type_var(e, types[0]!) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [types[0]!];
-      packed = idx + path_stride * 16777216;
-      return ex(ir::NdCall { def_nr: dnr, args: [list[0]!, list[1]!, ir::NdInt { n: -2147483643 }, ir::NdInt { n: packed }] }, ret_fv);
+      return ex(ir::NdCall { def_nr: dnr, args: [list[0]!, list[1]!, ir::NdInt { n: -2147483643 }, ir::NdInt { n: path_stride }, pending_type(types[0]!)] }, ret_fv);
     }
     kt = reflect_type_id(e, types[0]!);
     return ex(ir::NdCall { def_nr: dnr, args: [list[0]!, list[1]!, ir::NdInt { n: path_stride * 65536 + kt }] }, ret_fv);
@@ -1783,9 +1865,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
       return ex(ir::NdNull, ret_ti);
     }
     if el_types::names_type_var(e, a0.tp) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [a0.tp];
-      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, a0.code, ir::NdInt { n: idx }] }, ret_ti);
+      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, a0.code, pending_type(a0.tp)] }, ret_ti);
     }
     kt = reflect_type_id(e, a0.tp);
     return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: kt }] }, ret_ti);
@@ -1827,10 +1907,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
       return ex(ir::NdNull, ret_fv);
     }
     if el_types::names_type_var(e, a0.tp) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [a0.tp];
-      packed = idx + path_stride * 16777216;
-      return ex(ir::NdCall { def_nr: dnr, args: [a0.code, a1.code, ir::NdInt { n: -2147483643 }, ir::NdInt { n: packed }] }, ret_fv);
+      return ex(ir::NdCall { def_nr: dnr, args: [a0.code, a1.code, ir::NdInt { n: -2147483643 }, ir::NdInt { n: path_stride }, pending_type(a0.tp)] }, ret_fv);
     }
     kt = reflect_type_id(e, a0.tp);
     return ex(ir::NdCall { def_nr: dnr, args: [a0.code, a1.code, ir::NdInt { n: path_stride * 65536 + kt }] }, ret_fv);
@@ -1846,53 +1923,44 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
     NdCall { def_nr, args } => {
       ra = [for ca in args { resolve_pending_reflection(e, ca, h, bound) }];
       if def_nr == 0 && len(ra) == 2 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483642 } {
-        idx = match el_ir::unspan(ra[1]!) { NdInt { n: iv } => iv, _ => -1 };
-        if idx >= 0 && idx < len(e.pending_reflect_types) {
-          tp = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx]!, h, bound), tbinds);
+        asked = asked_type(ra[1]!);
+        if asked != null {
+          tp = el_types::close_open(e, el_ex_substitute::substitute(asked!, h, bound), tbinds);
           if el_types::names_type_var(e, tp) {
-            nidx = len(e.pending_reflect_types);
-            e.pending_reflect_types += [tp];
-            return el_ir::respan(n, ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: nidx }] });
+            return el_ir::respan(n, ir::NdCall { def_nr: 0, args: [ra[0]!, pending_type(tp)] });
           }
           return el_ir::respan(n, ir::NdText { s: display_type_name(e, tp) });
         }
       }
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).name == "n_reflect_type" && len(ra) == 3 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483644 } {
-        idx2 = match el_ir::unspan(ra[2]!) { NdInt { n: iv2 } => iv2, _ => -1 };
-        if idx2 >= 0 && idx2 < len(e.pending_reflect_types) {
-          tp2 = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx2]!, h, bound), tbinds);
+        asked2 = asked_type(ra[2]!);
+        if asked2 != null {
+          tp2 = el_types::close_open(e, el_ex_substitute::substitute(asked2!, h, bound), tbinds);
           if el_types::names_type_var(e, tp2) {
-            nidx2 = len(e.pending_reflect_types);
-            e.pending_reflect_types += [tp2];
-            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ir::NdInt { n: -2147483644 }, ra[1]!, ir::NdInt { n: nidx2 }] });
+            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, pending_type(tp2)] });
           }
           kt2 = reflect_type_id(e, tp2);
           return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ir::NdInt { n: kt2 }] });
         }
       }
-      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && (el::def(e, def_nr).name == "n_reflect_field" || el::def(e, def_nr).name == "n_reflect_field_path") && len(ra) == 4 && el_ir::unspan(ra[2]!) == ir::NdInt { n: -2147483643 } {
-        packed3 = match el_ir::unspan(ra[3]!) { NdInt { n: pv3 } => pv3, _ => -1 };
-        if packed3 >= 0 {
-          stride3 = packed3 / 16777216;
-          idx3 = packed3 % 16777216;
-          if idx3 >= 0 && idx3 < len(e.pending_reflect_types) {
-            tp3 = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx3]!, h, bound), tbinds);
-            if el_types::names_type_var(e, tp3) {
-              nidx3 = len(e.pending_reflect_types);
-              e.pending_reflect_types += [tp3];
-              return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: -2147483643 }, ir::NdInt { n: nidx3 + stride3 * 16777216 }] });
-            }
-            p3 = el_types::peel_link(tp3);
-            is_rec3 = el_convert::struct_enum(p3) || match p3 { TyReference { n: cd3 } => cd3 >= 0 && !starts_with(el::def(e, cd3).name, "__tuple<"), _ => false };
-            if !is_rec3 {
-              if !e.first_pass {
-                el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p3)} has no fields to read");
-              }
-              return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + 65535 }] });
-            }
-            kt3 = reflect_type_id(e, tp3);
-            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + kt3 }] });
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && (el::def(e, def_nr).name == "n_reflect_field" || el::def(e, def_nr).name == "n_reflect_field_path") && len(ra) == 5 && el_ir::unspan(ra[2]!) == ir::NdInt { n: -2147483643 } {
+        stride3 = match el_ir::unspan(ra[3]!) { NdInt { n: sv3 } => sv3, _ => 0 };
+        asked3 = asked_type(ra[4]!);
+        if asked3 != null {
+          tp3 = el_types::close_open(e, el_ex_substitute::substitute(asked3!, h, bound), tbinds);
+          if el_types::names_type_var(e, tp3) {
+            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ra[2]!, ra[3]!, pending_type(tp3)] });
           }
+          p3 = el_types::peel_link(tp3);
+          is_rec3 = el_convert::struct_enum(p3) || match p3 { TyReference { n: cd3 } => cd3 >= 0 && !starts_with(el::def(e, cd3).name, "__tuple<"), _ => false };
+          if !is_rec3 {
+            if !e.first_pass {
+              el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p3)} has no fields to read");
+            }
+            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + 65535 }] });
+          }
+          kt3 = reflect_type_id(e, tp3);
+          return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + kt3 }] });
         }
       }
       el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: ra })
@@ -2061,6 +2129,24 @@ pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) 
   field_get(e, cd, fnr, recv) ?? ir::NdNull
 }
 
+// The same read as a VALUE.  `@FR-L-Null-Which` — the template typed it as its declared `τ?`: an
+// instance's field stored as a tagged `__nullable<τ>` slot is read through its tag, as the twin's is.
+pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
+  read = lower_open_field(e, bl, h, bound);
+  open_d = match el_ir::unspan(bl.operators[0] ?? ir::NdNull) { NdInt { n: dn } => dn, _ => -1 };
+  fnr = match el_ir::unspan(bl.operators[1] ?? ir::NdNull) { NdInt { n: fn0 } => fn0, _ => -1 };
+  if open_d < 0 || fnr < 0 || match read { NdBlock { block } => block[0].name == "tvfield", _ => false } {
+    return read;
+  }
+  ft = el::def(e, close_open_def(e, open_d, h, bound)).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
+  if !is_nullable_wrapper(e, ft) {
+    return read;
+  }
+  tagged = el_ex_into::read_through_tag(e, vars, ex(read, ft));
+  if tagged == null { read } else { tagged!.code }
+}
+
+// (`@FR-H-TextReplace`: a text field written here releases the text it replaces.)
 pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
   if len(bl.operators) < 4 {
     return ir::NdBlock { block: [bl] };
@@ -2155,6 +2241,10 @@ fn open_keyed_field_write(e: el::El, parent_kt: integer, r: ir::Node, a: integer
   kto = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: knr }]);
   out: vector<ir::Node> = [if over { el::cl(e, "OpClearKeyed", [kto, ir::NdInt { n: knr }]) } else { el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }]) }];
   empty = (el_ir::unspan(fval) is NdNull) || match el_ir::unspan(fval) { NdInsert { items } => len([for io in items if !(el_ir::unspan(io) is NdNull) { 1 }]) == 0, _ => false };
+  // (`null` marks a nullable field absent, `@FR-L-Null`.)
+  if at is TyOptional && el_ir::unspan(fval) is NdNull {
+    return out + [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+  }
   if empty {
     return out;
   }
@@ -2222,6 +2312,9 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 vempty = (el_ir::unspan(fval) is NdNull) || match el_ir::unspan(fval) { NdInsert { items: voi } => len([for vo in voi if !(el_ir::unspan(vo) is NdNull) { 1 }]) == 0, _ => false };
                 if vempty {
                   list += [el::cl(e, "OpClearVector", [vto])];
+                  if at is TyOptional && el_ir::unspan(fval) is NdNull {
+                    list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+                  }
                 } else {
                   erow = el_ex_vector::append_row(e, vin);
                   list += [el::cl(e, "OpReplaceVector", [vto, fval, ir::NdInt { n: erow }])];
@@ -2238,7 +2331,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 nkt0 = ir::NdInt { n: el::def(e, nsed0).known_type };
                 nslot0 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt0]);
                 if ftp is TyNull {
-                  list += [el_ex_into::nullable_set_null(e, nsed0, nslot0)];
+                  list += [el_ex_into::nullable_set_null(e, vars, nsed0, nslot0)];
                 } else if is_nullable_wrapper(e, ftp) {
                   list += [el::cl(e, "OpCopyRecord", [fval, nslot0, nkt0])];
                 } else {
@@ -2265,7 +2358,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
               list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
               if ftp is TyNull {
-                list += [el_ex_into::nullable_set_null(e, nsed1, nslot1)];
+                list += [el_ex_into::nullable_set_null(e, vars, nsed1, nslot1)];
               } else if is_nullable_wrapper(e, ftp) {
                 list += [el::cl(e, "OpCopyRecord", [fval, nslot1, nkt1])];
               } else {
@@ -2278,6 +2371,10 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               }
             } else {
               if el_types::base(at) is TyVector && !el_schema::out_of_line(e, cd, a) {
+                // (`null` marks a `vector<T>?` absent, as a write to the field does, `@FR-L-Null`.)
+                if at is TyOptional && el_ir::unspan(fval) is NdNull {
+                  list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+                }
                 if !(el_ir::unspan(fval) is NdInsert) && !(el_ir::unspan(fval) is NdNull) {
                   sf = el_ex_object::set_field(e, cd, a, r, fval);
                   list += [sf];
@@ -2364,4 +2461,13 @@ fn after_name(e: el::El, vars: el_vars::Vars) -> ir::Position {
     k += 2;
   }
   el::pos_at(e, k + 1)
+}
+
+// The receiver's spelling in a method's key (`t_7integer_abs`: `integer`).
+fn receiver_of(key: text) -> text {
+  i = 2;
+  #decreases key.size() - i
+  while i < key.size() && (key[i] ?? 'x').is_numeric() { i += 1; }
+  n = key[2..i] as integer? ?? 0;
+  key[i..i + n]
 }

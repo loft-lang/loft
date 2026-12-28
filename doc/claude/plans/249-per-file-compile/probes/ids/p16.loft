@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B6 — uses `tx`, whose one function's body travels in its header.
+use tx;
+
+fn main() {
+  s = "a";
+  tx::add(s, 3);
+  println(s);
+}

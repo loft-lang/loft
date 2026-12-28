@@ -652,24 +652,92 @@ pub fn surely_present_fns(b: ir::Bundle, ops: own::Ops, admitted: vector<integer
   sp
 }
 
+fn sp_returns_kids(b: ir::Bundle, c: Ctx, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => sp_returns_kids(b, c, inner),
+    NdCall { def_nr: _, args } => {
+      for k in args {
+        if !sp_returns(b, c, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdCallRef { var: _, args } => {
+      for k in args {
+        if !sp_returns(b, c, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdBlock { block } => {
+      for k in block[0]!.operators {
+        if !sp_returns(b, c, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdLoop { block } => {
+      for k in block[0]!.operators {
+        if !sp_returns(b, c, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdInsert { items } => {
+      for k in items {
+        if !sp_returns(b, c, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdTuple { items } => {
+      for k in items {
+        if !sp_returns(b, c, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdParallel { arms } => {
+      for k in arms {
+        if !sp_returns(b, c, k) {
+          return false;
+        }
+      }
+      true
+    },
+    NdSet { var: _, inner } => sp_returns(b, c, inner),
+    NdReturn { inner } => sp_returns(b, c, inner),
+    NdDrop { inner } => sp_returns(b, c, inner),
+    NdYield { inner } => sp_returns(b, c, inner),
+    NdTuplePut { var: _, idx: _, inner } => sp_returns(b, c, inner),
+    NdIf { cond, t, f } => sp_returns(b, c, cond) && sp_returns(b, c, t) && sp_returns(b, c, f),
+    NdIter { create, next, init } => sp_returns(b, c, create) && sp_returns(b, c, next) && sp_returns(b, c, init),
+    _ => true,
+  }
+}
+
 // Every `Object`-own-return or discharged-view block is surely present, and every other
 // `return` (not such a block's own) is.
 fn sp_returns(b: ir::Bundle, c: Ctx, n: ir::Node) -> boolean {
-  u = loop_shape::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos: _, inner } => return sp_returns(b, c, inner),
     NdBlock { block } => {
       bl = block[0]!;
       if object_own_return(bl) >= 0 || has_mv(b, bl) {
-        if !surely_present(b, c, u, []) {
+        if !surely_present(b, c, n, []) {
           return false;
         }
         // Its own last statement's `return` is not asked again.
         for op in bl.operators {
           if op#index == len(bl.operators) - 1 {
-            for k in kids(op) {
-              if !sp_returns(b, c, k) {
-                return false;
-              }
+            if !sp_returns_kids(b, c, op) {
+              return false;
             }
           } else if !sp_returns(b, c, op) {
             return false;
@@ -685,12 +753,7 @@ fn sp_returns(b: ir::Bundle, c: Ctx, n: ir::Node) -> boolean {
     },
     _ => {},
   }
-  for k in kids(u) {
-    if !sp_returns(b, c, k) {
-      return false;
-    }
-  }
-  true
+  sp_returns_kids(b, c, n)
 }
 
 // `bind_shapes`: per local, the layout key its binds carry under `c`'s value locals — -1 once

@@ -88,7 +88,8 @@ Remaining rough edges are tracked in [@PLN120](plans/120-debugger-shape/README.m
 
 Editors get the same engine over DAP (`loft-dap`); see [@I91](../features/I91.md).
 
-**Libraries run compiled under the debugger**, and with `loft debug --native` (DAP: `"native": true`) the
+**A library that has its compiled form runs compiled under the debugger** (`LOFT_REQUIRE_NATIVE=1`
+builds the form where there is none; otherwise the library is interpreted), and with `loft debug --native` (DAP: `"native": true`) the
 program's own functions too, `main` aside; a routine holding (or reaching) a breakpoint, stepped into,
 or paused while it runs continues interpreted, its callees compiled ([P7](plans/206-one-store-model/p7-design.md)).
 

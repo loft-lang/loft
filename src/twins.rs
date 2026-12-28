@@ -61,6 +61,8 @@ pub enum Assumption {
     /// caller walks, and the walk's index and cursor (and its keep and own flag) arrive by `&`
     /// after the parameters: the body's removal from `p` moves them as the walk's own would.
     WalkFollowed(u16),
+    /// `@FR-C-Arms` (`__arm_<n>`): the body of the `n`th arm of the function's `parallel` blocks.
+    Arm(u16),
     /// Generic compiler-made IR variant (`Data::add_variant_fn`), tagged by reason.
     Variant(&'static str),
 }

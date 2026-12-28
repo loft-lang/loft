@@ -1,0 +1,138 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — `loft doc`: the pages of one package, its guides (`docs/*.loft`) and what it offers
+// (`src/*.loft`), for a browser on this machine.  A package that is pointed at has them in its own `doc/`;
+// one that is installed is shared and stays as it is, so its pages lie in `~/.loft/doc`.
+
+use doc_page;
+use lil_api;
+use lil_api_items;
+use lil_manifest;
+use lil_registry_cache;
+
+struct Guide { name: text, title: text, stem: text, source: text }
+
+fn loft_files(dir: text) -> vector<text> {
+  names = [for n in list_dir(dir) ?? [] if n.to_lowercase().ends_with(".loft") && !is_dir("{dir}/{n}") { n }];
+  names.sort();
+  names
+}
+
+fn guides(dir: text) -> vector<Guide> {
+  out: vector<Guide> = [];
+  for n in loft_files(dir) {
+    stem = n[..size(n) - 5];
+    g = Guide { name: stem, title: "", stem: stem, source: file("{dir}/{n}").content() ?? "" };
+    for l in doc_page::lines_of(g.source) {
+      if l.starts_with("// @NAME: ") { g.name = l[10..]; }
+      if l.starts_with("// @TITLE: ") { g.title = l[11..]; }
+    }
+    out += [g];
+  }
+  out
+}
+
+fn page_of(s: const lil_api_items::Section) -> text { "api-{doc_page::slug(s.name)}" }
+
+// The way to every other page; the one that is shown is no link.
+fn nav(package: text, all: const vector<Guide>, parts: const vector<lil_api_items::Section>, here: text) -> text {
+  out = way("index", package, here);
+  if len(all) > 0 { out += " · <span class=\"nav-sep\">Guides:</span>"; }
+  for g in all { out += " · {way(g.stem, g.name, here)}"; }
+  if len(parts) > 0 { out += " · <span class=\"nav-sep\">API:</span>"; }
+  for s in parts { out += " · {way(page_of(s), s.name, here)}"; }
+  out
+}
+
+fn way(to: text, name: text, here: text) -> text {
+  if to == here { "<span class=\"cur\">{name}</span>" } else { "<a href=\"{to}.html\">{name}</a>" }
+}
+
+fn offered(s: const lil_api_items::Section) -> text {
+  out = "";
+  for i in s.items {
+    out += "<div class=\"item\">\n<pre><code>{doc_page::attribute(lil_api::item_block(i))}</code></pre>\n{doc_page::paragraphs(i.doc)}</div>\n";
+  }
+  out
+}
+
+// The pages of the package in `dir`, written into `to`; what went wrong, or "".
+pub fn write(dir: text, to: text) -> text {
+  if !mkdir_all(to).ok() && !is_dir(to) { return "cannot create {to}"; }
+  m = lil_manifest::read(file("{dir}/loft.toml").content() ?? "");
+  package = if m.name != "" { m.name } else { "{dir.basename()}" };
+  version = if m.version != "" { m.version } else { "0.0.0" };
+  if exists("doc/style.css") && !exists("{to}/style.css") {
+    _ = file("{to}/style.css").write(file("doc/style.css").content() ?? "");
+  }
+  all = guides("{dir}/docs");
+  parts: vector<lil_api_items::Section> = [];
+  for n in loft_files("{dir}/src") { for s in lil_api_items::sections(file("{dir}/src/{n}").content() ?? "") { parts += [s]; } }
+
+  body = "<p><strong>{package}</strong> v{version}</p>\n";
+  if len(all) > 0 {
+    body += "<h2>Guides</h2>\n<ul>\n";
+    for g in all { body += "<li><a href=\"{g.stem}.html\">{g.name}</a></li>\n"; }
+    body += "</ul>\n";
+  }
+  if len(parts) > 0 {
+    body += "<h2>API Reference</h2>\n<ul>\n";
+    for s in parts { body += "<li><a href=\"{page_of(s)}.html\">{s.name}</a></li>\n"; }
+    body += "</ul>\n";
+  }
+  ok = put(to, "index", doc_page::page(package, nav(package, all, parts, "index"), body, package, "The {package} package for Loft — API reference and guides."));
+  for g in all {
+    ok = put(to, g.stem, doc_page::page(g.name, nav(package, all, parts, g.stem), doc_page::guide(g.source, doc_page::Links {}), g.stem, g.title)) && ok;
+  }
+  for s in parts {
+    ok = put(to, page_of(s), doc_page::page(s.name, nav(package, all, parts, page_of(s)), offered(s), page_of(s), "{s.name} — API reference in the {package} package.")) && ok;
+  }
+  if !ok { return "cannot write into {to}"; }
+  println("Generated docs for {package}: {len(all)} guide(s), {len(parts)} API section(s) → {whole(to)}");
+  ""
+}
+
+// (In full: `git/doc` reads as a part of the project one stands in.)
+fn whole(to: text) -> text {
+  here = env_variable("PWD") ?? "";
+  if to.starts_with("/") || here == "" { to } else { path_inside(here, to) ?? "{here}/{to}" }
+}
+
+fn put(to: text, name: text, content: text) -> boolean { file("{to}/{name}.html").write(content).ok() }
+
+// `loft doc [<dir> | <name>] [-o <dir>]`; `home` holds the `.loft` of this user.
+pub fn run(args: vector<text>, home: text) -> integer {
+  target = "";
+  to = "";
+  wants = "";
+  for a in args {
+    if wants != "" { to = a; wants = ""; }
+    else if a == "-o" || a == "--out" { wants = a; }
+    else if !a.starts_with("-") && target == "" { target = a; }
+  }
+  if wants != "" {
+    eprintln("loft doc: `{wants}` needs a directory");
+    return 1;
+  }
+  dir = if target == "" { "." } else { target };
+  if !is_dir(dir) {
+    dir = "";
+    // (Sorted by name and version: the last is the newest.)
+    for i in lil_registry_cache::installed_in(lil_registry_cache::cache_in(home)) {
+      if i.name != target { continue; }
+      dir = i.path;
+      if to == "" || to.starts_with("{home}/.loft/doc/") { to = "{home}/.loft/doc/{i.name}-{i.version}"; }
+    }
+    if dir == "" {
+      eprintln("loft doc: `{target}` is neither a directory nor an installed package.\nPoint it at a package directory, or install the library first (`loft install {target}`).");
+      return 1;
+    }
+  }
+  problem = write(dir, if to == "" { "{dir}/doc" } else { to });
+  if problem != "" {
+    eprintln("Error generating docs: {problem}");
+    return 1;
+  }
+  0
+}

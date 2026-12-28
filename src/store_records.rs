@@ -132,6 +132,15 @@ impl SInfo {
 
 type Pts = BTreeSet<Pt>;
 
+/// A `par` loop's results while its body runs (`State::par_open`): whether they are references
+/// (`n_parallel_queue_ref`), the vector it iterates and its worker.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct ParQueue {
+    refs: bool,
+    input: Val,
+    worker: u32,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 struct State {
     /// A variable missing from the map points nowhere (null).
@@ -164,6 +173,17 @@ struct State {
     /// The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written,
     /// on every path here: a hook run on `v` again walks nothing (loft#2983).
     emptied: BTreeSet<u16>,
+    /// The `&` variables whose record was copied out, or released by its hook, on some path here
+    /// since a whole value was last written over it (loft#3004).
+    set_aside: BTreeSet<u16>,
+    /// The `&` variables a record was just installed behind, on every path here (`param_install`,
+    /// the place held null): it holds no value yet, so the write into it replaces none.
+    installed: BTreeSet<u16>,
+    /// The `par` loops this path is inside, innermost last, from each `n_parallel_queue…` until
+    /// its `n_parallel_buf_drop…`.  The lowering drops a loop's results on every way out of it
+    /// (`@FR-O-Complete`, loft#3054), so a join keeps the side with more still open: they were
+    /// left standing on that path.
+    par_open: Vec<ParQueue>,
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
@@ -891,6 +911,13 @@ fn join_state(a: &State, b: &State) -> State {
         stale_records: a.stale_records.union(&b.stale_records).copied().collect(),
         flags,
         emptied: a.emptied.intersection(&b.emptied).copied().collect(),
+        set_aside: a.set_aside.union(&b.set_aside).copied().collect(),
+        installed: a.installed.intersection(&b.installed).copied().collect(),
+        par_open: if a.par_open.len() < b.par_open.len() {
+            b.par_open.clone()
+        } else {
+            a.par_open.clone()
+        },
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),
@@ -1052,6 +1079,8 @@ enum Origin {
 struct Answer {
     summary: Summary,
     holds: bool,
+    /// Some return answers null.
+    null: bool,
 }
 
 /// Join one run's answer into the fixpoint's state (`analyse_all`): whether either changed.  An
@@ -1059,6 +1088,7 @@ struct Answer {
 fn settle(
     sum: &mut BTreeMap<u32, Summary>,
     holds: &mut BTreeSet<u32>,
+    nulls: &mut BTreeSet<u32>,
     d: u32,
     answer: Answer,
     imprecise: bool,
@@ -1071,6 +1101,9 @@ fn settle(
     let mut changed = new != sum[&d];
     sum.insert(d, new);
     if answer.holds && !imprecise && holds.insert(d) {
+        changed = true;
+    }
+    if answer.null && !imprecise && nulls.insert(d) {
         changed = true;
     }
     changed
@@ -1208,6 +1241,31 @@ impl Carries {
     }
 }
 
+/// `@FR-H-RefHome` — the references the record a call made in `buffer` holds.  A bind of the
+/// answer to the buffer's own variable (`h = f(s, h)`) forgets what the variable held before
+/// it; these are what it holds after.
+#[derive(Clone)]
+struct Refill {
+    buffer: u16,
+    points: Option<Pts>,
+    carried: Option<BTreeSet<u16>>,
+    linked: Option<BTreeSet<u16>>,
+}
+
+impl Refill {
+    fn put_back(&self, st: &mut State) {
+        if let Some(p) = &self.points {
+            st.points.insert(self.buffer, p.clone());
+        }
+        if let Some(c) = &self.carried {
+            st.carried.insert(self.buffer, c.clone());
+        }
+        if let Some(l) = &self.linked {
+            st.linked.insert(self.buffer, l.clone());
+        }
+    }
+}
+
 /// One record per creation site.
 #[derive(Clone, Default)]
 struct SiteRec {
@@ -1339,6 +1397,9 @@ struct Run<'a> {
     /// function made (a closure's capture in a returned payload): the caller's cascade of the
     /// answer is what releases it (`Run::held_by_answer`).
     holds: &'a BTreeSet<u32>,
+    /// The functions some return of which answers null: what a `-> T?` allows and the body
+    /// never does is no path of the caller's.
+    nulls: &'a BTreeSet<u32>,
     /// `@FR-H-RefHome` — per callee, the `(from, to)` argument positions whose references it
     /// copies from one argument into another (`Run::carries_out`, loft#2907).
     carries: &'a Carries,
@@ -1382,8 +1443,15 @@ struct Run<'a> {
     /// The owners an escape move took on some path (`capture_takeover::ESCAPE_MOVE`): a re-mint
     /// of one ends no alias of its store — the names holding it are the closure that took it.
     escape_moved: BTreeSet<u16>,
+    /// The scope of the block or loop being read.  An inlined call's body carries the scope of
+    /// the block it stands in, so its end is no scope's.
+    block_scope: u16,
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
+    /// The return temp the node about to be read answers into: set at its bind, handed down to
+    /// the value of a block and the arms of an `if`, and dropped by every other node
+    /// ([`Run::read_into`]).
+    answers_into: Option<u16>,
     /// The function's return buffer, where its type runs a hook (`unbuilt.rs`).
     buffer: Option<u16>,
     /// The function's return buffer, where it is a vector whose elements run a hook.
@@ -1391,6 +1459,13 @@ struct Run<'a> {
     /// The statement just read is a guarded drop hook (`unbuilt.rs`): a clear right after it is
     /// the scope end's own.
     after_hook: bool,
+    /// The slots the closure build being read has handed a store to (`Run::place_taken`).
+    taken: (u16, Vec<(i32, SKey)>),
+    /// The struct and field each closure record built in a field stands in.
+    hosted_in: BTreeMap<u16, (u16, i32)>,
+    /// The stores the closures in a struct's fields hold: the struct, the field, the store, and
+    /// whether that closure's record releases it.
+    fields_took: Vec<(u16, i32, SKey, bool)>,
     /// The function's answer, joined over every return.
     answer: Answer,
     /// The analysis lost track somewhere (a construct it does not follow, or its budget):
@@ -1488,14 +1563,17 @@ struct Run<'a> {
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
     leaving: BTreeSet<u16>,
-    /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
-    /// work-ref): each still owns the record it holds, wherever a reference to it is written.
+    /// The compiler temporaries the function frees (`OpFreeRef`, or `OpFreeRefIfDistinct` against
+    /// the variable that may have taken the store: a lift, a literal's work-ref, a staged copy):
+    /// each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
     /// `@FR-H-RefHome` — the element temporaries (`_elm_1 = OpNewRecord(v, …)`) and the
     /// variable each is an element of: a reference written into an element is held by its
     /// collection, which a copy hands on (`Run::holder_root`).  Only a temporary bound to one
     /// collection, from the IR's own binds.
     elem_hosts: BTreeMap<u16, u16>,
+    /// What the last call left in the buffer it was handed (`@FR-H-RefHome`).
+    refilled: Option<Refill>,
     /// `@FR-H-RefHome` — the findings of a stored reference: one leaving the frame
     /// (`leaving_points`) and one read through its holder after its record ended
     /// (`use_points`).  The heap graphs follow no stored reference, so they veto none of them —
@@ -1521,9 +1599,9 @@ struct Run<'a> {
     /// `@FR-F-Ret`).  The fault is the caller's, in another frame, which the heap graphs of
     /// this one do not follow, so they veto none of them.
     caller_contract_found: BTreeSet<Finding>,
-    /// The `par` loops being read, innermost last: the iterated vector and the worker, from
-    /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
-    par_sources: Vec<(Val, u32)>,
+    /// Exits reached with a `par` loop's results standing (`State::par_open`): a buffer, which
+    /// the heap graphs do not follow, so they veto none of them.
+    par_left_found: BTreeSet<Finding>,
     /// A tuple literal met as a MEMBER of an enclosing tuple's value (the tail of a
     /// `tuple_member_move` block): its stores are that member's, not handed on.
     member_tuple: bool,
@@ -1623,6 +1701,7 @@ impl Run<'_> {
             || self.relay_end_found.contains(f)
             || self.sibling_write_found.contains(f)
             || self.caller_contract_found.contains(f)
+            || self.par_left_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1967,6 +2046,7 @@ fn run_fn<'a>(
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
     holds: &'a BTreeSet<u32>,
+    nulls: &'a BTreeSet<u32>,
     carries: &'a Carries,
     d_nr: u32,
 ) -> Run<'a> {
@@ -1996,6 +2076,7 @@ fn run_fn<'a>(
         ops,
         summaries,
         holds,
+        nulls,
         carries,
         carries_out: BTreeSet::new(),
         yields_out: BTreeSet::new(),
@@ -2011,13 +2092,19 @@ fn run_fn<'a>(
         keyed_ended: Vec::new(),
         field_views: BTreeMap::new(),
         escape_moved: BTreeSet::new(),
+        block_scope: u16::MAX,
         distinct_guards: Vec::new(),
+        answers_into: None,
         buffer: None,
         vector_buffer: None,
         after_hook: false,
+        taken: (u16::MAX, Vec::new()),
+        hosted_in: BTreeMap::new(),
+        fields_took: Vec::new(),
         answer: Answer {
             summary: Summary::Bottom,
             holds: false,
+            null: false,
         },
         imprecise: false,
         in_field_reset: 0,
@@ -2050,12 +2137,13 @@ fn run_fn<'a>(
         leaving: BTreeSet::new(),
         freed_temps: BTreeSet::new(),
         elem_hosts: BTreeMap::new(),
+        refilled: None,
         points_found: BTreeSet::new(),
         inline_slot_found: BTreeSet::new(),
         relay_end_found: BTreeSet::new(),
         sibling_write_found: BTreeSet::new(),
         caller_contract_found: BTreeSet::new(),
-        par_sources: Vec::new(),
+        par_left_found: BTreeSet::new(),
         member_tuple: false,
         releasing: false,
         identity_operand: false,
@@ -2068,6 +2156,7 @@ fn run_fn<'a>(
         st.entry_buffer.insert(unbuilt::Unbuilt::Nothing);
     }
     let body = def.code.clone();
+    run.par_rows_unhooked(&body);
     run.pairs = run.pair_places(&body);
     run.elem_hosts = run.element_hosts(&body);
     // loft#2831 — the fn-ref locals handed to a factory's captured parameter, then the calls
@@ -2158,6 +2247,11 @@ fn run_fn<'a>(
                     && !crate::keys::guarded_free_reset_off() =>
             {
                 run.cond_resets.insert(at);
+                if let Some(Value::Var(x)) = args.first().map(Value::unspan)
+                    && vars.is_compiler_generated(*x)
+                {
+                    run.freed_temps.insert(*x);
+                }
             }
             _ => {}
         }
@@ -2426,6 +2520,7 @@ fn analyse_all(
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
     holds: &mut BTreeSet<u32>,
+    nulls: &mut BTreeSet<u32>,
     carries: &mut Carries,
 ) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
@@ -2448,7 +2543,7 @@ fn analyse_all(
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
                 let (answer, imprecise, lines, shape, run_carries, run_yields, run_links) = {
-                    let run = run_fn(data, ops, sum, holds, carries, d);
+                    let run = run_fn(data, ops, sum, holds, nulls, carries, d);
                     let (lines, shape) = finding_lines(data, d, &run);
                     (
                         run.answer,
@@ -2472,7 +2567,7 @@ fn analyse_all(
                     }
                     slow.push((us, d));
                 }
-                changed |= settle(sum, holds, d, answer, imprecise);
+                changed |= settle(sum, holds, nulls, d, answer, imprecise);
                 changed |= carries.grow(d, run_carries, run_yields, run_links);
                 found.insert(d, (lines, imprecise, shape));
             }
@@ -2505,8 +2600,9 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
     let mut holds = BTreeSet::new();
+    let mut nulls = BTreeSet::new();
     let mut carries = Carries::new();
-    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut carries);
+    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut nulls, &mut carries);
     let mut out = Vec::new();
     for (d, (lines, imprecise, shape)) in &found {
         if !imprecise {
@@ -2540,6 +2636,7 @@ pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
             data,
             &ops,
             &mut sum,
+            &mut BTreeSet::new(),
             &mut BTreeSet::new(),
             &mut Carries::new(),
         )
@@ -2610,8 +2707,9 @@ pub fn observe(data: &Data) {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
     let mut holds = BTreeSet::new();
+    let mut nulls = BTreeSet::new();
     let mut carries = Carries::new();
-    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut carries);
+    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut nulls, &mut carries);
     let mut reds = 0usize;
     let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
         (0usize, 0, 0, 0, 0);
@@ -2624,7 +2722,7 @@ pub fn observe(data: &Data) {
             continue;
         }
         if shown {
-            let run = run_fn(data, &ops, &sum, &holds, &carries, d);
+            let run = run_fn(data, &ops, &sum, &holds, &nulls, &carries, d);
             print_records(&run, &name, sum[&d]);
         }
         if check && let Some((lines, false, _)) = found.get(&d) {
@@ -2882,6 +2980,7 @@ mod tests {
             &p.data,
             &ops,
             &mut sum,
+            &mut BTreeSet::new(),
             &mut BTreeSet::new(),
             &mut Carries::new(),
         )

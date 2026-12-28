@@ -7,10 +7,10 @@
 // the settled IR.  What the elaboration does not carry yet is recorded in `El.refused`.
 
 use ir;
-use ir_gen_inline;
 use el_loop_walk;
 use lex;
 use syntax;
+use lex_syntax_diag;
 use diagnostics;
 use el;
 use el_rows;
@@ -18,16 +18,22 @@ use el_definitions;
 use el_expressions;
 use el_ex_instance;
 use el_ex_match;
+use el_ex_match_checks;
 use el_tret;
 use el_buffers;
+use el_headers;
+use el_schema;
 use el_store_text;
 use el_walk_position;
 use el_walk_replace;
+use el_chain_settle;
 use el_refhome;
 use el_closure_flow;
 use el_drop;
+use el_ship_assertions;
 use el_upgrade;
 use scope_by_index;
+use backslash_path;
 
 // The standard library's files, in the order `Parser::parse_dir` reads them.
 pub fn stdlib_files(dir: text) -> vector<text> {
@@ -45,7 +51,11 @@ fn elab_source(e: el::El, f: text) -> boolean {
   }
   p = syntax::prepare(lex::lex(src!));
   tree = syntax::parse_file(p);
+  bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);
   if tree == null {
+    if bad {
+      return false;
+    }
     el::refuse(e, "a source file that does not parse: {f}");
     return false;
   }
@@ -77,17 +87,17 @@ fn elab_source(e: el::El, f: text) -> boolean {
 // text-return promotion and the work buffers, then the stored-reference checks and the
 // copy, upgrade and drop cascades.
 fn settle(e: el::El) {
+  // Before the first question of who may call a function (`per_file::callable_elsewhere`).
+  el_headers::note_copied_callees(e);
+  el_schema::fold_late_defaults(e);
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
-  el_ex_match::check_match_post_pass2(e);
+  el_ex_match_checks::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
-  // `@FR-R-GenInline`, the vector clause — after a replaced source has its copy and before the
-  // walks are decided, so the generator's walk is judged with the body of the loop it now
-  // stands in.
-  _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count);
+  el_chain_settle::run(e);
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
@@ -96,16 +106,58 @@ fn settle(e: el::El) {
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, 0);
+  el_ship_assertions::strip(e);
+}
+
+// The types a store has before any program, by their numbers (`Stores::new`).
+fn first_types() -> vector<ir::DbType> {
+  names = ["integer", "long", "single", "float", "boolean", "text", "character"];
+  sizes = [8, 8, 4, 8, 1, 4, 4];
+  [for n in names { ir::DbType { name: n, parts: [ir::PtBase], keys: [], complex: false, linked: false, size: sizes[n#index]!, align: sizes[n#index]!, field_groups: [] } }]
+}
+
+// The operators in slot order (`operator_slots`, `@FR-R-OpPriority`).
+pub fn operator_slots(e: el::El) -> vector<integer> {
+  hot: vector<integer> = [];
+  normal: vector<integer> = [];
+  cold: vector<integer> = [];
+  for d in 0..len(e.b.data.definitions) {
+    def = e.b.data.definitions[d]!;
+    if el::is_operator(def) {
+      if def.op_hot {
+        hot += [d];
+      } else if def.op_cold {
+        cold += [d];
+      } else {
+        normal += [d];
+      }
+    }
+  }
+  out: vector<integer> = [];
+  for d in hot {
+    out += [d];
+  }
+  for d in normal {
+    out += [d];
+  }
+  for d in cold {
+    out += [d];
+  }
+  out
 }
 
 // The standard library elaborated from its sources in `dir` (`default/`), source 0.
 pub fn standard_library(dir: text) -> el::El {
   e = el::new_el(syntax::prepare(lex::lex("")), "", true);
+  e.b.types += first_types();
   for f in stdlib_files(dir) {
     if !elab_source(e, f) {
       return e;
     }
   }
+  settle(e);
+  // Each operator's number, by which a compiled function calls it (`Data::op_code`).
+  for d in operator_slots(e) { e.b.data.definitions[d].op_code = d#index; }
   e
 }
 
@@ -114,6 +166,10 @@ pub fn standard_library(dir: text) -> el::El {
 pub fn program(e: el::El, f: text) -> boolean {
   e.default = false;
   e.source = el::MAIN_SOURCE;
+  if backslash_path::has_backslash(f) {
+    diagnostics::add_at(e.diags, diagnostics::DG_ERROR, backslash_path::refusal_message(f), f, 1, 1);
+    return false;
+  }
   if !elab_source(e, f) {
     return false;
   }

@@ -5,9 +5,14 @@
 
 A deprecated release is held — an exact pin or a lock still resolves it, and it stays
 downloadable — but no range lands on it, and building it is refused with the cure
-(`registry_index::Version::deprecated`; PKG_REGISTRY.md § Deprecation).  The reason this script
-reads from the release itself: its native part is Rust only (`[native] crate` and no C part: no
-`[c]` shim, no prebuilt library, no component) — loft builds C, and the rustc writer is leaving.
+(`registry_index::Version::deprecated`; PKG_REGISTRY.md § Deprecation).  The reasons this script
+reads from the release itself:
+
+- its native part is Rust only (`[native] crate` and no C part: no `[c]` shim, no prebuilt
+  library, no component), which loft does not build;
+- its source writes a drop hook as `fn OpDrop`, which loft refuses (`hook-written-as-fn`): no
+  program that uses the release compiles.  Only the sources a dependant compiles are read
+  (`src/`), not the release's tests.
 
 A DEPENDANT of a deprecated release is not inferred deprecated: when nothing in its range's API
 line is left, the range resolves to the newest release (@C166), and whether it works there is a
@@ -17,7 +22,7 @@ line is all Rust-only, passes on graphics 0.12.1.
 Usage:  registry_deprecate.py <index.json> [--write] [--manifests DIR] [--only PKG]
         registry_deprecate.py --self-test
 
-Reads each release's `loft.toml` from the local registry cache (`~/.loft/registry`) or from
+Reads each release's `loft.toml` and sources from the local registry cache (`~/.loft/registry`) or from
 its tarball (downloaded once into `--manifests`, default a temp directory), prints what it
 would deprecate and why, and with `--write` writes the `deprecated` reasons into `index.json`
 (two-space JSON, as the registry keeps it).  The registry PR it becomes is signed by the
@@ -35,7 +40,8 @@ import urllib.request
 import zipfile
 
 RUST_ONLY = "its native part is Rust only, which loft does not build"
-UNREAD = []  # releases whose manifest could not be read: reported, never deprecated
+HOOK_AS_FN = "it writes a drop hook as `fn OpDrop`, which loft refuses"
+UNREAD = []  # releases whose files could not be read: reported, never deprecated
 
 
 def _key(v):
@@ -79,56 +85,79 @@ def rust_only(manifest):
     return bool(crate) and not c_part
 
 
-def manifest_of(name, version, entry, cache_dir):
-    """The release's loft.toml: the local registry cache first, else its tarball."""
-    local = os.path.expanduser(f"~/.loft/registry/{name}-{version}/loft.toml")
-    if os.path.exists(local):
-        return open(local, encoding="utf-8", errors="replace").read()
-    saved = os.path.join(cache_dir, f"{name}-{version}.loft.toml")
+def hook_as_fn(source):
+    """A declaration `fn OpDrop(` in loft source, comments left out."""
+    return bool(re.search(r"(?m)^[^/\n\"]*\bfn\s+OpDrop\s*\(", source))
+
+
+def _package_files(names, sub):
+    """`(manifest, sources)` of the package in an archive's `names`: the `loft.toml` under `sub`
+    where the archive holds the whole repository, else the one nearest the root (an archive of
+    the package alone), and the `.loft` files under its `src/`.  `None` with no manifest."""
+    every = [n for n in names if os.path.basename(n) == "loft.toml"]
+    tomls = [n for n in every if sub and f"/{n}".endswith(f"/{sub}/loft.toml")] or every
+    if not tomls:
+        return None
+    best = min(tomls, key=lambda n: n.count("/"))
+    src = best[:-len("loft.toml")] + "src/"
+    return best, sorted(n for n in names if n.startswith(src) and n.endswith(".loft"))
+
+
+def _read(names, sub, read):
+    found = _package_files(names, sub)
+    if found is None:
+        return None
+    text = lambda n: read(n).decode("utf-8", "replace")
+    return text(found[0]), "\n".join(text(n) for n in found[1])
+
+
+def files_of(name, version, entry, cache_dir):
+    """The release's `(loft.toml, sources)`: the local registry cache first, else its tarball."""
+    local = os.path.expanduser(f"~/.loft/registry/{name}-{version}")
+    if os.path.exists(f"{local}/loft.toml"):
+        names = [os.path.join(d, f) for d, _, fs in os.walk(local) for f in fs]
+        return _read(names, "", lambda n: open(n, "rb").read())
+    saved = os.path.join(cache_dir, f"{name}-{version}.json")
     if os.path.exists(saved):
-        return open(saved, encoding="utf-8", errors="replace").read()
+        return tuple(json.load(open(saved, encoding="utf-8")))
     try:
         with urllib.request.urlopen(entry["url"], timeout=120) as r:
             data = r.read()
     except OSError:
         return None
     sub = (entry.get("subpath") or "").strip("/")
-    want = lambda path: path.endswith("loft.toml") and (not sub or f"{sub}/loft.toml" in path)
-    text = None
     try:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as t:
-            tomls = [m for m in t.getmembers() if m.isfile() and want(m.name)]
-            if tomls:
-                best = min(tomls, key=lambda m: m.name.count("/"))
-                text = t.extractfile(best).read().decode("utf-8", "replace")
+            got = _read([m.name for m in t.getmembers() if m.isfile()], sub,
+                        lambda n: t.extractfile(n).read())
     except tarfile.TarError:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
-                tomls = [n for n in z.namelist() if want(n)]
-                if tomls:
-                    text = z.read(min(tomls, key=lambda n: n.count("/"))).decode("utf-8", "replace")
+                got = _read(z.namelist(), sub, z.read)
         except zipfile.BadZipFile:
             return None
-    if text is None:
-        return None
-    open(saved, "w", encoding="utf-8").write(text)
-    return text
+    if got is not None:
+        with open(saved, "w", encoding="utf-8") as f:
+            json.dump(got, f)
+    return got
 
 
-def deprecations(packages, manifest):
-    """{(name, version): reason} for every release to deprecate.  `manifest(name, version)`
-    answers a release's loft.toml text."""
+def deprecations(packages, files):
+    """{(name, version): reason} for every release to deprecate.  `files(name, version)`
+    answers a release's `(loft.toml, sources)`, or `None`."""
     out = {}
     for name, pkg in packages.items():
         yanked = set(pkg.get("yanked") or []) if isinstance(pkg.get("yanked"), list) else set()
         for v in pkg["versions"]:
             if v in yanked or "-" in v:
                 continue
-            text = manifest(name, v)
-            if text is None:
+            got = files(name, v)
+            if got is None:
                 UNREAD.append(f"{name}@{v}")
-            elif rust_only(text):
+            elif rust_only(got[0]):
                 out[(name, v)] = RUST_ONLY
+            elif hook_as_fn(got[1]):
+                out[(name, v)] = HOOK_AS_FN
     return out
 
 
@@ -143,12 +172,26 @@ def _self_test():
     }
     texts = {("g", "0.9.0"): '[native]\ncrate = "x"\n', ("g", "0.9.12"): '[native]\ncrate = "x"\n',
              ("g", "0.12.1"): '[c]\nshim = "c/g.c"\n'}
-    got = deprecations(pkgs, lambda n, v: texts.get((n, v), "[package]\n"))
+    sources = {("a", "0.2.0"): "struct D { n: integer }\n  pub fn OpDrop(self: D) {}\n",
+               ("g", "0.12.1"): "// fn OpDrop(self: D) is what this was\noperator drop(self: D) {}\n"}
+    got = deprecations(pkgs, lambda n, v: (texts.get((n, v), "[package]\n"),
+                                           sources.get((n, v), "")))
+    archive = ["r/loft.toml", "r/src/a.loft", "r/src/in/b.loft", "r/tests/t.loft", "r/x/loft.toml"]
     cases = [
         ("a Rust-only release is deprecated", ("g", "0.9.12") in got),
         ("a release with a C part is not", ("g", "0.12.1") not in got),
         ("a dependant is not inferred deprecated", ("a", "0.1.3") not in got),
         ("nor one pinned onto a deprecated release", ("p", "1.0.0") not in got),
+        ("a release that writes its hook as a function is", got.get(("a", "0.2.0")) == HOOK_AS_FN),
+        ("a Rust-only one keeps that reason", got.get(("g", "0.9.12")) == RUST_ONLY),
+        ("a longer name is not the hook", not hook_as_fn("fn OpDropped(n: integer) {}\n")),
+        ("the root package's sources are read, not its tests",
+         _package_files(archive, "") == ("r/loft.toml", ["r/src/a.loft", "r/src/in/b.loft"])),
+        ("an archive of the package alone has no subpath",
+         _package_files(["g-1/loft.toml", "g-1/src/g.loft"], "g") == ("g-1/loft.toml", ["g-1/src/g.loft"])),
+        ("an archive of the repository is read at its subpath",
+         _package_files(archive, "x") == ("r/x/loft.toml", [])),
+        ("an archive with no manifest is unread", _package_files(["r/a.loft"], "") is None),
         ("a crate beside a [c] shim is not Rust only",
          not rust_only('[native]\ncrate = "x"\n[c]\nshim = "s.c"\n')),
         ("a [native] table with no crate is not Rust only", not rust_only('[native]\n')),
@@ -178,7 +221,7 @@ def main(argv):
     index = json.load(open(path, encoding="utf-8"))
     packages = index["packages"]
     found = deprecations(
-        packages, lambda n, v: manifest_of(n, v, packages[n]["versions"][v], cache))
+        packages, lambda n, v: files_of(n, v, packages[n]["versions"][v], cache))
     # `--only PKG`: one library's deprecations, so each is its own reviewed, signed change.
     if "--only" in argv:
         only = argv[argv.index("--only") + 1]
@@ -190,7 +233,7 @@ def main(argv):
         print(f"{len(rels)} deprecated — {why}:")
         print("  " + ", ".join(rels))
     if UNREAD:
-        print(f"{len(UNREAD)} release(s) whose manifest could not be read (not deprecated): "
+        print(f"{len(UNREAD)} release(s) that could not be read (not deprecated): "
               + ", ".join(UNREAD))
     for n, pkg in sorted(packages.items()):
         live = [v for v in pkg["versions"] if "-" not in v and (n, v) not in found]

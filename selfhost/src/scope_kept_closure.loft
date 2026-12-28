@@ -7,7 +7,11 @@
 // the loop is refused, and so is returning it where the loop gives the captured local another
 // closure: the build shares the captured closure's record with the frame and with the passes beside
 // it, so which of them releases it last is a fact of the run.  A closure the caller passed in is the
-// caller's to release and is never refused.  Part of the scope and lifetime tracker (`@I60`).
+// caller's to release and is never refused.  `@C218`, `@FR-L-CapOnce` (loft#3075): a name another closure
+// captured is not bound again, and a name given a closure over a closure is bound once
+// (`rebound_closure_refusals`).  `@C217`, `@FR-L-CapName` (loft#3224): a captured name holds the closure of
+// one owner (`unowned`), and one that another closure captured is no arm of a choice
+// (`chosen_after_capture`, loft#3274).  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -16,12 +20,14 @@ use scope_reshape_refusals;
 
 // An assignment, a captured closure or a return, with the loops around it (outermost first) and its
 // source line.
-struct Bind { var: integer, rhs: ir::Node, loops: vector<integer>, line: integer }
+struct Bind { var: integer, rhs: ir::Node, loops: vector<integer>, line: integer, in_arm: boolean }
+// A branch, and its source line.
+struct Choice { then: ir::Node, other: ir::Node, line: integer }
 // `after` counts the assignments the text writes ahead of the capture.
-struct Capture { record: integer, x: integer, loops: vector<integer>, after: integer }
+struct Capture { record: integer, x: integer, loops: vector<integer>, after: integer, line: integer = 0 }
 struct Leave { value: ir::Node, loops: vector<integer>, line: integer }
 
-struct Body {
+pub struct Body {
   set_op: integer,
   closure_op: integer,
   copy_op: integer,
@@ -30,25 +36,337 @@ struct Body {
   sets: vector<Bind>,
   captures: vector<Capture>,
   returns: vector<Leave>,
+  choices: vector<Choice> = [],
   loops: integer
 }
 
-// The refusals of every definition from `std_end` on.
+// The refusals of every definition from `std_end` on: a closure kept from a loop, and else
+// (port: rebound_closure_refusals, `@FR-L-CapOnce`) a second closure for a name in a chain of
+// closures.  A closure kept from a loop is often both: one refusal, and the first says what to write.
 pub fn kept_closure_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
   out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
-  if env_variable("LOFT_NO_KEPT_CLOSURE_REFUSAL") != null {
-    return out;
-  }
+  kept = env_variable("LOFT_NO_KEPT_CLOSURE_REFUSAL") == null;
+  rebound = env_variable("LOFT_NO_REBOUND_CLOSURE_REFUSAL") == null;
   set_op = scope_fn::def_nr(b, "OpSetDbRef");
   closure_op = scope_fn::def_nr(b, "OpFnRefClosure");
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || !captures_in_loop(def.code[0]!, false, set_op, closure_op) {
+    if def.def_type != 1 || len(def.code) == 0 {
       continue;
     }
-    refuse_in(b, def, set_op, closure_op, out);
+    before = len(out);
+    if kept && captures_in_loop(def.code[0]!, false, set_op, closure_op) {
+      refuse_in(b, def, set_op, closure_op, out);
+    }
+    if rebound && len(out) == before && captures_in_loop(def.code[0]!, true, set_op, closure_op) {
+      body = Body { set_op: set_op, closure_op: closure_op, copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
+      walk(def.code[0]!, [], def.position.line, body);
+      refuse_rebound(b, body, def, out);
+    }
   }
   out
+}
+
+fn refuse_rebound(b: ir::Bundle, body: Body, def: ir::Definition, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
+  f = def.variables;
+  // `(name, line)` in pairs: one refusal for a name on a line.
+  told: vector<integer> = [];
+  mixed_too = env_variable("LOFT_NO_MIXED_CLOSURE_REFUSAL") == null;
+  chosen_too = env_variable("LOFT_NO_CHOSEN_CAPTURE_REFUSAL") == null;
+  mixed = false;
+  for c in body.captures {
+    if made_here(f, c.x) {
+      continue;
+    }
+    x = spelled(f, c.x);
+    again = rebound_after(body, c, f);
+    if again >= 0 && first_told(told, c.x, again) {
+      h = named_holder(body, c.record, f);
+      holder = if h < 0 || h == c.x { "the closure made on line {c.line}" } else { "the closure in `{spelled(f, h)}`" };
+      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: again, message: "`{x}` cannot be given another closure: {holder} captured the one it holds and would go on calling that one. Give the new closure a name of its own (`{x}2 = fn(…)`)" }];
+    }
+    open = if mixed_too && again < 0 { unowned(body, c.x, f) } else { Unowned { line: -1 } };
+    mixed = mixed || open.line >= 0;
+    if open.line >= 0 && first_told(told, c.x, c.line) {
+      h = named_holder(body, c.record, f);
+      holder = if h < 0 || h == c.x { "this closure" } else { "the closure in `{spelled(f, h)}`" };
+      two = "Give each closure a name of its own and choose inside the closure that calls them (`if … {{ {x}(…) }} else {{ {x}2(…) }}`)";
+      why = if open.name == c.x {
+        "line {open.line} may leave it the closure it held. Give it the other one in a statement of its own (`if … {{ {x} = … }}`)"
+      } else if open.name >= 0 {
+        y = spelled(f, open.name);
+        "line {open.line} gives it the closure in `{y}`. Capture `{y}` itself, and make a choice inside the closure that calls it (`if … {{ {y}(…) }} else {{ … }}`)"
+      } else if open.caller {
+        "line {open.line} gives it another closure than the caller's. {two}"
+      } else {
+        "it may hold a closure written here or one a call answered (line {open.line}). {two}"
+      };
+      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: c.line, message: "{holder} cannot capture `{x}`: {why}" }];
+    }
+    for s in body.sets {
+      g = s.var;
+      if scope_fn::name(f, g).starts_with("__") || !(scope_fn::base(scope_fn::tp(f, g)) is TyFunction) || !hands_on(s.rhs, c.record, []) {
+        continue;
+      }
+      given = binds_of(body, g);
+      argument = scope_fn::is_argument(f, g);
+      at = given[if argument { 0 } else { 1 }] ?? -1;
+      if at < 0 || !first_told(told, g, body.sets[at]!.line) {
+        continue;
+      }
+      name = spelled(f, g);
+      holds = !argument && hands_on(body.sets[given[0]!]!.rhs, c.record, []);
+      message = if holds {
+        "`{name}` cannot be given another closure: the one it holds captured the closure in `{x}`. Give the new closure a name of its own (`{name}2 = fn(…)`)"
+      } else {
+        "`{name}` holds a closure already, so it cannot be given one that captured the closure in `{x}`. Give each a name of its own (`{name}2 = fn(…)`)"
+      };
+      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: body.sets[at]!.line, message: message }];
+    }
+    // A closure over a name a choice gave is refused already, and captures every arm of it.
+    chosen = if chosen_too && !mixed { chosen_after_capture(b, body, c.x, f) } else { -1 };
+    if chosen >= 0 && first_told(told, c.x, chosen) {
+      h = named_holder(body, c.record, f);
+      holder = if h < 0 || h == c.x { "the closure made on line {c.line}" } else { "the closure in `{spelled(f, h)}`, made on line {c.line}," };
+      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: chosen, message: "`{x}` cannot be handed out by a choice: {holder} captured the closure it holds. Make the choice inside a closure that calls it (`fn(…) {{ if … {{ … }} else {{ {x}(…) }} }}`)" }];
+    }
+  }
+}
+
+fn first_told(told: vector<integer>, x: integer, line: integer) -> boolean {
+  for i in 0..len(told) / 2 {
+    if told[2 * i]! == x && told[2 * i + 1]! == line {
+      return false;
+    }
+  }
+  told += [x, line];
+  true
+}
+
+fn spelled(f: ir::Function, v: integer) -> text {
+  name = scope_fn::name(f, v);
+  at = name.find("#") ?? len(name);
+  name[..at]
+}
+
+// The assignments that give `x` a value, as their places in `body.sets`.
+fn binds_of(body: Body, x: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for s in body.sets {
+    if s.var == x && !(scope_fn::is_null(s.rhs)) {
+      out += [s#index];
+    }
+  }
+  out
+}
+
+// Is `v` a local of the compiler's own?  No program writes a name with a space in it (`arm closure
+// n___lambda_f_0`, which holds the closure an arm made).
+fn made_here(f: ir::Function, v: integer) -> boolean {
+  name = scope_fn::name(f, v);
+  name.starts_with("__") || name.contains(" ")
+}
+
+// `@FR-L-CapName` — The bind that leaves open who releases a captured closure: its line, -1 for none, and the name
+// whose closure it hands on, or that it gives a parameter another closure than the caller's.  With
+// neither, the name may hold a closure written here or one a call answered.
+struct Unowned { line: integer, name: integer = -1, caller: boolean = false }
+
+// What the binds of a captured name have given it so far.
+struct Given { made: boolean, answered: boolean, seen: vector<integer> }
+
+fn unowned(body: Body, x: integer, f: ir::Function) -> Unowned {
+  g = Given { made: false, answered: false, seen: [] };
+  for i in binds_of(body, x) {
+    b = body.sets[i]!;
+    y = open_leaf(body, b.rhs, f, scope_fn::is_argument(f, x), g);
+    if y != -1 {
+      return Unowned { line: b.line, name: if y >= 0 { y } else { -1 }, caller: y == -2 };
+    }
+  }
+  Unowned { line: -1 }
+}
+
+// The name whose closure the value `v` hands on; -2 where it gives a parameter another closure, -3
+// where the name now holds a closure written here or one a call answered, -1 for none of these.  A
+// closure without captures belongs to nobody.
+fn open_leaf(body: Body, v: ir::Node, f: ir::Function, argument: boolean, g: &Given) -> integer {
+  match scope_fn::unspan(v) {
+    NdIf { cond: _, t, f: other } => {
+      y = open_leaf(body, t, f, argument, g);
+      return if y != -1 { y } else { open_leaf(body, other, f, argument, g) };
+    },
+    NdBlock { block } => return open_leaf(body, block[0]!.operators[-1] ?? ir::NdNull, f, argument, g),
+    NdInsert { items } => return open_leaf(body, items[-1] ?? ir::NdNull, f, argument, g),
+    NdFnRef { var: w } => {
+      if w == scope_fn::NONE {
+        return -1;
+      }
+      g.made = true;
+    },
+    NdInt { n: _ } => return -1,
+    NdNull => return -1,
+    NdVar { n: y } => {
+      if !made_here(f, y) {
+        return y;
+      }
+      if !scope_fn::has(g.seen, y) {
+        g.seen += [y];
+        for i in binds_of(body, y) {
+          z = open_leaf(body, body.sets[i]!.rhs, f, argument, g);
+          if z != -1 {
+            return z;
+          }
+        }
+      }
+      return -1;
+    },
+    _ => {
+      g.answered = true;
+    }
+  }
+  if argument {
+    -2
+  } else if g.made && g.answered {
+    -3
+  } else {
+    -1
+  }
+}
+
+// `@FR-L-CapName` — The line where a choice may hand out the closure `x` holds, which another closure
+// captured, -1 for none: `x`, a second name of its closure, or a call that may answer it, is an arm
+// of a branch, or it is given to a name that a condition gives another function.  A parameter's
+// closure is the caller's, and one without captures belongs to nobody.
+fn chosen_after_capture(b: ir::Bundle, body: Body, x: integer, f: ir::Function) -> integer {
+  if !owns_captures(body, x, f, []) {
+    return -1;
+  }
+  held = [x];
+  before = 0;
+  while before < len(held) {
+    before = len(held);
+    for s in body.sets {
+      if !scope_fn::has(held, s.var) && names_one(s.rhs, held) {
+        held += [s.var];
+      }
+    }
+  }
+  for c in body.choices {
+    if hands_out(b, c.then, held, f) || hands_out(b, c.other, held, f) {
+      return c.line;
+    }
+  }
+  line = -1;
+  for t in held {
+    if t == x || made_here(f, t) {
+      continue;
+    }
+    given = binds_of(body, t);
+    if len(given) < 2 || len([for i in given if body.sets[i]!.in_arm { i }]) == 0 {
+      continue;
+    }
+    for i in given {
+      s = body.sets[i]!;
+      if names_one(s.rhs, held) {
+        line = if line < 0 { s.line } else { min(line, s.line) };
+        break;
+      }
+    }
+  }
+  line
+}
+
+// Is `v` a name of `held`?
+fn names_one(v: ir::Node, held: vector<integer>) -> boolean {
+  match scope_fn::unspan(v) { NdVar { n: y } => scope_fn::has(held, y), _ => false }
+}
+
+// May `x` hold a closure that captured something?
+fn owns_captures(body: Body, x: integer, f: ir::Function, seen: vector<integer>) -> boolean {
+  if scope_fn::is_argument(f, x) || scope_fn::has(seen, x) {
+    return false;
+  }
+  seen += [x];
+  for i in binds_of(body, x) {
+    if captures_something(body, body.sets[i]!.rhs, f, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn captures_something(body: Body, v: ir::Node, f: ir::Function, seen: vector<integer>) -> boolean {
+  match scope_fn::unspan(v) {
+    NdIf { t, f: other } => captures_something(body, t, f, seen) || captures_something(body, other, f, seen),
+    NdBlock { block } => captures_something(body, block[0]!.operators[-1] ?? ir::NdNull, f, seen),
+    NdInsert { items } => captures_something(body, items[-1] ?? ir::NdNull, f, seen),
+    NdFnRef { var: w } => w != scope_fn::NONE,
+    NdInt { n: _ } => false,
+    NdNull => false,
+    NdVar { n: y } => owns_captures(body, y, f, seen),
+    _ => true
+  }
+}
+
+// Does the arm `v` answer a closure a name of `held` holds: the name, or a call handed it that
+// answers a function?  A block of statements answers nothing.
+fn hands_out(b: ir::Bundle, v: ir::Node, held: vector<integer>, f: ir::Function) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: y } => scope_fn::has(held, y),
+    NdIf { t, f: other } => hands_out(b, t, held, f) || hands_out(b, other, held, f),
+    NdBlock { block } => scope_fn::base(block[0]!.result[0] ?? ir::TyVoid) is TyFunction && hands_out(b, block[0]!.operators[-1] ?? ir::NdNull, held, f),
+    NdInsert { items } => hands_out(b, items[-1] ?? ir::NdNull, held, f),
+    NdCall { def_nr: d, args } => scope_fn::base(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyFunction && given_one(args, held),
+    NdCallRef { var: g, args } => {
+      answers = match scope_fn::base(scope_fn::tp(f, g)) { TyFunction { result } => scope_fn::base(result) is TyFunction, _ => false };
+      answers && given_one(args, held)
+    },
+    _ => false
+  }
+}
+
+// Is a closure a name of `held` holds among the arguments `args`?
+fn given_one(args: vector<ir::Node>, held: vector<integer>) -> boolean {
+  for a in args {
+    if names_one(a, held) {
+      return true;
+    }
+  }
+  false
+}
+
+// The name that is given the closure of `record`, -1 where the text gives it none.
+fn named_holder(body: Body, record: integer, f: ir::Function) -> integer {
+  for s in body.sets {
+    if !scope_fn::name(f, s.var).starts_with("__") && scope_fn::base(scope_fn::tp(f, s.var)) is TyFunction && hands_on(s.rhs, record, []) {
+      return s.var;
+    }
+  }
+  -1
+}
+
+// The line of the first assignment that gives `c.x` another closure once `c` captured it: one the
+// text writes after the capture, or one a loop comes back to while the name lives on around it.
+fn rebound_after(body: Body, c: Capture, f: ir::Function) -> integer {
+  given = binds_of(body, c.x);
+  for i in given {
+    s = body.sets[i]!;
+    if i >= c.after {
+      return s.line;
+    }
+    shared = -1;
+    for l in s.loops {
+      if (c.loops[l#index] ?? -1) != l {
+        break;
+      }
+      shared = l;
+    }
+    if shared >= 0 && (scope_fn::is_argument(f, c.x) || !scope_fn::has(body.sets[given[0]!]!.loops, shared)) {
+      return s.line;
+    }
+  }
+  -1
 }
 
 // Does a loop of `n` build a closure that captures a closure?
@@ -63,6 +381,27 @@ fn captures_in_loop(n: ir::Node, in_loop: boolean, set_op: integer, closure_op: 
     }
   }
   false
+}
+
+// The assignments, captured closures and returns of `code`.
+pub fn read_body(b: ir::Bundle, code: ir::Node) -> Body {
+  body = Body { set_op: scope_fn::def_nr(b, "OpSetDbRef"), closure_op: scope_fn::def_nr(b, "OpFnRefClosure"), copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
+  walk(code, [], 0, body);
+  body
+}
+
+// Do two variables from outside the innermost loop around the build of `record` take its closure in
+// that loop (`f = fn() { … }; if c { g = f; }`)?
+pub fn kept_twice(body: Body, record: integer, loops: vector<integer>, after: integer, f: ir::Function) -> boolean {
+  c = Capture { record: record, x: -1, loops: loops, after: after };
+  held = holders(body, record, f);
+  keepers: vector<integer> = [];
+  for s in body.sets {
+    if scope_fn::has(s.loops, loops[-1]!) && scope_fn::has(held, s.var) && !scope_fn::has(keepers, s.var) && hands_on(s.rhs, record, held) && !scope_fn::name(f, s.var).starts_with("__") && outlives(body, s.var, c, f) {
+      keepers += [s.var];
+    }
+  }
+  len(keepers) > 1
 }
 
 fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: integer, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
@@ -113,11 +452,11 @@ fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: in
   }
 }
 
-fn walk(n: ir::Node, loops: vector<integer>, line: integer, body: Body) {
+fn walk(n: ir::Node, loops: vector<integer>, line: integer, body: Body, in_arm: boolean = false) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var, inner } => {
-      body.sets += [Bind { var: var, rhs: inner, loops: loops, line: line }];
+      body.sets += [Bind { var: var, rhs: inner, loops: loops, line: line, in_arm: in_arm }];
     },
     NdReturn { inner } => {
       body.returns += [Leave { value: inner, loops: loops, line: line }];
@@ -133,25 +472,35 @@ fn walk(n: ir::Node, loops: vector<integer>, line: integer, body: Body) {
       x = captured_by(u, body.set_op, body.closure_op);
       if x >= 0 {
         r = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
-        body.captures += [Capture { record: r, x: x, loops: loops, after: len(body.sets) }];
+        body.captures += [Capture { record: r, x: x, loops: loops, after: len(body.sets), line: line }];
       }
+    },
+    _ => {}
+  }
+  match u {
+    NdIf { cond, t, f } => {
+      body.choices += [Choice { then: t, other: f, line: line }];
+      walk(cond, loops, line, body, in_arm);
+      walk(t, loops, line, body, true);
+      walk(f, loops, line, body, true);
+      return;
     },
     _ => {}
   }
   if u is NdLoop {
     body.loops += 1;
     inside = loops + [body.loops];
-    list(scope_fn::children(u), inside, line, body);
+    list(scope_fn::children(u), inside, line, body, in_arm);
   } else if u is NdBlock || u is NdInsert {
-    list(scope_fn::children(u), loops, line, body);
+    list(scope_fn::children(u), loops, line, body, in_arm);
   } else {
     for c in scope_fn::children(u) {
-      walk(c, loops, line, body);
+      walk(c, loops, line, body, in_arm);
     }
   }
 }
 
-fn list(ops: vector<ir::Node>, loops: vector<integer>, line: integer, body: Body) {
+fn list(ops: vector<ir::Node>, loops: vector<integer>, line: integer, body: Body, in_arm: boolean) {
   cur = line;
   for o in ops {
     match scope_fn::unspan(o) {
@@ -160,7 +509,7 @@ fn list(ops: vector<ir::Node>, loops: vector<integer>, line: integer, body: Body
       },
       _ => {}
     }
-    walk(o, loops, cur, body);
+    walk(o, loops, cur, body, in_arm);
   }
 }
 
@@ -169,7 +518,7 @@ fn list(ops: vector<ir::Node>, loops: vector<integer>, line: integer, body: Body
 fn captured_by(n: ir::Node, set_op: integer, closure_op: integer) -> integer {
   match n {
     NdCall { def_nr: d, args } => {
-      if d != set_op || len(args) < 3 || !(scope_fn::unspan(args[0]!) is NdVar) {
+      if d != set_op || len(args) < 3 || !(scope_fn::is_var(args[0]!)) {
         return -1;
       }
       match scope_fn::unspan(args[2]!) {
@@ -304,7 +653,7 @@ fn replaced(body: Body, names: vector<integer>, c: Capture, f: ir::Function) -> 
     given = if scope_fn::is_argument(f, n) { 1 } else { 0 };
     looped = false;
     for s in body.sets {
-      if s.var != n || (scope_fn::unspan(s.rhs) is NdNull) {
+      if s.var != n || (scope_fn::is_null(s.rhs)) {
         continue;
       }
       if len(s.loops) == 0 {

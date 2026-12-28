@@ -11,6 +11,7 @@ use ir_arg_copy;
 use ir_param_value_copy;
 use ir_value_record;
 use ir_leaf_inline;
+use ir_gen_inline;
 use ir_tail_self;
 use ir_buffer_guards;
 use ir_param_rebind;
@@ -21,7 +22,6 @@ use ir_zero_count;
 use ir_exp_pow;
 use ir_ctor_literal;
 use ir_stream;
-use ir_gen_inline;
 use ir_quiet_log;
 use scope_loop_kernel;
 use ir_forward_walk;
@@ -89,7 +89,7 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<t
       }
       niv = scope::intervals_seeded(d.code[0]!, d.variables, sops, ps, pst, pen);
       ivs[i] = niv;
-      scope::assign_slots(d.variables, niv, scope::range_aliases(d.code[0]!, d.variables, sops), scope::local_start(d.variables));
+      scope::assign_slots(d.variables, niv, scope::range_aliases(d.code[0]!, d.variables, sops), scope::local_start(d.variables), b.open_world);
     }
   }
 }
@@ -117,7 +117,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
   s0 = snap_codes(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, s0, non_node, false, ivs);
   sg = snap_codes(b, upto); ng = snap_nodes(b, upto); _ = ir_gen_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sg, ng, true, ivs);
   s1 = snap_codes(b, upto); _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, s1, non_node, false, ivs);
-  s2 = snap_codes(b, upto); refused += ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
+  s2 = snap_codes(b, upto); ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
   _ = ir_buffer_guards::rewrite_program(b);
   _ = ir_param_rebind::rewrite_program(b);
   ir_prebuild_guards::rewrite_program(b);
@@ -165,7 +165,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
 }
 
 // `close_program`'s passes over `b`, in order.  Answers the functions a pass refuses by name.
-pub fn close_program(b: ir::Bundle, observes_entries: boolean = false) -> vector<text> {
+pub fn close_program(b: ir::Bundle, observes_entries: boolean = false, filled: vector<integer> = []) -> vector<text> {
   refused: vector<text> = [];
   // Transcribed passes are called here, in `close_program`'s order: sync_capture_ownership,
   // ledger_sites, arg_copy, value_record, gen_inline, leaf_inline, tail_self, zero_count, exp_pow,
@@ -191,7 +191,7 @@ pub fn close_program(b: ir::Bundle, observes_entries: boolean = false) -> vector
   // bodies) — after the value records, so a leaf it inlines is final.
   _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries);
   // `@FR-R-TailSelf` — a self-call in tail position of a function is a jump to its entry.
-  refused += ir_tail_self::rewrite_program(b);
+  ir_tail_self::rewrite_program(b);
   // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one answer.
   _ = ir_buffer_guards::rewrite_program(b);
   // @PLN239 P4 S2 — a rebound parameter's store, owned by its entry witness.
@@ -235,18 +235,18 @@ pub fn close_program(b: ir::Bundle, observes_entries: boolean = false) -> vector
   _ = ir_keyed_entry::rewrite_program(b);
   // `@FR-R-ElemFirst` — a literal-built vector appended once as a record field is built in the
   // appended element.
-  refused += ir_elem_first::rewrite_program(b);
+  refused += ir_elem_first::rewrite_program(b, filled);
   // `@FR-R-TextLen` — a loop counts a text's length once, until the text is written.
   ir_text_len::rewrite_program(b);
   // `@FR-R-LoopBuffer` — a vector local declared `[]` inside a loop keeps its store and its
   // vector across the passes.  LAST of the rewrites: it leaves every buffer another rule owns.
-  _ = ir_loop_buffer::rewrite_program(b);
+  _ = ir_loop_buffer::rewrite_program(b, filled);
   // `@FR-R-CompleteWrite` — a copy into a field of an element its literal just minted is flagged
   // fresh.
   ir_complete_write::rewrite_program(b);
   // `@FR-R-LoopRecord` — a record local minted by a literal inside a loop keeps its store
   // across the passes.
-  _ = ir_loop_record::rewrite_program(b);
+  _ = ir_loop_record::rewrite_program(b, filled);
   // @PLN239 P3 S5 — a call rebind hands its local as the return buffer; ahead of the let-go
   // cut, which reads the `re_bind` answer this changes.
   ir_rebind_buffer::rewrite_program(b);

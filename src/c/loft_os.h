@@ -19,6 +19,13 @@
 #pragma fp_contract(off)
 #endif
 
+/* A `#c` binding states its function's prototype, as ISO C allows beside the system header's own.
+ * The Windows headers mark theirs `dllimport`; GCC then warns that the second one is without the
+ * mark (`-Wattributes`), and calls the function through its import stub, which is right. */
+#if defined(_WIN32) && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wattributes"
+#endif
+
 /* The OS beyond ISO C — a monotonic clock, a path's kind, directories, truncate — is POSIX where
  * the platform is one (`LOFT_POSIX`); `-DLOFT_NO_POSIX` builds against ISO C alone, where the
  * clock is `clock()` and the directory operations answer Other.  WASI (wasm32-wasi) is POSIX for

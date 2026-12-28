@@ -403,7 +403,13 @@ C page (`--native-c --html` with no `[[embed]]`) and the Android app (`--native-
 --native-android`) — packs the ones the program names, or the ones `--assets a,b` lists
 instead.  "Named" is `app_files::named_assets`: a path the program writes as a constant, a path
 written in a file already packed, or a directory and an extension the program writes as
-constants of their own (`"{dir}/levels/{name}.json"`).  Each file keeps its path relative to the
+constants of their own (`"{dir}/levels/{name}.json"`).  The constants are those the program and
+its libraries write (`app_files::program_texts`): a string of the runtime names no file, nor does
+the source name that a log line, an `assert` or a fault carries.  `loft.toml`, `loft.lock` and a
+loft source go in only where the program itself names them, never because a packed file does.  A
+file the `[android]` table signs with (its `keystore`, a `file:` password) is never packed, and
+`--assets` or an `[[embed]]` that names one is refused: what is packed can be read by everyone
+who has the app or the page.  Each file keeps its path relative to the
 program, so a relative path finds on the device what it found on the PC.  A path that would
 leave the program's directory is refused.  `app_files::carried_files` is the rule's one home;
 each target only stores what it returns, and writes a report of what went in and why.
@@ -417,7 +423,9 @@ three targets would be the next step, never one per target.  A `#cwd` program re
 against the working directory, which an app does not have; its files are not packed.  Decided
 2026-11-15.
 **Holds at:** `@C164` — `src/app_files.rs` (`carried_files`), `src/esp_app.rs`,
-`src/main.rs` (the page), `src/android.rs` (`app_assets`, and its test);
+`src/main.rs` (the page), `src/android.rs` (`app_assets`, and its tests), the loft half
+`selfhost/src/lil_app_files.loft` (`selfhost/tests/android_test.loft`, `esp_test.loft`),
+`tests/html_embed.rs` (the page);
 `tests/android/b3_text/` (an app that lists nothing and opens its font and image).
 ## C165 — A shim includes a declared dependency's header by the dependency's name
 
@@ -684,6 +692,28 @@ misuses `expose` hears it from its own build.  Each read-only source is listed h
 (tests/locked_writes.rs, tests/constant_writes.rs, the `par` worker cells); the verify build's
 assertion catches a write the compiler let through.
 Records: C178 (the cost this removes), (H-WriteLocked); (R-NoLocks), retired.
+
+## C214 — A package is refused, to its own author, for a name its `loft.toml` may not hold
+
+**Decision.** Every section and name a `loft.toml` may hold stands in one list,
+`index/manifest_names.tsv`, with the loft it came with.  A name that is not on it is an error
+(`unknown-manifest-name`), and so is a dependency without a `path` that neither this machine nor
+the registry's index knows (`unknown-dependency`).  A name that changes how a package is built or
+run also asks that the package's `loft` floor reach the loft it came with
+(`manifest-name-above-floor`); a name that only describes the package (`width32`,
+`description`) does not.  Only the package the program lies in is judged.
+**Why.** A mistyped name was read as if it were not there: `[c] shims` was passed over without a
+word.  Two readers with a list each had already parted: one asked for `optional_libs`.  The
+author can cure it on the spot; a program that uses the package cannot, and a release that is out
+cannot be changed, so neither hears of it.
+**Risk.** A name a reader starts to use without a line in the list is refused to every author.
+`scripts/manifest_names.py check` holds the readers in Rust, in loft and in our scripts against
+the list, both ways.  The index is read as it lies on the machine and never fetched for this, so a
+package published since the last fetch is unknown until the next one, and a program that ran is
+served from its start-up cache: an index that comes later is asked when the program or its
+manifest changes.
+Guards: `selfhost/tests/manifest_judge_test.loft`, whose cases the Rust twin answers too;
+`tests/manifest_names.rs`.
 
 ## C197 — `file_map` trusts other programs not to change the file while its vector lives
 

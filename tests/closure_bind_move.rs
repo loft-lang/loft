@@ -80,3 +80,30 @@ fn the_switch_puts_the_store_tests_back() {
         assert!(tests(name) > 0, "{name}: LOFT_NO_KEEP_MOVE=1 moves nothing");
     }
 }
+
+/// `@FR-L-CapOwn`, `@FR-L-CapHeap` — a closure a call hands back is shared, not copied, where a
+/// copy could be told from it: the answers of `tests/fixtures/2929x_closure_never_copied.loft`.
+/// With `tests/falsified/2929x-a-closure-a-copy-would-be-told-from-is-never-copied.patch` three of
+/// its four tests fail on either backend.
+#[test]
+fn a_closure_a_copy_would_be_told_from_is_never_copied() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/2929x_closure_never_copied.loft");
+    for backend in [&[][..], &["--native"][..]] {
+        let out =
+            loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")))
+                .arg("test")
+                .args(backend)
+                .arg(&src)
+                .current_dir(env!("CARGO_TARGET_TMPDIR"))
+                .env("LOFT_TIMEOUT", "300")
+                .output()
+                .expect("spawn loft test");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && said.contains("4 passed"),
+            "{backend:?}: {said}"
+        );
+    }
+}

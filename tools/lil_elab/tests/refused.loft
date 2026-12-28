@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// A program the elaborator refuses: it names the line and the mistake, and writes no image
+// (refused.steps).
+
+fn doubled(n: integer) -> integer { n * 2 }
+
+fn main() {
+  t = doubled("two");
+  println("{t}");
+}

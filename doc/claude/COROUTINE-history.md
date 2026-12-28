@@ -486,3 +486,106 @@ turn's disturbance test, four cells answered what a view answers (`r04_write_ele
 `r21_yield_between 5015`, `r34_field_write 145/145`, `r35_fn_on_vec 140/140`).  Without the
 read-only test no cell changed: every cell it declines also writes a record of the item's
 type, and a bind of the item (`q = r`) is a copy by `(B-Copy)` whatever `r` is.
+
+### A chain collected into a vector reads in place (2026-12-24)
+
+The view clause of `(R-GenInline)` declined every chain whose items were COLLECTED: the
+comprehension that builds the result copies each item into its own vector, and the clause
+read that copy as a write of a record of the item's type, and the bind of the
+comprehension's value (`_comp = { item }`) as keeping the item.  It declined `map` to a text
+too: a callback that answers a text was no reader, and a text the generator builds was no
+item it could hand on.  Such a chain stayed two generators, each copying every record.
+
+One million `Row { n: integer, name: text }`, C at `-O3` (`--ship`), best of seven on one
+pinned core, the 0.042 s that builds the rows included:
+
+| shape | hand loop | eager code (removed) | lazy, before | lazy, now |
+|---|---|---|---|---|
+| `k = rows.filter(p)` | 0.065 s | 0.085 s | 0.171 s | 0.078 s |
+| `names = rows.map(\|r\| { r.name })` | 0.067 s | 0.073 s | 0.171 s | 0.074 s |
+| `for s in rows.map(\|r\| { r.name })` | 0.050 s | 0.084 s | 0.135 s | 0.058 s |
+| `rows.filter(p).map(\|r\| { r.name })`, collected | 0.052 s | 0.090 s | 0.159 s | 0.058 s |
+
+Twenty million integers, the same build, 0.041 s of setup included: `v.map(f)` 0.114 s (eager
+0.115 s, hand `out += [x * 2]` 0.141 s), `v.filter(p)` 0.084 s (0.083 s, 0.089 s),
+`v.filter(p).map(f)` 0.091 s (0.093 s, 0.123 s).
+
+A call through a function parameter that the rule makes by number handed its target the text
+buffers of the widest function of the signature: `rows.map(nm)` with `fn nm(r: Row) -> text
+{ r.name }`, which declares none, was refused by the C backend ("a call whose arguments do
+not match its parameters") once a text-answering callback was admitted.  The call now hands
+over what its target declares.
+
+Kept, and why: a chain collected straight into a function's return buffer (`fn odd(v:
+vector<P>) -> vector<P> { v.filter(p) }`) — the buffer is the caller's and may be the store
+`v` lives in; a chain whose turn writes the walked vector; `map` to a record.
+
+### A chain that is a function's result reads in place (2026-12-24)
+
+The shape the entry above kept: `fn odd(v: vector<P>) -> vector<P> { v.filter(p) }` collects
+into the buffer its caller hands it.  It read 0.165 s on the million-record run, against
+0.080 s for the eager code of the last release and 0.060 s for the hand loop.  Three ways out
+were measured: leave it (0.165 s); build in a local and deliver that (`{ k = v.filter(p); k
+}`, 0.093 s — a view, then a whole copy into the buffer); and read `v` in place on the
+premise that the buffer is never a store an argument reaches (0.077 s).  A run-time compare
+of the two stores, choosing between two loops, was not built.
+
+The premise is not new: such a callee empties its buffer on entry, before it reads `v`, so
+with the two in one store it reads an emptied argument, view or no view.  It was tried over
+19 call shapes with hand-computed answers on both backends — a self-feeding bind in a `for`
+and in a `while`, nested and forwarded calls, recursion, a field destination, `+=`, one
+vector as two arguments, elements holding vectors.  Eighteen answered right with the view and
+without it.  The nineteenth, `rows = if len(rows) > 2 { tail(rows) } else { rows }` in a loop,
+answered an empty vector with no view at all, on the last release too: the caller's rotation
+of two buffers read only the plain bind `v = f(v)`, so a call under a branch was handed its
+own argument's store (loft#2988).  The bind is now lowered where its value is, and the
+premise is written into `(O-Buffer)` as the caller's obligation.
+
+A record buffer is left out: at `x = f(x)` it is the record the parameter names, on purpose
+(`(H-CopySelf)`).  The same source shape through a FUNCTION VALUE (`f = halve; v = if c {
+f(v) } else { v }`) answers wrong on the interpreter alone, by another lowering — a
+temporary one site rebinds each pass (loft#2989); it answers the same with this change and
+without it.
+
+The first matrix held one axis fixed: no cell ANSWERED the local it rebinds.  The slot
+matrix's sequence axis, given a row for a loop bind that reads its own local, found the
+other half: a function that goes on to answer that local had it renamed onto its own result
+buffer before the rotation was asked, because the rule that bars a branch-bound vector from
+the rename read only the body's own statements, not a loop's.  It reads the whole body now.
+The same rows found two defects of the last release that do not involve a branch: the plain
+`x = f(x)` in a loop followed by `return x;` frees a store twice (loft#2990), and a local
+bound twice from calls and answered through a branch beside a parameter leaks (loft#2991).
+
+## A callback that captures (2026-12-24)
+
+A chain whose callback captured anything was taken only by the pass after the scope pass:
+the vector clause refused a function argument that is a value, so the source stayed a cursor
+stepped through the generator table and each item was a call through the function value.
+Measured on `--ship`, one core, best of five, 2 000 000 integers walked 40 times (building
+the vector alone: 9 ms):
+
+| chain | last release | before the clause | with it |
+|---|---|---|---|
+| `for y in v.map(\|x\| { x * 2 })` | 143 ms | 144 ms | 144 ms |
+| `for y in v.map(\|x\| { x * 2 + k })` | 198 ms | 907 ms | 161 ms |
+| `w = v.map(\|x\| { x * 2 + k })`, then walked | 283 ms | 1088 ms | 166 ms |
+| `for y in v.filter(\|x\| { x % 3 == k })` | 186 ms | 873 ms | 155 ms |
+
+Two designs were tried before the one kept.  Filling the closure's record in a block of its
+own, without the function value, answered null for a chain inside a loop: the scope pass
+releases a record a plain block mints at that block's end.  Binding the closure to a local
+typed as the generator's parameter freed the record twice: that type names no owner, so the
+local was taken to own the record the frame already releases.  The local is typed as the
+closure's block is — a function that depends on the record — and the scope pass then treats
+it as it treats `f = |x| { x + k }`.
+
+The clause stops at values because the analysis that says what a callee writes through a
+parameter leaves out every parameter the compiler made, the closure record among them: asked
+of a callback that writes a captured record, it answers "writes nothing".
+
+The same reading found that the pass took a function's body out while it judged that
+function's sites, so a turn that reached its own function through a helper was judged
+against an empty body, and a loop that wrote its item there was given the item in place: a
+`filter` over `v` whose loop called `bump(x, v)`, which called back into the function and
+wrote `x`, changed `v`.  The body now stays in place and a generator is never inlined into
+itself.

@@ -139,6 +139,12 @@ fn ref_tuple_field_offset(elems: &[Type], idx: usize) -> u16 {
     u16::try_from(crate::data::element_stack_offsets(elems)[idx]).unwrap_or(u16::MAX)
 }
 
+/// `@FR-B-Ref-Intro` — is `v` a `&fn(…)` link?  Its slot holds a reference to the function value,
+/// so a read of either half (the function's number at 0, the closure record at 8) goes through it.
+fn fn_link(stack: &Stack, v: u16) -> bool {
+    matches!(stack.function.tp(v).base(), Type::RefVar(inner) if matches!(inner.base(), Type::Function(..)))
+}
+
 impl State {
     /**
     Define byte code for a function.
@@ -821,9 +827,17 @@ impl State {
             ValueType::FnRefDnr => {
                 // P215: project the d_nr (first 8B of the fn-ref slot) via
                 // OpVarInt — its dispatcher reads 8B regardless of declared type.
-                let v_pos = stack.var_pos(node.fnref_dnr_var());
-                stack.add_op("OpVarInt", self);
-                self.code_add(v_pos);
+                let v = node.fnref_dnr_var();
+                let v_pos = stack.var_pos(v);
+                if fn_link(stack, v) {
+                    stack.add_op("OpVarRef", self);
+                    self.code_add(v_pos);
+                    stack.add_op("OpGetInt", self);
+                    self.code_add(0u16);
+                } else {
+                    stack.add_op("OpVarInt", self);
+                    self.code_add(v_pos);
+                }
                 crate::data::I64.clone()
             }
             // Span passthrough + the two never-reachable
@@ -2880,7 +2894,7 @@ impl State {
                 // would refill in place — the store may be a view into another record.  Reset
                 // to the sentinel, the copy mints a store of its own, as the C writer's join
                 // does; the stash on the stack keeps the old store for its free after.
-                if stash_old_for_post_free {
+                if stash_old_for_post_free || rb.captured_bind {
                     let pos = stack.var_pos(v);
                     stack.add_op("OpInitRefSentinel", self);
                     self.code_add(pos);
@@ -2914,10 +2928,12 @@ impl State {
                 }
                 return;
             }
-            // A captured local's projection copy (`bind_lowering::re_arm`) is decided outside the
-            // owner gate, which a captured local never passes (`@FR-L-CapHeap`).
+            // A captured local's copy (`bind_lowering::captured_call_arm`, and `re_arm`'s copy of a
+            // projection or of another whole local) is decided outside the owner gate, which a
+            // captured local never passes (`@FR-L-CapHeap`).
             if ((owned_ref || witnessed || buffer_kept) && !s1_substituted)
-                || matches!(rb.arm, ReArm::ElementCopy { .. })
+                || rb.captured_bind
+                || matches!(rb.arm, ReArm::ElementCopy { .. } | ReArm::VarCopy { .. })
             {
                 // when the value is a call whose return is tied to a passed
                 // buffer/param, the callee returns via a hidden __ref_N that is
@@ -3974,7 +3990,8 @@ impl State {
     /// variable's record, or — for a tuple base — its FIRST heap member, since a tuple slot
     /// holds no record of its own (`use_analysis::join_witness_members`, loft#2471).  Answers
     /// the tuple's other heap members, which [`Self::recheck_join_witnesses`] compares after
-    /// the bind.  A PUSH op reads at the PRE-push position, so the offset is taken first.
+    /// the bind.  A base that is a `&` link is read through it ([`Self::push_copy_witness`]): its
+    /// slot names a stack cell, which no answer of the call can equal.
     fn push_join_witness(&mut self, stack: &mut Stack, base: u16) -> Vec<u16> {
         match crate::use_analysis::join_witness_members(&stack.function, base) {
             Some(members) if !members.is_empty() => {
@@ -3982,9 +3999,7 @@ impl State {
                 members[1..].to_vec()
             }
             _ => {
-                let witness_pos = stack.var_pos(base);
-                stack.add_op("OpVarRef", self);
-                self.code_add(witness_pos);
+                self.push_copy_witness(stack, base);
                 Vec::new()
             }
         }
@@ -4674,8 +4689,15 @@ impl State {
             && let Some(Value::Var(v)) = parameters.first()
         {
             let var_pos = stack.var_pos(*v);
-            stack.add_op("OpFnRefClosure", self);
-            self.code_add(var_pos);
+            if fn_link(stack, *v) {
+                stack.add_op("OpVarRef", self);
+                self.code_add(var_pos);
+                stack.add_op("OpGetStackRef", self);
+                self.code_add(8u16);
+            } else {
+                stack.add_op("OpFnRefClosure", self);
+                self.code_add(var_pos);
+            }
             return stack.data.def(op).returned().clone();
         }
         if stack.data.def(op).name() == "OpFnRefDetachShared"
@@ -5679,18 +5701,21 @@ impl State {
             0
         };
         let total_arg_size = declared_size + extra;
-        // `@FR-L-FnAbsent` — an ABSENT fn-ref (an element read out of range: its `d_nr` is the
-        // null sentinel) is callable, and the call answers the return type's null instead of
-        // dispatching; the program continues (@C80).  The arguments are evaluated first on
-        // both paths, as `--native` binds them before its dispatch; the absent path drops them.
+        // `@FR-L-FnAbsent` — an ABSENT fn-ref is callable, and the call answers the return type's
+        // null instead of dispatching; the program continues (@C80).  Its `d_nr` is the null
+        // sentinel (an element read out of range) or 0 (a field a text left out).  The arguments
+        // are evaluated first on both paths, as `--native` binds them before its dispatch; the
+        // absent path drops them.
         let guard = std::env::var_os("LOFT_NO_ABSENT_FNREF").is_none();
         let mut absent_jump: Option<(u32, u16)> = None;
         if guard {
             let args_top = stack.position;
+            stack.add_op("OpConstInt", self);
+            self.code_add(0i64);
             let d = stack.var_pos(v_nr);
             stack.add_op("OpVarInt", self);
             self.code_add(d);
-            stack.add_op("OpConvBoolFromInt", self);
+            stack.add_op("OpLtInt", self);
             stack.add_op("OpGotoFalseWord", self);
             let step = self.code_pos;
             self.code_add(0i32);
@@ -7253,20 +7278,19 @@ fn fused_pure_int(stack: &Stack, v: &Value) -> bool {
     }
 }
 
+/// Does control leave at `node`, so that it hands nothing to the join after it (`@FR-C-Never`)?
+/// An `if` leaves when both its arms do, which is also how a `match` whose arms all return
+/// arrives.  A block leaves when any operator in it does: the scope pass writes the releases of
+/// the block's own locals behind an `if` that never falls through.  `false` for every other
+/// node is the safe answer: [`Codegen::gen_if`] then joins the two arms at one stack level.
 fn is_divergent(node: IrNode) -> bool {
+    let node = node.unspan();
+    let any = |ops: IrNodeList| (0..ops.len()).rev().any(|i| is_divergent(ops.get(i)));
     match node.kind() {
         ValueType::Return | ValueType::Break | ValueType::Continue => true,
-        // scopes.rs wraps `return` in `Insert([free_ops..., Return(...)])` so the
-        // raw-Return check misses it. Walk the last op of Insert/Block to recover
-        // divergence for these wrappers.
-        ValueType::Insert => {
-            let ops = node.insert_items();
-            !ops.is_empty() && is_divergent(ops.get(ops.len() - 1))
-        }
-        ValueType::Block => {
-            let ops = node.as_block().operators();
-            !ops.is_empty() && is_divergent(ops.get(ops.len() - 1))
-        }
+        ValueType::Insert => any(node.insert_items()),
+        ValueType::Block => any(node.as_block().operators()),
+        ValueType::If => is_divergent(node.if_then()) && is_divergent(node.if_else()),
         _ => false,
     }
 }

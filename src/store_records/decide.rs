@@ -63,9 +63,11 @@ impl Run<'_> {
                     && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(0)))
                     && let Some(Value::Var(x)) = ga.first().map(Value::unspan)
                     && *x < self.data.def(self.d_nr).variables.count()
+                    // A default's holder is typed as the value it is left with (`text as E ?? d`),
+                    // so the type says nothing of the null it is asked for.
                     && matches!(
-                        self.data.def(self.d_nr).variables.tp(*x),
-                        crate::data::Type::Optional(inner) if matches!(inner.base(), crate::data::Type::Enum(_, true, _))
+                        self.data.def(self.d_nr).variables.tp(*x).base(),
+                        crate::data::Type::Enum(_, true, _)
                     ) =>
             {
                 // The absent side: `x` is null, or a record with the absent tag — never a COPY
@@ -156,6 +158,20 @@ impl Run<'_> {
                         .map(|(v, _)| *v)
                         .collect();
                     let x_stores = Self::stores_of(&Self::pts(s, x));
+                    // `@FR-L-CapOwn` — the record releases what this slot holds, hooks and all, so
+                    // `x` owes none for the elements a call delivered in that store.
+                    if let crate::data::Type::Reference(record, _) =
+                        self.data.def(self.d_nr).variables.tp(*w).base()
+                        && let Some(off) = Self::const_offset(ga.get(1))
+                        && self.type_cascade_frees(*record).contains(&off)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_RECORDS_NO_SLOT_OWES_HOOK").is_some()
+                        )
+                    {
+                        for k in &x_stores {
+                            s.owed.remove(k);
+                        }
+                    }
                     let x_is_clos = self.is_closure_record(x);
                     for (&k, info) in &mut s.stores {
                         if !info.has(LIVE) {
@@ -240,15 +256,28 @@ impl Run<'_> {
                 // null is undecided only because it may be an absent-marked STORE.
                 let only_null =
                     exact_null_test() && Self::pts(&st, *x).iter().all(|p| matches!(p, Pt::Null));
+                // A call that answered null delivered nothing in the buffer it was handed, so on
+                // the null arm no hook is owed for it, decided or not (`maybe(i) ?? [R {}]` in a
+                // loop, loft#3133).
+                let undelivered = self.answers_only(&st, *x);
+                let unowed = |(null, present): (Option<State>, Option<State>)| {
+                    let null = null.map(|mut s| {
+                        s.owed.retain(|k| !undelivered.contains(k));
+                        s
+                    });
+                    (null, present)
+                };
                 if *op == self.ops.ref_is_null {
-                    Self::null_test(*x, st)
+                    unowed(Self::null_test(*x, st))
                 } else if *op == self.ops.vector_is_null
                     && (only_null || self.only_call_answers(&st, *x))
                 {
                     // A collection a call answered is null only as the null sentinel: a
                     // `-> hash<…>?` hands back no absent-marked store (loft#1150).  A local's
                     // null may be such a store, so for it the test decides nothing.
-                    Self::null_test(*x, st)
+                    unowed(Self::null_test(*x, st))
+                } else if *op == self.ops.vector_is_null {
+                    unowed(both(st))
                 } else if *op == self.ops.ref_present {
                     // `OpConvBoolFromRef(x)`: true when `x` names a record.  A freed store
                     // still names one, so this is the null test turned round, never a
@@ -327,6 +356,19 @@ impl Run<'_> {
                     Some(Origin::Call(_) | Origin::ValueCall(_))
                 )
             })
+    }
+
+    /// The stores `x` names that no other local does, a call's return buffer apart.
+    fn answers_only(&self, st: &State, x: u16) -> Vec<SKey> {
+        let vars = &self.data.def(self.d_nr).variables;
+        Self::stores_of(&Self::pts(st, x))
+            .into_iter()
+            .filter(|k| {
+                st.vars.iter().all(|(v, p)| {
+                    *v == x || !p.contains(&Pt::Store(*k)) || vars.label(*v).starts_with("__ref_")
+                })
+            })
+            .collect()
     }
 
     /// `OpRefIsNull(x)`, as (null arm, store arm).  Where `x` is null, a store `x` points

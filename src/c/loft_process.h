@@ -41,6 +41,12 @@
 #define LOFT_PROC_HOST 1
 #endif
 
+/* A Windows exit code read as on Unix: an MSYS/Cygwin program that signal `n` ended answers `n << 8`,
+ * which is the `128 + n` it answers there. */
+static loft_word loft_child_code(loft_cx *cx, loft_word r) {
+    return r > 0 && (r & 0xff) == 0 && (r >> 8) >= 1 && (r >> 8) <= 64 ? 128 + (r >> 8) : r;
+}
+
 static const char loft_proc_malformed[] =
     "process: a malformed argv reached the binary — the library and the binary disagree";
 static const char loft_proc_empty[] = "an empty command: there is no program to run";
@@ -91,6 +97,17 @@ static int loft_words_decode(loft_cx *cx, const char *p, size_t len, loft_words 
 
 /* One answer of the native: the integer the library reads, and its two texts. */
 typedef struct { int64_t code; loft_text out, err; } loft_proc_answer;
+
+/* Is `entry` (`NAME=value`) one the driver hands to this program alone: where it lies, and what a live
+ * reload builds again?  A program it starts lies elsewhere, and the driver of that one keeps what it
+ * finds set (loft#3178). */
+static int loft_env_is_own(loft_cx *cx, const char *entry) {
+    static const char *const own[] = { "LOFT_SOURCE_DIR=",  "LOFT_NATIVE_MAIN_FILE=", "LOFT_LIVE_SRC=",
+                                       "LOFT_LIVE_STDLIB=", "LOFT_LIVE_LIBS=",        "LOFT_LIVE_DRIVER=" };
+    for (size_t i = 0; i < sizeof own / sizeof *own; i++)
+        if (strncmp(entry, own[i], strlen(own[i])) == 0) return 1;
+    return 0;
+}
 
 static void loft_proc_say(loft_cx *cx, loft_proc_answer *a, int64_t code, const char *out, const char *err) {
     a->code = code;
@@ -163,6 +180,20 @@ static void loft_proc_nap(loft_cx *cx, int64_t us) {
     nanosleep(&ts, 0);
 }
 
+extern char **environ;
+
+/* The environment of a started program, for the caller to free; 0 when there is no memory for it. */
+static char **loft_child_env(loft_cx *cx) {
+    size_t n = 0, k = 0;
+    while (environ && environ[n]) n++;
+    char **env = (char **) malloc((n + 1) * sizeof *env);
+    if (!env) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!loft_env_is_own(cx, environ[i])) env[k++] = environ[i];
+    env[k] = 0;
+    return env;
+}
+
 /* Start `argv` in a group of its own: stdin a pipe when `pin` (else empty), stdout and stderr
  * pipes when `pout`/`perr` (else this program's own).  0 and `why` the OS's error, said as
  * `{program}: {error} (os error N)`, when it cannot be started. */
@@ -188,6 +219,8 @@ static int loft_spawn(loft_cx *cx, char **argv, const size_t *lens, size_t n, in
         if (ends[i] >= 0) loft_proc_cloexec(cx, ends[i]);
     /* Whatever this program wrote reaches its stream before the child's output does. */
     fflush(0);
+    /* Made before the fork: another thread may hold the allocator or the environment at it. */
+    char **env = loft_child_env(cx);
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid == 0) {
@@ -208,6 +241,7 @@ static int loft_spawn(loft_cx *cx, char **argv, const size_t *lens, size_t n, in
         if (devnull > 2) close(devnull);
         if (pout) dup2(out[1], 1);
         if (perr) dup2(err[1], 2);
+        if (env) environ = env;
         execvp(argv[0], argv);
         int e = errno;
         ssize_t w = write(report[1], &e, sizeof e);
@@ -215,6 +249,7 @@ static int loft_spawn(loft_cx *cx, char **argv, const size_t *lens, size_t n, in
         _exit(127);
     }
     int e = errno;
+    free(env);
     close(report[1]);
     if (pin) close(in[0]);
     if (pout) close(out[1]);
@@ -409,6 +444,34 @@ static HANDLE loft_win_inherit(loft_cx *cx, DWORD which) {
     return dup;
 }
 
+/* The environment block of a started program, for the caller to free; 0 leaves it this program's. */
+static wchar_t *loft_child_env(loft_cx *cx) {
+    wchar_t *all = GetEnvironmentStringsW();
+    if (!all) return 0;
+    size_t n = 0, k = 0;
+    while (all[n]) n += wcslen(all + n) + 1;
+    wchar_t *env = (wchar_t *) malloc((n + 2) * sizeof *env);
+    for (size_t i = 0; env && all[i];) {
+        size_t len = wcslen(all + i) + 1;
+        char name[32];
+        size_t j = 0;
+        for (; j < len - 1 && j < sizeof name - 1; j++) name[j] = all[i + j] < 128 ? (char) all[i + j] : '?';
+        name[j] = 0;
+        if (!loft_env_is_own(cx, name)) {
+            memcpy(env + k, all + i, len * sizeof *env);
+            k += len;
+        }
+        i += len;
+    }
+    /* A block ends with an empty entry, and one with none has two of them. */
+    if (env) {
+        if (!k) env[k++] = 0;
+        env[k] = 0;
+    }
+    FreeEnvironmentStringsW(all);
+    return env;
+}
+
 static int loft_spawn(loft_cx *cx, char **argv, const size_t *lens, size_t n, int pin, int pout, int perr, loft_child *c,
                       loft_text *why) {
     for (size_t i = 0; i < n; i++) {
@@ -464,8 +527,10 @@ static int loft_spawn(loft_cx *cx, char **argv, const size_t *lens, size_t n, in
     si.hStdError = child_err;
     DWORD e = 0;
     if (!wcmd) ok = 0;
-    if (ok && !CreateProcessW(0, wcmd, 0, 0, TRUE, 0, 0, 0, &si, &pi)) ok = 0;
+    wchar_t *env = loft_child_env(cx);
+    if (ok && !CreateProcessW(0, wcmd, 0, 0, TRUE, env ? CREATE_UNICODE_ENVIRONMENT : 0, env, 0, &si, &pi)) ok = 0;
     if (!ok) e = wcmd ? GetLastError() : ERROR_NOT_ENOUGH_MEMORY;
+    free(env);
     free(wcmd);
     free(cmd.p);
     HANDLE child_ends[3] = { child_in, child_out, child_err };
@@ -504,8 +569,7 @@ static int loft_child_exited(loft_cx *cx, loft_pid pid, int block) {
     return !w || WaitForSingleObject(w->proc, block ? INFINITE : 0) == WAIT_OBJECT_0;
 }
 
-/* `exit_code`, with `own_code`'s reading: a code an MSYS/Cygwin program a signal ended gives
- * (`n << 8`) reads as the `128 + n` it answers on Unix. */
+/* `exit_code`, with `own_code`'s reading. */
 static int64_t loft_child_reap(loft_cx *cx, loft_pid pid) {
     loft_win_child *w = loft_win_child_of(cx, pid);
     if (!w) return -1;
@@ -516,8 +580,7 @@ static int64_t loft_child_reap(loft_cx *cx, loft_pid pid) {
     if (w->job) CloseHandle(w->job);
     w->proc = 0;
     w->job = 0;
-    if (r > 0 && (r & 0xff) == 0 && (r >> 8) >= 1 && (r >> 8) <= 64) r = 128 + (r >> 8);
-    return r;
+    return loft_child_code(cx, r);
 }
 
 static int loft_child_wait(loft_cx *cx, loft_pid pid, int64_t ms) {
@@ -846,9 +909,13 @@ static void loft_run_until(loft_cx *cx, loft_words *w, const char *in, size_t in
 /* ── Started programs and line cursors, by the handle the library holds ── */
 
 typedef struct { int64_t h; loft_pid pid; } loft_started;
+typedef struct { loft_word h, code; } loft_ended;
 LOFT_STATE loft_started *loft_started_tab LOFT_INIT(0);
 LOFT_STATE size_t loft_nstarted LOFT_INIT(0);
 LOFT_STATE int64_t loft_next_started LOFT_INIT(1);
+/* The started programs that ended before anyone asked (`loft_started_sweep`): their codes. */
+LOFT_STATE loft_ended *loft_ended_tab LOFT_INIT(0);
+LOFT_STATE size_t loft_nended LOFT_INIT(0);
 
 static loft_started *loft_started_find(loft_cx *cx, int64_t h) {
     for (size_t i = 0; i < loft_nstarted; i++)
@@ -858,6 +925,32 @@ static loft_started *loft_started_find(loft_cx *cx, int64_t h) {
 
 static void loft_started_drop(loft_cx *cx, loft_started *s) {
     *s = loft_started_tab[--loft_nstarted];
+}
+
+/* The code of a program let go of, asked for once: 1 and `*code` when `h` is one. */
+static int loft_ended_take(loft_cx *cx, loft_word h, loft_word *code) {
+    for (size_t i = 0; i < loft_nended; i++) {
+        if (loft_ended_tab[i].h != h) continue;
+        *code = loft_ended_tab[i].code;
+        loft_ended_tab[i] = loft_ended_tab[--loft_nended];
+        return 1;
+    }
+    return 0;
+}
+
+/* Every started program that has ended is let go of, its code kept.  A program that starts one
+ * after another and never asks held each in the process table until its own end, and on Windows
+ * could start no more after 256. */
+static void loft_started_sweep(loft_cx *cx) {
+    for (size_t i = loft_nstarted; i-- > 0;) {
+        loft_started *s = &loft_started_tab[i];
+        if (!loft_child_exited(cx, s->pid, 0)) continue;
+        loft_ended_tab = (loft_ended *) realloc(loft_ended_tab, (loft_nended + 1) * sizeof *loft_ended_tab);
+        if (!loft_ended_tab) { fputs("loft: out of memory\n", stderr); abort(); }
+        loft_ended_tab[loft_nended].h = s->h;
+        loft_ended_tab[loft_nended++].code = loft_child_reap(cx, s->pid);
+        loft_started_drop(cx, s);
+    }
 }
 
 /* A cursor over ONE stream of a running program (`lines()`): each `next` reads that pipe up to a
@@ -985,6 +1078,7 @@ static void loft_proc_start(loft_cx *cx, loft_words *w, loft_proc_answer *a) {
         loft_proc_say(cx, a, -1, 0, loft_proc_empty);
         return;
     }
+    loft_started_sweep(cx);
     loft_child c;
     loft_text why = { 0, 0, 0 };
     if (!loft_spawn(cx, w->v, w->len, w->n, 0, 0, 0, &c, &why)) {
@@ -1103,11 +1197,7 @@ static int64_t loft_git_query(loft_cx *cx, int64_t kind, loft_str a, loft_str b,
                     loft_push_cstr(cx, out, sd);
                 } else {
                     char cwd[4096];
-#if defined(_WIN32)
-                    loft_push_cstr(cx, out, _getcwd(cwd, (int) sizeof cwd) ? cwd : "the working directory");
-#else
-                    loft_push_cstr(cx, out, getcwd(cwd, sizeof cwd) ? cwd : "the working directory");
-#endif
+                    loft_push_cstr(cx, out, loft_cwd(cwd, sizeof cwd) ? cwd : "the working directory");
                 }
             }
             free(o.p);
@@ -1201,6 +1291,13 @@ static void loft_proc_control(loft_cx *cx, const char *op, size_t oplen, loft_wo
             return;
         }
         loft_started *s = loft_started_find(cx, h);
+        loft_word left = 0;
+        if (!s && loft_ended_take(cx, h, &left)) {
+            char code[32];
+            snprintf(code, sizeof code, "%lld", (long long) left);
+            loft_proc_say(cx, a, 1, code, 0);
+            return;
+        }
         if (!s) {
             a->code = -1;
             return;
@@ -1218,11 +1315,17 @@ static void loft_proc_control(loft_cx *cx, const char *op, size_t oplen, loft_wo
         a->code = s && !loft_child_exited(cx, s->pid, 0);
     } else if (LOFT_OP("stop")) {
         loft_started *s = loft_proc_number(cx, w, 0, &h) ? loft_started_find(cx, h) : 0;
+        char code[32];
+        loft_word left = 0;
+        if (!s && loft_ended_take(cx, h, &left)) {
+            snprintf(code, sizeof code, "%lld", (long long) left);
+            loft_proc_say(cx, a, 1, code, 0);
+            return;
+        }
         if (!s) {
             a->code = 0;
             return;
         }
-        char code[32];
         snprintf(code, sizeof code, "%lld", (long long) loft_child_stop(cx, s->pid));
         loft_started_drop(cx, s);
         loft_proc_say(cx, a, 1, code, 0);

@@ -17,6 +17,7 @@ use cgen_names;
 use cgen_tables;
 use cgen_types;
 use opt_names;
+use types;
 
 // `child_rec_is_value`: an out-of-line child of a type the program declared renders as its
 // content.
@@ -127,7 +128,7 @@ fn tagged_child_payload(b: ir::Bundle, c: integer, ptp_out: &integer, pp_out: &i
 fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -> text {
   shown: vector<ir::DbField> = [];
   for f in fields {
-    if f.name != "enum" && !f.name.starts_with("#") && (f.other_indexes[0] ?? 0) != 65535 {
+    if f.name != "enum" && !f.name.starts_with("#") && types::group_written(fields, f#index) {
       shown += [f];
     }
   }

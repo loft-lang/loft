@@ -29,6 +29,7 @@ pub use path::{EMULATED_DRIVE, Flavor, PathText};
 /// here so a caller that only passes them on need not reach into `std::fs` (@PLN184 B2).
 pub use std::fs::{File, Metadata};
 
+use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -387,6 +388,19 @@ pub fn open_lock_file(path: impl HostPath) -> io::Result<std::fs::File> {
     })
 }
 
+/// Take the lock of an [`open_lock_file`] handle without waiting: `false` when another handle
+/// holds it.
+///
+/// # Errors
+/// The OS's error where the file system keeps no locks.
+pub fn try_lock_file(f: &std::fs::File) -> io::Result<bool> {
+    match f.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// Set the file's modification time.  The handle is opened for WRITE only on Windows, where
 /// `SetFileTime` needs it; on Unix `futimens` works on a read-only descriptor, and the files
 /// touched are cached executables and loaded cdylibs — a write handle on a Mach-O another
@@ -562,6 +576,20 @@ pub fn hard_link(from: impl HostPath, link: impl HostPath) -> io::Result<()> {
     run(from, |p| std::fs::hard_link(p, &dest))
 }
 
+/// [`symlink`], where this machine lets the process make one: `false` where Windows asks for a
+/// privilege the process does not hold.
+///
+/// # Errors
+/// Any other refusal of [`symlink`].
+pub fn symlink_if_allowed(target: impl HostPath, link: impl HostPath) -> io::Result<bool> {
+    // `ERROR_PRIVILEGE_NOT_HELD`; on Unix the number names no error.
+    const PRIVILEGE_NOT_HELD: i32 = 1314;
+    match symlink(target, link) {
+        Err(e) if e.raw_os_error() == Some(PRIVILEGE_NOT_HELD) => Ok(false),
+        made => made.map(|()| true),
+    }
+}
+
 /// A symbolic link `link` naming `target`.  On Windows a link is a file link or a directory
 /// link; it is the kind `target` is.
 ///
@@ -612,6 +640,35 @@ pub fn set_current_dir(path: impl HostPath) -> io::Result<()> {
     let _ = launch_dir();
     let path = &*path.to_path_text();
     run(path, |p| std::env::set_current_dir(p))
+}
+
+/// The process's command line as text, its own name first.  An argument that is not UTF-8 has
+/// U+FFFD for what is not (`@FR-Path-Utf8`), where `std::env::args` panics.
+#[must_use]
+pub fn command_line() -> Vec<String> {
+    std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Why loft cannot work with `path` as a file, a directory or a name: its bytes are not UTF-8,
+/// so no loft text spells it (`@FR-Path-Utf8`).  `None` when they are.
+#[must_use]
+pub fn unspellable(path: &std::ffi::OsStr) -> Option<String> {
+    if path.to_str().is_some() {
+        return None;
+    }
+    // Each byte that is no text is shown as its number.
+    let mut shown = String::new();
+    for part in path.as_encoded_bytes().utf8_chunks() {
+        shown.push_str(part.valid());
+        for byte in part.invalid() {
+            let _ = write!(shown, "\\x{byte:02X}");
+        }
+    }
+    Some(format!(
+        "\"{shown}\" is not valid UTF-8, so loft cannot name it: rename the file or directory"
+    ))
 }
 
 /// The directory the process was launched in — its current directory before loft first
@@ -823,6 +880,12 @@ pub fn path_refused() -> std::io::Error {
     )
 }
 
+/// Does the program's host answer one file to two spellings that differ in case alone?
+#[must_use]
+pub fn folds_case() -> bool {
+    cfg!(any(windows, target_os = "macos")) || Flavor::emulating()
+}
+
 /// `@FR-Path-Case` — a name means exactly its spelling.  `Err` when a name on `full`'s way
 /// matches an entry of its directory only when case is ignored: on a case-folding file
 /// system (Windows, macOS) the OS would answer for that other entry, and on Linux the two
@@ -842,13 +905,19 @@ pub fn case_clash(full: &str) -> Result<(), String> {
         match existing.parent() {
             Some(up) => {
                 missing = existing.file_name().map(str::to_string);
-                existing = up;
+                // A bare name is an entry of the working directory (`#cwd`).
+                existing = if up.is_empty() {
+                    PathText::parse(".", up.flavor())
+                } else {
+                    up
+                };
             }
             None => return Ok(()),
         }
     }
-    let folding = cfg!(any(windows, target_os = "macos")) || Flavor::emulating();
-    if folding && let Some(on_disk) = canonical(&existing) {
+    if folds_case()
+        && let Some(on_disk) = canonical(&existing)
+    {
         // Compare the trailing names: a pair equal without case but not with it is a clash.
         for (asked, real) in existing
             .parts()

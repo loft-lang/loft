@@ -39,19 +39,110 @@ macro_rules! selfhost_files {
 }
 
 selfhost_files! {
+    the_selfhost_api_diff_tests_pass => "api_diff_test.loft",
+    the_selfhost_api_surface_tests_pass => "api_surface_test.loft",
+    the_selfhost_api_tests_pass => "api_test.loft",
+    the_selfhost_auto_install_tests_pass => "auto_install_test.loft",
+    the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
+    the_selfhost_cache_gc_tests_pass => "cache_gc_test.loft",
+    the_selfhost_cgen_split_tests_pass => "cgen_split_test.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
     the_selfhost_cgen_tidy_tests_pass => "cgen_tidy_test.loft",
+    the_selfhost_cgen_tls_tests_pass => "cgen_tls_test.loft",
+    the_selfhost_cgen_units_directives_tests_pass => "cgen_units_directives_test.loft",
+    the_selfhost_cgen_units_tests_pass => "cgen_units_test.loft",
+    the_selfhost_cgen_wide_ledger_tests_pass => "cgen_wide_ledger_test.loft",
+    the_selfhost_compat_tests_pass => "compat_test.loft",
+    the_selfhost_components_tests_pass => "components_test.loft",
+    the_selfhost_debug_channel_tests_pass => "debug_channel_test.loft",
+    the_selfhost_debug_wire_tests_pass => "debug_wire_test.loft",
+    the_selfhost_develop_tests_pass => "develop_test.loft",
+    the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
+    the_selfhost_fmt_tests_pass => "fmt_test.loft",
+    the_selfhost_fold_tests_pass => "fold_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
+    the_selfhost_frame_step_tests_pass => "frame_step_test.loft",
+    the_selfhost_governing_lock_tests_pass => "governing_lock_test.loft",
+    the_selfhost_integrity_tests_pass => "integrity_test.loft",
+    the_selfhost_key_names_tests_pass => "key_names_test.loft",
+    the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
+    the_selfhost_lang_server_tests_pass => "lang_server_test.loft",
+    the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
+    the_selfhost_layout_tests_pass => "layout_test.loft",
+    the_selfhost_library_image_tests_pass => "library_image_test.loft",
+    the_selfhost_lifetime_report_tests_pass => "lifetime_report_test.loft",
+    the_selfhost_live_reload_tests_pass => "live_reload_test.loft",
     the_selfhost_load_tests_pass => "load_test.loft",
+    the_selfhost_loft_version_tests_pass => "loft_version_test.loft",
     the_selfhost_lower_tests_pass => "lower_test.loft",
+    the_selfhost_maintain_tests_pass => "maintain_test.loft",
+    the_selfhost_manifest_judge_tests_pass => "manifest_judge_test.loft",
+    the_selfhost_manifest_read_tests_pass => "manifest_read_test.loft",
+    the_selfhost_free_order_tests_pass => "free_order_test.loft",
+    the_selfhost_sandbox_policy_tests_pass => "sandbox_policy_test.loft",
+    the_selfhost_slot_check_tests_pass => "slot_check_test.loft",
+    the_selfhost_exit_tests_pass => "exit_test.loft",
+    the_selfhost_release_order_tests_pass => "release_order_test.loft",
+    the_selfhost_cgen_reltable_tests_pass => "cgen_reltable_test.loft",
+    the_selfhost_fix_choice_tests_pass => "fix_choice_test.loft",
+    the_selfhost_type_shape_tests_pass => "type_shape_test.loft",
+    the_selfhost_test_target_tests_pass => "test_target_test.loft",
+    the_selfhost_kept_build_tests_pass => "kept_build_test.loft",
+    the_selfhost_doc_tests_pass => "doc_test.loft",
+    the_selfhost_site_tests_pass => "site_test.loft",
+    the_selfhost_keygen_tests_pass => "keygen_test.loft",
+    the_selfhost_build_plan_tests_pass => "build_plan_test.loft",
+    the_selfhost_debug_tests_pass => "debug_test.loft",
+    the_selfhost_profile_tests_pass => "profile_test.loft",
+    the_selfhost_width64_tests_pass => "width64_test.loft",
+    the_selfhost_esp_tests_pass => "esp_test.loft",
+    the_selfhost_android_tests_pass => "android_test.loft",
+    the_selfhost_repl_tests_pass => "repl_test.loft",
+    the_selfhost_prompt_line_tests_pass => "prompt_line_test.loft",
+    the_selfhost_html_tests_pass => "html_test.loft",
+    the_selfhost_optional_library_tests_pass => "optional_library_test.loft",
+    the_selfhost_started_program_tests_pass => "started_program_test.loft",
+    the_selfhost_scope_check_tests_pass => "scope_check_test.loft",
+    the_selfhost_store_records_tests_pass => "store_records_test.loft",
+    the_selfhost_migrate_long_tests_pass => "migrate_long_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
+    the_selfhost_new_tests_pass => "new_test.loft",
+    the_selfhost_op_names_tests_pass => "op_names_test.loft",
+    the_selfhost_out_libraries_tests_pass => "out_libraries_test.loft",
+    the_selfhost_page_handles_tests_pass => "page_handles_test.loft",
+    the_selfhost_production_tests_pass => "production_test.loft",
+    the_selfhost_program_end_tests_pass => "program_end_test.loft",
+    the_selfhost_package_tests_pass => "package_test.loft",
+    the_selfhost_publish_tests_pass => "publish_test.loft",
+    the_selfhost_registry_cache_tests_pass => "registry_cache_test.loft",
+    the_selfhost_registry_cmd_tests_pass => "registry_cmd_test.loft",
+    the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
+    the_selfhost_release_tests_pass => "release_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
+    the_selfhost_sandbox_check_tests_pass => "sandbox_check_test.loft",
+    the_selfhost_script_tests_pass => "script_test.loft",
+    the_selfhost_search_tests_pass => "search_test.loft",
+    the_selfhost_serve_tests_pass => "serve_test.loft",
+    the_selfhost_shim_tests_pass => "shim_test.loft",
+    the_selfhost_source_files_tests_pass => "source_files_test.loft",
+    the_selfhost_source_name_tests_pass => "source_name_test.loft",
+    the_selfhost_trigger_map_tests_pass => "trigger_map_test.loft",
+    the_selfhost_triggers_tests_pass => "triggers_test.loft",
+    the_selfhost_type_deps_tests_pass => "type_deps_test.loft",
     the_selfhost_types_tests_pass => "types_test.loft",
+    the_selfhost_verify_self_tests_pass => "verify_self_test.loft",
+    the_selfhost_yank_tests_pass => "yank_test.loft",
 }
 
-/// A test file added to `selfhost/tests/` runs only once it has its test above.
+/// Files that run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), which this run
+/// does not have: building its three programs takes tens of minutes.  The port check
+/// (`selfhost/bench/lil_check.py`) has them built and runs these files on both halves.
+const PORT_CHECK_FILES: &[&str] = &["abstract_alias_test.loft", "superseded_lib_test.loft"];
+
+/// A test file added to `selfhost/tests/` runs only once it has its test above, or is one the port
+/// check runs.
 #[test]
 fn every_selfhost_test_file_has_its_test() {
     let mut files: Vec<String> = fa::read_dir(root().join("selfhost/tests"))
@@ -62,22 +153,58 @@ fn every_selfhost_test_file_has_its_test() {
         .filter_map(fa::file_name)
         .collect();
     files.sort();
-    let mut listed: Vec<String> = SELFHOST_FILES.iter().map(|f| (*f).to_string()).collect();
+    let mut listed: Vec<String> = SELFHOST_FILES
+        .iter()
+        .chain(PORT_CHECK_FILES)
+        .map(|f| (*f).to_string())
+        .collect();
     listed.sort();
     assert_eq!(
         files, listed,
-        "selfhost/tests and the `selfhost_files!` list in tests/selfhost.rs differ"
+        "selfhost/tests and the lists in tests/selfhost.rs differ"
     );
+    // The port check names the programs it leaves out in `SLOW_PROGRAMS`.
+    let check = fa::read_to_string(root().join("selfhost/bench/lil_check.py")).expect("lil_check");
+    let slow = check
+        .split_once("SLOW_PROGRAMS = {")
+        .and_then(|(_, rest)| rest.split_once("\n}"))
+        .expect("SLOW_PROGRAMS in lil_check.py")
+        .0;
+    for file in PORT_CHECK_FILES {
+        assert!(
+            !slow.contains(file),
+            "{file} runs nowhere: the port check leaves it out"
+        );
+    }
+}
+
+/// The `--lib` directories of a file's `// @ARGS:` lines, the ones `lil_check.py` reads too.
+fn module_dirs(source: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for line in source.lines() {
+        let Some(args) = line.trim().strip_prefix("// @ARGS:") else {
+            continue;
+        };
+        let mut words = args.split_whitespace();
+        while let Some(word) = words.next() {
+            if word == "--lib" {
+                dirs.push(root().join(words.next().expect("a directory after --lib")));
+            }
+        }
+    }
+    dirs
 }
 
 /// One file of the selfhost package's tests, on images this harness emits: S0.3's loader (a
 /// program with `fn twice` and `fn main`, and a file that is no image) and every kernel of
 /// `selfhost/kernels/`.
 fn selfhost_file_passes(file: &str) {
-    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing: it compiles that
-    // module alone, not the package.
-    let one_module = file.starts_with("cgen_");
-    if !one_module {
+    let source =
+        fa::read_to_string(root().join("selfhost/tests").join(file)).expect("the test file");
+    // A file that names the directories of the modules it tests compiles those alone, not the
+    // package.
+    let module_dirs = module_dirs(&source);
+    if module_dirs.is_empty() {
         warm_libraries();
     }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
@@ -107,10 +234,7 @@ fn selfhost_file_passes(file: &str) {
     );
 
     // The kernel images, only for a file that reads them: emitting them is most of the cost.
-    let reads_kernels = fa::read_to_string(root().join("selfhost/tests").join(file))
-        .expect("the test file")
-        .contains("LOFT_SELFHOST_KERNELS");
-    let kernels = if reads_kernels {
+    let kernels = if source.contains("LOFT_SELFHOST_KERNELS") {
         kernel_images()
     } else {
         tmp.join("no-kernels")
@@ -119,24 +243,26 @@ fn selfhost_file_passes(file: &str) {
     let tested = loft::platform::process::harness_command(loft())
         .arg("test")
         .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
-        .args(if one_module {
-            vec!["--lib".into(), root().join("lib/loft_cgen/src")]
-        } else {
-            Vec::<PathBuf>::new()
-        })
+        .args(
+            module_dirs
+                .iter()
+                .flat_map(|dir| [PathBuf::from("--lib"), dir.clone()]),
+        )
         .arg(format!("tests/{file}"))
         .current_dir(root().join("selfhost"))
         .env("LOFT_SELFHOST_IMAGE", &image)
         .env("LOFT_SELFHOST_KERNELS", &kernels)
         .env("LOFT_SELFHOST_NOT_AN_IMAGE", &not_an_image)
+        .env("LOFT_SELFHOST_LOFT", loft())
         .env("LOFT_TIMEOUT", "120")
         .output()
         .expect("run loft test");
     let _ = fa::remove_dir_all(&tmp);
     let out = String::from_utf8_lossy(&tested.stdout);
     let err = String::from_utf8_lossy(&tested.stderr);
+    // The run's own result line: a tested command may print `FAILED` where it should.
     assert!(
-        tested.status.success() && out.contains("passed") && !out.contains("FAIL"),
+        tested.status.success() && out.contains("test result: ok. "),
         "selfhost tests/{file}:\n{out}\n{err}"
     );
 }
@@ -326,126 +452,18 @@ fn emit_kernel(source: &std::path::Path, stem: &str, kernels: &std::path::Path) 
         "emit-c {stem}: {}",
         String::from_utf8_lossy(&emitted_c.stderr)
     );
-    let emitted_source = fa::read_to_string(&c).expect("the emitted C");
-    let table = c_type_table(&emitted_source);
-    fa::write(kernels.join(format!("{stem}.ctypes")), table).expect("the C type table");
-    // And its default images (P6): what `OpNewRecord` fills an element with.
-    fa::write(
-        kernels.join(format!("{stem}.cdflt")),
-        c_default_images(&emitted_source),
-    )
-    .expect("the C default images");
-}
-
-/// The default images in an emitted C program
-/// (`static const uint8_t loft_dflt_<ident>[n] = { … };`), one line per type: the type's C ident
-/// (its name made an identifier, `Cx::type_ident`), then its bytes — the form
-/// `selfhost/tests/types.loft` maps back to a type number and compares with
-/// `types::default_image`.
-fn c_default_images(c: &str) -> String {
-    let mut rows = Vec::new();
-    for line in c.lines() {
-        let Some(rest) = line.strip_prefix("static const uint8_t loft_dflt_") else {
-            continue;
-        };
-        let Some((tp, rest)) = rest.split_once('[') else {
-            continue;
-        };
-        let Some((_, list)) = rest.split_once("= {") else {
-            continue;
-        };
-        let bytes: Vec<&str> = list
-            .trim_end_matches(';')
-            .trim_end_matches('}')
-            .split(',')
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .collect();
-        rows.push(format!("{tp} {}", bytes.join(" ")));
-    }
-    rows.join("\n")
-}
-
-/// The rows of the `loft_types` table in an emitted C program, one line per type in the form
-/// `selfhost/src/types.loft`'s `render` writes: `tp kind size elem n owns_heap linked`, then each
-/// field as `pos,type,view,hidden,group`, then a struct enum's variants as `variants=a,b,…`,
-/// then a keyed collection's key parts as `keys=type,pos,start;…`.
-fn c_type_table(c: &str) -> String {
-    const KINDS: [&str; 12] = [
-        "SCALAR", "TEXT", "STRUCT", "VECTOR", "ENUM", "CHILD", "HASH", "INDEX", "ORDERED", "RADIX",
-        "TRIE", "DBREF",
-    ];
-    let numbers = |text: &str| -> Vec<String> {
-        text.split(['{', '}', ','])
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    let mut fields: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
-    let mut variants: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
-    let mut keys: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-    let mut rows = Vec::new();
-    for line in c.lines() {
-        if let Some(rest) = line.strip_prefix("static const loft_key ")
-            && let Some((name, list)) = rest.split_once("[] = ")
-        {
-            let n = numbers(list.trim_end_matches(';'));
-            keys.insert(name.to_string(), n.chunks(3).map(|k| k.join(",")).collect());
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("static const uint16_t ")
-            && let Some((name, list)) = rest.split_once("[] = ")
-            && name.starts_with("loft_variants")
-        {
-            variants.insert(name.to_string(), numbers(list.trim_end_matches(';')));
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("static const loft_fld ")
-            && let Some((name, list)) = rest.split_once("[] = ")
-        {
-            let n = numbers(list.trim_end_matches(';'));
-            let per: Vec<String> = n.chunks(6).map(|f| f.join(",")).collect();
-            fields.insert(name.to_string(), per);
-            continue;
-        }
-        let t = line.trim_start();
-        if let Some(rest) = t.strip_prefix('[')
-            && let Some((tp, body)) = rest.split_once("] = {")
-            && body.contains("LOFT_T_")
-        {
-            let parts = numbers(body.trim_end_matches(','));
-            let kind = parts[0].trim_start_matches("LOFT_T_");
-            let kind = KINDS.iter().position(|k| *k == kind).expect("a known kind");
-            let mut out = format!(
-                "{tp} {kind} {} {} {} {} {}",
-                parts[1], parts[2], parts[3], parts[6], parts[9]
-            );
-            if let Some(list) = fields.get(&parts[4]) {
-                let n: usize = parts[3].parse().unwrap_or(0);
-                for f in list.iter().take(n) {
-                    out.push(' ');
-                    out.push_str(f);
-                }
-            }
-            if let Some(list) = variants.get(&parts[5])
-                && !list.is_empty()
-            {
-                out.push_str(" variants=");
-                out.push_str(&list.join(","));
-            }
-            if let Some(list) = keys.get(&parts[7])
-                && !list.is_empty()
-            {
-                out.push_str(" keys=");
-                out.push_str(&list.join(";"));
-            }
-            rows.push(out);
-        }
-    }
-    rows.join("\n")
+    // `<stem>.ctypes`, and the default images (P6) in `<stem>.cdflt`: what `OpNewRecord` fills an
+    // element with.
+    let tables = loft::platform::process::harness_command("python3")
+        .arg(root().join("selfhost/bench/c_tables.py"))
+        .arg(&c)
+        .output()
+        .expect("cannot run selfhost/bench/c_tables.py");
+    assert!(
+        tables.status.success(),
+        "c_tables {stem}: {}",
+        String::from_utf8_lossy(&tables.stderr)
+    );
 }
 
 /// The loft C generator's table of which C runtime function implements a native

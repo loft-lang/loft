@@ -44,9 +44,18 @@ static int loft_fetch_file(loft_cx *cx, const char *path, loft_bytes *out, char 
 static int loft_fetch_http(loft_cx *cx, const char *url, loft_bytes *out, char *err, size_t cap) {
     loft_http h;
     char why[1024];
-    if (!loft_http_open(cx, &h, "GET", url, "", "", 5, why, sizeof why)) {
-        snprintf(err, cap, "HTTP error: %s", why);
-        return 0;
+    /* 502, 503 and 504 are the host saying "not now", so it is asked again after a short pause,
+     * three times in all.  Only those: any other status speaks for the file, and a host that does
+     * not answer at all fails at once. */
+    static const int pause_ms[] = { 1000, 4000 };
+    for (int asked = 0;; asked++) {
+        if (!loft_http_open(cx, &h, "GET", url, "", "", 5, why, sizeof why)) {
+            snprintf(err, cap, "HTTP error: %s", why);
+            return 0;
+        }
+        if (h.status < 502 || h.status > 504 || asked == 2) break;
+        loft_http_close(cx, &h);
+        loft_sock_nap(cx, pause_ms[asked]);
     }
     if (h.status < 200 || h.status >= 300) {
         snprintf(err, cap, "HTTP error: %s: status code %d", url, (int) h.status);
@@ -57,13 +66,28 @@ static int loft_fetch_http(loft_cx *cx, const char *url, loft_bytes *out, char *
     size_t oc = 0;
     uint8_t buf[65536];
     long got;
-    while ((got = loft_http_read(cx, &h, buf, sizeof buf)) > 0) loft_bytes_push(cx, out, &oc, buf, (size_t) got);
+    /* A body past the ceiling is refused, not cut short: half a file reads as a whole one. */
+    uint64_t most = loft_max_body(cx);
+    int over = 0;
+    while (!over && (got = loft_http_read(cx, &h, buf, sizeof buf)) > 0) {
+        over = most && (uint64_t) out->n + (uint64_t) got > most;
+        if (!over) loft_bytes_push(cx, out, &oc, buf, (size_t) got);
+    }
     loft_http_close(cx, &h);
-    if (got < 0) {
+    if (over || got < 0) {
         free(out->p);
         out->p = 0;
         out->n = 0;
-        snprintf(err, cap, "HTTP error: %s: the connection ended inside the body", url);
+        if (over) {
+            char limit[32];
+            loft_heap_human(cx, limit, most);
+            snprintf(err, cap,
+                     "response is larger than the %s download ceiling \xe2\x80\x94 refusing it rather than handing back a "
+                     "truncated file; raise the ceiling with LOFT_MAX_DOWNLOAD=<size> (e.g. 1G, or 0 for no ceiling)",
+                     limit);
+        } else {
+            snprintf(err, cap, "HTTP error: %s: the connection ended inside the body", url);
+        }
         return 0;
     }
     return 1;

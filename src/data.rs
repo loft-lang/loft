@@ -255,6 +255,14 @@ impl DefIndex {
         self.by_name.get(name).map(|b| b.first.1)
     }
 
+    /// Every definition `name` is bound to, whichever source binds it.
+    pub(crate) fn every(&self, name: &str) -> impl Iterator<Item = u32> + '_ {
+        self.by_name
+            .get(name)
+            .into_iter()
+            .flat_map(|b| b.iter().map(|(_, nr)| nr))
+    }
+
     /// Bound in ANY source.
     pub(crate) fn contains_name(&self, name: &str) -> bool {
         self.by_name.contains_key(name)
@@ -359,6 +367,9 @@ pub const MAIN_SOURCE: u16 = 1;
 /// D5): `[Int(open instance), Int(field), receiver]`, lowered per instance.  Named here so a
 /// lower layer can recognise one without naming the parser.
 pub const TV_FIELD: &str = "tvfield";
+/// The block of a call to an overload set that each generic's instance decides
+/// (`Parser::TV_SELECT`).
+pub(crate) const TV_SELECT: &str = "tvselect";
 
 /// One source's name-visibility summary, for `--show-resolution`.
 pub struct SourceView {
@@ -664,6 +675,50 @@ impl Value {
         }
     }
 
+    /// The result type of each block this value comes out of as its tail: the block, then its
+    /// last operation, through both arms of an `if`.
+    pub fn tail_results(&mut self, f: &mut dyn FnMut(&mut Type)) {
+        match self {
+            Value::Block(bl) => {
+                f(&mut bl.result);
+                if let Some(last) = bl.operators.last_mut() {
+                    last.tail_results(f);
+                }
+            }
+            Value::If(_, t, e) => {
+                t.tail_results(f);
+                e.tail_results(f);
+            }
+            Value::Insert(xs) => {
+                if let Some(last) = xs.last_mut() {
+                    last.tail_results(f);
+                }
+            }
+            Value::Return(inner) => inner.tail_results(f),
+            Value::Span(b) => b.1.tail_results(f),
+            _ => {}
+        }
+    }
+
+    /// The local the node itself names, its children apart: a walk reaches the node under a
+    /// `Span` by itself, and every other node names none, or only through a child.  A function
+    /// value that keeps nothing (`FnRef` at `u16::MAX`) names no local either.
+    #[must_use]
+    pub fn frame_var(&self) -> Option<u16> {
+        match self {
+            Value::FnRef(_, u16::MAX, _) => None,
+            Value::Var(v)
+            | Value::Set(v, _)
+            | Value::CallRef(v, _)
+            | Value::FnRef(_, v, _)
+            | Value::FnRefDnr(v)
+            | Value::TupleGet(v, _)
+            | Value::TuplePut(v, _, _)
+            | Value::Iter(v, ..) => Some(*v),
+            _ => None,
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,
@@ -713,7 +768,7 @@ impl Value {
                 b.renumber_frame_var(from, to);
                 c.renumber_frame_var(from, to);
             }
-            Value::TupleGet(v, _) => {
+            Value::TupleGet(v, _) | Value::FnRefDnr(v) => {
                 if *v == from {
                     *v = to;
                 }
@@ -1141,9 +1196,10 @@ pub fn to_null(tp: &Type, data: &Data) -> Value {
         Type::Boolean => "OpConvBoolFromNull",
         Type::Character => "OpConvCharacterFromNull",
         Type::Text(_) => "OpConvTextFromNull",
-        // Everything else is HANDLE-carried (a store reference, a collection, a
-        // struct-enum) or a value enum, and for those the zero IS the null: a 0 handle
-        // reads back as null, and an enum's variants are 1-based so 0 is its absence.
+        // An enum's variants are 1-based, so 0 is its absence.
+        Type::Enum(tp, _, _) => return Value::Enum(0, data.def(*tp).known_type),
+        // Everything else is HANDLE-carried (a store reference, a collection), and for those
+        // the zero IS the null: a 0 handle reads back as null.
         // [`to_default`] already produces that, and produces it WITHOUT allocating —
         // which is the operative difference: `OpConvRefFromNull` reserves a frame, so
         // using it here hands a nullable collection field a store nothing ever frees.
@@ -1159,8 +1215,7 @@ pub fn to_null(tp: &Type, data: &Data) -> Value {
 /// @FR-D-Scalar (every integer width, float and single are zero), @FR-D-Text (`""`),
 /// @FR-D-Coll (`[]`, likewise every keyed collection), @FR-D-Enum and @FR-D-Rec (a record
 /// is its fields' defaults, recursively).  [`Data::has_default`] is the twin that answers
-/// whether a default EXISTS at all — @FR-D-NoRef and @FR-D-NoEnumF are refusals and live
-/// there, not here.
+/// whether a default EXISTS at all — @FR-D-NoRef is a refusal and lives there, not here.
 ///
 /// Enforces @FR-D-Opt: a nullable's default IS null, so an `Optional` field with no
 /// `= expr` starts at its base type's null SENTINEL via [`to_null`] — not at the base
@@ -1169,7 +1224,16 @@ pub fn to_null(tp: &Type, data: &Data) -> Value {
 pub fn to_default(tp: &Type, data: &Data) -> Value {
     match tp {
         Type::Boolean => Value::Boolean(false),
-        Type::Enum(tp, _, _) => Value::Enum(0, data.def(*tp).known_type),
+        // @FR-D-Enum — a plain enum's default is a variant.  A struct enum's is a RECORD of its
+        // variant, which only a construction site can build (`Parser::emit_variant_value`): the
+        // null tag stands for the value it has not built.
+        Type::Enum(tp, payload, _) => {
+            let tag = match data.default_variant(*tp) {
+                Some(v) if !payload => v as u8 + 1,
+                _ => 0,
+            };
+            Value::Enum(tag, data.def(*tp).known_type)
+        }
         // @FR-E-Uncomp-NN — an integer's default is its RANGE's, not a flat zero.  A
         // declared range that excludes zero made this answer a value the type does not have:
         // an omitted `integer limit(10, 20)` field held `0`, outside its own declaration.
@@ -1315,12 +1379,24 @@ pub struct Deps {
 /// Like the dep list it is not part of a function type's SHAPE — [`Type::is_equal`] ignores it —
 /// and the one question it answers, whether a function may stand where another signature is
 /// expected, is asked in one direction by [`ConstParams::stands_for`].
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct ConstParams {
     bits: u32,
     ret_ref: bool,
     ret_const: bool,
+    /// The type was read off a sibling arm or element rather than written or held
+    /// (`@FR-F-Default-Fit`).  A mark on the expectation alone: two types that differ in it
+    /// are the same type.
+    of_sibling: bool,
 }
+
+impl PartialEq for ConstParams {
+    fn eq(&self, other: &Self) -> bool {
+        self.encode_i64() == other.encode_i64()
+    }
+}
+
+impl Eq for ConstParams {}
 
 impl std::fmt::Debug for ConstParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1334,6 +1410,7 @@ impl ConstParams {
         bits: 0,
         ret_ref: false,
         ret_const: false,
+        of_sibling: false,
     };
     /// A function type spells `const` on its first `LIMIT` parameters only.
     pub const LIMIT: usize = 32;
@@ -1352,6 +1429,7 @@ impl ConstParams {
             bits,
             ret_ref: false,
             ret_const: false,
+            of_sibling: false,
         }
     }
 
@@ -1361,6 +1439,7 @@ impl ConstParams {
             bits,
             ret_ref: false,
             ret_const: false,
+            of_sibling: false,
         }
     }
 
@@ -1389,6 +1468,18 @@ impl ConstParams {
         self.ret_const
     }
 
+    /// The same type, as a sibling arm or element says it (`@FR-F-Default-Fit`).
+    #[must_use]
+    pub fn from_sibling(mut self) -> Self {
+        self.of_sibling = true;
+        self
+    }
+
+    #[must_use]
+    pub fn is_from_sibling(self) -> bool {
+        self.of_sibling
+    }
+
     /// Clear parameter `const` flags while preserving return `ret_ref` / `ret_const`.
     #[must_use]
     pub fn without_param_consts(mut self) -> Self {
@@ -1411,6 +1502,7 @@ impl ConstParams {
             bits: u as u32,
             ret_ref: (u & (1u64 << 32)) != 0,
             ret_const: (u & (1u64 << 33)) != 0,
+            of_sibling: false,
         }
     }
 
@@ -1442,6 +1534,7 @@ impl ConstParams {
             bits: self.bits & other.bits,
             ret_ref: self.ret_ref && other.ret_ref,
             ret_const: self.ret_const || other.ret_const,
+            of_sibling: false,
         }
     }
 }
@@ -3330,6 +3423,15 @@ impl Type {
                     .collect();
                 format!("{}<{}>", data.def(d.instance_of).name, args.join(", "))
             }
+            // `__nullable<R>` is how a list or a field stores the `R?` the author wrote.
+            Type::Enum(t, _, _) | Type::Reference(t, _)
+                if source && let Some(payload) = data.nullable_payload_struct(*t) =>
+            {
+                format!(
+                    "{}?",
+                    Type::Reference(payload, Deps::none()).render(data, true)
+                )
+            }
             // A `__tuple<…>` RECORD is how `(T-Ref-Rep)` stores the tuple a record-backed `&(…)`
             // names; the author wrote the TUPLE, so a message shows `(integer, text)` and not the
             // compiler's record.  The key keeps the def name.
@@ -4814,6 +4916,17 @@ impl Attribute {
     }
 }
 
+/// The prefix of a fn field's UNION closure record, before the name of the first record it
+/// unites.  A lambda's own record is `__closure_<function>_<n>`, so what follows `__closure_`
+/// here starts with a digit and then a letter: no function name does, and `__closure_u_` was
+/// also the start of every closure record of a function called `u`.
+pub const UNION_RECORD: &str = "__closure_0u_";
+
+/// What follows a capture's name in the name of its EXIT slot, the hidden slot of a fn field's
+/// closure record by which that record takes the frame's store over (`@FR-L-CapOwn`).  A `#` is
+/// in no name a program writes, so no captured variable is taken for one.
+pub const EXIT_SLOT: &str = "#exit";
+
 impl Debug for Attribute {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(&format!("{}:{}", self.name, self.typedef))
@@ -5168,7 +5281,8 @@ pub struct Definition {
     pub type_params: Vec<u32>,
     /// @PLN165 D3 — the type template this struct was minted from (`Box<integer>` → `Box`), or
     /// `u32::MAX`.  A stored fact: reading it back out of the instance's NAME is the decoder
-    /// problem finding 3 names.
+    /// problem finding 3 names.  For an arm of a `parallel` block, the function it was taken
+    /// from (`scopes::arm_bodies`).
     pub instance_of: u32,
     /// @PLN165 D3 — the instance's type arguments, in the template's header order.
     pub instance_args: Vec<Type>,
@@ -5261,7 +5375,8 @@ pub struct Definition {
 }
 
 impl Definition {
-    /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), or a
+    /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), an arm of a
+    /// `parallel` block (`__arm_*`), or a
     /// default value lowered into a function of its own (`__dflt_*`, loft#699 for a parameter,
     /// loft#703 for a field).  Never an entry point or a test, whatever its signature: a
     /// default's function has no parameter when its value reads none, and every runner that
@@ -5272,6 +5387,7 @@ impl Definition {
     pub fn is_compiler_written_fn(&self) -> bool {
         self.label().starts_with("n___lambda_")
             || self.label().starts_with("n___dflt_")
+            || self.label().starts_with("n___arm_")
             || self.label() == "n___par_template"
     }
 
@@ -5296,7 +5412,7 @@ impl Definition {
     ///   helpers return values for assignment.
     ///
     /// `src/main.rs`'s shipped native entry-point generator asks the same question about the
-    /// `test_*` naming rule and says so in as many words: *"a generated entry point that runs a
+    /// tests of a program without `main` and says so in as many words: *"a generated entry point that runs a
     /// different SET than the interpreter is a backend divergence the suite reads as a wrong
     /// answer."*  This is that sentence applied to the two TEST harnesses.
     /// Declared in `default/` — the standard library.
@@ -5351,6 +5467,13 @@ impl Definition {
     #[must_use]
     pub fn label(&self) -> &str {
         if self.made { &self.name } else { "" }
+    }
+
+    /// Is this the UNION closure record of a fn field (`@FR-L-CapOwn`): the one record that
+    /// every lambda written into that field shares ([`UNION_RECORD`])?
+    #[must_use]
+    pub fn is_union_record(&self) -> bool {
+        self.label().starts_with(UNION_RECORD)
     }
 
     /// `#native "symbol"` extern symbol, or empty.
@@ -6203,7 +6326,7 @@ impl Definition {
     #[must_use]
     pub fn reader_name_of_key(key: &str) -> String {
         let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
-            return Self::source_name_of_key(key);
+            return Self::source_name_of_key(key).to_string();
         };
         let mut ty = String::with_capacity(k.spelling.len());
         let mut marks = false;
@@ -6221,17 +6344,17 @@ impl Definition {
 
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
-    fn source_name_of_key(key: &str) -> String {
+    fn source_name_of_key(key: &str) -> &str {
         // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
         // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
         let key = key.split('@').next().unwrap_or(key);
         if let Some(rest) = key.strip_prefix("n_") {
-            return rest.to_string();
+            return rest;
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
-            Some(parts) => parts.rest.to_string(),
-            None => key.get(2..).unwrap_or(key).to_string(),
+            Some(parts) => parts.rest,
+            None => key.get(2..).unwrap_or(key),
         }
     }
 
@@ -6254,6 +6377,16 @@ impl Definition {
         self.name.starts_with("n_") && self.name.contains("@st")
     }
 
+    /// Is this made for the calls that need it — a generic's instance, a lambda
+    /// of one, or a store instance of a function?  No one file owns it: in a per-file build each unit that calls it holds
+    /// its own copy (@PLN249 B10c).
+    #[must_use]
+    pub fn is_made_for_calls(&self) -> bool {
+        self.is_instance()
+            || self.is_store_text_instance()
+            || self.synthetic == Some("lambda_instance")
+    }
+
     /// The name a trace, a profile or a runtime report shows for this definition: a free
     /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
     /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
@@ -6269,6 +6402,12 @@ impl Definition {
 
     #[must_use]
     pub fn original_name(&self) -> String {
+        self.source_name().to_string()
+    }
+
+    /// [`Self::original_name`], read in place.
+    #[must_use]
+    pub fn source_name(&self) -> &str {
         // A GENERIC is keyed as a function is (`n_<name>`, `t_<LEN><type>_<name>`), and the
         // name its author wrote is decoded the same way.  Answered raw, `n_type_name` never
         // equalled `type_name`: a program's generic of a special form's name was not counted
@@ -6277,7 +6416,7 @@ impl Definition {
         if matches!(self.def_type, DefType::Function | DefType::Generic) {
             Self::source_name_of_key(&self.name)
         } else {
-            self.name.clone()
+            &self.name
         }
     }
 
@@ -6578,6 +6717,44 @@ pub const PARAMS_REBINDS_OWNED: u8 = 1;
 /// … writes whole (a reassignment, or a record copied into a `&` place).
 pub const PARAMS_WHOLE_WRITES: u8 = 2;
 
+/// When and how a function's text answer got a buffer of its caller's after the second pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LateText {
+    /// The round of `Parser::after_pass2`'s loop that gave it, from 1.
+    pub round: u16,
+    /// The buffer's place among the parameters.
+    pub attr: u16,
+    /// The parameters the answer borrowed before.
+    pub borrows: Vec<u16>,
+}
+
+impl LateText {
+    /// As a header's `@fact` holds it: `<round> <place> <borrowed parameter>…`.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let mut out = format!("{} {}", self.round, self.attr);
+        for b in &self.borrows {
+            out.push(' ');
+            out.push_str(&b.to_string());
+        }
+        out
+    }
+
+    /// [`Self::encode`] read back; `None` for a text that is not one.
+    #[must_use]
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut parts = text.split(' ').map(|n| n.parse::<u16>().ok());
+        let round = parts.next()??;
+        let attr = parts.next()??;
+        let borrows = parts.collect::<Option<Vec<u16>>>()?;
+        Some(Self {
+            round,
+            attr,
+            borrows,
+        })
+    }
+}
+
 #[allow(dead_code)]
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
@@ -6651,6 +6828,19 @@ pub struct Data {
     /// only these while the whole program's walk would not have read the callee yet
     /// (`headers::Header::declared`, `Parser::walks_later`).
     pub declared_attrs: HashMap<u32, u16>,
+    /// @PLN253 — the borrows of each function's return as the body sweep left them
+    /// ([`Self::note_swept_borrows`]); for a function placed from its header, only where its
+    /// final return has others (`headers::Header::swept`).
+    pub swept_borrows: HashMap<u32, Vec<u16>>,
+    /// The functions whose text answer got its hidden buffer after the second pass
+    /// (`Parser::targeted_tret_promotion`): a header names them (`scopes::FACT_LATE_TEXT`).
+    pub late_text: HashMap<u32, LateText>,
+    /// For each of [`Self::late_text`] placed from its header and not yet given its buffer:
+    /// the buffer's parameter and the return type that borrows it ([`Self::withhold_late_text`]).
+    pub withheld_text: HashMap<u32, (Attribute, Type)>,
+    /// The body and variables of each template before a call in it took a late text buffer
+    /// ([`Self::late_text`]).  Its instances were made from that body, so its header holds it.
+    pub templates_before_late_text: HashMap<u32, (Value, crate::variables::Function)>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -6689,6 +6879,9 @@ pub struct Data {
     /// every ask about a function from it (`use_analysis::pin_return_classes`).
     pub pinned_classes: HashMap<u32, (u8, u16)>,
     pub class_pinned: bool,
+    /// Each function's return class as the scope pass left its body, encoded alike: what every
+    /// ask after the pass answers (`use_analysis::unpin_return_classes`).
+    pub settled_classes: HashMap<u32, (u8, u16)>,
     pub parse_facts_taken: bool,
     /// @PLN249 B10 — what each function reorders, moves and grows through its parameters,
     /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
@@ -6701,6 +6894,9 @@ pub struct Data {
     /// in their own unit (not a generic template, whose body is its `code`): a caller copies
     /// one from here.
     pub bodies_elsewhere: HashMap<u32, (Value, crate::variables::Function)>,
+    /// The functions a body that travels names ([`Data::body_travels`], [`Data::note_copied_callees`]):
+    /// another file's unit holds a copy of that body, so it calls them, private or not.
+    pub copied_callees: HashSet<u32>,
     /// @PLN249 — a file placed from a header calls a store loader in one of its bodies
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
@@ -6718,7 +6914,9 @@ pub struct Data {
     /// with the vector's type.  `closure_attr_type` stores such a capture as a 12-byte `DbRef`
     /// spelled `Reference(element)` — the spelling a shared RECORD capture has too — so the
     /// drop cascade reads this to walk the vector rather than release one element-typed
-    /// record at the vector's slot (loft#1606).  A placed file's come from its header
+    /// record at the vector's slot (loft#1606).  A keyed collection is spelled the same way and is
+    /// kept here too: its records' hooks are the author's to run (`@FR-H-Drop-Not`), so the cascade
+    /// passes over it.  A placed file's come from its header
     /// (`headers::Header::shared`): a closure record is a declaration, the fact is its body's.
     pub closure_shared_vectors: std::collections::HashMap<(u32, String), Type>,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
@@ -6900,6 +7098,9 @@ pub struct Data {
     /// slot of such a `τ` holds `τ` in a record of its own, so a `null` written to the slot
     /// removes the record a reference may name ([`Self::payload_has_home`]).
     pub stored_ref_targets: HashSet<u32>,
+    /// The ones only another file of the program names, handed to a library process of a
+    /// per-file build (`program_layouts`).
+    pub given_ref_targets: Vec<u32>,
     /// `@FR-Op-Conv` — whether the program declares any function named `to_<type>`, an
     /// `operator` or not; `x as T` asks for one only then, so a program without conversions
     /// pays nothing at its casts.
@@ -7016,6 +7217,11 @@ pub struct Data {
     op_sets: OpSetCache,
     /// @PLN187 — the name-only types ([`Self::is_name_only`]).
     name_only: NameOnlyCache,
+    /// The enums, and the interface default bodies by their name, in definition order: what a
+    /// lookup of either asks instead of every definition of the program.  Filled where a
+    /// definition enters the table, and by the index rebuild.
+    enum_defs: Vec<u32>,
+    iface_default_defs: Vec<u32>,
     /// `@PLN226` — the range analysis's call memo (`opt::range`).
     pub(crate) range_memo: PassAny,
     /// `@PLN226` — the non-null analysis's answers (`opt::non_sentinel`).
@@ -7029,6 +7235,8 @@ pub struct Data {
     /// `@PLN226` — every callee's return class and definitions walk inside a span in which no
     /// body changes (`use_analysis::ownership_memo_scope`).
     pub(crate) span_memo: ScopedCell,
+    /// The open span of [`Data::open_droppable_memo`].
+    droppable_memo: ScopedCell,
     /// `@PLN226` — the parameter-write summary (`parser::param_writes_summary`).
     pub(crate) param_writes: ScopedCell,
     /// `@PLN226` — the written-parameter summary (`use_analysis::written_params_summary`).
@@ -7283,7 +7491,7 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
         }
     }
     let mut seen: Vec<u32> = Vec::new();
-    let mut work = vec![from.clone()];
+    let mut work = vec![from];
     while let Some(t) = work.pop() {
         let t = match t {
             // A wrapper says nothing about what its value can hold, so it is looked
@@ -7291,17 +7499,17 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
             // holds it as surely as a plain one, and a wrapper inside another is peeled
             // on the next turn.
             Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
-                work.push(*b);
+                work.push(b);
                 continue;
             }
             other => other,
         };
-        if goals.iter().any(|g| shape_eq(&t, g)) {
+        if goals.iter().any(|g| shape_eq(t, g)) {
             return true;
         }
         match t.base() {
-            Type::Vector(e, _) => work.push((**e).clone()),
-            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Vector(e, _) => work.push(e),
+            Type::Tuple(ms) => work.extend(ms),
             Type::Reference(d, _)
             | Type::Enum(d, true, _)
             | Type::Sorted(d, _, _)
@@ -7313,12 +7521,8 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
                     continue;
                 }
                 seen.push(*d);
-                let mut defs = vec![*d];
-                defs.extend(data.children_of(*d));
-                for r in defs {
-                    for a in 0..data.attributes(r) {
-                        work.push(data.attr_type(r, a));
-                    }
+                for r in std::iter::once(*d).chain(data.children_of(*d)) {
+                    work.extend(data.def(r).attributes.iter().map(|a| &a.typedef));
                 }
             }
             Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
@@ -7335,11 +7539,11 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
 #[must_use]
 pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
     let mut seen: Vec<u32> = Vec::new();
-    let mut work = vec![from.clone()];
+    let mut work = vec![from];
     while let Some(t) = work.pop() {
         let t = match t {
             Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
-                work.push(*b);
+                work.push(b);
                 continue;
             }
             other => other,
@@ -7349,8 +7553,8 @@ pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
             return true;
         }
         match t.base() {
-            Type::Vector(e, _) => work.push((**e).clone()),
-            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Vector(e, _) => work.push(e),
+            Type::Tuple(ms) => work.extend(ms),
             Type::Reference(d, _)
             | Type::Enum(d, true, _)
             | Type::Sorted(d, _, _)
@@ -7362,12 +7566,8 @@ pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
                     continue;
                 }
                 seen.push(*d);
-                let mut defs = vec![*d];
-                defs.extend(data.children_of(*d));
-                for r in defs {
-                    for a in 0..data.attributes(r) {
-                        work.push(data.attr_type(r, a));
-                    }
+                for r in std::iter::once(*d).chain(data.children_of(*d)) {
+                    work.extend(data.def(r).attributes.iter().map(|a| &a.typedef));
                 }
             }
             Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
@@ -7411,6 +7611,39 @@ pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
         })
         .filter_map(|(i, _)| u16::try_from(i).ok())
         .collect()
+}
+
+/// `@FR-L-CapHeap` — the type of what capture `at` of the closure record `rec` holds, as the
+/// program wrote it: a shared vector is spelled by its element in the record
+/// ([`Data::closure_shared_vectors`]).
+#[must_use]
+pub fn capture_type(data: &Data, rec: u32, at: usize) -> Type {
+    let a = &data.def(rec).attributes()[at];
+    data.closure_shared_vectors
+        .get(&(rec, a.name.clone()))
+        .unwrap_or(&a.typedef)
+        .peel_link()
+        .clone()
+}
+
+/// `@FR-L-CapHeap` — may two captures of the closure record `rec` name one store?  A lambda
+/// captures whatever names its frame has, and two of them may be one record (two parameters, a
+/// value and a link to it), as two arguments may ([`store_sharing_params`]).
+#[must_use]
+pub fn captures_may_share(data: &Data, rec: u32) -> bool {
+    let held: Vec<&Type> = data
+        .def(rec)
+        .attributes()
+        .iter()
+        .map(|a| a.typedef.peel_link())
+        .filter(|tp| holds_dbref(tp))
+        .collect();
+    held.iter().enumerate().any(|(i, a)| {
+        held[i + 1..].iter().any(|b| {
+            type_may_hold(data, a, std::slice::from_ref(*b))
+                || type_may_hold(data, b, std::slice::from_ref(*a))
+        })
+    })
 }
 
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
@@ -7836,6 +8069,20 @@ impl Data {
         if c_tp == u16::MAX { None } else { Some(c_tp) }
     }
 
+    /// Take `table`, a definition table read back from a cached image, in place of this one.
+    /// How this run compiles — the modes its caller set before the load — stays: an image
+    /// records what was parsed, not what for.
+    pub fn take_table(&mut self, table: Data) {
+        *self = Data {
+            limits: self.limits,
+            open_world: self.open_world,
+            inline_open_lambdas: self.inline_open_lambdas,
+            per_file: self.per_file,
+            observes_entries: self.observes_entries,
+            ..table
+        };
+    }
+
     #[must_use]
     #[expect(
         clippy::too_many_lines,
@@ -7859,6 +8106,10 @@ impl Data {
             walk_marks: HashMap::new(),
             returns_elsewhere: HashMap::new(),
             declared_attrs: HashMap::new(),
+            swept_borrows: HashMap::new(),
+            late_text: HashMap::new(),
+            withheld_text: HashMap::new(),
+            templates_before_late_text: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
@@ -7870,10 +8121,12 @@ impl Data {
             parse_facts: HashMap::new(),
             pinned_classes: HashMap::new(),
             class_pinned: false,
+            settled_classes: HashMap::new(),
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
+            copied_callees: HashSet::new(),
             loads_elsewhere: false,
             buffers_elsewhere: HashMap::new(),
             closure_params_elsewhere: HashMap::new(),
@@ -7909,6 +8162,7 @@ impl Data {
             source: STD_SOURCE,
             value_structs: HashSet::new(),
             stored_ref_targets: HashSet::new(),
+            given_ref_targets: Vec::new(),
             user_operator_conversions: false,
             default_sources: std::collections::BTreeMap::new(),
             surviving: None,
@@ -7935,11 +8189,14 @@ impl Data {
             caller_index: std::sync::OnceLock::new(),
             op_sets: OpSetCache::default(),
             name_only: NameOnlyCache::default(),
+            enum_defs: Vec::new(),
+            iface_default_defs: Vec::new(),
             range_memo: PassAny::default(),
             nn_memo: PassAny::default(),
             fn_dups_memo: PassAny::default(),
             defs_memo: ScopedCell::default(),
             span_memo: ScopedCell::default(),
+            droppable_memo: ScopedCell::default(),
             param_writes: ScopedCell::default(),
             written_params: ScopedCell::default(),
             catching_up: PassCell::default(),
@@ -8107,6 +8364,21 @@ impl Data {
         }
     }
 
+    /// Take `d_nr` into the enums, or the interface default bodies, where it is one.
+    pub(crate) fn note_kind(&mut self, d_nr: u32) {
+        let def = &self.definitions[d_nr as usize];
+        let list = if def.def_type == DefType::Enum {
+            &mut self.enum_defs
+        } else if def.name.starts_with(Self::IFACE_DEFAULT_PREFIX) {
+            &mut self.iface_default_defs
+        } else {
+            return;
+        };
+        if let Err(at) = list.binary_search(&d_nr) {
+            list.insert(at, d_nr);
+        }
+    }
+
     /// Rebuild the derived lookup indices from
     /// `definitions` alone, for the startup-cache load path.
     ///
@@ -8140,6 +8412,11 @@ impl Data {
         // is the one place that happens, and dropping the cache here costs one rebuild.
         self.op_sets = OpSetCache::default();
         self.name_only = NameOnlyCache::default();
+        self.enum_defs.clear();
+        self.iface_default_defs.clear();
+        for d_nr in 0..self.definitions.len() as u32 {
+            self.note_kind(d_nr);
+        }
         self.def_names.clear();
         // loft#788 — derived from the imports exactly as `def_names` is, so it
         // is rebuilt by the same replay. Keeping stale entries would refuse a
@@ -8184,6 +8461,12 @@ impl Data {
         for (name, src, d) in self.importer_types.clone() {
             self.def_names.insert_if_absent(&name, src, d);
         }
+    }
+
+    /// The kept lists of enums and of interface default bodies.
+    #[cfg(test)]
+    pub(crate) fn kept_kinds(&self) -> (Vec<u32>, Vec<u32>) {
+        (self.enum_defs.clone(), self.iface_default_defs.clone())
     }
 
     /// Cache-verify oracle: compare the DERIVED indices (rebuilt by
@@ -8703,6 +8986,7 @@ impl Data {
             synthetic: None,
         };
         self.definitions.push(new_def);
+        self.note_kind(rec);
         rec
     }
 
@@ -8740,6 +9024,7 @@ impl Data {
         self.definitions.push(def);
         self.twins
             .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
+        self.note_kind(rec);
         rec
     }
 
@@ -9864,7 +10149,7 @@ impl Data {
     /// declares (the filter `Stores::finish` links by).  Run over every definition, so the
     /// answer does not depend on where the reference is declared (`@FR-F-Order`).
     pub fn note_stored_ref_targets(&mut self) {
-        let mut targets = HashSet::new();
+        let mut targets: HashSet<u32> = self.given_ref_targets.iter().copied().collect();
         for d in 0..self.definitions() {
             if !matches!(self.def_type(d), DefType::Struct | DefType::EnumValue)
                 || self.def(d).label().starts_with("__closure_")
@@ -10398,16 +10683,232 @@ impl Data {
         self.def(d_nr).attributes[a_nr].value.clone()
     }
 
-    /// @PLN116 — does `tp` have a well-defined default value?  This is the single
-    /// predicate that both the `x?` default-fallback operator and (the `S{}` zero
-    /// value, in time) consult — there must be exactly one notion of "T's default".
+    /// `@FR-D-Enum` — the variant enum `e` defaults to, as its number among the enum's
+    /// variants: the first one that has a default, which for an enum without payloads is its
+    /// first.  `None` when no variant has one: each holds a value without a default, or
+    /// another value of the enum in every variant.
     ///
-    /// loft#2079, `@FR-D-NoEnumF` / `@FR-N-Cast` — can a text parse into `tp` leave a field
+    /// Every reader asks here: `e?`, a field a constructor or a text leaves out, and through
+    /// the type's row ([`crate::database::Type::default_tag`]) the run time.
+    #[must_use]
+    pub fn default_variant(&self, e: u32) -> Option<usize> {
+        self.variant_by_default(e, false)
+    }
+
+    /// [`Self::default_variant`] as the run time can build it, for a field a text leaves out and
+    /// a value a load fills.  A computed `= expr` is part of construction and the store layer has
+    /// no evaluator, so such a field takes its type's default there; where that would lead back
+    /// to the enum, the variant is passed over.
+    #[must_use]
+    pub fn stored_default_variant(&self, e: u32) -> Option<usize> {
+        self.variant_by_default(e, true)
+    }
+
+    fn variant_by_default(&self, e: u32, stored: bool) -> Option<usize> {
+        if !matches!(self.def(e).returned().base(), Type::Enum(_, true, _)) {
+            return self.is_variant(e, 0).then_some(0);
+        }
+        // The common answer without the walk: a first variant that holds no record and no enum.
+        let first = self.def(e).attributes().first().map(|a| a.name.as_str());
+        let first = first.map_or(u32::MAX, |name| self.variant_of(e, name));
+        if first != u32::MAX
+            && self
+                .default_parts(first, stored)
+                .is_some_and(|p| p.is_empty())
+        {
+            return Some(0);
+        }
+        self.default_choices(e, stored)
+            .get(&e)
+            .copied()
+            .filter(|v| self.is_variant(e, *v))
+    }
+
+    /// The variant each enum a value of enum `e` can hold defaults to, as a number past the last
+    /// for one that has none.  Every enum starts at its first variant, and each whose choice
+    /// leads back to itself, or to a type without a default, goes to its next, all at once —
+    /// so an enum's default is one and the same whichever type is asked first.
+    fn default_choices(&self, e: u32, stored: bool) -> std::collections::BTreeMap<u32, usize> {
+        let mut choice = std::collections::BTreeMap::new();
+        let mut met = std::collections::BTreeSet::new();
+        let mut todo = vec![e];
+        while let Some(d) = todo.pop() {
+            if !met.insert(d) {
+                continue;
+            }
+            if self.def_type(d) == DefType::Enum {
+                choice.insert(d, 0);
+                todo.extend(
+                    self.children_of(d)
+                        .filter(|v| self.def_type(*v) == DefType::EnumValue),
+                );
+            } else {
+                todo.extend(self.default_parts(d, stored).unwrap_or_default());
+            }
+        }
+        loop {
+            let stuck: Vec<u32> = choice
+                .keys()
+                .copied()
+                .filter(|d| self.default_stuck(*d, &choice, stored))
+                .collect();
+            if stuck.is_empty() {
+                return choice;
+            }
+            for d in stuck {
+                *choice.entry(d).or_default() += 1;
+            }
+        }
+    }
+
+    /// Does the variant `choice` gives enum `e` lead back to `e`, or to a type without a default?
+    fn default_stuck(
+        &self,
+        e: u32,
+        choice: &std::collections::BTreeMap<u32, usize>,
+        stored: bool,
+    ) -> bool {
+        // The record of the chosen variant: `None` past the last variant, `u32::MAX` for a
+        // variant without one.
+        let chosen = |d: u32| {
+            let v = choice[&d];
+            self.is_variant(d, v)
+                .then(|| self.variant_of(d, &self.attr_name(d, v)))
+        };
+        let Some(first) = chosen(e) else {
+            return false;
+        };
+        let mut met = std::collections::BTreeSet::new();
+        let mut todo = vec![first];
+        while let Some(d) = todo.pop() {
+            if d == e {
+                return true;
+            }
+            if d == u32::MAX || !met.insert(d) {
+                continue;
+            }
+            let next = if choice.contains_key(&d) {
+                chosen(d).map(|v| vec![v])
+            } else {
+                self.default_parts(d, stored)
+            };
+            match next {
+                Some(parts) => todo.extend(parts),
+                None => return true,
+            }
+        }
+        false
+    }
+
+    /// The records and enums whose defaults the default of record `d` is made of: those of the
+    /// fields that may not be null and declare no value.  `None` when a field has no default at
+    /// all (`@FR-D-NoRef`).  With `stored`, a field whose declared value is computed counts too.
+    fn default_parts(&self, d: u32, stored: bool) -> Option<Vec<u32>> {
+        let mut parts = Vec::new();
+        for (a, at) in self.def(d).attributes().iter().enumerate() {
+            let own = at.value != Value::Null || at.constant || at.hidden;
+            let computed =
+                stored && !at.constant && !at.hidden && self.constant_default(&at.value).is_none();
+            if own && !computed {
+                continue;
+            }
+            if !self.default_parts_of(&self.attr_type(d, a), &mut parts) && !own {
+                return None;
+            }
+        }
+        Some(parts)
+    }
+
+    /// The literal a declared default `value` is, and whether it is negated; `None` for one that
+    /// is computed, or absent.
+    #[must_use]
+    pub fn constant_default<'a>(&'a self, value: &'a Value) -> Option<(&'a Value, bool)> {
+        match value.unspan() {
+            Value::Enum(0, _) => None,
+            v @ (Value::Int(_)
+            | Value::Long(_)
+            | Value::Enum(..)
+            | Value::Boolean(_)
+            | Value::Float(_)
+            | Value::Single(_)
+            | Value::Text(_)) => Some((v, false)),
+            // `= -1` is a literal to the reader and a NEGATION of one to the parser
+            // (`OpMinSingleInt(1)`), so a negative default folded to nothing and the cast
+            // wrote the type's zero where the literal wrote `-1`.  A negated numeric literal
+            // is a constant; a negation of anything else stays computed.
+            Value::Call(d_nr, args)
+                if args.len() == 1
+                    && matches!(
+                        self.def(*d_nr).name.as_str(),
+                        "OpMinSingleInt" | "OpMinSingleFloat" | "OpMinSingleSingle"
+                    ) =>
+            {
+                self.constant_default(&args[0]).map(|(v, neg)| (v, !neg))
+            }
+            // `= 'z'`: a character literal is its code, converted.
+            Value::Call(d_nr, args)
+                if args.len() == 1 && self.def(*d_nr).name == "OpConvCharacterFromInt" =>
+            {
+                self.constant_default(&args[0])
+            }
+            // A default lowered into a function of its own, because the enum is declared further
+            // down or the field narrows it (`u8? = 3`), is as constant as its body.
+            Value::Call(d_nr, _) if self.def(*d_nr).label().starts_with("n___dflt_") => {
+                let body = self
+                    .bodies_elsewhere
+                    .get(d_nr)
+                    .map_or(self.def(*d_nr).code(), |(code, _)| code);
+                self.constant_default(body)
+            }
+            // A struct enum's unit variant, built as a record: the tag it is given.
+            Value::Block(b) if b.name == "EnumUnitLit" => {
+                b.operators.iter().find_map(|op| match op.unspan() {
+                    Value::Call(d_nr, args) if self.def(*d_nr).name == "OpSetEnum" => {
+                        self.constant_default(args.last()?)
+                    }
+                    _ => None,
+                })
+            }
+            // A function's body: what it answers, when nothing comes before that but the
+            // clearing of its locals.
+            Value::Block(b) if b.name == "block" => {
+                let (last, before) = b.operators.split_last()?;
+                before
+                    .iter()
+                    .all(|op| matches!(op.unspan(), Value::Set(_, v) if **v == Value::Null))
+                    .then(|| self.constant_default(last))
+                    .flatten()
+            }
+            Value::Return(v) => self.constant_default(v),
+            _ => None,
+        }
+    }
+
+    /// [`Self::default_parts`] of one field's type, added to `parts`; false for a type without
+    /// a default.
+    fn default_parts_of(&self, tp: &Type, parts: &mut Vec<u32>) -> bool {
+        match tp {
+            // `@FR-D-Opt` — null, whatever the type under the `?` holds.
+            Type::Optional(_) => {}
+            Type::Enum(e, _, _) if !self.def(*e).name.starts_with("__") => parts.push(*e),
+            Type::Reference(_, deps) if deps.is_pointer_marker() => return false,
+            Type::Reference(d, _)
+                if matches!(self.def_type(*d), DefType::Struct | DefType::EnumValue) =>
+            {
+                parts.push(*d);
+            }
+            Type::Tuple(elems) => return elems.iter().all(|t| self.default_parts_of(t, parts)),
+            _ => {}
+        }
+        true
+    }
+
+    /// loft#2079, `@FR-D-Enum` / `@FR-N-Cast` — can a text parse into `tp` leave a field
     /// without a value?  A parse fills an omitted field with its default, so a type a parse
-    /// reaches that has none — a record whose bare enum field declares no `= <variant>`, at
-    /// any depth: an inline record, a nullable record that may be present, a collection's
-    /// element, a struct-enum variant's payload — answers the reason (`has_default`'s), and
-    /// the asserting forms (`text as T`, `T.parse(…)`) are refused for it.
+    /// reaches that has none — a record with a field of an enum that has no default and
+    /// declares no `= <variant>`, at any depth: an inline record, a nullable record that may be
+    /// present, a collection's element, a struct-enum variant's payload — answers the reason
+    /// (`has_default`'s), and the asserting forms (`text as T`, `T.parse(…)`) are refused for it.
     #[must_use]
     pub fn parse_unfillable(&self, tp: &Type) -> Option<String> {
         let mut seen = std::collections::HashSet::new();
@@ -10442,18 +10943,17 @@ impl Data {
                     if at.value != Value::Null || at.constant || at.hidden {
                         return None;
                     }
-                    // A bare enum field with no `= <variant>` — `JsonValue` aside: a field of
-                    // it captures whatever JSON stands there, so a parse always gives it one.
+                    // A field of an enum that has no default, with no `= <variant>` of its own.
                     if !matches!(ftp, Type::Optional(_))
                         && let Type::Enum(e, _, _) = ftp.base()
                         && !self.def(*e).name.starts_with("__")
-                        && self.def(*e).name != "JsonValue"
+                        && self.stored_default_variant(*e).is_none()
                     {
                         let fname = self.attr_name(*d, a);
                         let tn = ftp.name(self);
                         return Some(format!(
                             "record `{rec}` has no default: field `{fname}: {tn}` is an enum \
-                             with no explicit choice — add `{fname}: {tn} = <variant>`, or make \
+                             with no default — add `{fname}: {tn} = <variant>`, or make \
                              it `{tn}?` (defaults null)"
                         ));
                     }
@@ -10475,19 +10975,21 @@ impl Data {
         }
     }
 
+    /// @PLN116 — does `tp` have a well-defined default value?  This is the single
+    /// predicate that the `x?` default-fallback operator and every other reader of a default
+    /// consult — there must be exactly one notion of "T's default".
+    ///
     /// `Ok(())` when a default exists; `Err(reason)` names the first field / reason a
     /// record has none, ready to drop into the compile error.  Scalars, text,
-    /// collections, enums (first/marked variant), nullables (`null`), tuples of
-    /// defaulted elements, and fn-refs all have a default.  A **bare reference /
-    /// non-null pointer** has none.  A **record** has one iff every field declares
+    /// collections, nullables (`null`), tuples of defaulted elements, and fn-refs all have a
+    /// default.  A **bare reference / non-null pointer** has none.  An **enum** has the one
+    /// [`Self::default_variant`] names.  A **record** has one iff every field declares
     /// `= expr`, is nullable, or its own type has a default — recursively.  Cycles
-    /// self-resolve: value-recursion is illegal (infinite size) and ref-recursion
-    /// bottoms out at a reference, which has no default.
+    /// self-resolve: value-recursion is illegal (infinite size), an enum's comes to its end in
+    /// `default_variant`, and ref-recursion bottoms out at a reference, which has no default.
     ///
     /// Enforces @FR-D-NoRef — a bare reference has NO default, because a language whose
-    /// storage is non-null by default has no "the null pointer" to hand back — and
-    /// @FR-D-NoEnumF: a bare (non-optional) enum FIELD carrying no `= expr` has none
-    /// either, since an enum's `0` is its null and its variants are 1-based.
+    /// storage is non-null by default has no "the null pointer" to hand back.
     ///
     /// The refusal twin of [`crate::data::to_default`], which builds the value once this
     /// says one exists.
@@ -10514,8 +11016,16 @@ impl Data {
             | Type::Trie(_, _, _)
             | Type::Optional(_)
             | Type::Null
-            | Type::Function(..)
-            | Type::Enum(_, _, _) => Ok(()),
+            | Type::Function(..) => Ok(()),
+            Type::Enum(e, _, _) => {
+                if self.def(*e).name.starts_with("__") || self.default_variant(*e).is_some() {
+                    return Ok(());
+                }
+                Err(format!(
+                    "enum `{}` has no default: every variant holds a value without one",
+                    self.def(*e).name()
+                ))
+            }
             Type::Tuple(elems) => {
                 for e in elems {
                     self.has_default(e)?;
@@ -10550,25 +11060,21 @@ impl Data {
                     {
                         continue;
                     }
-                    // @PLN116 — a BARE (non-`Optional`) enum field needs an EXPLICIT choice.
-                    // The enum's first-defined variant is a valid default for a bare enum
-                    // (`x?` on `E?`), but choosing a variant AS a record's silent default is a
-                    // real semantic decision the author must make — otherwise declaration
-                    // order becomes a hidden default.  A bare enum's `nullable` flag is only
-                    // the artifact that its 0 IS its null, so it does NOT excuse the field —
-                    // only a genuinely `Optional`-typed field (below) defaults to null.  The
-                    // synthetic `__nullable<…>` enum (a nullable struct field's inline rep) is
-                    // excluded — it is handled as a real nullable.
-                    // `@FR-D-Json`: a `JsonValue` field defaults to `JNull`.
+                    // A bare enum's `nullable` flag is only the artifact that its 0 IS its null,
+                    // so it does not make the field nullable — only an `Optional`-typed one
+                    // (below) is.  The synthetic `__nullable<…>` enum (a nullable struct field's
+                    // inline rep) is handled as a real nullable.
                     if let Type::Enum(e, _, _) = &ftp
                         && !self.def(*e).name.starts_with("__")
-                        && self.def(*e).name != "JsonValue"
                     {
+                        if self.default_variant(*e).is_some() {
+                            continue;
+                        }
                         let fname = self.attr_name(*d_nr, a);
                         let tn = ftp.name(self);
                         return Err(format!(
                             "record `{rec}` has no default: field `{fname}: {tn}` is an enum with \
-                             no explicit choice — add `{fname}: {tn} = <variant>`, or make it \
+                             no default — add `{fname}: {tn} = <variant>`, or make it \
                              `{tn}?` (defaults null)"
                         ));
                     }
@@ -10711,12 +11217,14 @@ impl Data {
     }
 
     /// The store instance of function `d` for `mask`, or `u32::MAX` when none was minted.  An
-    /// instance is keyed `<key>@st<mask>` under `d`'s own source (`parser/store_text.rs`).
+    /// instance is keyed `<key>@st<mask>` under `d`'s own source (`parser/store_text.rs`), and a
+    /// lambda's as the made name it is, which is what [`Self::rebuild_indices`] files it under.
     #[must_use]
     pub fn store_text_instance(&self, d: u32, mask: u64) -> u32 {
         let def = self.def(d);
+        let name = format!("{}@st{mask}", def.name);
         self.def_names
-            .get(&format!("{}@st{mask}", def.name), def.source)
+            .get(&made_key(&name, def.made), def.source)
             .unwrap_or(u32::MAX)
     }
 
@@ -10927,7 +11435,11 @@ impl Data {
     /// The definitions of `name`'s overload set — the routines its bare `Dynamic` dispatcher
     /// carries — or none when the name is no set.
     pub(crate) fn overload_routines(&self, name: &str) -> Vec<u32> {
-        let main = self.def_nr(name);
+        self.set_members(self.def_nr(name))
+    }
+
+    /// The members of overload set `main`; none when it is no set.
+    fn set_members(&self, main: u32) -> Vec<u32> {
         if main == u32::MAX || self.def(main).def_type != DefType::Dynamic {
             return Vec::new();
         }
@@ -11663,7 +12175,7 @@ impl Data {
             self.source
         };
         let mut out = Vec::new();
-        for d_nr in 0..self.definitions.len() as u32 {
+        for &d_nr in &self.iface_default_defs {
             let def = &self.definitions[d_nr as usize];
             if def.def_type != DefType::Generic {
                 continue;
@@ -12829,18 +13341,7 @@ impl Data {
         if types.is_empty() {
             return vec![Type::Unknown(0)];
         }
-        // `@FR-L-Null-Which` — a tagged `__nullable<S>` is a slot's spelling of `S?` (a vector
-        // element, a field linking one, `@C182`): the call is chosen by the `S?` its read gives.
-        if types.iter().any(|t| self.tagged_pointer_type(t).is_some()) {
-            let read: Vec<Type> = types
-                .iter()
-                .map(|t| {
-                    self.tagged_pointer_type(t)
-                        .map_or_else(|| t.clone(), |(_, p)| p)
-                })
-                .collect();
-            return self.routed_types(&read);
-        }
+        let types = self.held_types(types);
         if types.iter().any(|t| matches!(t, Type::Optional(_))) {
             types
                 .iter()
@@ -12853,8 +13354,23 @@ impl Data {
                 })
                 .collect()
         } else {
-            types.to_vec()
+            types
         }
+    }
+
+    /// The argument types as the call HOLDS them, before any is lifted to `τ?` beside a nullable
+    /// one ([`Self::routed_types`]).  `@FR-L-Null-Which` — a tagged `__nullable<S>` is a slot's
+    /// spelling of `S?` (a vector element, a field linking one, `@C182`): the call is chosen by
+    /// the `S?` its read gives.
+    #[must_use]
+    pub fn held_types(&self, types: &[Type]) -> Vec<Type> {
+        types
+            .iter()
+            .map(|t| {
+                self.tagged_pointer_type(t)
+                    .map_or_else(|| t.clone(), |(_, p)| p)
+            })
+            .collect()
     }
 
     /// The definition a call resolves to by today's LADDER, given EVERY argument's type with
@@ -12948,6 +13464,21 @@ impl Data {
     #[must_use]
     pub fn is_value_struct(&self, d_nr: u32) -> bool {
         self.value_structs.contains(&d_nr)
+    }
+
+    /// `@FR-L-CapScalar` (@C198) — is `tp`, an attribute of a closure record, a value struct
+    /// held INLINE: the record's own copy (`Reference` with no deps), or the tagged slot of a
+    /// `V?` (`__nullable<V>`)?  A shared capture is a `Reference` with the share marker.
+    #[must_use]
+    pub fn inline_value_capture(&self, tp: &Type) -> bool {
+        // `@FR-N-Shape`: a `τ?` is τ's own layout, so the wrapper is peeled first.
+        match tp.base() {
+            Type::Enum(syn, true, _) => self
+                .nullable_payload_struct(*syn)
+                .is_some_and(|d| self.is_value_struct(d)),
+            _ => matches!(tp.base(), Type::Reference(d, deps)
+                if self.is_value_struct(*d) && deps.is_empty()),
+        }
     }
 
     /// @PLN99 Arc A completion — resolve ONLY a user-defined operator METHOD
@@ -13221,8 +13752,15 @@ impl Data {
         let elm = tp.without_deps();
         let tp = &elm;
         let fld_tp = Type::Vector(Box::new(tp.clone()), Deps::none());
-        let fld = fld_tp.name(self);
-        if self.def_nr(&fld) == u32::MAX {
+        let mut fld = fld_tp.name(self);
+        let mut named = self.def_nr(&fld);
+        if named != u32::MAX && !self.is_vector_of(named, tp) {
+            // Another type of the element's name has the plain one here: a program's `Ch`
+            // beside a library's.
+            fld = self.apart_vector_name(tp);
+            named = self.def_nr(&fld);
+        }
+        if named == u32::MAX {
             let d = self.add_def(&fld, lexer.pos(), DefType::Vector);
             self.definitions[d as usize].returned = fld_tp;
             let owner = self.type_def_nr(tp);
@@ -13634,6 +14172,7 @@ impl Data {
         }
         // At once: an instance's arguments may be the template's own variables in another
         // order (`Pair<V, K>` inside `Pair<K, V>`).
+        pairs.extend(self.element_bindings(lexer, bindings));
         pairs.extend(bindings.iter().cloned());
         tp.substitute_simultaneous(&pairs)
     }
@@ -13887,6 +14426,23 @@ impl Data {
         }
     }
 
+    /// The `S?` a value has that is read from a slot typed `__nullable<S>`, or `None` for any
+    /// other type.  `LOFT_NO_LAMBDA_ANSWERS_VALUE=1` knows none.
+    #[must_use]
+    pub fn slot_value_type(&self, tp: &Type) -> Option<Type> {
+        if !matches!(tp, Type::Enum(_, true, _))
+            || !self.is_nullable_wrapper(tp)
+            || crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_ANSWERS_VALUE").is_some())
+        {
+            return None;
+        }
+        let payload = self.nullable_struct_payload(tp)?;
+        Some(Type::Optional(Box::new(Type::Reference(
+            payload,
+            Deps::none(),
+        ))))
+    }
+
     /// The two spellings of a nullable STRUCT, compared as one type: `τ?` written by the
     /// author (`Optional(Reference(S))`) against the synthetic enum the field rewrite
     /// produces (`Enum(__nullable<S>, true)`).
@@ -14136,6 +14692,12 @@ impl Data {
             format!("vector<{}>", self.def(d_nr).name)
         };
         let mut v_nr = self.def_nr(&vec_name);
+        if v_nr != u32::MAX && !self.is_vector_of(v_nr, elem) {
+            let apart = self.collection_def_nr(elem);
+            if apart != u32::MAX {
+                v_nr = apart;
+            }
+        }
         if v_nr == u32::MAX {
             v_nr = self.add_def(&vec_name, pos, DefType::Vector);
             self.set_parent(v_nr, d_nr);
@@ -14302,6 +14864,16 @@ impl Data {
         let mut types: Vec<Type> = def.attributes.iter().map(|a| a.typedef.clone()).collect();
         types.push(def.returned.clone());
         types.extend((0..vars.count()).map(|v| vars.tp(v).clone()));
+        // A member read of a call's answer (`mix(7, y).1`) names its tuple in the body alone.
+        def.code.walk(&mut |v| {
+            if let Value::Block(b) = v
+                && b.name == TV_FIELD
+                && let Some(Value::Int(open)) = b.operators.first()
+                && let Ok(open) = u32::try_from(*open)
+            {
+                types.push(Type::Reference(open, Deps::none()));
+            }
+        });
         let mut out: Vec<u32> = Vec::new();
         let mut walked = 0;
         loop {
@@ -14383,6 +14955,30 @@ impl Data {
             })
     }
 
+    /// Does a header carry `d`'s body: one a caller copies ([`Self::body_travels`]), or a lambda
+    /// of a generic's instance?  A function value names that lambda, and the dispatcher that
+    /// calls it is the link unit's, so the program that places the file writes a copy of its own.
+    /// So too a default that may be a constant ([`Self::is_plain_default_fn`]).
+    #[must_use]
+    pub fn body_carried(&self, d_nr: u32) -> bool {
+        self.body_travels(d_nr)
+            || self.def(d_nr).synthetic == Some("lambda_instance")
+            || self.is_plain_default_fn(d_nr)
+    }
+
+    /// Is `d` a field's or parameter's default lowered into a function that answers a number or
+    /// an enum?  The program that places the file reads its body for the constant it may be
+    /// ([`Self::constant_default`]), and never compiles it.
+    #[must_use]
+    pub fn is_plain_default_fn(&self, d_nr: u32) -> bool {
+        self.definitions.get(d_nr as usize).is_some_and(|d| {
+            d.def_type == DefType::Function
+                && d.label().starts_with("n___dflt_")
+                && matches!(d.returned.base(), Type::Integer(_) | Type::Enum(..))
+                && d.attributes.iter().all(|a| a.hidden)
+        })
+    }
+
     /// The definition an instance's key (`i_<spelling>_<name>`) names: its template, looked up
     /// in the instance's OWN source, the template's library, where the instance is made.  The
     /// source being parsed need not import the name: a qualified call (`gl::wrap(7)`, @C98)
@@ -14450,6 +15046,9 @@ impl Data {
     #[must_use]
     pub fn type_mentions(&self, tp: &Type, d: u32) -> bool {
         tp.contains_def(d)
+            || self
+                .element_holder_of(d)
+                .is_some_and(|holder| tp.contains_def(holder))
             || tp.any_node(&mut |t| {
                 matches!(t.base(), Type::Reference(r, _) | Type::Enum(r, _, _)
                     if self.is_open_instance(*r)
@@ -14474,6 +15073,7 @@ impl Data {
             false
         });
         for r in found {
+            let r = self.element_holder_var(r).unwrap_or(r);
             if self.is_type_var_placeholder(r) {
                 if !out.contains(&r) {
                     out.push(r);
@@ -14587,6 +15187,227 @@ impl Data {
         d.def_type == DefType::Struct
             && d.attributes.is_empty()
             && matches!(&d.returned, Type::Reference(r, _) if *r == d_nr)
+    }
+
+    /// Single home for resolving whether a `vector<S>` struct element uses the
+    /// synthetic `__nullable<S>` enum, returning its def.
+    /// Both the parse-time chokepoint (`e2_nullable_elem`) and the deferred forward-ref
+    /// resolver (`typedef::copy_unknown_fields`) call this so `vector<S>` resolves to the
+    /// same element type whether `S` is defined before or after its use.  Returns the
+    /// synthetic `__nullable<S>` enum def for an eligible element (a non-stdlib,
+    /// non-synthetic struct); `None` leaves the element dense.
+    /// Enforces the storage half of @FR-N-Dense: a `vector<S>` element is stored dense and non-null, and
+    /// only `vector<S?>` gets the tagged `__nullable<S>` that can hold absence (@FR-L-Null-Tag).
+    pub(crate) fn nullable_vector_elem(&mut self, lexer: &mut Lexer, struct_d: u32) -> Option<u32> {
+        // A generic instance is registered under source 0 whatever its template's source, so its
+        // origin is its TEMPLATE's: read as the stdlib's, `vector<Idx<Tag>?>` stayed dense and a
+        // stored null read back as a present record (`@FR-N-Shape`).  `LOFT_NO_INSTANCE_ELEM_ORIGIN=1`
+        // reads the instance's own source again.
+        let def = self.def(struct_d);
+        let origin = if def.instance_of != u32::MAX
+            && !crate::env_once!(std::env::var_os("LOFT_NO_INSTANCE_ELEM_ORIGIN").is_some())
+        {
+            self.def(def.instance_of).source
+        } else {
+            def.source
+        };
+        if !self.synth_nullable_target(struct_d) || origin == STD_SOURCE {
+            return None;
+        }
+        Some(self.nullable_enum_for(lexer, struct_d))
+    }
+
+    /// May a synthetic `__nullable<S>` be minted for definition `struct_d`?
+    ///
+    /// Call this before [`Self::nullable_enum_for`] from anywhere that decides a nullable
+    /// gets the ENUM representation rather than staying an `Optional`. It answers the part
+    /// of that question every caller shares; a caller with a narrower rule (the vector-element
+    /// path also excludes the stdlib) adds its own condition on top.
+    ///
+    /// A type VARIABLE is the case worth naming. A template's `T` is a `DefType::Struct` from
+    /// user source with no attributes, so it satisfies every other condition here and reads as
+    /// a perfectly ordinary struct — but it is a placeholder, and which representation `τ?`
+    /// wants is a function of `τ`. Minting for it produced `__nullable<T>` with a payload of
+    /// no fields, and a `-> (T?, integer)` was then refused with *"field 'payload' has no
+    /// position"* on both backends. Leaving it an `Optional` is what lets substitution answer
+    /// it per monomorph, which is what a bare `-> T?` already did.
+    pub(crate) fn synth_nullable_target(&self, struct_d: u32) -> bool {
+        struct_d != u32::MAX
+            && matches!(self.def_type(struct_d), DefType::Struct)
+            && self.def(struct_d).synthetic.is_none()
+            && !self.is_type_var_placeholder(struct_d)
+    }
+
+    /// The element type a written `vector<τ?>` has for `elem` = `τ`.
+    pub(crate) fn nullable_element(&mut self, lexer: &mut Lexer, elem: Type) -> Type {
+        if self.source == STD_SOURCE {
+            return elem;
+        }
+        // Forward-ref `S?`: S is not laid out yet (still `Unknown`), so synth
+        // `__nullable<S>` eagerly here — its `Some` payload is `Reference(S)`,
+        // which resolves once S is known.  This carries the `?` opt-in through
+        // the forward reference, so the deferred resolver (`copy_unknown_fields`)
+        // only ever sees a DENSE `vector<S>` as a bare `Unknown` and resolves it
+        // dense.  Without this, a forward-ref `vector<S?>` would lose its `?` and
+        // resolve dense (silent loss of nullability).  Stdlib elements stay dense
+        // (their `#rust` bodies use the dense ABI), matching `nullable_vector_elem`.
+        if let Type::Unknown(was) = &elem
+            && *was != 0
+            && self.def(*was).source != STD_SOURCE
+        {
+            let syn = self.nullable_enum_for(lexer, *was);
+            return Type::Enum(syn, true, Deps::none());
+        }
+        let Type::Reference(struct_d, elem_deps) = &elem else {
+            // @PLN25 — a SCALAR nullable element (`vector<integer?>`, `vector<float?>`,
+            // `vector<text?>`, …) has no `__nullable<S>` synth (that's for a struct /
+            // enum ref); it rides the `Optional(τ)` marker instead, which shares the
+            // base scalar's dense inline storage + typed-sentinel null (element_size /
+            // element_align / type_elm all peel `Optional`). Wrapping here makes the
+            // element type nullable, so the index store-check allows `v[i] = null` and
+            // the read `v[i]` types as `τ?`. GATED on `pln25_optional_enabled` (unlike
+            // the struct `__nullable<S>` synth, which is the default-on vectors-half):
+            // gate-OFF a scalar `vector<τ?>` stays `== vector<τ>` (byte-identical),
+            // which is behaviourally fine there since a bare scalar vector is still
+            // nullable pre-DN1; the `?`↔non-null distinction only bites under DN1.
+            if crate::keys::pln25_optional_enabled()
+                && matches!(
+                    elem,
+                    Type::Integer(_)
+                        | Type::Float
+                        | Type::Single
+                        | Type::Boolean
+                        | Type::Character
+                        | Type::Text(_)
+                )
+            {
+                return Type::optional(elem);
+            }
+            // An ENUM element rides the `Optional` marker for the
+            // same reason a scalar does: absence already has a bit pattern in the bytes the
+            // slot occupies, so it needs no `__nullable<…>` tag and no extra storage — only
+            // for the TYPE to keep saying it may be absent.  Both enum kinds qualify, and
+            // each has its own reserved value: a STRUCT-enum slot is a four-byte record
+            // pointer whose in-band absent value is `0`, and a VALUE enum is one byte whose
+            // variants are numbered from 1 precisely because `0` and `255` are spent
+            // (`OpConvBoolFromEnum` reads `@v1 != 255 && @v1 != 0`).  `@FR-L-Null` covers
+            // every type that reserves a null value, and both do.
+            //
+            // Without the marker the `?` is lost AT THE DECLARATION: the element types as a
+            // bare `Shape` / `Color`, so the store refuses `null` while naming
+            // `vector<Color>` — a type the author did not write — and a loop binding over it
+            // cannot be asked `e == null` at all, because the type no longer admits the
+            // question.
+            if crate::keys::pln25_optional_enabled() && matches!(elem, Type::Enum(_, _, _)) {
+                return Type::optional(elem);
+            }
+            return elem;
+        };
+        let struct_d = *struct_d;
+        let pointer_marker = elem_deps.is_pointer_marker();
+        // `@FR-G-Mono` — how a `T?` element is stored is a function of what `T` is bound to, so
+        // a template names it by a holder of its own that each instance binds beside `T`.
+        if self.is_type_var_placeholder(struct_d) {
+            return Type::Reference(self.element_holder(struct_d), Deps::none());
+        }
+        // `@C182`, `@FR-L-OutOfLine` — the element of a struct on a size cycle is a link word,
+        // `0` when absent (`Data::element_is_link_word`: the vector is an `array`),
+        // so it rides the `Optional` marker as an enum element does: absence has its own bit
+        // pattern and needs no `__nullable<τ>` tag.
+        if !pointer_marker && self.element_is_link_word(struct_d) {
+            return Type::optional(elem);
+        }
+        // The eligibility (non-stdlib, non-synthetic struct) and the synth-enum
+        // lookup live in ONE home — `Data::nullable_vector_elem` — shared with the
+        // deferred forward-ref resolver (`copy_unknown_fields`), so a `vector<S>`
+        // element resolves identically whether `S` was known here or only later.
+        // (A STDLIB struct stays DENSE even inside a consumer's collection — its
+        // `#rust` bodies write the dense ABI — which the helper's struct-source check
+        // enforces.)
+        match self.nullable_vector_elem(lexer, struct_d) {
+            Some(syn) => Type::Enum(syn, true, Deps::none()),
+            None => elem,
+        }
+    }
+
+    /// The holder an element of `vector<T?>` is written with ([`Self::element_holder_of`]),
+    /// minted where there is none.  Its name spells `T?`, so a message shows the type the
+    /// author wrote.  A holder answers itself (`@FR-N-Idem`).
+    fn element_holder(&mut self, tv: u32) -> u32 {
+        if self.element_holder_var(tv).is_some() {
+            return tv;
+        }
+        if let Some(holder) = self.element_holder_of(tv) {
+            return holder;
+        }
+        let name = self.def(tv).name().to_string();
+        let name = match name.split_once('#') {
+            Some((spelling, nr)) => format!("{spelling}?#{nr}"),
+            None => format!("{name}?#0"),
+        };
+        let pos = self.def(tv).position;
+        let holder = self.add_def(&name, &pos, DefType::Struct);
+        self.set_returned(holder, Type::Reference(holder, Deps::none()));
+        self.set_parent(holder, tv);
+        holder
+    }
+
+    /// `@FR-G-Mono`, `@FR-L-Null-Tag` — what the `T?` elements of a template are stored as where
+    /// its variables are bound to `bindings`: the element a written `vector<τ?>` has.
+    pub(crate) fn element_bindings(
+        &mut self,
+        lexer: &mut Lexer,
+        bindings: &[(u32, Type)],
+    ) -> Vec<(u32, Type)> {
+        let held: Vec<(u32, Type)> = bindings
+            .iter()
+            .filter_map(|(tv, bound)| Some((self.element_holder_of(*tv)?, bound.clone())))
+            .filter(|(holder, _)| !bindings.iter().any(|(tv, _)| tv == holder))
+            .collect();
+        held.into_iter()
+            .map(|(holder, bound)| (holder, self.element_binding(lexer, bound)))
+            .collect()
+    }
+
+    /// The element of `vector<T?>` where `T` is `bound` ([`Self::element_bindings`]).
+    pub(crate) fn element_binding(&mut self, lexer: &mut Lexer, bound: Type) -> Type {
+        if self.is_nullable_wrapper(&bound) {
+            return bound;
+        }
+        let element = self.nullable_element(lexer, bound.base().clone());
+        // A written `vector<…>?` carries its `?` from its own spelling.  A tuple's says
+        // what no declaration can (`Parser::undeclarable_part`).
+        let untagged = match element.base() {
+            Type::Vector(..) | Type::Tuple(_) => true,
+            Type::Reference(d, _) => self.is_tuple_def(*d),
+            _ => false,
+        };
+        if untagged {
+            Type::optional(element)
+        } else {
+            element
+        }
+    }
+
+    /// The holder of `T?` as a vector ELEMENT: the type variable an element of `vector<T?>` is
+    /// written with inside a template (`Data::element_holder`), a child of `T`'s own.  How a
+    /// `τ?` element is stored is a function of `τ` (`@FR-L-Null-Tag`: a record's is tagged), so it
+    /// binds beside `T` (`Data::element_bindings`), as an associated type does.
+    #[must_use]
+    pub fn element_holder_of(&self, tv: u32) -> Option<u32> {
+        self.children_of(tv)
+            .find(|c| self.is_type_var_placeholder(*c))
+    }
+
+    /// The type variable `d` is the element holder of ([`Self::element_holder_of`]).
+    #[must_use]
+    pub fn element_holder_var(&self, d: u32) -> Option<u32> {
+        if d as usize >= self.definitions.len() || !self.is_type_var_placeholder(d) {
+            return None;
+        }
+        let parent = self.def(d).parent;
+        ((parent as usize) < self.definitions.len() && self.is_type_var_placeholder(parent))
+            .then_some(parent)
     }
 
     /// The name to LINK for a `#native "sym"` binding — `sym` itself unless the
@@ -14888,15 +15709,16 @@ impl Data {
     }
 
     /// Is `d_nr` the cascade of a type no file declares — the `__nullable<S>` a `S?` field
-    /// is stored as or one of its two variants, a tuple's record?  Whichever file names such a
+    /// is stored as or one of its two variants, a tuple's record, a generic type's instance, the
+    /// captures of a lambda in a generic's instance?  Whichever file names such a
     /// type first makes it, so its cascade is no one file's (@PLN249 B10c): a file built apart
     /// writes its own copy.
     #[must_use]
     pub fn is_cascade_of_spelled_type(&self, d_nr: u32) -> bool {
         let spelled = |t: u32| {
             (t as usize) < self.definitions.len() && {
-                let name = &self.def(t).name;
-                name.starts_with("__nullable<") || name.starts_with("__tuple<")
+                let def = self.def(t);
+                def.name.contains('<') || def.synthetic == Some("closure_instance")
             }
         };
         self.is_synthesized_cascade(d_nr)
@@ -14936,15 +15758,64 @@ impl Data {
     /// The DROP sites' own narrow question, and deliberately not [`Type::heap_def_nr`]
     /// widened: that predicate's `Reference | Enum` pattern is written out across the parser,
     /// the scope pass, both backends and the hoist, so widening IT moves all of them at once
-    /// (`formal/heap-history.md` D-heap-13 records the count).  Keyed exactly as `vector_def` keys the
-    /// def it creates — the element's `Type::name`, which is what separates two element DEFS
-    /// that share a spelling (`vector_wrapper_is_per_element_def_not_per_spelling`) — so the
-    /// lookup and the mint cannot disagree, and deps are dropped first because a binding's
-    /// type carries them and the def's name never does.
+    /// (`formal/heap-history.md` D-heap-13 records the count).
+    ///
+    /// Found by the element's DEFINITION, in whichever source recorded it: the passes that ask
+    /// run with the program's source current, where a library's `vector<Ch>` has no name and a
+    /// program's own `Ch` has the same one.  Of several (each source records its own) the first,
+    /// which is one type and one release; one that says its element goes before one only a
+    /// layout named, since a release walks the element.
     #[must_use]
     pub fn collection_def_nr(&self, elem: &Type) -> u32 {
         let bare = Type::Vector(Box::new(elem.without_deps()), Deps::none());
-        self.def_nr(&bare.name(self))
+        let find = |name: &str| {
+            self.def_names
+                .every(name)
+                .filter(|&d| self.def_type(d) == DefType::Vector && self.is_vector_of(d, elem))
+                .min_by_key(|&d| (!matches!(self.def(d).returned.base(), Type::Vector(..)), d))
+        };
+        find(&bare.name(self))
+            .or_else(|| find(&self.apart_vector_name(elem)))
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Is `d`, a definition named as a vector of `elem` is, the vector of that very type — and
+    /// not of another one of its name?  One made for a layout alone ([`Self::check_vector`])
+    /// says its element as its parent.
+    fn is_vector_of(&self, d: u32, elem: &Type) -> bool {
+        match self.def(d).returned.base() {
+            Type::Vector(held, _) => {
+                Self::element_definition(held) == Self::element_definition(elem)
+            }
+            _ => self.def(d).parent == self.type_def_nr(elem),
+        }
+    }
+
+    /// The one definition an element of type `t` is spelled from, past `?` and nested vectors:
+    /// a record, an enum or a keyed collection's record.
+    fn element_definition(t: &Type) -> Option<u32> {
+        match t.base() {
+            Type::Vector(inner, _) => Self::element_definition(inner),
+            Type::Enum(d, _, _)
+            | Type::Reference(d, _)
+            | Type::Sorted(d, _, _)
+            | Type::Index(d, _, _)
+            | Type::Radix(d, _, _)
+            | Type::Trie(d, _, _)
+            | Type::Hash(d, _, _) => Some(*d),
+            _ => None,
+        }
+    }
+
+    /// The name of a vector of `elem` where another type of the element's name has the plain
+    /// one: the definition's identity behind it, as [`Self::vector_wrapper_name`] does.
+    fn apart_vector_name(&self, elem: &Type) -> String {
+        let mut name = Type::Vector(Box::new(elem.without_deps()), Deps::none()).name(self);
+        if let Some(d) = Self::element_definition(elem) {
+            name.push('#');
+            name.push_str(&self.declared_identity(d));
+        }
+        name
     }
 
     /// The definition key of `type_def`'s synthesized drop cascade —
@@ -15187,7 +16058,38 @@ impl Data {
     /// [`Self::owns_droppable`], for a container that has no def of its own (a `vector<S>`).
     #[must_use]
     pub fn type_owns_droppable_anywhere(&self, t: &Type) -> bool {
-        self.type_owns_droppable(t, &mut HashSet::new())
+        let mut inner = t;
+        while let Type::Vector(b, _) | Type::Optional(b) | Type::RefVar(b) | Type::Rewritten(b) =
+            inner
+        {
+            inner = b;
+        }
+        let (Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _)) = inner.base()
+        else {
+            return self.type_owns_droppable(inner, &mut HashSet::new());
+        };
+        let known = self
+            .droppable_memo
+            .with(|m: Option<&mut HashMap<u32, bool>>| m.as_ref()?.get(d).copied());
+        if let Some(owns) = known {
+            return owns;
+        }
+        let owns = self.owns_droppable_walk(*d, &mut HashSet::new());
+        self.droppable_memo
+            .with(|m: Option<&mut HashMap<u32, bool>>| m.map(|m| m.insert(*d, owns)));
+        owns
+    }
+
+    /// Keep what [`Self::type_owns_droppable_anywhere`] answers for a record until the span
+    /// drops: a fact of types alone, for a stretch in which no type changes.
+    pub(crate) fn open_droppable_memo(&self) -> ScopedSpan {
+        self.droppable_memo.open(HashMap::<u32, bool>::default())
     }
 
     /// Does a value of this TYPE hold a generator handle somewhere inside it — the part of
@@ -15585,17 +16487,6 @@ impl Data {
         self.name_type(&self.vector_wrapper_name(elm), source)
     }
 
-    /// The name of the record that wraps a vector of `elm` in a store of its own,
-    /// `main_vector<elm>` — the one spelling every site that mints, finds or compares such a
-    /// wrapper uses.  The wrapper is global (source 0) and found by name, while a type's name
-    /// is not unique: a program may declare a `File` beside the standard library's.  So each
-    /// type inside `elm` whose name was first bound to another TYPE adds `#<its def>` (a
-    /// constant or a function of that name owns no wrapper: the library's constant `E` leaves
-    /// a program's `struct E` its plain one):
-    /// the first definition of a name (the standard library's, which is parsed first) keeps
-    /// the plain wrapper, and a later one of the same name gets its own instead of reusing a
-    /// wrapper whose element has another layout.  A name only one definition carries stays
-    /// plain, so every other wrapper is spelled as before.
     /// Is definition `d` a type a value can have — a struct, an enum or one of its variants,
     /// or a named type — and so a type a vector wrapper can be made for?
     fn is_type_def(&self, d: u32) -> bool {
@@ -15607,6 +16498,16 @@ impl Data {
         })
     }
 
+    /// The name of the record that wraps a vector of `elm` in a store of its own,
+    /// `main_vector<elm>` — the one spelling every site that mints, finds or compares such a
+    /// wrapper uses.  The wrapper is global (source 0) and found by name, while a type's name
+    /// is not unique: a program may declare a `File` beside the standard library's.  So the
+    /// first definition of a name (the standard library's, which is parsed first) keeps the
+    /// plain wrapper, and each type inside `elm` whose name was first bound to another TYPE adds
+    /// `#<its identity>` ([`Data::declared_identity`], a variant's enum before it): never a
+    /// definition's number, which follows what else the program holds (`@FR-F-Order`).  A
+    /// constant or a function of that name owns no wrapper: the library's constant `E` leaves a
+    /// program's `struct E` its plain one.
     #[must_use]
     pub fn vector_wrapper_name(&self, elm: &Type) -> String {
         let mut name = format!("main_vector<{}>", elm.name(self));
@@ -15638,7 +16539,12 @@ impl Data {
                 seen.push(*d);
                 let _ = {
                     use std::fmt::Write as _;
-                    write!(name, "#{d}")
+                    let def = &self.definitions[*d as usize];
+                    let owner = match self.definitions.get(def.parent as usize) {
+                        Some(e) if def.def_type == DefType::EnumValue => format!("{}::", e.name),
+                        _ => String::new(),
+                    };
+                    write!(name, "#{owner}{}", self.declared_identity(*d))
                 };
             }
             false
@@ -16256,6 +17162,27 @@ impl Data {
         rows
     }
 
+    /// Per function whose call names a definition by an integer operand, that operand: the
+    /// constant `OpConstRef` reads and the worker a `par` loop's runtime entry starts.
+    #[must_use]
+    pub fn def_number_args(&self) -> std::collections::HashMap<u32, usize> {
+        let mut at = std::collections::HashMap::new();
+        for (i, def) in self.definitions.iter().enumerate() {
+            if def.name == "OpConstRef" {
+                at.insert(i as u32, 0);
+            } else if def.name.starts_with("n_parallel_")
+                && def.is_stdlib()
+                && let Some(k) = def
+                    .attributes()
+                    .iter()
+                    .position(|a| a.name == "func" || a.name == "fold")
+            {
+                at.insert(i as u32, k);
+            }
+        }
+        at
+    }
+
     /// @FR-F-Surface — a `pub` item, or a forward-reference stub.  A stub is not an item and
     /// has no `pub` of its own: it travels with the import so the importer's declaration can
     /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's
@@ -16300,6 +17227,66 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
+    }
+
+    /// Take the late text buffer `late` off the declaration of `d`, a function placed from its
+    /// header: the second pass of the whole build read `d`'s callers before `d` had it, and a
+    /// file built alone reads them as that pass did ([`Self::give_late_text`]).
+    pub fn withhold_late_text(&mut self, d: u32, late: LateText) {
+        let k = usize::from(late.attr);
+        let def = &mut self.definitions[d as usize];
+        if k >= def.attributes.len() || self.withheld_text.contains_key(&d) {
+            return;
+        }
+        let buffer = def.attributes.remove(k);
+        def.attr_names.remove(&buffer.name);
+        for at in def.attr_names.values_mut().filter(|at| **at > k) {
+            *at -= 1;
+        }
+        let plain = def
+            .returned
+            .clone()
+            .rewrap_deps(&Deps::attrs(late.borrows.clone()));
+        let full = std::mem::replace(&mut def.returned, plain);
+        self.withheld_text.insert(d, (buffer, full));
+        self.late_text.insert(d, late);
+    }
+
+    /// Give each placed function that got its text buffer in `round` that buffer back, and
+    /// answer them, in the order of their numbers.
+    pub fn give_late_text(&mut self, round: u16) -> Vec<u32> {
+        let mut due: Vec<u32> = self
+            .withheld_text
+            .keys()
+            .copied()
+            .filter(|d| self.late_text[d].round <= round)
+            .collect();
+        due.sort_unstable();
+        for &d in &due {
+            let k = usize::from(self.late_text[&d].attr);
+            if let Some((buffer, full)) = self.withheld_text.remove(&d) {
+                let def = &mut self.definitions[d as usize];
+                for at in def.attr_names.values_mut().filter(|at| **at >= k) {
+                    *at += 1;
+                }
+                def.attr_names.insert(buffer.name.clone(), k);
+                def.attributes.insert(k, buffer);
+                def.returned = full;
+            }
+        }
+        due
+    }
+
+    /// @PLN253 — the bodies are swept and none is walked for good yet: what each function's
+    /// return borrows now is what a caller on the sweep read, and what one on the final walk
+    /// reads of a function walked after it.
+    pub fn note_swept_borrows(&mut self) {
+        for d in 0..self.definitions() {
+            if self.def(d).def_type() == DefType::Function && !self.bodied_elsewhere.contains(&d) {
+                let borrows = self.def(d).returned().depend();
+                self.swept_borrows.insert(d, borrows);
+            }
+        }
     }
 
     /// Does function `d` have a loft body — here, or in the unit of the file a header placed it
@@ -16470,6 +17457,8 @@ impl Data {
     /// can every definition of a file that says `#package` (`@FR-F-Package`), and an
     /// `operator`, which any file holding a value of its type reaches through the form, never
     /// by name (`@FR-Op-Name`; the `drop` hook ends a value wherever it ends, `@FR-Op-Hook`).
+    /// So can a private one that a body copied into other files' units names
+    /// ([`Data::copied_callees`]).
     /// A per-file build decides what such a definition is from its own file alone
     /// (`Data::per_file`).  The file is the one the definition stands in: the parser records
     /// a source's file only for some imports (`source_files`), so a `#package` file that uses
@@ -16477,7 +17466,67 @@ impl Data {
     #[must_use]
     pub fn callable_elsewhere(&self, d: u32) -> bool {
         let def = self.def(d);
-        def.pub_visible || def.operator_form || self.file_shares_package(def.position.file.as_str())
+        def.pub_visible
+            || def.operator_form
+            || self.copied_callees.contains(&d)
+            || self.file_shares_package(def.position.file.as_str())
+    }
+
+    /// Fill [`Data::copied_callees`] from the parsed bodies, in a per-file build.  Every body
+    /// that travels is read, copied by this program or not: what a file's unit offers is a
+    /// fact of the file alone.
+    pub fn note_copied_callees(&mut self) {
+        if !self.per_file {
+            return;
+        }
+        let mut named = HashSet::new();
+        // A closure written in such a body is made again with the copy: its body counts too.
+        let mut work: Vec<u32> = (0..self.definitions())
+            .filter(|&d| self.body_travels(d))
+            .collect();
+        let workers = self.def_number_args();
+        while let Some(d) = work.pop() {
+            self.def(d).code.walk(&mut |v| {
+                let mut name = |f: u32, value: bool| {
+                    if f < self.definitions()
+                        && self.def(f).def_type == DefType::Function
+                        && !self.def(f).is_stdlib()
+                        && named.insert(f)
+                        && value
+                    {
+                        work.push(f);
+                    }
+                };
+                let number = |v: &Value| match v {
+                    Value::Int(f) | Value::FnRef(f, ..) => u32::try_from(*f).unwrap_or(u32::MAX),
+                    _ => u32::MAX,
+                };
+                match v {
+                    Value::Call(f, args) => {
+                        name(*f, false);
+                        if let Some(w) = workers.get(f).and_then(|&k| args.get(k)) {
+                            name(number(w), true);
+                        }
+                    }
+                    Value::FnRef(..) => name(number(v), true),
+                    // Which member of the set an instance calls is decided by its types.
+                    Value::Block(bl) if bl.name == TV_SELECT => {
+                        if let [set, home, Value::Text(called), ..] = &bl.operators[..] {
+                            for file in [set, home].map(number) {
+                                if file < self.definitions() {
+                                    let set = self.source_nr(self.def(file).source, called);
+                                    for f in self.set_members(set) {
+                                        name(f, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        }
+        self.copied_callees = named;
     }
 
     /// `@FR-F-Package` — does `file` say `#package`?
@@ -17332,7 +18381,7 @@ impl Data {
     #[must_use]
     pub fn enums_with_variant(&self, name: &str) -> Vec<u32> {
         let mut out = Vec::new();
-        for i in 0..self.definitions.len() as u32 {
+        for &i in &self.enum_defs {
             if self.def_type(i) == DefType::Enum && self.variant_of(i, name) != u32::MAX {
                 out.push(i);
             }
@@ -17347,7 +18396,7 @@ impl Data {
     /// `u32::MAX` when no enum in `source` has the variant.
     #[must_use]
     pub fn variant_in_source(&self, source: u16, name: &str) -> u32 {
-        for i in 0..self.definitions.len() as u32 {
+        for &i in &self.enum_defs {
             if self.def(i).source == source && self.def_type(i) == DefType::Enum {
                 let v = self.variant_of(i, name);
                 if v != u32::MAX {
@@ -17592,6 +18641,41 @@ impl Data {
     #[must_use]
     pub fn type_name_str(&self, tp: &Type) -> String {
         self.type_name_with(tp, false)
+    }
+
+    /// `@FR-F-Default-Fit` — the cure a refusal appends when a function value stands where a
+    /// function type naming only its first parameters is written: the small function that calls
+    /// it.  Empty for any other pair.
+    #[must_use]
+    pub fn fewer_parameters_cure(&self, from: &Type, to: &Type) -> String {
+        let (Type::Function(have, ret, ..), Type::Function(want, want_ret, ..)) =
+            (from.base(), to.base())
+        else {
+            return String::new();
+        };
+        if have.len() <= want.len()
+            || !ret.is_equal(want_ret)
+            || !have.iter().zip(want).all(|(h, w)| h.is_equal(w))
+        {
+            return String::new();
+        }
+        let params: Vec<String> = want
+            .iter()
+            .zip('a'..='z')
+            .map(|(t, n)| format!("{n}: {}", self.written_type_name(t)))
+            .collect();
+        let answers = if matches!(want_ret.base(), Type::Void) {
+            String::new()
+        } else {
+            format!(" -> {}", self.written_type_name(want_ret))
+        };
+        format!(
+            " — it has {} parameters and {} are given: write a function that calls it, \
+             `fn({}){answers} {{ … }}`",
+            have.len(),
+            want.len(),
+            params.join(", ")
+        )
     }
 
     /// A type as its author can write it back into the source — the spelling a refusal's

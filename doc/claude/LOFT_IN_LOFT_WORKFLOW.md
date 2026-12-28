@@ -66,11 +66,12 @@ first word tells the kind:
 An assertion that fails in loft in loft and holds in Rust also reads as `fault`, although it is a
 wrong answer.  Read the message before you call it a crash.
 
-**Where a pass shows it.**  The job `loft-in-loft programs with the offered tools` checks the
-programs that changed since `integration-ready` and a fixed fortieth of the corpus: its `FAIL`
-lines are as above.  The report on the C is on the page of the checks that follow
-(`ready-checks.yml`).  The whole corpus runs in
-`loft-in-loft.yml`, on a pull request and on `main`, not in a pass.
+**Where a pass shows it.**  The job `loft-in-loft programs with the offered tools` checks
+a fixed fortieth of the corpus, enough to say that the offered tools work: its `FAIL` lines are as
+above.  The report on the C is on the page of the checks that follow
+(`ready-checks.yml`).  The whole corpus, the
+changed programs too, runs in `ready-round.yml` once `integration-ready` has moved, and in
+`loft-in-loft.yml` on a pull request and on `main`.
 
 **Where the known ones are listed.**
 
@@ -110,7 +111,9 @@ LOFT_BUILD_TIMES=1 python3 selfhost/bench/lil_check.py prog.loft
 ```
 
 The check builds the tools your file is part of, and only those; the others are taken from this
-checkout or from GitHub.  One line says where each came from:
+checkout or from GitHub.  After an edit of the compiler alone none is built: they are those of the
+loft you started from ([DEBUG_LOFT_IN_LOFT.md](DEBUG_LOFT_IN_LOFT.md#after-an-edit-of-the-compiler)).
+One line says where each came from:
 
 ```
 check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools pre-release; lil_vm built here
@@ -203,8 +206,9 @@ python3 scripts/emit_compare.py prog.loft --out /tmp/emit
 ```
 
 It ends with the same report, and `/tmp/emit/0000-prog.loft.diff` is the difference, Rust's lines
-with `-`.  Rust's side is `loft --emit-c`; `--form run` compares what `loft --native` compiles.
-The form of `--ship` is not compared: loft in loft does not write it.  Only `same` is equal:
+with `-`.  Rust's side is `loft --emit-c`; `--form run` compares what `loft --native` compiles,
+and `--form ship` what `loft --ship` does, without assertions.  The report of the checks has a part
+for `emit-c` and one for `ship`.  Only `same` is equal:
 
 | Answer | Meaning |
 |---|---|
@@ -225,6 +229,53 @@ make lil-diff P=prog.loft
 How to read its table and go on from there:
 [DEBUG_LOFT_IN_LOFT.md § The tool](DEBUG_LOFT_IN_LOFT.md#the-tool).
 
+## Is loft in loft a lot slower than Rust
+
+The bar: with both optimised in full, loft in loft does not have to be quicker than the Rust loft,
+and it must not be a lot slower.  Your own tools cannot say, since they are compiled file by file at
+a light level.  `ship-compare.yml` builds the four tools with `--ship` on a PR that changes them,
+and puts a table on the page of its run.  To have one for a branch:
+
+```bash
+gh workflow run ship-compare.yml --ref <branch>
+gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship.tsv, report.md
+```
+
+| In the table | Meaning |
+|---|---|
+| `work` | `run`: a program is compiled and interpreted; `c`: the C of a shipped build is written; `tests`: a file of tests is interpreted |
+| `ratio` | loft in loft over Rust, all steps together: Rust's front end is one step, so there is no ratio per step |
+| `was` | the ratio in the newest table of the PR's base branch |
+| `peak MB` | the largest single process: the steps run one after another |
+| a dash for the instructions | the machine does not count them; the ratio is then of the processor time, which moves some percent from run to run |
+| `not finished` | a step failed; the line under **Wrong** has the step and its message, and the run is red |
+| `another answer` | loft in loft answered otherwise, so its cost says nothing; its first error line stands under **Wrong**, and the run is red |
+| `not compared` | a tool this program needs was not built; the reason is under the tables |
+
+The second table has the steps, so a high ratio is looked for there first.  A program that only
+compiles (`c`) shows the compiler; one that runs long (`run`) shows `lil_vm`.
+
+The run keeps the tools it timed for 14 days, function names included, so `perf` can name what is
+slow in one.  To install the newest of them here:
+
+```bash
+python3 scripts/lil_tools_fetch.py --ship          # --list: only say what GitHub keeps
+perf record target/ship-tools/lil_vm/lil_vm --pure closed prog.loft
+python3 scripts/ship_compare.py --loft target/release/loft --tools target/ship-tools
+```
+
+Each line tells the commit a tool was built from and how many source files differ here.  They stand
+apart in `target/ship-tools`, where no check looks: the checks go on with their own tools, compiled
+file by file.
+
+Here it needs room for whole builds, which take many minutes and gigabytes each:
+
+```bash
+python3 scripts/ship_compare.py --loft target/release/loft --only fibonacci
+```
+
+The programs are listed in `selfhost/compare/ship-programs.tsv`.
+
 ## How long does each of my files take to build
 
 ```bash
@@ -232,19 +283,24 @@ python3 scripts/unit_times.py github:lil_vm --top 5                          # t
 python3 scripts/unit_times.py github:lil_vm --against github:lil_vm:1 --top 5    # against the one before
 ```
 
-Each line is one file with its C compile in milliseconds and the size of its C in bytes:
+Each line is one file: its front end and its C compile in milliseconds, the compile's peak memory
+in KiB and the size of its C in bytes:
 
 ```
 total_ms  front_ms  front_kib  cc_ms  cc_kib  unit_bytes  file
 60054     -         -          60054  -       9685603     src/el_ex_loop.loft
 ```
 
+`-` is a cost nobody measured: a build made before `LOFT_BUILD_TIMES` kept the peak and the front
+end has it in those two columns, and so has a file whose front end took less than one sample of 5 ms.
+
 `--against` prints what moved, and `all files` as its last line.  Two builds ran on two machines,
 so a change of a tenth in every file is the machine; one file that moves alone is yours.
 `--by unit_bytes` sorts by the size of the C, which does not depend on the machine.
 
-The columns with `-` are not known for a build on GitHub.  Memory per process is in the lines of
-`LOFT_BUILD_TIMES=1`: `peak … MiB` names the file that needed most.
+A build compiles only the C that changed.  For the other files the compile is that of the last
+build that made the same C, and the first line says for how many.  `front_kib` stays `-`: one front
+end reads the whole program, and its memory is in the last line of `LOFT_BUILD_TIMES=1`.
 
 ## Which program fails, and in which step
 
@@ -253,6 +309,17 @@ python3 selfhost/bench/lil_check.py --changed origin/integration-ready    # ever
                                                                           # (origin/integration until that branch exists)
 python3 selfhost/bench/lil_check.py --timings prog.loft                   # each step of one program
 ```
+
+`--changed`, a shard and a whole run leave out the programs of `SLOW_PROGRAMS` in `lil_check.py` and
+print `NOT CHECKED` for each; a program given by name is checked.  Rust runs them in every PR
+(`tests/selfhost.rs`).  The list only shrinks.  Each process a
+check starts may take 8 GiB of address space (`LOFT_CHECK_MEMORY=<GiB>`, 0 for no bound).
+
+A run of over a minute says every minute how many programs it has checked and which have been running
+for a minute or more, and prints a program that is not right when it finds it.  `--budget SECONDS`
+ends a run with the verdicts it has and prints `NOT REACHED` for the others, which is a failure.  The CI
+jobs give it five minutes less than their own limit, past which GitHub stops a job without a result.
+The table of `--timings-tsv` grows while the run goes on.
 
 `--timings` prints the steps in the order they ran, with the exit code:
 
@@ -276,13 +343,38 @@ cost, in a pre-release of their own per month (`scripts/chain_times.py`).
 ## How do I hand over finished work
 
 ```bash
-scripts/integration.py check                       # what you changed since integration-ready
+scripts/integration.py check                       # the steps your files call for; --all: the programs too
 git push
 scripts/integration.py offer --note "one line on what it is"
-scripts/integration.py offers                      # what is offered, and what integration has
+scripts/integration.py offers                      # each offer: waiting, checked or refused with why
 ```
 
-`check` runs the steps your files call for, the suite rules whose cells changed and `lil_check.py
---changed`; it ends with `green on <commit>` or `red: <the steps>`.  `offer` takes only a commit that
-is pushed, with its suite commit, and whose last `check` was green.  Commit first: a check of
-uncommitted files is refused.
+`check` ends with `green on <commit>` or `red: <the steps>`.  `offer` takes only a commit that is
+pushed, with its suite commit, and whose last `check` was green.  Commit first: a check of uncommitted
+files is refused.  `check --all` runs here what the queue runs on GitHub: the changed programs through
+`lil_check.py`, and besides them the changed suite rules and the walk census.
+
+- **A worktree without a branch** offers with `offer --as NAME`; the commit is kept as `refs/keep/NAME`.
+- **A cloud session** may push its own branch alone.  `offer` then makes the offer the tip of that branch,
+  and `offers` lists it like any other.  A later commit on the branch takes the offer back: offer again.
+- **Suite cells of a cloud session** lie under `suite-cells/`.  The queue names them and does not test
+  them; somebody pushes them to loft-suite.
+
+### What the queue does
+
+`offer` starts it and nothing else does by hand.  It takes every waiting offer as one batch:
+
+| Step | What | When it goes wrong |
+|---|---|---|
+| collect | merges the offers on `integration`, oldest first, and their suite commits | an offer that conflicts is left out, stays `waiting` and is told the files; one that adds a program to `SLOW_PROGRAMS` or to a list of known failures is `refused` |
+| batch | builds loft and the tools that are not offered yet, then runs the changed programs and a fixed 1/40 of the corpus on both halves | what the time did not reach is named, and the batch stays `waiting` |
+| alone | after a red: the programs that failed, for each offer by itself and for `integration` | red alone: `refused`, with program and message; red on `integration` too: held against nobody |
+| without them | the others together | green: `checked`; where each passed alone and they failed together, the newest waits |
+
+- **Checked holds for that commit.**  A new offer of the same name is checked again.
+- **It gives way** to every run of a pull request and of `integration`: it ends as `cancelled` and
+  starts again after them.  Until `main` has the workflow, only the end of a pass and the next offer
+  start it again.
+- The answers are commits under `refs/offer-answers/<name>`; `offers --json` gives them to a script.
+- The batch is chosen and judged by `scripts/offer_queue.py`, whose tests play a whole queue on
+  stand-in repositories: `python3 scripts/offer_queue_test.py`.

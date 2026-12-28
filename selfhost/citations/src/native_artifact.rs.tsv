@@ -1,0 +1,7 @@
+uncarried	0
+port	selfhost/src/lil_kept_file.loft
+registered	@C173	The `--lib` directories handed to the build of a library; the port's own look-up keeps the order.	selfhost/src/el_def_package.loft
+registered	@I68	The header of the Rust module for the prebuilt native libraries; the port keeps files to link again under @I73.
+registered	@PLN206	A library built to a hosted C unit that the interpreter adopts, host tooling the port does not replace.
+registered	loft#831	The clearing of a library's old artifacts; the port names a kept file by its content and clears none.
+registered	tests/lib/typeshift/native-auto	The directory a count of old artifacts was taken in, not a citation.

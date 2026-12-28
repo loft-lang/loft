@@ -20,7 +20,7 @@
 //! here at all: the caller falls through to [`crate::data::Data::select`], today's ladder,
 //! which is why every program that compiled before overload sets existed is untouched.
 
-use crate::data::{Argument, Attribute, DefType, Deps, Type, Value};
+use crate::data::{Argument, DefType, Deps, Type, Value};
 use crate::diagnostics::diagnostic_format;
 use crate::parser::{Function, Parser, v_block, v_if};
 
@@ -333,7 +333,9 @@ impl Parser {
         // `@FR-G-Companion`).
         let mut bindings = bindings;
         let (assoc, _) = self.infer_associated(r, &bindings);
+        let elements = self.element_bindings(&bindings);
         bindings.extend(assoc);
+        bindings.extend(elements);
         let open = self.open_instance_bindings(&bindings, r);
         bindings.extend(open);
         let declared: Vec<Type> = self
@@ -384,6 +386,21 @@ impl Parser {
             .all(|p| p.value != crate::data::Value::Null)
     }
 
+    /// File `source`, held in a template's body as a definition it declares: `likely` where
+    /// that is one.  A header renumbers every definition a travelling body names, while a
+    /// file's own number differs per program.  `Int(-1)` for no file (`u16::MAX`).
+    fn file_member(&self, source: u16, likely: u32) -> Value {
+        let declares = |d: u32| self.data.def(d).source == source;
+        let member = if source == u16::MAX {
+            None
+        } else if likely < self.data.definitions() && declares(likely) {
+            Some(likely)
+        } else {
+            (0..self.data.definitions()).find(|&d| declares(d) && self.data.def(d).pub_visible)
+        };
+        Value::Int(member.map_or(-1, |d| d as i32))
+    }
+
     /// `(G-Mono)` for a call written inside a generic (@PLN165 B3b, @FR-G-Select): where an argument is typed
     /// by a type VARIABLE, which member of the name's overload set the call reaches depends on
     /// what the variable becomes — `wrap<U>` calling `show(x)` reaches `show(x: Cat)` in the
@@ -425,10 +442,9 @@ impl Parser {
             return None;
         }
         let ret = ret.without_deps();
-        let home = i32::from(self.data.source);
         let mut ops = vec![
-            Value::Int(i32::from(source)),
-            Value::Int(home),
+            self.file_member(source, selected),
+            self.file_member(self.data.source, self.context),
             Value::Text(name.to_string()),
         ];
         for (v, t) in list.iter().zip(types) {
@@ -1284,6 +1300,16 @@ impl Parser {
                     .iter()
                     .find(|(pos, _)| *pos == i)
                     .map(|(_, e)| Type::Enum(*e, true, Deps::none()));
+                if dynamic.is_none()
+                    && let Some(link) = self.link_a_leaf_declares(&leaves, null_leaf, i)
+                {
+                    return link;
+                }
+                // A `null` literal has no type of its own: the parameter takes a leaf's, and each
+                // leaf is handed the literal itself (`specialisation_call`).
+                if *t == Type::Null {
+                    return self.null_leaf_type(&leaves, i);
+                }
                 match null_leaf {
                     Some(fb) if matches!(t, Type::Optional(_)) => {
                         let base = dynamic.unwrap_or_else(|| t.base().clone());
@@ -1302,6 +1328,18 @@ impl Parser {
                         }
                     }
                     _ => dynamic.unwrap_or_else(|| t.clone()),
+                }
+            })
+            .collect();
+        // What a leaf's call is given: the parameters, a `null` literal as itself.
+        let handed: Vec<Type> = declared
+            .iter()
+            .zip(routed)
+            .map(|(d, t)| {
+                if *t == Type::Null {
+                    Type::Null
+                } else {
+                    d.clone()
                 }
             })
             .collect();
@@ -1327,7 +1365,7 @@ impl Parser {
         }
         // The hidden buffers (a text return's accumulator) of the first leaf definition that
         // carries any, forwarded only to the leaves that declare them — @F20's rule.
-        let hidden: Vec<Attribute> = leaves
+        let mut hidden: Vec<(Type, Value)> = leaves
             .iter()
             .map(|(_, d, _)| *d)
             .chain(null_leaf)
@@ -1337,11 +1375,20 @@ impl Parser {
                     .attributes
                     .iter()
                     .filter(|a| a.hidden)
-                    .cloned()
-                    .collect::<Vec<Attribute>>()
+                    .map(|a| (a.typedef.clone(), a.value.clone()))
+                    .collect::<Vec<_>>()
             })
             .find(|h| !h.is_empty())
             .unwrap_or_default();
+        // Which buffers a text is written in follows from a leaf's body.  Where the program can
+        // change while it runs its calls keep the buffers they have, so there is one to hand on
+        // whatever the leaf is.
+        if hidden.is_empty() && open_world() && matches!(ret.base(), Type::Text(_)) {
+            hidden.push((
+                Type::RefVar(Box::new(Type::Text(Deps::none()))),
+                Value::Null,
+            ));
+        }
         // Forwarded under the DISPATCHER's own names, not the leaf's: a leaf's buffer may carry
         // a name the dispatcher's own text-return promotion also mints — a generic instance's
         // `___tret_1` — and the two then were one variable, every leaf's result assigned into
@@ -1349,8 +1396,8 @@ impl Parser {
         // @PLN165 B7).  The buffers go to the leaves by position, so the name is the
         // dispatcher's to choose.
         let hidden_names: Vec<String> = (0..hidden.len()).map(|k| format!("__fwd_{k}")).collect();
-        for (a, fwd) in hidden.iter().zip(&hidden_names) {
-            args.push(argument(fwd.clone(), a.typedef.clone(), a.value.clone()));
+        for ((typedef, value), fwd) in hidden.iter().zip(&hidden_names) {
+            args.push(argument(fwd.clone(), typedef.clone(), value.clone()));
         }
         // The dispatcher is built as its own function: the caller's parsing context is put
         // aside and restored, whatever the outcome.
@@ -1438,10 +1485,10 @@ impl Parser {
             let hidden_vars: Vec<(Value, Type)> = hidden
                 .iter()
                 .zip(&hidden_names)
-                .map(|(a, fwd)| {
+                .map(|((typedef, _), fwd)| {
                     (
                         Value::Var(self.vars.var(crate::variables::VarName::made(fwd))),
-                        a.typedef.clone(),
+                        typedef.clone(),
                     )
                 })
                 .collect();
@@ -1464,7 +1511,7 @@ impl Parser {
                 }
                 // The leaf's static types: the variant at each dynamic position, which is what
                 // the tag test just established, so the argument check sees no conversion.
-                let mut call_types = declared.clone();
+                let mut call_types = handed.clone();
                 for ((pos, _), v) in positions.iter().zip(tuple) {
                     call_types[*pos] = Type::Reference(*v, Deps::none());
                 }
@@ -1482,7 +1529,7 @@ impl Parser {
             if let Some(fb) = null_leaf {
                 // Every tag test failed, which only a null can make happen: the static
                 // selection's definition, called with the dispatcher's own parameter types.
-                let code = self.specialisation_call(fb, declared.clone(), &visible, &hidden_vars);
+                let code = self.specialisation_call(fb, handed.clone(), &visible, &hidden_vars);
                 ls.push(Value::Return(Box::new(code)));
             } else if !positions.is_empty() {
                 // Every tuple has a leaf (the refusals above guarantee it), so only an ABSENT
@@ -1513,6 +1560,57 @@ impl Parser {
         built
     }
 
+    /// The `&T` a definition a dispatcher can choose declares at visible position `i`: the
+    /// dispatcher then takes the caller's place itself, as that definition does, and hands it on
+    /// (`@FR-Disp-Match-Equiv`).  Declared at the argument's own type, the place was lost at the
+    /// dispatcher and every `&` parameter was refused there (loft#3259).
+    fn link_a_leaf_declares(
+        &self,
+        leaves: &[(Vec<u32>, u32, Vec<Type>)],
+        null_leaf: Option<u32>,
+        i: usize,
+    ) -> Option<Type> {
+        leaves
+            .iter()
+            .map(|(_, d, _)| *d)
+            .chain(null_leaf)
+            .find_map(|d| {
+                self.data
+                    .def(d)
+                    .attributes
+                    .iter()
+                    .filter(|a| !a.hidden)
+                    .nth(i)
+                    .filter(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+                    .map(|a| a.typedef.clone())
+            })
+    }
+
+    /// The type a dispatcher declares at visible position `i` where the call holds a `null`
+    /// literal: a leaf's own there, a nullable one first.
+    fn null_leaf_type(&self, leaves: &[(Vec<u32>, u32, Vec<Type>)], i: usize) -> Type {
+        let mut found = Type::Null;
+        for (_, d, _) in leaves {
+            let Some(a) = self
+                .data
+                .def(*d)
+                .attributes
+                .iter()
+                .filter(|a| !a.hidden)
+                .nth(i)
+            else {
+                continue;
+            };
+            if matches!(a.typedef, Type::Optional(_)) {
+                return a.typedef.without_deps();
+            }
+            if found == Type::Null {
+                found = a.typedef.without_deps();
+            }
+        }
+        found
+    }
+
     /// One leaf of a specialisation: a call of `d` with the dispatcher's own visible
     /// parameters under `call_types`.  An omitted defaulted parameter takes its default here,
     /// exactly as at a direct call, BEFORE the dispatcher's buffers follow: the call is built
@@ -1528,7 +1626,17 @@ impl Parser {
         hidden_vars: &[(Value, Type)],
     ) -> Value {
         let supplied = call_types.len();
-        let mut call_args: Vec<Value> = visible.iter().map(|v| Value::Var(*v)).collect();
+        let mut call_args: Vec<Value> = visible
+            .iter()
+            .zip(&call_types)
+            .map(|(v, t)| {
+                if *t == Type::Null {
+                    Value::Null
+                } else {
+                    Value::Var(*v)
+                }
+            })
+            .collect();
         let omitted: Vec<(Value, Type)> = self
             .data
             .def(d)

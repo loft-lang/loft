@@ -3,7 +3,7 @@
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //! Display/debug formatting: `show`, `show_value`, `dump` functions.
 
-use crate::database::{Field, Parts, ShowDb, Stores};
+use crate::database::{Field, Parts, ReadSlot, ShowDb, Stores};
 use crate::keys::{self, DbRef};
 use crate::store::Store;
 use crate::vector;
@@ -15,6 +15,10 @@ const DEEP_TEXT_NESTING: usize = 2_000;
 /// The stack one nesting level of the text parse takes, with margin: the reader's and the
 /// walk's frames together.
 const DEEP_TEXT_FRAME: usize = 8 * 1024;
+
+/// What a text read answers when the machine gives no thread with the stack it needs
+/// (`@FR-F-Render-Child`); `loft_parse.h` says the same.
+const NO_READ_STACK: &str = "a document nested this deep could not be given a stack to read it in";
 
 /// How deep `text` nests: the most `{`/`[` open at once outside its strings.  A scan, no parse.
 fn nesting_depth(text: &str) -> usize {
@@ -234,6 +238,10 @@ impl Stores {
     /// `@FR-F-Render-Ref` / `@FR-F-Render-Refs` — render `top` with every reference written as a
     /// pointer, and the targets the value does not reach appended under `$refs`.  A nested call
     /// (a render inside a render) and a value that reaches no reference render as before.
+    ///
+    /// # Panics
+    /// When a value nests deeper than this stack carries and the machine gives no thread with a
+    /// larger one.
     pub fn render_top(&self, s: &mut String, top: &ShowDb) {
         // `@FR-F-Render-Child` — the walk goes one call deeper per nested record that is not
         // a record's last field, so a tree as deep as an untrusted document can make would
@@ -271,11 +279,8 @@ impl Stores {
                     .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             });
             let Some(text) = text else {
-                // No thread could be given that stack: render here, unbounded.
-                self.rendering(|r| r.begin_attempt(0));
-                self.render_top_here(s, top);
-                self.rendering(RenderState::end_attempt);
-                return;
+                // This stack does not carry it, so there is nothing to go on with.
+                panic!("out of memory: no stack to render a value nested this deep");
             };
             s.push_str(&text);
             if !self.rendering(RenderState::end_attempt) || levels == u32::MAX {
@@ -376,9 +381,9 @@ impl Stores {
 enum TextErr {
     /// The text is not a well-formed document.
     Malformed(String),
-    /// The document is well-formed and some of its values do not fit their types: one
-    /// message per such value, in document order (@C148).
-    Misfit(Vec<String>),
+    /// The document is well-formed and some of its values do not fit their types: where each
+    /// stands, in document order (@C148).
+    Misfit(Vec<super::structures::WalkErr>),
 }
 
 fn format_walk_err(text: &str, at: usize, path: &[String]) -> String {
@@ -834,7 +839,11 @@ impl Stores {
     fn try_parse_unified(&mut self, text: &str, tp: u16, result: &DbRef) -> Result<(), String> {
         self.read_text(text, tp, result).map_err(|e| match e {
             TextErr::Malformed(msg) => msg,
-            TextErr::Misfit(msgs) => msgs.join("|"),
+            TextErr::Misfit(failed) => failed
+                .iter()
+                .map(|e| format_walk_err(text, e.at, &e.path))
+                .collect::<Vec<_>>()
+                .join("|"),
         })
     }
 
@@ -856,12 +865,7 @@ impl Stores {
                     .stack_size(stack)
                     .spawn_scoped(scope, || self.read_text_here(text, tp, result))
                     .map_or_else(
-                        |_| {
-                            Err(TextErr::Malformed(format!(
-                                "a document nested {depth} levels deep could not be given a \
-                                 stack to read it in"
-                            )))
-                        },
+                        |_| Err(TextErr::Malformed(NO_READ_STACK.to_string())),
                         |h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
                     )
             });
@@ -898,12 +902,7 @@ impl Stores {
         if failed.is_empty() {
             Ok(())
         } else {
-            Err(TextErr::Misfit(
-                failed
-                    .iter()
-                    .map(|e| format_walk_err(text, e.at, &e.path))
-                    .collect(),
-            ))
+            Err(TextErr::Misfit(failed))
         }
     }
 
@@ -959,6 +958,20 @@ impl Stores {
         into
     }
 
+    /// What a text cast to type `tp` reads: a value of `tp`, or for the wrapper of a list
+    /// (`Data::vector_wrapper_name`) the list, whose elements are what the wrapper's field
+    /// declares (`Parser::text_list_type`).
+    fn text_shape(&self, tp: u16) -> (u16, ReadSlot) {
+        let row = &self.types[tp as usize];
+        match &row.parts {
+            Parts::Struct(fields) if row.name.starts_with("main_vector<") && fields.len() == 1 => {
+                (fields[0].content, ReadSlot::of(&fields[0]).whole())
+            }
+            _ if self.content(tp) != u16::MAX => (tp, ReadSlot::default().whole()),
+            _ => (tp, ReadSlot::default()),
+        }
+    }
+
     /// `T.parse(text)` for both backends: a new store holding the `tp` that `text`
     /// describes, with the read's errors — every value that did not fit, or none — filed
     /// under the record's `#errors` and under `json_errors()` (@C148).
@@ -969,21 +982,162 @@ impl Stores {
     /// had been read, so the half-written store is released and a new one made.  A
     /// well-formed document with values that do not fit their fields keeps every value
     /// that does; a field whose value did not fit holds the type's default, and
-    /// `#errors` names each such value — as the staged `T.parse(JsonValue)` form reads it.
-    pub fn record_from_text(&mut self, text: &str, tp: u16) -> DbRef {
+    /// `#errors` names each such value — as the staged `T.parse(JsonValue)` form does
+    /// ([`Self::record_from_json_value`]).
+    ///
+    /// `checked` is `text as T?` (`@FR-N-Cast?`): a text that is no `T` as it stands, malformed
+    /// or with a value that does not fit, is null, and only `json_errors()` says why.
+    pub fn record_from_text(&mut self, text: &str, tp: u16, checked: bool) -> DbRef {
         self.last_json_errors.clear();
+        self.read_record(text, tp, checked, |_, _, e| {
+            format_walk_err(text, e.at, &e.path)
+        })
+    }
+
+    /// `T.parse(JsonValue)` for a type `tp`: the tree `src` written as JSON and read as
+    /// [`Self::record_from_text`] reads a text, so a value has one reader whichever form named
+    /// it.  A misfit is said by its record type and kinds (`U.id: expected JNumber, got
+    /// JString`), since the tree has no lines, and joins `json_errors()` without clearing it.
+    pub fn record_from_json_value(&mut self, src: &DbRef, tp: u16) -> DbRef {
+        let tree = crate::native::dbref_to_parsed(self, src);
+        let text = crate::json::to_exact_json(&tree);
+        self.read_record(&text, tp, false, |stores, tp, e| {
+            stores.json_value_misfit(&tree, tp, &e.path)
+        })
+    }
+
+    /// Why the value at `path` of the document `tree`, read as a `tp`, did not fit.  The place is
+    /// named from the innermost record around it, as `Type.field` with the indexes below that.
+    fn json_value_misfit(&self, tree: &crate::json::Parsed, tp: u16, path: &[String]) -> String {
+        use crate::json::Parsed;
+        let (mut at, mut tp, mut owner) = (tree, tp, self.payload_type(tree, tp).1);
+        let mut place = String::new();
+        for (n, seg) in path.iter().enumerate() {
+            let (value, inner) = self.payload_type(at, tp);
+            let index = seg
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .and_then(|s| s.parse::<usize>().ok());
+            let found = match (value, index) {
+                (Parsed::Array(items), Some(i)) => {
+                    place.push_str(seg);
+                    items.get(i).map(|item| (item, self.content(inner)))
+                }
+                (Parsed::Object(members), None) => {
+                    owner = inner;
+                    place = format!(".{seg}");
+                    let field = self.record_fields(inner).iter().find(|f| f.name == *seg);
+                    let member = members.iter().rev().find(|m| m.0 == *seg);
+                    member.zip(field).map(|(m, f)| (&m.2, f.content))
+                }
+                _ => None,
+            };
+            let Some(next) = found else {
+                // What the reader says of a reference (`@FR-F-Read-Ref`) names no member.
+                return format!("{}: {}", self.types[tp as usize].name, path[n..].join("."));
+            };
+            (at, tp) = next;
+        }
+        let place = format!("{}{place}", self.types[owner as usize].name);
+        let (value, tp) = self.payload_type(at, tp);
+        let expected = match &self.types[tp as usize].parts {
+            Parts::Struct(_) | Parts::EnumValue(_, _) | Parts::DbRef => "JObject",
+            Parts::Enum(_) => "JString",
+            Parts::Base if tp == 4 => "JBool",
+            Parts::Base if tp == 5 => "JString",
+            _ if self.content(tp) != u16::MAX => "JArray",
+            _ => "JNumber",
+        };
+        let (kind, got) = match value {
+            Parsed::Null => ("JNull", "JNull"),
+            Parsed::Bool(_) => ("JBool", "JBool"),
+            Parsed::Number(_) => ("JNumber", "JNumber"),
+            Parsed::Int(_) => ("JNumber", "JInteger"),
+            Parsed::Str(_) | Parsed::Ident(_) => ("JString", "JString"),
+            Parsed::Array(_) => ("JArray", "JArray"),
+            Parsed::Object(_) | Parsed::Constructor(..) => ("JObject", "JObject"),
+        };
+        // A string can be a character and an object can be a variant with fields.
+        let of_kind = kind == expected
+            || (tp == 6 && kind == "JString")
+            || (kind == "JObject" && matches!(self.types[tp as usize].parts, Parts::Enum(_)));
+        if of_kind {
+            format!(
+                "{place}: {} does not fit",
+                crate::json::to_exact_json(value)
+            )
+        } else {
+            format!("{place}: expected {expected}, got {got}")
+        }
+    }
+
+    /// The value and the type the members of `value`, read as a `tp`, belong to: the content of
+    /// an out-of-line field, the record of a present nullable one, the chosen variant of an enum.
+    fn payload_type<'a>(
+        &self,
+        value: &'a crate::json::Parsed,
+        tp: u16,
+    ) -> (&'a crate::json::Parsed, u16) {
+        use crate::json::Parsed;
+        match &self.types[tp as usize].parts {
+            Parts::ChildRec(content) => self.payload_type(value, *content),
+            Parts::Enum(variants) => {
+                let Parsed::Object(members) = value else {
+                    return (value, tp);
+                };
+                if self.types[tp as usize]
+                    .declared_name()
+                    .starts_with("__nullable<")
+                {
+                    let payload = variants
+                        .iter()
+                        .find(|v| v.1 == "Some")
+                        .and_then(|v| self.record_fields(v.0).iter().find(|f| f.name == "payload"));
+                    return (value, payload.map_or(tp, |f| f.content));
+                }
+                if let [(tag, _, body)] = members.as_slice()
+                    && let Some(v) = variants.iter().find(|v| v.1 == *tag)
+                    && v.0 != u16::MAX
+                {
+                    return (body, v.0);
+                }
+                (value, tp)
+            }
+            _ => (value, tp),
+        }
+    }
+
+    /// Read `text` into a new `tp` record, each value that did not fit worded by `say`.
+    /// `checked` is [`Self::record_from_text`]'s.
+    fn read_record(
+        &mut self,
+        text: &str,
+        tp: u16,
+        checked: bool,
+        say: impl Fn(&Stores, u16, &super::structures::WalkErr) -> String,
+    ) -> DbRef {
         self.parse_unfilled = None;
+        // The text `null` is no `T`, and no fault to name either.
+        if checked && text.trim_ascii() == "null" {
+            return DbRef::NULL;
+        }
+        let (tp, slot) = self.text_shape(tp);
+        self.read_slot = slot;
+        self.parse_checked = checked;
         let mut into = self.text_target(tp);
-        let mut errs = match self.read_text(text, tp, &into) {
+        let read = self.read_text(text, tp, &into);
+        self.parse_checked = false;
+        self.read_slot = ReadSlot::default();
+        let mut errs = match read {
             Ok(()) => Vec::new(),
-            Err(TextErr::Misfit(msgs)) => msgs,
+            Err(TextErr::Misfit(failed)) => failed.iter().map(|e| say(self, tp, e)).collect(),
             Err(TextErr::Malformed(msg)) => {
                 self.free(&into);
                 into = self.text_target(tp);
                 vec![msg]
             }
         };
-        // `@FR-D-NoEnumF` — a non-null enum field the text left without a value: the parse made no
+        // `@FR-D-Enum` — a field of an enum that has no default, left without a value by the text: the parse made no
         // value of the type.  Only the checked `text as T?` reaches here with such a type (the
         // asserting forms are refused at compile time), and it answers null.
         if let Some(field) = self.parse_unfilled.take() {
@@ -995,6 +1149,10 @@ impl Stores {
             return DbRef::NULL;
         }
         self.last_json_errors.extend(errs.iter().cloned());
+        if checked && !errs.is_empty() {
+            self.free(&into);
+            return DbRef::NULL;
+        }
         self.set_parse_errors(&into, tp, errs);
         into
     }
@@ -1030,7 +1188,7 @@ impl Stores {
 
     /// Record what the parse that just filled `into`'s store with a `tp` reported: `errs`
     /// are its errors, one per value that did not fit, empty for a parse that succeeded
-    /// (@C148).  Both forms file here — the text read and the `JsonValue` walk.
+    /// (@C148).
     pub fn set_parse_errors(&mut self, into: &DbRef, tp: u16, errs: Vec<String>) {
         let store = &mut self.allocations[into.store_nr as usize];
         store.parse_errors = errs;
@@ -1165,11 +1323,11 @@ impl Stores {
         self.store_mut(&vec).set_u32_raw(vec.rec, vec.pos, 0);
         #[cfg(not(feature = "wasm"))]
         for t in std::env::vars_os() {
-            let name = t.0.to_str().unwrap();
-            let value = t.1.to_str().unwrap();
+            // `@FR-Path-Utf8` — what is not UTF-8 is shown as U+FFFD.
+            let (name, value) = (t.0.to_string_lossy(), t.1.to_string_lossy());
             let elm = vector::vector_append(&vec, size, &mut self.allocations);
-            let n = self.store_mut(&vec).set_str(name);
-            let v = self.store_mut(&vec).set_str(value);
+            let n = self.store_mut(&vec).set_str(&name);
+            let v = self.store_mut(&vec).set_str(&value);
             self.store_mut(&vec).set_u32_raw(elm.rec, elm.pos, n);
             self.store_mut(&vec).set_u32_raw(elm.rec, elm.pos + 4, v);
             vector::vector_finish(&vec, &mut self.allocations);
@@ -1200,9 +1358,9 @@ impl Stores {
     #[cfg(not(feature = "wasm"))]
     #[must_use]
     pub fn os_variable(&mut self, name: &str) -> String {
-        std::env::var_os(name)
-            .and_then(|s| s.into_string().ok())
-            .unwrap_or_else(crate::text_null::null_string)
+        std::env::var_os(name).map_or_else(crate::text_null::null_string, |s| {
+            s.to_string_lossy().into_owned()
+        })
     }
 
     /**
@@ -1346,9 +1504,6 @@ impl Stores {
     through — read the subpath before overwriting.  It used to be cleared
     first, so `directory("sub")` silently ignored "sub" and returned the bare
     cwd, though the signature and docs have always offered the subpath.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_directory(s: &mut String) -> crate::keys::Str {
@@ -1359,9 +1514,6 @@ impl Stores {
     /**
     Get the home directory, with `s`'s incoming text appended as a subpath.
     See [`Stores::os_directory`] on why `s` is both argument and buffer.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_home(s: &mut String) -> crate::keys::Str {
@@ -1373,9 +1525,6 @@ impl Stores {
     Get the executable's directory, with `s`'s incoming text appended as a
     subpath.  See [`Stores::os_directory`] on why `s` is both argument and
     buffer.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_executable(s: &mut String) -> crate::keys::Str {
@@ -1385,16 +1534,13 @@ impl Stores {
 
     /// Native-codegen variant of `os_directory` that returns an owned `String`.
     /// `sub` is the optional subpath argument (empty for none).
-    ///
-    /// # Panics
-    /// Panics if the current directory path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_directory_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
         let base = {
             let mut s = String::new();
             if let Ok(v) = std::env::current_dir() {
-                s += v.to_str().unwrap();
+                s += &v.to_string_lossy();
             }
             s
         };
@@ -1608,16 +1754,13 @@ impl Stores {
 
     /// Native-codegen variant of `os_home` that returns an owned `String`.
     /// `sub` is the optional subpath argument (empty for none).
-    ///
-    /// # Panics
-    /// Panics if the home directory path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_home_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
         let base = {
             let mut s = String::new();
             if let Some(v) = dirs::home_dir() {
-                s += v.to_str().unwrap();
+                s += &v.to_string_lossy();
             }
             s
         };
@@ -1631,9 +1774,6 @@ impl Stores {
     ///
     /// Returns the DIRECTORY containing `current_exe()` (optionally joined with
     /// `sub`), matching `program_directory` and the wasm host.
-    ///
-    /// # Panics
-    /// Panics if the executable path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_executable_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
@@ -1642,7 +1782,7 @@ impl Stores {
             if let Ok(v) = std::env::current_exe()
                 && let Some(dir) = v.parent()
             {
-                s += dir.to_str().unwrap();
+                s += &dir.to_string_lossy();
             }
             s
         };
@@ -2345,26 +2485,25 @@ impl ShowDb<'_> {
     /// leaves out.  Used by `write_struct` so the JSON-pretty open-brace newline only
     /// fires when there's something inside.
     fn has_visible_field(fields: &[Field]) -> bool {
-        fields.iter().any(Self::is_shown_field)
+        (0..fields.len()).any(|i| Self::is_shown_field(fields, i))
     }
 
     /// `@FR-F-Render-Fields` (@C143) — a record renders EVERY field it declares, a null one as
     /// `null` (JSON `null` under `:j`), so `{x:3,y:null}` and `{"x":3,"y":null}` say what the
     /// record holds.  The fields left out are the ones that are not values of the record at
     /// all: the `enum` discriminator (the variant name already says it), an internal
-    /// `#`-named field, and a secondary VIEW of records a sibling field owns (a leading
-    /// `u16::MAX` in `other_indexes`).  None of the three is about null.
-    fn is_shown_field(fld: &Field) -> bool {
-        fld.name != "enum"
-            && !fld.name.starts_with('#')
-            && fld.other_indexes.first() != Some(&u16::MAX)
+    /// `#`-named field, and every member of a linked group but its first
+    /// ([`Field::group_written`]).  None of the three is about null.
+    fn is_shown_field(fields: &[Field], i: usize) -> bool {
+        let fld = &fields[i];
+        fld.name != "enum" && !fld.name.starts_with('#') && Field::group_written(fields, i)
     }
 
     fn write_fields(&self, s: &mut String, fields: &[Field], indent: u16, complex: bool) {
         let mut first = true;
-        let last = fields.iter().rposition(Self::is_shown_field);
+        let last = (0..fields.len()).rfind(|i| Self::is_shown_field(fields, *i));
         for (f_nr, fld) in fields.iter().enumerate() {
-            if !Self::is_shown_field(fld) {
+            if !Self::is_shown_field(fields, f_nr) {
                 continue;
             }
             if first {

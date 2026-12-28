@@ -225,7 +225,55 @@ pub static HOSTED_TABLE: crate::host_abi::HostedTable = crate::host_abi::HostedT
     component: hosted_component,
     walk: hosted_walk,
     walk_peer: hosted_walk_peer,
+    log: hosted_log,
+    log_on: hosted_log_on,
 };
+
+/// The bytes a unit hands over for one call, as text.
+///
+/// # Safety
+/// `p` addresses `len` bytes that live as long as the call; null only with `len` 0.
+unsafe fn unit_text<'a>(p: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
+    if len == 0 {
+        return "".into();
+    }
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, len) })
+}
+
+/// `HostedTable::log`.
+unsafe extern "C" fn hosted_log(
+    stores: *mut Stores,
+    sev: u32,
+    msg: *const u8,
+    msg_len: usize,
+    file: *const u8,
+    file_len: usize,
+    line: u32,
+) {
+    // SAFETY: the `Stores` the bridge call was handed, live for the call, and the unit's texts.
+    let (stores, msg, file) = unsafe {
+        (
+            &mut *stores,
+            unit_text(msg, msg_len),
+            unit_text(file, file_len),
+        )
+    };
+    let sev = crate::logger::Severity::from_nr(i64::from(sev));
+    stores.log(sev, &file, line, &msg);
+}
+
+/// `HostedTable::log_on`.
+unsafe extern "C" fn hosted_log_on(
+    stores: *mut Stores,
+    sev: u32,
+    file: *const u8,
+    file_len: usize,
+) -> u32 {
+    // SAFETY: as in `hosted_log`.
+    let (stores, file) = unsafe { (&*stores, unit_text(file, file_len)) };
+    let sev = crate::logger::Severity::from_nr(i64::from(sev));
+    u32::from(stores.log_on(sev, &file))
+}
 
 /// `HostedTable::walk` — a move of a vector unit `unit` made, told to this context's walks and
 /// every other unit's; for a reorder, 1 when one of them walks the vector (`@FR-C-Own`,

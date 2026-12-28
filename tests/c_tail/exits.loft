@@ -5,6 +5,8 @@
 // result shape (a record, a text, a nullable integer, nothing, a tuple).  Every answer is
 // hand-computed; `tests/c_tail.rs` runs the cell on the interpreter and on the C backend
 // with the tails merged and unmerged.
+// @ARMED: LOFT_LEAK_CHECK=1
+// @ARMED: LOFT_LEAK_CHECK=1 LOFT_NO_C_TAIL=1
 
 struct P { x: integer, name: text }
 fn mk(n: integer) -> P { P { x: n, name: "p{n}" } }

@@ -60,7 +60,7 @@ fn function_name(param: type, other: type = default_value) -> return_type {
   not `#cwd` or `#link`, which set how the whole program runs.
 - Some names are **reserved** and cannot name a program's function: the words `assert`, `panic`,
   `sizeof` and `debug_assert`, which the language keeps for meanings of its own, and the name of a
-  standard-library function that is not a method (`log_info`, `parallel_for`, …).  Names the
+  `pub` standard-library function that is not a method (`log_info`, `env_variable`, …).  Names the
   compiler only lowers for built-in types stay open: a program may define `sort`, `insert`,
   `map`, `next` or `exhausted` for its own types, and a call on those types reaches it.
 - `param: type = expr` gives a parameter a **default**, used when the call omits it.
@@ -107,9 +107,9 @@ fn function_name(param: type, other: type = default_value) -> return_type {
     parameter, and a named function whose parameter is plain is the warning.
   - A lambda's `const` parameter is read-only in its body, and a closure that captures a `const`
     value — or a view of one — cannot write it.
-  - Re-pointing the local slot — `p = other` — **is** allowed for a compound type (it
-    rebinds the function's own copy of the borrow, not the caller's value). The same is
-    true of a value-const **local**: `x: const vector<T> = …`.
+  - A parameter is never the target of `=`, `const` or not (`@FR-F-ParamNoAssign`): give the
+    new value a name of its own.  A value-const **local** (`x: const vector<T> = …`) can be
+    given another value.
   - A by-value **scalar** (`integer/float/single/boolean/character`) and a `& const T`
     reference collapse to fully immutable — no `=` and no `+=` — because a scalar has no
     contents distinct from its binding and a `&` write goes straight to the referent.
@@ -131,10 +131,10 @@ fn function_name(param: type, other: type = default_value) -> return_type {
     constructor, or places from two different parameters is a compile error.
   - At the call site, `first(s)` stands for that place in every position: field writes
     (`first(s).hp -= 10`), passing to a `&` or mutating parameter (`hurt(first(s), 10)`), `&` link
-    binds (`e = &first(s)`), and plain binds (`e = first(s)` views a record, struct-enum, or
-    collection in place, and copies a scalar or `text`, matching `s.enemies[0]`).
-  - **Contract warning:** changing an existing `-> T` accessor to `-> &T` changes callers' plain
-    record binds (`e = first(s)`) from independent copies to live views of the container.
+    binds (`e = &first(s)`), and plain binds (`e = first(s)` is a copy, as `e = s.enemies[0]`
+    is, `@FR-B-Copy`).
+  - Changing an existing `-> T` accessor to `-> &T` leaves callers' plain binds copies; what
+    changes is that a write through the call itself (`first(s).hp = 0`) reaches the container.
   - `-> const &T` (or `-> &const T`) returns a read-only place; mutations and plain `&` binds
     through it are refused unless the binding is `const`.
 
@@ -173,9 +173,8 @@ node is the word `slot#remove` (`for _ in 0..k { slot#remove; }` removes `k` nod
 The KEYED collections are not an exception. A `&` alias to a `hash` / `sorted` / `index` /
 `trie` / `spatial` (`a = &h; a += [rec]`) is a live link, so the append lands in `h` and both
 names read the same length; a `&` keyed PARAMETER appends through to the caller's collection
-the same way. A keyed collection is already a store handle, so the `&`-free spelling reaches
-the caller's collection too — the two spellings differ only in whether the bind copies, and
-for a keyed collection neither does. Guards: `loft-suite/rules/binding/B-Ref-Alias/1433-a-keyed-alias-is-a-link-not-a-copy.loft`
+the same way, and so does a plain keyed parameter (`@FR-F-ParamGrow`).  A plain BIND copies:
+after `a = h`, an append to `a` leaves `h` as it was. Guards: `loft-suite/rules/binding/B-Ref-Alias/1433-a-keyed-alias-is-a-link-not-a-copy.loft`
 (the alias, every kind, both names read) and `loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-collection-is-used-as-the-collection-is-at-every-kind.loft`
 (the parameter). Everything else on this page — `insert` / `reverse` / `sort` / `reserve` and
 the generics over `vector<T>` (`sum`, `min_of`, `max_of`) — goes through a `&` as stated.
@@ -394,9 +393,7 @@ the one name twice.
 ships one. The module registers under `<package>::<module>`, so two packages' `catalogue`
 modules are two live modules rather than one contested name.
 
-It used not to be. A module's short name was one slot shared by the whole dependency
-graph, and building a package reads every file under its `src/` — so whichever package
-loaded first took the name, and the rest lost their own module:
+A package's answer therefore does not depend on which file names its consumer has:
 
 ```
 dep/src/catalogue.loft   pub fn part_list() -> integer { 41 }
@@ -404,13 +401,8 @@ dep/src/dep.loft         use catalogue;
                          pub fn dep_answer() -> integer { part_list() + 1 }
 con/src/catalogue.loft   pub fn part_list() -> integer { 99 }
 
-dep_answer()  ->  100        // was: the consumer's number, from inside the dependency
-dep_answer()  ->  42         // now: its own, in every consumer
+dep_answer()  ->  42         // its own module, in every consumer
 ```
-
-Nothing in `dep` changed and nothing in `con` imported `catalogue`; a published, versioned,
-tested package answered differently because of a file downstream, and which one lost was
-decided by the CONSUMER's `use` order — visible to neither author.
 
 Four things to know:
 
@@ -432,8 +424,7 @@ Four things to know:
   (`hexmesh_surfaces`), never the module's own name.
 - **Two modules are not merged.** If both packages' modules declare the same public name
   and you call it bare with both in scope, that is an error naming both — pick one with an
-  alias or a selective import. Silently taking one was the old behaviour and the reason
-  for the change.
+  alias or a selective import.
 - **One FILE is one module, however many names reach it.** The `<package>::<module>` key
   is what keeps another package from taking the name, and it is also a second name for a
   file that may already be loaded under its bare one — a program OUTSIDE the package
@@ -659,7 +650,9 @@ println(greeting)
 
 ```
 file         ::= { use_decl } { top_level_decl }
-use_decl     ::= 'use' identifier ';'
+use_decl     ::= [ 'pub' ] 'use' [ 'self' '::' ] ident [ 'as' ident ] ';'
+               | [ 'pub' ] 'use' [ 'self' '::' ] ident '::' ( '*' | import | '(' import { ',' import } ')' ) ';'
+import       ::= ident [ 'as' ident ]
 top_level    ::= [ 'pub' ] ( fn_decl | op_decl | interface_decl | struct_decl | enum_decl | type_decl | constant )
 fn_decl      ::= 'fn' ident [ '<' type_params '>' ] '(' args ')' [ '->' type ] ( ';' | block )
 op_decl      ::= 'operator' ident '(' args ')' [ '->' type ] ( ';' | block )

@@ -1,0 +1,44 @@
+# Weekly work: ONE issue when something that is due every week is overdue, none otherwise
+# (`scripts/weekly.py`, whose docstring is the contract; the list: doc/claude/CI_BUDGET.md
+# § The weekly work).  It writes only from the default branch; elsewhere it shows the text.
+name: Weekly work
+
+on:
+  schedule:
+    - cron: '30 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read   # the weekly workflows' runs
+  issues: write   # the one issue
+
+concurrency:
+  # Two at once would each find no issue and open one.
+  group: weekly-work
+  cancel-in-progress: false
+
+env:
+  # @PLN184 D1 — Python decodes files as UTF-8 on every runner (Windows defaults to cp1252).
+  PYTHONUTF8: '1'
+
+jobs:
+  overdue:
+    # @windows-exempt: platform-free — reads dates and writes an issue
+    name: what is overdue this week
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LOFT_SUITE_DIR: loft-suite
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/checkout-suite
+      - name: Every row, and the issue as it will read
+        run: |
+          python3 scripts/weekly.py --fetch
+          python3 scripts/weekly.py issue | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Open, renew or close the issue
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: python3 scripts/weekly.py issue --publish

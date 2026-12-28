@@ -374,7 +374,7 @@ caller — the stdlib's `sum<T: Addable>(v: vector<T>, init: T? = null) -> T` (Q
 
 ### Compound assignment
 
-`total += item` is `total = total + item` (`(Op-Compound)`), so it reaches the `op +`
+`total += item` is `total = total + item` (`(Op-Compound)`), so it reaches the `operator plus`
 member with no separate treatment.
 
 ### Unary operators
@@ -747,12 +747,12 @@ type for a member it does not meet is a compile error naming the interface and w
 (*"'Money' does not satisfy interface 'Subtractable': missing `operator minus(self: Money,
 other: Money) -> Money`"*), not a silently dropped operand.
 
-`Scalable` scales through a `scale` METHOD rather than `op *` for the neighbouring reason: it
+`Scalable` scales through a `scale` METHOD rather than `operator times` for the neighbouring reason: it
 would share `Numeric`'s `*` at the SAME arity, and same-name same-arity requirements from two
 interfaces are one stub, so the second is taken to agree with the first.
 `text` satisfies `Ordered` and `Equatable`. No extra declarations are needed.
 Every type satisfies `Equatable` (`(G-Sat-Eq)`, @C91): a struct, `value struct`, struct-enum,
-vector or keyed collection with no `op ==` of its own is compared by content in the monomorph,
+vector or keyed collection is compared by content in the monomorph,
 exactly as a concrete `a == b` on it is; a tuple element by element, nested tuples included.
 Every type that `(F-Render)` formats out of the box — scalars, `text`, structs without a plain
 `fn to_text`, enums, variants, and `vector<T>` — as well as any type defining

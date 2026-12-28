@@ -438,6 +438,11 @@ impl Parser {
                     }
                     return *ret_type;
                 }
+                if matches!(slot_tp.base(), Type::Function(..))
+                    && let Some(tp) = self.try_fn_ref_call(val, name, &[], &[], &[], name_pos)
+                {
+                    return tp;
+                }
             }
             if self.first_pass {
                 let mut def = std::mem::take(&mut self.call_def_name);
@@ -714,7 +719,7 @@ impl Parser {
             self.note_unsettled_call(named, &list, &types, &ret);
         }
         self.recall_vector_builtin(name, arg_aliases.first());
-        self.check_call_arguments(val, &arg_aliases, &named_facts);
+        self.check_call_arguments(name, val, &arg_aliases, &named_facts);
         // Plan-07 phase 1, step 1.13 — wrap user-typed Call / CallRef
         // at the `(` token position so runtime errors inside the call
         // (panic, divide-by-zero in callee, etc.) can be reported with
@@ -927,6 +932,31 @@ impl Parser {
         // reaches the standard library's generator (`05_coroutine.loft`) as any call does, and
         // the lowering below, which builds a vector, is for a vector or a keyed collection.  A
         // slice was made a vector above, so what is left as `iterator<T>` here is a cursor.
+        // `@FR-I-Reduce` (@C212) — a fold over the chain a `map` or `filter` just collected
+        // walks the chain's cursor, as a `for` over it does: no vector stands between the
+        // stages and the fold, whatever kind of function folds.
+        let chain_list;
+        let chain_types;
+        let (list, types) = if special == "reduce"
+            && !self.first_pass
+            && list.len() == 3
+            && types.len() == 3
+            && let Some((cursor, cursor_tp)) = self.collected_cursor(&list[0])
+        {
+            chain_list = [cursor, list[1].clone(), list[2].clone()];
+            chain_types = [cursor_tp, types[1].clone(), types[2].clone()];
+            (&chain_list[..], &chain_types[..])
+        } else {
+            (list, types)
+        };
+        if !self.first_pass
+            && list.len() == 2
+            && matches!(types[1].peel_link().base(), Type::Function(..))
+            && let Some(taker) = ["map", "filter"].into_iter().find(|n| *n == special)
+        {
+            let at = arg_pos.get(1).copied().unwrap_or(*self.lexer.pos());
+            self.chain_callbacks.push((at, taker, list[1].clone()));
+        }
         let special = if matches!(special, "map" | "filter")
             && types
                 .first()
@@ -1027,14 +1057,12 @@ impl Parser {
                     return Type::Unknown(0);
                 }
                 if self.data.mentions_type_var(&types[0]) {
-                    let idx = self.pending_reflect_types.len();
-                    self.pending_reflect_types.push(types[0].clone());
                     *val = Value::Call(
                         d_nr,
                         vec![
                             Value::Int(Self::REFLECT_TYPE_PENDING),
                             list[0].clone(),
-                            Value::Int(idx as i32),
+                            Self::pending_type(&types[0]),
                         ],
                     );
                     return Type::Reference(ti, crate::data::Deps::none());
@@ -1127,15 +1155,14 @@ impl Parser {
                     0
                 };
                 if self.data.mentions_type_var(&types[0]) {
-                    let idx = self.pending_reflect_types.len();
-                    self.pending_reflect_types.push(types[0].clone());
                     *val = Value::Call(
                         d_nr,
                         vec![
                             list[0].clone(),
                             list[1].clone(),
                             Value::Int(Self::REFLECT_FIELD_PENDING),
-                            Value::Int((idx as i32) | (i32::from(path_stride) << 24)),
+                            Value::Int(i32::from(path_stride)),
+                            Self::pending_type(&types[0]),
                         ],
                     );
                     return Type::Reference(fv, crate::data::Deps::none());
@@ -1388,6 +1415,11 @@ impl Parser {
         let Type::Function(param_types, ret_type, _, param_consts) = slot_tp.clone() else {
             return None;
         };
+        let filled =
+            self.fill_held_defaults(v_nr, name, param_types.len(), (list, types), name_pos);
+        let (list, types) = filled
+            .as_ref()
+            .map_or((list, types), |(l, t)| (l.as_slice(), t.as_slice()));
         // `@FR-B-Scope`, asked only once the name is known to BE a fn-ref slot: a name that is
         // no local's falls through to the ordinary call below, where the function's own
         // spelling decides.  The zero-argument twin asks the same question at its own site.
@@ -1433,18 +1465,19 @@ impl Parser {
         // opaque too and is NOT covered here — the parser cannot see that, and the same free
         // reaches it.
         //
-        // A VECTOR answer is the exception, and owned: every function made a value answers its
-        // vector in the buffer this call hands it (`@PLN239` P4 S7 — a lambda copies its tail,
-        // a value body or a lambda whose answer may borrow forwards and copies,
-        // `variants::vector_forwarder`), so `u` owns that buffer and its scope exit frees it in
-        // the iteration, where the borrow reading held one store per call to the frame's return
-        // (loft#2922).  A place return (`-> &…`) answers a place, not a buffer, and stays here.
+        // A RECORD or a VECTOR answer is the exception, and owned: every function made a value
+        // answers it in a store of the caller's (`variants::value_call_answers_owned`,
+        // `@PLN239` P4 S7 — a value body or a lambda copies an exit that answered a parameter,
+        // `variants::fill_value_bodies`, `variants::vector_forwarder`), so `u` owns it and its
+        // scope exit frees it in the iteration.  Read as a borrow, a vector was held to the
+        // frame's return (loft#2922), and a record reached through a block or a `!`
+        // (`[for x in v { f(x) }]`, `y = { f(x) }`) had no owner at all (loft#3362).  A place
+        // return (`-> &…`) answers a place, and a keyed collection may be an argument's own:
+        // both stay here.
         if self.vars.is_argument(v_nr)
             && crate::data::is_dbref(ret_type.base())
             && ret_type.depend().is_empty()
-            && !(matches!(ret_type.base(), Type::Vector(..))
-                && !param_consts.ret_ref()
-                && !crate::parser::vector_value_body_off())
+            && !crate::variants::value_call_answers_owned(&slot_tp)
         {
             let borrows: Vec<u16> = list
                 .iter()
@@ -1744,10 +1777,12 @@ impl Parser {
                     // only the interpreter.  Only genuine by-VALUE
                     // captures (inline-bytes encoding, empty deps) need
                     // the write-back to observe their mutations.
-                    if matches!(
-                        self.data.attr_type(closure_rec_d, aid),
-                        Type::Reference(_, ref deps) if !deps.is_empty()
-                    ) {
+                    // Nor a captured function name (`@FR-L-CapOnce`): its closure is the one the
+                    // variable holds, and given back to it, it had two owners.
+                    let held = self.data.attr_type(closure_rec_d, aid);
+                    if matches!(held.base(), Type::Function(..))
+                        || matches!(held, Type::Reference(_, ref deps) if !deps.is_empty())
+                    {
                         continue;
                     }
                     // The binding may be no variable of THIS scope at all: the lambda being
@@ -2284,7 +2319,10 @@ impl Parser {
                     }
                 },
             ));
+            // `@FR-H-Alloc` — the mint reads the handle it fills (a null one is given a store), so it is
+            // null first: a generic's instance has no preamble that would make it so.
             let mut init_ops = vec![
+                v_set(vdb, self.cl("OpNullRefSentinel", &[])),
                 self.cl("OpDatabase", &[Value::Var(vdb), Value::Int(db_tp)]),
                 v_set(
                     acc_var,

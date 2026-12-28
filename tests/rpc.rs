@@ -807,6 +807,9 @@ fn plain_library(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::pat
         "pub fn helper(n: integer) -> integer {\n  n + 1\n}\n\npub fn weigh(n: integer) -> integer {\n  w = 0;\n  for i in 0..n { w += helper(i) * 2; }\n  w\n}\n\npub fn twice(n: integer) -> integer {\n  t = weigh(n);\n  t * 2\n}\n",
     )
     .expect("library");
+    // A session interprets a library that has no compiled form unless it is asked to build it.
+    // SAFETY: set before the session of this test reads it; every test that sets it sets this.
+    unsafe { std::env::set_var("LOFT_REQUIRE_NATIVE", "1") };
     let prog = tmp_program(
         tag,
         "use plain;\nfn main() {\n  a = plain::twice(4);\n  b = plain::helper(40);\n  println(\"a {a} {b}\");\n}\n",
@@ -884,4 +887,37 @@ fn rpc_steps_into_compiled_routines_as_into_interpreted_ones() {
     .collect();
     assert_eq!(stops, want, "{out}");
     assert!(out.contains("a 40 41"), "the answers: {out}");
+}
+
+/// `continue` or `run` on a program that fails: `terminated` carries the message, and a program that
+/// ends or calls `exit` carries none (loft#3199).
+#[test]
+fn rpc_a_failed_run_says_what_ended_it() {
+    let failing = "fn main() {\n  n = 4;\n  assert(n > 5, \"too few\");\n  print(\"after\");\n}\n";
+    let leaving = "fn main() {\n  n = 4;\n  print(\"a{n}\");\n  exit(3);\n}\n";
+    let ends = |name: &str, code: &str, line: u32| {
+        let path = tmp_program(name, code);
+        let file = json_path(&path);
+        let out = drive(&[
+            format!("{{\"id\":1,\"req\":\"launch\",\"file\":\"{file}\"}}"),
+            format!(
+                "{{\"id\":2,\"req\":\"setBreakpoints\",\"file\":\"{file}\",\"breakpoints\":[{{\"line\":{line}}}]}}"
+            ),
+            "{\"id\":3,\"req\":\"run\"}".to_string(),
+            "{\"id\":4,\"req\":\"continue\"}".to_string(),
+        ]);
+        let _ = fa::remove_file(&path);
+        let first = out.lines().find(|l| l.contains("\"terminated\""));
+        first.unwrap_or_else(|| panic!("no end: {out}")).to_string()
+    };
+    // Failed after the breakpoint, and before the breakpoint was reached.
+    for line in [2, 4] {
+        let end = ends(&format!("fails{line}"), failing, line);
+        assert!(
+            end.contains("\"error\":\"assertion failed: too few at ") && end.contains(":3:1\""),
+            "break at {line}: {end}"
+        );
+    }
+    let end = ends("leaves", leaving, 2);
+    assert!(!end.contains("error"), "exit is no failure: {end}");
 }

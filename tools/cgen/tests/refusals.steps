@@ -1,0 +1,7 @@
+exit 2 {tool}
+says usage: cgen
+exit 2 {tool} {root}/Makefile {out}/x.c {root}/src/c
+says is not a program image
+{loft} --emit-image {out}/program.img {program}
+exit 2 {tool} {out}/program.img {out}/x.c {out}
+says cannot be read

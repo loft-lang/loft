@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_DENY_WARNINGS=1
 //
 // A `match` on a boolean whose arms spell out `true` and `false` is exhaustive: no
 // fall-through exists, so nothing about it is nullable.

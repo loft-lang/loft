@@ -21,6 +21,7 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use walk_view;
 use scope_fn;
 use binds;
 use own;
@@ -221,15 +222,6 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
   u
 }
 
-// `Type::heap_def_nr` — through `base()`, -1 for none.
-pub fn heap_def_nr(t: ir::TypeT) -> integer {
-  match scope_fn::base(t) {
-    TyReference { n } => n,
-    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-    _ => -1
-  }
-}
-
 // `Data::source_nr(0, name)`.
 fn source_def(b: ir::Bundle, nm: text) -> integer {
   for d in b.data.definitions {
@@ -347,7 +339,7 @@ fn placeable_bind(b: ir::Bundle, f: ir::Function, v: integer, fn_nr: integer) ->
     return false;
   }
   def = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(def) {
+  if !binds::loft_defined(b, fn_nr) {
     return false;
   }
   rt = returned_of(def);
@@ -430,14 +422,14 @@ fn admit(b: ir::Bundle, bs: Bodies, top: ir::Block, idx: integer, v: integer, fn
     match u {
       NdSet { var: w, inner } => {
         if w == buf {
-          if !(scope_fn::unspan(inner) is NdNull) {
+          if !(scope_fn::is_null(inner)) {
             return null;
           }
           buf_inits += 1;
           continue;
         }
         if w == v {
-          if !(scope_fn::unspan(inner) is NdNull) {
+          if !(scope_fn::is_null(inner)) {
             return null;
           }
           v_inits += 1;
@@ -455,7 +447,7 @@ fn admit(b: ir::Bundle, bs: Bodies, top: ir::Block, idx: integer, v: integer, fn
     return null;
   }
   cx = Cx {
-    b: b, f: f, ops: ops, v: v, buf: buf, call_mentions: h.mentions,
+    ops: ops, v: v, buf: buf, call_mentions: h.mentions,
     own_retbuf: own_return_buffer(b, bs), path: [], moves: [], frees_held: [], frees_dropped: [],
     elm_keys: [], elm_hosts: [], why: ""
   };
@@ -465,7 +457,7 @@ fn admit(b: ir::Bundle, bs: Bodies, top: ir::Block, idx: integer, v: integer, fn
     if i <= idx {
       continue;
     }
-    r = child(cx, i, stmt, st, POS_STMT);
+    r = child(b, f, cx, i, stmt, st, POS_STMT);
     if r == FAIL {
       return null;
     }
@@ -505,6 +497,12 @@ fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer,
   chain_writes_buffer(b, bs, fn_nr, buf_idx, active)
 }
 
+// The same clause of a function's own body, as a header carries it (`writes_buffer`).
+pub fn writes_buffer_at_every_exit(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
+  f = b.data.definitions[fn_nr]!.variables;
+  callee_writes_buffer_at_every_exit(b, Bodies { d_nr: -1, code: ir::NdNull, f: f, refused_nrs: [] }, fn_nr, buf_idx)
+}
+
 // `@FR-H-RefHome` (`callee_keeps_an_offered_record`): may a caller hand callee `fn_nr` a record
 // claimed in another store as its buffer (argument `buf_idx`)?  Every exit writes that buffer as
 // a literal (the callee clause above), and every mint of it stands in the else arm of the
@@ -515,6 +513,11 @@ fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer,
 pub fn callee_keeps_an_offered_record(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
   if fn_nr < 0 || fn_nr >= defs_len(b) {
     return false;
+  }
+  // @PLN249 B10 — a callee placed from its header answers as its body did.
+  placed = own::placed_names(b, fn_nr, "keeps_offered", buf_idx);
+  if placed != null {
+    return placed!;
   }
   def = b.data.definitions[fn_nr]!;
   bs = Bodies { d_nr: -1, code: ir::NdNull, f: def.variables, refused_nrs: [] };
@@ -564,7 +567,7 @@ fn mints_behind_offer(b: ir::Bundle, node: ir::Node, buf: integer, under_offer: 
       if def_nr == database && on_buf(args, buf) {
         return under_offer;
       }
-      if def_nr >= 0 && def_nr < defs_len(b) && binds::is_loft_defined(b.data.definitions[def_nr]!) && len([for a in args if is_var(a, buf) { 1 }]) > 0 {
+      if def_nr >= 0 && def_nr < defs_len(b) && binds::loft_defined(b, def_nr) && len([for a in args if is_var(a, buf) { 1 }]) > 0 {
         return false;
       }
     },
@@ -596,6 +599,11 @@ fn chain_writes_buffer(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integ
 struct Exits { buf_var: integer, active: vector<integer>, count: integer = 0, ok: boolean = true }
 
 fn chain_writes_buffer_inner(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integer, active: vector<integer>) -> boolean {
+  // @PLN249 B10 — a callee placed from its header answers as its body did.
+  placed = own::placed_names(b, fn_nr, "writes_buffer", buf_idx);
+  if placed != null {
+    return placed!;
+  }
   def = b.data.definitions[fn_nr]!;
   attr = def.attributes[buf_idx];
   if attr == null {
@@ -759,7 +767,7 @@ fn chain_block(b: ir::Bundle, op: ir::Node, buf_var: integer) -> Target? {
           },
           _ => return null
         }
-        if g < 0 || g >= defs_len(b) || !binds::is_loft_defined(b.data.definitions[g]!) {
+        if g < 0 || g >= defs_len(b) || !binds::loft_defined(b, g) {
           return null;
         }
         g_buf = binds::hidden_return_buffer_attr(b.data.definitions[g]!);
@@ -838,8 +846,6 @@ fn collect_vars(node: ir::Node, into: vector<integer>) {
 // ---- the top-level walk -----------------------------------------------------------------------
 
 struct Cx {
-  b: ir::Bundle,
-  f: ir::Function,
   ops: Ops,
   v: integer,
   buf: integer,
@@ -869,10 +875,10 @@ fn names_either(cx: Cx, n: ir::Node) -> boolean {
   scope_fn::names_var(n, cx.v) || scope_fn::names_var(n, cx.buf)
 }
 
-fn walk_stmts(cx: Cx, stmts: vector<ir::Node>, st0: integer) -> integer {
+fn walk_stmts(b: ir::Bundle, vars: ir::Function, cx: Cx, stmts: vector<ir::Node>, st0: integer) -> integer {
   st = st0;
   for s in stmts {
-    r = child(cx, s#index, s, st, POS_STMT);
+    r = child(b, vars, cx, s#index, s, st, POS_STMT);
     if r == FAIL || r == EXIT {
       return r;
     }
@@ -882,16 +888,16 @@ fn walk_stmts(cx: Cx, stmts: vector<ir::Node>, st0: integer) -> integer {
 }
 
 // Walk child `i` of the current node, the one enumeration the rewrite mirrors.
-fn child(cx: Cx, i: integer, node: ir::Node, st: integer, pos: integer) -> integer {
+fn child(b: ir::Bundle, vars: ir::Function, cx: Cx, i: integer, node: ir::Node, st: integer, pos: integer) -> integer {
   cx.path += [i];
-  r = walk(cx, node, st, pos);
+  r = walk(b, vars, cx, node, st, pos);
   cx.path.remove(len(cx.path) - 1);
   r
 }
 
 // A node the walk does not model declines where it names the
 // local or the buffer.
-fn walk(cx: Cx, node0: ir::Node, st: integer, pos: integer) -> integer {
+fn walk(b: ir::Bundle, vars: ir::Function, cx: Cx, node0: ir::Node, st: integer, pos: integer) -> integer {
   node = scope_fn::unspan(node0);
   match node {
     NdBreak => return EXIT,
@@ -918,20 +924,20 @@ fn walk(cx: Cx, node0: ir::Node, st: integer, pos: integer) -> integer {
       if w == cx.buf {
         return fail(cx, "the buffer is rebound");
       }
-      note_element(cx, w, inner);
-      return child(cx, 0, inner, st, POS_ARG);
+      note_element(vars, cx, w, inner);
+      return child(b, vars, cx, 0, inner, st, POS_ARG);
     },
-    NdCall { def_nr, args } => return walk_call(cx, def_nr, args, st, pos),
+    NdCall { def_nr, args } => return walk_call(b, vars, cx, def_nr, args, st, pos),
     NdIf { cond, t, f } => {
-      s = child(cx, 0, cond, st, POS_ARG);
+      s = child(b, vars, cx, 0, cond, st, POS_ARG);
       if s == FAIL || s == EXIT {
         return s;
       }
-      ft = child(cx, 1, t, s, POS_STMT);
+      ft = child(b, vars, cx, 1, t, s, POS_STMT);
       if ft == FAIL {
         return FAIL;
       }
-      fe = child(cx, 2, f, s, POS_STMT);
+      fe = child(b, vars, cx, 2, f, s, POS_STMT);
       if fe == FAIL {
         return FAIL;
       }
@@ -944,11 +950,11 @@ fn walk(cx: Cx, node0: ir::Node, st: integer, pos: integer) -> integer {
       // One arm stored the record and the other still holds it.
       return fail(cx, "a path that stored the record rejoins one that holds it");
     },
-    NdBlock { block } => return walk_stmts(cx, block[0]!.operators, st),
+    NdBlock { block } => return walk_stmts(b, vars, cx, block[0]!.operators, st),
     NdLoop { block } => {
       // A destination inside the body is refused, so the state after the loop is the state before.
       cx.in_loop += 1;
-      r = walk_stmts(cx, block[0]!.operators, st);
+      r = walk_stmts(b, vars, cx, block[0]!.operators, st);
       cx.in_loop -= 1;
       if r == FAIL {
         return FAIL;
@@ -956,12 +962,12 @@ fn walk(cx: Cx, node0: ir::Node, st: integer, pos: integer) -> integer {
       return st;
     },
     NdReturn { inner } => {
-      if child(cx, 0, inner, st, POS_ARG) == FAIL {
+      if child(b, vars, cx, 0, inner, st, POS_ARG) == FAIL {
         return FAIL;
       }
       return EXIT;
     },
-    NdDrop { inner } => return child(cx, 0, inner, st, POS_ARG),
+    NdDrop { inner } => return child(b, vars, cx, 0, inner, st, POS_ARG),
     _ => {}
   }
   if names_either(cx, node) {
@@ -1013,11 +1019,11 @@ fn new_record_host(cx_f: ir::Function, ops: Ops, w: integer, val: ir::Node) -> i
 
 // Note the element local `w` a literal group binds, and its host.  A nullable host declines
 // (`@FR-N-Shape`).
-fn note_element(cx: Cx, w: integer, val: ir::Node) {
-  x = new_record_host(cx.f, cx.ops, w, val);
+fn note_element(vars: ir::Function, cx: Cx, w: integer, val: ir::Node) {
+  x = new_record_host(vars, cx.ops, w, val);
   host = -1;
-  if x >= 0 && scope_fn::is_argument(cx.f, x) {
-    t = scope_fn::tp(cx.f, x);
+  if x >= 0 && scope_fn::is_argument(vars, x) {
+    t = scope_fn::tp(vars, x);
     if !nullable(t) && t is TyReference {
       host = x;
     }
@@ -1027,7 +1033,7 @@ fn note_element(cx: Cx, w: integer, val: ir::Node) {
 
 // The state after a call that names the local: its copy into the destination, its exit free, or any
 // other use.
-fn walk_call(cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: integer) -> integer {
+fn walk_call(b: ir::Bundle, vars: ir::Function, cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: integer) -> integer {
   ops = cx.ops;
   n = len(args);
   first_v = n > 0 && is_var(args[0]!, cx.v);
@@ -1057,7 +1063,7 @@ fn walk_call(cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: inte
     }
     return st0;
   }
-  if d < 0 || d >= defs_len(cx.b) {
+  if d < 0 || d >= defs_len(b) {
     return fail(cx, "a call to an unknown definition");
   }
   named = false;
@@ -1069,8 +1075,8 @@ fn walk_call(cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: inte
   if !named {
     return st0;
   }
-  def = cx.b.data.definitions[d]!;
-  if binds::is_loft_defined(def) {
+  def = b.data.definitions[d]!;
+  if binds::loft_defined(b, d) {
     return fail(cx, "the local or the buffer is handed to a loft-defined call");
   }
   if def.name.starts_with("OpFreeRef") {
@@ -1086,7 +1092,7 @@ fn walk_call(cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: inte
   st = st0;
   for a in args {
     i = a#index;
-    r = child(cx, i, a, st, if i == 0 { POS_RECV } else { POS_ARG });
+    r = child(b, vars, cx, i, a, st, if i == 0 { POS_RECV } else { POS_ARG });
     if r == FAIL || r == EXIT {
       return r;
     }
@@ -1160,7 +1166,7 @@ fn apply(node: ir::Node, path: vector<integer>, p: Plan, ops: Ops) -> ir::Node {
     NdBlock { block } => return ir::NdBlock { block: [apply_block(block[0]!, path, p, ops)] },
     NdLoop { block } => return ir::NdLoop { block: [apply_block(block[0]!, path, p, ops)] },
     NdSet { var: w, inner } => {
-      if w == p.buf && scope_fn::unspan(inner) is NdNull {
+      if w == p.buf && scope_fn::is_null(inner) {
         return ir::NdSet { var: w, inner: ir::NdCall { def_nr: ops.place, args: [ir::NdVar { n: p.host }, ir::NdInt { n: p.tp }] } };
       }
       return ir::NdSet { var: w, inner: apply(inner, step(path, 0), p, ops) };
@@ -1217,10 +1223,10 @@ fn admitted_loops(b: ir::Bundle, bs: Bodies, code: ir::Node, ops: Ops) -> vector
 
 // Collects into `plans` the loop binds of `node0` the rewrite admits, with their paths.
 fn find_loop_binds(b: ir::Bundle, bs: Bodies, node0: ir::Node, ops: Ops, path: vector<integer>, loop_depth: integer, plans: vector<LoopPlan>, top: ir::Node) {
-  node = scope_fn::unspan(node0);
+  match node0 { NdSpan { inner } => { find_loop_binds(b, bs, inner, ops, path, loop_depth, plans, top); return; }, _ => {} }
   stmts: vector<ir::Node> = [];
   depth = loop_depth;
-  match node {
+  match node0 {
     NdBlock { block } => { stmts = block[0]!.operators; },
     NdLoop { block } => {
       stmts = block[0]!.operators;
@@ -1273,7 +1279,7 @@ fn find_loop_binds(b: ir::Bundle, bs: Bodies, node0: ir::Node, ops: Ops, path: v
 // `v`'s record has one heap-owning field, of runtime
 // type `ftp`, every other field scalar.
 fn one_heap_field(b: ir::Bundle, f: ir::Function, v: integer, ftp: integer) -> boolean {
-  td = heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
+  td = walk_view::heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
   if td < 0 || td >= defs_len(b) {
     return false;
   }
@@ -1387,7 +1393,7 @@ fn admit_loop(b: ir::Bundle, bs: Bodies, top: ir::Node, body: vector<ir::Node>, 
   }
   // The rest of the turn.
   cx = LoopCx {
-    b: b, f: f, ops: ops, v: v, buf: buf, tp: tp, call_mentions: h.mentions,
+    ops: ops, v: v, buf: buf, tp: tp, call_mentions: h.mentions,
     elm_keys: [], elm_hosts: [], view_keys: [], view_offs: [], view_tps: [],
     path: [for x in bind_path if x#index < len(bind_path) - 1 { x }], mov: [], why: ""
   };
@@ -1397,7 +1403,7 @@ fn admit_loop(b: ir::Bundle, bs: Bodies, top: ir::Node, body: vector<ir::Node>, 
       continue;
     }
     cx.path += [i];
-    ok = loop_stmt(cx, stmt);
+    ok = loop_stmt(b, f, cx, stmt);
     cx.path.remove(len(cx.path) - 1);
     if !ok {
       return null;
@@ -1547,7 +1553,7 @@ fn outside_the_turn(f: ir::Function, top: ir::Node, bind_path: vector<integer>, 
     match scope_fn::unspan(stmt) {
       NdSet { var: w, inner } => {
         if w == buf {
-          if !(scope_fn::unspan(inner) is NdNull) || i > loop_top {
+          if !(scope_fn::is_null(inner)) || i > loop_top {
             return false;
           }
           buf_inits += 1;
@@ -1580,8 +1586,6 @@ LH = -1;
 LM = -2;
 
 struct LoopCx {
-  b: ir::Bundle,
-  f: ir::Function,
   ops: Ops,
   v: integer,
   buf: integer,
@@ -1632,17 +1636,17 @@ fn lnames_either(cx: LoopCx, n: ir::Node) -> boolean {
 
 // The turn's own free of the local against the buffer
 // stays as it is.
-fn loop_stmt(cx: LoopCx, node: ir::Node) -> boolean {
+fn loop_stmt(b: ir::Bundle, vars: ir::Function, cx: LoopCx, node: ir::Node) -> boolean {
   n = scope_fn::unspan(node);
   if is_pair_free(n, cx.v, cx.buf, cx.ops) {
     return true;
   }
-  lnode(cx, n)
+  lnode(b, vars, cx, n)
 }
 
-fn lchild(cx: LoopCx, i: integer, node: ir::Node) -> boolean {
+fn lchild(b: ir::Bundle, vars: ir::Function, cx: LoopCx, i: integer, node: ir::Node) -> boolean {
   cx.path += [i];
-  r = lnode(cx, node);
+  r = lnode(b, vars, cx, node);
   cx.path.remove(len(cx.path) - 1);
   r
 }
@@ -1667,7 +1671,7 @@ fn field_of_v(cx: LoopCx, n: ir::Node) -> vector<integer> {
 // Does every use of the local, its buffer and its views in `node0` fit the loop plan?  A use that
 // does not is noted with its reason.
 #long "inherited"
-fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
+fn lnode(b: ir::Bundle, vars: ir::Function, cx: LoopCx, node0: ir::Node) -> boolean {
   node = scope_fn::unspan(node0);
   match node {
     NdLoop => return lfail(cx, "a nested loop in the turn"),
@@ -1694,7 +1698,7 @@ fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
       }
       // `kv = kd.value` — a view of the one heap-owning field, to be the move's source.
       fv = field_of_v(cx, inner);
-      if len(fv) == 2 && is_u16(fv[1]!) && one_heap_field(cx.b, cx.f, cx.v, fv[1]!) {
+      if len(fv) == 2 && is_u16(fv[1]!) && one_heap_field(b, vars, cx.v, fv[1]!) {
         if cx.st != LH {
           return lfail(cx, "the payload is viewed after its move");
         }
@@ -1703,21 +1707,21 @@ fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
         cx.view_tps += [fv[1]!];
         return true;
       }
-      lnote_element(cx, w, inner);
-      return lchild(cx, 0, inner);
+      lnote_element(vars, cx, w, inner);
+      return lchild(b, vars, cx, 0, inner);
     },
-    NdCall { def_nr, args } => return lcall(cx, def_nr, args),
+    NdCall { def_nr, args } => return lcall(b, vars, cx, def_nr, args),
     NdIf { cond, t, f } => {
-      if !lchild(cx, 0, cond) {
+      if !lchild(b, vars, cx, 0, cond) {
         return false;
       }
       before = cx.st;
-      if !lchild(cx, 1, t) {
+      if !lchild(b, vars, cx, 1, t) {
         return false;
       }
       after_then = cx.st;
       cx.st = before;
-      if !lchild(cx, 2, f) {
+      if !lchild(b, vars, cx, 2, f) {
         return false;
       }
       after_else = cx.st;
@@ -1735,7 +1739,7 @@ fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
     },
     NdBlock { block } => {
       for s in block[0]!.operators {
-        if !lchild(cx, s#index, s) {
+        if !lchild(b, vars, cx, s#index, s) {
           return false;
         }
       }
@@ -1743,7 +1747,7 @@ fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
     },
     NdInsert { items } => {
       for s in items {
-        if !lchild(cx, s#index, s) {
+        if !lchild(b, vars, cx, s#index, s) {
           return false;
         }
       }
@@ -1753,13 +1757,13 @@ fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
       if lnames_either(cx, inner) {
         return lfail(cx, "the local or the buffer leaves through a return");
       }
-      return lchild(cx, 0, inner);
+      return lchild(b, vars, cx, 0, inner);
     },
     NdDrop { inner } => {
       if lnames_either(cx, inner) {
         return lfail(cx, "the local or the buffer leaves through a return");
       }
-      return lchild(cx, 0, inner);
+      return lchild(b, vars, cx, 0, inner);
     },
     _ => {}
   }
@@ -1771,24 +1775,24 @@ fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
 
 // A parameter that is a record or a collection, or a
 // local whose backing is its own `__vdb_N` store.
-fn host_ok(cx: LoopCx, x: integer) -> boolean {
-  t = scope_fn::tp(cx.f, x);
-  if scope_fn::is_argument(cx.f, x) {
+fn host_ok(vars: ir::Function, cx: LoopCx, x: integer) -> boolean {
+  t = scope_fn::tp(vars, x);
+  if scope_fn::is_argument(vars, x) {
     return !nullable(t) && (t is TyReference || t is TyVector);
   }
   deps = scope_fn::depend(t);
-  len(deps) == 1 && scope_fn::fn_label(cx.f, deps[0]!).starts_with("__vdb_")
+  len(deps) == 1 && scope_fn::fn_label(vars, deps[0]!).starts_with("__vdb_")
 }
 
 // A literal group's element local (`_elm_N = OpNewRecord(X, …)`) hosted by parameter `X`; any other
 // bind of an element local forgets it.
-fn lnote_element(cx: LoopCx, w: integer, val: ir::Node) {
-  x = new_record_host(cx.f, cx.ops, w, val);
-  put_host(cx.elm_keys, cx.elm_hosts, w, if x >= 0 && host_ok(cx, x) { x } else { -1 });
+fn lnote_element(vars: ir::Function, cx: LoopCx, w: integer, val: ir::Node) {
+  x = new_record_host(vars, cx.ops, w, val);
+  put_host(cx.elm_keys, cx.elm_hosts, w, if x >= 0 && host_ok(vars, cx, x) { x } else { -1 });
 }
 
 // Is this call a use of the local the loop plan allows, its move or its free?
-fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
+fn lcall(b: ir::Bundle, vars: ir::Function, cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
   ops = cx.ops;
   n = len(args);
   first_v = n > 0 && is_var(args[0]!, cx.v);
@@ -1805,10 +1809,10 @@ fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
       }
     }
     if first_v || len(field) == 2 {
-      return ldestination(cx, args, field);
+      return ldestination(b, vars, cx, args, field);
     }
   }
-  if d < 0 || d >= defs_len(cx.b) {
+  if d < 0 || d >= defs_len(b) {
     return lfail(cx, "a call to an unknown definition");
   }
   named = false;
@@ -1820,17 +1824,17 @@ fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
   if !named {
     return true;
   }
-  def = cx.b.data.definitions[d]!;
+  def = b.data.definitions[d]!;
   if d == ops.free_if_distinct && n == 2 && is_var(args[0]!, cx.v) && is_var(args[1]!, cx.buf) {
     return true;
   }
   if def.name.starts_with("OpFreeRef") {
     return lfail(cx, "a free names the local or the buffer outside the turn's end");
   }
-  if binds::is_loft_defined(def) {
+  if binds::loft_defined(b, d) {
     // A scalar read of the local may be an argument; the local itself may not.
     for a in args {
-      if !lchild(cx, a#index, a) {
+      if !lchild(b, vars, cx, a#index, a) {
         return false;
       }
     }
@@ -1858,7 +1862,7 @@ fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
   }
   // The local inside an operand: each operand walked.
   for a in args {
-    if !lchild(cx, a#index, a) {
+    if !lchild(b, vars, cx, a#index, a) {
       return false;
     }
   }
@@ -1868,7 +1872,7 @@ fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
 // Is this copy the loop plan's move into its destination?  `field` is `[off, ftp]` for a field
 // move, empty
 // for the record whole.
-fn ldestination(cx: LoopCx, args: vector<ir::Node>, field: vector<integer>) -> boolean {
+fn ldestination(b: ir::Bundle, vars: ir::Function, cx: LoopCx, args: vector<ir::Node>, field: vector<integer>) -> boolean {
   if cx.st != LH {
     return lfail(cx, "a second destination on one path");
   }
@@ -1889,7 +1893,7 @@ fn ldestination(cx: LoopCx, args: vector<ir::Node>, field: vector<integer>) -> b
       return lfail(cx, "the copy's type is not the record's");
     }
   } else {
-    if field[1]! != copy_tp || !one_heap_field(cx.b, cx.f, cx.v, field[1]!) {
+    if field[1]! != copy_tp || !one_heap_field(b, vars, cx.v, field[1]!) {
       return lfail(cx, "the moved field is not the record's one heap-owning field");
     }
     move_tp = field[1]!;
@@ -1915,7 +1919,7 @@ fn ldestination(cx: LoopCx, args: vector<ir::Node>, field: vector<integer>) -> b
   if scope_fn::has(cx.call_mentions, host) {
     return lfail(cx, "an argument of the call reaches the destination's store");
   }
-  for dp in scope_fn::deps(cx.f, host) {
+  for dp in scope_fn::deps(vars, host) {
     if scope_fn::has(cx.call_mentions, dp) {
       return lfail(cx, "an argument of the call reaches the destination's store");
     }

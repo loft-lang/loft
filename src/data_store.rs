@@ -269,7 +269,7 @@ pub(crate) const POS_FILE: u32 = 16;
 
 /// `Variable` record (element of `Function.variables` = `vector<Variable>`) —
 /// the fifteen codegen-read fields the snapshot seam exposes.
-pub(crate) const VARIABLE_STRIDE: u32 = 88; // @PLN91 — +8 for was_loop_var, +8 for join_owners, +8 for pattern_capture
+pub(crate) const VARIABLE_STRIDE: u32 = 96; // @PLN91 — +8 for was_loop_var, +8 for join_owners, +8 for pattern_capture, +8 for place_literals
 pub(crate) const VAR_NAME: u32 = 40;
 pub(crate) const VAR_TYPE_DEF: u32 = 44; // vector<TypeT> (box-of-one)
 /// @PLN91 `Variable::viewed` — the deps each earlier bind ended with; the scope pass reads it.
@@ -278,6 +278,9 @@ pub(crate) const VAR_VIEWED: u32 = 48; // vector<integer>
 /// @PLN91 `Function::join_owners` — the other stores a `??` temp or an arm-bound vector may
 /// deliver; the scope pass's capture analysis reads it.  The flags after it move up by four.
 pub(crate) const VAR_JOIN_OWNERS: u32 = 52; // vector<integer>
+/// `Function::place_literals`, per variable (`@FR-P-Cap-View`), three numbers each: what a callee
+/// writes in place, read by the disturbance summary.
+pub(crate) const VAR_PLACE_LITERALS: u32 = 56; // vector<integer>
 pub(crate) const VAR_STACK_POS: u32 = 0;
 pub(crate) const VAR_USES: u32 = 8;
 pub(crate) const VAR_OWNER_WITNESS: u32 = 16;
@@ -285,65 +288,69 @@ pub(crate) const VAR_OWNER_WITNESS: u32 = 16;
 pub(crate) const VAR_REBIND_ORIG: u32 = 24;
 /// The scope that declares it; the yield emitter reads it (loft#1858).
 pub(crate) const VAR_SCOPE: u32 = 32;
-pub(crate) const VAR_ARGUMENT: u32 = 56;
-pub(crate) const VAR_STACK_ALLOCATED: u32 = 57;
-pub(crate) const VAR_SKIP_FREE: u32 = 58;
-pub(crate) const VAR_CAPTURED: u32 = 59;
-pub(crate) const VAR_CALLER_HIDDEN_BUF: u32 = 60;
+pub(crate) const VAR_ARGUMENT: u32 = 60;
+pub(crate) const VAR_STACK_ALLOCATED: u32 = 61;
+pub(crate) const VAR_SKIP_FREE: u32 = 62;
+pub(crate) const VAR_CAPTURED: u32 = 63;
+pub(crate) const VAR_CALLER_HIDDEN_BUF: u32 = 64;
 /// @PLN157 § V-g — the elided-copy mark; a fact the EMITTERS read, so it is stored.
-pub(crate) const VAR_VIEW_ELIDED: u32 = 61;
+pub(crate) const VAR_VIEW_ELIDED: u32 = 65;
 /// `@FR-O-LazyBuffer` — the buffer's store is minted at its first use; the emitters read it.
-pub(crate) const VAR_LAZY_BUFFER: u32 = 62;
+pub(crate) const VAR_LAZY_BUFFER: u32 = 66;
 /// `@FR-O-Move` — the one bind after an `if`'s pre-init is a first bind; the emitters read it.
-pub(crate) const VAR_DEFERRED_FIRST_BIND: u32 = 63;
+pub(crate) const VAR_DEFERRED_FIRST_BIND: u32 = 67;
 /// @PLN167 decision 1 — a `&` names this narrow local, which holds its field encoding.
-pub(crate) const VAR_LINKED_NARROW: u32 = 64;
+pub(crate) const VAR_LINKED_NARROW: u32 = 68;
 /// @PLN167 decision 2 — a `&text` link to a text field or element (the store kind).
-pub(crate) const VAR_STORE_TEXT_LINK: u32 = 65;
+pub(crate) const VAR_STORE_TEXT_LINK: u32 = 69;
 /// loft#1834 — a user identifier names it; `is_compiler_generated` reads it.
-pub(crate) const VAR_USER_NAMED: u32 = 66;
+pub(crate) const VAR_USER_NAMED: u32 = 70;
 /// loft#1840 — the program's own `+=` wrote into it; the `lost-write` lint reads it.
-pub(crate) const VAR_USER_APPENDED: u32 = 67;
+pub(crate) const VAR_USER_APPENDED: u32 = 71;
 /// loft#1840 — a whole-value bind copied a place into it; the `lost-write` lint reads it.
-pub(crate) const VAR_COPY_BOUND: u32 = 68;
+pub(crate) const VAR_COPY_BOUND: u32 = 72;
 /// loft#1522 — a construction work-ref still names its store; the displacement free reads it.
-pub(crate) const VAR_BUFFER_WITNESSED: u32 = 69;
+pub(crate) const VAR_BUFFER_WITNESSED: u32 = 73;
 /// loft#2034 — `const` before the type; the literal hoist's alias gate reads it.
-pub(crate) const VAR_VALUE_CONST: u32 = 70;
+pub(crate) const VAR_VALUE_CONST: u32 = 74;
 /// @PLN91 `Function::is_arm_consumed`, per variable.
-pub(crate) const VAR_ARM_CONSUMED: u32 = 71;
+pub(crate) const VAR_ARM_CONSUMED: u32 = 75;
 /// @PLN91 `Function::was_loop_var`, per variable: the scope pass reads it.
-pub(crate) const VAR_WAS_LOOP_VAR: u32 = 72;
+pub(crate) const VAR_WAS_LOOP_VAR: u32 = 76;
 /// @PLN91 `Function::is_place_buffer` and `Function::is_ref_home` (`@FR-H-RefHome`), per
 /// variable: the scope pass reads both.
-pub(crate) const VAR_PLACE_BUFFER: u32 = 73;
-pub(crate) const VAR_REF_HOME: u32 = 74;
+pub(crate) const VAR_PLACE_BUFFER: u32 = 77;
+pub(crate) const VAR_REF_HOME: u32 = 78;
 /// @PLN237 `Function::is_iteration_source`, `Function::is_walk_scratch` (`is_walk_hold`) and
 /// `Function::is_amp_link`, per variable: the scope pass and the store checker read them.
-pub(crate) const VAR_ITERATION_SOURCE: u32 = 75;
-pub(crate) const VAR_WALK_SCRATCH: u32 = 76;
-pub(crate) const VAR_AMP_LINK: u32 = 77;
+pub(crate) const VAR_ITERATION_SOURCE: u32 = 79;
+pub(crate) const VAR_WALK_SCRATCH: u32 = 80;
+pub(crate) const VAR_AMP_LINK: u32 = 81;
 /// `Function::is_materialised`, per variable: the copy arms of both backends and the scope
 /// pass's owner witness read it.
-pub(crate) const VAR_MATERIALISED: u32 = 78;
+pub(crate) const VAR_MATERIALISED: u32 = 82;
 /// `Function::is_place_argument_link`, per variable: the value-struct copy pass reads it.
-pub(crate) const VAR_PLACE_ARGUMENT_LINK: u32 = 79;
+pub(crate) const VAR_PLACE_ARGUMENT_LINK: u32 = 83;
 /// `Function::pattern_captures`, per variable (`@FR-P-Cap-View`): a pattern's capture is a view,
 /// never a plain bind, so the copy rule leaves it out; the loft port's scope pass reads it.
-pub(crate) const VAR_PATTERN_CAPTURE: u32 = 80;
+pub(crate) const VAR_PATTERN_CAPTURE: u32 = 84;
 /// `Function::const_views`, per variable (`@FR-B-View-Base`): the anchor a read of a top-level
 /// constant depends on, which the copy rule's walk opens a bind of it against; the loft port's
 /// scope pass reads it.
-pub(crate) const VAR_CONST_VIEW: u32 = 81;
+pub(crate) const VAR_CONST_VIEW: u32 = 85;
 /// C23-R7 — the compiler made the variable (`Function::made`): a variable read back keeps the
 /// kind its parse gave, which [`Function::label`] reads.
-pub(crate) const VAR_MADE: u32 = 82;
+pub(crate) const VAR_MADE: u32 = 86;
 /// `@FR-H-Move` — an owned-join `??` temp a bind took (`Function::is_join_moved`): the loft
 /// port's scope pass reads it.
-pub(crate) const VAR_JOIN_MOVED: u32 = 83;
+pub(crate) const VAR_JOIN_MOVED: u32 = 87;
 /// `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
 /// the loft port's link re-aim follows a `&` vector-field link by it (@C191).
-pub(crate) const VAR_AMP_CONTAINER_LINK: u32 = 84;
+pub(crate) const VAR_AMP_CONTAINER_LINK: u32 = 88;
+/// `@FR-N-Shape` — a `text?` local promoted to the return buffer
+/// (`Function::is_nullable_text_buffer`): it may be absent though its type is a plain `text`.
+/// Both C writers read it (loft#3310).
+pub(crate) const VAR_NULLABLE_BUFFER: u32 = 89;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -426,8 +433,11 @@ pub(crate) const DATA_USE_NAMES: u32 = 16; // vector<UseName> (loft#1359)
 pub(crate) const DATA_TYPE_VAR_BOUNDS: u32 = 20; // vector<TypeVarBound>
 pub(crate) const DATA_SOURCE_LABELS: u32 = 24; // vector<UseName> (@PLN199 G0b-2)
 pub(crate) const DATA_WALK_REPLACED: u32 = 28; // vector<integer> (@PLN237 H4)
-/// The root record's size in bytes.
-pub(crate) const DATA_STRIDE: u32 = 32;
+pub(crate) const DATA_ANSWERS_ELSEWHERE: u32 = 32; // vector<integer>
+pub(crate) const DATA_PARAMS_ELSEWHERE: u32 = 36; // vector<integer>
+pub(crate) const DATA_FACTS_ELSEWHERE: u32 = 40; // vector<NameRef>
+/// The root record's size in bytes: a multiple of 8, as its `source` is an 8-byte number.
+pub(crate) const DATA_STRIDE: u32 = 48;
 /// What a `Data` root CLAIMS: `Store::claim` counts 8-byte words and the block
 /// starts with an 8-byte header (the root's fields begin at byte 8), so a claim
 /// sized from the stride alone leaves the last field in the next block.
@@ -484,13 +494,16 @@ pub(crate) const DCSINGLE_V: u32 = 4; // single
 pub(crate) const DCSTR_V: u32 = 4; // text
 
 /// `DbField` record (element of `Parts::Struct` / `EnumValue` field vectors).
-pub(crate) const DBFIELD_STRIDE: u32 = 40;
+pub(crate) const DBFIELD_STRIDE: u32 = 48;
 pub(crate) const DBFIELD_CONTENT: u32 = 0; // u16 known_type
 pub(crate) const DBFIELD_POSITION: u32 = 8; // u16 byte offset
 pub(crate) const DBFIELD_NAME: u32 = 24;
 pub(crate) const DBFIELD_DEFAULT: u32 = 28; // vector<DbContent> (box-of-one)
 pub(crate) const DBFIELD_OTHER_INDEXES: u32 = 32; // vector<integer>
-pub(crate) const DBFIELD_NULLABLE: u32 = 36; // @PLN127 arc D — declared nullable (1 byte)
+pub(crate) const DBFIELD_RANGE: u32 = 36; // vector<integer>: the declared bounds, or empty
+pub(crate) const DBFIELD_NULLABLE: u32 = 40; // @PLN127 arc D — declared nullable (1 byte)
+pub(crate) const DBFIELD_ELEM_NULL: u32 = 41; // the levels of nullable elements (1 byte)
+pub(crate) const DBFIELD_COMPUTED: u32 = 42; // the program computes the default (1 byte)
 pub(crate) const DBFIELD_TARGET: u32 = 16; // @C91 — u16 known_type a reference field names
 
 /// `EnumPair` `(u16, text)` element of `Parts::Enum`.
@@ -546,43 +559,48 @@ pub(crate) const DBTYPE_KEYS: u32 = 24; // vector<Key>
 pub(crate) const DBTYPE_FIELD_GROUPS: u32 = 28; // vector<LinkedFieldGroup>
 pub(crate) const DBTYPE_COMPLEX: u32 = 32;
 pub(crate) const DBTYPE_LINKED: u32 = 33;
+pub(crate) const DBTYPE_DEFAULT_TAG: u32 = 34; // the tag an enum defaults to (1 byte)
 
 /// `Bundle { data: Data, types: vector<DbType>, cwd: boolean }` — the saved-bundle store root
 /// (D2a step 4): `Data` inlined at offset 0, the schema vector at `BUNDLE_TYPES`, and whether
 /// the program declared `#cwd` at `BUNDLE_CWD`.
 pub(crate) const BUNDLE_DATA: u32 = 0;
-pub(crate) const BUNDLE_TYPES: u32 = 32; // right after the inlined 32-byte `Data`
-pub(crate) const BUNDLE_CWD: u32 = 92;
+/// What the C is built into (`Bundle.target`): an image is written with zero, a program of this
+/// machine, and the loft-written C writer sets another one.
+#[cfg(test)]
+pub(crate) const BUNDLE_TARGET: u32 = DATA_STRIDE;
+pub(crate) const BUNDLE_TYPES: u32 = DATA_STRIDE + 8;
+pub(crate) const BUNDLE_CWD: u32 = DATA_STRIDE + 68;
 /// `c_libraries: vector<ImageCLib>` (@PLN91 strand 12): the program's C libraries, for the
 /// loft-written C writer's `#c` bindings.
-pub(crate) const BUNDLE_C_LIBRARIES: u32 = 36;
+pub(crate) const BUNDLE_C_LIBRARIES: u32 = DATA_STRIDE + 12;
 /// The persisted roots' layout facts and converter descriptions, the `upgrade` routines'
 /// types and the release names (@PLN91 strand 12, `ir_store::BundleFacts`).
-pub(crate) const BUNDLE_SIDECARS: u32 = 40;
-pub(crate) const BUNDLE_UPGRADES: u32 = 44;
-pub(crate) const BUNDLE_UPGRADE_TYPES: u32 = 48;
-pub(crate) const BUNDLE_OLDEST: u32 = 52;
-pub(crate) const BUNDLE_BRIDGE: u32 = 56;
-pub(crate) const BUNDLE_VERSION: u32 = 60;
+pub(crate) const BUNDLE_SIDECARS: u32 = DATA_STRIDE + 16;
+pub(crate) const BUNDLE_UPGRADES: u32 = DATA_STRIDE + 20;
+pub(crate) const BUNDLE_UPGRADE_TYPES: u32 = DATA_STRIDE + 24;
+pub(crate) const BUNDLE_OLDEST: u32 = DATA_STRIDE + 28;
+pub(crate) const BUNDLE_BRIDGE: u32 = DATA_STRIDE + 32;
+pub(crate) const BUNDLE_VERSION: u32 = DATA_STRIDE + 36;
 /// What the host answers by running the interpreter or the toolchain (@PLN91 strand 12,
 /// `ir_store::BundleFacts`): the reflection table, the TLS lines, the lazy collections' SQL
 /// plans and the lazy drivers, or why they were refused.
-pub(crate) const BUNDLE_REFLECT: u32 = 64;
-pub(crate) const BUNDLE_TLS_LINES: u32 = 68;
-pub(crate) const BUNDLE_SQL_PLANS: u32 = 72;
-pub(crate) const BUNDLE_LAZY_DRIVERS: u32 = 76;
-pub(crate) const BUNDLE_LAZY_REFUSAL: u32 = 80;
+pub(crate) const BUNDLE_REFLECT: u32 = DATA_STRIDE + 40;
+pub(crate) const BUNDLE_TLS_LINES: u32 = DATA_STRIDE + 44;
+pub(crate) const BUNDLE_SQL_PLANS: u32 = DATA_STRIDE + 48;
+pub(crate) const BUNDLE_LAZY_DRIVERS: u32 = DATA_STRIDE + 52;
+pub(crate) const BUNDLE_LAZY_REFUSAL: u32 = DATA_STRIDE + 56;
 /// `Data::open_world` (@PLN91 strand 12): an open program takes no whole-program rewrite, so
 /// the loft-written C writer plans no value records for it, as `Cx::value_records` plans none.
-pub(crate) const BUNDLE_OPEN_WORLD: u32 = 93;
+pub(crate) const BUNDLE_OPEN_WORLD: u32 = DATA_STRIDE + 69;
 /// `consts: vector<ImageConst>` (@PLN91 strand 12): each built constant's store words as the
 /// unit spells them (`c::const_words`), for the loft-written C writer.
-pub(crate) const BUNDLE_CONSTS: u32 = 84;
+pub(crate) const BUNDLE_CONSTS: u32 = DATA_STRIDE + 60;
 /// `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
 /// the parser admitted, which the loft-written pass must find again in the lowered body.
-pub(crate) const BUNDLE_TAIL_SELF_ADMITTED: u32 = 88;
+pub(crate) const BUNDLE_TAIL_SELF_ADMITTED: u32 = DATA_STRIDE + 64;
 /// The bundle root's size in bytes, and its claim in words (see `DATA_ROOT_WORDS`).
-pub(crate) const BUNDLE_STRIDE: u32 = 96;
+pub(crate) const BUNDLE_STRIDE: u32 = DATA_STRIDE + 72;
 
 /// `ImageCLib { name, pkg_dir: text, optional: boolean, shim: text, … }` — one `c_libs::CLibrary`
 /// (the shim's sources, one path per line) and what the host resolved for the C writer.
@@ -685,9 +703,13 @@ pub(crate) const RUNIMG_LINES: u32 = 92;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_CNATIVES: u32 = 96;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNIMG_CWD: u32 = 100;
+pub(crate) const RUNIMG_UPGRADES: u32 = 100;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNIMG_STRIDE: u32 = 104;
+pub(crate) const RUNIMG_VERSION: u32 = 104;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNIMG_CWD: u32 = 108;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNIMG_STRIDE: u32 = 112;
 /// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer>, work: integer }` — a call through a function
 /// reference's shape.
 #[cfg(any(feature = "mmap", test))]
@@ -725,7 +747,8 @@ pub(crate) const RUNSIDECAR_WALKS: u32 = 72;
 pub(crate) const RUNSIDECAR_REFS: u32 = 73;
 pub(crate) const RUNSIDECAR_REKEY: u32 = 74;
 pub(crate) const RUNSIDECAR_STRIDE: u32 = 80;
-/// `RunWorker { def, input, ret, texts, dests: integer }` — a `par` worker's call shape.
+/// `RunWorker { def, input, ret, texts, dests: integer, row: vector<integer>, pack, pack_size:
+/// integer }` — a `par` worker's call shape.
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_DEF: u32 = 0;
 #[cfg(any(feature = "mmap", test))]
@@ -737,9 +760,13 @@ pub(crate) const RUNWORKER_TEXTS: u32 = 24;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_DESTS: u32 = 32;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNWORKER_ROW: u32 = 40;
+pub(crate) const RUNWORKER_PACK: u32 = 40;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNWORKER_STRIDE: u32 = 48;
+pub(crate) const RUNWORKER_PACK_SIZE: u32 = 48;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNWORKER_ROW: u32 = 56;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNWORKER_STRIDE: u32 = 64;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_DEF: u32 = 0;
 #[cfg(any(feature = "mmap", test))]
@@ -1371,6 +1398,21 @@ impl Record {
             .set_single(self.rec.rec, self.rec.pos + off, v);
     }
 
+    /// Read the `u8` field at `off`.
+    #[must_use]
+    pub fn field_byte(&self, stores: &Stores, off: u32) -> u8 {
+        stores
+            .store(&self.rec)
+            .get_byte(self.rec.rec, self.rec.pos + off, 0) as u8
+    }
+
+    /// Write the `u8` field at `off`.
+    pub fn set_field_byte(&self, stores: &mut Stores, off: u32, v: u8) {
+        stores
+            .store_mut(&self.rec)
+            .set_byte(self.rec.rec, self.rec.pos + off, 0, i32::from(v));
+    }
+
     /// Read the `boolean` field at `off`.
     #[must_use]
     pub fn field_bool(&self, stores: &Stores, off: u32) -> bool {
@@ -1862,8 +1904,10 @@ mod tests {
             pos(ids.variable, "amp_container_link"),
             VAR_AMP_CONTAINER_LINK
         );
+        assert_eq!(pos(ids.variable, "nullable_buffer"), VAR_NULLABLE_BUFFER);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
+        assert_eq!(pos(ids.variable, "place_literals"), VAR_PLACE_LITERALS);
 
         // Function record.
         assert_eq!(pos(ids.function, "name"), FN_NAME);
@@ -1945,6 +1989,9 @@ mod tests {
         assert_eq!(pos(ids.data, "type_var_bounds"), DATA_TYPE_VAR_BOUNDS);
         assert_eq!(pos(ids.data, "source_labels"), DATA_SOURCE_LABELS);
         assert_eq!(pos(ids.data, "walk_replaced"), DATA_WALK_REPLACED);
+        assert_eq!(pos(ids.data, "answers_elsewhere"), DATA_ANSWERS_ELSEWHERE);
+        assert_eq!(pos(ids.data, "params_elsewhere"), DATA_PARAMS_ELSEWHERE);
+        assert_eq!(pos(ids.data, "facts_elsewhere"), DATA_FACTS_ELSEWHERE);
         assert_eq!(u32::from(stores.size(ids.data)), DATA_STRIDE);
         assert_eq!(pos(ids.applied_import, "lib_source"), IMPORT_LIB_SOURCE);
         assert_eq!(pos(ids.applied_import, "into_source"), IMPORT_INTO_SOURCE);
@@ -1980,6 +2027,9 @@ mod tests {
         assert_eq!(pos(ids.db_field, "other_indexes"), DBFIELD_OTHER_INDEXES);
         assert_eq!(pos(ids.db_field, "nullable"), DBFIELD_NULLABLE);
         assert_eq!(pos(ids.db_field, "target"), DBFIELD_TARGET);
+        assert_eq!(pos(ids.db_field, "range"), DBFIELD_RANGE);
+        assert_eq!(pos(ids.db_field, "elem_null"), DBFIELD_ELEM_NULL);
+        assert_eq!(pos(ids.db_field, "computed"), DBFIELD_COMPUTED);
 
         assert_eq!(u32::from(stores.size(ids.enum_pair)), ENUMPAIR_STRIDE);
         assert_eq!(pos(ids.enum_pair, "nr"), ENUMPAIR_NR);
@@ -2055,10 +2105,12 @@ mod tests {
         assert_eq!(pos(ids.db_type, "field_groups"), DBTYPE_FIELD_GROUPS);
         assert_eq!(pos(ids.db_type, "complex"), DBTYPE_COMPLEX);
         assert_eq!(pos(ids.db_type, "linked"), DBTYPE_LINKED);
+        assert_eq!(pos(ids.db_type, "default_tag"), DBTYPE_DEFAULT_TAG);
 
         // Bundle root (Data inlined at 0 + the schema vector).
         assert_eq!(u32::from(stores.size(ids.bundle)), BUNDLE_STRIDE);
         assert_eq!(pos(ids.bundle, "data"), BUNDLE_DATA);
+        assert_eq!(pos(ids.bundle, "target"), BUNDLE_TARGET);
         assert_eq!(pos(ids.bundle, "types"), BUNDLE_TYPES);
         assert_eq!(pos(ids.bundle, "cwd"), BUNDLE_CWD);
         assert_eq!(pos(ids.bundle, "c_libraries"), BUNDLE_C_LIBRARIES);
@@ -2163,6 +2215,8 @@ mod tests {
         assert_eq!(pos(ids.run_image, "files"), RUNIMG_FILES);
         assert_eq!(pos(ids.run_image, "lines"), RUNIMG_LINES);
         assert_eq!(pos(ids.run_image, "cnatives"), RUNIMG_CNATIVES);
+        assert_eq!(pos(ids.run_image, "upgrades"), RUNIMG_UPGRADES);
+        assert_eq!(pos(ids.run_image, "version"), RUNIMG_VERSION);
         assert_eq!(u32::from(stores.size(ids.run_sidecar)), RUNSIDECAR_STRIDE);
         assert_eq!(pos(ids.run_sidecar, "tp"), RUNSIDECAR_TP);
         assert_eq!(pos(ids.run_sidecar, "hash"), RUNSIDECAR_HASH);
@@ -2192,6 +2246,8 @@ mod tests {
         assert_eq!(pos(ids.run_worker, "texts"), RUNWORKER_TEXTS);
         assert_eq!(pos(ids.run_worker, "dests"), RUNWORKER_DESTS);
         assert_eq!(pos(ids.run_worker, "row"), RUNWORKER_ROW);
+        assert_eq!(pos(ids.run_worker, "pack"), RUNWORKER_PACK);
+        assert_eq!(pos(ids.run_worker, "pack_size"), RUNWORKER_PACK_SIZE);
         assert_eq!(u32::from(stores.size(ids.run_gen)), RUNGEN_STRIDE);
         assert_eq!(pos(ids.run_gen, "def"), RUNGEN_DEF);
         assert_eq!(pos(ids.run_gen, "zone2"), RUNGEN_ZONE2);

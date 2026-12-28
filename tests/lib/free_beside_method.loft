@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A type with methods whose names the program that uses it gives to free functions of its own.
+
+pub struct Meter { pub n: integer }
+
+pub enum Lamp { Off, On { pub level: integer } }
+
+pub fn read(self: Meter) -> integer { self.n }
+
+pub fn grown(self: Meter, by: integer = 1) -> integer { self.n + by }
+
+pub fn read(self: Lamp) -> integer { match self { Off => 0, On { level } => level } }

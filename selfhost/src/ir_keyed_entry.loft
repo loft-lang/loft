@@ -25,6 +25,7 @@ SETTERS = ["OpSetBoolean", "OpSetByte", "OpSetByteNullable", "OpSetCharacter", "
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_KEYED_ENTRY") ?? "0") == "0"
+    && (env_variable("LOFT_NO_ONE_PROBE_INSERT") ?? "0") == "0"
 }
 
 fn trace() -> boolean {
@@ -289,7 +290,7 @@ fn roots_of(v: ir::Node, out: vector<integer>) {
 
 // The binds of `buf` to a value in `n` (`Set(buf, v)`, `v` not null).
 fn binds(n: ir::Node, buf: integer) -> integer {
-  k = match n { NdSet { var, inner } => if var == buf && !(scope_fn::unspan(inner) is NdNull) { 1 } else { 0 }, _ => 0 };
+  k = match n { NdSet { var, inner } => if var == buf && !(scope_fn::is_null(inner)) { 1 } else { 0 }, _ => 0 };
   for c in scope_fn::children(n) {
     k += binds(c, buf);
   }
@@ -518,7 +519,7 @@ fn replacement(b: ir::Bundle, ops: vector<ir::Node>, at: integer, code: ir::Node
       return [];
     }
   }
-  stmts: vector<ir::Node> = [for k in at..ke.last + 1 if scope_fn::unspan(ops[k]!) is NdLine { ops[k]! }];
+  stmts: vector<ir::Node> = [for k in at..ke.last + 1 if scope_fn::is_line(ops[k]!) { ops[k]! }];
   parts: vector<ir::Node> = [for _ in ke.keys { ir::NdNull }];
   part_set: vector<boolean> = [for _ in ke.keys { false }];
   writes: vector<ir::Node> = [];
@@ -716,10 +717,23 @@ fn mints(n: ir::Node, new_record: integer, set_keyed: integer) -> boolean {
     NdCall { def_nr } => if def_nr == new_record || def_nr == set_keyed { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if mints(c, new_record, set_keyed) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if mints(sub, new_record, set_keyed) { return true; } },
+    NdCall { args: kids } => for kid in kids { if mints(kid, new_record, set_keyed) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if mints(kid, new_record, set_keyed) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if mints(kid, new_record, set_keyed) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if mints(kid, new_record, set_keyed) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if mints(kid, new_record, set_keyed) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if mints(kid, new_record, set_keyed) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if mints(kid, new_record, set_keyed) { return true; } },
+    NdSet { inner: sub } => { if mints(sub, new_record, set_keyed) { return true; } },
+    NdReturn { inner: sub } => { if mints(sub, new_record, set_keyed) { return true; } },
+    NdDrop { inner: sub } => { if mints(sub, new_record, set_keyed) { return true; } },
+    NdYield { inner: sub } => { if mints(sub, new_record, set_keyed) { return true; } },
+    NdTuplePut { inner: sub } => { if mints(sub, new_record, set_keyed) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if mints(when, new_record, set_keyed) { return true; } if mints(yes, new_record, set_keyed) { return true; } if mints(no, new_record, set_keyed) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if mints(made, new_record, set_keyed) { return true; } if mints(walked, new_record, set_keyed) { return true; } if mints(start, new_record, set_keyed) { return true; } },
+    _ => {}
   }
   false
 }

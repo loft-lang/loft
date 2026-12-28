@@ -371,7 +371,7 @@ fn a_moved_field_is_seen_by_the_comparison() {
     let p = parse(CORPUS);
     let roots = [known(&p, "Scalars")];
     let dump = p.database.layout_dump(&roots);
-    let edited = dump.replacen("i@", "i@9", 1);
+    let edited = dump.replacen("i@8:", "i@9:", 1);
     assert_ne!(edited, dump, "the edit applied");
     match loft::database::LayoutDesc::from_dump(&edited) {
         Ok(back) => assert_ne!(
@@ -389,33 +389,14 @@ fn a_moved_field_is_seen_by_the_comparison() {
 
 /// Step 0 over every program: each program's layout reads back from its own dump, and the
 /// facts the dump does not carry are counted per kind.  A program whose dump does not read
-/// back, or reads back as a different description, fails here with its name.
-#[test]
-fn every_corpus_layout_reads_back_from_its_dump() {
-    common::on_cli_stack(every_corpus_layout_body);
-}
-
-fn every_corpus_layout_body() {
-    let (data, db) = cached_default();
-    let mut scripts: Vec<std::path::PathBuf> = loft::file_access::read_dir("tests/scripts")
-        .expect("tests/scripts")
-        .into_iter()
-        .map(|e| e.os_spelling())
-        .filter(|p| loft::file_access::has_extension(p, "loft"))
-        .collect();
-    scripts.sort();
-    scripts.extend(common::corpus::suite_programs());
-    let (mut checked, mut with_types) = (0usize, 0usize);
+/// back, or reads back as a different description, fails here with its name; so does one that
+/// does not parse and declares no `@EXPECT_ERROR`, since its layout goes unchecked.
+fn corpus_layouts_read_back(part: usize, parts: usize) {
+    let mut sweep = common::corpus::Sweep::new(part, parts, cached_default());
+    let mut with_types = 0usize;
     let (mut lost_null, mut lost_target, mut lost_group, mut lost_linked) = (0, 0, 0, 0);
     let mut failures: Vec<String> = Vec::new();
-    for script in &scripts {
-        let mut p = Parser::new();
-        p.data = data.clone();
-        p.database = db.clone();
-        if !p.parse(&script.to_string_lossy(), false) {
-            continue;
-        }
-        checked += 1;
+    while let Some((script, p)) = sweep.next_program() {
         let roots = loft::layout_schema::program_roots(&p.data);
         if roots.is_empty() {
             continue;
@@ -487,14 +468,12 @@ fn every_corpus_layout_body() {
         }));
     }
     eprintln!(
-        "@PLN196 step 0: {checked} programs parsed, {with_types} with types; the dump drops \
-         nullability in {lost_null}, a reference's target in {lost_target}, an index group in \
-         {lost_group}, a hash element's linkedness in {lost_linked}"
+        "@PLN196 step 0, part {part}: {} programs parsed, {with_types} with types, {} refused as \
+         they declare; the dump drops nullability in {lost_null}, a reference's target in \
+         {lost_target}, an index group in {lost_group}, a hash element's linkedness in {lost_linked}",
+        sweep.checked, sweep.refused
     );
-    assert!(
-        checked > 100,
-        "expected many programs to parse, got {checked}"
-    );
+    sweep.finish();
     assert!(
         failures.is_empty(),
         "{} program layouts do not read back from their dump:\n{}",
@@ -502,6 +481,13 @@ fn every_corpus_layout_body() {
         failures.join("\n")
     );
 }
+
+common::corpus::corpus_parts!(LAYOUT_PARTS, corpus_layouts_read_back:
+    every_corpus_layout_reads_back_from_its_dump_0 = 0,
+    every_corpus_layout_reads_back_from_its_dump_1 = 1,
+    every_corpus_layout_reads_back_from_its_dump_2 = 2,
+    every_corpus_layout_reads_back_from_its_dump_3 = 3,
+);
 
 // ── loft#2096: a variant type's disambiguated name is part of the identity ──────
 

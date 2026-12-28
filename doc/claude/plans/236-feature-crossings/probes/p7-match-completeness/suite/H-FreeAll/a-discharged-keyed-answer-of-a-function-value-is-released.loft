@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-H-FreeAll — `f(1)!`, with `f` a function value that answers a `hash<K[id]>?`: the discharge
+// hands on the call's store, and nothing released it.  It is released as `f(1)` read inline is,
+// and not where the function answers its argument.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_STRICT_STORES=1.
+
+struct K { id: integer, t: text }
+
+struct F { g: fn(integer) -> hash<K[id]>? }
+
+struct R { h: hash<K[id]> }
+
+fn mk(n: integer) -> hash<K[id]> { [K { id: n, t: "k{n}" }] }
+
+fn may(n: integer) -> hash<K[id]>? { if n == 9 { return null; } [K { id: n, t: "k{n}" }] }
+
+fn through(f: fn(hash<K[id]>) -> hash<K[id]>?, k: hash<K[id]>) -> integer { len(f(k)!) }
+
+fn answer(f: fn(integer) -> hash<K[id]>?) -> hash<K[id]> { f(1)! }
+
+#test
+fn test_bound_and_read() {
+  f = may;
+  x = f(1)!;
+  x += [K { id: 7, t: "z" }];
+  x = f(2)!;
+  assert("{x} {len(f(3)!)} {f(4)![4]?.t}" == "[{{id:2,t:\"k2\"}}] 1 k4", "{x}");
+  r = R { h: f(1)! };
+  r.h = f(5)!;
+  assert("{r.h}" == "[{{id:5,t:\"k5\"}}]", "{r}");
+}
+
+#test
+fn test_an_exit_in_a_loop() {
+  f = fn(i: integer) -> hash<K[id]>? { may(i) };
+  got = "";
+  for i in 7..12 {
+    x = f(i) ?? continue;
+    got += "{i}{len(x)} ";
+  }
+  assert(got == "71 81 101 111 ", got);
+}
+
+#test
+fn test_a_function_that_answers_its_argument() {
+  k = mk(3);
+  same = fn(p: hash<K[id]>) -> hash<K[id]>? { p };
+  fresh = fn(p: hash<K[id]>) -> hash<K[id]>? { may(len(p)) };
+  assert("{through(same, k)} {through(fresh, k)} {k}" == "1 1 [{{id:3,t:\"k3\"}}]", "{k}");
+  x = same(k)!;
+  x += [K { id: 9, t: "n" }];
+  assert("{len(x)} {len(k)}" == "2 1", "{x} {k}");
+}
+
+#test
+fn test_a_function_that_answers_a_capture() {
+  k = mk(4);
+  f = fn(i: integer) -> hash<K[id]>? { if i > 1 { null } else { k } };
+  x = f(1)!;
+  x += [K { id: 9, t: "n" }];
+  assert("{len(x)} {len(f(0)!)} {len(k)}" == "2 1 1", "{x} {k}");
+}
+
+#test
+fn test_a_function_read_off_a_place() {
+  fs = [may, may];
+  o = F { g: may };
+  x = fs[1](2)!;
+  y = o.g(3)!;
+  assert("{x[2]?.t} {y[3]?.t} {len(fs[0](1)!)}" == "k2 k3 1", "{x} {y}");
+}
+
+#test
+fn test_answered_on() {
+  x = answer(may);
+  x += [K { id: 7, t: "z" }];
+  assert(len(x) == 2, "{x}");
+}

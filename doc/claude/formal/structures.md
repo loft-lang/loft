@@ -157,8 +157,8 @@ it may place blocks differently, but it must write each kind of block the same w
                 <facts>
               hash is FNV-1a 64 over the dump's bytes.  The dump opens with an @endian line and
               lists every type the root reaches, one line each, sorted by name (layout.md's
-              identity).  The facts (a type's `linked`, a field's `nullable`, `target=`,
-              `group=`) are carried for the reader and are not part of the identity.  A sidecar
+              identity).  The facts (a type's `linked`, a field's `nullable`, `elements=`,
+              `target=`, `group=`) are carried for the reader and are not part of the identity.  A sidecar
               with none of root, slot, version and facts is written in the v1 form: the same
               text without those lines and without the facts fence.  A project baseline adds a
               --sources-- section after the facts (layout.md L-Upgrade-Source).  v3 says the
@@ -178,7 +178,9 @@ it may place blocks differently, but it must write each kind of block the same w
   (S-Gate)    a reader compares an image's sidecar with its own identity before it reads one
               byte under it:
                 - equal hash and dump, or equal after reading its older tokens as its own
-                  (S-Format) — the bytes are read as written;
+                  (S-Format) — the bytes are read as written, unless a field or the elements
+                  of one lost their `?` (layout.md L-Upgrade-Null): a loader of the whole
+                  image converts, a paged one gives each entry it copies its defaults;
                 - a release below the reader's floor — refused (layout.md L-Release);
                 - a different identity — converted by a loader that reads the whole image
                   (the upgrade, layout.md) and refused by a paged one; never read raw;
@@ -195,7 +197,8 @@ it may place blocks differently, but it must write each kind of block the same w
   (S-Sound)   ONE walk says whether the numbers INSIDE a store hold, followed from a value
               under its type, each checked before it is followed:
                 - a record number names a block of the chain that is claimed and STARTS there
-                  (0 names none; a text's number above 2^31 − 1 is null);
+                  (0 names none; a text's number above 2^31 − 1 is null, as is a collection's
+                  2^32 − 1);
                 - a vector's, a sorted's or an array's length times its element size, a text's
                   length, a child record's and a table's size lie inside the block that holds
                   them;
@@ -217,26 +220,38 @@ it may place blocks differently, but it must write each kind of block the same w
                   holds an element.  The keys are not compared;
                 - a hash's table (S-Hash) has the LAYOUT every insert follows: its stride is
                   the element's (0 only on an arena table that borrows); an inline table's
-                  slots and entries lie inside its record (S-Inline); no more slots are in use
-                  than its counts say (an inline table's tombstones included), and the counts
+                  slots and entries lie inside its record (S-Inline); an inline table
+                  has exactly as many slots in use as its counts say, tombstones included, and
+                  any other no more than that, so no entry goes unwalked; the counts
                   are no more than its slots — an inline table's no more than its entry area's
-                  places, each number named once and the next one to hand out one past them; an arena (S-Arena) has a chunk record of at
+                  places, each number named once, none past the count and the next one to hand
+                  out one past them; an arena (S-Arena) has a chunk record of at
                   least its chunk's size for every index below its cursor and names no record
                   twice; each slot names an index below the cursor, once, or a record that
                   holds an element; the free list runs through indices below the cursor that
                   no slot names, each once.  The digests are not checked;
-                - a stored reference into its own store names a record of it and a byte
-                  inside that record from which a whole value of its target type lies inside
-                  the record, and the walk follows that place AS its target type — the bytes
-                  there may also be another value's (a vector's numbers), and only this walk
-                  makes a read through the reference safe.  Each place is walked once per
-                  type, after the value that names it, so references that form a ring or a
-                  long chain end the walk.  An image not yet adopted still carries the slot it
-                  was written from, which the walk reads as "this store"; a reference into any
+                - in an image, a record has ONE holder: a text, a vector's body, a table with
+                  its directory and chunks, a tree and a child record are each named by one
+                  slot.  An element that is a record of its own may be named once by each
+                  collection of one linked group (Col-Group) of one struct value, and is
+                  walked once; an image under another layout, which may predate the record
+                  of its groups, by each collection of one struct value over its type, since
+                  the conversion files each collection's own copy.  A ring of records and a
+                  record read as two types are both refused by this;
+                - in an image, a stored reference names the start of a record held as a value
+                  of its target type.  An image not yet adopted still carries the slot it was
+                  written from, which the walk reads as "this store"; a reference into any
                   other store is not part of the file;
-                - a path from the root enters no more records than the store has words: one that
-                  does enters a record twice, and is records that name each other.  No nest is
-                  refused for its depth.
+                - in a value in use, which store_verify asks about, a stored reference into its
+                  own store may also name a place inside a value: a byte of a record from
+                  which a whole value of the target type lies inside the record.  The walk
+                  follows it AS that type, each place once per type, after the value that
+                  names it, so references that form a ring end the walk.  One to a REMOVED record
+                  reads null (H-Removed) and holds, and a save writes it as null; an image has
+                  no removed records (S-Side), those of the value it is loaded into included;
+                - a path from the root of a value in use enters no more records than the store
+                  has words: one that does enters a record twice, and is records that name
+                  each other.  No nest is refused for its depth.
               It reads struct fields, enum values, texts, vectors, sorted vectors, child
               records, a hash's table and entries, an array's and an ordered's elements, an
               index's nodes and records, a spatial's and a trie's nodes and records, and a
@@ -245,7 +260,12 @@ it may place blocks differently, but it must write each kind of block the same w
               the image before anything else reads it, refusing (S-Gate's answer) when it
               fails; the store upgrade runs it on an image written under another layout
               UNDER THAT LAYOUT (the old types made rows for the walk), before the
-              conversion follows a number of it.  The lazy and paged loaders (store_bind_lazy, store_load_key and the
+              conversion follows a number of it.  That layout comes with the image, so it is
+              held to itself first: a field and a variant lie inside their type, no type holds
+              itself inline, and the root, a field's type and an element's type take room;
+              one that does not is refused.  An element's size bounds how many of them the
+              file can hold.  Size 0 is sound for a variant without fields, whose room and
+              tag are its enum's, and for a type nothing holds (a type variable).  The lazy and paged loaders (store_bind_lazy, store_load_key and the
               other key, prefix, box and range loaders) copy each entry into the program's
               own store: a text or vector they bring in whose length claims more than its
               record holds is not copied, and the copy is a record claimed for its length
@@ -336,8 +356,8 @@ from elsewhere refuses on it.
   (S-Inline)  an INLINE table (Col-Inline) holds its entries in its own record: slot i is 8
               bytes, an insertion number n at +0 (0 empty, 0xFFFFFFFF removed) and the tag at
               +4, and entry n lies at 32 + count·8 + (n − 1)·stride, in an entry area of
-              ⌈count / 2⌉ places — the entries a table holds, live and removed, before it is
-              rebuilt.  Its count is the largest power of two whose slots and entry area the
+              ⌈count / 2⌉ places — the most a table holds, live and removed together, before
+              it is rebuilt.  Its count is the largest power of two whose slots and entry area the
               record holds.  The numbers handed out are 1 … live + removed, each once; a rebuild
               renumbers the live entries 1 … live in their order.  A walk yields entries in
               insertion order; a removal leaves its tombstone, and its entry's place, until the
@@ -443,7 +463,11 @@ image writer may lay them out again for locality without any reader noticing.
                  in the bytes it read.  It never walks the whole image, so each value it copies
                  out is held to S-Sound's checks for that value: a text or a vector whose length
                  runs past its record, a text whose bytes are not UTF-8, and an enum byte that
-                 names no variant, read as absent.
+                 names no variant, read as absent.  What one entry copies takes no more
+                 than the image holds — a record has one holder, so no sound entry is larger
+                 than its file — and what would pass that reads as absent.  A type that holds
+                 itself is not served by the entry: its nest has no bound.  A trie's or a spatial's entry whose record
+                 has less room than its element takes is not an entry.
   (S-Paged-Same) a paged lookup answers, for every key, the record a whole-image load of the
                  same image answers for that key, with the same field values — the storage-
                  independence half of Col-Axis.  Each key field is decoded by the reader of its
@@ -518,7 +542,8 @@ computes differently from the resident store becomes a lookup that silently answ
 - **`S-Sound`** — `tests/store_image_sound.rs`: one number changed per copy of an image (a
   vector's length and record, a text's length, record and bytes, the same inside a vector's
   element), each refused by `store_load` (and the empty value it leaves verifies), on the
-  interpreter and on the C build, beside the image and a plain copy.
+  interpreter and on the C build, beside the image and a plain copy;
+  `a_record_two_values_hold_refuses_the_load` for the one holder of a record.
 - **`S-Guard`** — `tests/store_image_guard.rs`: each backend writes (no guard), each reads
   with `store_load` — a value changed under a guard, and a guard naming another image or
   sidecar, are read with a warning; the changed image without its guard loads, as do a store with no guard and one whose guard

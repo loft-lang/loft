@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Render`: a JSON tree written as text parses back to a tree that writes the same text:
+// an object holding a text with an escaped quote, line end and tab, an array, a boolean, a whole
+// number and a null.
+//
+// CHANNEL: the assertions and the leak gate.
+#test
+fn test_there_and_back() {
+  source = "{{\"t\":\"a\\\"b\\nc\\td\",\"l\":[1,2,3],\"b\":true,\"n\":42,\"z\":null}}";
+  tree = json_parse(source);
+  once = tree.to_json();
+  assert(once == source, "written: {once}");
+  assert(json_parse(once).to_json() == once, "written again: {json_parse(once).to_json()}");
+}

@@ -70,7 +70,9 @@ pub fn vars(e: el::El, vars: el_vars::Vars, at: integer) {
   }
   f = el_vars::stored(vars);
   now: vector<text> = [for v in f.variables { report::type_show_in(e.b, f, v.type_def[0] ?? ir::TyVoid) }];
-  p = el::pos_at(e, at);
+  // (The one statement of a collected chain's comprehension stands at 1:50 of the text Rust
+  // parses for it, `@FR-I-Map`.)
+  p = if e.chain_collecting { ir::Position { file: el::pos_at(e, at).file, line: 1, pos: 50 } } else { el::pos_at(e, at) };
   head = "state {if e.first_pass { 1 } else { 2 }} {p.line}:{p.pos} var {el::def(e, e.context).name}";
   key = "{e.context}/{if e.first_pass { 1 } else { 2 }}";
   seen = e.trace_vars[key];

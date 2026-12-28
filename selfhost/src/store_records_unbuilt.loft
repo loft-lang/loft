@@ -15,12 +15,10 @@
 // Part of the scope and dependency/lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use own;
 use binds;
 use scope_fn;
-use ir_buffer_guards;
-use opt_names;
-use opt_vr_layout;
 use store_records_types::*;
 use store_records_state::*;
 
@@ -59,7 +57,7 @@ pub fn hooked_buffer(b: ir::Bundle, d_nr: integer) -> integer {
         return -1;
       }
       heap = own::heap_def_nr(tp);
-      if heap == null || opt_names::drop_cascade_nr(b, heap!) == opt_names::NONE {
+      if heap == null || type_hooks::drop_cascade_nr(b, heap!) == type_hooks::NONE {
         return -1;
       }
       return vr#index;
@@ -159,7 +157,7 @@ pub fn hook_on_unbuilt(r: Run, d: integer, v: integer, unless: vector<integer>, 
 pub fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
   def = own::heap_def_nr(tp);
   if def != null {
-    return opt_names::drop_cascade_nr(b, def!);
+    return type_hooks::drop_cascade_nr(b, def!);
   }
   match binds::base(tp) {
     TyVector { inner, dep: _ } => {
@@ -168,15 +166,15 @@ pub fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
         if d.def_type == 6 {
           match d.returned[0] ?? ir::TyVoid {
             TyVector { inner: di, dep: _ } => if scope_fn::without_deps(di) == want {
-              return opt_names::drop_cascade_nr(b, d#index);
+              return type_hooks::drop_cascade_nr(b, d#index);
             },
             _ => {}
           }
         }
       }
-      opt_names::NONE
+      type_hooks::NONE
     },
-    _ => opt_names::NONE,
+    _ => type_hooks::NONE,
   }
 }
 
@@ -190,10 +188,82 @@ pub fn is_guarded_hook(r: Run, cond: ir::Node, hook: ir::Node, other: ir::Node) 
     _ => null
   };
   run_on = match binds::unspan_node(hook) {
-    NdCall { def_nr, args } => if opt_vr_layout::is_drop_function(r.b.data.definitions[def_nr]!) { first_var(args, 0) } else { null },
+    NdCall { def_nr, args } => if type_hooks::is_drop_function(r.b.data.definitions[def_nr]!) { first_var(args, 0) } else { null },
     _ => null
   };
   tested != null && run_on != null && tested! == run_on!
+}
+
+// `@FR-H-Drop` (loft#3053) — a `par` loop's row that owns its value is released at the end of its
+// round, or hands the release on.  One the body only reads, on every path, loses its hook: the queue
+// frees the row's store bare.  `LOFT_RECORDS_NO_PAR_ROW_OWED=1` turns it off.
+pub fn par_rows_unhooked(r: Run, body: ir::Node) {
+  if !elements_owed_on(r.b) || env_on("LOFT_RECORDS_NO_PAR_ROW_OWED") {
+    return;
+  }
+  rows: vector<integer> = [];
+  droppable_par_rows(r, body, scope_fn::def_nr(r.b, "n_parallel_buf_get_ref"), rows);
+  if len(rows) == 0 {
+    return;
+  }
+  released: vector<integer> = [];
+  released_or_handed_on(r, body, released);
+  for v in rows {
+    if !scope_fn::has(released, v) {
+      add_finding(r, "hook-lost", UMAX, "`{var_name(r, v)}`, a row of a `par` loop, is only read: its drop hook never runs, for the loop's end frees the row and runs none");
+    }
+  }
+}
+
+// The variables bound to a row of a `par` loop that owns its rows and whose type runs a hook.
+fn droppable_par_rows(r: Run, n: ir::Node, row: integer, rows: vector<integer>) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  match scope_fn::unspan(n) {
+    NdSet { var: v, inner } => {
+      if scope_fn::owns_par_row(f, v, inner, row) && release_cascade_nr(r.b, scope_fn::tp(f, v)) != type_hooks::NONE && !scope_fn::has(rows, v) {
+        rows += [v];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    droppable_par_rows(r, c, row, rows);
+  }
+}
+
+// The locals whose hook `n` runs, or whose value it hands on: a copy, an append, a store into a slot,
+// or the local itself as a value (a bind, an answer).  A local handed to any other call is read there
+// and stays its holder's.
+fn released_or_handed_on(r: Run, n: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => {
+      if !scope_fn::has(out, v) {
+        out += [v];
+      }
+    },
+    NdCall { def_nr, args } => {
+      nm = r.b.data.definitions[def_nr]!.name;
+      moves = if nm == "OpCopyRecord" || nm == "OpCoroutineAdopt" || type_hooks::is_drop_function(r.b.data.definitions[def_nr]!) {
+        0
+      } else if nm == "OpAppendVector" || nm == "OpAdoptVector" {
+        1
+      } else if nm == "OpSetDbRef" {
+        2
+      } else {
+        -1
+      };
+      for a in args {
+        if a#index == moves || !(scope_fn::unspan(a) is NdVar) {
+          released_or_handed_on(r, a, out);
+        }
+      }
+    },
+    _ => {
+      for c in scope_fn::children(n) {
+        released_or_handed_on(r, c, out);
+      }
+    }
+  }
 }
 
 fn elements_owed_on(b: ir::Bundle) -> boolean {
@@ -232,7 +302,7 @@ pub fn buffer_refilled(r: Run, d: integer, args: vector<ir::Node>, answer: vecto
     return;
   }
   tp = def.attributes[a!]!.typedef[0] ?? ir::TyVoid;
-  if !(binds::base(tp) is TyVector) || release_cascade_nr(r.b, tp) == opt_names::NONE {
+  if !(binds::base(tp) is TyVector) || release_cascade_nr(r.b, tp) == type_hooks::NONE {
     return;
   }
   b = first_var(args, a!);
@@ -248,6 +318,130 @@ pub fn buffer_refilled(r: Run, d: integer, args: vector<ir::Node>, answer: vecto
     }
     st.owed = iset_add(st.owed, k);
   }
+}
+
+// `@FR-L-CapOne` — `OpSetDbRef(record, off, q)` into a slot the record's cascade frees: the record
+// takes over the store `q` names, and runs the hooks of `q`'s type.  Where the store was made for a
+// value `q` is a place in, the hooks outside `q` never run (loft#3007), and where another slot of the
+// build took the same store, the cascade frees it twice.
+pub fn place_taken(r: Run, args: vector<ir::Node>, held: vector<Pt>) {
+  if env_on("LOFT_RECORDS_NO_PLACE_TAKEN") || len(held) != 1 || held[0]!.kind != PT_STORE {
+    return;
+  }
+  k = held[0]!.sk;
+  w = first_var(args, 0) ?? -1;
+  q = first_var(args, 2) ?? -1;
+  at = const_offset(args, 1) ?? -1;
+  if w < 0 || q < 0 || at < 0 || !is_closure_record(r, w) {
+    return;
+  }
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  if q >= len(vars) {
+    return;
+  }
+  place = record_type_of(vars[q]!.type_def[0] ?? ir::TyVoid);
+  if place < 0 {
+    return;
+  }
+  record = record_type_of(vars[w]!.type_def[0] ?? ir::TyVoid);
+  if record < 0 {
+    return;
+  }
+  frees = iset_has(type_cascade_frees(r, record), at);
+  // `@FR-L-CapFields` — each closure field of a struct has its own record, which ends when the
+  // field takes another closure: a store it releases is held by no other field.
+  for x in r.hosted_in {
+    if x.record == w {
+      shared = len([for t in r.fields_took if t.h == x.h && t.slot != x.slot && t.sk == k && (t.ends || frees) { 1 }]) > 0;
+      r.fields_took += [FieldTook { h: x.h, slot: x.slot, sk: k, ends: frees }];
+      if shared {
+        both = "the closures in two fields of `{var_name(r, x.h)}` hold one store, and the closure in one releases it while the other may still read it";
+        // The struct may leave with both: the read is then the caller's.
+        r.caller_contract_found += [Finding { kind: "use-after-end", site: skey_site(k), detail: both, line: r.line }];
+        add_finding(r, "use-after-end", skey_site(k), both);
+      }
+      break;
+    }
+  }
+  if !frees {
+    return;
+  }
+  // One build writes its slots in order, each once.
+  if r.taken_by != w || (len(r.taken) > 0 && r.taken[len(r.taken) - 1]!.off >= at) {
+    r.taken_by = w;
+    r.taken = [];
+  }
+  first = -1;
+  for t in r.taken {
+    if t.sk == k && first < 0 {
+      first = t.off;
+    }
+  }
+  r.taken += [TakenSlot { off: at, sk: k }];
+  if first >= 0 {
+    detail = "the record `{var_name(r, w)}` takes one store over in two of its capture slots (offsets {first} and {at}), and releases it through each";
+    // The release may be the caller's, where the closure leaves: no graph of this function follows
+    // it.
+    r.caller_contract_found += [Finding { kind: "double-end", site: skey_site(k), detail: detail, line: r.line }];
+    add_finding(r, "double-end", skey_site(k), detail);
+  }
+  if !any_drop_hook_of(r.b) {
+    return;
+  }
+  site = skey_site(k);
+  if site < 0 || site >= len(r.sites) {
+    return;
+  }
+  made: vector<integer> = [];
+  for h in r.sites[site]!.holders {
+    if h >= 0 && h < len(vars) {
+      tp = vars[h]!.type_def[0] ?? ir::TyVoid;
+      d = record_type_of(tp);
+      // @FR-O-Proxy asks oracle — which holder is the value and not a place in it.
+      if d >= 0 && len(own::depend_of(tp)) == 0 {
+        made = iset_add(made, d);
+      }
+    }
+  }
+  if len(made) == 1 && has_hook_outside(r.b, made[0]!, place) {
+    add_finding(r, "hook-lost", site, "the record `{var_name(r, w)}` releases a value through its capture `{var_name(r, q)}`, a place in it: the drop hooks outside `{var_name(r, q)}` never run");
+  }
+}
+
+// The definition a record type names; -1 for any other type.
+fn record_type_of(t: ir::TypeT) -> integer {
+  match binds::base(t) {
+    TyReference { n, dep: _ } => n,
+    _ => -1
+  }
+}
+
+// Does a value of type `d` have a drop hook that releasing the `place` in it does not run?
+fn has_hook_outside(b: ir::Bundle, d: integer, place: integer) -> boolean {
+  at = d;
+  seen: vector<integer> = [];
+  #ends "each type is entered once: seen marks it"
+  while at != place && !iset_has(seen, at) {
+    seen = iset_add(seen, at);
+    if type_hooks::drop_hook_nr(b, at) != type_hooks::NONE {
+      return true;
+    }
+    hooked: vector<integer> = [];
+    for a in b.data.definitions[at]!.attributes {
+      tp = a.typedef[0] ?? ir::TyVoid;
+      if type_hooks::owns_droppable(b, tp) {
+        hooked += [record_type_of(tp)];
+      }
+    }
+    if len(hooked) == 0 {
+      return false;
+    }
+    if len(hooked) > 1 || hooked[0]! < 0 {
+      return true;
+    }
+    at = hooked[0]!;
+  }
+  false
 }
 
 // Is store `k` live with a value no hook has run on and nothing took?
@@ -273,7 +467,7 @@ pub fn record_emptied(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     TyEnum { n, is_ref, dep: _ } => if is_ref { n } else { -1 },
     _ => -1
   };
-  if record < 0 || release_cascade_nr(r.b, tp) == opt_names::NONE || ir::def_label(r.b.data.definitions[record]!).starts_with("__closure_") {
+  if record < 0 || release_cascade_nr(r.b, tp) == type_hooks::NONE || ir::def_label(r.b.data.definitions[record]!).starts_with("__closure_") {
     return;
   }
   for p in st.placed {
@@ -286,6 +480,51 @@ pub fn record_emptied(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       add_finding(r, "hook-lost", UMAX, "`{var_name(r, x!)}` is emptied for its next value while it holds one whose drop hook has not run: it never runs");
       return;
     }
+  }
+}
+
+// `@FR-H-Drop` — a whole record written over the one a `&` variable names (`OpCopyRecord(v, q)`)
+// replaces a value its owner still held: the old one is copied out first (`OpCopyRecord(q, __disp_N)`),
+// for its hook, or the hook never runs (loft#3004).  A variable that names nothing has nothing to set
+// aside, so one path that does is enough.  `LOFT_RECORDS_NO_WRITTEN_OVER=1` turns it off.
+pub fn written_over(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  if !elements_owed_on(r.b) || type_hooks::is_drop_function(r.b.data.definitions[r.d_nr]!) {
+    return;
+  }
+  from = if len(args) > 0 { link_var(r, args[0]!) } else { -1 };
+  if from >= 0 && (d == r.ops.copy_record || type_hooks::is_drop_function(r.b.data.definitions[d]!)) {
+    st.set_aside = iset_add(st.set_aside, from);
+  }
+  if d != r.ops.copy_record || len(args) < 2 {
+    return;
+  }
+  q = link_var(r, args[1]!);
+  if q < 0 {
+    return;
+  }
+  aside = iset_has(st.set_aside, q);
+  st.set_aside = iset_rem(st.set_aside, q);
+  nothing_there = iset_has(st.installed, q);
+  st.installed = iset_rem(st.installed, q);
+  if aside || nothing_there || from == q || env_on("LOFT_RECORDS_NO_WRITTEN_OVER") {
+    return;
+  }
+  match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
+    TyRefVar { inner } => {
+      record = match binds::base(inner) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
+      if record && release_cascade_nr(r.b, inner) != type_hooks::NONE {
+        add_finding(r, "hook-lost", UMAX, "a value is written over the one `{var_name(r, q)}` names, which was not set aside: the drop hook of the one it replaces never runs");
+      }
+    },
+    _ => {}
+  }
+}
+
+// The local `n` reads whole, where it is a `&` variable; else -1.
+fn link_var(r: Run, n: ir::Node) -> integer {
+  match binds::unspan_node(n) {
+    NdVar { n: q } => if (binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) is TyRefVar) { q } else { -1 },
+    _ => -1
   }
 }
 
@@ -303,7 +542,7 @@ pub fn hooked_vector_buffer(b: ir::Bundle, d_nr: integer) -> integer {
   for vr in def.variables.variables {
     if vr.name == name {
       tp = vr.type_def[0] ?? ir::TyVoid;
-      return if (binds::base(tp) is TyVector) && release_cascade_nr(b, tp) != opt_names::NONE { vr#index } else { -1 };
+      return if (binds::base(tp) is TyVector) && release_cascade_nr(b, tp) != type_hooks::NONE { vr#index } else { -1 };
     }
   }
   -1
@@ -389,7 +628,7 @@ pub fn read_emptied(r: Run, op: ir::Node, next: ir::Node, st: State) {
         for p in pts_inter(known.pts, into) {
           if p.kind != PT_NULL && p.kind != PT_UNKNOWN { shared = true; }
         }
-        if shared && ir_buffer_guards::reads_var(from, known.v) {
+        if shared && scope_fn::names_local(from, known.v) {
           add_finding(r, "read-emptied", UMAX, "`{var_name(r, target)}` is emptied for an answer whose build reads it: it is read empty");
           return;
         }

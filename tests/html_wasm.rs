@@ -558,6 +558,13 @@ const PAGE_FS_SRC: &str = r#"fn main() {
     empty = file("empty.txt");
     empty += "";
     println("empty_is_null={file("empty.txt").content() == null} absent_is_null={file("nope.txt").content() == null}");
+    mkdir("e");
+    println("rmdir={rmdir("e")} left={is_dir("e")} full={rmdir("d")} none={rmdir("nodir")}");
+    println("orphan={mkdir("no/parent")} deldir={delete("d")} dirmove={move("d", "empty.txt", over: true)}");
+    n = file("new.bin");
+    n += "new";
+    println("kept={move("new.bin", "blob.bin")} over={move("new.bin", "blob.bin", over: true)}");
+    println("self={move("blob.bin", "blob.bin", over: true)} now={file("blob.bin").content() ?? "<null>"}");
 }
 "#;
 const PAGE_FS_WANT: &[&str] = &[
@@ -566,6 +573,10 @@ const PAGE_FS_WANT: &[&str] = &[
     r#"dir=true list=["inner.txt"]"#,
     "gone=false still=true",
     "empty_is_null=false absent_is_null=true",
+    "rmdir=Ok left=false full=NotEmpty none=NotFound",
+    "orphan=NotFound deldir=IsDirectory dirmove=Other",
+    "kept=Other over=Ok",
+    "self=Ok now=new",
 ];
 
 /// The page filesystem's per-path cursor, and the lines it prints (loft#851).
@@ -848,7 +859,7 @@ fn parallel_html_builds_do_not_cross_contaminate() {
 // ── WASM library CI gate ─────────────────────────────────────────────────────
 //
 // `tests/wrap.rs::library_suite` (interpreter) and
-// `tests/native.rs::native_library_suite` (native) gate every
+// `tests/native.rs::native_library_suite_N` (native) gate every
 // `lib/<pkg>/tests/*.loft`.  This is the missing third backend: run those
 // package tests through WebAssembly under whatever runtime is available —
 // Node (the browser `feature="wasm"` flavour, via `--html` +
@@ -1052,6 +1063,113 @@ fn wasip2_print_writes_stdout_p268() {
         "expected wasip2 stdout to contain 'p268_ok'.\nout: {out}"
     );
 }
+
+/// `@FR-F-Render-Child` — a typed read on wasm takes a document nested 512 deep, counted as
+/// `json_parse` counts it (every `[` and `{`), and refuses one level more with the defaults and
+/// the error of a refused document.  Lists, objects, both in turn, enum variants, records held
+/// inside one another, and a record of two hundred fields, which is read, copied, rendered and
+/// compared at the bound.
+#[test]
+fn a_typed_read_on_wasm_takes_512_levels_and_refuses_513() {
+    use std::fmt::Write as _;
+    let fields = (0..200).fold(String::new(), |mut all, i| {
+        let kind = ["text", "integer", "float"][i % 3];
+        let _ = write!(all, "f{i}: {kind}, ");
+        all
+    });
+    let source = DEEP_READS.replace("FIELDS", &fields);
+    let read = "list 7 0\nobject 7 false 0\nboth 7 1 0\nvariant 0\nwide 7 1 true true 0\ninline 1 0\nnamed 7 0\ntagged true 0\n";
+    let refused = "list as refused\nobject as refused\nboth as refused\nvariant as refused\n\
+                   wide as refused\ninline as refused\nnamed as refused\ntagged as refused\n";
+    let expected = format!("{read}{refused}");
+    let Some((out, ok)) = run_wasip2_wasm("typed_read_512", &source, &[]) else {
+        return;
+    };
+    assert!(ok, "wasmtime: {out}");
+    assert_eq!(out, expected, "wasmtime");
+    let Some((out, err, ok)) = run_c_html_wasm("typed_read_512_page", &source) else {
+        return;
+    };
+    assert!(ok, "node: {out}\n{err}");
+    assert_eq!(out.trim_end(), expected.trim_end(), "node");
+}
+
+const DEEP_READS: &str = r##"
+struct Item { a: integer, next: Item?, sub: vector<Item> }
+enum Shape { Leaf { n: integer }, Group { n: integer, items: vector<Shape>, inner: Shape? } }
+struct Wide { FIELDS next: Wide?, sub: vector<Wide> }
+struct Outer { a: integer, mid: Mid }
+struct Mid { b: text, inner: Inner }
+struct Inner { sub: vector<Outer> }
+
+fn times(t: text, n: integer) -> text { r = ""; for _ in 0..n { r += t; } r }
+
+fn list(n: integer) -> text { "{{\"x\":" + times("[", n - 1) + times("]", n - 1) + ",\"a\":7}}" }
+fn object(n: integer) -> text { "{{\"a\":7,\"next\":" + times("{{\"next\":", n - 2) + "{{}}" + times("}}", n - 1) }
+fn both(n: integer) -> text {
+  "{{\"a\":7,\"sub\":[" + times("{{\"sub\":[", n / 2 - 1) + (if n % 2 == 1 { "{{}}" } else { "" }) + times("]}}", n / 2)
+}
+fn variant(n: integer) -> text {
+  times("{{\"Group\":{{\"items\":[", n / 3) + (if n % 3 == 0 { "" } else { "{{\"Leaf\":{{\"n\":1}}}}" }) + times("]}}}}", n / 3)
+}
+fn wide(n: integer) -> text {
+  "{{\"f1\":7,\"sub\":[" + times("{{\"f0\":\"t\",\"sub\":[", n / 2 - 1) + (if n % 2 == 1 { "{{}}" } else { "" }) + times("]}}", n / 2)
+}
+// Records held inside one another, the list innermost: a level of each is a level of the document.
+fn inline(n: integer) -> text {
+  times("{{\"mid\":{{\"inner\":{{\"sub\":[", n / 4) + (if n % 4 == 1 { "{{}}" } else { "" }) + times("]}}}}}}", n / 4)
+}
+// A member the type has not, whose value is written with a type's name before each level.
+fn named(n: integer) -> text { "{{zz: " + times("Foo {{ q: ", n - 1) + "1" + times(" }}", n - 1) + ", a: 7}}" }
+// Variants written by name, whose value is read whole before it is placed.
+fn tagged(n: integer) -> text { times("Group {{ items: [", n / 2) + (if n % 2 == 1 { "Leaf {{ n: 1 }}" } else { "" }) + times("]}}", n / 2) }
+fn as_refused(got: text, broken: text, e: vector<text>) -> text {
+  if got == broken && len(e) == 1 && e[0]! == "nested more than 512 deep" { "as refused" } else { "{got} {e}" }
+}
+
+fn main() {
+  a = Item.parse(list(512));
+  println("list {a.a} {len(a#errors)}");
+  b = Item.parse(object(512));
+  println("object {b.a} {b.next == null} {len(b#errors)}");
+  c = Item.parse(both(512));
+  println("both {c.a} {len(c.sub)} {len(c#errors)}");
+  d = Shape.parse(variant(512));
+  println("variant {len(d#errors)}");
+  e = Wide.parse(wide(512));
+  es = len(e#errors);
+  f = e;
+  println("wide {e.f1} {len(e.sub)} {len("{f:j}") > 1000} {f == e} {es}");
+
+  g = Outer.parse(inline(512));
+  println("inline {len(g.mid.inner.sub)} {len(g#errors)}");
+  h = Item.parse(named(512));
+  println("named {h.a} {len(h#errors)}");
+  k = Shape.parse(tagged(512));
+  println("tagged {k is Group} {len(k#errors)}");
+
+  // What a document that is cut short answers.
+  bi = Item.parse("["); bs = Shape.parse("["); bw = Wide.parse("[");
+  broken = "{bi}";
+  a = Item.parse(list(513));
+  println("list {as_refused("{a}", broken, a#errors)}");
+  b = Item.parse(object(513));
+  println("object {as_refused("{b}", broken, b#errors)}");
+  c = Item.parse(both(513));
+  println("both {as_refused("{c}", broken, c#errors)}");
+  d = Shape.parse(variant(513));
+  println("variant {as_refused("{d}", "{bs}", d#errors)}");
+  e = Wide.parse(wide(513));
+  println("wide {as_refused("{e}", "{bw}", e#errors)}");
+  go = Outer.parse("[");
+  g = Outer.parse(inline(513));
+  println("inline {as_refused("{g}", "{go}", g#errors)}");
+  h = Item.parse(named(513));
+  println("named {as_refused("{h}", broken, h#errors)}");
+  k = Shape.parse(tagged(513));
+  println("tagged {as_refused("{k}", "{bs}", k#errors)}");
+}
+"##;
 
 /// #521 regression: #518's native stack-overflow guard wrapped the generated
 /// `main` in a `std::thread::Builder::new().stack_size(..).spawn(..)`.  Thread

@@ -1,0 +1,504 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what `loft build` and a project's `loft check` do, read from `loft.toml`: the targets to make
+// (`[build] default-targets`, `[build.target.<name>]` over the three that need no saying), the asset steps
+// that turn files into files (`[[build.asset]]`, run only when stale) and the declared tests
+// (`[[test]]`, a green run remembered).  What a manifest may say is in
+// `doc/claude/PACKAGES_BUILD.md`.
+//
+// Paths are read from the working directory, the project's own.
+
+use crt;
+use lil_manifest;
+use lil_integrity;
+
+pub enum Shape { Native, Html, Wasi }
+
+// One `[build.target.<name>]` as it is written; "" and [] where it says nothing.
+pub struct Declared {
+  pub name: text,
+  pub shape: text,
+  pub triple: text,
+  pub features: vector<text>,
+  pub rust_targets: vector<text>,
+  pub tools: vector<text>,
+}
+
+pub struct Asset {
+  pub name: text,
+  pub run: text,
+  pub inputs: vector<text>,
+  pub outputs: vector<text>,
+  pub targets: vector<text>,
+  pub lifetime: text,
+}
+
+pub struct Test {
+  pub name: text,
+  pub run: text,
+  pub targets: vector<text>,
+  pub needs: vector<text>,
+  pub inputs: vector<text>,
+}
+
+pub struct Plan {
+  pub default_targets: vector<text>,
+  pub targets: vector<Declared>,
+  pub assets: vector<Asset>,
+  pub tests: vector<Test>,
+}
+
+// A target to make: what is built in, with what the manifest says in place of it.
+pub struct Target {
+  pub shape: Shape,
+  pub triple: text,
+  pub features: vector<text>,
+  // Rustup targets the manifest asks for: read and not looked for, as nothing here is made by Rust.
+  pub rust_targets: vector<text>,
+  // Without one of these the target is made, with less to show.
+  pub tools: vector<text>,
+  // What is wrong with it; "" when it can be made.
+  pub problem: text,
+}
+
+pub enum Staleness { Fresh, Forced, OutputMissing, FirstBuild, InputsChanged, Expired }
+
+pub enum Outcome { Done, Skipped, Failed }
+
+// What a step left behind: the key of its inputs and when it ran, in seconds.
+pub struct Stamp { pub key: text, pub at: integer }
+
+// `[build.target.<name>]` or its `.requires`, and which.
+fn target_of(table: text) -> text {
+  if !table.starts_with("[build.target.") { return ""; }
+  name = table[size("[build.target.")..size(table) - 1];
+  if name.ends_with(".requires") { name[..size(name) - size(".requires")] } else { name }
+}
+
+fn declare(p: Plan, name: text) -> integer {
+  for i in 0..len(p.targets) { if p.targets[i].name == name { return i; } }
+  p.targets += [Declared { name: name, shape: "", triple: "", features: [], rust_targets: [], tools: [] }];
+  len(p.targets) - 1
+}
+
+pub fn read(content: text) -> Plan {
+  p = Plan { default_targets: [], targets: [], assets: [], tests: [] };
+  table = "";
+  for line in lil_manifest::statements(content) {
+    if line.starts_with("[") {
+      table = line;
+      if table == "[[build.asset]]" {
+        p.assets += [Asset { name: "", run: "", inputs: [], outputs: [], targets: [], lifetime: "" }];
+      } else if table == "[[test]]" {
+        p.tests += [Test { name: "", run: "", targets: [], needs: [], inputs: [] }];
+      }
+      continue;
+    }
+    eq = line.find("=") ?? -1;
+    if eq < 1 { continue; }
+    key = line[..eq].trim();
+    raw = line[eq + 1..].trim();
+    one = lil_manifest::quoted_text(raw);
+    if table == "[[build.asset]]" {
+      at = len(p.assets) - 1;
+      if key == "name" { p.assets[at].name = one; }
+      else if key == "run" { p.assets[at].run = one; }
+      else if key == "lifetime" { p.assets[at].lifetime = one; }
+      else if key == "inputs" { p.assets[at].inputs = lil_manifest::strings_of(raw); }
+      else if key == "outputs" { p.assets[at].outputs = lil_manifest::strings_of(raw); }
+      else if key == "targets" { p.assets[at].targets = lil_manifest::strings_of(raw); }
+    } else if table == "[[test]]" {
+      at = len(p.tests) - 1;
+      if key == "name" { p.tests[at].name = one; }
+      else if key == "run" { p.tests[at].run = one; }
+      else if key == "targets" { p.tests[at].targets = lil_manifest::strings_of(raw); }
+      else if key == "needs" { p.tests[at].needs = lil_manifest::strings_of(raw); }
+      else if key == "inputs" { p.tests[at].inputs = lil_manifest::strings_of(raw); }
+    } else if table == "[build]" {
+      if key == "default-targets" { p.default_targets = lil_manifest::strings_of(raw); }
+    } else if target_of(table) != "" {
+      at = declare(p, target_of(table));
+      if table.ends_with(".requires]") {
+        if key == "rust-targets" { p.targets[at].rust_targets = lil_manifest::strings_of(raw); }
+        else if key == "tools" { p.targets[at].tools = lil_manifest::strings_of(raw); }
+      } else if key == "shape" { p.targets[at].shape = one; }
+      else if key == "triple" { p.targets[at].triple = one; }
+      else if key == "features" { p.targets[at].features = lil_manifest::strings_of(raw); }
+    }
+  }
+  p
+}
+
+fn shape_named(name: text) -> Shape? {
+  if name == "native" { Native } else if name == "html" { Html } else if name == "wasi" { Wasi } else { null }
+}
+
+// The target `name`: what the manifest says of it stands over what is built in.
+pub fn target(p: const Plan, name: text) -> Target {
+  own = shape_named(name);
+  t = Target { shape: own ?? Native, triple: "", features: [], rust_targets: [], tools: [], problem: "" };
+  // (A page is made through C and clang; `wasm-opt` is wanted for a program that yields a frame.)
+  if name == "html" { t.triple = "wasm32-unknown-unknown"; t.tools = ["wasm-opt"]; }
+  if name == "wasi" { t.triple = "wasm32-wasip2"; }
+  said = false;
+  for d in p.targets {
+    if d.name != name { continue; }
+    said = true;
+    if d.shape != "" {
+      s = shape_named(d.shape);
+      if s == null {
+        t.problem = "build target `{name}`: unknown shape `{d.shape}` (use native | html | wasi)";
+        return t;
+      }
+      t.shape = s!;
+    }
+    if d.triple != "" { t.triple = d.triple; }
+    if len(d.features) > 0 { t.features = d.features; }
+    if len(d.rust_targets) > 0 { t.rust_targets = d.rust_targets; }
+    if len(d.tools) > 0 { t.tools = d.tools; }
+  }
+  if !said && own == null {
+    t.problem = "unknown build target `{name}` — built-ins are native, html, wasi; declare a custom one under [build.target.{name}]";
+  }
+  t
+}
+
+pub fn default_targets(p: const Plan) -> vector<text> {
+  if len(p.default_targets) > 0 { [for n in p.default_targets { n }] } else { ["native"] }
+}
+
+// The flags that have loft make a target of this shape, and not run it.
+pub fn flags(s: Shape) -> vector<text> {
+  match s { Native => ["--ship", "--out", "dist"], Html => ["--html"], Wasi => ["--native-wasm"] }
+}
+
+fn needed(a: const Asset, names: const vector<text>) -> boolean {
+  for t in a.targets { if names.contains(t) { return true; } }
+  len(a.targets) == 0
+}
+
+// The asset steps a build of `names` takes: those that name none of the targets, and those that name one.
+pub fn assets_for(p: const Plan, names: const vector<text>) -> vector<integer> {
+  [for i in 0..len(p.assets) if needed(p.assets[i]!, names) { i }]
+}
+
+// A span in seconds: a whole number and one unit, `s`, `m` (minutes), `h`, `d`, `w`, `mo` (30 days) or `y`
+// (365); null for anything else.
+pub fn span(t: text) -> integer? {
+  s = t.trim();
+  digits = 0;
+  for c in s { if c < '0' || c > '9' { break; } digits += 1; }
+  if digits == 0 || digits > 12 { return null; }
+  unit = s[digits..].trim();
+  each = if unit == "s" { 1 } else if unit == "m" { 60 } else if unit == "h" { 3600 } else if unit == "d" { 86400 }
+    else if unit == "w" { 604800 } else if unit == "mo" { 2592000 } else if unit == "y" { 31536000 } else { 0 };
+  if each == 0 { return null; }
+  (s[..digits] as integer ?? 0) * each
+}
+
+// Must a step run?  The first reason that holds: asked for, an output that is not there, never run, other
+// inputs than the last time, and older than it may be (`lifetime`, null for no limit).
+pub fn staleness(key: text, last: Stamp?, outputs: boolean, lifetime: integer?, at: integer, force: boolean) -> Staleness {
+  if force { return Forced; }
+  if !outputs { return OutputMissing; }
+  if last == null { return FirstBuild; }
+  if last!.key != key { return InputsChanged; }
+  if lifetime != null && at - last!.at > lifetime! { return Expired; }
+  Fresh
+}
+
+fn reason(s: Staleness) -> text {
+  match s {
+    Fresh => "fresh", Forced => "forced", OutputMissing => "output missing", FirstBuild => "first build",
+    InputsChanged => "inputs changed", Expired => "lifetime expired"
+  }
+}
+
+// Does a name fit one part of a pattern: `*` is any run of characters, `?` one, the rest itself?
+pub fn fits(name: text, pattern: text) -> boolean {
+  n: vector<character> = [for c in name { c }];
+  p: vector<character> = [for c in pattern { c }];
+  at = 0;
+  in_p = 0;
+  // The last `*` seen, and how much of the name it holds so far.
+  star = -1;
+  held = 0;
+  #ends "each step moves on in the name or in the pattern, or gives the last `*` one character more, of which the name has no end of"
+  while at < len(n) {
+    if in_p < len(p) && p[in_p] == '*' {
+      star = in_p;
+      held = at;
+      in_p += 1;
+    } else if in_p < len(p) && (p[in_p] == '?' || p[in_p] == n[at]) {
+      at += 1;
+      in_p += 1;
+    } else if star >= 0 {
+      held += 1;
+      at = held;
+      in_p = star + 1;
+    } else {
+      return false;
+    }
+  }
+  for k in in_p..len(p) { if p[k] != '*' { return false; } }
+  true
+}
+
+fn joined(dir: text, name: text) -> text { if dir == "" { name } else { "{dir}/{name}" } }
+
+fn walk(dir: text, parts: const vector<text>, from: integer, out: &vector<text>) {
+  if from >= len(parts) {
+    if exists(dir) && !is_dir(dir) { out += [dir]; }
+    return;
+  }
+  part = parts[from]!;
+  every = part == "**";
+  // `**` is no directory at all, or any number of them.
+  if every { walk(dir, parts, from + 1, out); }
+  if every || part.contains("*") || part.contains("?") {
+    here = if dir == "" { "." } else { dir };
+    if !is_dir(here) { return; }
+    names = [for f in file(here).files() { f.path.basename() }];
+    for name in names {
+      at = joined(dir, name);
+      if every {
+        if is_dir(at) { walk(at, parts, from, out); }
+      } else if fits(name, part) {
+        walk(at, parts, from + 1, out);
+      }
+    }
+    return;
+  }
+  at = joined(dir, part);
+  if exists(at) { walk(at, parts, from + 1, out); }
+}
+
+// The files below `base` a pattern names, in order and each once: `*` and `?` within one part of the
+// path, `**` for any number of directories.
+pub fn files_named(base: text, pattern: text) -> vector<text> {
+  parts = [for part in pattern.split('/') if part != "" { part }];
+  start = if pattern.starts_with("/") { "/" } else { base };
+  found: vector<text> = [];
+  walk(start, parts, 0, found);
+  found.sort();
+  out: vector<text> = [];
+  for f in found { if len(out) == 0 || out[len(out) - 1] != f { out += [f]; } }
+  out
+}
+
+// (The key of a text.)
+fn key_of(t: text) -> text { lil_integrity::sha256_hex([for i in 0..size(t) { (t.byte_at(i) & 255) as u8 }]) }
+
+fn content_key(path: text) -> text { lil_integrity::sha256_hex(read_bytes(path) ?? []) }
+
+// A key over the files the patterns name: which they are and what is in them.
+pub fn inputs_key(base: text, patterns: const vector<text>) -> text {
+  found: vector<text> = [];
+  for p in patterns { for f in files_named(base, p) { found += [f]; } }
+  found.sort();
+  told = "";
+  last = "";
+  for f in found {
+    if f == last { continue; }
+    last = f;
+    told += "{if base != "" && f.starts_with("{base}/") { f[size(base) + 1..] } else { f }}\n{content_key(f)}\n";
+  }
+  key_of(told)
+}
+
+// The key a green run of a test is kept under: the backend, the script and the files it reads.
+pub fn test_key(base: text, run: text, inputs: const vector<text>, backend: text) -> text {
+  key_of("{backend}\n{content_key(joined(base, run))}\n{inputs_key(base, inputs)}\n")
+}
+
+fn plain(name: text) -> text {
+  out = "";
+  for c in name { out += if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' { "{c}" } else { "_" }; }
+  out
+}
+
+fn stamp_of(path: text) -> Stamp? {
+  lines = (file(path).content() ?? "").split('\n');
+  if len(lines) < 2 { return null; }
+  at = lines[1]! as integer ?? -1;
+  if at < 0 { null } else { Stamp { key: lines[0]!, at: at } }
+}
+
+fn stamp(dir: text, name: text, content: text) {
+  _ = mkdir_all(dir);
+  _ = file("{dir}/{name}.stamp").write(content);
+}
+
+fn seconds() -> integer { now() / 1000 }
+
+fn all_there(paths: const vector<text>) -> boolean {
+  for p in paths { if !exists(p) { return false; } }
+  true
+}
+
+// The command of an asset step: a script of loft's own is run by `tool`, anything else by the shell.
+fn command(run: text, tool: text) -> vector<text> {
+  blank = run.contains(" ") || run.contains("\t");
+  if !blank && run.to_lowercase().ends_with(".loft") { return [tool, run]; }
+  if crt::windows() { ["cmd", "/C", run] } else { ["sh", "-c", run] }
+}
+
+// One asset step, when it is stale.  A step that ends well without its outputs has failed.
+pub fn run_asset(a: const Asset, tool: text, force: boolean) -> Outcome {
+  name = if a.name != "" { a.name } else { "<unnamed>" };
+  if a.run == "" {
+    eprintln("loft build: asset `{name}` has no `run` command — skipping.");
+    return Skipped;
+  }
+  life = if a.lifetime != "" { span(a.lifetime) } else { null };
+  if a.lifetime != "" && life == null {
+    eprintln("loft build: asset `{name}` — bad lifetime `{a.lifetime}` (use e.g. 30d, 4w, 1mo); ignoring TTL.");
+  }
+  last = stamp_of(".loft/build/{plain(name)}.stamp");
+  state = staleness(inputs_key("", a.inputs), last, all_there(a.outputs), life, seconds(), force);
+  if state == Fresh {
+    eprintln("loft build: asset `{name}` up to date — skipping.");
+    return Skipped;
+  }
+  eprintln("loft build: asset `{name}` ({reason(state)}) — running `{a.run}` …");
+  rc = crt::foreground(command(a.run, tool));
+  if rc < 0 {
+    eprintln("loft build: asset `{name}` — could not run `{a.run}`.");
+    return Failed;
+  }
+  if rc != 0 {
+    eprintln("loft build: asset `{name}` FAILED (its `run` command exited non-zero).");
+    return Failed;
+  }
+  if !all_there(a.outputs) {
+    eprintln("loft build: asset `{name}` FAILED — it exited zero but did not produce: {a.outputs.join(", ")}.\n  A `run` script resolves its paths against the SCRIPT, not the project root, so `scripts/pack.loft` writing `assets/x` writes `scripts/assets/x`.  Set LOFT_PATHS=cwd, or write the path the step declares.");
+    return Failed;
+  }
+  // (The step may have written what it reads.)
+  stamp(".loft/build", plain(name), "{inputs_key("", a.inputs)}\n{seconds()}\n");
+  eprintln("loft build: asset `{name}` ✓");
+  Done
+}
+
+fn on_path(tool: text) -> boolean {
+  sep = if crt::windows() { ';' } else { ':' };
+  for dir in (env_variable("PATH") ?? "").split(sep) {
+    if dir == "" { continue; }
+    for ending in (if crt::windows() { ["", ".exe", ".cmd", ".bat"] } else { [""] }) {
+      if exists("{dir}/{tool}{ending}") && !is_dir("{dir}/{tool}{ending}") { return true; }
+    }
+  }
+  false
+}
+
+fn shape_name(t: const Target) -> text {
+  n = match t.shape { Native => "Native", Html => "Html", Wasi => "Wasi" };
+  if t.triple == "" { n } else { "{n} · {t.triple}" }
+}
+
+// `loft build`: the asset steps the targets need, then each target, made by `tool` itself.  Everything is
+// tried, so one run shows every problem.
+pub fn build(p: const Plan, asked: const vector<text>, entry: text, tool: text, force: boolean, install: boolean) -> boolean {
+  names = if len(asked) > 0 { [for n in asked { n }] } else { default_targets(p) };
+  eprintln("loft build: {entry} → target(s): {names.join(", ")}");
+  ok = true;
+  for i in assets_for(p, names) { if run_asset(p.assets[i]!, tool, force) == Failed { ok = false; } }
+  for name in names {
+    t = target(p, name);
+    if t.problem != "" {
+      eprintln("loft build: {t.problem}");
+      ok = false;
+      continue;
+    }
+    absent = [for w in t.tools if !on_path(w) { w }];
+    if len(absent) > 0 {
+      eprintln("loft build: target `{name}` — optional tool(s) not on PATH: {absent.join(", ")} (building anyway; some output may be degraded).");
+    }
+    eprintln("loft build: building `{name}` ({shape_name(t)}) …");
+    words = [tool] + flags(t.shape);
+    if install && t.shape == Native { words += ["--install-libs"]; }
+    rc = crt::foreground(words + [entry]);
+    if rc == 0 {
+      eprintln("loft build: `{name}` ✓");
+    } else {
+      eprintln(if rc < 0 { "loft build: could not launch the compiler for `{name}`" } else { "loft build: target `{name}` FAILED (see errors above)." });
+      ok = false;
+    }
+  }
+  ok
+}
+
+// What a test needs and is not there: the outputs of an asset step, or a step nobody declared.
+pub fn unmet(p: const Plan, t: const Test) -> vector<text> {
+  out: vector<text> = [];
+  for need in t.needs {
+    known = false;
+    for a in p.assets {
+      if a.name != need { continue; }
+      known = true;
+      if !all_there(a.outputs) { for o in a.outputs { out += [o]; } }
+      break;
+    }
+    if !known { out += ["{need} (unknown asset)"]; }
+  }
+  out
+}
+
+// How a declared test is run for `backend`: the flags to give, or null where nothing runs it unseen.
+pub fn runner(backend: text) -> vector<text>? {
+  if backend == "" || backend == "interpret" || backend == "interpreter" { [] } else if backend == "native" { ["--native"] } else { null }
+}
+
+pub fn run_test(p: const Plan, t: const Test, tool: text, force: boolean) -> Outcome {
+  name = if t.name != "" { t.name } else { "<unnamed>" };
+  if t.run == "" {
+    eprintln("loft check: test `{name}` has no `run` script — skipping.");
+    return Skipped;
+  }
+  missing = unmet(p, t);
+  if len(missing) > 0 {
+    eprintln("loft check: test `{name}` blocked — needed asset output(s) not built: {missing.join(", ")}.");
+    return Failed;
+  }
+  got: Outcome = Skipped;
+  for backend in (if len(t.targets) > 0 { t.targets } else { ["interpret"] }) {
+    flags_of = runner(backend);
+    if flags_of == null {
+      eprintln("loft check: test `{name}` [{backend}] — no headless runner for target `{backend}` yet; skipped (use interpret / native).");
+      continue;
+    }
+    if got == Skipped { got = Done; }
+    key = test_key("", t.run, t.inputs, backend);
+    kept = "{plain(name)}__{plain(backend)}";
+    if !force && (file(".loft/test/{kept}.stamp").content() ?? "").trim() == key {
+      eprintln("loft check: test `{name}` [{backend}] cached (green) — skipping.");
+      continue;
+    }
+    eprintln("loft check: test `{name}` [{backend}] — running `{t.run}` …");
+    rc = crt::foreground([tool] + flags_of! + [t.run]);
+    if rc == 0 {
+      stamp(".loft/test", kept, key);
+      eprintln("loft check: test `{name}` [{backend}] ✓");
+    } else {
+      eprintln(if rc < 0 { "loft check: test `{name}` [{backend}] — could not run `{t.run}`." } else { "loft check: test `{name}` [{backend}] FAILED (see output above)." });
+      got = Failed;
+    }
+  }
+  got
+}
+
+// `loft check` in a project: the build, and then the declared tests, whether or not it went well.
+pub fn check(p: const Plan, asked: const vector<text>, entry: text, tool: text, force: boolean) -> boolean {
+  // What it starts only looks at the project: no library is recorded in its lock.
+  crt::set_env("LOFT_NO_LOCK_WRITE", "1");
+  built = build(p, asked, entry, tool, force, false);
+  if len(p.tests) == 0 { return built; }
+  eprintln("loft check: running {len(p.tests)} declared test(s) …");
+  passed = 0; failed = 0; skipped = 0;
+  for t in p.tests {
+    match run_test(p, t, tool, force) { Done => { passed += 1; }, Skipped => { skipped += 1; }, Failed => { failed += 1; } }
+  }
+  eprintln("loft check: tests — {passed} passed, {failed} failed, {skipped} skipped.");
+  built && failed == 0
+}

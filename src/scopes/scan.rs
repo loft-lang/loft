@@ -21,7 +21,7 @@ use crate::variables::Function;
 
 /// The binding a `text_mirror` block writes back: its one statement is
 /// `OpSetText(subject, offset, Var(binding))`.
-fn mirrored_binding(b: &Block) -> Option<u16> {
+pub(super) fn mirrored_binding(b: &Block) -> Option<u16> {
     let [Value::Call(_, args)] = b.operators.as_slice() else {
         return None;
     };
@@ -112,6 +112,22 @@ impl Scopes<'_> {
             self.record_field_pos(function, data, rec, &format!("{}__own", function.name(c)))?;
         let mut temps =
             super::capture_adoption::join_arm_holders(function, &self.capture_build_backing, c);
+        // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
+        // pass, so the builds read ahead of it name none.
+        let lifts = self.join_holders.get(&c).into_iter().flatten();
+        for &t in lifts.filter(|&&t| function.label(t).starts_with("__lift_")) {
+            if !temps.contains(&t) {
+                temps.push(t);
+            }
+        }
+        if crate::keys::viewed_lift_handoff() {
+            let lifts = self.lift_viewers.get(&c).map_or(&[][..], Vec::as_slice);
+            for t in super::capture_adoption::viewed_temp_holders(data, function, c, lifts) {
+                if !temps.contains(&t) {
+                    temps.push(t);
+                }
+            }
+        }
         let map = |v: u16| *self.var_mapping.get(&v).unwrap_or(&v);
         let mut buffers: Vec<u16> = self
             .capture_build_backing
@@ -197,6 +213,36 @@ impl Scopes<'_> {
             .database
             .position(data.def(*record).known_type(), &data.attr_name(*record, a));
         (pos != u16::MAX).then_some(i32::from(pos))
+    }
+
+    /// `@FR-L-CapOwn` — each closure record that captured the closure in record `w`, or the fn
+    /// local `name` (`u16::MAX` for none), and is not among `except`, lets go of it: that closure
+    /// leaves the frame or is released by itself.
+    pub(super) fn captors_let_go(
+        &self,
+        data: &Data,
+        function: &Function,
+        w: Option<u16>,
+        name: u16,
+        except: &[u16],
+    ) -> Vec<Value> {
+        super::capture_adoption::captors_of_record(
+            data,
+            function,
+            self.d_nr,
+            &self.capture_build_backing,
+            w,
+            name,
+        )
+        .into_iter()
+        .filter(|(r, _)| !except.contains(r))
+        .filter_map(|(r, c)| {
+            // A captured fn-ref lies in the record as its function's number and, four bytes on,
+            // the closure it carries.
+            let off = self.capture_release_slot(function, data, r, c)? + 4;
+            Some(super::capture_builds::record_lets_go(r, off, data))
+        })
+        .collect()
     }
 
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
@@ -337,6 +383,9 @@ impl Scopes<'_> {
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn scan_inner(&mut self, val: &Value, function: &mut Function, data: &Data) -> Value {
+        // `@FR-B-Ref-Write` — a place is the place of whatever answers it: the mark goes on to
+        // the arms of a branch, the tail of a block and the operand of a `return`.
+        let is_place = !matches!(val, Value::Call(..)) && std::mem::take(&mut self.place_operand);
         match val {
             // @PLN239 P4 S5 — a bound move's let-go (`variants::LET_GO`): the local handed its
             // store to the callee and lets it go with a bare null, which releases nothing in
@@ -376,9 +425,12 @@ impl Scopes<'_> {
             // @FR-B-View — a `text` payload view MATERIALISES where its subject is disturbed
             // while it is still used: its value is the copy taken at the bind already, so what
             // ends is the write-through, which is the #673 mirror.  Dropped for that binding, at
-            // every write, and reported as a record view's materialise is (loft#1665).
+            // every write, and reported as a record view's materialise is (loft#1665).  Where the
+            // captures keep what they matched, `capture_keep` dropped the ones past the new value
+            // and these stay.
             Value::Block(b)
                 if b.name == "text_mirror"
+                    && !super::capture_keep::enabled()
                     && let Some(v) = mirrored_binding(b)
                     && function.text_payload_views.contains(&v)
                     && let Some(cause) = self.views_to_materialise.get(&v).copied() =>
@@ -402,6 +454,17 @@ impl Scopes<'_> {
                     );
                 }
                 Value::Null
+            }
+            // `@FR-L-Null` — a local whose type is `null` has one value and so no place in the frame:
+            // a read of it is that value.  Read as a variable it asked for a slot that is not there,
+            // which stopped the compiler at `y = null; y;`.
+            Value::Var(ov) if matches!(function.tp(*ov).base(), Type::Null) => Value::Null,
+            // And a bind of one keeps nothing: a branch or a block it is bound from is only run.
+            Value::Set(ov, value)
+                if matches!(function.tp(*ov).base(), Type::Null)
+                    && matches!(value.unspan(), Value::If(..) | Value::Block(_)) =>
+            {
+                self.scan(&Value::Drop(value.clone()), function, data)
             }
             Value::Var(ov) => Value::Var(*self.var_mapping.get(ov).unwrap_or(ov)),
             // @FR-B-View with @FR-Col-Group — a write through a group-member binding is spelled
@@ -433,7 +496,7 @@ impl Scopes<'_> {
                 let delivered = crate::keys::delivered_first_adopt()
                     && super::backings::delivered_work_ref(value, function, data).is_some();
                 let mut bound = Vec::new();
-                Self::bound_ncc_temps(value, &mut bound);
+                Self::bound_ncc_temps(data, value, &mut bound);
                 // A first bind inside a nested block (an `if` arm, a loop body) owns its `??`'s
                 // stores there (loft#2743); at the function's own scope the head already is.
                 let owner =
@@ -549,7 +612,8 @@ impl Scopes<'_> {
                 // rebind needs the pairing before the body's statements are scanned.
                 self.pre_arm_loop_literal_buffers(lp, function, data);
                 self.pre_make_loop_arm_lifts(lp, function, data);
-                let ls = self.convert(lp, function, data, false);
+                self.pre_home_loop_text_tails(lp, function);
+                let ls = self.convert(lp, function, data, false, false);
                 // A local owned on entry to the loop AND at the end of its body is owned after
                 // it, whether the body ran no passes or many, so it keeps its entry — at the
                 // depth it had on entry.  Dropped for a body that REBOUND it (a changed depth),
@@ -582,7 +646,9 @@ impl Scopes<'_> {
                     var_size: 0,
                 }))
             }
-            Value::If(test, t_val, f_val) => self.scan_if(test, t_val, f_val, function, data),
+            Value::If(test, t_val, f_val) => {
+                self.scan_if(test, t_val, f_val, function, data, is_place)
+            }
             Value::Break(lv) => {
                 let mut ls = self.get_free_vars(
                     function,
@@ -620,6 +686,8 @@ impl Scopes<'_> {
             Value::Return(v) => {
                 let here = self.store_flow.at_return(self.returns_seen, v);
                 self.returns_seen += 1;
+                // `@FR-B-RefType-Return` — a `-> &T` function answers the place itself.
+                self.place_operand = data.def(self.d_nr).returned_ref;
                 let expr = self.scan(v, function, data);
                 let outer = std::mem::replace(&mut self.flow_here, here);
                 let ls = self.free_vars(
@@ -694,6 +762,56 @@ impl Scopes<'_> {
                         }
                     }
                 }
+                // `@FR-H-FreeTwice` — a `match` arm that answers `mk(i)!` hands out the record its
+                // discharge temp owns.  The temps of all arms are homed in front of the block, as
+                // those of an `if` statement's arms are: an arm not taken leaves a null, the
+                // buffer the callee answers in is paired with the temp where both live, and the
+                // release stands behind the value's last read.
+                // `LOFT_NO_ARM_DISCHARGE_HOIST=1` leaves them in the block, released before the
+                // value is read.
+                let mut arm_temps: Vec<u16> = Vec::new();
+                if hoisted_ref.is_none()
+                    && self.scope >= 1
+                    && matches!(
+                        bl.result.base(),
+                        Type::Reference(_, _) | Type::Enum(_, true, _)
+                    )
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_DISCHARGE_HOIST").is_some())
+                    && let Some(last) = bl.operators.last()
+                {
+                    let mut found = Vec::new();
+                    arm_discharges(last, false, &mut found);
+                    for (orig, value) in found {
+                        let t = *self.var_mapping.get(&orig).unwrap_or(&orig);
+                        let adopts = crate::use_analysis::binds_the_callees_minted_store(
+                            data, function, t, value,
+                        );
+                        // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it:
+                        // a temp that owns the store its call answers is released where it is homed.
+                        if self.var_scope.contains_key(&t)
+                            || function.is_skip_free(t)
+                            || !matches!(
+                                function.tp(t).base(),
+                                Type::Reference(_, _) | Type::Enum(_, true, _)
+                            )
+                            || !(function.tp(t).depend().is_empty() || adopts)
+                        {
+                            continue;
+                        }
+                        if adopts
+                            && crate::keys::adopt_first_bind_enabled()
+                            && !self.multi_assigned.contains(&orig)
+                        {
+                            function.mark_deferred_first_bind(t);
+                        }
+                        self.var_scope.insert(t, self.scope);
+                        self.var_order.push(t);
+                        if self.cond_in_scope && crate::keys::cond_hoist_entry_init() {
+                            self.entry_inits.push(t);
+                        }
+                        arm_temps.push(t);
+                    }
+                }
                 // @FR-F-Call / @FR-F-Block — the TEXT twin of the hoist above.  A text value
                 // block whose tail is a local first bound INSIDE it (`len({ s = "x{k}"; s })`,
                 // and every `e ?? return|break|continue` over a text, whose `_ncr_N` temp is
@@ -732,17 +850,7 @@ impl Scopes<'_> {
                         }
                     }
                     for orig_ret in tails {
-                        let ret_v = *self.var_mapping.get(&orig_ret).unwrap_or(&orig_ret);
-                        if !self.var_scope.contains_key(&ret_v)
-                            && !function.is_argument(ret_v)
-                            && !function.is_skip_free(ret_v)
-                            && matches!(function.tp(ret_v).base(), Type::Text(_))
-                            && !self.lift_texts.contains(&ret_v)
-                        {
-                            self.var_scope.insert(ret_v, 1);
-                            self.var_order.push(ret_v);
-                            self.lift_texts.push(ret_v);
-                        }
+                        self.home_text_tail(orig_ret, function);
                     }
                 }
                 // `@FR-H-Free` — a keyed value block answering a copy made in one of its arms
@@ -772,6 +880,11 @@ impl Scopes<'_> {
                         }
                     }
                 }
+                let subjects = if hoisted_ref.is_none() && self.scope >= 1 {
+                    self.home_match_subjects(bl, function, data)
+                } else {
+                    Vec::new()
+                };
                 // The function body block (scope 0 → 1) with a non-void
                 // result needs is_return=true so frees land between the
                 // tail expression and the Return, not after it.
@@ -793,7 +906,13 @@ impl Scopes<'_> {
                 if let Some(w) = hoisted_ref {
                     self.var_scope.insert(w, scope);
                 }
-                let mut ls = self.convert(bl, function, data, is_body_return);
+                let mut ls = self.convert(
+                    bl,
+                    function,
+                    data,
+                    is_body_return,
+                    is_place || is_body_return && data.def(self.d_nr).returned_ref,
+                );
                 if is_read {
                     self.read_blocks.pop();
                 }
@@ -852,7 +971,14 @@ impl Scopes<'_> {
                     let borrowed = if is_read && crate::data::is_scalar(&bl.result) {
                         HashSet::default()
                     } else {
-                        Self::result_borrow_roots(&ls, data)
+                        Self::result_borrow_roots(
+                            &ls,
+                            crate::parser::vectors::is_keyed(bl.result.base())
+                                && !crate::env_once!(
+                                    std::env::var_os("LOFT_NO_KEYED_ARGUMENT_HOIST").is_some()
+                                ),
+                            data,
+                        )
                     };
                     // A `??` temp whose home lies further out (a `read` block's) is carried
                     // out whether or not this block's result borrows it.
@@ -877,11 +1003,23 @@ impl Scopes<'_> {
                     scope,
                     var_size: 0,
                 }));
-                if let Some(w) = hoisted_ref {
+                if !arm_temps.is_empty() {
+                    let mut ops: Vec<Value> =
+                        arm_temps.iter().map(|t| v_set(*t, Value::Null)).collect();
+                    ops.push(block);
+                    Value::Insert(ops)
+                } else if let Some(w) = hoisted_ref {
                     // Return Insert([Set(w, Null), Block]) so that:
                     // 1. Zone-2 slot assignment sees Set(w, Null) at the outer scope level.
                     // 2. get_free_vars at the outer scope emits OpFreeRef(w) on block exit.
                     Value::Insert(vec![v_set(w, Value::Null), block])
+                } else if !subjects.is_empty() {
+                    let mut ops: Vec<Value> = subjects
+                        .into_iter()
+                        .map(|w| v_set(w, Value::Null))
+                        .collect();
+                    ops.push(block);
+                    Value::Insert(ops)
                 } else {
                     block
                 }
@@ -977,6 +1115,9 @@ impl Scopes<'_> {
                         .label(*self.var_mapping.get(rec).unwrap_or(rec))
                         .starts_with("___clos_")
                     && let Some(&cw) = self.owner_witness.get(self.var_mapping.get(c).unwrap_or(c))
+                    // A record that only borrows the capture leaves the store with the witness.
+                    && !matches!(function.tp(*rec).base(), Type::Reference(r, _)
+                        if self.capture_build_backing.stays_beside_a_leaver.contains(&(*r, *c)))
                 {
                     let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);
                     ops.push(Value::Call(*d_nr, ls));
@@ -1132,7 +1273,12 @@ impl Scopes<'_> {
                 }
             }
             Value::Insert(ops) => {
-                Value::Insert(ops.iter().map(|v| self.scan(v, function, data)).collect())
+                let mut out = Vec::with_capacity(ops.len());
+                for (i, v) in ops.iter().enumerate() {
+                    self.place_operand = is_place && i + 1 == ops.len();
+                    out.push(self.scan(v, function, data));
+                }
+                Value::Insert(out)
             }
             Value::Drop(inner) => {
                 let mut opened = super::args::opened_value_call(inner);
@@ -1257,6 +1403,7 @@ impl Scopes<'_> {
             ),
             Value::Yield(inner) => Value::Yield(Box::new(self.scan(inner, function, data))),
             Value::Span(b) => {
+                self.place_operand = is_place;
                 let scanned = self.scan(&b.1, function, data);
                 // When scanning lifts an inline struct-returning-call argument, the
                 // result is `Insert([Set(__lift_N, …), final])` — a statement sequence
@@ -1443,15 +1590,15 @@ impl Scopes<'_> {
     /// The temps of the `??` blocks `val` answers with: through `if` arms, a block's tail, and
     /// each `??`'s own arms (a chain's inner `??` is the outer's answer, even where the outer's
     /// subject is a borrowed local with no temp of its own).
-    fn bound_ncc_temps(val: &Value, out: &mut Vec<u16>) {
+    fn bound_ncc_temps(data: &Data, val: &Value, out: &mut Vec<u16>) {
         match val.unspan() {
             Value::If(_, t, f) => {
-                Self::bound_ncc_temps(t, out);
-                Self::bound_ncc_temps(f, out);
+                Self::bound_ncc_temps(data, t, out);
+                Self::bound_ncc_temps(data, f, out);
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last() {
-                    Self::bound_ncc_temps(last, out);
+                    Self::bound_ncc_temps(data, last, out);
                 }
             }
             Value::Block(b) => {
@@ -1461,7 +1608,16 @@ impl Scopes<'_> {
                     out.push(*t);
                 }
                 if let Some(last) = b.operators.last() {
-                    Self::bound_ncc_temps(last, out);
+                    Self::bound_ncc_temps(data, last, out);
+                }
+            }
+            // `@FR-B-Scope` — a field of a `??` (`o = (f() ?? d).r`) lies in the store its temp or
+            // its default's holder keeps, so the binding receives that `??` as a whole value's
+            // does.  Read off the local's borrows instead, a later bind of the same local took
+            // the holder from the list, and the holder died with its branch (loft#3276).
+            Value::Call(op, args) if crate::use_analysis::is_projection_op(data, *op) => {
+                if let Some(base) = args.first() {
+                    Self::bound_ncc_temps(data, base, out);
                 }
             }
             _ => {}
@@ -1885,15 +2041,29 @@ impl Scopes<'_> {
     ///
     /// The result of a `??` block is a variable assigned EARLIER in the block
     /// (`__ncc_N = OpGetVectorNullable(OpGetField(tmp, …))`), so a var is resolved
-    /// through its in-block assignment before being reported.
-    fn result_borrow_roots(ops: &[Value], data: &Data) -> HashSet<u16> {
+    /// through its in-block assignment before being reported.  Assigned a branch, it may point
+    /// into what any arm delivers (`__ncc_N = if … { __lift_N = e; __lift_N } else { null }`).
+    fn result_borrow_roots(ops: &[Value], keyed: bool, data: &Data) -> HashSet<u16> {
         // var -> what its assignment points into, for Sets seen in this block.
-        let mut from: HashMap<u16, u16> = HashMap::default();
+        let mut from: HashMap<u16, Vec<u16>> = HashMap::default();
         for op in ops {
-            if let Value::Set(v, rhs) = op.unspan()
-                && let Some(root) = Self::borrow_root(rhs, data)
-            {
-                from.insert(*v, root);
+            if let Value::Set(v, rhs) = op.unspan() {
+                let mut tails = Vec::new();
+                super::witness::value_tails(rhs, &mut tails);
+                let into: Vec<u16> = tails
+                    .into_iter()
+                    .flat_map(|t| {
+                        let answered = if keyed {
+                            Self::keyed_arguments_answered(t, data)
+                        } else {
+                            Vec::new()
+                        };
+                        answered.into_iter().chain(Self::borrow_root(t, data))
+                    })
+                    .collect();
+                if !into.is_empty() {
+                    from.insert(*v, into);
+                }
             }
         }
         // The result is the last op that is not a scope-exit release — a free, or the guarded
@@ -1901,7 +2071,9 @@ impl Scopes<'_> {
         // result and the temps it borrows stayed behind); take every var it could
         // evaluate to (both arms of an `if`, etc.).
         let Some(result) = ops.iter().rev().find(|o| {
-            scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
+            scope_free_op_var(o, data).is_none()
+                && super::drops::scope_hook_var(o, data).is_none()
+                && !super::insert_free::is_emptying(o, data)
         }) else {
             return HashSet::default();
         };
@@ -1920,19 +2092,45 @@ impl Scopes<'_> {
         let mut roots = HashSet::default();
         visit(result, data, &mut |n| {
             if let Some(r) = Self::borrow_root(n, data) {
-                let mut cur = r;
-                // Follow the in-block assignment chain, bounded by its own size so
+                // Follow the in-block assignments; a root met before is not followed again, so
                 // a cycle cannot spin.
-                for _ in 0..=from.len() {
-                    roots.insert(cur);
-                    match from.get(&cur) {
-                        Some(next) if *next != cur => cur = *next,
-                        _ => break,
+                let mut pending = vec![r];
+                while let Some(cur) = pending.pop() {
+                    if roots.insert(cur)
+                        && let Some(next) = from.get(&cur)
+                    {
+                        pending.extend(next);
                     }
                 }
             }
         });
         roots
+    }
+
+    /// The variables a call may answer as its own keyed collection (`w = same(__lift_1)`, `same`
+    /// returning its argument): `w` then IS that argument's collection, and the block's exit
+    /// released the lift under its reader (`@FR-H-FreeAll`: a release follows the last read).
+    /// Through a function value every variable argument may be the one.
+    /// `LOFT_NO_KEYED_ARGUMENT_HOIST=1` leaves the lift to the block.
+    fn keyed_arguments_answered(val: &Value, data: &Data) -> Vec<u16> {
+        let named = |a: &Value| match a.unspan() {
+            Value::Var(v) => Some(*v),
+            _ => None,
+        };
+        match val.unspan() {
+            Value::Call(d, args)
+                if data.loft_defined(*d)
+                    && crate::parser::vectors::is_keyed(data.def(*d).returned().base())
+                    && data.def(*d).returns_borrowed_view() =>
+            {
+                let deps = data.def(*d).returned().depend();
+                deps.iter()
+                    .filter_map(|&i| args.get(usize::from(i)).and_then(named))
+                    .collect()
+            }
+            Value::CallRef(_, args) => args.iter().filter_map(named).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The variable a value points INTO, following getter chains; `None` when it
@@ -1993,10 +2191,35 @@ fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
                 && super::drops::scope_hook_var(op, data).is_some_and(|v| hoisted.contains(&v)))
     });
     let tail = ops.iter_mut().rev().find(|o| {
-        scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
+        scope_free_op_var(o, data).is_none()
+            && super::drops::scope_hook_var(o, data).is_none()
+            && !super::insert_free::is_emptying(o, data)
     });
     if let Some(Value::Block(bl)) = tail {
         drop_tail_frees(&mut bl.operators, hoisted, data);
+    }
+}
+
+/// The discharge temps (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`) the arms of the `if` that `v`
+/// ends in hand out, each with the value it is bound to.  Empty where `v` ends in no `if`: a
+/// discharge bound by itself has no arm.
+fn arm_discharges<'v>(v: &'v Value, in_arm: bool, out: &mut Vec<(u16, &'v Value)>) {
+    match v.unspan() {
+        Value::Block(bl) if bl.name == "ncr" => {
+            if in_arm && let Some(Value::Set(t, value)) = bl.operators.first().map(Value::unspan) {
+                out.push((*t, value));
+            }
+        }
+        Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Never) => {
+            if let Some(last) = bl.operators.last() {
+                arm_discharges(last, in_arm, out);
+            }
+        }
+        Value::If(_, t, f) => {
+            arm_discharges(t, true, out);
+            arm_discharges(f, true, out);
+        }
+        _ => {}
     }
 }
 

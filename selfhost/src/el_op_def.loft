@@ -92,6 +92,8 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
       if td >= 0 && e.value_structs.contains(td) && el_types::hook_of(e, td, "#copy") < 0 {
         ty = el::def(e, td).name;
         el::diag_error_coded(e, "value-struct-drop-without-copy", at, "`{ty}` is a value struct, copied at every call and every read out of a record, so its `operator drop` needs an `operator copy` beside it: declare `operator copy(self: {ty})`, or make `{ty}` a `struct`, which is read where it lives");
+        diagnostics::fix_last(e.diags, "declare `operator copy(self: {ty})` beside the drop", "each copy may hold the resource on a lease of its own", "drop hooks · @F115");
+        diagnostics::fix_last(e.diags, "declare `{ty}` a `struct`", "a parameter may share the caller's value, and a read out of a record is a view", "drop hooks · @F115");
       }
     }
     return;
@@ -399,6 +401,13 @@ pub fn refuse_op_named_function(e: el::El, at: integer, name: text, arguments: v
   if on_self && (name == "OpDrop" || name == "OpCopy") {
     form = if name == "OpDrop" { "drop" } else { "copy" };
     el::diag_error_coded(e, "hook-written-as-fn", at, "`fn {name}` is not a hook: write `operator {form}`, which the compiler calls on its own and no program calls by name");
+    fn_at = el::start_pos_at(e, at - 1);
+    hook_at = el::start_pos_at(e, at);
+    if fn_at.line == hook_at.line {
+      diagnostics::fix_last_at(e.diags, "write `operator {form}` where `fn {name}` stands", "", "drop hooks · @F115", fn_at.line, fn_at.pos, hook_at.pos - fn_at.pos + size(name), "operator {form}");
+    } else {
+      diagnostics::fix_last(e.diags, "write `operator {form}` where `fn {name}` stands", "the declaration's `fn` and its name stand on one line", "drop hooks · @F115");
+    }
     return;
   }
   cure = retired_operator_cure(name, len(visible));
@@ -407,4 +416,6 @@ pub fn refuse_op_named_function(e: el::El, at: integer, name: text, arguments: v
     return;
   }
   el::diag_error_coded(e, "retired-operator-function", at, "`fn {name}` {cure.0}, and a function's name is lower case: {cure.1}");
+  conversion = name.starts_with("OpConv") || name.starts_with("OpCast");
+  diagnostics::fix_last(e.diags, cure.1, "`{name}` was written to give the type its operator", if conversion { "type conversions · @F5" } else { "operators · @F37" });
 }

@@ -298,91 +298,25 @@ fn records_clean_on_generated_fuzz_corpus() {
     );
 }
 
-/// The programs the ratchet must read a report of, at least: every compiling program of
-/// `tests/scripts` and the suite reports, so a sweep that read far fewer read silence.
-const LIFETIME_REPORTS_FLOOR: usize = 3000;
-
+/// Every program of `tests/scripts`, `selfhost/front/cells` and the suite reads clean: a line is a
+/// records gap or a compiler defect, fixed in the three places (STORE_RECORDS.md § Every new
+/// defect).  `scripts/lifetime_scan.py` is the scan; `ready-checks.yml` runs it without a build.
 #[test]
 #[ignore = "sweeps tests/scripts, selfhost/front/cells and the suite — runs on every PR in ci.yml's `leak-scan` job; by hand: `cargo test --release --test ownership_oracle records_lifetime_ratchet -- --ignored`"]
 fn records_lifetime_ratchet() {
-    let dir = root().join("tests/scripts");
-    let mut paths: Vec<PathBuf> = fa::read_dir(&dir)
-        .expect("read tests/scripts")
-        .into_iter()
-        .map(|e| e.os_spelling())
-        .filter(|p| fa::has_extension(p, "loft"))
-        .collect();
-    paths.sort();
-    // The self-hosted front end's cells: the tester's try gate checks them per program, and
-    // three compiler defects showed there first (loft#2644, #2645, #2646).
-    let cells = root().join("selfhost/front/cells");
-    let mut cell_paths: Vec<PathBuf> = fa::read_dir(&cells)
-        .expect("read selfhost/front/cells")
-        .into_iter()
-        .map(|e| e.os_spelling())
-        .filter(|p| fa::has_extension(p, "loft"))
-        .collect();
-    cell_paths.sort();
-    paths.extend(cell_paths);
-    paths.extend(common::corpus::suite_programs());
-    let tests_lib = root().join("tests/lib").to_string_lossy().to_string();
-    let workers = lifetime_worker_lanes().min(paths.len().max(1));
-    let next_idx = AtomicUsize::new(0);
-    let total_reports = AtomicUsize::new(0);
-    let mut per_worker: Vec<Vec<(usize, String)>> = (0..workers).map(|_| Vec::new()).collect();
-    std::thread::scope(|s| {
-        for slot in &mut per_worker {
-            let paths_ref = &paths;
-            let dir_ref = &dir;
-            let lib_ref = &tests_lib;
-            let cursor = &next_idx;
-            let reports_ref = &total_reports;
-            s.spawn(move || {
-                let mut local_reports = 0usize;
-                loop {
-                    let i = cursor.fetch_add(1, Ordering::Relaxed);
-                    if i >= paths_ref.len() {
-                        break;
-                    }
-                    let path = &paths_ref[i];
-                    let source = fa::read_to_string(path).unwrap_or_default();
-                    let mut libs = common::corpus::args_lib_dirs(&source, path);
-                    if path.starts_with(dir_ref) {
-                        libs.push(lib_ref.clone());
-                    }
-                    let Some(problems) = lifetime_report_of(path, &libs, &[]) else {
-                        continue;
-                    };
-                    local_reports += 1;
-                    for p in problems {
-                        slot.push((i, format!("{}: {p}", path.display())));
-                    }
-                }
-                reports_ref.fetch_add(local_reports, Ordering::Relaxed);
-            });
-        }
-    });
-    let reports = total_reports.load(Ordering::Relaxed);
-    let mut indexed: Vec<(usize, String)> = per_worker.into_iter().flatten().collect();
-    indexed.sort_by_key(|(i, _)| *i);
-    let found: Vec<String> = indexed.into_iter().map(|(_, line)| line).collect();
-    assert!(
-        reports >= LIFETIME_REPORTS_FLOOR,
-        "the ratchet read only {reports} lifetime reports (floor {LIFETIME_REPORTS_FLOOR}): \
-         most programs did not compile"
-    );
-    // Every program over `tests/scripts`, `selfhost/front/cells` and the suite reads clean: a line is a records gap or a
-    // compiler defect, fixed in the three places (STORE_RECORDS.md § Every new defect).
-    assert!(
-        found.is_empty(),
-        "lifetime problems ({}), each a records gap or a compiler defect:\n{}",
-        found.len(),
-        found.join("\n")
-    );
-    eprintln!(
-        "lifetime ratchet: {} problem(s) over {reports} report(s) ({workers} lane(s))",
-        found.len()
-    );
+    let scan = loft::platform::process::harness_command("python3")
+        .current_dir(root())
+        .arg("scripts/lifetime_scan.py")
+        .arg("--loft")
+        .arg(loft_bin())
+        .arg("--jobs")
+        .arg(lifetime_worker_lanes().to_string())
+        .output()
+        .expect("python3 must run the lifetime scan");
+    let said = String::from_utf8_lossy(&scan.stdout);
+    let why = String::from_utf8_lossy(&scan.stderr);
+    assert!(scan.status.success(), "{said}{why}");
+    eprintln!("{said}");
 }
 
 /// An injected defect is reported, and the program without it is clean: `inject` is the env

@@ -51,6 +51,8 @@ flag         = nested.1;          // true
 **Restrictions:**
 - **No single-element tuples** — `(integer)` is just `integer`.
 - **No named tuple fields** — use a struct.
+- **No `reference<T>` member** — a member is a value; put the pair in a struct whose field is the
+  reference.
 - **No tuple iteration / whole-tuple formatting** — access elements one
   by one.
 - **Scalar elements are NON-NULL by default (@PLN25 DN1)** — a tuple

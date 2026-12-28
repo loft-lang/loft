@@ -244,6 +244,7 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
         is_return: bool,
+        is_place: bool,
     ) -> Vec<Value> {
         let mut ls = Vec::new();
         // Releases owed at the END of the current statement: a statement's own parts arrive
@@ -371,6 +372,7 @@ impl Scopes<'_> {
                     _ => None,
                 }),
             );
+            self.place_operand = is_place && i + 1 == bl.operators.len();
             let sv = self.scan(v, function, data);
             self.pending_fkeep = outer_fkeep;
             self.keep_build_target = outer_target;
@@ -585,7 +587,7 @@ impl Scopes<'_> {
                 ls.splice(tail..tail, at_end);
             }
         }
-        let expr = if ls.is_empty() || bl.result == Type::Void {
+        let mut expr = if ls.is_empty() || bl.result == Type::Void {
             Value::Null
         } else {
             ls.pop().unwrap()
@@ -612,22 +614,6 @@ impl Scopes<'_> {
                     Value::Span(b) => (Some(b.0), b.1.clone()),
                     other => (None, other),
                 };
-                // A `parallel { … }` arm runs on a WORKER over a copy of this frame: a text the
-                // arm writes there is the worker's copy, which nothing frees — the frame's own
-                // scope-exit `OpFreeText` releases main's copy.  Each arm frees the texts it
-                // wrote, on the worker, once it has ended: the `__work_N` a formatted argument
-                // builds (loft#1357) and every text local of the arm's own (`{ s = "a"; s +=
-                // "b"; … }`, whose block the scope pass gives no exit of its own).  An arm may
-                // not write an enclosing text (`@FR-C-Arms`), so every text it sets is its own.
-                if let Value::Parallel(arms) = &inner {
-                    let arms = free_arm_texts(arms, function, data);
-                    let stmt = match pos {
-                        Some(p) => Value::Span(Box::new((p, Value::Parallel(arms)))),
-                        None => Value::Parallel(arms),
-                    };
-                    with_frees.push(stmt);
-                    continue;
-                }
                 if let Value::If(cond, then, els) = &inner {
                     let cond_frees = ncc_text_frees(cond, function, data);
                     if !cond_frees.is_empty() {
@@ -639,8 +625,9 @@ impl Scopes<'_> {
                         with_frees.extend(ncc_text_preinits(cond, function));
                         with_frees.push(v_set(tmp, (**cond).clone()));
                         with_frees.extend(cond_frees);
-                        let branch =
+                        let mut branch =
                             Value::If(Box::new(Value::Var(tmp)), then.clone(), els.clone());
+                        self.stage_conditions(&mut branch, function, data);
                         with_frees.push(match pos {
                             Some(p) => Value::Span(Box::new((p, branch))),
                             None => branch,
@@ -648,10 +635,11 @@ impl Scopes<'_> {
                         continue;
                     }
                 }
-                let stmt = match pos {
+                let mut stmt = match pos {
                     Some(p) => Value::Span(Box::new((p, inner))),
                     None => inner,
                 };
+                self.stage_conditions(&mut stmt, function, data);
                 let frees = ncc_text_frees(&stmt, function, data);
                 with_frees.extend(ncc_text_preinits(&stmt, function));
                 with_frees.push(stmt);
@@ -664,7 +652,7 @@ impl Scopes<'_> {
         // consumes the temp (`len(s.name ?? "")`, `t.0 + len(t.1 ?? "")`) copies out the
         // number and leaves the String to nobody: one orphan per call (loft#1357).  Hoist the
         // value first, then free what it consumed, and let the tail be the hoisted scalar.
-        let mut expr = expr;
+        self.stage_conditions(&mut expr, function, data);
         if !matches!(expr, Value::Null)
             && matches!(
                 bl.result,
@@ -809,6 +797,50 @@ fn ncc_text_frees(node: &Value, function: &Function, data: &Data) -> Vec<Value> 
         .collect()
 }
 
+impl Scopes<'_> {
+    /// `@FR-H-FreeAll` — each condition inside `node` that consumes a `??` text (`else if (t ??
+    /// "") == k`) becomes a block that answers its boolean once the text is released: an arm may
+    /// leave, and an `if` that answers a text or a list is no statement whose end releases it.
+    /// Stops at a block, which did its own.
+    fn stage_conditions(&mut self, node: &mut Value, function: &mut Function, data: &Data) {
+        match node {
+            Value::Span(b) => self.stage_conditions(&mut b.1, function, data),
+            Value::Set(_, inner) | Value::Return(inner) => {
+                self.stage_conditions(inner, function, data);
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.stage_conditions(op, function, data);
+                }
+            }
+            Value::If(cond, then, els) => {
+                let frees = ncc_text_frees(cond, function, data);
+                if !frees.is_empty() {
+                    self.ret_temp_counter += 1;
+                    let name = format!("__cond_{}", self.ret_temp_counter);
+                    let tmp = function.add_temp_var(&name, &Type::Boolean);
+                    self.var_scope.insert(tmp, self.scope);
+                    self.var_order.push(tmp);
+                    let mut operators = ncc_text_preinits(cond, function);
+                    operators.push(v_set(tmp, std::mem::replace(&mut **cond, Value::Null)));
+                    operators.extend(frees);
+                    operators.push(Value::Var(tmp));
+                    **cond = Value::Block(Box::new(Block {
+                        name: "condition",
+                        operators,
+                        result: Type::Boolean,
+                        scope: self.scope,
+                        var_size: 0,
+                    }));
+                }
+                self.stage_conditions(then, function, data);
+                self.stage_conditions(els, function, data);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The `__ncc_N = ""` initialisations a statement owes before it, for the `??` temps
 /// [`ncc_text_frees`] will free AFTER it but that the statement assigns only inside one arm of
 /// a conditional (`n > 0 && f(v[n - 1] ?? "")`, `||`, an `if` or `match` expression — all an
@@ -832,8 +864,9 @@ fn ncc_text_preinits(node: &Value, function: &Function) -> Vec<Value> {
 /// arm (it runs on only some paths).  Descends through expression constructs
 /// (`Call`/`If`/`Insert`/…).  At an `ncc`-named value-block it collects that block's own
 /// subject temp and does NOT descend further: a nested `??` is an inner ncc block, freed by
-/// its own `convert`.  It STOPS at any other `Block`/`Loop` too: those run their own
-/// `convert` and free their own temps, so descending would double-free.  A bare
+/// its own `convert`.  At any other `Block`/`Loop` it takes only what a text block ANSWERS
+/// (`collect_answered_ncc_text`): those run their own `convert` and free the temps they
+/// consumed, so descending further would double-free.  A bare
 /// `Set(__ncc, …)` outside an `ncc` block (the temp's own declaration inside the
 /// ncc block) is deliberately NOT matched — only the value-block's presence counts,
 /// which is why the ncc block's own `convert` attributes no free (its statement is
@@ -870,7 +903,7 @@ fn collect_consumed_ncc_text(
                     out.push((*v, under_arm));
                 }
             }
-            // Do NOT recurse INTO this ncc block: a nested `??` (`a ?? b ?? c`)
+            // Do NOT recurse into its assignments: a nested `??` (`a ?? b ?? c`)
             // lowers to an ncc block whose Set value is ANOTHER ncc block, and
             // that inner block gets its OWN `convert` (and thus its own in-place
             // free pass) when it is scanned.  Recursing here would ALSO collect
@@ -880,51 +913,51 @@ fn collect_consumed_ncc_text(
             // Non-ncc structures (call args, if-branches) are still descended
             // through by the `_` arm below, so sibling / nested-in-expression ncc
             // blocks are reached exactly once.
+            // What the block ANSWERS is another matter: the default of `a ?? (b ?? c)` is a `??`
+            // block at its tail, whose temp the block's own `convert` leaves to the reader.
+            if let Some(tail) = bl.operators.last() {
+                collect_answered_ncc_text(tail, function, under_arm, out);
+            }
+        }
+        // A block that answers a text leaves the temp its answer lives in to whoever reads the
+        // answer (`x = { …; s[k..] ?? "" }`): that is this statement (loft#3144).
+        Value::Block(bl) if matches!(bl.result.base(), Type::Text(_)) => {
+            if let Some(tail) = bl.operators.last() {
+                collect_answered_ncc_text(tail, function, under_arm, out);
+            }
         }
         Value::Block(_) | Value::Loop(_) => {}
         _ => node.for_each_child(&mut |c| collect_consumed_ncc_text(c, function, under_arm, out)),
     }
 }
 
-/// The arms of a `parallel` block, each followed by the release of every text it wrote — on
-/// its worker, where those texts live (see the caller).  A `parallel` NESTED in an arm runs its
-/// own arms on workers of their own, so it is rewritten the same way first: its arms' texts
-/// were the worker's of the INNER block, which the outer arm's frees never reach.
-fn free_arm_texts(arms: &[Value], function: &Function, data: &Data) -> Vec<Value> {
-    fn nested(v: &mut Value, function: &Function, data: &Data) {
-        if let Value::Parallel(inner) = v {
-            *inner = free_arm_texts(inner, function, data);
-            return;
+/// The temps the text a block answers lives in: a `??` at the end of the block, of a nested
+/// block or of an arm.  What the tail only reads on the way (a condition, an argument) the
+/// block's own `convert` releases, so nothing else is descended into.
+fn collect_answered_ncc_text(
+    node: &Value,
+    function: &Function,
+    under_arm: bool,
+    out: &mut Vec<(u16, bool)>,
+) {
+    match node.unspan() {
+        Value::If(_, t, e) => {
+            collect_answered_ncc_text(t, function, true, out);
+            collect_answered_ncc_text(e, function, true, out);
         }
-        v.for_each_child_mut(&mut |c| nested(c, function, data));
+        Value::Insert(ops) => {
+            if let Some(tail) = ops.last() {
+                collect_answered_ncc_text(tail, function, under_arm, out);
+            }
+        }
+        block @ Value::Block(_) => collect_consumed_ncc_text(block, function, under_arm, out),
+        _ => {}
     }
-    arms.iter()
-        .map(|arm| {
-            let mut arm = arm.clone();
-            nested(&mut arm, function, data);
-            let mut work: Vec<u16> = Vec::new();
-            arm.walk(&mut |v| {
-                let w = match v {
-                    Value::Var(w) if function.label(*w).starts_with("__work_") => *w,
-                    Value::Set(w, _) => *w,
-                    _ => return,
-                };
-                if matches!(function.tp(w).base(), Type::Text(_))
-                    && !function.is_argument(w)
-                    && !work.contains(&w)
-                {
-                    work.push(w);
-                }
-            });
-            if work.is_empty() {
-                return arm;
-            }
-            let mut ops = Vec::with_capacity(work.len() + 1);
-            ops.push(arm);
-            for w in work {
-                ops.push(call("OpFreeText", w, data));
-            }
-            Value::Insert(ops)
-        })
-        .collect()
+}
+
+/// Does the text `node` answers live in a `??` temp of this frame, on some path?
+pub(super) fn answers_ncc_text(node: &Value, function: &Function) -> bool {
+    let mut temps = Vec::new();
+    collect_answered_ncc_text(node, function, false, &mut temps);
+    !temps.is_empty()
 }

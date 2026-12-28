@@ -413,9 +413,9 @@ on each backend — a move in a cell nobody expected is the finding.
    annotated `@EXPECT_FAIL` tolerate panics.
 
    **The CLI runner's rule is not this one** (loft#1010).  `loft --tests` / `loft test`
-   run only the `#test` functions of a file that marks any (`@FR-F-Test`; in this release
-   a file that marks none still narrows to its `test_*`); only a file with neither has every
-   zero-parameter function run and counted, `main` included
+   run only the `#test` functions of a file that marks any (`@FR-F-Test`; a name means
+   nothing); a file that marks none has every zero-parameter function run and counted,
+   `main` included
    ([LOFT_TEST.md § Writing tests](LOFT_TEST.md#writing-tests)).  The two rules are not
    interchangeable, which is why loft#1010 is a decision rather than a patch.
 6. In debug builds, writes a bytecode dump to `tests/dumps/<filename>.txt` first.
@@ -608,21 +608,24 @@ scripts/suite_curate.py next 3            # the next rules, in the fixed order (
 scripts/suite_curate.py plan <rule>       # its cells, what they cover, a proposed core
 scripts/suite_curate.py related <rule> '<regex>'   # every test home's programs for the construct,
                                           #   cited or not, and the code sites that enforce it
-scripts/suite_curate.py merge <new> <intro> <cell>…  # one clause's cells into one (gate E must agree)
+scripts/suite_curate.py merge <new> <intro> <cell>…  # one clause's cells into one (gate E verdicts equal)
 scripts/suite_curate.py verify <cell>…    # interpreter + C, leak-checked and strict + poison
 scripts/suite_curate.py vacuity <cell>…   # break one expectation per test, and corrupt each
                                           #   @EXPECT_ERROR / @EXPECT_WARNING alone: each must fail
 scripts/suite_curate.py switches <cell>…  # which LOFT_NO_* cure switches move each cell (receipts)
 scripts/suite_curate.py land <rule> <chapter/dir> <new> <msg-file | msg text> <old>…
                                           # retire merged cells: refuses on unstaged or foreign
-                                          #   staged changes and on a lost feature (named); then
+                                          #   staged changes and on anything lost (named); then
                                           #   repoints every reference, commits, gate E rows, pin
-scripts/suite_curate.py done <rule> '<note>'       # record it, after the commit
+scripts/suite_curate.py done <rule> [--part <part>] '<note>'   # record it, after the commit
 ```
 
-**Curation is continuous, not one pass.**  A defect adds a cell, so a curated rule grows again:
-`status` lists the rules whose citing files outnumber the count `done` recorded, and `next` takes
-them after the `todo` rules, most grown first.  Two more views feed a pass:
+**Curation is weekly work, not one pass.**  A defect adds a cell, so a curated rule grows again.
+Every week at least three grown rules are taken through a pass
+([CI_BUDGET.md § The weekly work](CI_BUDGET.md#the-weekly-work)).  `suite_curate.py week` picks them, most
+grown first, with what overlaps in each and the `done` line that closes it.  A rule with more than
+25 cells goes in parts, the cells where it meets one other rule; each part counts as a pass, and a
+cell that was read does not come back.  Two more views feed a pass:
 
 ```bash
 scripts/suite_curate.py uncited [--list]  # the test programs that cite no rule, per home
@@ -657,8 +660,12 @@ commit cites), and `verdict` records what the reading found in `index/attributio
   `attic/`, which is still tested, nightly on both backends as a report (`attic` in `miri.yml`),
   and which it leaves only when a rule claims it.
 
-`dups` is evidence for a fold, not a verdict: read the part a program does not share, and leave
-a refusal twin (marked) apart.
+`dups` is evidence for a fold, not a verdict: read the part a program does not share.  It leaves
+out, and counts, what stands apart on purpose: a file others `use`, a program run with other
+switches or arguments, a refusal, and a pair under `@FR-F-Order` that differs in order.
+**Combined programs keep what they proved**: `land` refuses unless the new cell runs as the old ones
+did, holds each assertion, expectation and receipt, and still fails with every `@catches` switch.
+What a more general case covers is named in the message: `Replaced: <assertion or function> — <case>`.
 
 **"Covers totally"** is measured, never assumed: every composition-axis value the rule's cells
 reach today (`rule_axes.tsv`, `matrix_axes.census`) and every defect a cell names stays covered.
@@ -682,10 +689,11 @@ reach today (`rule_axes.tsv`, `matrix_axes.census`) and every defect a cell name
    case verbatim, each receipt as its own labelled block (a file holds ONE patch receipt, so a
    patch-receipt cell merges only once a kept cell re-scores against its patch), and every
    defect the merged headers named: `plan`'s feature count before and after must be equal — a
-   header reworded in the merge drops a `loft#N` silently.  And gate E's verdicts must agree: a
-   cell the self-hosted elaborator agrees with (no row in `selfhost/front/elab_gate.baseline.tsv`)
-   is never merged into one it refuses — the merged file is refused whole, and the gate loses a
-   program it handled (its agree count must not fall).
+   header reworded in the merge drops a `loft#N` silently.  What loft in loft covers does not fall:
+   `land` checks the merged cell with `lil_check.py`, and refuses it unless it agrees in each half
+   an old one agreed in and has at least as many passing test functions and assertions as the old
+   ones together, less what a `Replaced:` line names.  Gate E's count of agreeing programs then
+   falls by the cells retired, in the same commit, and in no other way.
    A cell with no receipt, or `@falsified-at: none`, is asked whether it CAN fail: try the cure
    switches that touch its rule (`src/keys.rs`), and when none moves it, read whether its values
    can tell the right answer from the stale one at all — a view of the LAST element across a
@@ -897,10 +905,9 @@ with its message, naming the function.
 
 ### Self-hosted test runner gate
 
-Every defined `.loft` test across the pinned language suite (`loft-suite/rules`),
-`tests/scripts`, `tests/docs`, `tests/reference`, `tests/comparisons`, and `lib/*/tests` —
-including `@EXPECT_ERROR`, `@EXPECT_WARNING`, `@EXPECT_FAIL`, `@IGNORE`, `@ARGS`, `@ARMED`,
-`@STORE_LIMIT`, and `@SCRIPT` files — is gated through both self-hosted halves by
+Every defined `.loft` test of the pinned language suite, `tests/{scripts,docs,reference,comparisons,c_tail,armed}`,
+`lib/*/tests`, `selfhost/tests` and `selfhost/crt/tests`, whatever its header tags (an `@ARMED` line
+is a run, under the switches it names), is gated through both self-hosted halves by
 `selfhost/bench/lil_check.py` (`.github/workflows/loft-in-loft.yml`):
 
 - **Interpreter half:** `selfhost/bench/run_front.loft` (`lil_test_run.loft`) elaborates from
@@ -931,7 +938,8 @@ Rust file gets a register or a line; a pin only falls (`table` ranks them, `file
 one).
 
 **The verdict cache** (`selfhost/bench/verdict_cache.py`) answers a program whose stages saw
-the same inputs before.  By default every record is keyed on the Rust binary, so a Rust rebuild
+the same inputs before; a run that broke off (`fault`, `nobuild`, a tool's bare exit) is asked
+again.  By default every record is keyed on the Rust binary, so a Rust rebuild
 re-runs the whole corpus.  A program's own inputs are its file, its `--lib` directories and the
 package each lies in: that package's sources and its `loft.lock`, which pins its registry copies.  `--keep-stages` keys the self-hosted stages' records on what they
 read instead: their `.loft` sources, `default/`, `src/c/`, the stdlib image, and Rust's own run

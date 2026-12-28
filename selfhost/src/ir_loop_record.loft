@@ -70,7 +70,7 @@ fn int_of(args: vector<ir::Node>, i: integer) -> integer? {
 
 // Every admitted loop record rewritten; answers how
 // many.
-pub fn rewrite_program(b: ir::Bundle) -> integer {
+pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> integer {
   if (env_variable("LOFT_NO_LOOP_RECORD") ?? "0") != "0" || (env_variable("LOFT_NO_LOOP_BUFFER_REUSE") ?? "") != "" {
     return 0;
   }
@@ -92,12 +92,12 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if !ir_pass_tree::has_body(d) || ir_pass_tree::is_operator(d) || d.rust != "" || ir_loop_buffer::calls_a_generator(b, d.code[0]!) {
       continue;
     }
-    total += literal_clause(b, d#index, apr, ops);
+    total += literal_clause(b, d#index, apr, ops, filled);
     found = ir_loop_records::loop_records(b, d#index);
     if len(found) == 0 {
       continue;
     }
-    recs = admit(b, d#index, found, apr, ops);
+    recs = admit(b, d#index, found, apr, ops, filled);
     if len(recs) == 0 {
       continue;
     }
@@ -122,10 +122,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
 }
 
 // The admitted records of function `d` the rewrite takes.
-fn admit(b: ir::Bundle, d: integer, found: vector<ir_loop_records::LoopRecord>, apr: opt_apart_records::Plan, ops: Ops) -> vector<Rec> {
+fn admit(b: ir::Bundle, d: integer, found: vector<ir_loop_records::LoopRecord>, apr: opt_apart_records::Plan, ops: Ops, filled: vector<integer>) -> vector<Rec> {
   complete = ir_loop_records::complete_writes(b, d, 0).db_vars;
   // A record another rule owns is left to it.
-  owned = ir_buffer_owner::owners(b, d, apr);
+  owned = ir_buffer_owner::owners(b, d, apr, filled);
   def = b.data.definitions[d]!;
   out: vector<Rec> = [];
   for lr in found {
@@ -394,7 +394,7 @@ fn statement(stmt: ir::Node, scope: integer, recs: vector<Rec>, ops: Ops, out: v
     // The per-pass declaration, in the block that declared the record.
     NdSet { var, inner } => {
       ri = rec_of(recs, var);
-      if (scope_fn::unspan(inner) is NdNull) && ri >= 0 && recs[ri]!.lr.decl_block == scope {
+      if (scope_fn::is_null(inner)) && ri >= 0 && recs[ri]!.lr.decl_block == scope {
         return;
       }
     },
@@ -443,8 +443,8 @@ fn statement(stmt: ir::Node, scope: integer, recs: vector<Rec>, ops: Ops, out: v
 // THE LITERAL CLAUSE: a literal's temporary minted
 // inside a loop keeps its store across the passes, its mint taken only where it holds no store;
 // answers how many temporaries it kept.
-fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops) -> integer {
-  kept = literal_temporaries(b, d, apr, ops);
+fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops, filled: vector<integer>) -> integer {
+  kept = literal_temporaries(b, d, apr, ops, filled);
   if len(kept) == 0 {
     return 0;
   }
@@ -582,7 +582,7 @@ fn lit_children(b: ir::Bundle, l: Lit, n: ir::Node, in_loop: boolean, ops: Ops) 
 }
 
 fn is_return(n: ir::Node) -> boolean {
-  scope_fn::unspan(n) is NdReturn
+  scope_fn::is_return(n)
 }
 
 // port: Lit::check — every mention under `n`, judged by its parent.
@@ -635,7 +635,7 @@ fn lit_check(b: ir::Bundle, l: Lit, n: ir::Node, in_loop: boolean, ops: Ops) {
         ok = false;
         is_alias = alias_root(l, x) >= 0;
         if x == r {
-          ok = (scope_fn::unspan(rhs) is NdNull) && !in_loop;
+          ok = (scope_fn::is_null(rhs)) && !in_loop;
         } else if is_alias {
           ok = literal_of(rhs, ops) == r;
         } else {
@@ -712,14 +712,29 @@ fn lit_call(b: ir::Bundle, l: Lit, op: integer, a: vector<ir::Node>, in_loop: bo
 // Every node under `n`, each visited before its children (`Value::walk`).
 fn collect_nodes(n: ir::Node, out: vector<ir::Node>) {
   out += [n];
-  for k in scope_fn::children(n) {
-    collect_nodes(k, out);
+  match n {
+    NdSpan { inner: sub } => { collect_nodes(sub, out); },
+    NdCall { args: kids } => for kid in kids { collect_nodes(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_nodes(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_nodes(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_nodes(kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_nodes(kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_nodes(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_nodes(kid, out); },
+    NdSet { inner: sub } => { collect_nodes(sub, out); },
+    NdReturn { inner: sub } => { collect_nodes(sub, out); },
+    NdDrop { inner: sub } => { collect_nodes(sub, out); },
+    NdYield { inner: sub } => { collect_nodes(sub, out); },
+    NdTuplePut { inner: sub } => { collect_nodes(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_nodes(when, out); collect_nodes(yes, out); collect_nodes(no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_nodes(made, out); collect_nodes(walked, out); collect_nodes(start, out); },
+    _ => {}
   }
 }
 
 // The temporaries of function `d` the literal
 // clause keeps.
-fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops) -> vector<integer> {
+fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops, filled: vector<integer>) -> vector<integer> {
   def = b.data.definitions[d]!;
   f = def.variables;
   nodes: vector<ir::Node> = [];
@@ -773,7 +788,7 @@ fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, 
   }
   lit_check(b, l, def.code[0]!, false, ops);
   complete = ir_loop_records::complete_writes(b, d, 0).db_vars;
-  owned = ir_buffer_owner::owners(b, d, apr);
+  owned = ir_buffer_owner::owners(b, d, apr, filled);
   out: vector<integer> = [];
   for t in l.tv {
     if l.tl[t#index]! && at_of(l.declined, t) < 0 && at_of(complete, t) >= 0 && ir_buffer_owner::owner_of(owned, t) == "" {

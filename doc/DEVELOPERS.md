@@ -315,7 +315,7 @@ new built-in expressions, new literal forms.
 - Pass 1 is lenient: it allows unknown types and unresolved names. Pass 2 must be
   strict. If you see a correct program fail in pass 2 with "Unknown variable" or
   "Unknown function", the name was not registered in pass 1.
-- `convert()` and `cast()` apply implicit conversions (e.g. `integer` → `long`).
+- `convert()` and `cast()` apply implicit conversions (e.g. `integer` → `float`).
   They must be called on every expression result that flows into a typed context.
   Forgetting them causes type mismatches at runtime without a compile-time diagnostic.
 - `parse_operators(…, precedence)` uses precedence climbing. New binary operators must

@@ -55,7 +55,7 @@ the work.
 |---|---|---|
 | **GitHub Pages** | `jjstwerff.github.io/loft` (playground/gallery/brick-buster, 14 refs) is **owner-scoped** and does **not** redirect. | Set a **custom domain** (moves with you) — best — or accept `loft-lang.github.io/loft` and rewrite the 14 refs. Pages serves `main:/docs` (the repository's Pages source setting, no workflow), so check that setting is still on after the move. |
 | **Org Actions permissions** | The `apply`/`strip` workflows need `issues: write` from `GITHUB_TOKEN`; orgs often default workflow permissions to **read-only**. | Enable read/write (or the `issues: write` scope) in `loft-lang` org → Settings → Actions, else the lifecycle automation silently no-ops. |
-| **`registry.rs` raw URL** | `raw.githubusercontent.com/jjstwerff/loft-registry/main/registry.txt` — raw URLs are not guaranteed to redirect, and the repo is **renamed** `loft-registry`→`registry`. | Update `src/registry.rs:10` (the rewrite script does this). |
+| **The registry's raw URL** | `raw.githubusercontent.com/<owner>/registry/main/index.json` — raw URLs are not guaranteed to redirect, and every released loft has the address compiled in. | Update `DEFAULT_REGISTRY_URL` in `src/registry_index.rs`; keep the old address serving the index and its signatures while released lofts read it. |
 | **Collaborators / secrets / branch protection / environments** | Access becomes org-team-based; some settings re-set on transfer. | Re-grant via org teams; re-check repo secrets, branch protection, and environments after the move. |
 
 ## The 155 references — can we automate? Yes, but NOT a blanket replace

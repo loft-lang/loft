@@ -58,9 +58,10 @@ fn main() {
   assert(b == 926299444, "second read: {b}");
   assert(c == null, "short read: {c}");
   assert(g#after == 8, "a short read does not move the position: {g#after}");
-  // Fewer bytes than the type's width: null, not a panic.
+  // Fewer bytes than the type's width, a size the program computes: null, not a panic.
   g#after = 0;
-  z = g#read(4) as integer;
+  four = g#size - 6;
+  z = g#read(four) as integer;
   assert(z == null, "4 bytes as an 8-byte integer: {z}");
   _ = delete(p);
 

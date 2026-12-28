@@ -7,7 +7,7 @@
 
 use super::backings::member_backing;
 use super::capture_adoption::{
-    closure_record_leaves_frame, closure_records_of_source, left_behind_records,
+    closure_record_leaves_frame, closure_records_of_source, leaver_slots, left_behind_records,
     link_written_closure_records, owning_record_locals, per_run_capture_owners,
 };
 use super::capture_builds::{
@@ -16,7 +16,7 @@ use super::capture_builds::{
     free_unless_record_built, join_capture_witness, reassigned_join_capture_slot,
     rebound_capture_slots, record_lets_go,
 };
-use super::drops::emptied_backing;
+use super::drops::{delivered_elsewhere, emptied_backing};
 use super::free_vars::Delivered;
 use super::tuple_members::{MemberFacts, tuple_owned_elem_frees};
 use super::witness::release_witness;
@@ -235,6 +235,7 @@ impl Scopes<'_> {
             sources: return_sources,
             arm_dropped,
             moved_out,
+            built,
         } = delivered;
         // loft#1628 — a holder's hook runs only where it holds a record other than the one
         // this return hands out.
@@ -324,6 +325,9 @@ impl Scopes<'_> {
         // rather than per variable: the reading walks the body.
         let link_delivered = link_written_closure_records(data, function, self.d_nr);
         let exited: std::collections::HashSet<u16> = vars.iter().copied().collect();
+        // `@FR-O-Complete`, loft#3054.
+        // `LOFT_NO_PAR_EXIT_DROP=1` drops them past the loop's last row alone.
+        let every_exit = !crate::env_once!(std::env::var_os("LOFT_NO_PAR_EXIT_DROP").is_some());
         for v in vars {
             // A closure record the frame decides by store identity (`closure_keep`) is released
             // even where the return value may hold it: the stand-down below lets go of it
@@ -333,11 +337,29 @@ impl Scopes<'_> {
                 && self.closure_keep.plain_rebound
                 && self.closure_keep.records.contains(&v);
             if v == ret_var
+                || built.contains(&v)
                 || (suppress_source(function, v) && !gated_record)
                 || self.moved_join_vars.contains(&v)
                 // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
                 || self.closure_keep.record_moved(v)
             {
+                continue;
+            }
+            // `@FR-O-Complete` — a `par` loop's results end where its row count does: in the
+            // turn of the sweep, so after everything the body made and before what stood around
+            // the loop, and the innermost loop's first, for the buffers stand on a stack and the
+            // loop around it reads the topmost.
+            if let Some(&drop) = self.par_rows.get(&v)
+                && (every_exit || self.var_scope.get(&v) == Some(&to_scope))
+            {
+                ls.extend(self.par_unreached_hooks(v, data));
+                ls.push(Value::Call(drop, Vec::new()));
+                continue;
+            }
+            // `@FR-H-Drop`, loft#3053 — a `par` loop's row ends with its round.  Its store is the
+            // queue's, so the hook is all there is to run here.
+            if function.is_par_row(v) {
+                ls.extend(self.scope_end_hook(function, v, data, arm_dropped));
                 continue;
             }
             // `@FR-L-CapKeep` — a closure record another live fn-ref still names is that
@@ -372,8 +394,11 @@ impl Scopes<'_> {
             // (`scope_end_drop`), so a hand-off that stopped it still stops it.
             // A CAPTURED local's store is the closure record's to release (`@FR-L-CapOwn`,
             // `capture_adoption_owns_free`), at every scope's end as at the function's: released
-            // here as well, its hooks ran twice.
-            if !capture_adoption_owns_free(data, function, &self.capture_build_backing, v) {
+            // here as well, its hooks ran twice.  Where the build sits on a path, the run that
+            // skips it leaves the elements with the frame (loft#3055).
+            if capture_adoption_owns_free(data, function, &self.capture_build_backing, v) {
+                guarded.extend(self.unbuilt_capture_release(function, data, v, &exited));
+            } else {
                 // The paths bound it through different backings: the local names one of them here,
                 // so each is emptied by its own name.
                 let by_name = !self.bind_backing.contains_key(&v) && crate::keys::emptied_by_name();
@@ -446,7 +471,7 @@ impl Scopes<'_> {
                 // nothing and the cascade never ran.  Same conditional release as the
                 // suppression site below, declining by store identity where the witness is
                 // about to release the store itself.
-                if adoption_build_is_conditional(&self.capture_build_backing, v)
+                if adoption_build_is_conditional(function, &self.capture_build_backing, v)
                     && let records = owning_record_locals(
                         data,
                         function,
@@ -471,7 +496,7 @@ impl Scopes<'_> {
             // read-only source's dedicated store) and rec==0-guarded; the epilogue nulls
             // the var on the complete/break paths, so the two never double-free.
             // (expose-iteration-scratch.md Open question A.)
-            if function.name(v).contains("hash_scratch") {
+            if function.label(v).contains("hash_scratch") {
                 if scratch_first {
                     scratches.push(call("OpFreeScratch", v, data));
                 } else {
@@ -543,7 +568,13 @@ impl Scopes<'_> {
                             (a as usize) < def.attributes.len()
                                 && function.var(def.attributes[a as usize].var_name()) == v
                         }
-                        crate::data::DepEntry::CalleeFrame(w) => w == v,
+                        // The note names the LAST closure built, delivered or not: which record
+                        // leaves is read off the returned values (`closure_record_leaves_frame`).
+                        crate::data::DepEntry::CalleeFrame(w) => {
+                            w == v
+                                && !(crate::keys::delivered_record_by_value()
+                                    && function.label(v).starts_with("___clos_"))
+                        }
                     })
                 });
                 // `v` is the dep BUFFER of a borrowing
@@ -553,7 +584,18 @@ impl Scopes<'_> {
                 // the same reason as the directly-owned case above.
                 let backs_return_source = return_sources
                     .iter()
-                    .any(|&src| src != v && function.tp(src).depend().contains(&v));
+                    .any(|&src| src != v && function.tp(src).depend().contains(&v))
+                    // A returned vector local bound to a `??` views the subject's temp, and holds
+                    // the default's store on the path that took it (`Function::join_owners`).
+                    || return_sources.iter().any(|&src| {
+                        !function.is_argument(src)
+                            && matches!(function.tp(src).base(), Type::Vector(_, _))
+                            && function
+                                .tp(src)
+                                .depend()
+                                .iter()
+                                .any(|&t| function.join_owners(t).contains(&v))
+                    });
                 // `leaves_frame` is really *"does `v` leave this frame"*, and until loft#1443 the
                 // return was the only way out — a `&fn(…)` parameter did not compile.  Now it
                 // does, and a closure record written through one is delivered to the caller,
@@ -794,13 +836,20 @@ impl Scopes<'_> {
                         _ => None,
                     };
                     let hook = owner
+                        .filter(|o| !delivered_elsewhere(function, *o, &exited))
                         .filter(|o| guarded_hooks.insert(*o))
                         .and_then(|o| self.scope_end_drop(function, o, data));
-                    guarded.push(free_unless_leaver_holds(v, &owners, &rets, hook, data));
+                    let captors: Vec<_> = owners
+                        .iter()
+                        .map(|&(r, _)| leaver_slots(data, function, self.d_nr, r, &rets))
+                        .collect();
+                    guarded.push(free_unless_leaver_holds(
+                        v, &owners, &rets, &captors, hook, data,
+                    ));
                 } else if !emit
                     && captured_ref
                     && stands_in
-                    && adoption_build_is_conditional(&self.capture_build_backing, v)
+                    && adoption_build_is_conditional(function, &self.capture_build_backing, v)
                     && let records = owning_record_locals(
                         data,
                         function,
@@ -821,6 +870,7 @@ impl Scopes<'_> {
                         _ => None,
                     };
                     let hook = owner
+                        .filter(|o| !delivered_elsewhere(function, *o, &exited))
                         .filter(|o| guarded_hooks.insert(*o))
                         .and_then(|o| self.scope_end_drop(function, o, data));
                     // loft#2835, `@FR-L-CapOwn` — a local the loop binds again holds a store of
@@ -859,14 +909,17 @@ impl Scopes<'_> {
                             None => waits.push(r),
                         }
                     }
-                    guarded.push(if waits.is_empty() {
+                    // A temporary `v` views on one path (`m = if a { f()! } else { g() }`) releases
+                    // that store itself where no record took it.
+                    let guard = self.lift_viewer_guard(v, data);
+                    guarded.push(guard(if waits.is_empty() {
                         match hook {
                             Some(hook) => Value::Insert(vec![hook, call("OpFreeRef", v, data)]),
                             None => call("OpFreeRef", v, data),
                         }
                     } else {
                         free_unless_record_built(v, &waits, None, hook, data)
-                    });
+                    }));
                 }
                 if function.is_skip_free(v) && inject_free_skipfree() == Some(function.name(v)) {
                     ls.push(Value::Call(
@@ -1136,7 +1189,28 @@ impl Scopes<'_> {
                             data.def_nr("OpFreeRefIfDistinct"),
                             vec![Value::Var(v), Value::Var(witness)],
                         ));
-                    } else if let Some(buffers) = self.witness_buffer.get(&v).cloned() {
+                    } else if let Some(buffers) = self.witness_buffer.get(&v).cloned()
+                        // loft#3198 — not a temp a captured local is read from: its buffer is
+                        // never minted ahead (`reuse_record_buffers`), so what decides is
+                        // whether the closure took the store, which the legs below ask.
+                        && (!function.is_compiler_generated(v)
+                            || crate::keys::joined_view_capture_off()
+                            || super::capture_builds::lift_viewed_capture(
+                                data,
+                                function,
+                                &self.capture_build_backing,
+                                &self.lift_viewers,
+                                v,
+                            )
+                            .is_none()
+                                && join_capture_witness(
+                                    data,
+                                    function,
+                                    &self.capture_build_backing,
+                                    v,
+                                )
+                                .is_none())
+                    {
                         // `v` is an inner-scoped witness whose store is the outer
                         // `__ref_N` buffer (adoption).  Skip the per-iteration free when
                         // they still alias so the buffer stays reserved across iterations;
@@ -1197,6 +1271,29 @@ impl Scopes<'_> {
                             ls.push(hook);
                         }
                         ls.push(Value::Call(data.def_nr("OpFreeRef"), vec![Value::Var(v)]));
+                    } else if let slots = super::capture_builds::join_capture_slots(
+                        data,
+                        self.database,
+                        function,
+                        self.d_nr,
+                        &self.capture_build_backing,
+                        v,
+                        |c| {
+                            self.var_scope
+                                .get(&c)
+                                .is_some_and(|s| *s != self.scope && !self.stack.contains(s))
+                        },
+                    )
+                        && !slots.is_empty()
+                    {
+                        // loft#3118, `@FR-L-CapOwn` — one arm of a join whose captured local
+                        // cannot say who releases it: bound again behind the build, or built on
+                        // some runs only.  The records' slots say it, read ahead of their own
+                        // releases.
+                        let hook = unless_moved(v, self.scope_end_hook(function, v, data, arm_dropped));
+                        guarded.push(super::capture_builds::free_unless_slot_holds(
+                            v, &slots, hook, data,
+                        ));
                     } else if let Some(c) =
                         join_capture_witness(data, function, &self.capture_build_backing, v)
                     {
@@ -1254,14 +1351,17 @@ impl Scopes<'_> {
                         // (`delivered_binding`).  A binding whose scope has ended ran that hook
                         // at its own end and emptied the vector (the scope-end clause above), so
                         // the buffer runs none here: the hook would name a local outside its
-                        // block.  `LOFT_NO_BUFFER_HOOK_SCOPE=1`.
+                        // block.  Nor where the walk has not reached the binding yet, an exit in
+                        // front of the call that fills the buffer (`if c { return []; } return
+                        // f() ?? [R {}];`): nothing was delivered.  `LOFT_NO_BUFFER_HOOK_SCOPE=1`.
                         let binding_ended = !crate::env_once!(
                             std::env::var_os("LOFT_NO_BUFFER_HOOK_SCOPE").is_some()
                         ) && matches!(function.tp(v).base(), Type::Vector(_, _))
                             && super::drops::delivered_binding(function, v).is_some_and(|b| {
-                                self.var_scope
-                                    .get(&b)
-                                    .is_some_and(|s| *s != self.scope && !self.stack.contains(s))
+                                self.var_scope.get(&b).map_or_else(
+                                    || !function.is_argument(b),
+                                    |s| *s != self.scope && !self.stack.contains(s),
+                                )
                             });
                         if !is_buffer
                             && !binding_ended
@@ -1413,21 +1513,36 @@ impl Scopes<'_> {
                 // itself, so a release through the fn-ref as well freed it twice (attic 1444,
                 // `if pick { return a; } return b;`).  `LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1`
                 // releases both.
+                // The type names the last closure the text gave it, and the frame may have given it
+                // an earlier one (`s2 = fn…; if c { s2 = s1; }`).
+                let earlier = super::capture_adoption::records_behind(
+                    function,
+                    data.def(self.d_nr).code(),
+                    v,
+                );
                 let local_records: Vec<u16> = carried
                     .iter()
                     .copied()
+                    .chain(earlier)
                     .filter(|&r| r < function.count() && function.label(r).starts_with("___clos_"))
                     .collect();
                 // An arm that answers another name which may hold the record leaves it alone
                 // (`r = pick(f); r`): then this name's release, which stands down for that one, is
-                // the record's.
+                // the record's.  Where the text or the arm says which closure leaves
+                // (`answer_settles_records`), the arm released the others.
                 let left_alone = keep_holder
                     && ret_var != u16::MAX
                     && ret_var != v
                     && self.closure_keep.holders.contains(&ret_var)
                     && !crate::keys::hand_back_name_off()
+                    && !super::capture_adoption::answer_settles_records(
+                        function,
+                        data.def(self.d_nr).code(),
+                        ret_var,
+                    )
                     && local_records.iter().any(|&r| {
                         super::capture_adoption::arm_value_delivers_record(
+                            data,
                             &Value::Var(ret_var),
                             r,
                             function,
@@ -1440,6 +1555,9 @@ impl Scopes<'_> {
                     && local_records
                         .iter()
                         .all(|r| self.arm_released_records.contains(r))
+                    && !local_records.iter().any(|&r| {
+                        self.name_outlives_arm_release(function, data.def(self.d_nr).code(), v, r)
+                    })
                     && !crate::env_once!(
                         std::env::var_os("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN").is_some()
                     );
@@ -1448,11 +1566,7 @@ impl Scopes<'_> {
                 let emit = may_free && !adopted;
                 // `@FR-L-CapOwn` — where the build that adopted this closure sits on a path, a run
                 // that skips it leaves the release with the frame, as for a captured struct.
-                if may_free
-                    && adopted
-                    && crate::keys::captured_fn_conditional_release()
-                    && adoption_build_is_conditional(&self.capture_build_backing, v)
-                {
+                if may_free && adopted && self.frame_releases_closure(function, data, v) {
                     let records = owning_record_locals(
                         data,
                         function,
@@ -1640,6 +1754,7 @@ impl Scopes<'_> {
         }
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
         readers_before_their_witnesses(&mut ls, data);
+        fn_refs_let_go_before_records(&mut ls, data);
         ls.extend(pass_records.into_iter().map(|r| v_set(r, Value::Null)));
         ls
     }
@@ -1816,6 +1931,41 @@ impl Scopes<'_> {
             }
             i += 1;
         }
+    }
+}
+
+impl Scopes<'_> {
+    /// `@FR-L-CapOwn` — does the sweep of an exit with the locals `in_scope` release capture `c`
+    /// by itself on the runs that built no record over it?
+    pub(super) fn frame_releases_capture(
+        &self,
+        function: &Function,
+        data: &Data,
+        in_scope: &[u16],
+        c: u16,
+    ) -> bool {
+        let builds = &self.capture_build_backing;
+        if matches!(function.tp(c).base(), Type::Function(..)) {
+            return in_scope.contains(&c) && self.frame_releases_closure(function, data, c);
+        }
+        (adoption_build_is_conditional(function, builds, c)
+            || super::capture_builds::rebound_join_capture(builds, c))
+            && super::capture_builds::capture_stores(builds, c)
+                .iter()
+                .any(|v| in_scope.contains(v))
+    }
+
+    /// The same of the closure in fn local `c`.  In a frame whose names are compared by store, its
+    /// record local lets go of what `c` holds, so an exit ahead of the build that captures `c`
+    /// leaves the release with `c` too.
+    fn frame_releases_closure(&self, function: &Function, data: &Data, c: u16) -> bool {
+        let builds = &self.capture_build_backing;
+        crate::keys::captured_fn_conditional_release()
+            && !function.is_skip_free(c)
+            && (self.closure_keep.gated && self.closure_keep.holders.contains(&c)
+                || adoption_build_is_conditional(function, builds, c))
+            && !owning_record_locals(data, function, self.d_nr, builds, c).is_empty()
+            && records_only_named_by(data.def(self.d_nr).code(), function, c).is_some()
     }
 }
 
@@ -2396,6 +2546,69 @@ pub(super) fn readers_before_their_witnesses(ls: &mut Vec<Value>, data: &Data) {
     }
 }
 
+/// `@FR-H-FreeTwice` — a fn-ref that stands down against a closure record
+/// (`if OpDistinctStore(OpFnRefClosure(f), r) null else f = null`,
+/// `Scopes::closure_keep_stand_down`) does so before the sweep releases `r`: a released record
+/// may read back as null, so it compares as distinct, and `f`'s own release then ends the same
+/// store again.  A stand-down listed after the release moves to just before it, ahead of the
+/// record's hook.  A fn-ref that lets go of the closure another one holds
+/// (`OpFnRefDetachShared(f, g)`, where `g = back(f)` may be the same one) does so before `g` is
+/// released, for the same reason.
+fn fn_refs_let_go_before_records(ls: &mut Vec<Value>, data: &Data) {
+    let free = data.def_nr("OpFreeRef");
+    let distinct = data.def_nr("OpDistinctStore");
+    let conv = data.def_nr("OpConvBoolFromRef");
+    let detach = data.def_nr("OpFnRefDetachShared");
+    let drop_fn = data.def_nr("OpDropFnRef");
+    let calls_on = |op: &Value, f: u32, r: u16| {
+        matches!(op.unspan(), Value::Call(d, args)
+            if *d == f && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == r))
+    };
+    let frees = |op: &Value, r: u16| calls_on(op, free, r);
+    let stands_down_for = |op: &Value| -> Option<u16> {
+        let (test, then, other) = match op.unspan() {
+            Value::If(test, then, other) => (test, then, other),
+            Value::Call(d, args) if *d == detach => return args.get(1).and_then(Value::base_var),
+            _ => return None,
+        };
+        let (Value::Call(d, args), Value::Null, Value::Set(_, gone)) =
+            (test.unspan(), then.unspan(), other.unspan())
+        else {
+            return None;
+        };
+        match (args.as_slice(), gone.unspan()) {
+            ([closure, Value::Var(r)], Value::Null)
+                if *d == distinct && matches!(closure.unspan(), Value::Call(..)) =>
+            {
+                Some(*r)
+            }
+            _ => None,
+        }
+    };
+    for j in 1..ls.len() {
+        let Some(r) = stands_down_for(&ls[j]) else {
+            continue;
+        };
+        let released = ls[..j].iter().position(|op| {
+            let mut found = frees(op, r);
+            // The release of a captured closure stands under the test of the record that took it.
+            if let Value::If(_, _, unless) = op.unspan()
+                && let Value::Insert(ops) = unless.unspan()
+            {
+                found |= ops.iter().any(|op| frees(op, r));
+            }
+            found
+        });
+        if let Some(at) = released {
+            // The hook, or the drop of a closure's captures, is one release with the free after it.
+            let hooked = at > 0
+                && (hook_of(&ls[at - 1], conv) == Some(r) || calls_on(&ls[at - 1], drop_fn, r));
+            let stand_down = ls.remove(j);
+            ls.insert(at - usize::from(hooked), stand_down);
+        }
+    }
+}
+
 /// The local a sweep op runs the drop hook of — `if OpConvBoolFromRef(x) <hook>(x) else null`,
 /// listed just before `x`'s release — or `None`.
 fn hook_of(op: &Value, conv: u32) -> Option<u16> {
@@ -2503,7 +2716,8 @@ fn records_only_named_by(code: &Value, function: &Function, v: u16) -> Option<Ma
                 // The compiler's own copy of a name bound again is no name of the program's.
                 Value::Var(from) if *to != v => known &= *from != v || function.made(*to),
                 _ if *to != v => {}
-                Value::Null => {}
+                // A function without captures holds no closure.
+                Value::Null | Value::Int(_) => {}
                 Value::FnRef(_, w, _) if super::capture_builds::is_record_local(function, *w) => {
                     if !made_here.contains(w) {
                         made_here.push(*w);

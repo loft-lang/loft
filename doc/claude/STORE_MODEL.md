@@ -28,8 +28,9 @@ deletes one store's records are not part of it, and the tool names such a differ
 `order only`.
 
 **A `par` region.**  Both runtimes gather a `par` loop's results alike (D46): a worker's
-answer destination is shaped by its return type, and a record result reaches the loop with the
-store the worker made it in, taken into the caller's table, its stored references renumbered.
+answer destination is shaped by its return type, and its record results reach the loop in the one
+store the worker copied them into (`@FR-C-Adopt`), taken into the caller's table; a type that can
+hold a stored reference keeps a store per row, its references renumbered.
 Inside the region the workers' events interleave by the threads' timing, so
 `LOFT_ALLOC_TRACE` marks it (`P` at `n_parallel_queue…`, `Q` at `n_parallel_buf_drop…`) and
 names each store `<worker>.<serial>` by the worker that made it, whichever thread writes the
@@ -110,7 +111,7 @@ pairing comments).  The families, and where each lives:
 | claim, free, grow, coalesce, park | `store.rs`, `database/allocation.rs` | `loft_store.h` | `@FR-H-Alloc`, `@FR-H-Claim`, `@FR-H-Free`, `@FR-H-FreeTwice`, `@FR-H-KeepRoom`, `@FR-H-Park` |
 | records, copies, claims of a copy | `database/structures.rs`, `copy_claims` | `loft_rt.h` | `@FR-H-NewRec`, `@FR-H-Copy`, `@FR-H-Read`, `@FR-H-Write` |
 | vectors, slices, reverse | `vector.rs`, `database/structures.rs` | `loft_rt.h` | `@FR-H-Index`, `@FR-H-Stride`, `@FR-H-WriteOOB`, `@FR-H-RootExtent` |
-| text fields | `database/structures.rs` | `loft_rt.h` | `@FR-H-TextReplace` |
+| text fields | `database/structures.rs` | `loft_rt.h` | `@FR-H-TextReplace`, `@FR-H-TextAppend` |
 | keyed: hash, index, sorted, radix | `hash.rs`, `tree.rs`, `state/io.rs` | `loft_keyed.h`, `loft_hash.h`, `loft_btree.h` | `@FR-H-SwapKeyed` |
 | locks, foreign stores, images | `store.rs`, `database/` | `loft_store.h`, `loft_image.h` | `@FR-H-WriteLocked`, `@FR-H-SwapIn`, `@FR-H-Handle` |
 | FFI bridging (`bridge_args`) | `extensions.rs`, `database/structures.rs` | `c/mod.rs` (emitted) | — |

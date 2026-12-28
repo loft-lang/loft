@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Escape`: a literal brace is written twice.  A lone `}` with no hole open, often what is
+// left of a hole whose `{` was removed, and a lone `{` that no `}` on its line closes, are
+// refused, in a plain string, in one within a hole and in a backtick one; never dropped from the
+// text.
+//
+// CHANNEL: the refusals; each expectation is met by its own function only.
+
+fn doubled() -> text {
+  x = "a }} b {{ c";
+  "{x}{`}}`}"
+}
+
+// @EXPECT_ERROR: a literal `}` in a format string — `}` closes an interpolation hole, and none is open
+fn a_close() {
+  x = "a } b";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: a literal `{` in a format string — `{` opens an interpolation hole, and nothing closes it
+fn an_open() {
+  x = "a { b";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: a literal `}` in a format string — `}` closes an interpolation hole, and none is open
+fn a_close_after_a_hole() {
+  n = 1;
+  x = "{n} } b";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: a literal `}` in a format string — `}` closes an interpolation hole, and none is open
+fn a_close_within_a_hole() {
+  x = "{"a } b"}";
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: a literal `}` in a format string — `}` closes an interpolation hole, and none is open
+fn a_close_in_a_backtick_text() {
+  x = `a } b`;
+  assert(x != "", x);
+}
+
+// @EXPECT_ERROR: a literal `{` in a format string — `{` opens an interpolation hole, and nothing closes it
+fn an_open_in_a_backtick_text() {
+  x = `a { b`;
+  assert(x != "", x);
+}

@@ -21,6 +21,7 @@ use el_ex_into;
 use el_ex_instance;
 use el_expressions;
 use el_ex_substitute;
+use el_walk;
 
 // `admit`'s first declines, read off the body before `finish_body` adds the backing's `= null`:
 // the local declared once as a vector (`trio_sites`, the backing's mint, the bind, the length
@@ -45,8 +46,12 @@ pub fn copy_bound(e: el::El, code: ir::Node, v: integer) -> boolean {
 // `Parser::format_append_in_place` (`@FR-R-FormatAppend`): `t += "…{x}…"` writes the format's
 // parts into `t` — its leading text appended, each write retargeted — where every part is a write
 // of the format family into the work text that reads neither `t` nor the work text.  Null where
-// the format keeps its buffer.
-pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean) -> ir::Node? {
+// the format keeps its buffer, as it does for a `t` that may be absent (`absent`): an absent text
+// stays absent, and only the append of the whole value asks (loft#3310).
+pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean, absent: boolean) -> ir::Node? {
+  if absent {
+    return null;
+  }
   ops: vector<ir::Node> = [];
   match el_ir::unspan(code) {
     NdBlock { block } => {
@@ -159,6 +164,9 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       if at.hidden && (at.typedef[0]) is TyRefVar {
         el_vars::become_argument(vars, v);
         el_vars::set_var_type(vars, v, stack);
+        if len([for ntb1 in e.nullable_text_bufs if ntb1.d == d && ntb1.name == nm { 1 }]) > 0 {
+          vars.vars[v].nullable_buffer = true;
+        }
       }
     } else if el_types::base(el_vars::tp(vars, v)) is TyText {
       // (`classify_text_dep`'s `SkipCaptured`: a captured text is read from the closure record —
@@ -202,6 +210,9 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       if el_vars::tp(vars, v) is TyOptional && len([for ntb0 in e.nullable_text_bufs if ntb0.d == d && ntb0.name == nm { 1 }]) == 0 {
         e.nullable_text_bufs += [el::StepOver { d: d, name: nm, site: 0 }];
       }
+      if el_vars::tp(vars, v) is TyOptional {
+        vars.vars[v].nullable_buffer = true;
+      }
       el_vars::set_var_type(vars, v, stack);
     }
   }
@@ -239,6 +250,22 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
   e.b.data.definitions[d].returned = [if opt { ir::TyOptional { inner: nt } } else { nt }];
 }
 
+// The variable of the one hidden `&text` buffer a lambda already holds (`__work_ret` or an
+// earlier promoted buffer), or -1 for a named function or a lambda that holds none yet.
+pub fn lambda_text_buffer_var(e: el::El, vars: el_vars::Vars) -> integer {
+  def = el::def(e, e.context);
+  if !starts_with(ir::def_label(def), "n___lambda_") {
+    return -1;
+  }
+  for a in def.attributes {
+    if a.hidden && (match a.typedef[0] ?? ir::TyVoid { TyRefVar { inner: hti } => el_types::base(hti) is TyText, _ => false }) {
+      v = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+      return if v >= 0 { v } else { -1 };
+    }
+  }
+  -1
+}
+
 // Has this definition an attribute whose name starts with `prefix` (`def_has_acc_attr`)?
 pub fn def_has_attr_prefix(def: ir::Definition, prefix: text) -> boolean {
   for a in def.attributes {
@@ -260,8 +287,9 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
     return false;
   }
   code = def.code[0] ?? ir::NdNull;
+  // (A function whose body this walk has not read yet has one: it takes the buffer it is handed.)
   if code is NdNull {
-    return true;
+    return !e.bodied_ahead.contains(d) && !el_walk::body_unread(e, d);
   }
   t = match code { NdBlock { block } => if len(block[0].operators) > 0 { el_ir::unspan(el_ir::last(block[0].operators)) } else { ir::NdNull }, _ => ir::NdNull };
   match t {

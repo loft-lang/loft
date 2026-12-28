@@ -25,6 +25,7 @@ _ON = False
 _LOCK = threading.Lock()
 _ROWS = []  # (program, phase, label, seconds, rc, timed_out, start, cpu_ms, peak_kib)
 COLS = ["program", "phase", "step", "wall_ms", "cpu_ms", "peak_kib", "rc", "timed_out", "start_ms"]
+_LIVE = [None]  # the open file every finished step is added to, or None (`stream`)
 _TLS = threading.local()
 _T0 = time.monotonic()
 
@@ -97,20 +98,38 @@ def record(cmd, seconds, rc, *, timed_out=False, start=None):
     name = getattr(_TLS, "name", None) or "(setup)"
     phase = getattr(_TLS, "phase", None) or ""
     with _LOCK:
-        _ROWS.append((name, phase, label(cmd), seconds, rc, timed_out, (start or time.monotonic()) - _T0,
-                      cpu, peak))
+        row = (name, phase, label(cmd), seconds, rc, timed_out, (start or time.monotonic()) - _T0, cpu, peak)
+        _ROWS.append(row)
+        if _LIVE[0]:
+            _LIVE[0].write(_line(row))
+
+
+def _line(row):
+    name, phase, lab, secs, rc, timed_out, start, cpu, peak = row
+    cells = [name, phase, lab, round(secs * 1000), cpu, peak, rc, int(timed_out), round(start * 1000)]
+    return "\t".join(re.sub(r"\s+", " ", str(c)) for c in cells) + "\n"
+
+
+def stream(path):
+    """Add each step to the table at `path` as it ends, so that a run which is cut off leaves the
+    steps it did; `write` puts them in order at the end."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with _LOCK:
+        _LIVE[0] = open(path, "w", encoding="utf-8", buffering=1)
+        _LIVE[0].write("\t".join(COLS) + "\n")
 
 
 def write(path):
     """Every step of the run as one line of a table, in the order they were started."""
     with _LOCK:
         rows = sorted(_ROWS, key=lambda r: r[6])
+        if _LIVE[0]:
+            _LIVE[0].close()
+            _LIVE[0] = None
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write("\t".join(COLS) + "\n")
-        for name, phase, lab, secs, rc, timed_out, start, cpu, peak in rows:
-            cells = [name, phase, lab, round(secs * 1000), cpu, peak, rc, int(timed_out), round(start * 1000)]
-            f.write("\t".join(re.sub(r"\s+", " ", str(c)) for c in cells) + "\n")
+        f.writelines(_line(row) for row in rows)
 
 
 def report(verdicts=None, out=sys.stdout, bound=None):

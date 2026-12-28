@@ -59,6 +59,8 @@ wr-field-vint-add	write	E-Asgn-Compound	once	1	vint	h.ones += <S>;
 wr-field-vint-chain	write	E-Asgn	once	1	vint	h.ones = [5] + <S>;
 wr-elem-recv	write	E-Asgn	once	1	vint	<S>[i] = j;
 wr-elem-index	write	E-Asgn	first	1	int	vi[<S>] = j;
+wr-link-index	write	B-Ref-Write	first	1	int	ln = &vi[<S>]; ln = j;
+wr-link-rec-index	write	B-Ref-Write	first	1	int	lp = &h.ws[<S>]; lp.n = j;
 wr-elem-value	write	E-Asgn	first	1	int	vi[i] = <S>;
 wr-path-index	write	E-Asgn	first	1	int	h.ws[<S>].n = j;
 wr-path-text	write	E-Asgn	first	1	int	h.ws[<S>].t = x;
@@ -244,3 +246,8 @@ wr-sm-field	write	E-Asgn-Compound	once	1	sm	<S>.k += j;
 wr-sm-sub	write	E-Asgn	once	1	sm	<S>.at.x = j;
 ca-sm-arg	call	F-Args	once	1	sm	s = smsum(<S>);
 ca-sm-link	call	F-Args	once	1	sm	smbump(<S>);
+wr-rec-elem-index	write	E-Asgn	first	1	int	vp = [P { k: 1, t: "a" }, P { k: 2, t: "b" }, P { k: 3, t: "c" }]; vp[<S>] = P { k: j, t: x }; o = "{vp[0].k}{vp[1].k}{vp[2].k}";
+wr-slot-null-index	write	E-Once	first	1	int	vo: vector<P?> = [P { k: 1, t: "a" }, P { k: 2, t: "b" }, P { k: 3, t: "c" }]; vo[<S>] = null; for e in vo { o += "{e.k ?? 0},"; }
+wr-slot-value-index	write	E-Once	first	1	int	vo: vector<P?> = [P { k: 1, t: "a" }, P { k: 2, t: "b" }, P { k: 3, t: "c" }]; vo[<S>] = P { k: j, t: x }; for e in vo { o += "{e.k ?? 0},"; }
+wr-slot-member-index	write	E-Once	first	1	int	vt: vector<(P?, integer)> = [(P { k: 1, t: "a" }, 1), (P { k: 2, t: "b" }, 2)]; vt[<S>].0 = null; for e in vt { o += "{e.0.k ?? 0},"; }
+wr-slice-through-link	write	B-Ref-Write	first	1	int	vk = &vi; vk = vi[<S>..j];

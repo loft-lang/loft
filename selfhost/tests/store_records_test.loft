@@ -1,0 +1,183 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I60 — what the store records say of a function (`store_records*.loft`): the summary of its answer
+// does not depend on the order its returns are met in, and code built by hand that releases a store
+// wrongly is reported.  The compiler writes no such code, so no program shows that the records look.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+// CHANNEL: the assertions, on the summaries and on the lines of the lifetime report.
+use ir;
+use store_records;
+use store_records_types;
+use store_records_state;
+
+fn of(kind: integer, a: integer = 0, b: integer = 0) -> store_records_types::Summary {
+  store_records_types::Summary { kind: kind, a: a, b: b }
+}
+
+fn joined(parts: vector<store_records_types::Summary>) -> text {
+  acc = store_records_types::sum_bottom();
+  for p in parts { acc = store_records_state::summary_join(acc, p); }
+  "{acc.kind} {acc.a} {acc.b}"
+}
+
+fn answers(got: text, kind: integer, a: integer = 0, b: integer = 0) {
+  if kind == store_records_types::SUM_UNKNOWN {
+    assert(got.starts_with("{kind} "), "got `{got}`, not unknown");
+  } else {
+    assert(got == "{kind} {a} {b}", "got `{got}`, not `{kind} {a} {b}`");
+  }
+}
+
+// The store minted into the buffer, the buffer handed back, and a parameter: one answer in any order.
+// Read as unknown in one of them, the store a caller drops leaks unreported.
+#test
+fn test_a_buffer_its_parameter_and_its_mint_join_in_any_order() {
+  buf = store_records_types::SUM_BUF;
+  arg = store_records_types::SUM_ARG;
+  buf_arg = store_records_types::SUM_BUF_ARG;
+  parts = [of(buf, a: 2), of(arg, a: 0), of(arg, a: 2)];
+  for x in 0..3 {
+    for y in 0..3 {
+      if x != y { answers(joined([parts[x]!, parts[y]!, parts[3 - x - y]!]), buf_arg, a: 2, b: 0); }
+    }
+  }
+  unknown = store_records_types::SUM_UNKNOWN;
+  answers(joined([of(buf_arg, a: 2, b: 0), of(arg, a: 1)]), unknown);
+  answers(joined([of(buf, a: 2), of(store_records_types::SUM_ARGS, a: 0b011)]), unknown);
+  answers(joined([of(buf_arg, a: 2, b: 0), of(store_records_types::SUM_ARGS, a: 0b101)]), buf_arg, a: 2, b: 0);
+  answers(joined([of(buf_arg, a: 2, b: 0), of(store_records_types::SUM_ARGS, a: 0b111)]), unknown);
+}
+
+#test
+fn test_a_referent_beside_a_fresh_store_is_that_slot_or_fresh() {
+  fresh = of(store_records_types::SUM_FRESH);
+  slot = of(store_records_types::SUM_SLOT);
+  either = store_records_types::SUM_JOIN_SLOT;
+  answers(joined([fresh, slot]), either);
+  answers(joined([slot, fresh]), either);
+  answers(joined([of(either), slot]), either);
+  answers(joined([slot, slot]), store_records_types::SUM_SLOT);
+  answers(joined([of(either), of(store_records_types::SUM_SLOT, a: 1)]), store_records_types::SUM_UNKNOWN);
+  answers(joined([slot, of(store_records_types::SUM_ARG)]), store_records_types::SUM_UNKNOWN);
+}
+
+// The definitions of the code below.
+const MINT = 0;
+const FREE = 1;
+const FREE_DISTINCT = 2;
+const FIELD = 3;
+const PUT = 4;
+const ITEM = 5;
+const BAG = 6;
+const LOOK = 7;
+const TESTED = 8;
+const NOWHERE = 65535;
+
+fn definition(name: text, takes: vector<ir::Variable>, locals: vector<ir::Variable>, code: vector<ir::Node>, kind: integer = 1, file: text = "t.loft") -> ir::Definition {
+  ir::Definition {
+    name: name,
+    source: 1,
+    def_type: kind,
+    parent: -1,
+    position: ir::Position { file: file, line: 1, pos: 1 },
+    attributes: [for a in takes { ir::Attribute { name: a.name, typedef: a.type_def } }],
+    returned: [ir::TyVoid],
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: NOWHERE,
+    variables: ir::Function { name: name, file: file, variables: [for a in takes { a }] + locals, names: [], inline_refs: [] },
+    code: code
+  }
+}
+
+fn local(name: text, tp: ir::TypeT, argument: boolean = false) -> ir::Variable {
+  ir::Variable { name: name, type_def: [tp], argument: argument, owner_witness: NOWHERE, rebind_orig: NOWHERE, scope: if argument { 0 } else { 1 } }
+}
+
+fn block(ops: vector<ir::Node>) -> ir::Node {
+  ir::NdBlock { block: [ir::Block { name: "test", operators: ops, result: [ir::TyVoid], scope: 1, var_size: 0 }] }
+}
+
+fn read(v: integer) -> ir::Node { ir::NdVar { n: v } }
+
+fn call(op: integer, args: vector<ir::Node>) -> ir::Node { ir::NdCall { def_nr: op, args: args } }
+
+fn mint(v: integer) -> ir::Node { call(MINT, [read(v), ir::NdInt { n: 0 }]) }
+
+fn bag() -> ir::TypeT { ir::TyReference { n: BAG, dep: [] } }
+
+fn items(dep: vector<integer>) -> ir::TypeT { ir::TyHash { n: ITEM, names: [], dep: dep } }
+
+// The report on a function of these parameters and locals whose body is `ops`.
+fn told(takes: vector<ir::Variable>, locals: vector<ir::Variable>, ops: vector<ir::Node>) -> text {
+  item = definition("Item", [], [], [], kind: 5);
+  item.returned = [ir::TyReference { n: ITEM, dep: [] }];
+  holder = definition("Bag", [], [], [], kind: 5);
+  holder.returned = [bag()];
+  holder.attributes = [ir::Attribute { name: "m", typedef: [items([])], mutable: true }];
+  field = definition("OpGetField", [local("rec", bag(), argument: true)], [], [], file: "default/01_code.loft");
+  field.returned = [ir::TyReference { n: BAG, dep: [0] }];
+  ops_file = "default/01_code.loft";
+  b = ir::Bundle { data: ir::Data { definitions: [
+    definition("OpDatabase", [], [], [], file: ops_file),
+    definition("OpFreeRef", [], [], [], file: ops_file),
+    definition("OpFreeRefIfDistinct", [], [], [], file: ops_file),
+    field,
+    definition("OpPutRef", [], [], [], file: ops_file),
+    item,
+    holder,
+    definition("n_look", [local("b", bag(), argument: true)], [], [block([ir::NdReturn { inner: ir::NdNull }])]),
+    definition("n_t", takes, locals, [block(ops)])
+  ], source: 1 } };
+  store_records::lifetime_lines_by_def(b)[TESTED] ?? ""
+}
+
+fn has(got: text, kind: text, name: text, rule: text, site: text = "-") {
+  for line in got.split('\n') {
+    if line.contains("\t@FR-{rule}\t{kind}\t{site}\t") && line.contains(name) { return; }
+  }
+  assert(false, "no {kind} of {name} under {rule} at {site} in `{got}`");
+}
+
+// `x` is the caller's store on one path and its own on the other.
+#test
+fn test_a_free_of_what_may_be_the_callers_store() {
+  takes = [local("p", bag(), argument: true), local("c", ir::TyBoolean, argument: true)];
+  pick = ir::NdIf { cond: read(1), t: call(PUT, [read(2), read(0)]), f: mint(2) };
+  has(told(takes, [local("x", bag())], [pick, call(FREE, [read(2)])]), "wrong-end", "may be the caller's store", "O-Borrow");
+  got = told(takes, [local("x", bag())], [mint(2), call(FREE, [read(2)])]);
+  assert(!got.contains("wrong-end"), "its own store: {got}");
+}
+
+// Making a keyed collection again clears its whole store, so the record holding it has ended.
+#test
+fn test_a_keyed_remint_ends_the_record_that_holds_it() {
+  locals = [local("q", bag()), local("h", items([0]))];
+  view = ir::NdSet { var: 1, inner: call(FIELD, [read(0), ir::NdInt { n: 8 }]) };
+  has(told([], locals, [mint(0), view, mint(1), call(LOOK, [read(0)]), call(FREE, [read(0)])]), "use-after-end", "`q`", "H-Read");
+  got = told([], locals, [mint(0), view, call(LOOK, [read(0)]), call(FREE, [read(0)])]);
+  assert(!got.contains("use-after-end"), "not made again: {got}");
+}
+
+// `k` is bound, after the end of `h`, from a name that may still name its store.
+#test
+fn test_a_name_bound_after_the_end_frees_a_second_time() {
+  takes = [local("c", ir::TyBoolean, argument: true)];
+  locals = [local("h", bag()), local("w", bag()), local("k", bag())];
+  got = told(takes, locals, [
+    mint(1),
+    ir::NdIf { cond: read(0), t: call(PUT, [read(2), read(1)]), f: ir::NdNull },
+    call(FREE, [read(1)]),
+    call(PUT, [read(3), read(2)]),
+    call(FREE, [read(3)])
+  ]);
+  has(got, "re-free", "`k`", "H-FreeTwice");
+}
+
+// The line is that of the statement, and `-` where the code names none.
+#test
+fn test_a_store_nobody_releases_is_a_leak() {
+  has(told([], [local("x", bag())], [mint(0)]), "leak", "`x`", "O-Complete");
+  has(told([], [local("x", bag())], [ir::NdLine { n: 7 }, mint(0)]), "leak", "`x`", "O-Complete", site: "line 7");
+}

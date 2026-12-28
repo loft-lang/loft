@@ -48,13 +48,14 @@ every field defaulted, nullable `U?` → `null`, bare enum → its **first-decla
 Three things to know before reaching for it:
 
 - **`?` binds TIGHTEST, `??` binds LOOSEST** — opposite ends.  On a *binary* result that flips
-  the parens: `a / b ?? 0` discharges the division, but `a / b?` is `a / (b?)` and evaluates to
-  **null**.  Write `(a / b)?`.  So `?` is a clear win on a **primary** (`row.label?`, `v[i]?`,
+  the parens: `a / b ?? 0` discharges the division, but `a / b?` is `a / (b?)`, a
+  divisor of 0, and is **refused**.  Write `(a / b)?`.  So `?` is a clear win on a **primary** (`row.label?`, `v[i]?`,
   `x?` — no parens) and a wash on arithmetic.
 - **On an enum it is positional.**  `c?` is the first-*declared* variant, so reordering the
-  enum silently changes it.  Use `?? Colour.Red` when the variant matters.
-- **Two types have no default, so `x?` is a COMPILE error** (never a runtime one): a bare
-  reference, and a record with a bare enum field lacking `= <variant>`.  The error names the
+  enum silently changes it.  Use `?? Colour.Red` when the variant matters.  An enum field that
+  a literal or a parsed text leaves out takes the same variant; `E?` stays null.
+- **A bare reference has no default, so `x?` is a COMPILE error** (never a runtime one), also on
+  a record that holds one, and on an enum none of whose variants ends.  The error names the
   fixes; `??` or `match` is the fallback.
 
 ## A null test that leaves narrows
@@ -83,7 +84,7 @@ narrowing numeric cast that can miss uses `as u8?`).
 
 **`x!` when no default is right — the value, or a halt naming `x` (@C160).**  Write it for a
 read an invariant guarantees: a table entry by its own index, a record the input promises.
-`v[i]!.f` chains; it works on a record whose bare-enum field has no default and on a `&T`
+`v[i]!.f` chains; it works on a record with a `reference<T>` field and on a `&T`
 reference, where `?` cannot.  Never write
 `?? panic("…")` for this — keep that spelling for a halt whose message must say MORE than
 "`x` is null".  Glue it to its operand: `x!`, never `x !` (that is a negation of what follows).

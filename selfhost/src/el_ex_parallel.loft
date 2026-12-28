@@ -20,6 +20,18 @@ fn is_mutating_op(nm: text) -> boolean {
     || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpHashRemove"
 }
 
+// The operand an operator writes, or -1 for one that writes none: the second where it copies or
+// removes INTO it (`OpCopyRecord(src, dst, tp)`), else the first.
+fn written_operand(nm: text) -> integer {
+  if nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup" {
+    1
+  } else if is_mutating_op(nm) {
+    0
+  } else {
+    -1
+  }
+}
+
 fn base_var(e: el::El, n: ir::Node) -> integer {
   cur = n;
   for _step in 0..32 {
@@ -40,7 +52,7 @@ fn base_var(e: el::El, n: ir::Node) -> integer {
   -1
 }
 
-fn callee_writes_param(e: el::El, fn_nr: integer, slot: integer, seen: &vector<integer>) -> boolean {
+pub fn callee_writes_param(e: el::El, fn_nr: integer, slot: integer, seen: &vector<integer>) -> boolean {
   if fn_nr < 0 || fn_nr >= len(e.b.data.definitions) {
     return false;
   }
@@ -77,10 +89,12 @@ fn node_writes_var(e: el::El, n: ir::Node, target: integer, seen: &vector<intege
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
         nm = el::def(e, def_nr).name;
-        if is_mutating_op(nm) && len(args) > 0 && base_var(e, args[0]!) == target {
+        // `@FR-I-Map` — a copy made FROM the parameter (`c = r;`) writes the copy, not it.
+        w = written_operand(nm);
+        if w >= 0 && w < len(args) && base_var(e, args[w]!) == target {
           return true;
         }
-        if binds::is_loft_defined(el::def(e, def_nr)) {
+        if binds::loft_defined(e.b, def_nr) {
           for a in args {
             if base_var(e, a) == target && callee_writes_param(e, def_nr, a#index, seen) {
               return true;
@@ -173,13 +187,15 @@ fn collect_parallel_violations(e: el::El, vars: el_vars::Vars, n: ir::Node, encl
     },
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
-        if is_mutating_op(el::def(e, def_nr).name) && len(args) > 0 {
-          host = base_var(e, args[0]!);
+        // (A copy writes into its second operand and reads the first.)
+        into = if el::def(e, def_nr).name == "OpCopyRecord" { 1 } else { 0 };
+        if is_mutating_op(el::def(e, def_nr).name) && len(args) > into {
+          host = base_var(e, args[into]!);
           if host >= 0 {
             note_violation(vars, encl, host, 2, out_v, out_k);
           }
         }
-        if binds::is_loft_defined(el::def(e, def_nr)) {
+        if binds::loft_defined(e.b, def_nr) {
           for a in args {
             host2 = base_var(e, a);
             seen: vector<integer> = [];
@@ -213,6 +229,36 @@ fn collect_parallel_violations(e: el::El, vars: el_vars::Vars, n: ir::Node, encl
   }
 }
 
+// `@FR-C-Arms` — the block ends when every arm has ended, so an arm leaves neither the function nor
+// a loop around the block: a `return` in it, and a `break` or `continue` of such a loop, is
+// refused.  `loops` counts the loops of the arm around `n`.
+fn reject_leaving_an_arm(e: el::El, n: ir::Node, loops: integer, file: text, line: integer, pos: integer) {
+  match n {
+    NdSpan { pos: p, inner } => { reject_leaving_an_arm(e, inner, loops, p.file, p.line, p.pos); return; },
+    NdReturn { inner: _ } => leaves_an_arm(e, "return", "the function", file, line, pos),
+    NdBreak { n: l } => if l >= loops { leaves_an_arm(e, "break", "a loop", file, line, pos); },
+    NdContinue { n: l } => if l >= loops { leaves_an_arm(e, "continue", "a loop", file, line, pos); },
+    // An inner block refuses its own arms.
+    NdParallel { arms: _ } => { return; },
+    _ => {}
+  }
+  inside = if n is NdLoop { loops + 1 } else { loops };
+  on = line;
+  for c in el_ir::children(n) {
+    // The statements after a line marker stand on its line.
+    match c {
+      NdLine { n: l } => { on = l; },
+      _ => {}
+    }
+    reject_leaving_an_arm(e, c, inside, file, on, pos);
+  }
+}
+
+fn leaves_an_arm(e: el::El, word: text, what: text, file: text, line: integer, pos: integer) {
+  msg = "`{word}` leaves {what} around this `parallel` block from inside one of its arms — the block waits for every arm, so an arm ends by reaching its own end: put what the arm skips in the `else` of an `if`, or `{word}` after the block";
+  el::diag_error_pos(e, file, line, pos, msg);
+}
+
 // `Parser::parse_parallel` (`@F33`, `@FR-C-Arms`): each arm an expression, a null arm dropped, the
 // block `Parallel(arms)` typed void.  An arm runs in an isolated worker: reading an enclosing
 // non-parameter local is legal; capturing a parameter or mutating an enclosing variable (directly
@@ -221,9 +267,10 @@ pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> 
   encl: vector<boolean> = [for vi in 0..len(vars.vars) { (vars.defined[vi] ?? false) || vars.vars[vi].argument }];
   arms: vector<ir::Node> = [];
   for it in items {
-    a = el_ex_assign::expression(e, vars, it).code;
-    if !(a is NdNull) {
-      arms += [a];
+    x = el_ex_assign::expression(e, vars, it);
+    if !(x.code is NdNull) {
+      // An arm is a statement: what it answers, nothing reads.
+      arms += [el_ex_assign::held_discard(e, vars, x.code, x.tp) ?? x.code];
     }
   }
   if !e.first_pass {
@@ -258,6 +305,9 @@ pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> 
       } else {
         el::diag_error(e, e.at, "cannot write or mutate enclosing-scope variable '{nm}' inside a parallel arm — an arm runs in an isolated worker, so the write does not propagate (and heap mutation crashes); a parallel arm may only READ enclosing state, not write it");
       }
+    }
+    for a in arms {
+      reject_leaving_an_arm(e, a, 0, e.file, e.line, 1);
     }
   }
   el_ex_base::ex(ir::NdParallel { arms: arms }, ir::TyVoid)

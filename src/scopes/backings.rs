@@ -6,6 +6,7 @@
 //! call buffer) a vector or tuple member is bound to, and the work-ref a construction delivers to
 //! its target.
 
+use super::arm_lift::is_discharge_hoist;
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
@@ -154,7 +155,9 @@ pub(super) fn producer_owned_vectors(
                 Value::Null => {}
                 _ if literal_backing_of(rhs, function, data).is_some() => {}
                 _ if value_call_owner(rhs).is_some_and(|b| bufs.contains(&b)) => {}
-                _ => match call_buffer_of(rhs, function) {
+                _ => match call_buffer_of(rhs, function)
+                    .or_else(|| checked_buffer_of(rhs, function))
+                {
                     Some(b) if bufs.contains(&b) => own_calls += 1,
                     _ => ok = false,
                 },
@@ -180,7 +183,7 @@ pub(super) fn producer_owned_vectors(
         .filter(|(v, b)| {
             call_buffers
                 .iter()
-                .any(|(w, other)| w != v && other.contains(b))
+                .any(|(w, other)| w != v && other.contains(b) && !is_discharge_hoist(function, *w))
         })
         .map(|(v, _)| v)
         .collect();
@@ -207,6 +210,57 @@ pub(super) fn call_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     })
 }
 
+/// The vector return buffer behind the value `rhs` DELIVERS: [`call_buffer_of`] read through the
+/// value block that answers it — `{#ncr _ncr_N = f(…, __ref_M); <check>; _ncr_N }`, what
+/// `f(…) ?? return` and `f(…)!` bind — from its last operator, or from the bind of the local that
+/// operator names.  `None` for a join, whose arms deliver a buffer each.
+pub(super) fn delivered_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    let operators = match rhs.unspan() {
+        Value::Block(bl) => &bl.operators,
+        Value::Insert(ops) => ops,
+        _ => return call_buffer_of(rhs, function),
+    };
+    let (last, before) = operators.split_last()?;
+    if let Value::Var(t) = last.unspan() {
+        let value = before.iter().rev().find_map(|op| match op.unspan() {
+            Value::Set(w, value) if w == t => Some(value),
+            _ => None,
+        })?;
+        return delivered_buffer_of(value, function);
+    }
+    delivered_buffer_of(last, function)
+}
+
+/// The literal backing behind a vector literal built in a block of its own
+/// (`{#Vector _vec_N = OpGetField(__vdb_N, …); …; _vec_N }`), as `for x in [ … ]` names its source.
+pub(super) fn delivered_literal_of(rhs: &Value, function: &Function, data: &Data) -> Option<u16> {
+    let Value::Block(bl) = rhs.unspan() else {
+        return None;
+    };
+    let (last, before) = bl.operators.split_last()?;
+    let Value::Var(t) = last.unspan() else {
+        return None;
+    };
+    before.iter().rev().find_map(|op| match op.unspan() {
+        Value::Set(w, value) if w == t => literal_backing_of(value, function, data),
+        _ => None,
+    })
+}
+
+/// The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
+pub(super) fn materialised_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    if let Value::Insert(ops) = rhs.unspan()
+        && ops.len() == 2
+        && matches!(ops[0].unspan(), Value::Call(..))
+        && let Value::Var(tmp) = ops[1].unspan()
+        && (*tmp as usize) < function.count() as usize
+        && function.is_lift_temp(*tmp)
+    {
+        return Some(*tmp);
+    }
+    None
+}
+
 /// The owner of a call through a function value (`{ __ref_p2_N = f(…); __ref_p2_N }`): such a call
 /// is handed no buffer, so the store it answers is given to one (`@FR-O-Owner`).
 pub(super) fn value_call_owner(rhs: &Value) -> Option<u16> {
@@ -224,9 +278,23 @@ pub(super) fn value_call_owner(rhs: &Value) -> Option<u16> {
 /// The producer a bind's right-hand side fills: the buffer it hands its callee, or the owner of
 /// what a function value answered.
 pub(super) fn producer_of(rhs: &Value, function: &Function) -> Option<u16> {
-    call_buffer_of(rhs, function).or_else(|| {
-        value_call_owner(rhs).filter(|&w| matches!(function.tp(w).base(), Type::Vector(_, _)))
-    })
+    call_buffer_of(rhs, function)
+        .or_else(|| {
+            value_call_owner(rhs).filter(|&w| matches!(function.tp(w).base(), Type::Vector(_, _)))
+        })
+        .or_else(|| checked_buffer_of(rhs, function))
+}
+
+/// The buffer behind a call's answer under a `!` or a `?? return` (`{#ncr _ncr_N = f(…, __ref_M);
+/// <check>; _ncr_N }`): the bound local names the whole answer, as where the call stands bare
+/// (`@FR-H-Drop`).  `None` where the subject is a choice, whose arms fill a buffer each.
+fn checked_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    match rhs.unspan() {
+        Value::Block(bl) if bl.name == "ncr" && !crate::keys::no_checked_producer() => {
+            delivered_buffer_of(rhs, function)
+        }
+        _ => None,
+    }
 }
 
 /// Does the frame ROTATE `c` through its call buffers (`OpPutRef(__ref_N, c)`, the swap that
@@ -294,14 +362,17 @@ pub(super) fn construction_work_ref(rhs: &Value, function: &Function) -> Option<
 /// and neither is a backing that is an ARGUMENT: that is the caller's buffer, a literal backing
 /// renamed onto the return buffer included, and what it holds is being handed back.  Only a local
 /// the program DECLARED is asked: a compiler temp with the same dep is a vector built INSIDE that
-/// store — an inner vector of a nested literal — which the outer vector owns.
+/// store — an inner vector of a nested literal — which the outer vector owns.  The source of a
+/// loop whose element a closure captured is one the closure names (loft#3125), so it is asked.
 pub(super) fn outer_collection_backing(
     function: &Function,
     v: u16,
     exited: &std::collections::HashSet<u16>,
     on_this_path: Option<u16>,
 ) -> Option<u16> {
-    if !matches!(function.tp(v).base(), Type::Vector(_, _)) || function.is_compiler_generated(v) {
+    if !matches!(function.tp(v).base(), Type::Vector(_, _))
+        || function.is_compiler_generated(v) && !function.is_captured(v)
+    {
         return None;
     }
     // The backing the latest bind on THIS path filled, where the scan recorded one (loft#1607);
@@ -314,7 +385,16 @@ pub(super) fn outer_collection_backing(
         };
         b
     };
-    (is_backing_name(function, b) && !exited.contains(&b) && !function.is_argument(b)).then_some(b)
+    // A `__ref_N` that holds a RECORD is no backing: `v` views a field of it (`made().l`), and the
+    // record's own release, which runs the hook of everything in it, is the one it has
+    // (`@FR-H-Drop`).  Run here as well it ran twice.
+    let holds_only_v = function.label(b).starts_with("__vdb_")
+        || matches!(function.tp(b).base(), Type::Vector(_, _));
+    (holds_only_v
+        && is_backing_name(function, b)
+        && !exited.contains(&b)
+        && !function.is_argument(b))
+    .then_some(b)
 }
 
 /// Is `b` a hidden backing a vector local's elements live in — its `__vdb_N`, or the `__ref_N`

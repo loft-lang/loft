@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Position — a slice pattern and a tuple pattern stand wherever a pattern does: in a field,
+// in a variant's payload, in a tuple element and in a slice element.  Each was refused outside
+// the arm itself.
+// @FR-M-Absent: an absent vector is taken by `null` only, below the arm as in one.
+// @FR-P-Cap-View: what they bind reads the subject's own elements, and frees nothing.
+
+enum E { A, B, C { x: integer } }
+
+struct R { k: integer, t: text }
+
+struct H { items: vector<integer>, es: vector<E>, rs: vector<R>, p: (integer, text), o: vector<integer>? }
+
+enum O { Nope, Val { items: vector<integer>, q: (integer, integer) } }
+
+fn in_field(h: H) -> text {
+  match h {
+    H { items: [] } => "empty",
+    H { items: [7, ..] } => "seven",
+    H { items: [x, y] } => "{x},{y}",
+    H { items: [.., 9] } => "nine",
+    H { items: [x, ..r] } => "{x}+{r}",
+    _ => "?"
+  }
+}
+
+fn variants(h: H) -> text { match h { H { es: [C { x }, ..] } => "c{x}", H { es: [.., A | B] } => "ab", _ => "?" } }
+
+fn records(h: H) -> text {
+  match h {
+    H { rs: [R { k: 1, t }, ..] } => "one{t}",
+    H { rs: [first, ..], items } => "{first.k}{first.t}{len(items)}",
+    _ => "?"
+  }
+}
+
+fn tuple_field(h: H) -> text { match h { H { p: (1, t) } => "p{t}", H { p: (n, "z") } => "z{n}", _ => "?" } }
+
+fn optional(h: H) -> text { match h { H { o: [] } => "e", H { o: null } => "n", H { o: [x, ..] } => "{x}", _ => "?" } }
+
+fn payload(o: O) -> text {
+  match o {
+    Val { items: [a, ..], q: (1, _) } => "a{a}",
+    Val { q: (m, n) } => "{m}{n}",
+    Nope => "no"
+  }
+}
+
+fn slice_in_tuple(v: vector<integer>, n: integer) -> text {
+  match (v, n) { ([], _) => "e", ([x], 1) => "x{x}", ([1, ..] | [2, ..], _) => "12", _ => "?" }
+}
+
+fn tuple_in_tuple(t: (integer, integer), n: integer) -> text { match (t, n) { ((1, b), 0) => "b{b}", ((a, _), m) => "{a}{m}" } }
+
+fn slice_in_slice(v: vector<vector<integer>>) -> text {
+  match v { [[1, a], ..] => "a{a}", [.., [x]] => "x{x}", [[], _] => "e", _ => "?" }
+}
+
+#test
+fn test_a_slice_pattern_in_a_field() {
+  h = H { items: [7, 1], es: [C { x: 3 }, A], rs: [R { k: 1, t: "q" }], p: (1, "w"), o: null };
+  g = H { items: [3, 4], es: [A, B], rs: [R { k: 2, t: "q" }, R { k: 3, t: "r" }], p: (5, "z"), o: [6, 1] };
+  k = H { items: [3, 4, 5], es: [A, C { x: 1 }], rs: [], p: (5, "y"), o: [] };
+  a = "{in_field(h)} {in_field(g)} {in_field(k)} {in_field(H { items: [], ..k })} {in_field(H { items: [1, 2, 9], ..k })}";
+  assert(a == "seven 3,4 3+[4,5] empty nine", "numbers: {a}");
+  b = "{variants(h)} {variants(g)} {variants(k)} | {records(h)} {records(g)} {records(k)}";
+  assert(b == "c3 ab ? | oneq 2q2 ?", "variants and records: {b}");
+  c = "{tuple_field(h)} {tuple_field(g)} {tuple_field(k)} | {optional(h)} {optional(g)} {optional(k)}";
+  assert(c == "pw z5 ? | n 6 e", "a tuple field, and a vector that may be absent: {c}");
+  assert(len(k.items) == 3 && len(g.rs) == 2 && g.rs[1]!.t == "r", "the subject keeps its elements");
+}
+
+#test
+fn test_both_in_a_payload() {
+  a = "{payload(Val { items: [4, 2], q: (1, 2) })} {payload(Val { items: [], q: (1, 2) })} {payload(Nope)}";
+  assert(a == "a4 12 no", "a payload: {a}");
+}
+
+#test
+fn test_in_a_tuple_and_in_a_slice() {
+  a = "{slice_in_tuple([], 1)} {slice_in_tuple([5], 1)} {slice_in_tuple([2, 3], 0)} {slice_in_tuple([3, 3], 0)}";
+  assert(a == "e x5 12 ?", "a slice in a tuple: {a}");
+  b = "{tuple_in_tuple((1, 6), 0)} {tuple_in_tuple((1, 6), 3)}";
+  assert(b == "b6 13", "a tuple in a tuple: {b}");
+  c = "{slice_in_slice([[1, 5], [2]])} {slice_in_slice([[2, 5], [9]])} {slice_in_slice([[], []])} {slice_in_slice([[2, 2]])}";
+  assert(c == "a5 x9 e ?", "a slice in a slice: {c}");
+}

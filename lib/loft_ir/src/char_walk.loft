@@ -199,8 +199,23 @@ fn gather(b: ir::Bundle, d: integer, n: ir::Node, out: vector<CharWalk>, yields:
     }
     _ => {}
   }
-  for c in ret_adopt::children(n) {
-    gather(b, d, c, out, yields);
+  match n {
+    NdSpan { inner: sub } => { gather(b, d, sub, out, yields); },
+    NdCall { args: kids } => for kid in kids { gather(b, d, kid, out, yields); },
+    NdCallRef { args: kids } => for kid in kids { gather(b, d, kid, out, yields); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { gather(b, d, kid, out, yields); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { gather(b, d, kid, out, yields); },
+    NdInsert { items: kids } => for kid in kids { gather(b, d, kid, out, yields); },
+    NdTuple { items: kids } => for kid in kids { gather(b, d, kid, out, yields); },
+    NdParallel { arms: kids } => for kid in kids { gather(b, d, kid, out, yields); },
+    NdSet { inner: sub } => { gather(b, d, sub, out, yields); },
+    NdReturn { inner: sub } => { gather(b, d, sub, out, yields); },
+    NdDrop { inner: sub } => { gather(b, d, sub, out, yields); },
+    NdYield { inner: sub } => { gather(b, d, sub, out, yields); },
+    NdTuplePut { inner: sub } => { gather(b, d, sub, out, yields); },
+    NdIf { cond: when, t: yes, f: no } => { gather(b, d, when, out, yields); gather(b, d, yes, out, yields); gather(b, d, no, out, yields); },
+    NdIter { create: made, next: walked, init: start } => { gather(b, d, made, out, yields); gather(b, d, walked, out, yields); gather(b, d, start, out, yields); },
+    _ => {}
   }
 }
 

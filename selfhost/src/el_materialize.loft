@@ -38,7 +38,8 @@ pub fn materialize_match_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
   ir::NdBlock { block: [bl] }
 }
 
-pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+// `mixed`: a join no borrow can name, copied arm by arm whatever its arms hand back.
+pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT, mixed: boolean = false) -> ir::Node? {
   bl = match code { NdBlock { block } => block[0], _ => return null };
   if len(bl.operators) == 0 || rb < 0 {
     return null;
@@ -53,7 +54,7 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   kt = el::def(e, td).known_type;
   // (An arm that hands back a parameter — itself, a read rooted at it, or a call that may answer
   // one — is no copy: `MergeAttr` publishes the parameter, or the buffer is renamed.)
-  if arm_hands_back(e, vars, el_ir::unspan(el_ir::last(bl.operators))) {
+  if !mixed && arm_hands_back(e, vars, el_ir::unspan(el_ir::last(bl.operators))) {
     return null;
   }
   owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
@@ -63,8 +64,12 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   // (A record's the same where an arm yields null; one with no null arm keeps the road below.)
   if_arms = el_ir::unspan(el_ir::last(bl.operators));
   arms: ir::Node? = if el_expressions::branch_yields_null(e, if_arms) || (result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false })) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
-  if arms == null {
+  if arms == null && !mixed {
     arms = materialize_arm(e, vars, el_ir::unspan(el_ir::last(bl.operators)), rb, kt, owned, any_block: true);
+  }
+  // (An arm that is a nullable local, `t ?? S { … }`: each arm copied where it is present.)
+  if arms == null && len(e.refused) == 0 && el_ex_copy::branch_has_nullable_leaf(e, vars, if_arms) {
+    arms = el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned);
   }
   if arms == null {
     return null;
@@ -203,7 +208,7 @@ pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb:
       if !vis_attr_deps.contains(rpa) {
         vis_attr_deps += [rpa];
       }
-      rpv = el_vars::var(vars, rpat!.name);
+      rpv = el_vars::var(vars, rpat!.name, el_vars::kind_of(rpat!.name_made));
       if rpv >= 0 && !vis_var_deps.contains(rpv) {
         vis_var_deps += [rpv];
       }

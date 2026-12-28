@@ -9,17 +9,14 @@
 // A set of definitions is a vector of marks, one per definition of the program.
 
 use ir;
+use type_hooks;
 use cgen_types;
 use cgen_natives;
 use per_file;
 
-// No definition (`u32::MAX`, as the image stores it).
-pub NONE = 4294967295;
-
 // `Definition.def_type` ordinals (`DefType`).
 FUNCTION = 1;
 ENUM = 3;
-pub ENUM_VALUE = 4;
 STRUCT = 5;
 
 pub struct RenderOverride {
@@ -325,48 +322,12 @@ fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: ve
   }
 }
 
-// The definition named `key` in source `source`, else the one of the program's own source or
-// of the standard library (`Data::source_nr`, then `Data::def_nr`); `NONE` for none.
-pub fn named(b: ir::Bundle, source: integer, key: text) -> integer {
-  fallback = NONE;
-  for d in b.data.definitions {
-    if d.name != key {
-      continue;
-    }
-    if d.source == source {
-      return d#index;
-    }
-    if d.source == b.data.source || d.source == 0 {
-      fallback = d#index;
-    }
-  }
-  fallback
-}
-
-// `Data::drop_cascade_nr`: the cascade that releases what a record of type `type_def` owns
-// (`t_<LEN><Type>_OpDropAll`), else the type's own drop hook (`…_OpDrop`); `NONE` for none.
-pub fn drop_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
-  if type_def == NONE || type_def < 0 || type_def >= len(b.data.definitions) {
-    return NONE;
-  }
-  def = b.data.definitions[type_def]!;
-  spelling = def.name;
-  if def.def_type == ENUM_VALUE && def.parent != NONE && def.parent < len(b.data.definitions) {
-    spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
-  }
-  nr = ir::kept_hook(b.data, named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAll"), type_def, NONE);
-  if nr != NONE {
-    return nr;
-  }
-  ir::kept_hook(b.data, named(b, def.source, "t_{def.name.size()}{def.name}_#drop"), type_def, NONE)
-}
-
 // `@C177` — `Data::display_owner`: a variant held as itself takes its enum's display.
 fn display_owner(b: ir::Bundle, d_nr: integer) -> integer {
   defs = b.data.definitions;
-  if d_nr >= 0 && d_nr < len(defs) && defs[d_nr]!.def_type == ENUM_VALUE {
+  if d_nr >= 0 && d_nr < len(defs) && defs[d_nr]!.def_type == type_hooks::ENUM_VALUE {
     parent = defs[d_nr]!.parent;
-    if parent != NONE && parent != d_nr && parent >= 0 && parent < len(defs) {
+    if parent != type_hooks::NONE && parent != d_nr && parent >= 0 && parent < len(defs) {
       return parent;
     }
   }
@@ -471,7 +432,7 @@ pub fn reachable_functions_placed(b: ir::Bundle, st: per_file::PlacedState, root
     }
     // A reachable lambda's closure record can be released through a function value no local
     // record names: its cascade is reachable with it (loft#1609).
-    mark(calls, drop_cascade_nr(b, def.closure_record));
+    mark(calls, type_hooks::drop_cascade_nr(b, def.closure_record));
     for i in instances {
       inst = defs[i];
       cut = inst.name.find("@") ?? 0;
@@ -535,7 +496,7 @@ pub fn written_functions_of_placed(b: ir::Bundle, st: per_file::PlacedState, roo
   // in every build the file is in (@PLN249's gate).  The name, then the number, part the
   // definitions made at one place.  A file by its name from its root, never where it lies: the
   // same program writes the same C wherever loft and the program are (`source_name`).
-  main_dir = program_dir(main_file(b));
+  root = main_dir(b);
   std = std_dir(b);
   // Each file's name, asked once per file: a program has few files and many functions.
   files: vector<text> = [];
@@ -560,7 +521,7 @@ pub fn written_functions_of_placed(b: ir::Bundle, st: per_file::PlacedState, roo
     if at < 0 {
       at = len(files);
       files += [p.file];
-      names += [name_from(p.file, main_dir, std)];
+      names += [name_from(p.file, root, std)];
     }
     // A tab sorts before every byte a path or a name holds, so a file or a name that is the
     // start of another comes first, as Rust's string order puts it.
@@ -714,6 +675,13 @@ pub fn main_file(b: ir::Bundle) -> text {
   if m < 0 { "" } else { b.data.definitions[m]!.position.file }
 }
 
+// `Data::source_roots`: the directory the program's files are named from, handed to a library job
+// by the build that started it, else its `main`'s.
+pub fn main_dir(b: ir::Bundle) -> text {
+  given = per_file::given_main_dir();
+  if given != "" { given } else { program_dir(main_file(b)) }
+}
+
 // The directory the standard library was read from: that of the first standard-library
 // definition with a file (`STD_SOURCE`, source 0).
 pub fn std_dir(b: ir::Bundle) -> text {
@@ -753,22 +721,44 @@ pub fn program_dir(main_file: text) -> text {
 
 // `file` below directory `dir`: the rest after `dir/`, null when it is not below it.
 fn beneath(file: text, dir: text) -> text? {
-  d = dir;
-  #decreases d.size()
-  while d.ends_with("/") {
-    d = d[0..d.size() - 1];
+  // (No text of its own: one would leave a copy of the answer behind, loft#3144.)
+  n = dir.size();
+  #decreases n
+  while n > 0 && dir.byte_at(n - 1) == '/' as integer {
+    n -= 1;
   }
-  if d == "" || !file.starts_with("{d}/") {
+  if n == 0 || file.size() <= n || file.byte_at(n) != '/' as integer || file[0..n] != dir[0..n] {
     return null;
   }
-  file[d.size() + 1..file.size()]
+  file[n + 1..file.size()]
 }
 
-// `source_name` against the roots `main_dir` and `std_dir`.
-pub fn name_from(file: text, main_dir: text, std_dir: text) -> text {
-  if !file.starts_with("/") {
-    return file;
+// The absolute path `path` with its `.` and `..` steps taken (`source_name::resolved`, which also
+// follows links); any other path as given.
+fn resolved(path: text) -> text {
+  if !path.starts_with("/") || path.find("/.") == null {
+    return path;
   }
+  parts: vector<text> = [];
+  for part in path.split('/') {
+    if part == ".." {
+      parts = [for i in 0..len(parts) - 1 { parts[i]! }];
+    } else if part != "" && part != "." {
+      parts += [part];
+    }
+  }
+  "/{parts.join("/")}"
+}
+
+// `source_name` against the roots `main_dir` and `std_dir`.  A file has one name by whatever path
+// it was reached (`../lib/p`): the name is part of a function's C name and of a stored header.
+pub fn name_from(given: text, given_main: text, given_std: text) -> text {
+  if !given.starts_with("/") {
+    return given;
+  }
+  file = resolved(given);
+  main_dir = resolved(given_main);
+  std_dir = resolved(given_std);
   std_rest = beneath(file, std_dir);
   if std_rest != null {
     return "default/{std_rest}";

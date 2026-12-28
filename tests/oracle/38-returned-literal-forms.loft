@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Ret` — a list built by the last `return` of a function that also returns a call reaches
+// the caller once, whatever form builds it: a comprehension, a block, a join, or a branch beside
+// a call, a local, a parameter or a null.  Each expected list is written beside its call.
+//
+// The suite cells of calls/F-Ret hold the plain literals; these forms are here because the
+// loft-in-loft compiler still refuses them.
+//
+// `way` 0 takes the early `return`, 1 the literal, 2 the branch beside it.
+
+fn sq(n: integer) -> vector<integer> {
+  out = [];
+  for i in 0..n { out += [i * i]; }
+  return out;
+}
+
+fn comprehension(way: integer) -> vector<integer> {
+  if way == 0 { return sq(3); }
+  return [for i in 0..2 { i + 7 }];
+}
+
+fn block(way: integer) -> vector<integer> {
+  if way == 0 { return sq(3); }
+  return { k = 7; [k, k + 1] };
+}
+
+fn join(way: integer) -> vector<integer> {
+  if way == 0 { return sq(3); }
+  return [7] + sq(2);
+}
+
+fn beside_a_call(way: integer) -> vector<integer> {
+  if way == 0 { return sq(3); }
+  return if way == 1 { [7, 8] } else { sq(2) };
+}
+
+fn beside_a_local(way: integer) -> vector<integer> {
+  if way == 0 { return sq(3); }
+  held = [5, 6];
+  return if way == 1 { [7, 8] } else { held };
+}
+
+fn beside_a_parameter(given: vector<integer>, way: integer) -> vector<integer> {
+  if way == 0 { return sq(3); }
+  return if way == 1 { [7, 8] } else { given };
+}
+
+fn beside_a_null(way: integer) -> vector<integer>? {
+  if way == 0 { return sq(3); }
+  return if way == 1 { [7, 8] } else { null };
+}
+
+fn main() {
+  given = [1, 2, 3];
+  println("comprehension {comprehension(0)} {comprehension(1)}"); // [0,1,4] [7,8]
+  println("block {block(0)} {block(1)}"); // [0,1,4] [7,8]
+  println("join {join(0)} {join(1)}"); // [0,1,4] [7,0,1]
+  println("call {beside_a_call(0)} {beside_a_call(1)} {beside_a_call(2)}"); // [0,1,4] [7,8] [0,1]
+  println("local {beside_a_local(1)} {beside_a_local(2)}"); // [7,8] [5,6]
+  println("parameter {beside_a_parameter(given, 1)} {beside_a_parameter(given, 2)}"); // [7,8] [1,2,3]
+  println("given {given}"); // [1,2,3]
+  println("null {beside_a_null(1)} {beside_a_null(2) == null}"); // [7,8] true
+  // The backends agree on a wrong answer too, so the lengths are asserted.
+  assert(len(comprehension(1)) == 2, "two elements of the comprehension");
+  assert(len(block(1)) == 2, "two elements of the block");
+  assert(len(join(1)) == 3, "three elements of the join");
+}

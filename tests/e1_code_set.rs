@@ -206,6 +206,10 @@ const CODES: &[(&str, &str)] = &[
         "fn get() -> integer? { null } fn main() { x = get(); print(\"{x < 3}\"); }",
     ),
     (
+        "default-as-divisor",
+        "fn get() -> integer? { null } fn main() { b = get(); x = 6 / b?; print(\"{x}\"); }",
+    ),
+    (
         "coalesce-default-type-mismatch",
         "fn main() { n: integer? = null; print(\"{n ?? \\\"x\\\"}\"); }",
     ),
@@ -257,7 +261,7 @@ const CODES: &[(&str, &str)] = &[
     // loft#2079 — a parse that can leave a bare enum field without a value, asserted.
     (
         "text-parse-may-leave-a-field-unfilled",
-        "enum C { R, G }\n\
+        "enum C { R { c: C }, G { d: C } }\n\
          struct P { c: C, x: integer }\n\
          fn main() { p = \"{{}}\" as P; print(\"{p.x}\"); }",
     ),
@@ -310,6 +314,10 @@ const CODES: &[(&str, &str)] = &[
          fn main() { e: E = A; match e { A => print(\"a\"), A => print(\"a2\"), B => print(\"b\") } }",
     ),
     ("empty-parallel-block", "fn main() { parallel { } }"),
+    (
+        "char-slice-byte-bound",
+        "fn main() { s = \"ab\"; print(s.char_slice(0, s.find(\"b\") ?? 0)); }",
+    ),
     (
         "text-slice-char-bound",
         "fn main() { s = \"ab\"; print(\"{s[0..len(s)]}\"); }",
@@ -397,17 +405,6 @@ const CODES: &[(&str, &str)] = &[
          struct S { a: vector<E>, tick: integer, b: hash<E[k]> }\n\
          fn main() { s = S { }; s.a += [E { k: 1 }]; print(\"{len(s.b)}\"); }",
     ),
-    // loft#1397 — the arm is entered as `Holder`, the subject's PLACE is then given `Empty`,
-    // and the per-arm binding keeps reading the slot: `Empty`'s `z` at `Holder`'s offset.
-    (
-        "variant-overwritten-binding",
-        "struct P1397 { a: integer }\n\
-         enum S1397 { Holder { inner: P1397 }, Empty { z: integer } }\n\
-         struct W1397 { st: S1397, t: text }\n\
-         fn main() { w = W1397 { st: Holder { inner: P1397 { a: 1 } }, t: \"w\" };\n\
-           g = match w.st { Holder{inner} => { w.st = Empty { z: 0 }; inner.a }, _ => -1 };\n\
-           print(\"{g}\"); }",
-    ),
     // @C155 — a text parameter handed anything but itself: the frame cannot be reused, so the
     // tail self-call stays an ordinary call, which a development build stops at 10 000 frames.
     (
@@ -478,6 +475,10 @@ const CODES: &[(&str, &str)] = &[
         "fn main() { x = 2; print(\"{-x ** 2}\"); }",
     ),
     (
+        "read-size-not-type-size",
+        "fn main() { f = file(\"loft_trig.bin\"); f#format = LittleEndian; v = f#read(4) as integer; print(\"{v}\"); }",
+    ),
+    (
         "read-size-not-element-multiple",
         "fn main() { f = file(\"loft_trig.bin\"); f#format = LittleEndian; v = f#read(6) as vector<i32>; print(\"{len(v)}\"); }",
     ),
@@ -526,8 +527,27 @@ const CODES: &[(&str, &str)] = &[
         "fn main() { print(\"needs a pinned library and a --lib directory that provides it\"); }",
     ),
     (
+        "unknown-manifest-name",
+        "fn main() { print(\"needs a project manifest\"); }",
+    ),
+    (
+        "manifest-name-above-floor",
+        "fn main() { print(\"needs a project manifest\"); }",
+    ),
+    (
+        "unknown-dependency",
+        "fn main() { print(\"needs a project manifest\"); }",
+    ),
+    (
         "layout-upgrade-refused",
         "fn main() { print(\"needs a project with a release baseline in layout.lock\"); }",
+    ),
+    // `@FR-L-Upgrade-Null` — the routine sees the stored null and gives the field nothing.
+    (
+        "upgrade-null-dropped",
+        "struct T { k: integer, i: i32 }\nstruct Old { i: i32? }\n\
+         fn upgrade(from: Release, old: Old, item: T) { if from < \"2.0\" { print(\"{old.i}\"); } }\n\
+         fn main() { t = T { k: 1, i: 2 }; print(\"{t.i}\"); }",
     ),
     (
         "persist-through-field",
@@ -632,6 +652,17 @@ const NO_MINIMAL_TRIGGER: &[(&str, &str)] = &[
         "requires a pinned or path-declared library plus a --lib directory providing it",
     ),
     (
+        // `@C214` — the three say what is wrong in the program's own `loft.toml`, which a
+        // single source file does not have.  Covered instead by `tests/manifest_names.rs`.
+        "unknown-manifest-name",
+        "requires a project manifest",
+    ),
+    ("manifest-name-above-floor", "requires a project manifest"),
+    (
+        "unknown-dependency",
+        "requires a project manifest and a registry index",
+    ),
+    (
         // loft#940 — fires only for a LIBRARY source (@PLN102 C97 module-scoping). The same
         // definition in a single main file is the C95 hard error "Cannot redefine 'clamp'",
         // which pre-empts it, so no one-file program can reach this warning. Covered instead
@@ -683,6 +714,10 @@ const FIX_BLOCKED: &[(&str, &str)] = &[];
 /// LATER, not a reason to have none — the notice keeps its own position and
 /// `Diagnostics::set_fix_edit` attaches the span once the default has an end.
 const EDIT_BLOCKED: &[(&str, &str)] = &[
+    (
+        "char-slice-byte-bound",
+        "the rewrite turns the whole call into an index, spelled `s.char_slice(a, b)` or `char_slice(s, a, b)`; the notice has no span of either",
+    ),
     (
         "stale-long-mark",
         "the rewrite deletes the `#long` line, a span the definition does not keep: its markers are kept as what they say, not where",

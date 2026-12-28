@@ -16,6 +16,7 @@
 // `LOFT_NO_IR_VALUE_RECORD=1` is the switch.
 
 use ir;
+use type_hooks;
 use scope_fn;
 use cgen_types;
 use opt_names;
@@ -23,7 +24,6 @@ use opt_writes;
 use own;
 use opt_vr;
 use opt_vr_layout;
-use opt_vr_leaves;
 use ir_pass_tree;
 use ir_vr_shape;
 use ir_vr_plan;
@@ -92,10 +92,23 @@ fn calls_any(n: ir::Node, to: vector<integer>) -> boolean {
     NdCall { def_nr } => if ir_vr_rewrite::twin_of(to, def_nr) >= 0 { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if calls_any(c, to) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if calls_any(sub, to) { return true; } },
+    NdCall { args: kids } => for kid in kids { if calls_any(kid, to) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls_any(kid, to) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls_any(kid, to) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls_any(kid, to) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls_any(kid, to) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls_any(kid, to) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls_any(kid, to) { return true; } },
+    NdSet { inner: sub } => { if calls_any(sub, to) { return true; } },
+    NdReturn { inner: sub } => { if calls_any(sub, to) { return true; } },
+    NdDrop { inner: sub } => { if calls_any(sub, to) { return true; } },
+    NdYield { inner: sub } => { if calls_any(sub, to) { return true; } },
+    NdTuplePut { inner: sub } => { if calls_any(sub, to) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls_any(when, to) { return true; } if calls_any(yes, to) { return true; } if calls_any(no, to) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls_any(made, to) { return true; } if calls_any(walked, to) { return true; } if calls_any(start, to) { return true; } },
+    _ => {}
   }
   false
 }
@@ -217,7 +230,8 @@ fn rooted(x: ir::Node, a: integer, get_field: integer) -> boolean {
 }
 
 fn yields_sub_place(x: ir::Node, a: integer, get_field: integer) -> boolean {
-  match scope_fn::unspan(x) {
+  match x { NdSpan { inner } => { return yields_sub_place(inner, a, get_field); }, _ => {} }
+  match x {
     NdCall { def_nr, args } => def_nr == get_field && len(args) > 0 && rooted(args[0]!, a, get_field),
     NdIf { t, f } => yields_sub_place(t, a, get_field) || yields_sub_place(f, a, get_field),
     NdBlock { block } => {
@@ -274,7 +288,7 @@ fn ro_walk(b: ir::Bundle, body: ir::Node, n: ir::Node, a: integer, lent: vector<
           } else if !name.starts_with("Op") && has_var(x, a) {
             p = def.attributes[i];
             shares = p == null || match cgen_types::base(p.typedef[0] ?? ir::TyVoid) { TyReference => true, TyRefVar => true, _ => false };
-            if shares && ir_vr_plan::triple_get(lent, op, i) < 0 {
+            if shares && ir_vr_plan::sorted_triple_get(lent, op, i) < 0 {
               s.ok = false;
             }
           } else if name == "OpSetDbRef" && i == 2 && (yields_sub_place(x, a, get_field) || (view_of >= 0 && is_a)) {
@@ -297,11 +311,23 @@ fn ro_walk(b: ir::Bundle, body: ir::Node, n: ir::Node, a: integer, lent: vector<
   if !s.ok {
     return;
   }
-  for c in scope_fn::children(n) {
-    ro_walk(b, body, c, a, lent, view_of, depth, get_field, s);
-    if !s.ok {
-      return;
-    }
+  match n {
+    NdSpan { inner } => { ro_walk(b, body, inner, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdCall { args } => for kid in args { ro_walk(b, body, kid, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdCallRef { args } => for kid in args { ro_walk(b, body, kid, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdBlock { block } => for kid in block[0]!.operators { ro_walk(b, body, kid, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdLoop { block } => for kid in block[0]!.operators { ro_walk(b, body, kid, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdInsert { items } => for kid in items { ro_walk(b, body, kid, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdTuple { items } => for kid in items { ro_walk(b, body, kid, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdParallel { arms } => for kid in arms { ro_walk(b, body, kid, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdSet { inner } => { ro_walk(b, body, inner, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdReturn { inner } => { ro_walk(b, body, inner, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdDrop { inner } => { ro_walk(b, body, inner, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdYield { inner } => { ro_walk(b, body, inner, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdTuplePut { inner } => { ro_walk(b, body, inner, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdIf { cond: when, t: yes, f: no } => { ro_walk(b, body, when, a, lent, view_of, depth, get_field, s); if !s.ok { return; } ro_walk(b, body, yes, a, lent, view_of, depth, get_field, s); if !s.ok { return; } ro_walk(b, body, no, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    NdIter { create, next, init } => { ro_walk(b, body, create, a, lent, view_of, depth, get_field, s); if !s.ok { return; } ro_walk(b, body, next, a, lent, view_of, depth, get_field, s); if !s.ok { return; } ro_walk(b, body, init, a, lent, view_of, depth, get_field, s); if !s.ok { return; } },
+    _ => {}
   }
 }
 
@@ -405,7 +431,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   if !any_fn && len(vr.params) == 0 {
     return refused;
   }
-  w = ir_vr_plan::World { ops: ir_vr_shape::new_ops(b), layouts: [], cands: [], params: [], lendable: lendable_params(b), vl_d: [], vl: [], oops: own::ops_of(b) };
+  w = ir_vr_plan::World { ops: ir_vr_shape::new_ops(b), layouts: [], cands: [], params: [], received: [for _ in b.data.definitions { false }], lendable: lendable_params(b), vl_d: [], vl: [], oops: own::ops_of(b) };
   arms = fnref_arms(vr);
   hooks = any_drop_hook(b);
   for tp in vr.fns {
@@ -420,7 +446,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     }
     // A record that owns a droppable runs its hook when released, and a tuple holds no record
     // to run it on (`@FR-H-Drop`).
-    if hooks && opt_vr_leaves::owns_droppable(b, b.data.definitions[d]!.returned[0] ?? ir::TyVoid) {
+    if hooks && type_hooks::owns_droppable(b, b.data.definitions[d]!.returned[0] ?? ir::TyVoid) {
       continue;
     }
     if value_param_answer(b, d) {
@@ -440,6 +466,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     key = ir_vr_plan::param_shape(b, w, p.d, p.idx, p.key);
     if key >= 0 {
       w.params += [p.d, p.idx, key];
+      w.received[p.d] = true;
     }
   }
   functions: vector<integer> = [];
@@ -539,6 +566,12 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
       b.tail_self_admitted.sort();
     }
     twins += [d, t];
+    // The twin receives what its origin does; its number lies past the marks made at the start.
+    #decreases t - len(w.received)
+    while len(w.received) <= t {
+      w.received += [false];
+    }
+    w.received[t] = w.received[d]!;
     ps = [for x in w.params { x }];
     i = 0;
     #decreases len(ps) - (i + 2)

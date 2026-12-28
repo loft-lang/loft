@@ -49,6 +49,14 @@ static void loft_ub_free(loft_cx *cx, loft_ub *b);
 static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const char *sidecar, uint8_t *bytes, size_t n,
                         const char *what, loft_ub *why);
 static uint16_t loft_up_rebuild(loft_cx *cx, uint16_t slot, const loft_sidecar *sc, loft_ub *why);
+static int loft_up_fills_null(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
+/* Where an image read page by page holds a null this program's types have no room for
+ * (`paged_nulls.rs`). */
+typedef struct loft_lost_s loft_lost;
+static loft_lost *loft_lost_nulls(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
+static int loft_lost_refusable(const loft_lost *l);
+static int loft_lost_fill(loft_cx *cx, const loft_lost *l, const char *path, loft_ref at, uint16_t tp, loft_ub *why);
+static void loft_lost_free(loft_cx *cx, loft_lost *l);
 #endif
 
 /* ── radix_tree::rtree_relayout: the nodes renumbered in van Emde Boas order ── */
@@ -681,6 +689,8 @@ static char *loft_cpath(loft_cx *cx, loft_str p, const char *suffix) {
     return c;
 }
 
+static uint8_t loft_store_verify_image(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r, uint16_t tp, long recorded);
+
 /* Stores::persist_copy (`store_persist_copy`): the collection rooted in `r`'s store rebuilt into
  * a scratch store, its trees laid out, written to `path` sized to its content, and the sidecar
  * beside it.  0 on a store with no root, a type no sidecar was prepared for, or an I/O error. */
@@ -698,7 +708,16 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
 #ifdef LOFT_UPGRADE
         if (!sc->up) return 0;
         loft_ub why = { 0, 0, 0 };
-        dst = loft_up_rebuild(cx, r.store_nr, sc, &why);
+        /* `@FR-S-Sound`: the store is held to what every loader asks of the image, before the
+         * conversion follows a number of it.  A save that answered true for less left a file
+         * no loader takes: a reference to a value kept inside another one. */
+        loft_ref live = { r.store_nr, LOFT_ST_PRIMARY, 8, 0 };
+        if (loft_store_verify_image(cx, T, ntypes, live, tp, r.store_nr)) {
+            dst = loft_up_rebuild(cx, r.store_nr, sc, &why);
+        } else {
+            dst = 0xFFFF;
+            loft_ub_puts(cx, &why, "a number inside the stored image does not hold (the lines above say which)");
+        }
         if (dst == 0xFFFF && getenv("LOFT_LOADER_STATS"))
             fprintf(stderr, "store_persist_copy: not written \xe2\x80\x94 %s\n", loft_ub_str(cx, &why));
         loft_ub_free(cx, &why);
@@ -950,7 +969,8 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
             }
             line = end < fence ? end : 0;
         }
-        ok = ok && has_hash;
+        /* From version 2 the facts follow the dump: a text cut off before them is not whole. */
+        ok = ok && has_hash && (ver < 2 || strstr(fence + 4, "--facts--\n"));
     }
     if (!ok) {
         loft_gate_refuse(cx, who, path, "its layout sidecar cannot be read");
@@ -958,10 +978,8 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
         return 0;
     }
     char *dump = fence + 4;
-    if (ver >= 2) {
-        char *facts = strstr(dump, "--facts--\n");
-        if (facts) *facts = 0;
-    }
+    char *facts = ver >= 2 ? strstr(dump, "--facts--\n") : 0;
+    if (facts) *facts = 0;
     unsigned long w[3], o[3];
     if (sc->oldest[0] && loft_version_triple(cx, version, version_len, w) &&
         loft_version_triple(cx, sc->oldest, strlen(sc->oldest), o) &&
@@ -1001,6 +1019,20 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
         free(text);
         return 3;
     }
+#ifdef LOFT_UPGRADE
+    /* The same layout, and a field that lost its `?` (`Stores::converts`,
+     * `@FR-L-Upgrade-Null`): converted too. */
+    if (ok && convert && sc->up && facts) {
+        *fence = '\n';
+        *facts = '-';
+        if (loft_up_fills_null(cx, sc, text)) ok = 3;
+    }
+    if (ok && cx->gate_paged && sc->up && facts) {
+        *fence = '\n';
+        *facts = '-';
+        cx->gate_lost = loft_lost_nulls(cx, sc, text);
+    }
+#endif
     if (!ok) loft_gate_refuse(cx, who, path, "it was written with a different layout, and it cannot be converted to this program's");
     free(text);
     return ok;
@@ -1416,6 +1448,9 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
         loft_store_t *t = &cx->stores[r.store_nr];
         uint8_t *held_buf = t->buf;
         uint32_t held_size = t->size;
+        /* The slot's removed records are the held buffer's; an image has none (`@FR-S-Side`). */
+        loft_bits held_removed = t->removed;
+        memset(&t->removed, 0, sizeof t->removed);
         t->buf = bytes;
         t->size = words;
         loft_ref root = { r.store_nr, LOFT_ST_PRIMARY, 8, 0 };
@@ -1427,6 +1462,7 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
         cx->vc_own = LOFT_VC_LIVE;
         t->buf = held_buf;
         t->size = held_size;
+        t->removed = held_removed;
         if (!sound) {
             fprintf(stderr, "%s: refusing %s \xe2\x80\x94 a number inside it does not hold (the lines above say which).\n", who, what);
             free(bytes);
@@ -1558,6 +1594,10 @@ static void loft_vc_prepare(loft_cx *cx, const loft_tdesc *T, uint32_t nt) {
             cx->vc_fields[at].pos = T[i].fields[f].pos;
             cx->vc_fields[at].type = ft;
             cx->vc_fields[at].target = T[i].fields[f].target;
+            /* A layout read from an image's sidecar may predate the record of which collections
+             * form a linked group, so there those of one struct value may share elements of
+             * one type: the conversion files each collection's own copy. */
+            cx->vc_fields[at].group = T == (const loft_tdesc *) loft_T ? T[i].fields[f].group : 1;
             cx->vc_fields[at].kind = k;
             at++;
         }
@@ -1570,6 +1610,69 @@ static void loft_vc_prepare(loft_cx *cx, const loft_tdesc *T, uint32_t nt) {
 
 #define LOFT_VC_BAD(...) do { fprintf(stderr, "[cr-check] store_verify: " __VA_ARGS__); fputc('\n', stderr); (*problems)++; } while (0)
 
+/* Who holds a record of an image: `LOFT_VC_PRIVATE`, one slot (a text, a vector's body, a
+ * table, a tree), or `LOFT_VC_VALUE`, the record is one value of type `tp`, held at `at`. */
+#define LOFT_VC_PRIVATE 1
+#define LOFT_VC_VALUE 2
+typedef struct loft_vc_held_s { loft_vc_place at; uint16_t tp; uint8_t kind; } loft_vc_held;
+static const loft_vc_place loft_vc_nowhere = { 0, 0, 0 };
+
+static uint32_t loft_vc_ones(loft_cx *cx, uint64_t v) {
+    (void) cx;
+    v = v - ((v >> 1) & 0x5555555555555555ull);
+    v = (v & 0x3333333333333333ull) + ((v >> 2) & 0x3333333333333333ull);
+    return (uint32_t) ((((v + (v >> 4)) & 0x0F0F0F0F0F0F0F0Full) * 0x0101010101010101ull) >> 56);
+}
+
+/* Room for the holder of every record that starts in `cx->vc_starts`. */
+static void loft_vc_held_begin(loft_cx *cx) {
+    uint32_t groups = (uint32_t) (((uint64_t) cx->vc_words + 63) / 64), n = 0;
+    cx->vc_rank = (uint32_t *) malloc(((size_t) groups + 1) * sizeof *cx->vc_rank);
+    if (!cx->vc_rank) { fputs("loft: out of memory\n", stderr); abort(); }
+    for (uint32_t i = 0; i < groups; i++) {
+        cx->vc_rank[i] = n;
+        n += loft_vc_ones(cx, cx->vc_starts[i]);
+    }
+    cx->vc_held = (loft_vc_held *) calloc((size_t) n + 1, sizeof *cx->vc_held);
+    if (!cx->vc_held) { fputs("loft: out of memory\n", stderr); abort(); }
+    cx->vc_values = 0;
+}
+
+/* The holder of record `rec`, a block that starts there (`loft_vc_block`). */
+static loft_vc_held *loft_vc_held_at(loft_cx *cx, uint32_t rec) {
+    uint64_t below = cx->vc_starts[rec >> 6] & (((uint64_t) 1 << (rec & 63)) - 1);
+    return &cx->vc_held[cx->vc_rank[rec >> 6] + loft_vc_ones(cx, below)];
+}
+
+/* Record `rec` of an image is one slot's alone, and this is its first use: 0, and reported,
+ * where another holds it already (`Stores::hold`). */
+static int loft_vc_hold(loft_cx *cx, uint32_t rec, uint32_t *problems) {
+    if (!cx->vc_held) return 1;
+    loft_vc_held *h = loft_vc_held_at(cx, rec);
+    if (h->kind) {
+        LOFT_VC_BAD("record %u is held by two values", rec);
+        return 0;
+    }
+    h->kind = LOFT_VC_PRIVATE;
+    return 1;
+}
+
+/* Record `rec` of an image is a value of type `tp`, held at `at`.  1 at its first use, so that
+ * it is walked once.  A second one is sound only from a later collection of the same linked
+ * group of the same struct value (`@FR-Col-Group`): those share their elements
+ * (`Stores::hold_value`). */
+static int loft_vc_hold_value(loft_cx *cx, uint32_t rec, uint16_t tp, loft_vc_place at, uint32_t *problems) {
+    if (!cx->vc_held) return 1;
+    loft_vc_held *h = loft_vc_held_at(cx, rec);
+    loft_vc_held was = *h;
+    *h = (loft_vc_held) { at, tp, LOFT_VC_VALUE };
+    if (!was.kind) return 1;
+    if (was.kind != LOFT_VC_VALUE || was.tp != tp || at.group == 0 || was.at.value != at.value
+        || was.at.group != at.group || was.at.field >= at.field)
+        LOFT_VC_BAD("record %u is held by two values", rec);
+    return 0;
+}
+
 /* A text slot at `pos` of record `rec`, the slot already known to lie inside the store: the
  * record it names is a claimed block that holds its length, and the bytes are UTF-8. */
 static void loft_vc_text(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t pos, uint32_t *problems) {
@@ -1581,6 +1684,7 @@ static void loft_vc_text(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t po
         LOFT_VC_BAD("text record %u is not a record", cur);
         return;
     }
+    if (!loft_vc_hold(cx, cur, problems)) return;
     uint32_t len = loft_u32(cx, s, cur, 4);
     if ((uint64_t) 8 + len > (uint64_t) words * 8) LOFT_VC_BAD("text record %u says %u bytes and is %u words", cur, len, words);
     else if (!loft_utf8_valid(cx, s->buf + (size_t) cur * 8 + 8, len)) LOFT_VC_BAD("text record %u is not UTF-8", cur);
@@ -1596,7 +1700,7 @@ static int loft_vc_here(loft_cx *cx, uint32_t sn, uint16_t walked) {
 
 typedef struct loft_vc_target_s { loft_ref at; uint16_t tp; } loft_vc_target;
 /* A value the walk left for later, and the records entered on the way to it. */
-typedef struct loft_vc_deeper_s { loft_ref at; uint16_t tp; uint32_t records; } loft_vc_deeper;
+typedef struct loft_vc_deeper_s { loft_ref at; uint16_t tp; uint32_t records; loft_vc_place place; } loft_vc_deeper;
 
 static uint32_t loft_vc_target_hash(loft_ref at, uint16_t tp, uint32_t cap) {
     uint64_t k = ((uint64_t) at.rec << 32 ^ (uint64_t) at.pos << 16 ^ tp ^ (uint64_t) at.store_nr << 48) * 0x9E3779B97F4A7C15ull;
@@ -1662,13 +1766,18 @@ static void loft_vc_queue_target(loft_cx *cx, const loft_tdesc *T, uint32_t nt, 
  * walked. */
 static void loft_vc_fields(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
     loft_store_t *s = &cx->stores[r.store_nr];
+    /* The handle a `File` of an image names was the writing process's: it names none here, and
+     * the record opens its own on first use (`@FR-H-Handle`). */
+    if (T[tp].file == 2 && cx->vc_own != LOFT_VC_LIVE) loft_set_u32(cx, s, r.rec, r.pos + 28, 0x80000000u);
     const loft_vc_field *f = cx->vc_fields + cx->vc_field_at[tp], *end = cx->vc_fields + cx->vc_field_at[tp + 1];
-    for (; f < end; f++) {
+    uint32_t value = ++cx->vc_values;
+    for (uint16_t field = 1; f < end; f++, field++) {
         if (f->kind == LOFT_VC_TEXT) {
             loft_vc_text(cx, s, r.rec, r.pos + f->pos, problems);
             continue;
         }
         loft_ref e = { r.store_nr, r.rec, r.pos + f->pos, 0 };
+        cx->vc_at = (loft_vc_place) { value, f->group, field };
         loft_validate_claims(cx, T, nt, f->type, e, problems);
         /* A stored reference is a field (a vector cannot hold one), so its target type is known
          * only here: the place it names must hold a whole value of it, and is walked as one. */
@@ -1737,6 +1846,13 @@ static int loft_vc_arena_sound(loft_cx *cx, loft_store_t *s, uint32_t table, uin
             return 0;
         }
     }
+    /* The directory and the chunks are this table's alone; the table was held before. */
+    for (uint32_t i = 0; i < nn; i++) {
+        if (named[i] != table && !loft_vc_hold(cx, named[i], problems)) {
+            free(named);
+            return 0;
+        }
+    }
     free(named);
     *next = cursor;
     return 1;
@@ -1749,7 +1865,8 @@ static int loft_vc_arena_sound(loft_cx *cx, loft_store_t *s, uint32_t table, uin
  * buckets; an arena is sound (`loft_vc_arena_sound`), each bucket names an index below its
  * cursor, once, or a record that holds an element, and its free list runs through the indices
  * no bucket names.  The entries it names as (record, byte) pairs, `*n` of them (the caller's to
- * free), or NULL with the first number that does not hold reported. */
+ * free), the byte with `LOFT_VC_OWN_RECORD` set where the entry is a record of its own, or NULL with the first number that does not hold reported. */
+#define LOFT_VC_OWN_RECORD 0x80000000u
 static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t claim, uint32_t room, uint32_t size, uint32_t *n, uint32_t *problems) {
     *n = 0;
     if (room < LOFT_H_RESERVED) {
@@ -1781,7 +1898,7 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         uint32_t *out = (uint32_t *) malloc(((size_t) count + 1) * 2 * sizeof(uint32_t));
         uint8_t *named = dense ? (uint8_t *) calloc((size_t) places + 1, 1) : NULL;
         if (!out || (dense && !named)) { fputs("loft: out of memory\n", stderr); abort(); }
-        uint32_t e0 = loft_h_ent0(cx, count, sb);
+        uint32_t e0 = loft_h_ent0(cx, count, sb), last = 0;
         for (uint32_t at = 0; at < count; at++) {
             uint32_t seq = loft_h_bucket_seq(loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * sb), narrow);
             if (seq != 0) used++;
@@ -1794,6 +1911,7 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
                 return 0;
             }
             if (dense) named[seq] = 1;
+            if (seq > last) last = seq;
             out[2 * *n] = claim;
             out[2 * *n + 1] = dense ? loft_h_inline_pos(cx, e0, seq, stride) : e0 + at * stride;
             (*n)++;
@@ -1801,7 +1919,9 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         free(named);
         uint32_t live = loft_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD), tombs = loft_u32(cx, s, claim, LOFT_AR_FREE_FLD);
         uint64_t said = (uint64_t) live + tombs;
-        if (used > said || said > places) {
+        /* An insert takes an empty bucket, never a tombstone's, and a removal leaves its bucket
+         * in use: the two counts name every bucket in use, so no entry goes unwalked. */
+        if (used != said || said > places) {
             LOFT_VC_BAD("hash table record %u has %llu buckets in use of %u and says %u entries and %u removed", claim,
                         (unsigned long long) used, count, live, tombs);
             free(out);
@@ -1813,6 +1933,12 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         uint32_t next = loft_u32(cx, s, claim, LOFT_AR_NEXT_FLD);
         if (dense && (uint64_t) (next ? next : 1) - 1 != said) {
             LOFT_VC_BAD("hash table record %u hands out entry %u next and says %llu filed", claim, next, (unsigned long long) said);
+            free(out);
+            *n = 0;
+            return 0;
+        }
+        if (dense && last > said) {
+            LOFT_VC_BAD("hash table record %u names entry %u; it has handed out %llu", claim, last, (unsigned long long) said);
             free(out);
             *n = 0;
             return 0;
@@ -1837,7 +1963,7 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
                 goto refuse;
             }
             out[2 * *n] = rec;
-            out[2 * *n + 1] = 8;
+            out[2 * *n + 1] = 8 | LOFT_VC_OWN_RECORD;
             (*n)++;
             continue;
         }
@@ -2122,7 +2248,7 @@ static void loft_validate_claims(loft_cx *cx, const loft_tdesc *T, uint32_t nt, 
             cx->vc_deep = q;
             cx->vc_deep_cap = cap;
         }
-        cx->vc_deep[cx->vc_deep_n++] = (loft_vc_deeper) { r, tp, cx->vc_records };
+        cx->vc_deep[cx->vc_deep_n++] = (loft_vc_deeper) { r, tp, cx->vc_records, cx->vc_at };
         return;
     }
     cx->vc_depth++;
@@ -2138,6 +2264,7 @@ static void loft_vc_enter(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_
         return;
     }
     cx->vc_records++;
+    cx->vc_at = loft_vc_nowhere;
     loft_validate_claims(cx, T, nt, tp, r, problems);
     cx->vc_records--;
 }
@@ -2148,11 +2275,13 @@ static void loft_vc_enter(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_
 static void loft_vc_walk(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
     cx->vc_depth = 0;
     cx->vc_records = 0;
+    cx->vc_at = loft_vc_nowhere;
     loft_validate_claims(cx, T, nt, tp, r, problems);
     while (*problems <= 8 && cx->vc_deep_n > 0) {
         loft_vc_deeper d = cx->vc_deep[--cx->vc_deep_n];
         cx->vc_depth = 0;
         cx->vc_records = d.records;
+        cx->vc_at = d.place;
         loft_validate_claims(cx, T, nt, d.tp, d.at, problems);
     }
 }
@@ -2173,6 +2302,8 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         return;
     }
     const loft_tdesc *d = &T[tp];
+    /* Read before a value below this one is walked. */
+    loft_vc_place at = cx->vc_at;
     /* The value itself lies inside the store, whatever it is: every arm reads it. */
     if (r.rec >= cap || (uint64_t) r.rec * 8 + r.pos + (d->size ? d->size : 1) > (uint64_t) cap * 8) {
         LOFT_VC_BAD("ref #%u.%u,%u \xe2\x80\x94 beyond store capacity (%u words)", (unsigned) r.store_nr, r.rec, r.pos, cap);
@@ -2185,14 +2316,17 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
     case LOFT_T_STRUCT:
         loft_vc_fields(cx, T, nt, tp, r, problems);
         return;
+    /* Every collection's slot holds 0 for an empty one and 0xFFFFFFFF for a null one, and neither
+     * names a record. */
     case LOFT_T_VECTOR: {
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("vector record %u is not a record", cur);
             return;
         }
+        if (!loft_vc_hold(cx, cur, problems)) return;
         uint32_t len = loft_u32(cx, s, cur, 4), size = d->elem < nt ? T[d->elem].size : 0;
         if ((uint64_t) 8 + (uint64_t) len * size > (uint64_t) words * 8) {
             LOFT_VC_BAD("vector record %u says %u elements of %u bytes and is %u words", cur, len, size, words);
@@ -2235,6 +2369,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             LOFT_VC_BAD("child record %u is %u words, too small for its type", c, words);
             return;
         }
+        if (!loft_vc_hold_value(cx, c, d->elem, loft_vc_nowhere, problems)) return;
         loft_ref e = { r.store_nr, c, 8, 0 };
         loft_vc_enter(cx, T, nt, d->elem, e, problems);
         return;
@@ -2258,15 +2393,17 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * (`loft_vc_hash_entries`): every entry it names then lies inside a record, and an insert
          * after the load writes only where the layout says. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t room = loft_vc_block(cx, s, cur);
         if (!room) {
             LOFT_VC_BAD("hash table record %u is not a record", cur);
             return;
         }
+        if (!loft_vc_hold(cx, cur, problems)) return;
         uint32_t n, *ents = loft_vc_hash_entries(cx, s, cur, room, d->elem < nt ? T[d->elem].size : 0, &n, problems);
         for (uint32_t i = 0; i < n && *problems <= 8; i++) {
-            loft_ref e = { r.store_nr, ents[2 * i], ents[2 * i + 1], 0 };
+            loft_ref e = { r.store_nr, ents[2 * i], ents[2 * i + 1] & ~LOFT_VC_OWN_RECORD, 0 };
+            if ((ents[2 * i + 1] & LOFT_VC_OWN_RECORD) && !loft_vc_hold_value(cx, e.rec, d->elem, at, problems)) continue;
             loft_vc_enter(cx, T, nt, d->elem, e, problems);
         }
         /* `(S-Inline)` — a table written with its entries at their buckets, sound as written, is
@@ -2278,12 +2415,13 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
     }
     case LOFT_T_ORDERED: {
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("array record %u is not a record", cur);
             return;
         }
+        if (!loft_vc_hold(cx, cur, problems)) return;
         uint32_t len = loft_u32(cx, s, cur, 4);
         if ((uint64_t) 8 + (uint64_t) len * 4 > (uint64_t) words * 8) {
             LOFT_VC_BAD("array record %u says %u elements and is %u words", cur, len, words);
@@ -2297,6 +2435,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
                 LOFT_VC_BAD("array element %u is said to be record %u, which is not one that holds it", i, elm);
                 return;
             }
+            if (!loft_vc_hold_value(cx, elm, d->elem, at, problems)) continue;
             loft_ref e = { r.store_nr, elm, 8, 0 };
             loft_vc_enter(cx, T, nt, d->elem, e, problems);
         }
@@ -2308,12 +2447,13 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * before a node of it is believed, and every record a leaf names — and the record a
          * trie keeps for its null key — is then a record that holds an element, walked as one. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("tree record %u is not a record", cur);
             return;
         }
+        if (!loft_vc_hold(cx, cur, problems)) return;
         uint32_t n = 0, *rows = loft_vc_tree_recs(cx, s, cur, words, d->kind == LOFT_T_TRIE, &n, problems);
         if (!rows) return;
         uint64_t need = (uint64_t) 8 + (d->elem < nt ? T[d->elem].size : 0);
@@ -2321,7 +2461,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             uint32_t w = loft_vc_block(cx, s, rows[i]);
             if (!w) LOFT_VC_BAD("tree leaf record %u is not a record", rows[i]);
             else if (need > (uint64_t) w * 8) LOFT_VC_BAD("tree leaf record %u holds %u words, less than its element", rows[i], w);
-            else {
+            else if (loft_vc_hold_value(cx, rows[i], d->elem, at, problems)) {
                 loft_ref e = { r.store_nr, rows[i], 8, 0 };
                 loft_vc_enter(cx, T, nt, d->elem, e, problems);
             }
@@ -2338,7 +2478,8 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         uint32_t to = loft_u32(cx, s, r.rec, r.pos + 4);
         uint32_t at_byte = loft_u32(cx, s, r.rec, r.pos + 8);
         int here = loft_vc_here(cx, sn, r.store_nr);
-        if (to == 0) return;
+        /* Null, or reads null: the record it named was removed (`@FR-H-Removed`). */
+        if (to == 0 || (here && loft_st_is_removed(cx, s, to))) return;
         if (here) {
             uint32_t words = loft_vc_block(cx, s, to);
             if (!words) LOFT_VC_BAD("stored reference names record %u, which is not a record", to);
@@ -2356,12 +2497,13 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * whole before a node of it is believed, and every record a leaf names is then a
          * record that holds an element, walked as one. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("index arena %u is not a record", cur);
             return;
         }
+        if (!loft_vc_hold(cx, cur, problems)) return;
         uint32_t n = 0, *rows = loft_vc_index(cx, s, cur, words, d->keys && loft_bt_is_text(cx, d->keys), &n, problems);
         if (!rows) return;
         uint64_t need = (uint64_t) 8 + (d->elem < nt ? T[d->elem].size : 0);
@@ -2369,7 +2511,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             uint32_t w = loft_vc_block(cx, s, rows[i]);
             if (!w) LOFT_VC_BAD("index record %u is not a record", rows[i]);
             else if (need > (uint64_t) w * 8) LOFT_VC_BAD("index record %u holds %u words, less than its element", rows[i], w);
-            else {
+            else if (loft_vc_hold_value(cx, rows[i], d->elem, at, problems)) {
                 loft_ref e = { r.store_nr, rows[i], 8, 0 };
                 loft_vc_enter(cx, T, nt, d->elem, e, problems);
             }
@@ -2430,17 +2572,35 @@ static uint8_t loft_store_verify_begun_as(loft_cx *cx, const loft_tdesc *T, uint
     if (tp != 0xFFFF && tp < nt) {
         problems = 0;
         loft_vc_prepare(cx, T, nt);
+        if (cx->vc_own != LOFT_VC_LIVE) {
+            loft_vc_held_begin(cx);
+            if (loft_vc_block(cx, &cx->stores[r.store_nr], r.rec)) loft_vc_hold_value(cx, r.rec, tp, loft_vc_nowhere, &problems);
+        }
         loft_vc_walk(cx, T, nt, tp, r, &problems);
-        /* What a stored reference names is walked as the type the reference reads it as: the
-         * bytes there may also be another value's (a vector's numbers), and only this walk
-         * makes a read through the reference safe. */
+        /* What a stored reference names is read as the type the reference says.  In an image
+         * every record has its holder by now, so the reference must name a value held as that
+         * type, which the walk has seen.  A value in use may be referenced inside another one:
+         * that place is walked as the type. */
         while (problems <= 8 && cx->vc_tq_next < cx->vc_tq_n) {
             loft_vc_target t = cx->vc_tq[cx->vc_tq_next++];
+            if (cx->vc_held) {
+                const loft_vc_held *h = loft_vc_held_at(cx, t.at.rec);
+                if (t.at.pos != 8 || h->kind != LOFT_VC_VALUE || h->tp != t.tp) {
+                    fprintf(stderr, "[cr-check] store_verify: stored reference names byte %u of record %u, where no value of its type is kept\n",
+                            t.at.pos, t.at.rec);
+                    problems++;
+                }
+                continue;
+            }
             loft_vc_walk(cx, T, nt, t.tp, t.at, &problems);
         }
     }
     free(cx->vc_starts);
     cx->vc_starts = 0;
+    free(cx->vc_held);
+    free(cx->vc_rank);
+    cx->vc_held = 0;
+    cx->vc_rank = 0;
     free(cx->vc_deep);
     cx->vc_deep = 0;
     cx->vc_deep_n = cx->vc_deep_cap = 0;

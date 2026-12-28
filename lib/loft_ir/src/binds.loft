@@ -146,6 +146,35 @@ pub fn is_captured(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.captured
 }
 
+// `@FR-B-Copy` — the whole local a rebind of the CAPTURED local `v` copies, -1 for none.  It owns
+// nothing by the proxy, so the owner's copy arm declines it, yet its value is no less its own: a
+// loop's element bound plainly (`for e in v { if c { r = e; return fn() { r.n }; } }`) left `r`
+// naming the vector's store, which the closure then released a second time (loft#3010).  None for a
+// view (deps) and for a local the frame does not free.
+pub fn captured_whole_copy(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> integer {
+  src = match unspan_node(value) { NdVar { n } => n, _ => -1 };
+  if src < 0 || src == v || !is_captured(f, v) || f.variables[v]!.argument || own::is_skip_free(f, v)
+      || !has_no_deps(tp(f, v)) || env_variable("LOFT_NO_CAPTURED_LOCAL_COPY") != null || env_variable("LOFT_NO_OWNER_WITNESS") != null {
+    return -1;
+  }
+  hd = own::heap_def_nr(tp(f, v));
+  sd = own::record_copy_source(b, f, v, src);
+  if hd != null && sd != null && own::copies_as(b, hd!, sd!) { src } else { -1 }
+}
+
+// `@FR-B-Copy`, `@FR-L-CapHeap` — is this a CAPTURED local, whose slot was made null earlier, bound
+// to the answer of a loft function?  It owns nothing by the proxy, because the closure record owns
+// the store it named at the build; bound plainly, `k = part(x)` left `k` in `x`'s store, which the
+// record then released too.  So the call joins or copies as it does at a first bind.
+pub fn captured_call_bind(b: ir::Bundle, defs: own::Defs, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  if !is_captured(f, v) || f.variables[v]!.argument || own::is_skip_free(f, v) || !has_no_deps(tp(f, v))
+      || f.variables[v]!.view_elided || !is_call_node(value, true) || env_variable("LOFT_NO_CAPTURED_BIND_COPY") != null {
+    return false;
+  }
+  callee = callee_of(b, defs, value);
+  callee != null && is_loft_defined(b.data.definitions[callee!]!) && own::heap_def_nr_bare(first_bind_shape(tp(f, v))) != null
+}
+
 pub fn copies_captured_projection(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && f.variables[v]!.captured && f.variables[v]!.materialised && env_variable("LOFT_NO_CAPTURED_ELEMENT_COPY") == null
 }
@@ -639,6 +668,13 @@ pub const KEY_METHOD = 1;
 pub const KEY_FREE_OVERLOAD = 2;
 pub const KEY_INSTANCE = 3;
 
+// Whether `d` is only ever called by its name, never through a function value: what an overload is chosen in
+// while a program can be changed, and a changed body behind a function with the rooms its callers know.  Its
+// text rooms are not among those a call through a value provides.
+pub fn called_by_name(d: ir::Definition) -> boolean {
+  (d.synthetic == "dynamic_dispatcher" && d.name.contains("__sel_")) || (d.name.starts_with("n___reload_v") && d.name.ends_with("__body"))
+}
+
 // Its `kind` only: `t_`/`i_`/`f_`, a length in ASCII digits, that
 // many bytes of spelling, then `_`.
 pub fn split_key_kind(nm: text) -> integer {
@@ -742,6 +778,21 @@ pub fn is_loft_defined(d: ir::Definition) -> boolean {
   k = split_key_kind(d.name);
   (d.name.starts_with("n_") || d.name.starts_with("t_") || k == KEY_INSTANCE || k == KEY_FREE_OVERLOAD)
     && has_code(d)
+}
+
+// `is_loft_defined` asked by a CALLER (`Data::loft_defined`): a function placed from its file's
+// header answers as it does parsed.  Its code is not here, so a pass that walks the callee's
+// body asks `is_loft_defined`.
+pub fn loft_defined(b: ir::Bundle, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  (b.data.answers_elsewhere[d] ?? 0) > 0 || is_loft_defined(b.data.definitions[d]!)
+}
+
+// Does a call of `d` answer a generator's handle: a loft function answering an iterator?
+pub fn answers_generator(b: ir::Bundle, d: integer) -> boolean {
+  loft_defined(b, d) && base(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator
 }
 
 // `.is_some()`: `Optional(Reference(S))`, or the
@@ -904,8 +955,8 @@ fn is_hidden_buf_arg(b: ir::Bundle, d: integer, f: ir::Function, v: integer, s1:
 // may be `v` exactly when the value reads `v`.  The answer orders the displaced store's release
 // after every read of it the value makes (`@FR-O-Detach`): a value that may name it is copied
 // into a fresh store, not into `v`'s own in place.
-fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
-  rhs_base = own::base_of(own::ownership_of(b, ops, d, value));
+fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  rhs_base = own::base_of(own::ownership_of_with(b, ops, d, value, defs));
   if rhs_base == null {
     false
   } else if rhs_base == own::MAX {
@@ -990,8 +1041,150 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
 // (`projection_of_constant`).  Both are places a plain bind views (`@FR-B-View-Base`), and the
 // arms that take the copy ask here, so the two roots cannot drift apart.  A part of a constant
 // handed to a writing parameter is a copy, as the whole is (`@FR-H-WriteLocked-Static`).
+// A part of what a choice answers (`(v[0] ?? d).inner`) is a place on whichever arm ran
+// (`projects_from_choice`).
 pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
-  projection_container_var(b, value) != null || projection_of_constant(b, value)
+  projection_container_var(b, value) != null || projection_of_constant(b, value) || projects_from_call(b, value) || projects_from_choice(b, value)
+}
+
+// `@FR-B-Copy`, `@FR-O-Complete` — a projection out of a CALL's answer, held in a temporary of the
+// frame's (`def(e, 0).list[0]`; `(if c { mk(1) } else { mk(2) }).r`, whose record is held).  A local
+// with this bind alone views the temporary; one that owns, because another bind of it is a copy,
+// takes a copy here too, or it and the temporary release one store.  `LOFT_NO_CALL_PART_COPY=1`
+// answers false.
+pub fn projects_from_call(b: ir::Bundle, value: ir::Node) -> boolean {
+  root = projected_source(b, value, false);
+  if root == null {
+    return false;
+  }
+  match root! {
+    NdBlock { block } => {
+      nm = block[0]!.name;
+      (nm == "inline_container" || nm == "inline ref" || nm == "inline ref copy") && env_variable("LOFT_NO_CALL_PART_COPY") == null
+    },
+    _ => false
+  }
+}
+
+// `@FR-B-View`, `@FR-B-Copy` — a projection out of a value CHOICE: `(v[0] ?? d).inner`,
+// `(if c { a } else { b }).inner`.  Its root is no variable (`projection_container_var` answers
+// null), and it is a place inside another record whichever arm ran, so a local that owns takes a
+// copy of it.  False for the choice itself (no projection), whose arms each take a binding.
+// `LOFT_NO_CHOICE_PLACE=1` answers false.
+pub fn projects_from_choice(b: ir::Bundle, value: ir::Node) -> boolean {
+  choice_projection(b, value, false)
+}
+
+// `projects_from_choice`, counting the two nullable element reads as the projections they are
+// when `nullable_reads`: for the walk that only names a place.  Below a `!` unwrap the read is
+// checked and counts either way.
+pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> boolean {
+  root = projected_source(b, value, nullable_reads);
+  root != null && is_value_choice(b, root!) && env_variable("LOFT_NO_CHOICE_PLACE") == null
+}
+
+// What the projections of `value` are read out of: the first node below them that is none.  Null
+// when `value` itself is no projection.
+pub fn projected_source(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> ir::Node? {
+  cur = unspan_node(value);
+  projected = false;
+  discharged = false;
+  #ends "each round steps cur into a part of itself; the IR is a finite tree, and anything else returns"
+  while true {
+    read = borrowing_unwrap(cur);
+    if read != null {
+      discharged = true;
+      cur = unspan_node(read!);
+      continue;
+    }
+    next = match cur {
+      NdCall { def_nr, args } => if len(args) > 0 && (own::is_projection_op(b, def_nr) || ((nullable_reads || discharged) && is_nullable_read(b, cur))) { args[0] } else { null },
+      _ => null
+    };
+    if next == null {
+      return if projected { cur } else { null };
+    }
+    projected = true;
+    discharged = false;
+    cur = unspan_node(next!);
+  }
+  null
+}
+
+fn is_nullable_read(b: ir::Bundle, node: ir::Node) -> boolean {
+  call_args(b, node, "OpGetVectorNullable") != null || call_args(b, node, "OpVectorRefNullable") != null
+}
+
+// The read a `!` unwrap that borrows bound (`{ _ncr = v[i]; if …; _ncr }`): on the path that
+// survives the check the block's value is that read.  Null for one whose type carries no deps,
+// a value of its own, and for every other node.
+pub fn borrowing_unwrap(node: ir::Node) -> ir::Node? {
+  match unspan_node(node) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncr" && len(bl.operators) >= 2 && len(own::depend_of(bl.result[0] ?? ir::TyVoid)) > 0 && env_variable("LOFT_NO_DISCHARGED_PLACE") == null {
+        match unspan_node(bl.operators[0]!) {
+          NdSet { var: tmp, inner: rhs } => {
+            same = match unspan_node(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+            if same { return rhs; }
+          },
+          _ => {}
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+// An `if`, or a value block that ends in one (a `??`, a `match`).  Statements spliced in front of
+// it are not the value: the scan writes the null of a literal arm's temporary there.  Nor is a
+// release after it, of a temporary the choice's own operands took (`f(mk()) ?? d`).
+// `LOFT_NO_SPLICED_CHOICE=1` reads the last statement whatever it is.
+#recursive "the tail of a block"
+fn is_value_choice(b: ir::Bundle, node: ir::Node) -> boolean {
+  match unspan_node(node) {
+    NdIf { cond: _ } => true,
+    NdInsert { items } => {
+      len(items) > 0 && is_value_choice(b, items[len(items) - 1]!) && env_variable("LOFT_NO_SPLICED_CHOICE") == null
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      at = len(ops) - 1;
+      if env_variable("LOFT_NO_SPLICED_CHOICE") == null {
+        #decreases at + 1
+        while at >= 0 && own::is_release_statement(b, ops[at]!) {
+          at -= 1;
+        }
+      }
+      at >= 0 && is_value_choice(b, ops[at]!)
+    },
+    _ => false
+  }
+}
+
+// `F4` — does the FIRST bind of `v` take a copy of the element or field `value` reads?  It does
+// into a local that owns: no deps, and no witness but a capture's, whose bind the copy rule
+// materialised (`@FR-B-Copy`, `@FR-O-Proxy`).  Not into a local the frame never frees, where the
+// copy has no owner.
+pub fn first_bind_copies_projection(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  len(own::tp_depend(f, v)) == 0
+    && (owner_witness(f, v) == null || copies_captured_projection(f, v))
+    && !own::is_skip_free(f, v)
+    && is_copyable_projection(b, value)
+}
+
+// `@FR-F-Ret`, `@FR-B-View` — is `v = value` an arm that answers a place of a PARAMETER
+// (`if c { pass_on(mk()) } else { e.items[0] }`)?  The return temp then names the caller's own
+// record, as the tail of `fn f(e: E) -> Ex { e.items[0] }` does, and the caller's bind copies
+// it.  No write can fall between: the temp is read by the return alone.  A place of anything
+// else ends with the frame and is copied.
+pub fn hands_up_the_callers_place(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  if !is_return_temp_owning_its_arms(b, d, f, v) {
+    return false;
+  }
+  root = projection_container_var(b, value);
+  root != null && own::is_argument(f, root!)
 }
 
 // A projection read out of a top-level constant
@@ -1440,7 +1633,7 @@ fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: 
   if skip_discharge && block_hands_over_its_own(b, ops, defs, d, f, value) {
     return null;
   }
-  own::named_join_base(own::ownership_of(b, ops, d, value))
+  own::named_join_base(own::ownership_of_with(b, ops, d, value, defs))
 }
 
 // A block hands over its own store (`@FR-O-Move`) when its value is a
@@ -1515,13 +1708,13 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
     }
   }
   no_deps = len(own::tp_depend(f, v)) == 0;
-  if hd != null && no_deps && (owner_witness(f, v) == null || copies_captured_projection(f, v)) && is_copyable_projection(b, value) {
+  if hd != null && first_bind_copies_projection(b, f, v, value) {
     return false;
   }
   if reference && (value is NdTupleGet) && no_deps && owner_witness(f, v) == null {
     return false;
   }
-  if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of(b, ops, d, value)) != null {
+  if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of_with(b, ops, d, value, defs)) != null {
     return true;
   }
   ret_ref_callref = match u {
@@ -1547,7 +1740,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if opaque_callref_bind(b, defs, t, value) != null {
     return true;
   }
-  if shape_rec && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+  if shape_rec && callee != null && loft_defined(b, callee!) {
     return true;
   }
   // `first_bind_choice_join` answered: `FirstArm::CallJoin` with the choice's variable as base.
@@ -1560,7 +1753,9 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
 // or null: the rebind joins on it.  Null for anything else — a second such variable, or an arm
 // that may be a view.
 pub fn choice_var_arm(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
-  if !(own::bare(value) is NdIf) {
+  // The temp of a `??` whose store the bind took holds nothing behind it (`@FR-H-Move`,
+  // loft#3291): no variable to copy from.
+  if !(own::bare(value) is NdIf) || binds_a_moved_join(f, value) {
     return null;
   }
   arms: vector<ir::Node> = [];
@@ -1977,6 +2172,11 @@ pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
   if sw != "" && sw != "0" {
     return false;
   }
+  // The exits of a function placed from its header are not here to read: its header says.
+  placed = own::placed_answer(b, fn_nr);
+  if placed != null {
+    return placed!.never_mints;
+  }
   base = own::borrowed_base(own::return_ownership_of(b, ops, fn_nr));
   if base == null {
     return false;
@@ -2176,8 +2376,23 @@ fn walk_live_scan(b: ir::Bundle, n: ir::Node, buf: integer, mint: integer, st: L
       st.written = true;
     }
   }
-  for ch in children(n) {
-    walk_live_scan(b, ch, buf, mint, st);
+  match n {
+    NdSpan { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdCall { args: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdCallRef { args: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_live_scan(b, kid, buf, mint, st); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_live_scan(b, kid, buf, mint, st); },
+    NdInsert { items: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdTuple { items: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdParallel { arms: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdSet { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdReturn { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdDrop { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdYield { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdTuplePut { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdIf { cond: when, t: yes, f: no } => { walk_live_scan(b, when, buf, mint, st); walk_live_scan(b, yes, buf, mint, st); walk_live_scan(b, no, buf, mint, st); },
+    NdIter { create: made, next: walked, init: start } => { walk_live_scan(b, made, buf, mint, st); walk_live_scan(b, walked, buf, mint, st); walk_live_scan(b, start, buf, mint, st); },
+    _ => {}
   }
 }
 
@@ -2241,10 +2456,23 @@ fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
-// The exit walk of `answers_live_buffer`: does exit `v` answer `buf`?
-fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean {
+// The buffer a call of `f` is handed for its ANSWER, or -1: the variable at `f`'s hidden return
+// buffer, where that is the call's last argument.  The work buffers a call is handed
+// (`@FR-R-WorkBuffer`) stand after the return buffer and never hold the answer, so of a call
+// given one this answers nothing: read as the answer's store, a work buffer lost the one
+// release its caller owes it (`@FR-O-Complete`, loft#3250).
+pub fn answer_buffer(b: ir::Bundle, f: integer, args: vector<ir::Node>) -> integer {
+  at = hidden_return_buffer_attr(def(b, f)) ?? -1;
+  if at < 0 || at + 1 != len(args) {
+    return -1;
+  }
+  match unspan_node(args[at]!) { NdVar { n } => n, _ => -1 }
+}
+
+// The exit walk of `answers_live_buffer`: does exit `v` answer `buf` (or null when `nullable`)?
+fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node, nullable: boolean = false) -> boolean {
   if is_null_ref(b, v) {
-    return false;
+    return nullable;
   }
   match unspan_node(v) {
     NdVar { n: x } => {
@@ -2256,26 +2484,26 @@ fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: v
       }
       next_seen = seen + [x];
       for val in assigns_of(assigns, x) {
-        if is_null_ref(b, val) || !exit_answers(b, buf, assigns, next_seen, active, val) {
+        if is_null_ref(b, val) || !exit_answers(b, buf, assigns, next_seen, active, val, nullable) {
           return false;
         }
       }
       true
     },
-    NdReturn { inner: e } => exit_answers(b, buf, assigns, seen, active, e),
+    NdReturn { inner: e } => exit_answers(b, buf, assigns, seen, active, e, nullable),
     NdBlock { block } => {
       ops = block[0]!.operators;
-      len(ops) > 0 && exit_answers(b, buf, assigns, seen, active, ops[len(ops) - 1]!)
+      len(ops) > 0 && exit_answers(b, buf, assigns, seen, active, ops[len(ops) - 1]!, nullable)
     },
-    NdInsert { items } => len(items) > 0 && exit_answers(b, buf, assigns, seen, active, items[len(items) - 1]!),
-    NdIf { cond: _, t, f: other } => exit_answers(b, buf, assigns, seen, active, t) && exit_answers(b, buf, assigns, seen, active, other),
+    NdInsert { items } => len(items) > 0 && exit_answers(b, buf, assigns, seen, active, items[len(items) - 1]!, nullable),
+    NdIf { cond: _, t, f: other } => exit_answers(b, buf, assigns, seen, active, t, nullable) && exit_answers(b, buf, assigns, seen, active, other, nullable),
     NdCall { def_nr: f, args } => {
       nm = own::def_name(b, f);
       if nm == "OpGetField" {
         zero = match unspan_node(args[1] ?? ir::NdNull) { NdInt { n } => n == 0, _ => false };
-        len(args) >= 2 && zero && exit_answers(b, buf, assigns, seen, active, args[0]!)
+        len(args) >= 2 && zero && exit_answers(b, buf, assigns, seen, active, args[0]!, nullable)
       } else if nm.starts_with("n_") {
-        if len(args) == 0 || !is_var_node(args[len(args) - 1]!, buf) {
+        if answer_buffer(b, f, args) != buf {
           return false;
         }
         for i in 0..len(args) - 1 {
@@ -2283,7 +2511,7 @@ fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: v
             return false;
           }
         }
-        answers_live_buffer(b, f, active)
+        answers_live_buffer(b, f, active, nullable)
       } else {
         false
       }
@@ -2325,8 +2553,23 @@ fn assigned_heap_reading(n: ir::Node, names: vector<integer>, f: ir::Function) -
     },
     _ => {}
   }
-  for ch in children(n) {
-    out += assigned_heap_reading(ch, names, f);
+  match n {
+    NdSpan { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdCall { args: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdCallRef { args: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { out += assigned_heap_reading(kid, names, f); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { out += assigned_heap_reading(kid, names, f); },
+    NdInsert { items: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdTuple { items: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdParallel { arms: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdSet { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdReturn { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdDrop { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdYield { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdTuplePut { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdIf { cond: when, t: yes, f: no } => { out += assigned_heap_reading(when, names, f); out += assigned_heap_reading(yes, names, f); out += assigned_heap_reading(no, names, f); },
+    NdIter { create: made, next: walked, init: start } => { out += assigned_heap_reading(made, names, f); out += assigned_heap_reading(walked, names, f); out += assigned_heap_reading(start, names, f); },
+    _ => {}
   }
   out
 }
@@ -2372,17 +2615,36 @@ fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -
   if hit {
     return true;
   }
-  for ch in children(n) {
-    if hands_out(b, ch, buf, names) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdCall { args: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if hands_out(b, kid, buf, names) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if hands_out(b, kid, buf, names) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdSet { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdReturn { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdDrop { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdYield { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdTuplePut { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if hands_out(b, when, buf, names) { return true; } if hands_out(b, yes, buf, names) { return true; } if hands_out(b, no, buf, names) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if hands_out(b, made, buf, names) { return true; } if hands_out(b, walked, buf, names) { return true; } if hands_out(b, start, buf, names) { return true; } },
+    _ => {}
   }
   false
 }
 
 // Does every exit of `d` answer the store its
-// caller handed it as its hidden buffer, whenever that store is live at the call?
-pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -> boolean {
+// caller handed it as its hidden buffer (or null when `nullable`), whenever that store is live at the call?
+pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>, nullable: boolean = false) -> boolean {
+  // A function placed from its header answers from it.
+  placed = own::placed_answer(b, d);
+  if placed != null {
+    asked = if nullable { own::BUFFER_LIVE_OR_NULL } else { own::BUFFER_LIVE };
+    return (placed!.buffers & asked) != 0;
+  }
   if active.contains(d) || d < 0 || d >= len(b.data.definitions) {
     return false;
   }
@@ -2421,12 +2683,12 @@ pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -
   }
   next_active = active + [d];
   for rb in st.rebinds {
-    if !exit_answers(b, buf, st.assigns, [], next_active, rb) {
+    if !exit_answers(b, buf, st.assigns, [], next_active, rb, false) {
       return false;
     }
   }
   for ex in st.exits {
-    if !exit_answers(b, buf, st.assigns, [], next_active, ex) {
+    if !exit_answers(b, buf, st.assigns, [], next_active, ex, nullable) {
       return false;
     }
   }
@@ -2509,7 +2771,7 @@ fn binds_the_minted_store_of_call(b: ir::Bundle, ops: own::Ops, f: ir::Function,
   if (is_optional(ret) && !ret_promo_peels(ret)) || !shape_ok {
     return false;
   }
-  if !is_loft_defined(dd) || return_adopts_fresh_store(dd) || own::returns_borrowed_view(dd) {
+  if !loft_defined(b, def_nr) || return_adopts_fresh_store(dd) || own::returns_borrowed_view(dd) {
     return false;
   }
   buf = hidden_return_buffer_attr(dd);
@@ -2649,8 +2911,23 @@ fn view_binds(b: ir::Bundle, n: ir::Node, ws: &vector<integer>, roots: &vector<i
     },
     _ => {}
   }
-  for c in children(n) {
-    view_binds(b, c, ws, roots);
+  match n {
+    NdSpan { inner } => { view_binds(b, inner, ws, roots); },
+    NdCall { args } => for kid in args { view_binds(b, kid, ws, roots); },
+    NdCallRef { args } => for kid in args { view_binds(b, kid, ws, roots); },
+    NdBlock { block } => for kid in block[0]!.operators { view_binds(b, kid, ws, roots); },
+    NdLoop { block } => for kid in block[0]!.operators { view_binds(b, kid, ws, roots); },
+    NdInsert { items } => for kid in items { view_binds(b, kid, ws, roots); },
+    NdTuple { items } => for kid in items { view_binds(b, kid, ws, roots); },
+    NdParallel { arms } => for kid in arms { view_binds(b, kid, ws, roots); },
+    NdSet { inner } => { view_binds(b, inner, ws, roots); },
+    NdReturn { inner } => { view_binds(b, inner, ws, roots); },
+    NdDrop { inner } => { view_binds(b, inner, ws, roots); },
+    NdYield { inner } => { view_binds(b, inner, ws, roots); },
+    NdTuplePut { inner } => { view_binds(b, inner, ws, roots); },
+    NdIf { cond: when, t: yes, f: no } => { view_binds(b, when, ws, roots); view_binds(b, yes, ws, roots); view_binds(b, no, ws, roots); },
+    NdIter { create, next, init } => { view_binds(b, create, ws, roots); view_binds(b, next, ws, roots); view_binds(b, init, ws, roots); },
+    _ => {}
   }
 }
 
@@ -2680,33 +2957,50 @@ pub fn keyed_null_mints(f: ir::Function, v: integer) -> boolean {
   !(is_inline_ref(f, v) || is_overwritten_view(f, v))
 }
 
-// A skip-free `_mv_` capture or `__ncc_` hold: a view the parser overwrites before any read, so a
+// A skip-free capture (`_mv_`, or the program's own name for one) or `__ncc_` hold: a view the parser overwrites before any read, so a
 // keyed null init mints no store for it — one orphaned store per call otherwise (loft#1155).
 pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v]!;
-  x.skip_free && (own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
+  x.skip_free && (x.pattern_capture || own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
 }
 
 // Is every value function `d` binds to `v` a
 // null or a borrow of another binding (`Own::Borrowed`)?  Then `v` never holds a store of its own.
 fn only_null_or_borrowed(b: ir::Bundle, ops: own::Ops, d: integer, v: integer) -> boolean {
-  !binds_an_owner(b, ops, d, v, b.data.definitions[d]!.code[0] ?? ir::NdNull)
+  def_d = &b.data.definitions[d]!;
+  if len(def_d.code) == 0 {
+    return true;
+  }
+  !binds_an_owner(b, ops, own::function_defs(b, d, ops), d, v, def_d.code[0]!)
 }
 
 // The walk of `only_null_or_borrowed`: a `Set(v, value)` whose value is neither null nor a borrow.
-fn binds_an_owner(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, n: ir::Node) -> boolean {
+fn binds_an_owner(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, v: integer, n: ir::Node) -> boolean {
   match n {
     NdSet { var, inner } => {
-      if var == v && !is_null_value(b, inner) && !own::is_borrowed(own::ownership_of(b, ops, d, inner)) {
+      if var == v && !is_null_value(b, inner) && !own::is_borrowed(own::ownership_of_with(b, ops, d, inner, defs)) {
         return true;
       }
     },
     _ => {}
   }
-  for c in children(n) {
-    if binds_an_owner(b, ops, d, v, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if binds_an_owner(b, ops, defs, d, v, kid) { return true; } },
+    NdSet { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdReturn { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdDrop { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdYield { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if binds_an_owner(b, ops, defs, d, v, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_an_owner(b, ops, defs, d, v, when) { return true; } if binds_an_owner(b, ops, defs, d, v, yes) { return true; } if binds_an_owner(b, ops, defs, d, v, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if binds_an_owner(b, ops, defs, d, v, made) { return true; } if binds_an_owner(b, ops, defs, d, v, walked) { return true; } if binds_an_owner(b, ops, defs, d, v, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2864,26 +3158,59 @@ pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::F
   own::is_borrowed(o) || own::is_join(o)
 }
 
-// `@FR-H-Move`: `value` is an owned-join `??` a bind
-// moved into its local — an "ncc" block one of whose `Set`s writes a temp marked `join_moved`.  Its
-// subject temp holds a store of its own and every default is a mint, so the join answers a fresh
-// store on every path.  Any other value answers no.
+// `@FR-H-Move`: did the bind of `value` take an owned-join `??` — an "ncc" block whose subject's
+// temp is marked `join_moved` — as the value or in an arm of it (loft#3291)?  A temp is marked only
+// where every arm hands the local a store of its own, so a value with one is fresh on every path.
+// Any other value answers no.
 pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
   match unspan_node(value) {
     NdBlock { block } => {
+      ops = block[0]!.operators;
       if block[0]!.name != "ncc" {
-        return false;
+        return a_statement_binds_a_moved_join(f, ops);
       }
-      for op in block[0]!.operators {
-        t = match unspan_node(op) { NdSet { var } => var, _ => -1 };
-        if t >= 0 && in_range(f, t) && f.variables[t]!.join_moved {
-          return true;
-        }
-      }
-      false
+      t = coalesce_holder(ops);
+      t >= 0 && in_range(f, t) && f.variables[t]!.join_moved
     },
+    NdIf { t: yes, f: no } => binds_a_moved_join(f, yes) || binds_a_moved_join(f, no),
+    NdInsert { items } => a_statement_binds_a_moved_join(f, items),
     _ => false
   }
+}
+
+// Any statement of a block, since releases may stand behind its value: a join inside a `Set` is
+// that bind's, and one no bind took carries no mark.
+fn a_statement_binds_a_moved_join(f: ir::Function, ops: vector<ir::Node>) -> boolean {
+  for op in ops {
+    if binds_a_moved_join(f, op) {
+      return true;
+    }
+  }
+  false
+}
+
+// The temporary an "ncc" block holds its subject in: what the present arm of its closing `if`
+// answers.  Read there and not off the statement that binds it, which is one `Set`, or a branch
+// with a `Set` in each arm once the bind is written out (loft#3177).  The releases of what the
+// subject's arguments held may stand behind that `if`.  A block whose close names no variable is read by its first `Set`; -1 with neither, and the caller then treats the block as
+// one that holds nothing.
+pub fn coalesce_holder(ops: vector<ir::Node>) -> integer {
+  for op in rev(ops) {
+    match unspan_node(op) {
+      NdIf { t } => match unspan_node(t) {
+        NdVar { n } => return n,
+        _ => {}
+      },
+      _ => {}
+    }
+  }
+  for op in ops {
+    match unspan_node(op) {
+      NdSet { var } => return var,
+      _ => {}
+    }
+  }
+  -1
 }
 
 // The record a runtime JOIN bind copies into: a heap
@@ -3081,6 +3408,51 @@ fn is_null_or_sentinel(b: ir::Bundle, n: ir::Node) -> boolean {
     NdNull => true,
     NdCall { def_nr: d, args: a } => len(a) == 0 && def(b, d).name == "OpNullRefSentinel",
     _ => false,
+  }
+}
+
+// `writes_slot_here` with `fresh`, for every slot at once: marks each slot this one node may write
+// in `out`; true where it may write any slot.
+pub fn note_fresh_writes(b: ir::Bundle, n: ir::Node, out: vector<boolean>) -> boolean {
+  at = -1;
+  match n {
+    NdSet { var: target, inner: val } => if !is_null_or_sentinel(b, val) { at = target; },
+    NdCallRef => return true,
+    NdIter { var: ix } => { at = ix; },
+    NdTupleGet { var: gx } => { at = gx; },
+    NdTuplePut { var: px } => { at = px; },
+    NdFnRef { var: fx } => { at = fx; },
+    NdFnRefDnr { n: dx } => { at = dx; },
+    NdCall { def_nr: d, args } => if len(args) > 0 && d >= 0 && d < len(b.data.definitions) {
+      callee = &b.data.definitions[d]!;
+      nm = callee.name;
+      if nm.starts_with("Op") {
+        if nm.starts_with("OpInit") || nm.starts_with("OpClear") || nm.starts_with("OpAppend") || nm.starts_with("OpCreate") || nm.starts_with("OpPut") {
+          at = slot_of(args[0]!);
+        }
+      } else {
+        for a in args {
+          k = a#index;
+          x = slot_of(a);
+          if x >= 0 && x < len(out) && (k >= len(callee.attributes) || (peel_base(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) is TyRefVar)) {
+            out[x] = true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  if at >= 0 && at < len(out) {
+    out[at] = true;
+  }
+  false
+}
+
+fn slot_of(arg: ir::Node) -> integer {
+  match arg {
+    NdSpan { inner } => slot_of(inner),
+    NdVar { n } => n,
+    _ => -1
   }
 }
 
@@ -3608,6 +3980,11 @@ fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::
   }
 }
 
+fn displaced_witness_on() -> boolean {
+  ev = env_variable("LOFT_NO_DISPLACED_WITNESS") ?? "";
+  ev == "" || ev == "0"
+}
+
 fn recompute_fresh(rb: ReBind) -> boolean {
   (rb.witnessed && rb.reads_v)
     || (rb.moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null)
@@ -3623,7 +4000,8 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   stash_for_null_only = rb.owned_ref && nullable_local(f, v) && !rb.reads_v && !rb.new_record && !reads_view;
   frees_displaced = rb.owned_ref && (!var.argument || rb.entry_w != null);
   has_pre = frees_displaced && !rb.s1;
-  pre_cand = if has_pre { projection_container_var(b, value) ?? (rb.buffer_w ?? -1) } else { -1 };
+  proj_cand = if has_pre && displaced_witness_on() { projection_container_var(b, value) } else { null };
+  pre_cand = if has_pre { proj_cand ?? (rb.buffer_w ?? -1) } else { -1 };
   first = if rb.free == "pre" {
     rb.pre_witness < 0 || rb.pre_witness == (rb.buffer_w ?? -1)
   } else if rb.free == "stash" && stash_for_null_only && has_pre {
@@ -3723,8 +4101,8 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   tp = var.type_def[0] ?? ir::TyVoid;
   s1 = s1_substituted(b, v, value);
   reads_v = reads_var(value, v);
-  rhs_base = own::base_of(own::ownership_of(b, own_ops, d, value));
-  alias_v = rhs_may_alias_v(b, own_ops, d, f, v, value);
+  rhs_base = own::base_of(own::ownership_of_with(b, own_ops, d, value, defs));
+  alias_v = rhs_may_alias_v(b, own_ops, defs, d, f, v, value);
   entry_w = entry_witness(f, v);
   owned_r = owned_ref(b, own_ops, d, f, v, value);
   // An argument frees what it displaces only with an entry witness: a renamed return buffer
@@ -3754,7 +4132,8 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     free = "stash";
   } else if frees_displaced && !s1 {
     free = "pre";
-    pre_witness = projection_container_var(b, value) ?? (buffer_w ?? -1);
+    proj_w = if displaced_witness_on() { projection_container_var(b, value) } else { null };
+    pre_witness = proj_w ?? (buffer_w ?? -1);
   }
   rb = ReBind {
     arm: "R3", free: free, pre_witness: pre_witness, s1: s1, reads_v: reads_v, rhs_base: rhs_base,
@@ -3799,6 +4178,30 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
       return rb;
     }
   }
+  if !owned_r && !buffer_kept && !witnessed {
+    whole = captured_whole_copy(b, f, v, value);
+    if whole >= 0 {
+      rb.arm = "R2c";
+      rb.rec = own::heap_def_nr(tp)!;
+      rb.src = whole;
+      return rb;
+    }
+  }
+  if !owned_r && !buffer_kept && !witnessed && !s1 && !reads_v && !new_record && captured_call_bind(b, defs, f, v, value) {
+    call_base = join_base(b, own_ops, defs, d, f, value, v);
+    call_rec = join_record(shape);
+    if call_base != null && call_base! != own::MAX && call_base! != v && call_rec != null {
+      rb.arm = "R1";
+      rb.rec = call_rec!;
+      rb.base = call_base!;
+      return rb;
+    }
+    if !return_adopts_fresh_store(b.data.definitions[callee!]!) && !adopts_minted_at_bind(b, own_ops, f, v, value) {
+      rb.arm = "R2b";
+      rb.rec = own::heap_def_nr_bare(shape)!;
+      return rb;
+    }
+  }
   if !((owned_r || witnessed || buffer_kept) && !s1) {
     return rb;
   }
@@ -3821,7 +4224,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     _ => -1,
   };
   if record >= 0 && (!var.argument || (promoted && (!reads_v || fresh))) && is_call_node(value, true)
-      && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+      && callee != null && loft_defined(b, callee!) {
     // The call's record copied (`R2b`) — except a borrowed view of an argument the call reads
     // `v` through, kept as the plain pointer, unless `v` is witnessed (`@FR-O-Witness`: its
     // witness would adopt a view) or the view may be one of several arguments (loft#1550);
@@ -3835,6 +4238,9 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == own::MAX && stashed) && alias_v)
         && !var.view_elided
+        // `@FR-B-RefType-Return` — a place call (`-> &S`) bound into a local that keeps its deps
+        // is a view, as at a first bind: its witness takes no store from it.
+        && !(cd.returned_ref && !owned_r && !has_no_deps(tp))
         && !adopts_minted_at_bind(b, own_ops, f, v, value) {
       rb.arm = "R2b";
       rb.rec = record;
@@ -3861,7 +4267,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   on_exit_only = reads_v && stashed && !reads_var_unless_exiting(value, v);
   kept_copies = buffer_kept && has_no_deps(tp);
   if (owned_r || kept_copies) && hd != null && (!reads_v || on_exit_only) && !new_record
-      && is_copyable_projection(b, value) {
+      && is_copyable_projection(b, value) && !hands_up_the_callers_place(b, d, f, v, value) {
     rb.arm = "R2d";
     rb.rec = hd!;
     return rb;

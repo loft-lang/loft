@@ -362,6 +362,9 @@ pub(crate) struct FnWriter<'a> {
     /// The arm each open `set_stmt` took, innermost last, for `LOFT_TRACE_BIND_C` (the lowering
     /// census): a value's own assignments are lowered inside its arm.
     bind_arm: Vec<&'static str>,
+    /// Did the innermost open `set_stmt` release the store its rebind copied out of
+    /// ([`Self::release_aliased_prior`])?
+    prior_released: bool,
     /// The joined rebind just lowered freed a promoted buffer ARGUMENT's displaced store with
     /// no entry witness (loft#2686): the census names that arm apart (`join-arg-bare`), a store
     /// effect the bytecode writer never takes.
@@ -1106,6 +1109,7 @@ impl<'a> FnWriter<'a> {
             slice_carriers: Vec::new(),
             vr: value::VrFn::of(cx, d).map(Box::new),
             bind_arm: Vec::new(),
+            prior_released: false,
             join_arg_bare: false,
             tr: None,
             room_minted: std::collections::HashMap::new(),
@@ -2115,7 +2119,11 @@ impl FnWriter<'_> {
     /// unit that runs tests (`LOFT_HOLD`, loft#2198): its text locals, the texts its tuple
     /// locals own, its text temporaries and the texts its tuple temporaries hold.
     fn held_texts(&self) -> Vec<String> {
-        let mut texts: Vec<String> = (0..self.shapes.len())
+        // In the order C declares them, so no variable number shows through.
+        let order = self.cx.c_order(self.d, self.shapes.len());
+        let mut texts: Vec<String> = order
+            .iter()
+            .copied()
             .filter(|&v| {
                 !self.params[v]
                     && !self.links[v]
@@ -2126,7 +2134,7 @@ impl FnWriter<'_> {
             .map(|v| self.var(v as u16))
             .collect();
         // The texts a tuple local owns.
-        for v in (0..self.shapes.len()).filter(|&v| !self.params[v] && !self.links[v]) {
+        for &v in order.iter().filter(|&&v| !self.params[v] && !self.links[v]) {
             if let CType::Tuple(id) = self.shapes[v] {
                 self.tuple_text_leaves(&self.var(v as u16), id, &mut texts);
             }
@@ -2138,9 +2146,12 @@ impl FnWriter<'_> {
                 .map(|(t, _)| t.clone()),
         );
         // A tested borrow's own text, which its copying path fills.
-        let mut owns: Vec<u16> = self.tested.keys().copied().collect();
-        owns.sort_unstable();
-        texts.extend(owns.into_iter().map(|v| format!("loft_own{v}")));
+        texts.extend(
+            order
+                .iter()
+                .filter(|&&v| self.tested.contains_key(&(v as u16)))
+                .map(|v| format!("loft_own{v}")),
+        );
         // And the texts a tuple temporary holds.
         let tuple_temps: Vec<(String, u32)> = self
             .temps
@@ -4490,8 +4501,38 @@ impl FnWriter<'_> {
         self.rec_ptrs.push((r, pa, pl));
     }
 
-    /// `@FR-R-Base`'s counter clause: in `for i in 0..len(v)`, `v` held for the loop (so its
-    /// length is fixed there) and the range's end read from that length, the counters are
+    /// `@FR-R-Base` — does the vector the header `held` describes keep its length throughout loop
+    /// `b`?  Every access the loop writes without an index test asks this: the counter clause's
+    /// reads and writes and the split.  A header derived on each access (`loft_vh_fresh`), and one
+    /// taken again after a statement of this loop (`apart::growth_args`: a callee may remove as
+    /// well as grow), says no length the loop can rely on.
+    fn length_fixed(&self, b: &Block, held: &str) -> bool {
+        if held.starts_with("loft_vh_fresh") {
+            return false;
+        }
+        if !self.grown_headers.contains(held) {
+            return true;
+        }
+        let Some(root) = self
+            .headers
+            .iter()
+            .flat_map(|f| f.iter())
+            .find(|(_, h, _)| h == held)
+            .map(|(p, _, _)| p.0)
+        else {
+            return false;
+        };
+        !b.operators.iter().any(|op| {
+            op.any_node(&mut |n| {
+                matches!(n, Value::Set(x, _) if *x == root)
+                    || crate::opt::apart::growth_args(n, self.cx.data)
+                        .is_some_and(|xs| xs.contains(&root))
+            })
+        })
+    }
+
+    /// `@FR-R-Base`'s counter clause: in `for i in 0..len(v)`, `v` held for the loop with its
+    /// length fixed there (`length_fixed`) and the range's end read from that length, the counters are
     /// inside `v` — at least 0 (the range starts at 0) and below the end — when the body assigns
     /// none of them.  Recorded for the loop's duration; `counter_index` reads it.
     /// `LOFT_NO_COUNTER_IN_RANGE=1` records nothing.
@@ -4515,6 +4556,7 @@ impl FnWriter<'_> {
             .iter()
             .filter(|r| r.end == *end)
             .filter_map(|r| self.held_vector(&r.vec).map(|h| (h, r.local, r.via)))
+            .filter(|(h, _, _)| self.length_fixed(b, h))
             .collect();
         if held.is_empty() {
             return;
@@ -5233,8 +5275,9 @@ impl FnWriter<'_> {
     /// `OpAppend…` with `w` as its target) that names neither `w` elsewhere nor the
     /// destination, is the same writes made to `dest` directly — what appending the work text
     /// afterwards leaves.  The parser applies the rule to `x += "…"`; this takes the shapes it
-    /// leaves, `big = big + "{ch}"` among them.  `None` for any other value.
-    /// `LOFT_NO_FORMAT_INTO=1` keeps the work text.
+    /// leaves, `big = big + "{ch}"` among them.  `None` for any other value.  A formatted value
+    /// leaves an absent text absent only when it is appended whole, so a destination that may
+    /// be absent (a `text?`) keeps the work text too.  `LOFT_NO_FORMAT_INTO=1` keeps every one.
     fn format_into_dest(
         &mut self,
         dest: &Value,
@@ -5263,6 +5306,19 @@ impl FnWriter<'_> {
             || writes.is_empty()
             || self.shapes.get(w as usize) != Some(&CType::Text)
         {
+            return Ok(None);
+        }
+        let may_be_absent = match dest.unspan() {
+            Value::Var(x) => self.vars.may_be_absent(*x),
+            Value::TupleGet(x, i) => match self.vars.tp(*x).base() {
+                crate::data::Type::Tuple(members) => members
+                    .get(*i as usize)
+                    .is_none_or(crate::data::Type::link_nullable),
+                _ => true,
+            },
+            _ => false,
+        };
+        if may_be_absent {
             return Ok(None);
         }
         let data = self.cx.data;
@@ -6147,8 +6203,9 @@ impl FnWriter<'_> {
     /// hold: an exclusive counted range seeded at 0 whose end variable only the iterator names
     /// and whose counters the body never assigns; a body of at most 1200 IR nodes (the bound
     /// `(R-Peel)` puts on its copies); and at least one OTHER vector read or written at a counter
-    /// through a header the loop holds with its base fixed (a vector the loop grows is re-derived
-    /// on each access, `loft_vh_fresh`, and its length is not fixed).  Answers the end variable,
+    /// through a header the loop holds with its base fixed (a vector the loop grows or hands to a
+    /// call is re-derived on each access, `loft_vh_fresh`, or after the statement,
+    /// `grown_headers`, and its length is not fixed).  Answers the end variable,
     /// the index the iterator steps, the headers and the counters an access may index them by.
     fn split_plan(&self, b: &Block) -> Option<(u16, u16, Vec<String>, Vec<u16>)> {
         if crate::env_once!(std::env::var("LOFT_NO_COUNTER_SPLIT").is_ok_and(|v| v != "0")) {
@@ -6205,7 +6262,7 @@ impl FnWriter<'_> {
                     return;
                 };
                 let ours = self.in_range.iter().any(|(c, hh)| c == ix && *hh == h);
-                if !ours && !h.starts_with("loft_vh_fresh") && !heads.contains(&h) {
+                if !ours && !heads.contains(&h) && self.length_fixed(b, &h) {
                     heads.push(h);
                 }
             });
@@ -6873,6 +6930,8 @@ impl FnWriter<'_> {
             {
                 self.stmt(x, ind)
             }
+            // A dropped `null` has nothing to run and no type to ask for (`@FR-F-Drop`).
+            Value::Drop(x) if matches!(x.unspan(), Value::Null) => Ok(()),
             Value::Drop(_) | Value::Call(..) | Value::CallRef(..) => {
                 let x = if let Value::Drop(x) = v { &**x } else { v };
                 let e = self.expr(x, ind)?;
@@ -7027,37 +7086,30 @@ impl FnWriter<'_> {
         }
     }
 
-    /// `v = c[i]` binding an owning record variable to an element of a container: the
-    /// element is copied out (the bytecode writer's `gen_set_first_ref_elem_copy` test — no
-    /// dependency, no owner witness, a projection of a container).  The store type.
+    /// `v = c[i]` binding a record variable to an element of a container it takes a copy of: the
+    /// store type.  Whether the bind copies is `bind_lowering`'s decision (`F4`, `R2d`), which the
+    /// bytecode writer reads too (`@FR-O-NoDiverge`), and no test is added here.
     fn element_copy(&self, v: u16, x: &Value, first: bool) -> Option<u16> {
-        let tp = self.vars.tp(v);
-        let d = tp.base().heap_def_nr()?;
-        // `@FR-O-NoDiverge` — a rebind copies only where `bind_lowering` decides the copy (`R2d`),
-        // as the bytecode writer does.  The step of a walker into its own record
-        // (`cur = cur.next`) is `R3`, a view: a copy there is a fresh store per step that no
-        // free names (loft#2896).  `LOFT_C_OWN_ELEMENT_COPY=1` copies on the test below alone.
-        if !first
-            && !crate::keys::c_own_element_copy()
-            && !matches!(
-                crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, v, x).arm,
-                crate::bind_lowering::ReArm::ElementCopy { .. }
-            )
-        {
-            return None;
-        }
-        // Not into a local the frame never frees (`skip_free`: a literal field's temporary,
-        // `__ref_N = __lift.code`, which the bytecode writer binds as the view it is): the copy
-        // had no owner and leaked one record per bind (the self-hosted elaborator's
-        // `sink_ncc`; C only).  `LOFT_C_SKIPFREE_ELEMENT_COPY=1` copies there too.
-        // A witnessed CAPTURE the copy rule materialised copies too (`bind_lowering::re_arm`'s
-        // captured arm): its witness exists because it is captured, and releases by identity.
-        (tp.depend().is_empty()
-            && (self.vars.owner_witness(v).is_none() || self.vars.copies_captured_projection(v))
-            && (!self.vars.is_skip_free(v)
-                || crate::env_once!(std::env::var_os("LOFT_C_SKIPFREE_ELEMENT_COPY").is_some()))
-            && crate::use_analysis::is_copyable_projection(self.cx.data, x))
-        .then(|| self.cx.data.def(d).known_type())
+        use crate::bind_lowering::{FirstArm, ReArm, first_arm, re_bind};
+        let data = self.cx.data;
+        let d_nr = if first {
+            match first_arm(data, self.d, self.vars, v, x) {
+                FirstArm::ElementCopy { d_nr } => d_nr,
+                _ => return None,
+            }
+        } else {
+            // The other `R2d`, a value that reads `v` and answers a view, is computed before
+            // anything is displaced: `reading_view_copy`.
+            match re_bind(data, self.d, self.vars, v, x).arm {
+                ReArm::ElementCopy { d_nr }
+                    if crate::use_analysis::is_copyable_projection(data, x) =>
+                {
+                    d_nr
+                }
+                _ => return None,
+            }
+        };
+        Some(data.def(d_nr).known_type())
     }
 
     /// `var = x` where `var` owns what it displaces and `x` reads it and answers a view
@@ -7239,18 +7291,24 @@ impl FnWriter<'_> {
     ) -> String {
         if first
             || crate::env_once!(std::env::var_os("LOFT_C_ALIASED_PRIOR_KEEP").is_some())
-            || self.vars.owner_witness(var).is_some()
-            || self.vars.entry_witness(var).is_some()
-            || !self.vars.owns_displaced_store(var, x, self.cx.data)
-            || !self.reads_a_view_of(x, var)
+            || !self.displaces_what_it_reads(var, x)
         {
             return String::new();
         }
+        self.prior_released = true;
         let prior = self.temp(CType::Ref);
         self.line(ind, &format!("{prior} = {name};"));
         format!(
             " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr) loft_free_ref(cx, {prior});"
         )
+    }
+
+    /// Does a rebind of `var` to `x` displace a store `var` owns, and may `x` lie in it?
+    fn displaces_what_it_reads(&self, var: u16, x: &Value) -> bool {
+        self.vars.owner_witness(var).is_none()
+            && self.vars.entry_witness(var).is_none()
+            && self.vars.owns_displaced_store(var, x, self.cx.data)
+            && self.reads_a_view_of(x, var)
     }
 
     /// Does `x` read a variable whose dep chain reaches `var` (or `var` itself)?  The fallback
@@ -7718,10 +7776,15 @@ impl FnWriter<'_> {
         let first = !self.bound[var as usize];
         let line = crate::bind_lowering::row_line(x, self.cur_line);
         self.bind_arm.push("");
+        let outer = std::mem::replace(&mut self.prior_released, false);
         let r = self.set_stmt_arms(var, x, ind);
         let arm = self.bind_arm.pop().unwrap_or("");
+        let released = std::mem::replace(&mut self.prior_released, outer);
         if r.is_ok() && !first && arm == "element-copy" {
             self.copy_beside_decision(var, x, line);
+        }
+        if r.is_ok() && !first && !released {
+            self.copy_leaves_its_store(var, x, arm, line);
         }
         if r.is_ok() && crate::bind_lowering::trace_enabled("LOFT_TRACE_BIND_C") {
             // Beside the arm this writer took, the one `bind_lowering` decides for the same
@@ -7762,6 +7825,26 @@ impl FnWriter<'_> {
                 data.def(d).name(),
                 self.vars.name(var),
                 rb.arm.trace_name(),
+            ));
+        }
+    }
+
+    /// `@FR-O-Owner` — under the same checker, a rebind this writer copied out of the store its
+    /// variable owned, with no release of that store after the copy, is a finding: only the C
+    /// program makes that release, so the records never see it missing.
+    fn copy_leaves_its_store(&self, var: u16, x: &Value, arm: &str, line: u32) {
+        let copies = matches!(
+            arm,
+            "call-copy" | "call-copy-free" | "element-copy" | "var-copy"
+        );
+        if copies
+            && std::env::var("LOFT_OWN_ORACLE").is_ok_and(|m| m == "check-records")
+            && self.displaces_what_it_reads(var, x)
+        {
+            self.cx.bind_finding(format!(
+                "RED {}: store-leak {} (v{var}) copied at line {line} out of the store it owned, which nothing releases (@FR-O-Owner)",
+                self.cx.data.def(self.d).name(),
+                self.vars.name(var),
             ));
         }
     }
@@ -8004,12 +8087,14 @@ impl FnWriter<'_> {
             let e = self.expr(x, ind)?;
             let r = self.temp(CType::Ref);
             self.line(ind, &format!("{r} = {};", as_ref(e)?));
+            // (`x = k.sub[0]` with `k` an element of `x`: the source lies in the store displaced.)
+            let release = self.release_aliased_prior(var, x, first, &name, ind);
             self.fresh_unless_owned(var, x, first, &name, ind);
             self.keep_entry_on_null(var, &r, &name, first, ind);
             self.line(
                 ind,
                 &format!(
-                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});",
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});{release}",
                     bytes_c = self.cx.type_number(bytes),
                 ),
             );
@@ -8056,12 +8141,13 @@ impl FnWriter<'_> {
             self.set_arm("var-copy");
             let bytes = self.copyable(tp)?;
             let src = self.var(src);
+            let release = self.release_aliased_prior(var, x, first, &name, ind);
             self.fresh_unless_owned(var, x, first, &name, ind);
             self.keep_entry_on_null(var, &src, &name, first, ind);
             self.line(
                 ind,
                 &format!(
-                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {src});",
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {src});{release}",
                     bytes_c = self.cx.type_number(bytes),
                 ),
             );
@@ -8094,6 +8180,13 @@ impl FnWriter<'_> {
                 || crate::scopes::link_set_repoints(self.cx.data, self.vars, var, x));
         if !repoint {
             return Ok(false);
+        }
+        // A transient value is a plain struct pointer: no store link can name its variable.
+        if let Value::Call(d, args) = x.unspan()
+            && self.cx.data.def(*d).name() == "OpCreateStack"
+            && matches!(args.first().map(Value::unspan), Some(Value::Var(t)) if self.tr_is(*t))
+        {
+            return Err("a link to a transient value".into());
         }
         let to = match self.stack_target(x) {
             Some(to) => Some(to),
@@ -9512,8 +9605,33 @@ impl FnWriter<'_> {
             _ => (CType::Bool, as_bool(value)?),
         };
         let temp = self.temp(shape);
-        self.line(ind, &format!("{temp} = {code};"));
+        if let CType::Tuple(id) = shape
+            && matches!(operand.unspan(), Value::Var(_))
+            && self.cx.tuple_has_text(id)
+        {
+            // The variable keeps its texts; the temporary owns copies, which it frees.
+            self.copy_tuple_members(&temp, &code, id, ind);
+        } else {
+            self.line(ind, &format!("{temp} = {code};"));
+        }
         Ok(E::new(temp, kind_of(shape)))
+    }
+
+    /// The tuple `from` copied into `to`, member by member, its texts as copies of their own.
+    fn copy_tuple_members(&mut self, to: &str, from: &str, id: u32, ind: usize) {
+        for (i, shape) in self.cx.tuple_shapes(id).into_iter().enumerate() {
+            let (to, from) = (format!("{to}.f{i}"), format!("{from}.f{i}"));
+            match shape {
+                CType::Text => {
+                    self.line(
+                        ind,
+                        &format!("loft_text_set(cx, &{to}, loft_view(cx, &{from}));"),
+                    );
+                }
+                CType::Tuple(inner) => self.copy_tuple_members(&to, &from, inner, ind),
+                _ => self.line(ind, &format!("{to} = {from};")),
+            }
+        }
     }
 
     /// May evaluating `v` write a variable?  A statement, a block or a call that is not a
@@ -9861,7 +9979,8 @@ impl FnWriter<'_> {
             n
         } else if twin.is_plain() {
             name
-        } else if super::native_c(route).is_some() || args.len() > 63 {
+        } else if super::native_c(route).is_some() || (places != 0 && args.len() > 63) {
+            // (Only the places are a mask with a bit for each argument; any other twin takes any number.)
             return Err(format!("a store place handed to a & parameter of {callee}"));
         } else {
             cx.request_twin(twin.clone());
@@ -11377,7 +11496,7 @@ impl FnWriter<'_> {
                     format!(
                         "loft_struct_from_jsonvalue(cx, loft_ptypes, {}, {tp_c})",
                         as_ref(val)?,
-                        tp_c = self.cx.type_number(tp)
+                        tp_c = self.cx.parse_number(tp)
                     ),
                     K::Ref,
                 )));
@@ -11520,18 +11639,19 @@ impl FnWriter<'_> {
         match name {
             // `Stores::record_from_text`: a new store holding the type the text describes.
             "OpCastVectorFromText" => {
-                let [v, tp] = args else {
+                let [v, tp, checked] = args else {
                     return Err("OpCastVectorFromText with an unexpected operand list".into());
                 };
                 let tp = u16::try_from(Self::literal(tp, "type")?)
                     .map_err(|_| "a type out of range".to_string())?;
                 self.cx.parse_type(tp)?;
+                let checked = Self::literal(checked, "checked")?;
                 let v = self.expr(v, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_record_from_text(cx, loft_ptypes, {}, {tp_c})",
+                        "loft_record_from_text(cx, loft_ptypes, {}, {tp_c}, {checked})",
                         as_view(v)?,
-                        tp_c = self.cx.type_number(tp)
+                        tp_c = self.cx.parse_number(tp)
                     ),
                     K::Ref,
                 ))
@@ -12298,7 +12418,8 @@ impl FnWriter<'_> {
         } else {
             "loft_drop_leave"
         };
-        Ok(E::new(format!("{f}(cx, {}, {tp})", as_ref(r)?), K::Void))
+        let tp_c = self.cx.type_number(tp);
+        Ok(E::new(format!("{f}(cx, {}, {tp_c})", as_ref(r)?), K::Void))
     }
 
     fn ref_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
@@ -12409,7 +12530,7 @@ impl FnWriter<'_> {
         }
     }
 
-    /// The enum and text fields of a record.
+    /// The enum and float fields of a record.
     fn field_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
         match (name, args) {
             ("OpGetEnum", [r, fld]) => {
@@ -12428,6 +12549,49 @@ impl FnWriter<'_> {
                     &[as_ref(r)?, fld.to_string(), as_enum(val)?],
                 ))
             }
+            ("OpGetFloat" | "OpGetSingle", [r, fld]) => {
+                let fld = Self::literal(fld, "field")?;
+                let r = self.expr(r, ind)?;
+                let (f, k) = if name == "OpGetFloat" {
+                    ("loft_get_float", K::Float)
+                } else {
+                    ("loft_get_single", K::Single)
+                };
+                Ok(E::new(format!("{f}(cx, {}, {fld})", as_ref(r)?), k))
+            }
+            ("OpSetFloat" | "OpSetSingle", [r, fld, val]) => {
+                let fld = Self::literal(fld, "field")?;
+                let (r, val) = self.two(name, &[r, val], ind)?;
+                let (f, v) = if name == "OpSetFloat" {
+                    ("loft_set_float_at", as_float(val)?)
+                } else {
+                    ("loft_set_single_at", as_single(val)?)
+                };
+                Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), v]))
+            }
+            ("OpPushBoolean", [v, val]) => {
+                let (v, val) = self.two(name, &[v, val], ind)?;
+                Ok(E::new(
+                    format!("loft_vec_push_byte(cx, {}, {})", as_ref(v)?, as_bool(val)?),
+                    K::Void,
+                ))
+            }
+            ("OpPushFloat" | "OpPushSingle", [v, val]) => {
+                let (v, val) = self.two(name, &[v, val], ind)?;
+                let (f, x) = if name == "OpPushFloat" {
+                    ("loft_vec_push_float", as_float(val)?)
+                } else {
+                    ("loft_vec_push_single", as_single(val)?)
+                };
+                Ok(E::new(format!("{f}(cx, {}, {x})", as_ref(v)?), K::Void))
+            }
+            _ => self.text_field_operator(name, args, ind),
+        }
+    }
+
+    /// The text fields of a record: read, replaced and appended to.
+    fn text_field_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
+        match (name, args) {
             ("OpGetText", [r, fld]) => {
                 let fld = Self::literal(fld, "field")?;
                 let view = std::mem::take(&mut self.field_view);
@@ -12466,41 +12630,19 @@ impl FnWriter<'_> {
                 };
                 Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), as_view(val)?]))
             }
-            ("OpGetFloat" | "OpGetSingle", [r, fld]) => {
+            ("OpSetTextAppend", [r, fld, val, release]) => {
                 let fld = Self::literal(fld, "field")?;
-                let r = self.expr(r, ind)?;
-                let (f, k) = if name == "OpGetFloat" {
-                    ("loft_get_float", K::Float)
-                } else {
-                    ("loft_get_single", K::Single)
-                };
-                Ok(E::new(format!("{f}(cx, {}, {fld})", as_ref(r)?), k))
-            }
-            ("OpSetFloat" | "OpSetSingle", [r, fld, val]) => {
-                let fld = Self::literal(fld, "field")?;
+                let release = matches!(release.unspan(), Value::Boolean(true));
                 let (r, val) = self.two(name, &[r, val], ind)?;
-                let (f, v) = if name == "OpSetFloat" {
-                    ("loft_set_float_at", as_float(val)?)
-                } else {
-                    ("loft_set_single_at", as_single(val)?)
-                };
-                Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), v]))
-            }
-            ("OpPushBoolean", [v, val]) => {
-                let (v, val) = self.two(name, &[v, val], ind)?;
-                Ok(E::new(
-                    format!("loft_vec_push_byte(cx, {}, {})", as_ref(v)?, as_bool(val)?),
-                    K::Void,
+                Ok(self.set_at(
+                    "loft_append_text_at",
+                    &[
+                        as_ref(r)?,
+                        fld.to_string(),
+                        as_view(val)?,
+                        release.to_string(),
+                    ],
                 ))
-            }
-            ("OpPushFloat" | "OpPushSingle", [v, val]) => {
-                let (v, val) = self.two(name, &[v, val], ind)?;
-                let (f, x) = if name == "OpPushFloat" {
-                    ("loft_vec_push_float", as_float(val)?)
-                } else {
-                    ("loft_vec_push_single", as_single(val)?)
-                };
-                Ok(E::new(format!("{f}(cx, {}, {x})", as_ref(v)?), K::Void))
             }
             _ => self.narrow_operator(name, args, ind),
         }
@@ -13552,6 +13694,14 @@ const OP_INT: &[&str] = &[
     "OpBitNotSingleInt",
     "OpSizeStruct",
     "OpSizeHash",
+    "OpLengthHash",
+    "OpLengthIndex",
+    "OpLengthSpatial",
+    "OpLengthTrie",
+    "OpSizeIndex",
+    "OpSizeSpatial",
+    "OpSizeTrie",
+    "OpSizeVector",
     "OpMinSingleLong",
     "OpConvIntFromNull",
     "OpConvLongFromNull",

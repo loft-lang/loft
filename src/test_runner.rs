@@ -1,6 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F89 — Test runner (fn test_*, loft --tests)
+// @F89 — Test runner (`#test`, loft --tests)
 
 //! Test runner: discover and run callable functions in `.loft` files.
 
@@ -39,28 +39,6 @@ impl Drop for CwdGuard {
         }
     }
 }
-/// @PLN86 / #631 — the `[sandbox]` policy governing `file`, or `None` when no
-/// package above it declares one.
-///
-/// The run path reads `loft.toml` from the directory beside the file it loads, but
-/// a test file lives in `tests/` while the code it exercises lives in `src/`, so the
-/// policy is at the package ROOT.  Walking up finds it from either place; without
-/// that walk `loft test` would keep silently skipping admission for every package
-/// laid out normally, which is the whole defect.
-fn sandbox_policy_for(file: &str) -> Option<loft::sandbox::SandboxConfig> {
-    let mut dir = std::path::Path::new(file).parent()?;
-    for _ in 0..4 {
-        if let Ok(content) = fa::read_to_string(dir.join("loft.toml")) {
-            let cfg = loft::sandbox::parse_sandbox_config(&content);
-            if cfg.is_active() {
-                return Some(cfg);
-            }
-        }
-        dir = dir.parent()?;
-    }
-    None
-}
-
 /// The root of the package a test file belongs to — the nearest ancestor holding a
 /// `loft.toml`.  A test lives in `tests/` while the code it drives lives in `src/`, so
 /// the walk starts beside the file and climbs.  `None` for a loose script with no
@@ -81,7 +59,7 @@ fn package_root_for(file: &str) -> Option<std::path::PathBuf> {
 ///
 /// Answerable means: inside this package's own directory.  That excludes the stdlib,
 /// dependencies (whether resolved from the registry cache, a lib dir, or a sibling
-/// directory in the same checkout), and the test file itself — its `fn test_*` are the
+/// directory in the same checkout), and the test file itself — its tests are the
 /// drivers, which the runner already reports on. Charging a package for a dependency
 /// would make its number depend on how much of that dependency it happens to touch,
 /// which says nothing about the package's own tests.
@@ -1258,7 +1236,7 @@ pub(crate) fn run_tests(
         // built whole, which answers for it as a run's refused per-file build is answered
         // (`run_whole`, NATIVE.md § Native→interpreter fallback).
         let mut queue: std::collections::VecDeque<_> = files.iter().map(|f| (f, false)).collect();
-        while let Some((file_path, whole)) = queue.pop_front() {
+        'files: while let Some((file_path, whole)) = queue.pop_front() {
             // The hang guard bounds ONE file's compile and run (RUN_BOUNDS.md § Execution
             // timeout), so each file starts with the whole budget.
             loft::timeout::restart();
@@ -1327,7 +1305,11 @@ pub(crate) fn run_tests(
             // @PLN249 — on the C backend a test file is built file by file as a program is
             // (`LOFT_PER_FILE`): its library files' headers and units are brought up to date
             // first, then the file is parsed with them placed and its unit linked beside theirs.
-            let per_file = if per_file_build && !whole {
+            // @PLN86 / #631 — the package's `[sandbox]` policy.  A file it governs is built whole:
+            // admission judges bodies, and a placed library has none (`@FR-Cap-Deny`).
+            let sandbox_policy = Some(loft::sandbox::policy_of(&abs_file))
+                .filter(loft::sandbox::SandboxConfig::is_active);
+            let per_file = if per_file_build && !whole && sandbox_policy.is_none() {
                 match crate::per_file_build::prepare(
                     &abs_file,
                     &file_lib_dirs,
@@ -1337,7 +1319,10 @@ pub(crate) fn run_tests(
                     // A library file the C backend refuses: the test file is built whole,
                     // which answers for it as a whole build does.
                     Err(crate::per_file_build::Stop::Refused(_)) => None,
-                    Err(crate::per_file_build::Stop::Failed(why)) => {
+                    Err(
+                        crate::per_file_build::Stop::Diagnosed(why, _)
+                        | crate::per_file_build::Stop::Failed(why),
+                    ) => {
                         println!("  FAIL  {display_name}  ({why})");
                         dir_fail += 1;
                         total_files += 1;
@@ -1373,11 +1358,9 @@ pub(crate) fn run_tests(
                     p.headers_dir = Some(prepared.hdr.to_string_lossy().to_string());
                     p.data.per_file = true;
                 }
-                // @PLN86 / #631 — apply the package's `[sandbox]` policy so admission runs
-                // here too.
-                let sandboxed = if let Some(policy) = sandbox_policy_for(&abs_file) {
+                let sandboxed = if let Some(policy) = &sandbox_policy {
                     sandbox_policy_seen = true;
-                    p.set_sandbox_config(policy);
+                    p.set_sandbox_config(policy.clone());
                     true
                 } else {
                     false
@@ -1555,6 +1538,15 @@ pub(crate) fn run_tests(
                         {
                             eprintln!("{line}");
                         }
+                    }
+                    // A unit built for another layout of a type is removed, and this file is
+                    // built whole; its next run builds that unit again (loft#3041).
+                    if let Some(prepared) = &per_file
+                        && crate::per_file_build::layouts_moved(prepared, &p.data, &p.database)
+                            != crate::per_file_build::Layouts::Agree
+                    {
+                        queue.push_front((file_path, true));
+                        continue 'files;
                     }
                     final_round = Some((p, start_def, true));
                     break;
@@ -1938,8 +1930,7 @@ pub(crate) fn run_tests(
 
             // @FR-F-Test (C23-R10) — when a file marks a function `#test`, the marked ones
             // are the whole test set, leaving zero-parameter helpers (`setup`, `main`)
-            // unexecuted (`Data::narrow_to_tests`; for this release a file with no mark
-            // still narrows to its `test_*`).  A file with neither keeps zero-parameter
+            // unexecuted (`Data::narrow_to_tests`).  A file that marks none keeps zero-parameter
             // discovery so `--tests` can still exercise a plain demonstration or script
             // file.
             //
@@ -2204,10 +2195,9 @@ pub(crate) fn run_tests(
                             };
                             let mut lg = lg;
                             if production {
-                                lg.config.production = true;
+                                lg = lg.forced_production();
                             }
-                            state.database.logger =
-                                Some(std::sync::Arc::new(std::sync::Mutex::new(lg)));
+                            state.database.logger = Some(std::sync::Arc::new(lg));
                         }
 
                         // Arm coverage for this run.  Sized to the definition table so

@@ -103,22 +103,36 @@ pub fn at_return(edges: vector<integer>, ats: vector<integer>, rets: vector<inte
 }
 
 fn calls(n: ir::Node, d_nr: integer) -> boolean {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return calls(inner, d_nr); }, _ => {} }
+  match n {
     NdCall { def_nr } => if def_nr == d_nr {
       return true;
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if calls(c, d_nr) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls(kid, d_nr) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls(kid, d_nr) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdSet { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdReturn { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdDrop { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdYield { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdTuplePut { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls(when, d_nr) { return true; } if calls(yes, d_nr) { return true; } if calls(no, d_nr) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls(made, d_nr) { return true; } if calls(walked, d_nr) { return true; } if calls(start, d_nr) { return true; } },
+    _ => {}
   }
   false
 }
 
 fn statement(n: ir::Node, fl: Flow) {
-  match scope_fn::unspan(n) {
+  match n {
+    NdSpan { inner } => statement(inner, fl),
     NdBlock { block } => {
       for op in block[0]!.operators {
         statement(op, fl);
@@ -168,7 +182,10 @@ fn statement(n: ir::Node, fl: Flow) {
 // names, and they hand each other theirs.
 fn value(n: ir::Node, fl: Flow) -> vector<integer> {
   out: vector<integer> = [];
-  match scope_fn::unspan(n) {
+  match n {
+    NdSpan { inner } => {
+      out = value(inner, fl);
+    },
     NdBlock { block } => {
       out = list_value(block[0]!.operators, fl);
     },
@@ -220,7 +237,7 @@ fn value(n: ir::Node, fl: Flow) -> vector<integer> {
 fn list_value(ops: vector<ir::Node>, fl: Flow) -> vector<integer> {
   last = -1;
   for i in 0..len(ops) {
-    if !(scope_fn::unspan(ops[i]!) is NdLine) {
+    if !(scope_fn::is_line(ops[i]!)) {
       last = i;
     }
   }
@@ -251,7 +268,9 @@ fn merge(fl: Flow, named: vector<integer>) {
 // yield (as `value` reads it; a call yields every operand, since it may answer one).  How a
 // hoisted `__ret_N`, made after the scan, is asked about.
 pub fn apart_from(src: vector<integer>, w: integer, n: ir::Node) -> boolean {
-  for v in yields(n) {
+  yielded: vector<integer> = [];
+  yields(n, yielded);
+  for v in yielded {
     if !apart(src, w, v) {
       return false;
     }
@@ -259,49 +278,43 @@ pub fn apart_from(src: vector<integer>, w: integer, n: ir::Node) -> boolean {
   true
 }
 
-fn yields(n: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  match scope_fn::unspan(n) {
-    NdBlock { block } => {
-      out = last_yields(block[0]!.operators);
-    },
-    NdInsert { items } => {
-      out = last_yields(items);
-    },
+fn yields(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSpan { inner } => { yields(inner, out); },
+    NdBlock { block } => { last_yields(block[0]!.operators, out); },
+    NdInsert { items } => { last_yields(items, out); },
     NdIf { t, f } => {
-      out = yields(t);
-      out += yields(f);
+      yields(t, out);
+      yields(f, out);
     },
-    NdVar { n: v } => {
-      out = [v];
-    },
+    NdVar { n: v } => { out += [v]; },
     NdReturn { inner: _ } => {},
     NdBreak { n: _ } => {},
     NdContinue { n: _ } => {},
     NdLoop { block: _ } => {},
     NdSet { var: _ } => {},
     NdTuplePut { var: _ } => {},
-    NdCall { args } => {
-      for a in args {
-        out += yields(a);
-      }
-    },
+    NdCall { args } => for a in args { yields(a, out); },
     _ => {
       counts = scope_phase::var_mentions_in(n);
-      out = [for v in 0..len(counts) if (counts[v] ?? 0) > 0 { v }];
+      for v in 0..len(counts) {
+        if (counts[v] ?? 0) > 0 {
+          out += [v];
+        }
+      }
     }
   }
-  out
 }
 
-fn last_yields(ops: vector<ir::Node>) -> vector<integer> {
-  last = -1;
-  for i in 0..len(ops) {
-    if !(scope_fn::unspan(ops[i]!) is NdLine) {
-      last = i;
-    }
+fn last_yields(ops: vector<ir::Node>, out: vector<integer>) {
+  last = len(ops) - 1;
+  #decreases last
+  while last >= 0 && scope_fn::is_line(ops[last]!) {
+    last -= 1;
   }
-  if last >= 0 { yields(ops[last]!) } else { [] }
+  if last >= 0 {
+    yields(ops[last]!, out);
+  }
 }
 
 // No store can reach both `a` and `b`.  No for a variable the scan did not see.

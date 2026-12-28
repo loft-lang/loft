@@ -13,7 +13,6 @@ registered	@FR-F-Render	A format hole's loop is told from a vector slice in the 
 registered	@FR-I-Cursor	`x as iterator<T>` is the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Enum	The whole-enum and enum-range cursors are the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Range	A range cursor's start is refused with the loop's answer in the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
-registered	@FR-N-Join	An inferred local widened by a nullable write is the port's assignment elaboration.	selfhost/src/el_ex_assign.loft
 registered	@FR-Slice-KeyedIter	A keyed range slice is refused at its own site in the port's vector elaboration.	selfhost/src/el_ex_vector.loft
 registered	@FR-Slice-Value	A vector slice met where a vector is wanted is materialised in the port's vector elaboration; a condition on a slice is refused by name by the port's `condition`.	selfhost/src/el_ex_vector.loft
 registered	@FR-T-Record	The port's `link_argument` refuses a tuple member handed to a `&` parameter by name.	selfhost/src/el_ex_link.loft
@@ -32,3 +31,4 @@ registered	loft#1656	The store-text dispatch of a text place handed through a fu
 registered	loft#808	The port's `convert_store` stores a tuple only when every member is already the slot's type, and answers null — refused by name by its caller — for one with a member to convert, a bare `null` among them.
 registered	loft#848	The port's `el_vars` keeps a second-pass mint from taking a name another site holds on the first.	selfhost/src/el_vars.loft
 registered	@FR-R-CursorPlain	the rewrite is not in the port: src/cursor_plain.rs is `not ported` in NONE.tsv, and the port keeps every note
+registered	@FR-L-Narrow-Spare	The range the numbers of a list read from a text are held to is named by the list's wrapper in the port's cast elaboration.	selfhost/src/el_ex_cast.loft

@@ -126,9 +126,45 @@ pub fn scalar_field_uses(b: ir::Bundle, stmts: vector<ir::Node>, from: integer, 
   count[0]!
 }
 
+// Is variable `r` read anywhere in `n`?
+fn names(n: ir::Node, r: integer) -> boolean {
+  match n {
+    NdSpan { inner } => names(inner, r),
+    NdVar { n: v } => v == r,
+    NdCall { args } => any_names(args, r),
+    NdCallRef { args } => any_names(args, r),
+    NdInsert { items } => any_names(items, r),
+    NdTuple { items } => any_names(items, r),
+    NdParallel { arms } => any_names(arms, r),
+    NdBlock { block } => any_names(block[0]!.operators, r),
+    NdLoop { block } => any_names(block[0]!.operators, r),
+    NdSet { inner } => names(inner, r),
+    NdReturn { inner } => names(inner, r),
+    NdDrop { inner } => names(inner, r),
+    NdYield { inner } => names(inner, r),
+    NdTuplePut { inner } => names(inner, r),
+    NdIf { cond, t, f } => names(cond, r) || names(t, r) || names(f, r),
+    NdIter { create, next, init } => names(create, r) || names(next, r) || names(init, r),
+    _ => false,
+  }
+}
+
+fn any_names(nodes: vector<ir::Node>, r: integer) -> boolean {
+  for n in nodes {
+    if names(n, r) {
+      return true;
+    }
+  }
+  false
+}
+
 // Is `op` a field read, a field write or a sub-record copy of view `r` (`bind_record_ptr`'s
 // `field_use`)?
 pub fn field_use(b: ir::Bundle, op: ir::Node, r: integer) -> boolean {
+  // Each of the three names `r` itself, and most statements asked do not.
+  if !names(op, r) {
+    return false;
+  }
   hit = [false];
   opt_non_sentinel::walk(op, fn(n: ir::Node) {
     match n {
@@ -290,7 +326,7 @@ fn scan(b: ir::Bundle, d: ir::Definition, v: ir::Node, released: boolean, r: int
 }
 
 // `free_before_use`: in statement order, is a record released before a use of view `r`?
-fn free_before_use(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, from: integer, r: integer) -> boolean {
+pub fn free_before_use(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, from: integer, r: integer) -> boolean {
   released = false;
   for op in stmts {
     if op#index < from {
@@ -432,27 +468,31 @@ pub fn param_view_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fac
 // statements `stmts[at + 1..]`?  The bind fixes the view's place (`@FR-B-View`), so its first
 // byte is one address while the statements after it grow no store (`@FR-R-Base`'s promise).
 pub fn record_view_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, stmts: vector<ir::Node>, at: integer, extra_use: boolean) -> boolean {
+  r = viewed(b, vd, stmts[at]!);
+  r >= 0 && view_extent_ok(b, w, facts, vd, stmts, at + 1, r, extra_use)
+}
+
+// The variable `op` binds as a view of a plain record or a struct enum, -1 where it binds none:
+// `record_view_ok`'s part about the bind alone.
+pub fn viewed(b: ir::Bundle, vd: integer, op: ir::Node) -> integer {
   r = -1;
   bound_null = false;
-  match loop_shape::unspan(stmts[at]!) {
+  match loop_shape::unspan(op) {
     NdSet { var, inner } => {
       r = var;
       bound_null = loop_shape::unspan(inner) is NdNull;
     },
-    _ => return false,
+    _ => return -1,
   }
   tp = b.data.definitions[vd]!.variables.variables[r]!.type_def[0]!;
   view_tp = match tp {
     TyOptional { inner } => inner,
     _ => tp,
   };
-  if !opt_writes::is_plain_record(b, view_tp) && !struct_enum_view(b, view_tp) {
-    return false;
+  if bound_null || (!opt_writes::is_plain_record(b, view_tp) && !struct_enum_view(b, view_tp)) {
+    return -1;
   }
-  if bound_null {
-    return false;
-  }
-  view_extent_ok(b, w, facts, vd, stmts, at + 1, r, extra_use)
+  r
 }
 
 // `reads_text_field`: do the statements `stmts[from..]` read a text field of view `r`?
@@ -541,10 +581,23 @@ fn mentions_apart(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, r: 
     },
     _ => {},
   }
-  for child in el_ir::children(node) {
-    if !mentions_apart(b, facts, d, r, child) {
-      return false;
-    }
+  match node {
+    NdSpan { inner: sub } => { if !mentions_apart(b, facts, d, r, sub) { return false; } },
+    NdCall { args: kids } => for kid in kids { if !mentions_apart(b, facts, d, r, kid) { return false; } },
+    NdCallRef { args: kids } => for kid in kids { if !mentions_apart(b, facts, d, r, kid) { return false; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if !mentions_apart(b, facts, d, r, kid) { return false; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if !mentions_apart(b, facts, d, r, kid) { return false; } },
+    NdInsert { items: kids } => for kid in kids { if !mentions_apart(b, facts, d, r, kid) { return false; } },
+    NdTuple { items: kids } => for kid in kids { if !mentions_apart(b, facts, d, r, kid) { return false; } },
+    NdParallel { arms: kids } => for kid in kids { if !mentions_apart(b, facts, d, r, kid) { return false; } },
+    NdSet { inner: sub } => { if !mentions_apart(b, facts, d, r, sub) { return false; } },
+    NdReturn { inner: sub } => { if !mentions_apart(b, facts, d, r, sub) { return false; } },
+    NdDrop { inner: sub } => { if !mentions_apart(b, facts, d, r, sub) { return false; } },
+    NdYield { inner: sub } => { if !mentions_apart(b, facts, d, r, sub) { return false; } },
+    NdTuplePut { inner: sub } => { if !mentions_apart(b, facts, d, r, sub) { return false; } },
+    NdIf { cond: when, t: yes, f: no } => { if !mentions_apart(b, facts, d, r, when) { return false; } if !mentions_apart(b, facts, d, r, yes) { return false; } if !mentions_apart(b, facts, d, r, no) { return false; } },
+    NdIter { create: made, next: walked, init: start } => { if !mentions_apart(b, facts, d, r, made) { return false; } if !mentions_apart(b, facts, d, r, walked) { return false; } if !mentions_apart(b, facts, d, r, start) { return false; } },
+    _ => {}
   }
   true
 }

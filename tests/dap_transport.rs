@@ -79,7 +79,10 @@ impl Dap {
         cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped());
         match stderr {
             Some(path) => {
-                cmd.env("LOFT_TRACE_HANDOVER", "1")
+                // A session interprets a library that has no compiled form unless it is asked
+                // to build it.
+                cmd.env("LOFT_REQUIRE_NATIVE", "1")
+                    .env("LOFT_TRACE_HANDOVER", "1")
                     .stderr(Stdio::from(fa::create(path).expect("stderr file")));
             }
             None => {
@@ -373,6 +376,34 @@ fn launch_runs_to_termination_and_streams_output() {
     // `exited` (process model) precedes `terminated` (session ended).
     let exited = d.recv_event("exited");
     assert_eq!(field_i64(&exited, "exitCode"), Some(0));
+    let _ = d.recv_event("terminated");
+
+    d.disconnect();
+    let _ = fa::remove_file(&path);
+}
+
+/// A program that fails is no clean end: the message on the `stderr` category, then an exit code
+/// that is not zero (loft#3199).
+#[test]
+fn a_failed_program_says_so_and_exits_nonzero() {
+    let mut d = Dap::start();
+    d.handshake();
+    let path = d.launch(
+        "fails",
+        "fn main() {\n  assert(1 > 2, \"too few\");\n}\n",
+        false,
+    );
+
+    d.configuration_done();
+    let out = d.recv_event("output");
+    assert_eq!(field_str(&out, "category").as_deref(), Some("stderr"));
+    let said = field_str(&out, "output").unwrap_or_default();
+    assert!(
+        said.starts_with("assertion failed: too few at "),
+        "the message and its place: {said}"
+    );
+    let exited = d.recv_event("exited");
+    assert_eq!(field_i64(&exited, "exitCode"), Some(1));
     let _ = d.recv_event("terminated");
 
     d.disconnect();
@@ -1044,9 +1075,10 @@ fn reverse_continue_walks_back_to_the_floor() {
 // stopped is answered and changes nothing: the next `continue` runs to the end.
 #[test]
 fn pause_stops_a_running_program_and_continue_resumes_it() {
-    const SRC: &str = "fn main() {\n  n = 0;\n  for i in 0..20000000 { n += i % 7; }\n  println(\"done {n}\");\n}\n";
-    // sum(i % 7 for i in 0..20_000_000), computed outside loft.
-    const DONE: &str = "done 59999997";
+    const SRC: &str = "fn main() {\n  n = 0;\n  for i in 0..5000000 { n += i % 7; }\n  println(\"done {n}\");\n}\n";
+    // sum(i % 7 for i in 0..5_000_000), computed outside loft: seconds of work, so the pause lands
+    // in the run, and the rest of it ends well inside the 30 s `recv` waits.
+    const DONE: &str = "done 14999995";
 
     // 1. A pause during the run.
     let mut d = Dap::start();
@@ -1277,7 +1309,7 @@ fn pause_and_finish(tag: &str, lib: Option<&str>, prog: &str, want: impl Fn(i64,
 const USE_SPINNER: &str =
     "use spinner;\nfn main() {\n  r = spinner::spin(8000000000);\n  println(\"r {r}\");\n}\n";
 
-/// A routine of a library, which runs compiled by default.
+/// A routine of a library that runs compiled.
 ///
 /// @falsified-at: none — a SABOTAGE (2026-11-23): with the unit's loop heads asking for no
 ///   pause (`loft_pause_asked` answering 0, `src/c/loft_rt.h`), the routine finishes compiled

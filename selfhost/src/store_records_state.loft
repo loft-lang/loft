@@ -296,6 +296,28 @@ pub fn is_closure_record(r: Run, w: integer) -> boolean {
 
 // ── `Summary` join ──
 
+// Whether `x` answers no argument but the two `of` names: its buffer, handed back as it came, and its
+// parameter.
+fn among(x: const Summary, of: const Summary) -> boolean {
+  if x.kind == SUM_ARG {
+    return x.a == of.a || x.a == of.b;
+  }
+  x.kind == SUM_ARGS && of.a < 32 && of.b < 32 && x.a & ~((1 << of.a) | (1 << of.b)) == 0
+}
+
+// The buffer `buf` joined with the arguments `args` holds: the buffer or that parameter where `args`
+// is the buffer and one other, unknown for any other set.
+fn buffer_beside(buf: integer, args: integer) -> Summary {
+  if buf < 0 || buf >= 32 || args & (1 << buf) == 0 {
+    return sum_unknown();
+  }
+  rest = args & ~(1 << buf);
+  for i in 0..32 {
+    if rest == 1 << i { return Summary { kind: SUM_BUF_ARG, a: buf, b: i }; }
+  }
+  sum_unknown()
+}
+
 pub fn summary_join(a: Summary, b: Summary) -> Summary {
   if a.kind == SUM_BOTTOM {
     return b;
@@ -356,12 +378,15 @@ pub fn summary_join(a: Summary, b: Summary) -> Summary {
     if b.kind == SUM_BUF_ARG && a.kind == SUM_BUF && b.a == a.a {
       return b;
     }
-    if a.kind == SUM_BUF_ARG && b.kind == SUM_ARG && a.b == b.a {
+    if a.kind == SUM_BUF_ARG && among(b, a) {
       return a;
     }
-    if b.kind == SUM_BUF_ARG && a.kind == SUM_ARG && b.b == a.a {
+    if b.kind == SUM_BUF_ARG && among(a, b) {
       return b;
     }
+    // The arguments collected first, the buffer among them.
+    if a.kind == SUM_ARGS && b.kind == SUM_BUF { return buffer_beside(b.a, a.a); }
+    if a.kind == SUM_BUF && b.kind == SUM_ARGS { return buffer_beside(a.a, b.a); }
   }
   if a.kind == SUM_FRESH && (b.kind == SUM_SLOT || b.kind == SUM_JOIN_SLOT) {
     return Summary { kind: SUM_JOIN_SLOT, a: b.a, b: b.b };
@@ -1377,6 +1402,9 @@ pub fn clone_state(s: State) -> State {
     stale_records: [for x in s.stale_records { x }],
     flags: flags,
     emptied: [for x in s.emptied { x }],
+    set_aside: [for x in s.set_aside { x }],
+    installed: [for x in s.installed { x }],
+    par_open: [for q in s.par_open { q }],
     points: points,
     linked: linked,
     nonnull: [for x in s.nonnull { x }],
@@ -1408,6 +1436,9 @@ pub fn empty_state(shapes: Shapes) -> State {
     stale_records: [],
     flags: [],
     emptied: [],
+    set_aside: [],
+    installed: [],
+    par_open: [],
     points: [],
     nonnull: [],
     mints: [],
@@ -1502,7 +1533,7 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
     }
   }
   unwitnessed = binds::has_no_deps(tp) && binds::owner_witness(f, v) == null;
-  if hd != null && unwitnessed && binds::is_copyable_projection(r.b, value) {
+  if hd != null && binds::first_bind_copies_projection(r.b, f, v, value) {
     return fa_dec("F4", hd!, -1, -1);
   }
   match tp {
@@ -1555,7 +1586,7 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
   if opaque != null {
     return fa_dec("F8", opaque!, -1, -1);
   }
-  if shape_rec >= 0 && callee != null && binds::is_loft_defined(r.b.data.definitions[callee!]!) {
+  if shape_rec >= 0 && callee != null && binds::loft_defined(r.b, callee!) {
     jrec = binds::join_record(shape);
     jb = own::named_join_base(own::ownership_of(r.b, r.ops.own_ops, r.d_nr, value));
     if jrec != null && !vrec.view_elided && jb != null {
@@ -1643,7 +1674,8 @@ pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
   reads_view = binds::rhs_reads_a_view_of(r.b, r.d_nr, f, value, v);
   stash_for_null_only = rb0.owned_ref && nullable_local && !rb0.reads_v && !rb0.new_record && !reads_view;
   frees_displaced = rb0.owned_ref && (!vr.argument || rb0.entry_w != null);
-  pre_cand = binds::projection_container_var(r.b, value) ?? (rb0.buffer_w ?? -1);
+  proj_cand = if !env_on("LOFT_NO_DISPLACED_WITNESS") { binds::projection_container_var(r.b, value) } else { null };
+  pre_cand = proj_cand ?? (rb0.buffer_w ?? -1);
   first = if rb0.free == "pre" {
     rb0.pre_witness < 0 || (rb0.buffer_w != null && rb0.pre_witness == rb0.buffer_w!)
   } else if rb0.free == "stash" && stash_for_null_only && frees_displaced && !rb0.s1 {

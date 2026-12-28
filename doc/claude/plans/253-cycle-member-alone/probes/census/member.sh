@@ -12,14 +12,15 @@
 #          ../cycle_member/units.py u whole whole.c) and whole.err (its stderr)
 #   FILE   the header's name without `.hdr`, as `selfhost.el_ex_place`
 # Needs a binary built with ../../held/place-over-parsed.patch.
-case "${1:-}" in -h|--help|"") sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
+# A header names its files relative to its own directory, so the copies lie beside WHOLE/hdr.
+case "${1:-}" in -h|--help|"") sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
 L=$1; W=$2; WH=$3; OUT=$4; U=$5; shift 5; here=$(cd "$(dirname "$0")" && pwd)
-short=${U#*.}; O=$OUT/$U; rm -rf "$O"; mkdir -p "$O/held"; export LOFT_PLACE_OVER_PARSED=1
-for f in "$WH"/hdr/*; do case $(basename "$f") in "$U".hdr*) ;; *) ln "$f" "$O/held/";; esac; done
+short=${U#*.}; O=$OUT/$U; rm -rf "$O"; H=$WH/held.$short; rm -rf "$H"; mkdir -p "$O" "$H"; export LOFT_PLACE_OVER_PARSED=1
+for f in "$WH"/hdr/*; do case $(basename "$f") in "$U".hdr*) ;; *) ln "$f" "$H/";; esac; done
 E=$W/selfhost/bench/_alone_$short.loft
 printf 'use %s;\n\nfn main() {\n}\n' "$short" > "$E"
 cd "$W"
-LOFT_TRACE_HEADERS=1 LOFT_NO_CACHE=1 LOFT_C_UNITS=1 LOFT_HEADERS="$O/held" /usr/bin/time -f "TIME %e %U %M" \
+LOFT_TRACE_HEADERS=1 LOFT_NO_CACHE=1 LOFT_C_UNITS=1 LOFT_HEADERS="$H" /usr/bin/time -f "TIME %e %U %M" \
   "$L" "$@" --native-emit "$O/alone.c" "$E" > "$O/out.txt" 2> "$O/alone.err"
 ex=$?
 {
@@ -34,5 +35,5 @@ if [ -s "$O/alone.c" ]; then
   python3 "$here/unitdiff.py" "$WH/u/whole.$short.c" "$O/u/alone.$short.c" >> "$O/res.txt"
 fi
 python3 "$here/diags.py" "$WH/whole.err" "$O/alone.err" "$short" >> "$O/res.txt"
-rm -rf "$O/held" "$E"
+rm -rf "$H" "$E"
 echo DONE >> "$O/res.txt"

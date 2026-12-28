@@ -800,7 +800,8 @@ Index signing, reproducible-build verification and nightly toolchain validation 
 A release this loft cannot build is **deprecated**: its `versions` entry gains
 `"deprecated": "<reason>"`.  Like a yank it is held, never withdrawn — it stays listed and
 downloadable, and an exact pin or a `loft.lock` still resolves it — and no range lands on it, so
-`>=0.9.0` and a library's API line (@C166) skip it.  Unlike a yank it states WHY, and the
+`>=0.9.0` and a library's API line (@C166) skip it, also where 0.9.0 is the deprecated release:
+the lower bound names a version to be a drop-in for, not one that is held.  Unlike a yank it states WHY, and the
 refusals say so:
 
 - a range only deprecated releases satisfy is refused with the reason and the newest release;
@@ -809,9 +810,11 @@ refusals say so:
   naming the library and `loft install <library>` — never compiled into a stub that halts at
   the call (`tests/c_emit.rs` `a_rust_crate_native_is_named_as_such_on_the_c`).
 
-The reason read from a release itself: **its native part is Rust only** (a `[native] crate`
-with no `[c]` shim, prebuilt library or component), which loft does not build.  `scripts/registry_deprecate.py <index.json>` lists them from each release's
-`loft.toml`; with `--write` it writes the field and prints the bound signing command
+Two reasons are read from a release itself: **its native part is Rust only** (a `[native] crate`
+with no `[c]` shim, prebuilt library or component), which loft does not build; and **its source
+writes a drop hook as `fn OpDrop`**, which loft refuses, so no program that uses it compiles.
+`scripts/registry_deprecate.py <index.json>` lists them from each release's `loft.toml` and
+`src/`; with `--write` it writes the field and prints the bound signing command
 (`scripts/registry-sign.sh --pr <N> --expect <pkg>@<ver> …`: a changed version matches
 `--expect`, and every other version and package must stay byte-identical).  A DEPENDANT of a
 deprecated release is not inferred deprecated: with nothing left in its range's API line it

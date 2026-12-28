@@ -1,0 +1,267 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — which package answers the words of a `loft search`: by its name, by what it says of itself,
+// and by the functions and types it offers; the standard library's stand beside them.
+
+use lil_release;
+use lil_api_items;
+
+pub struct Offer {
+  sig: text,
+  doc: text
+}
+
+pub struct Hit {
+  name: text,
+  version: text,
+  standard: boolean,
+  description: text,
+  categories: vector<text>,
+  auto_use: boolean,
+  // The functions and types that answer, the best first.
+  offers: vector<Offer>,
+  // 0 the package is called that, 1 its name starts so, 2 anything else that answers.
+  tier: integer,
+  score: integer
+}
+
+struct Scored {
+  score: integer,
+  seq: integer,
+  offer: Offer
+}
+
+struct Ranked {
+  tier: integer,
+  score: integer,
+  name: text,
+  hit: Hit
+}
+
+struct Order {
+  scored: sorted<Scored[-score, seq]>,
+  ranked: sorted<Ranked[tier, -score, name]>
+}
+
+struct Answer {
+  score: integer,
+  matched: integer
+}
+
+// (Only A to Z: the bytes of a text and of its lower case stay side by side.)
+fn lowered(b: integer) -> integer { if b >= 65 && b <= 90 { b + 32 } else { b } }
+
+fn lower(s: text) -> text {
+  out = "";
+  for c in s { out += if c >= 'A' && c <= 'Z' { "{c}".to_lowercase() } else { "{c}" }; }
+  out
+}
+
+fn begins(s: text, at: integer, term: text) -> boolean {
+  if at + size(term) > size(s) { return false; }
+  for i in 0..size(term) {
+    if lowered(s.byte_at(at + i)) != term.byte_at(i) { return false; }
+  }
+  true
+}
+
+// Whether `term`, in lower case, begins a word of `s`: at its start, behind anything that is no letter
+// or digit, at a capital behind a small letter, and between letters and digits.  Anywhere inside, and
+// `date` finds every `update`.
+pub fn starts_a_word(s: text, term: text) -> boolean {
+  if term == "" { return false; }
+  before = ' ';
+  for c in s {
+    opens = !before.is_alphanumeric() || before.is_lowercase() && c.is_uppercase()
+      || before.is_alphabetic() && c >= '0' && c <= '9' || before >= '0' && before <= '9' && c.is_alphabetic();
+    if opens && c.is_alphanumeric() && begins(s, c#index, term) { return true; }
+    before = c;
+  }
+  false
+}
+
+// A word without the `s` of its plural, which begins both; a short one, and one in `ss`, as it is.
+pub fn stem(term: text) -> text {
+  if size(term) > 3 && term.ends_with("s") && !term.ends_with("ss") { "{term[0..size(term) - 1]}" } else { term }
+}
+
+// The name a declaration gives: `area` of `pub fn area(…)`.
+fn declared(sig: text) -> text {
+  words = sig.split(' ');
+  from = if words[0] == "pub" { 1 } else { 0 };
+  s = words[from + 1] ?? "";
+  for c in s {
+    if !c.is_alphanumeric() && c != '_' { return "{s[0..c#index]}"; }
+  }
+  s
+}
+
+// How well one offer answers: a word that is its name counts 8, one that begins a word of the name 6,
+// of the declaration 3, of what it says 1.
+fn answer(o: const Offer, words: const vector<text>) -> Answer {
+  a = Answer { score: 0, matched: 0 };
+  name = lower(declared(o.sig));
+  for w in words {
+    t = stem(w);
+    n = if name == w || name == t { 8 } else if starts_a_word(declared(o.sig), t) { 6 } else if starts_a_word(o.sig, t) { 3 } else if starts_a_word(o.doc, t) { 1 } else { 0 };
+    if n > 0 { a.matched += 1; }
+    a.score += n;
+  }
+  a
+}
+
+struct Answers {
+  best: integer,
+  offers: vector<Offer>
+}
+
+fn answering(offers: const vector<Offer>, words: const vector<text>, need: integer) -> Answers {
+  order = Order {};
+  for o in offers {
+    a = answer(o, words);
+    if len(words) > 0 && a.matched >= need { order.scored += [Scored { score: a.score, seq: o#index, offer: Offer { sig: o.sig, doc: o.doc } }]; }
+  }
+  out = Answers { best: 0, offers: [] };
+  for s in order.scored {
+    out.best = max(out.best, s.score);
+    out.offers += [s.offer];
+  }
+  out
+}
+
+fn said_of(entry: const JsonValue, field: text) -> vector<text> {
+  list = entry.field(field);
+  [for i in 0..list.len() { list.item(i).as_text() ?? "" }]
+}
+
+// What the release of a package offers, as the index lists it.
+fn offered(release: const JsonValue) -> vector<Offer> {
+  api = release.field("api");
+  out: vector<Offer> = [];
+  for i in 0..api.len() {
+    sig = api.item(i).field("sig").as_text() ?? "";
+    if sig != "" { out += [Offer { sig: sig, doc: api.item(i).field("doc").as_text() ?? "" }]; }
+  }
+  out
+}
+
+// What the standard library in the directory `dir` offers.
+pub fn standard_offers(dir: text) -> vector<Offer> {
+  names = [for n in list_dir(dir) ?? [] if n.ends_with(".loft") { n }];
+  names.sort();
+  out: vector<Offer> = [];
+  for n in names {
+    for i in lil_api_items::callable(file("{dir}/{n}").content() ?? "") {
+      out += [Offer { sig: i.sig, doc: "{i.doc.join("\n").trim()}" }];
+    }
+  }
+  out
+}
+
+fn ranked(index: const JsonValue, standard: const vector<Offer>, query: text, need: integer, rules: lil_release::Rules) -> vector<Hit> {
+  order = Order {};
+  words = [for w in query.split(' ') if w != "" { w }];
+  // (The standard library has no package to list and nothing it says of itself.)
+  st = answering(standard, words, need);
+  if len(st.offers) > 0 {
+    h = Hit { name: "stdlib", version: "", standard: true, description: "", categories: [], auto_use: false, offers: st.offers, tier: 2, score: st.best + min(len(st.offers), 5) };
+    order.ranked += [Ranked { tier: 2, score: h.score, name: h.name, hit: h }];
+  }
+  packages = index.field("packages");
+  for n in packages.keys() {
+    pkg = lil_release::package_of(index, n)!;
+    if pkg.problem != "" { continue; }
+    entry = packages.field(n);
+    best = lil_release::newest(pkg, "*", rules);
+    version = if best < 0 { "(no stable version)" } else { pkg.releases[best]!.version };
+    release = entry.field("versions").field(version);
+    own = answering(offered(release), words, need);
+    kinds = said_of(entry, "categories");
+    told = 0;
+    for w in words {
+      t = stem(w);
+      hit = starts_a_word(n, t) || starts_a_word(pkg.description, t);
+      for k in kinds { hit = hit || starts_a_word(k, t); }
+      if hit { told += 1; }
+    }
+    name = lower(n);
+    tier = if query == "" { 2 } else if name == query { 0 } else if name.starts_with(query) { 1 } else if len(own.offers) > 0 || len(words) > 0 && told >= need { 2 } else { continue };
+    h = Hit { name: n, version: version, standard: false, description: pkg.description, categories: kinds, auto_use: release.field("triggers").len() > 0, offers: own.offers, tier: tier, score: told * 10 + own.best + min(len(own.offers), 5) };
+    order.ranked += [Ranked { tier: tier, score: h.score, name: n, hit: h }];
+  }
+  [for r in order.ranked { r.hit }]
+}
+
+pub struct Found {
+  pub hits: vector<Hit>,
+  // Nothing has every word: these have the most of them.
+  pub closest: boolean
+}
+
+// The packages that answer `query`: one called that, one whose name starts so, then by how well it
+// answers — each word in what a package says of itself counts 10, then its best offer, then a point for
+// each offer up to five — and by name.  No words at all lists every package.
+pub fn search(index: const JsonValue, standard: const vector<Offer>, query: text, rules: lil_release::Rules) -> Found {
+  q = lower(query);
+  words = len([for w in q.split(' ') if w != "" { w }]);
+  found = Found { hits: ranked(index, standard, q, words, rules), closest: false };
+  need = words - 1;
+  while len(found.hits) == 0 && need > 0 {
+    found = Found { hits: ranked(index, standard, q, need, rules), closest: true };
+    need -= 1;
+  }
+  found
+}
+
+fn field(name: text, value: JsonValue) -> JsonField { JsonField { name: name, value: value } }
+
+// One record for each function that answers, and one for a package that answers without any.
+pub fn as_json(hits: const vector<Hit>) -> JsonValue {
+  out: vector<JsonValue> = [];
+  for h in hits {
+    n = max(len(h.offers), 1);
+    for i in 0..n {
+      o = h.offers[i];
+      sig = if o == null { json_null() } else { json_string(o!.sig) };
+      doc = if o != null { json_string(o!.doc) } else if h.description == "" { json_null() } else { json_string(h.description) };
+      out += [json_object([
+        field("source", json_string(if h.standard { "stdlib" } else { "registry" })),
+        field("package", json_string(h.name)),
+        field("version", json_string(h.version)),
+        field("signature", sig),
+        field("doc", doc),
+        field("get", json_string(if h.standard { "built in — use directly" } else { "loft install {h.name}" })),
+      ])];
+    }
+  }
+  json_array(out)
+}
+
+// The hits as `loft search` prints them; `asked` when it was given words.
+pub fn lines(found: const Found, asked: boolean, query: text) -> vector<text> {
+  if len(found.hits) == 0 { return ["No packages or functions match `{query}`."]; }
+  out: vector<text> = [];
+  if found.closest { out += ["Nothing matches every word of `{query}`; the closest matches:"]; }
+  for h in found.hits {
+    if h.standard {
+      out += ["stdlib (built in)"];
+    } else {
+      l = "{h.name} {h.version}{if h.auto_use { " ⚡auto-use" } else { "" }}";
+      if h.description != "" { l += " — {h.description}"; }
+      if len(h.categories) > 0 { l += "  ({h.categories.join(", ")})"; }
+      out += [l];
+    }
+    for i in 0..min(len(h.offers), 5) {
+      o = h.offers[i]!;
+      out += ["    {o.sig}"];
+      first = o.doc.split('\n')[0] ?? "";
+      if first != "" { out += ["        {first}"]; }
+    }
+    more = len(h.offers) - 5;
+    if more > 0 { out += [if h.standard { "    … {more} more" } else { "    … {more} more — `loft api {h.name}` lists them all" }]; }
+    if asked { out += [if h.standard { "    built in — use directly, no install" } else { "    → loft install {h.name}" }]; }
+  }
+  out
+}

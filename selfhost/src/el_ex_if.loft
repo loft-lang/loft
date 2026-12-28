@@ -77,6 +77,12 @@ pub fn int_arm_union(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
   }
 }
 
+// Does an expected type say how an arm's own literal is built?  A vector and a keyed collection do, and a
+// type a template builds (`interpolation_target`).
+pub fn reads_arms(e: el::El, expected: ir::TypeT) -> boolean {
+  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_types::base(expected) is TyFunction || el_ex_format::interpolation_target(e, expected) >= 0
+}
+
 // An arm whose tail is a literal of records, under an expected plain vector of records: the
 // literal is read against it (Rust's `parse_vector` handed the expected type as `var_tp`, its
 // element temp typed by its content).  The caller restores `expect_node` / `expect`.
@@ -87,12 +93,21 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   // (`@FR-F-Target-Pos`: an arm whose value is a template, under an expected type that takes one
   // — `-> Q { if c { "b{n}" } else { "s{n}" } }` — builds that type.)
   if el_ex_format::interpolation_target(e, expected) >= 0 {
-    tst = if (e.p.nodes[arm] is SString) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
-    if tst >= 0 && e.p.nodes[tst] is SString {
+    tst = if (e.p.nodes[arm] is SBlock) { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    if tst >= 0 && (e.p.nodes[tst] is SString || e.p.nodes[tst] is SIf || e.p.nodes[tst] is SMatch) {
       vars.expect_node = tst;
       vars.expect = el_types::without_deps(el_types::base(expected));
       return;
     }
+  }
+  // (`@FR-F-Default-Fit`: a function named in an arm stands where the written function type does.)
+  if el_types::base(expected) is TyFunction {
+    ft = if (e.p.nodes[arm] is SBlock) { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    if ft >= 0 && (e.p.nodes[ft] is SName || e.p.nodes[ft] is SIf || e.p.nodes[ft] is SMatch) {
+      vars.expect_node = ft;
+      vars.expect = expected;
+    }
+    return;
   }
   // (Under an expected `vector<T>?` the arm's literal of records keeps its element temp bare.)
   if expected is TyOptional && rec_elem {
@@ -163,6 +178,87 @@ fn link_arm_as(e: el::El, vars: el_vars::Vars, arm: Ex, other: ir::TypeT) -> Ex 
 // An `if` as an expression.  The arms are read against `expected`, handed in and set as the
 // arms' expectation only after the condition is read, so a call in the condition cannot take
 // it away (loft#2409).
+// loft#1828, loft#989: `{ r }` after `is Variant` on a field-carrying variant without a body `{ … }`
+// is a field-capture list that stood where the body belongs; report once and recover as `TyNever`.
+fn capture_list_took_body(e: el::El, cond: integer, then: integer) -> boolean {
+  is_neg = false;
+  ivn = "";
+  ien = "";
+  match e.p.nodes[cond] {
+    SIs { has_caps, negated, arms } => {
+      if has_caps || len(arms) == 0 {
+        return false;
+      }
+      is_neg = negated;
+      match e.p.nodes[arms[-1]!] {
+        SIsArm { enum_name, variant, has_caps: acaps } => {
+          if acaps {
+            return false;
+          }
+          ien = enum_name;
+          ivn = variant;
+        },
+        _ => { return false; }
+      }
+    },
+    _ => { return false; }
+  }
+  cap_nm = match e.p.nodes[then] {
+    SBlock { stmts } => if len(stmts) == 1 {
+      match e.p.nodes[stmts[0]!] {
+        SStmt { e: se, semi } => if !semi && se != null {
+          match e.p.nodes[se!] {
+            SName { name, member } => if member == "" { name } else { "" },
+            _ => ""
+          }
+        } else { "" },
+        _ => ""
+      }
+    } else { "" },
+    _ => ""
+  };
+  if cap_nm == "" || ivn == "" {
+    return false;
+  }
+  ivd = -1;
+  if ien != "" {
+    clean_en = if ends_with(ien, ".") { ien[..size(ien) - 1] } else { ien };
+    ed = el::def_nr(e, clean_en);
+    if ed >= 0 {
+      ivd = el::variant_of(e, ed, ivn);
+    }
+  } else {
+    d0 = el::def_nr(e, ivn);
+    if d0 >= 0 && el::def(e, d0).def_type == el::DT_ENUM_VALUE {
+      ivd = d0;
+    } else {
+      for ed0 in e.b.data.definitions {
+        if ed0.def_type == el::DT_ENUM {
+          v0 = el::variant_of(e, ed0#index, ivn);
+          if v0 >= 0 {
+            ivd = v0;
+            break;
+          }
+        }
+      }
+    }
+  }
+  if ivd < 0 || el::def(e, ivd).def_type != el::DT_ENUM_VALUE || len(el::def(e, ivd).attributes) <= 1 {
+    return false;
+  }
+  if !e.first_pass {
+    is_kw = if is_neg { "is not" } else { "is" };
+    vdisp = el::def(e, ivd).name;
+    err_tok = el::past_node(e, then);
+    if attr_nr(el::def(e, ivd), cap_nm) > 0 {
+      el::diag_error(e, err_tok, "`{{ {cap_nm} }}` after `{is_kw} {vdisp}` is the field-capture list, not the body — a block has to follow it. Write `{is_kw} {vdisp} {{ {cap_nm} }} {{ … }}`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression");
+    } else {
+      el::diag_error(e, err_tok, "`{{ {cap_nm} }}` after `{is_kw} {vdisp}` reads as a field-capture list, and `{vdisp}` has no field `{cap_nm}` — to make the braces the then-branch, put the test in parentheses: `if (… {is_kw} {vdisp}) {{ {cap_nm} }}`");
+    }
+  }
+  true
+}
+
 pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, other: integer?, expected: ir::TypeT, chain_expected: ir::TypeT = ir::TyUnknown { n: 0 }) -> Ex {
   is_stmt = vars.stmt_pending;
   vars.stmt_pending = false;
@@ -208,6 +304,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       } else {
         c.tp
       };
+      // `@FR-E-Truthy-1`: a non-null collection slot cannot read null and is always truthy.
       if !(eff_tp is TyOptional) && (eff_tp is TyVector || eff_tp is TyHash || eff_tp is TySorted || eff_tp is TyIndex) {
         shown = match eff_tp {
           TyVector { inner } => if el_types::is_unknown(inner) { "vector" } else { el_convert::source_type_name(e, eff_tp) },
@@ -243,7 +340,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   arm_expect(e, vars, then, expected);
   writes = el_vars::set_writes_aside(vars);
-  t = el_ex_assign::parse_block(e, vars, then, "if", chain_expected);
+  t = if capture_list_took_body(e, cond, then) {
+    ex(el_ir::v_block([], ir::TyNever, "empty block"), ir::TyNever)
+  } else {
+    el_ex_assign::parse_block(e, vars, then, "if", chain_expected)
+  };
   el_vars::put_writes_back(vars, writes);
   vars.enum_hint = then_prev_eh;
   vars.expect_node = kn;
@@ -407,7 +508,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   jt_tup = if tuple_open || tuple_diff { join_tuple_arms(e, t.tp, f.tp) } else { null };
   if tuple_open && jt_tup == null {
     if !e.first_pass {
-      el::diag_error(e, el_ex_null::node_start(e, other!), "expected {el_ex_base::display_type_name(e, t.tp)}, got {el_ex_base::display_type_name(e, f.tp)} on else");
+      at_tok = el_ex_null::node_start(e, other!);
+      // loft#1094: tell two same-named definitions apart on `else`.
+      if !el_ex_call::report_same_named_pair(e, t.tp, f.tp, "else", at_tok) {
+        el::diag_error(e, at_tok, "expected {el_convert::source_type_name(e, t.tp)}, got {el_convert::source_type_name(e, f.tp)} on else{el_convert::present_list_cure(e, f.tp, t.tp)}");
+      }
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -437,6 +542,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       _ => {}
     }
   }
+  // (An untyped `[]` beside the null is of the vector the place takes, and is no null: `-> vector<text>?`
+  // over `if none { null } else { [] }`.)
+  if null_then && el_types::base(expected) is TyVector && el_ex_literal::syntax_tail_empty(e, other!) {
+    f = el_ex_literal::empty_arm(e, vars, f, expected, ir::TyVoid, syn: other!);
+  }
   if null_then && is_nullable_wrapper(e, f.tp) {
     tslot = f.tp;
     tpt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(tslot)), dep: el_types::deps(tslot) } };
@@ -447,7 +557,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       el_trace::route(e, "if_join=null_beside_tagged_slot");
     }
     tsl = el_ex_return::tag_leaves(e, vars, f.code, tslot, tpt);
-    tnl = retail(el_ir::unspan(t.code), el::cl(e, "OpNullRefSentinel", []), tpt);
+    tnl = append_or_retail_null(e, el_ir::unspan(t.code), el::cl(e, "OpNullRefSentinel", []), tpt);
     if tsl != null && tnl != null {
       return ex(el_ir::v_if(c.code, tnl!, tsl!), tpt);
     }
@@ -478,7 +588,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       NdBlock { block } => {
         nb = block[0]!;
         if len(nb.operators) > 0 {
-          nb.operators[-1] = nv!;
+          if !(el_ir::unspan(nb.operators[-1]!) is NdNull) && el_convert::yields_only_null(e, nb.operators[-1]!) {
+            nb.operators += [nv!];
+          } else {
+            nb.operators[-1] = nv!;
+          }
         }
         tc = ir::NdBlock { block: [nb] };
       },
@@ -551,7 +665,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     sl = el_ex_return::tag_leaves(e, vars, if f.tp is TyNull { t.code } else { f.code }, slot_t, pt);
     // (The `null` arm keeps the slot's type where it follows the slot, and takes the pointer's
     // where it comes first — as Rust prints the two orders.)
-    nl = retail(el_ir::unspan(if f.tp is TyNull { f.code } else { t.code }), el::cl(e, "OpNullRefSentinel", []), if f.tp is TyNull { slot_t } else { pt });
+    nl = retail_null(e, el_ir::unspan(if f.tp is TyNull { f.code } else { t.code }), el::cl(e, "OpNullRefSentinel", []), if f.tp is TyNull { slot_t } else { pt });
     if sl != null && nl != null {
       return ex(if f.tp is TyNull { el_ir::v_if(c.code, sl!, nl!) } else { el_ir::v_if(c.code, nl!, sl!) }, pt);
     }
@@ -611,7 +725,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       return ex(ir::NdNull, et);
     }
     nl = el_convert::null_of(e, el_types::base(et));
-    fb = if nl == null { null } else { retail(f.code, nl, et) };
+    fb = if nl == null { null } else { retail_null(e, f.code, nl, et) };
     if fb != null {
       return ex(el_ir::v_if(c.code, t.code, fb!), et);
     }
@@ -622,7 +736,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if e.first_pass {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
-    fbo = retail(f.code, el::cl(e, "OpNullRefSentinel", []), t.tp);
+    fbo = retail_null(e, f.code, el::cl(e, "OpNullRefSentinel", []), t.tp);
     if fbo != null {
       return ex(el_ir::v_if(c.code, t.code, fbo!), t.tp);
     }
@@ -647,7 +761,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       tt = el_types::with_deps(t.tp, td);
       tc = arm_typed(t.code, td);
     }
-    fb = retail(f.code, nl, tt);
+    fb = retail_null(e, f.code, nl, tt);
     if nl != null && fb != null {
       jt = if variant_lift { ir::TyEnum { n: el_types::variant_parent(e, tt), is_ref: true, dep: el_types::deps(tt) } } else { tt };
       return ex(el_ir::v_if(c.code, tc, fb!), ir::TyOptional { inner: jt });
@@ -710,7 +824,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if t.tp is TyVoid {
       return ex(el_ir::v_if(c.code, t.code, void_arm(f.code)), ir::TyVoid);
     }
-    if f.tp is TyVoid && !(t.tp is TyNull) {
+    if f.tp is TyVoid && !(t.tp is TyNull) && (vars.stmt_construct || !named_width(t.tp)) {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
     if (t.tp is TyOptional || f.tp is TyOptional) && el_ex_call::scalar(el_types::base(t.tp)) && el_types::is_equal(e, el_types::without_deps(el_types::base(t.tp)), el_types::without_deps(el_types::base(f.tp))) {
@@ -730,6 +844,18 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // `@FR-I-Join` (`integer_arm_union`): two integer arms join to the union of their ranges —
   // unless the else arm provably fits a NAMED-width then arm (`arm_fits_named_width`: a constant,
   // a mask), which then answers in that width.
+  if misfits_named_width(t.tp, f.tp) || (f.tp is TyVoid && !vars.stmt_construct && named_width(t.tp)) {
+    if !e.first_pass {
+      el::diag_error(e, el_ex_null::node_start(e, other!), "expected {el_convert::source_type_name(e, t.tp)}, got {el_convert::source_type_name(e, f.tp)} on else{el_convert::enum_number_cure(e, f.tp, t.tp)}");
+    }
+    return ex(ir::NdNull, t.tp);
+  }
+  // (A character is its number there, as beside a plain integer; one that fits every character stays.)
+  if named_width(t.tp) && f.tp is TyCharacter {
+    joined = character_join(t.tp);
+    number = if e.first_pass { f.code } else { widen_numeric_code(e, vars, f.code, f.tp, joined) };
+    return ex(el_ir::v_if(c.code, t.code, number), joined);
+  }
   if !(t.tp is TyOptional) && !(f.tp is TyOptional) {
     fits_named = match t.tp { TyInteger { spec: ts } => ts.forced_size > 0 && f.tp is TyInteger && !(t.tp == f.tp) && el_convert::value_fits(e, vars, f.code, t.tp), _ => false };
     if fits_named {
@@ -881,42 +1007,37 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
     return ex(joined, jt);
   }
-  // A `τ?` record join borrows what either arm does; each arm keeps its own type.
-  // `own_joined_call_arms`: where it borrows, an arm whose call mints the record gets a home in
-  // this frame, as the record joins around it do.  Without one, a `??` over the join
-  // (`(if c { place(s) } else { mint(s) }) ?? d`) left the minted store with no owner.
-  if el_types::is_heap_record(el_types::base(t.tp)) && t.tp is TyOptional && f.tp is TyOptional {
-    ds = el_types::deps(t.tp);
-    for x in el_types::deps(f.tp) {
+  // A `τ?` record join borrows what either arm does; an arm's own minted literal marker is
+  // stripped from its block, and an owning call arm in a borrowing join gets a home.
+  if el_types::base(t.tp) is TyReference && t.tp is TyOptional && f.tp is TyOptional {
+    td = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
+    fd = keep_user_locals(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
+    ds = td;
+    for x in fd {
       if !ds.contains(x) {
         ds += [x];
       }
     }
     ojt = el_types::with_deps(t.tp, ds);
-    ojoined = el_ir::v_if(c.code, t.code, f.code);
-    return ex(if !e.first_pass && len(ds) > 0 { own_join_arm(e, vars, ojoined, ojt) } else { ojoined }, ojt);
+    ojoined = el_ir::v_if(c.code, arm_typed(t.code, td), arm_typed(f.code, fd));
+    if !e.first_pass && len(ds) > 0 && el_types::is_heap_record(el_types::base(ojt)) {
+      ojoined = own_join_arm(e, vars, ojoined, ojt);
+    }
+    return ex(ojoined, ojt);
   }
   // `merge_dependencies` for a vector join: the `if` borrows what either arm's vector does —
   // each arm's own `__vdb_N` included.  A union, not a pick: an arm's fresh vector reads as
   // owned, and taking its answer for the join freed the view the other arm delivered (loft#978).
   if el_types::base(t.tp) is TyVector && !(t.tp is TyOptional) && !(f.tp is TyOptional) {
-    // An arm answering a vector variable is copied into the bound local per arm at a bind
-    // (`sink_vec_bind_into_arms`); anywhere else — not carried yet.
-    // At a function's tail an arm answering a visible vector parameter is delivered into the
-    // return buffer (`vector_return`'s `arm_delivery`).
-    fres = el::def(e, e.context).returned[0] ?? ir::TyVoid;
-    delivered = fres is TyVector && el_ex_deliver::tail_if(e, vars, then) && (param_or_no_var(e, vars, t.code) && param_or_no_var(e, vars, f.code) || el_ex_deliver::tail_arm_local(e, vars, el_ex_deliver::tail_syntax(e, vars.body)) >= 0);
-    if (arm_answers_var(t.code) || arm_answers_var(f.code)) && expected is TyVoid && !delivered && !vars.in_tuple_member {
-      el::refuse(e, "a vector `if` an arm of which answers a variable");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
+    // (An arm answering a vector variable is a view of it wherever the join is read; a bind copies
+    // it into the local arm by arm, `sink_vec_bind_into_arms`.)
     ds = el_types::deps(t.tp);
     for x in el_types::deps(f.tp) {
       if !ds.contains(x) {
         ds += [x];
       }
     }
-    return ex(el_ir::v_if(c.code, t.code, f.code), el_types::with_deps(t.tp, ds));
+    return own_vector_join(e, vars, ex(el_ir::v_if(c.code, t.code, f.code), el_types::with_deps(t.tp, ds)));
   }
   // A keyed join (`if b { mks(c) } else { ws[0].items }`) borrows what either arm does; where
   // that is a VIEW its owning call arms get a home (`materialise_owned_call`, loft#1019).
@@ -961,7 +1082,61 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: t.tp });
   }
   jt_end = if el_types::is_unknown(t.tp) && !el_types::is_unknown(f.tp) { f.tp } else { t.tp };
-  ex(el_ir::v_if(c.code, t.code, f.code), jt_end)
+  // `own_joined_call_arms` for a join of two `S?` arms that borrows: an arm whose call mints the
+  // record gets a home in this frame, as the record joins above do.  Without one, a `??` over
+  // the join (`(if c { place(s) } else { mint(s) }) ?? d`) left the minted store with no owner.
+  if !e.first_pass && t.tp is TyOptional && f.tp is TyOptional && len(el_types::deps(jt_end)) > 0 && el_types::is_heap_record(el_types::base(jt_end)) {
+    return ex(own_join_arm(e, vars, el_ir::v_if(c.code, t.code, f.code), jt_end), jt_end);
+  }
+  own_vector_join(e, vars, ex(el_ir::v_if(c.code, t.code, f.code), jt_end))
+}
+
+// `own_joined_call_arms` for a vector: where the join borrows, an arm whose call answers a list of
+// its own (an instance of a generic takes no buffer) gets a home in this frame, and the join
+// borrows from that home as it does from a sibling literal's store, so a local bound to it and
+// returned keeps the store of the arm that ran.
+pub fn own_vector_join(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  if e.first_pass || !(el_types::base(x.tp) is TyVector) || len(el_types::deps(x.tp)) == 0 {
+    return x;
+  }
+  code = own_join_arm(e, vars, x.code, x.tp);
+  deps = el_types::deps(x.tp);
+  homes: vector<integer> = [];
+  arm_homes(code, homes);
+  for h in homes {
+    if !deps.contains(h) {
+      deps += [h];
+    }
+  }
+  tp = el_types::with_deps(x.tp, deps);
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      bl.result = [tp];
+      ex(ir::NdBlock { block: [bl] }, tp)
+    },
+    _ => ex(code, tp)
+  }
+}
+
+// The variables that hold the answers of the arms `own_join_arm` gave a home.
+pub fn arm_homes(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSpan { inner } => arm_homes(inner, out),
+    NdIf { cond: _, t, f } => {
+      arm_homes(t, out);
+      arm_homes(f, out);
+    },
+    NdBlock { block } => {
+      last = block[0].operators[-1] ?? ir::NdNull;
+      if block[0].name == "join-arm-owner" {
+        match last { NdVar { n: h } => { if !out.contains(h) { out += [h]; } }, _ => {} }
+      } else {
+        arm_homes(last, out);
+      }
+    },
+    _ => {}
+  }
 }
 
 // `Parser::own_joined_call_arms` (loft#1019): a record join that borrows gives each arm whose
@@ -985,7 +1160,11 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
       // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
-      if d.name != "OpCoroutineNext" && (!(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
+      if d.name != "OpCoroutineNext" && (!(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
+        return arm;
+      }
+      // (A vector call that delivers into this frame's buffer has its home there.)
+      if el_types::base(tp) is TyVector && el_ex_base::takes_hidden_buffer(vars, args) {
         return arm;
       }
       buf = hidden_ref_arg(vars, args);
@@ -996,29 +1175,6 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
       el_ir::v_block([el_ir::v_set(buf, arm), ir::NdVar { n: buf }], tp, "join-arm-owner")
     },
     _ => arm
-  }
-}
-
-// Does an `if` arm's value (a block's tail, through nested arms) end in a bare variable?
-// An arm that answers no variable, or a visible vector parameter (not through a nested `if`).
-pub fn param_or_no_var(e: el::El, vars: el_vars::Vars, arm: ir::Node) -> boolean {
-  match arm {
-    NdSpan { inner } => param_or_no_var(e, vars, inner),
-    NdVar { n: v } => vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyVector,
-    NdBlock { block } => len(block[0].operators) == 0 || !(el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) is NdVar) || block[0].name == "Vector" || param_or_no_var(e, vars, block[0].operators[-1]!),
-    NdIf { cond: _, t: _, f: _ } => !arm_answers_var(arm),
-    _ => true
-  }
-}
-
-pub fn arm_answers_var(arm: ir::Node) -> boolean {
-  match arm {
-    NdSpan { inner } => arm_answers_var(inner),
-    NdVar { n: _ } => true,
-    // The arm's own block only: a literal's `Vector` block inside it ends in its `_vec_N`.
-    NdBlock { block } => len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) is NdVar,
-    NdIf { cond: _, t, f } => arm_answers_var(t) || arm_answers_var(f),
-    _ => false
   }
 }
 
@@ -1122,6 +1278,45 @@ pub fn retail(code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
     },
     _ => null
   }
+}
+
+fn append_or_retail_null(e: el::El, code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
+  if tail == null {
+    return null;
+  }
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdNull) && el_convert::yields_only_null(e, bl.operators[-1]!) {
+        bl.operators += [tail!];
+        bl.result = [t];
+        return ir::NdBlock { block: [bl] };
+      }
+    },
+    _ => {}
+  }
+  retail(code, tail, t)
+}
+
+fn retail_null(e: el::El, code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
+  if tail == null {
+    return null;
+  }
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdNull) {
+        cnl = el_convert::convert_null_leaves(e, bl.operators[-1]!, tail!, t);
+        if cnl != null {
+          bl.operators[len(bl.operators) - 1] = cnl!;
+          bl.result = [t];
+          return ir::NdBlock { block: [bl] };
+        }
+      }
+    },
+    _ => {}
+  }
+  retail(code, tail, t)
 }
 
 // `Parser::arm_expectation`: what the else arm is read against — a plain integer as the
@@ -1306,6 +1501,38 @@ pub fn block_typed(n: ir::Node, t: ir::TypeT) -> ir::Node {
   }
 }
 
+// Whether `t` is an integer declared with a width of its own (`i32`, `u8`), which asks nothing of its sibling
+// (`arm_expectation`).
+pub fn named_width(t: ir::TypeT) -> boolean {
+  match t { TyInteger { spec } => spec.forced_size > 0, _ => false }
+}
+
+// What a character's number and `named`, an integer of a named width, are together: `named` where it
+// holds every character, else a plain integer.
+pub fn character_join(named: ir::TypeT) -> ir::TypeT {
+  match named {
+    TyInteger { spec } => if spec.min <= 0 && spec.max >= 1114111 { named } else { ir::TyInteger { spec: i32_spec() } },
+    _ => named
+  }
+}
+
+// An arm that is no number beside one of a named width.  The sibling was read against nothing, so
+// nothing else asks: `if c { a } else { "t" }` over `a: i32` read a text as a number (`@FR-I-Join`).
+pub fn misfits_named_width(sibling: ir::TypeT, arm: ir::TypeT) -> boolean {
+  if !named_width(sibling) { return false; }
+  match el_types::base(el_types::peel_link(arm)) {
+    TyInteger { spec: _ } => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyNull => false,
+    TyNever => false,
+    TyVoid => false,
+    TyUnknown { n: _ } => false,
+    _ => true
+  }
+}
+
 pub fn arm_expectation(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner: TyInteger { spec: _ } } => ir::TyOptional { inner: ir::TyInteger { spec: i32_spec() } },
@@ -1335,7 +1562,7 @@ pub fn widen_numeric_code(e: el::El, vars: el_vars::Vars, code: ir::Node, from_t
   }
   fb = el_types::base(from_tp);
   tb = el_types::base(target);
-  if !((fb is TyInteger && (tb is TyFloat || tb is TySingle)) || (fb is TySingle && tb is TyFloat)) {
+  if !((fb is TyInteger && (tb is TyFloat || tb is TySingle)) || (fb is TyCharacter && tb is TyInteger) || (fb is TySingle && tb is TyFloat)) {
     return code;
   }
   match code {

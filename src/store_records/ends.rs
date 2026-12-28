@@ -754,18 +754,43 @@ impl Run<'_> {
                         .any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)))
             });
             if relayed {
-                let name = self.var_name(w);
-                let detail = format!(
-                    "the record `{name}` releases by its cascade a capture its frame relayed \
-                     from its own closure: that store is the caller's"
-                );
-                self.relay_end_found.insert(super::Finding {
-                    kind: "wrong-end",
-                    site: r.site,
-                    detail: detail.clone(),
-                });
-                self.find("wrong-end", r.site, detail);
+                self.find_relayed_end(w, r.site);
             }
+        }
+    }
+
+    fn find_relayed_end(&mut self, w: u16, site: u32) {
+        let name = self.var_name(w);
+        let detail = format!(
+            "the record `{name}` releases by its cascade a capture its frame relayed \
+             from its own closure: that store is the caller's"
+        );
+        self.relay_end_found.insert(super::Finding {
+            kind: "wrong-end",
+            site,
+            detail: detail.clone(),
+        });
+        self.find("wrong-end", site, detail);
+    }
+
+    /// loft#3049, `@FR-L-CapOwn` — [`Self::report_cascade_param_ends`] for a record that leaves
+    /// the frame's hands where it is built (in a struct's fn field, or in what the frame
+    /// answers): its host's release, or its receiver's, runs the cascade, and no release of `w`
+    /// itself is there to ask, so the capture is judged where it is written.
+    pub(super) fn report_relay_into_leaving(&mut self, w: u16, off: Option<i32>, value: &Val) {
+        let vars = &self.data.def(self.d_nr).variables;
+        let relayed = value
+            .pts
+            .iter()
+            .any(|p| matches!(p, Pt::Param(c) if vars.label(*c) == "__closure"));
+        if relayed
+            && self.is_closure_record(w)
+            && self.leaving.contains(&w)
+            && let Some(off) = off
+            && let crate::data::Type::Reference(record, _) = vars.tp(w).base()
+            && self.type_cascade_frees(*record).contains(&off)
+        {
+            self.find_relayed_end(w, u32::MAX);
         }
     }
 
@@ -995,9 +1020,48 @@ impl Run<'_> {
     pub(super) fn answer_with(&mut self, s: &State, pts: &Pts) {
         self.answer.summary = self.answer.summary.join(self.summary_of(pts));
         self.answer.holds |= Self::holds_own(s, pts);
+        self.answer.null |= pts.contains(&Pt::Null);
         self.capture_answer(pts);
         self.value_answer(pts);
         self.buffer_answer();
+        self.parameter_answer(pts);
+    }
+
+    /// `@FR-F-Ret`, `@FR-O-Buffer` — a function that delivers its vector into the caller's buffer
+    /// answers that buffer or null, never a list a parameter brought in: the caller releases what
+    /// comes back, and an absent element answered as it stands still names the list it lies in.
+    /// A signature that names the parameter says the answer is a view.
+    /// `LOFT_RECORDS_NO_PARAMETER_ANSWER=1` stays silent.
+    fn parameter_answer(&mut self, pts: &Pts) {
+        let def = self.data.def(self.d_nr);
+        if def.hidden_return_buffer_attr().is_none()
+            || !matches!(def.returned.base(), crate::data::Type::Vector(_, _))
+            || def.returns_borrowed_view()
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PARAMETER_ANSWER").is_some())
+        {
+            return;
+        }
+        let declared: Vec<u16> = def
+            .attributes()
+            .iter()
+            .filter(|p| !p.hidden)
+            .map(|p| def.variables.var(p.var_name()))
+            .collect();
+        let Some(x) = pts.iter().find_map(|p| match p {
+            Pt::Param(x) | Pt::Slot(x, _) if declared.contains(x) => Some(*x),
+            _ => None,
+        }) else {
+            return;
+        };
+        let name = self.var_name(x);
+        self.find(
+            "parameter-answer",
+            u32::MAX,
+            format!(
+                "a return answers a list of the parameter `{name}` where the function delivers into \
+                 its buffer: the caller releases it"
+            ),
+        );
     }
 
     /// `@FR-F-Ret`, `@FR-O-Buffer` — a function's hidden return buffer is the caller's store of
@@ -1401,6 +1465,31 @@ impl Run<'_> {
         }
     }
 
+    /// `@FR-O-Complete`, `@FR-C-Arms` — the arms of a `parallel` block, each on a worker of its own.
+    /// An arm is a call of a function that is followed as any other is (`scopes::arm_bodies`).  An
+    /// arm still written out in this body makes values no release is placed for.
+    pub(super) fn par_arms(&mut self, arms: &[Value]) {
+        for arm in arms {
+            if !matches!(arm.unspan(), Value::Call(..)) {
+                self.find(
+                    "leak",
+                    u32::MAX,
+                    "what an arm of a `parallel` block makes has no release".to_string(),
+                );
+            }
+        }
+    }
+
+    fn par_left(&mut self, how: &str) {
+        let detail = format!("a path reaches {how} with the results of a `par` loop standing");
+        self.par_left_found.insert(super::Finding {
+            kind: "leak",
+            site: u32::MAX,
+            detail: detail.clone(),
+        });
+        self.find("leak", u32::MAX, detail);
+    }
+
     /// Every store that may still be live at an exit is a leak; the graphs judge the same exit
     /// (`shapes_exit`).
     pub(super) fn exit(&mut self, st: &mut State, how: &str) {
@@ -1408,6 +1497,10 @@ impl Run<'_> {
         let st: &State = st;
         if self.traced {
             self.trace(&Value::Text(format!("exit: {how}")), st);
+        }
+        // `@FR-O-Complete`, loft#3054: an exit that leaves a `par` loop drops its results.
+        if !st.par_open.is_empty() {
+            self.par_left(how);
         }
         // A store a HIDDEN buffer parameter holds (`OpDatabase(__retbuf)`, `Origin::MintInto`)
         // goes back to the caller through that buffer, which the caller releases: no leak of

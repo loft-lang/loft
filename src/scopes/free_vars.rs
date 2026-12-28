@@ -6,9 +6,9 @@
 //! out, around the value leaving with it.
 
 use super::capture_adoption::{
-    ArmLetsGo, arm_released_records, arm_value_delivers_record, capture_store_adopters,
-    free_record_in_omitting_arms, link_written_closure_records, record_store_leaves_frame,
-    stage_arm_calls,
+    ArmCapture, ArmLetsGo, arm_released_records, arm_value_delivers_record, capture_store_adopters,
+    chosen_closure, free_record_in_omitting_arms, link_written_closure_records,
+    record_store_leaves_frame, stage_arm_calls, unless_it_leaves,
 };
 use super::handoff::promoted_ret_buffer;
 use super::insert_free::{
@@ -117,6 +117,25 @@ impl Scopes<'_> {
             && (!function.is_argument(v) || self.is_promoted_ret_buffer(function, data, v))
     }
 
+    /// `@FR-L-CapKeep` — may fn local `h` hold record `r` of this frame on one run and, on another,
+    /// a closure the text does not name (`s1 = made(n); s2 = if p { fn… } else { s1 };`)?  An arm
+    /// that releases `r` has not released `h` then: the sweep does, by store.
+    /// `LOFT_NO_MIXED_NAME_RELEASE=1` takes the arm's release for the name's.
+    pub(super) fn name_outlives_arm_release(
+        &self,
+        function: &Function,
+        body: &Value,
+        h: u16,
+        r: u16,
+    ) -> bool {
+        self.closure_keep.gated
+            && !crate::keys::mixed_name_release_off()
+            && !self.closure_keep.loop_built.contains(&r)
+            && self.closure_keep.holders.contains(&h)
+            && super::capture_adoption::records_behind(function, body, h).is_empty()
+            && super::capture_adoption::possible_records(function, body, h).contains(&r)
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn free_vars(
         &mut self,
@@ -157,6 +176,8 @@ impl Scopes<'_> {
                     capture_store_adopters(data, function, &self.capture_build_backing);
                 let set_dbref = data.def_nr("OpSetDbRef");
                 let null_ref = data.def_nr("OpNullRefSentinel");
+                let distinct = data.def_nr("OpDistinctStore");
+                let fn_closure = data.def_nr("OpFnRefClosure");
                 let body = data.def(self.d_nr).code();
                 // A record handed out through a `&fn(…)` LINK never appears in the tail, so the
                 // tail cannot witness that it was delivered.  `arm_value_delivers_record` reads
@@ -204,6 +225,8 @@ impl Scopes<'_> {
                         tmp
                     });
                 }
+                let in_scope = self.variables(to_scope);
+                let by_arm: Vec<u16> = released.keys().copied().collect();
                 for (&v, holders) in &released {
                     let Type::Reference(rec_def, _) = function.tp(v) else {
                         continue;
@@ -221,6 +244,7 @@ impl Scopes<'_> {
                         &self.capture_build_backing,
                         &adopters,
                         &released,
+                        &|c| self.frame_releases_capture(function, data, &in_scope, c),
                         v,
                     );
                     let slots = record_capture_slots(body, v, set_dbref);
@@ -237,37 +261,75 @@ impl Scopes<'_> {
                     } else {
                         Vec::new()
                     };
+                    let captors = self.captors_let_go(data, function, Some(v), u16::MAX, &by_arm);
+                    let others: Vec<u16> = self
+                        .closure_keep_live(&[])
+                        .into_iter()
+                        .filter(|&h| self.name_outlives_arm_release(function, body, h, v))
+                        .collect();
                     let release = |arm: &Value| {
-                        if holders
+                        let chosen = chosen_closure(arm, function, body);
+                        let taking: Vec<u16> = holders
                             .iter()
-                            .any(|&h| arm_value_delivers_record(arm, h, function, body))
-                        {
+                            .chain([&v])
+                            .copied()
+                            .filter(|&h| arm_value_delivers_record(data, arm, h, function, body))
+                            .collect();
+                        if !taking.is_empty() && chosen.is_none() {
                             return Vec::new();
                         }
-                        let mut ops: Vec<Value> = slots
-                            .iter()
-                            .filter(|&&off| {
-                                let answer = own_slots
-                                    .iter()
-                                    .find(|&&(_, at)| at == off)
-                                    .and_then(|&(a, _)| lets_go.releases(a, arm, function, body));
-                                !answer.unwrap_or(!shared)
-                            })
-                            .map(|&off| {
-                                Value::Call(
-                                    set_dbref,
-                                    vec![
-                                        Value::Var(v),
-                                        Value::Int(off),
-                                        Value::Call(null_ref, Vec::new()),
-                                    ],
-                                )
-                            })
-                            .collect();
+                        let mut ops = Vec::new();
+                        for &off in &slots {
+                            let answer = own_slots
+                                .iter()
+                                .find(|&&(_, at)| at == off)
+                                .and_then(|&(a, _)| lets_go.releases(data, a, arm, function, body));
+                            let empty_slot = Value::Call(
+                                set_dbref,
+                                vec![
+                                    Value::Var(v),
+                                    Value::Int(off),
+                                    Value::Call(null_ref, Vec::new()),
+                                ],
+                            );
+                            match (answer, chosen) {
+                                (Some(ArmCapture::Releases), _) => {}
+                                (None, _) if !shared => {}
+                                // Each record that may take the capture along: the one the run
+                                // hands out, by store.
+                                (Some(ArmCapture::Unless(records)), Some(c)) => {
+                                    ops.extend(records.into_iter().map(|r| {
+                                        let held = Value::Call(fn_closure, vec![Value::Var(c)]);
+                                        v_if(
+                                            Value::Call(distinct, vec![Value::Var(r), held]),
+                                            Value::Null,
+                                            empty_slot.clone(),
+                                        )
+                                    }));
+                                }
+                                _ => ops.push(empty_slot),
+                            }
+                        }
+                        // A name that may hold a call's closure instead is released by the sweep,
+                        // and lets go of this record first.
+                        for &h in &others {
+                            let held = Value::Call(fn_closure, vec![Value::Var(h)]);
+                            ops.push(v_if(
+                                Value::Call(distinct, vec![held, Value::Var(v)]),
+                                Value::Null,
+                                v_set(h, Value::Null),
+                            ));
+                        }
                         ops.push(call("OpFreeRef", v, data));
-                        ops
+                        // Released here or handed out, it is no captor's any more.
+                        let mut all = captors.clone();
+                        all.extend(match chosen {
+                            Some(c) => unless_it_leaves(c, &taking, ops, data),
+                            None => ops,
+                        });
+                        all
                     };
-                    free_record_in_omitting_arms(&mut copy, v, function, body, tp, &release);
+                    free_record_in_omitting_arms(data, &mut copy, v, function, body, tp, &release);
                     self.arm_released_records.insert(v);
                     touched = true;
                 }
@@ -727,6 +789,10 @@ impl Scopes<'_> {
         };
         // Kept for the null-arm join leg below, which releases its sources after this sweep.
         let join_arm_dropped = arm_dropped.clone();
+        let mut built = Vec::new();
+        if is_return {
+            built_records(expr, &mut built);
+        }
         let mut ls = self.get_free_vars(
             function,
             data,
@@ -737,9 +803,25 @@ impl Scopes<'_> {
                 sources: return_sources.clone(),
                 arm_dropped,
                 moved_out,
+                built,
             },
         );
         self.arm_released_records.clear();
+        // `@FR-L-CapOwn` — a record that captured the closure this return hands out lets go of it
+        // ahead of every release (`return f` while a closure that calls `f` stays): the caller
+        // has it now.
+        if is_return
+            && ret_var != u16::MAX
+            && matches!(function.tp(ret_var).base(), Type::Function(..))
+        {
+            let w = super::capture_adoption::captured_record(
+                function,
+                data.def(self.d_nr).code(),
+                ret_var,
+            );
+            let let_go = self.captors_let_go(data, function, w, ret_var, &[]);
+            ls.splice(0..0, let_go);
+        }
         // loft#2671 — a backing the sweep already releases (its own free, or one guarded by a
         // witness) is that free's; the join leg adds no second one.
         if !join_backings.is_empty() {
@@ -827,11 +909,7 @@ impl Scopes<'_> {
             && !expr_is_terminal
             && (!null_arm_record_sources.is_empty() || !rebound_sources.is_empty() || view_guarded)
         {
-            self.ret_temp_counter += 1;
-            let name = format!("__ret_{}", self.ret_temp_counter);
-            let tmp = function.add_temp_var(&name, tp);
-            self.var_scope.insert(tmp, self.scope);
-            self.var_order.push(tmp);
+            let tmp = self.returned_temp(tp, function);
             // A function whose PUBLISHED return names its `__closure` keeps the guarded
             // release on every arm, never the per-arm one: the store it hands back may be its
             // closure's, and only the identity guard tells the two apart.  Its callers reach it
@@ -1052,7 +1130,13 @@ impl Scopes<'_> {
             && matches!(tp.base(), Type::Text(_))
             && is_argument_text_view(expr, function, data)
             && any_text_return_buffer(function, data, self.d_nr).is_none();
-        if ls.is_empty()
+        // A text that lives in a `??` temp of this frame goes through the caller's buffer though
+        // nothing else is freed here: returned as it stands, nobody frees the temp (loft#3144).
+        let answers_ncc_text = is_return
+            && matches!(tp.base(), Type::Text(_))
+            && any_text_return_buffer(function, data, self.d_nr).is_some()
+            && super::convert::answers_ncc_text(expr, function);
+        if (ls.is_empty() && !answers_ncc_text)
             || ((matches!(expr, Value::Null | Value::Var(_) | Value::Text(_))
                 || expr_is_null_text_sentinel
                 || expr_is_argument_text_view)
@@ -1093,11 +1177,7 @@ impl Scopes<'_> {
             // return 0` and dropped the function's actual return value.
             // Skip when expr is already a `Value::Return(...)` — wrapping
             // would generate `let _ret = return …` on native.
-            self.ret_temp_counter += 1;
-            let name = format!("__ret_{}", self.ret_temp_counter);
-            let tmp = function.add_temp_var(&name, tp);
-            self.var_scope.insert(tmp, self.scope);
-            self.var_order.push(tmp);
+            let tmp = self.returned_temp(tp, function);
             let mut result = Vec::with_capacity(ls.len() + 2);
             result.extend(self.bind_return_temp(tmp, expr, function, data));
             free_copied_text_sources(&mut result, expr, &ls, function, data);
@@ -1139,11 +1219,7 @@ impl Scopes<'_> {
             // ("Delete on locked store", `return-borrow-of-mutated-arg`).  A
             // bare `Var` is excluded because the fast path above already
             // returns it directly.
-            self.ret_temp_counter += 1;
-            let name = format!("__ret_{}", self.ret_temp_counter);
-            let tmp = function.add_temp_var(&name, tp);
-            self.var_scope.insert(tmp, self.scope);
-            self.var_order.push(tmp);
+            let tmp = self.returned_temp(tp, function);
             let mut result = Vec::with_capacity(ls.len() + 2);
             result.extend(self.bind_return_temp(tmp, expr, function, data));
             result.extend(ls);
@@ -1180,11 +1256,7 @@ impl Scopes<'_> {
             // store: a callee with a return buffer may deliver a fresh store
             // OR chain the work ref this frame passed in, and only the
             // runtime knows which.
-            self.ret_temp_counter += 1;
-            let name = format!("__ret_{}", self.ret_temp_counter);
-            let tmp = function.add_temp_var(&name, tp);
-            self.var_scope.insert(tmp, self.scope);
-            self.var_order.push(tmp);
+            let tmp = self.returned_temp(tp, function);
             let free_nr = data.def_nr("OpFreeRef");
             let free_if = data.def_nr("OpFreeRefIfDistinct");
             for op in &mut ls {
@@ -1539,9 +1611,13 @@ impl Scopes<'_> {
                     // …or such a call behind the preamble of an argument the scan LIFTED
                     // (`Insert([__lift_1 = view(h, 0), same(__lift_1, …)])`) — the shape
                     // `bind_return_temp` already splits.  Left out, the call ran as a dropped
-                    // statement and the return fabricated `null` (loft#2383).
+                    // statement and the return fabricated `null` (loft#2383).  A branch in a generic
+                    // instance stands behind the declarations its arms were given.
                     || matches!(expr.unspan(), Value::Insert(ops) if ops.last().is_some_and(
-                        |l| matches!(l.unspan(), Value::Call(_, _) | Value::CallRef(_, _))))
+                        |l| matches!(
+                            l.unspan(),
+                            Value::Call(_, _) | Value::CallRef(_, _) | Value::If(_, _, _)
+                        )))
                     // …or the return type is a fn-ref, whatever the tail's shape.  This one
                     // is keyed on the TYPE and not on the node because it CANNOT be keyed on
                     // the node: a non-capturing lambda lowers to a bare `Value::Int` holding
@@ -1552,7 +1628,7 @@ impl Scopes<'_> {
                     // caller read `internal error: invalid fn-ref`.  The interpreter answered
                     // correctly by accident, off eval-stack top, which is the same accident
                     // loft#957 names one carve-out earlier in this list.
-                    || matches!(tp.base(), Type::Function(..)))
+                    || super::returns::answers_a_function(tp))
                     && !matches!(tp.base(), Type::Iterator(..))
                 {
                     // loft#957 — the same eval-stack reliance P236 names above, for
@@ -1702,6 +1778,40 @@ pub(super) struct Delivered {
     /// loft#1628 — the local a return copies out and the holders that may hold its record, whose
     /// hooks run only where they hold a DIFFERENT record.  See [`return_moved_holders`].
     pub(super) moved_out: Option<(u16, Vec<u16>)>,
+    /// `@FR-L-CapKeep` — the closure records the returned value itself builds
+    /// ([`built_records`]): the one that was built leaves with the value.
+    pub(super) built: Vec<u16>,
+}
+
+/// The record local of each closure `value` builds and answers (`return fn() { … }`, a local
+/// bound to one and returned at once, the arms of a choice between them).  No name holds that
+/// record yet when the exit's sweep asks the frame's fn-refs who keeps it, so the sweep would
+/// release the closure it returns.  The record of an arm that did not run is null: a build
+/// site has a local of its own, and what runs it here leaves the frame.
+/// `LOFT_NO_BUILT_RECORD_LEAVES=1` answers none.
+fn built_records(value: &Value, out: &mut Vec<u16>) {
+    match value.unspan() {
+        Value::FnRef(_, record, _)
+            if *record != u16::MAX && !crate::keys::built_record_leaves_off() =>
+        {
+            out.push(*record);
+        }
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                built_records(last, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                built_records(last, out);
+            }
+        }
+        Value::If(_, t, f) => {
+            built_records(t, out);
+            built_records(f, out);
+        }
+        _ => {}
+    }
 }
 
 impl Scopes<'_> {
@@ -1936,6 +2046,22 @@ impl Scopes<'_> {
         None
     }
 
+    /// `@FR-H-Free` — the temp `__ret_N` a `return` binds its value to while the frame's frees
+    /// run.  The return hands the value out on every path that writes the temp, so no sweep
+    /// owes it a release and it stays out of `var_order`.  Swept, the end of an enclosing scope
+    /// freed the slot on the path that did not return, where nothing wrote it: a match arm that
+    /// is a bare `return if c { E { .. } } else { null }` beside an arm that goes on.
+    /// `LOFT_NO_RETURN_TEMP_LEAVES=1` sweeps it again.
+    fn returned_temp(&mut self, tp: &Type, function: &mut Function) -> u16 {
+        self.ret_temp_counter += 1;
+        let tmp = function.add_temp_var(&format!("__ret_{}", self.ret_temp_counter), tp);
+        self.var_scope.insert(tmp, self.scope);
+        if crate::env_once!(std::env::var_os("LOFT_NO_RETURN_TEMP_LEAVES").is_some()) {
+            self.var_order.push(tmp);
+        }
+        tmp
+    }
+
     fn bind_return_temp(
         &self,
         tmp: u16,
@@ -1953,7 +2079,10 @@ impl Scopes<'_> {
         if let Value::Insert(ops) = e
             && let Some((last, lifts)) = ops.split_last()
             && !lifts.is_empty()
-            && matches!(last.unspan(), Value::Call(_, _) | Value::CallRef(_, _))
+            && matches!(
+                last.unspan(),
+                Value::Call(_, _) | Value::CallRef(_, _) | Value::If(_, _, _)
+            )
         {
             let mut out: Vec<Value> = lifts.to_vec();
             out.push(v_set(tmp, last.clone()));

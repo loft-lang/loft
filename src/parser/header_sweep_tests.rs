@@ -287,8 +287,8 @@ fn corpus() -> Vec<(String, Vec<String>)> {
 
 /// `@FR-F-Order` (@PLN250 P1) — over the whole corpus, what the header sweep declares of each
 /// item is what the program ends with: the plan's guard that the sweep's declarations equal
-/// `headers::declaration` for every file of the suite.  A program that does not parse cleanly
-/// is skipped: its declarations are not finished either.
+/// `headers::declaration` for every file of the suite.  Only a program that declares its refusal
+/// is left out ([`corpus`]); any other that does not parse fails here with its name.
 #[test]
 fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
     let programs = corpus();
@@ -300,6 +300,7 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
         .min(4);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found = std::sync::Mutex::new(Vec::new());
+    let unread = std::sync::Mutex::new(Vec::new());
     let parsed_count = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..jobs {
@@ -312,9 +313,22 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
                             break;
                         };
                         let p = parsed_on(file, libs, stdlib.as_deref());
-                        if p.lexer.diagnostics().level() >= crate::diagnostics::Level::Error
-                            || p.swept_declarations.is_empty()
+                        let entries = p.lexer.diagnostics().entries();
+                        if let Some(e) = entries
+                            .iter()
+                            .find(|e| e.level >= crate::diagnostics::Level::Error)
                         {
+                            unread
+                                .lock()
+                                .unwrap()
+                                .push(format!("{file}: {}", e.message));
+                            continue;
+                        }
+                        if p.swept_declarations.is_empty() {
+                            unread
+                                .lock()
+                                .unwrap()
+                                .push(format!("{file}: the sweep declared nothing"));
                             continue;
                         }
                         parsed_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -335,15 +349,79 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
     }
     let found = found.into_inner().unwrap();
     let n = parsed_count.into_inner();
+    let mut unread: Vec<String> = unread.into_inner().unwrap();
+    unread.sort();
     assert!(
-        n * 2 > programs.len(),
-        "most of the corpus parses: {n} of {}",
-        programs.len()
+        unread.is_empty(),
+        "{} of {} programs do not parse and declare no @EXPECT_ERROR, so they are not checked:\n{}",
+        unread.len(),
+        programs.len(),
+        unread.join("\n")
     );
+    assert!(n > 100, "expected many programs to parse, got {n}");
     assert!(
         found.is_empty(),
         "{} of {n} programs:\n{}",
         found.len(),
         found.join("\n")
     );
+}
+
+/// loft#3218 — an item whose text stops the lexer ends the walk of the file, on the body sweep
+/// as on the header sweep: each parse ends, and says why it stopped, once.
+#[test]
+fn an_item_the_lexer_stops_in_ends_both_sweeps() {
+    let bundle = stdlib_bundle();
+    let path = std::env::temp_dir().join(format!("loft_swept_stop_{}.loft", std::process::id()));
+    let hole = "Escape '\\n' is not allowed inside a {...} format expression";
+    let mut wrong = Vec::new();
+    for (item, says) in [
+        (r#"const P = "{\n}";"#, hole),
+        (r#"P: text = "a{\n}b";"#, hole),
+        (r#"pub const P = ["a", "{\n}"];"#, hole),
+        (r#"const P = fn() -> text { "{\n}" };"#, hole),
+        (r#"const P = "{\n}"; const Q = "{\n}";"#, hole),
+        (r#"struct S { a: text = "{\n}", b: integer }"#, hole),
+        (r#"struct S { a: integer assert(a > 0, "{\n}") }"#, hole),
+        (r#"enum E { A { t: text = "{\n}" }, B }"#, hole),
+        (
+            r#"interface I { fn g(self: Self, a: text = "{\n}") }"#,
+            hole,
+        ),
+        (r#"interface I { "{\n}" }"#, hole),
+        (r#"fn g(a: text = "{\n}") -> integer { 1 }"#, hole),
+        (r#"fn g() { x = "{\n}"; }"#, hole),
+        (r#"enum E { A, "b" }"#, "Expect name in type definition"),
+        (r#"use "{\n}";"#, "Syntax error: unexpected"),
+        (r#"const P = "abc"#, "Expect token ;"),
+        (r#"const P = "{"#, "a literal `{` in a format string"),
+        ("struct S { a: integer", "Expect token }"),
+        ("enum E { A, B", "Expect token }"),
+        ("interface I { fn g(self: Self", "Expect token )"),
+        ("fn g(a: integer", "Expect token )"),
+        ("fn g() { if true {", "Expect token }"),
+    ] {
+        // The item last, so that an open text or brace runs to the end of the file, and first.
+        for program in [
+            format!("fn main() {{ }}\n{item}"),
+            format!("{item}\nfn main() {{ }}\n"),
+        ] {
+            crate::file_access::write(&path, &program).expect("write the program");
+            let p = parsed_on(path.to_str().expect("a path"), &[], bundle.as_deref());
+            let lines = p.lexer.diagnostics().lines();
+            let said = lines.iter().filter(|l| l.contains(says)).count();
+            // Behind an open text `fn main` is part of it, and a `use` behind it is late: there
+            // the message is another one.
+            let elsewhere = program.ends_with("}\n") && !item.ends_with(['}', ';'])
+                || program.starts_with("fn main") && item.starts_with("use");
+            if lines.is_empty() || (said != 1 && !elsewhere) {
+                wrong.push(format!("{program}\n  {lines:?}"));
+            }
+        }
+    }
+    let _ = crate::file_access::remove_file(&path);
+    if let Some(bundle) = bundle {
+        let _ = crate::file_access::remove_file(std::path::Path::new(&bundle));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

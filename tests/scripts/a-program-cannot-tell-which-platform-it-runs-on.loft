@@ -68,6 +68,10 @@ fn test_case_is_part_of_the_name() {
   d = scratch("case");
   _ = file("{d}/b.txt").write("lower");
   assert(!exists("{d}/B.TXT"), "B.TXT is not b.txt");
+  assert(file("{d}/B.TXT").content() == null && read_bytes("{d}/B.TXT") == null, "B.TXT reads nothing");
+  assert(mtime("{d}/B.TXT") == 0, "B.TXT has no time");
+  assert(mkdir("{d}/B.TXT") == FileResult.Other, "nor is a directory made beside it");
+  assert(delete("{d}/B.TXT") == FileResult.Other, "deleting B.TXT touches nothing");
   assert(!file("{d}/B.txt").write("upper").ok(), "B.txt beside b.txt is refused");
   assert("{list_dir(d) ?? []}" == "[\"b.txt\"]", "one file: {list_dir(d) ?? []}");
   assert((file("{d}/b.txt").content() ?? "") == "lower", "b.txt kept its own content");

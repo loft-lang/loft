@@ -116,3 +116,28 @@ served, and a `..` that normalised back inside the root was refused too. loft ha
 no filesystem sandbox — admission is decided at load time and carries no runtime
 checks ([SANDBOX.md](SANDBOX.md)) — so the resolved path is the whole answer and
 the filesystem gives it.
+
+## 2026-12-25 — closed Open work rows
+
+The three rows left in STDLIB.md § Open work were done: text sorting and `sort_by(key)`
+(@PLN42, @PLN182 Q11); JSON writing through `json_object` / `json_array` and `to_json`;
+and the program's arguments, `arguments() -> vector<text>`.
+
+## 2026-12-25 — statements STDLIB_RUNTIME.md and STDLIB_FILES.md kept past their cure
+
+- `env_variable` answers null for an unset variable, not `""` (loft#1302, guard
+  `tests/env_variable_null.rs`).
+- `type_of` and `field_value` read the concrete type inside a generic (`@FR-G-Mono`).
+- `f#format` on a binary file does not panic.
+- Binary struct round-trips shipped with @PLN47 (2026-07-09).
+
+## 2026-12-25 — why `char_slice` is in the standard library
+
+**`char_slice` was missing for longer than that, and three trees paid for it.**
+`text2d` hand-rolled `take_chars` only after `fit_text` had shipped cutting a
+character count as a byte range; `stage`'s text field needed the same walk twice;
+and moros's `lavition_ui/src/font.loft` still carries it across **seven** call
+sites — every button label, every hotkey, every list entry, the status line, the
+subject line and both verb slots, green the whole time because every one of its
+tests is ASCII. Two independent hand-rolls is this project's admission test for a
+primitive belonging one level down; three is late.

@@ -278,6 +278,7 @@ fn loft_suite_run(chunk: Option<usize>) -> std::io::Result<()> {
         ),
         None => common::timing::Suite::unbounded("loft_suite_whole_corpus"),
     };
+    let mut failed: Vec<String> = Vec::new();
     for entry in files {
         let name = fa::file_name(&entry).unwrap_or_default();
         if skip.contains(name.as_str()) {
@@ -287,9 +288,20 @@ fn loft_suite_run(chunk: Option<usize>) -> std::io::Result<()> {
         let unit = suite.begin(&name);
         let outcome = run_test(entry, false, false);
         suite.end(&name, unit);
-        outcome?;
+        // Every program is run before the verdict, so one red does not hide the next.
+        if let Err(e) = outcome {
+            failed.push(format!("{name}: {e}"));
+        }
     }
-    suite.finish()
+    suite.finish()?;
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "{} program(s) failed:\n  {}",
+        failed.len(),
+        failed.join("\n  ")
+    )))
 }
 
 /// The limit guards at the real limits (`tests/limits_full/`) on the interpreter.  The
@@ -632,7 +644,7 @@ fn ignored_scripts() -> HashSet<&'static str> {
 const SCRIPTS_LEAK_ALLOW: &[&str] = &[];
 
 /// Per-package library tests that BOTH the interpreter (`library_suite`) and
-/// native (`tests/native.rs::native_library_suite`) suites skip, keyed by
+/// native (`tests/native.rs::native_library_suite_N`) suites skip, keyed by
 /// `"<pkg>/<file>.loft"`, each with a one-line rationale.  Mirrors
 /// `tests/native.rs::SCRIPTS_NATIVE_SKIP`.  Reserved for tests that need a GL
 /// display or block forever — none today (no lib test creates a window or runs
@@ -695,7 +707,7 @@ pub fn collect_library_tests() -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Run `loft [extra_args] test <stem>` for a lib package in a UNIQUE temp CWD so
-/// the interpreter `library_suite` and the native `native_library_suite` (separate
+/// the interpreter `library_suite` and the native `native_library_suite_N` (separate
 /// test binaries, run concurrently by nextest) don't race on cwd-relative test
 /// artifacts (e.g. `moros_render_test.glb`, which several tests write+`delete` in
 /// the package dir).  The temp dir is a `.loft_test_tmp_*` SIBLING inside `lib/`
@@ -757,7 +769,7 @@ pub fn run_lib_test_in_temp_cwd(
 /// reuses `loft test`'s correct package resolution + native-extension loading
 /// (an in-process harness mis-resolves intra-package `use` and skips
 /// `extensions::load_all`).  The native counterpart is
-/// `tests/native.rs::native_library_suite`.
+/// `tests/native.rs::native_library_suite_N`.
 // @speed 7.9
 #[test]
 fn library_suite() -> std::io::Result<()> {
@@ -1755,7 +1767,7 @@ fn run_test_inner(
         // (`post_scope_lints`): AFTER the scope pass, whose verdicts and materialised copies
         // they read — a value-struct copy is made by that pass, so a lint run before it could
         // not see one (loft#1840).  Here so this suite can confirm their warnings and catch a
-        // false positive from one, which only a corpus this size reads (loft#929, loft#1397).
+        // false positive from one, which only a corpus this size reads (loft#929).
         // Same precondition as the CLI: an aborting error means resolution did not finish,
         // so every ownership verdict derived from it is known-bad.
         // One list with `loft --tests` (`test_runner`): the write-backs the scope pass noted,

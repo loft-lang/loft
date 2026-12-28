@@ -135,7 +135,7 @@ cross_mode!(
     r#"
     fn test() {
         result = match (3, 7) {
-            (0, _) => "zero"
+            (0, _) => "zero",
             (n, m) => "{n},{m}"
         };
         print("{result}\n");

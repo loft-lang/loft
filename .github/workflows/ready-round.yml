@@ -1,8 +1,9 @@
 name: Round on integration-ready (reports, holds nothing back)
 
 # What a pass on `integration` leaves out for its length, over the commit `integration-ready`
-# stands on: a few programs built with loft and the libraries they use, on both backends, and the
-# loft-in-loft corpus whole.  `tools-build.yml` starts it when it moves the branch.  Linux only:
+# stands on: a few programs built with loft and the libraries they use, on both backends, the
+# loft-in-loft corpus whole, the C backend's sweep, the tests with loft's own checks on, and the
+# programs that answered otherwise on the last release.  `tools-build.yml` starts it when it moves the branch.  Linux only:
 # Windows and macOS are the pull request's.  A red round holds nothing back; it says before a pull
 # request does what would be red there.  `scripts/ready_overview.py` reads the last one.
 #
@@ -13,18 +14,13 @@ name: Round on integration-ready (reports, holds nothing back)
 
 on:
   workflow_dispatch:
-  # GitHub starts a workflow by name only once it has run: a push that changes this file runs the
-  # job `known`, which does nothing else.
-  push:
-    branches: [integration]
-    paths: ['.github/workflows/ready-round.yml']
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ready-round-${{ github.event_name }}
+  group: ready-round
   cancel-in-progress: false
 
 env:
@@ -32,18 +28,9 @@ env:
   LOFT_SUITE_DIR: loft-suite
 
 jobs:
-  known:
-    # @windows-exempt: nothing is built
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - run: echo "this workflow can be started now"
-
   start:
     # @windows-exempt: decides whether the Linux round runs
     name: may a round start
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -136,7 +123,7 @@ jobs:
     needs: [loft, libraries]
     if: ${{ !cancelled() && needs.loft.result == 'success' }}
     runs-on: ubuntu-latest
-    # The offered tools need the C library of the Ubuntu they were built on.
+    # The Ubuntu of the machines that use the offered tools most.
     container: ubuntu:26.10
     timeout-minutes: 45
     strategy:
@@ -167,7 +154,7 @@ jobs:
       - name: Every program through both halves
         run: |
           mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
-          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 \
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --budget 2400 \
             --shard ${{ matrix.shard }}/4 --timings-tsv times/corpus.tsv
       - uses: actions/upload-artifact@v4
         if: always()
@@ -176,10 +163,99 @@ jobs:
           path: times
           if-no-files-found: ignore
 
+  sweeps:
+    # @windows-exempt: the pull request's own legs run on Linux too
+    name: ${{ matrix.name }}
+    needs: [loft, corpus]
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:   # the longest first
+          - {name: tests with claimed memory filled (POISON_CLAIM), check: poison-claim, cache: poison-claim}
+          - {name: tests with debug assertions, check: debug-asserts, cache: da}
+          - {name: tests with the stack verified (VERIFY_STACK), check: verify-stack, cache: stack-shadow}
+          - {name: C backend sweep (0/6), shard: 0}
+          - {name: C backend sweep (1/6), shard: 1}
+          - {name: C backend sweep (2/6), shard: 2}
+          - {name: C backend sweep (3/6), shard: 3}
+          - {name: C backend sweep (4/6), shard: 4}
+          - {name: C backend sweep (5/6), shard: 5}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        if: matrix.check == ''
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      # Read-only, from the pull request's sweep.
+      - name: Restore the C results of the last sweep
+        if: matrix.check == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/csweep
+          key: csweep-${{ runner.os }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: |
+            csweep-${{ runner.os }}-${{ matrix.shard }}-
+      - name: Sweep this shard of the corpus through the C backend
+        if: matrix.check == ''
+        env:
+          LOFT_CSWEEP_CACHE: ${{ runner.temp }}/csweep
+        run: python3 scripts/c_sweep.py --shard ${{ matrix.shard }}/6
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.check != ''
+      - name: Install mold
+        if: matrix.check != ''
+        run: timeout 300 sudo apt-get -o Acquire::Retries=3 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 install -y mold
+      # Read-only, from the job of miri.yml that runs the same check: the path list must stay its.
+      - uses: actions/cache/restore@v4
+        if: matrix.check != ''
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ubuntu-${{ matrix.cache }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ubuntu-${{ matrix.cache }}-cargo-
+      - uses: taiki-e/install-action@nextest
+        if: matrix.check != ''
+      - name: Test
+        if: matrix.check != ''
+        run: scripts/invariant_sweep.sh ${{ matrix.check }}
+
+  release:
+    # @windows-exempt: compares two Linux builds
+    name: beside the last release (${{ matrix.shard }}/2)
+    needs: [loft, corpus]
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: The programs that were right on the last release and answer otherwise now
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_compare.py --new target/release/loft --shard ${{ matrix.shard }}/2
+
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what this round cost
-    needs: [start, loft, programs, libraries, corpus]
+    needs: [start, loft, programs, libraries, corpus, sweeps]
     if: ${{ !cancelled() && needs.start.result == 'success' }}
     continue-on-error: true
     runs-on: ubuntu-latest

@@ -1,0 +1,5 @@
+{loft} --emit-image {out}/program.img {program}
+exit 1 {tool} --pure {out}/program.img {program}
+says round 3 error: assertion failed: n is 3
+exit 2 {tool} --pure {out}/none {program}
+says cannot load closed image

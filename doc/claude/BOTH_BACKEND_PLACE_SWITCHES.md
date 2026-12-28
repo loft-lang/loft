@@ -48,12 +48,22 @@ stands when its right side rebinds the place's root (`v[0] = { v = [9, 9]; 5 }`)
 reference is taken first and the write lands in the store `v` named before the right side ran
 (`args::lift_rebound_place`).
 
-**`LOFT_NO_COMPOUND_OLD_VALUE=1`** (`@FR-E-Asgn-Compound`, scope pass) lets a text or vector
-append read its place after a right side that writes it: `s += { s = "X"; "y" }` answers `Xy`,
-`v += { v = [9]; [4] }` answers `[9]`.  With it off the place's value is taken first — a text
-into a temp, a vector into a store of its own — and the place written after the right side
-(`args::read_compound_place_first`).  The first bisect step for a lost old value or a kept
-write out of such an append.
+**`LOFT_NO_RECORD_PLACE_TURN=1`** (`@FR-E-Asgn`, parse time) copies a record or a struct-enum into
+an element with the value read before the place's index (`h.ps[next(h)] = made(h)` runs `made`
+first).  With it off, an index that runs code or that the value can change is taken into an
+`__index_N` ahead of the write (`Parser::record_place_turn`).  A local the value writes is
+`fix_place_before_value`'s, which no switch turns off.
+
+**`LOFT_NO_HELD_SLOT=1`** (`@FR-E-Once`, parse time) writes a `T?` record slot by naming its place
+in every step, the clear, the tag and the payload: `slot(h) = null` calls `slot` twice, a present
+value three times.  With it off, a place whose address runs code is bound to a view first
+(`Parser::held_slot`).
+
+**`LOFT_NO_COMPOUND_OLD_VALUE=1`** (`@FR-E-Asgn-Compound`, scope pass) lets a text append read
+its variable after a function VALUE its right side hands it to: `s += f(s)`, with `f` a held
+`fn(&text)` that appends `x` and answers `y`, is `axy` where the rule says `ay`.  With it off the
+variable's value is taken into a temp first and set back after the right side
+(`args::read_compound_place_first`).  A write a body shows is refused before either (@C215).
 
 ## An operand read before a later operand writes it
 

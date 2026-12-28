@@ -21,7 +21,10 @@ step is red — the default branch, or each open PR — and by workflow.  The is
 carries its own state as JSON, so each run rewrites exactly its own origin and workflow:
 a step that is green again leaves, a merged or closed PR's steps leave with it, and the
 issue closes itself when nothing is left and reopens when something is.  One issue per
-red step clogged the issue list with findings a merge had already settled.  A failure of
+red step clogged the issue list with findings a merge had already settled.  A job that did
+NOT RUN — no machine took it, or it was stopped at its time limit — is a row as well, marked
+`not finished`: GitHub calls both `cancelled`, which reads as no failure, and nothing was
+tested to its end.  A failure of
 the RUNNER, not of loft (a download timeout, a lost runner, a full disk), is a row too,
 marked `runner`, and a run whose failures were all of that kind is retried once.
 
@@ -322,6 +325,29 @@ def last_touched(sha: str, target: str) -> str:
     return last if not added or added == last else f"{added} (added); last changed in {last}"
 
 
+def not_run(job: dict, run_conclusion: str | None, notes: list[str]) -> str:
+    """Why a `cancelled` job says nothing about the commit, or `""` when its run was stopped
+    as a whole (a newer push): then the newer run answers.  `notes` are GitHub's own words
+    on the job."""
+    if job["conclusion"] != "cancelled":
+        return ""
+    if any("not acquired by Runner" in n for n in notes):
+        return "no machine took the job: nothing of it ran"
+    if any("exceeded the maximum execution time" in n for n in notes):
+        return "stopped at the job's time limit, before it was done"
+    if run_conclusion == "cancelled":
+        return ""
+    return "stopped before it was done" if job.get("steps") else "nothing of the job ran"
+
+
+def notes_of(r: str, job: dict) -> list[str]:
+    raw = gh("api", f"repos/{r}/check-runs/{job['id']}/annotations", check=False)
+    try:
+        return [n.get("message") or "" for n in json.loads(raw)]
+    except (ValueError, AttributeError):
+        return []
+
+
 def findings(r: str, run_id: str) -> tuple[dict, list[dict], dict]:
     run = api(f"repos/{r}/actions/runs/{run_id}")
     default = api(f"repos/{r}")["default_branch"]
@@ -339,6 +365,13 @@ def findings(r: str, run_id: str) -> tuple[dict, list[dict], dict]:
         if META_JOB.search(j["name"]) or j["name"] in required:
             continue
         failed_steps = [s["name"] for s in j.get("steps") or [] if s.get("conclusion") == "failure"]
+        why = not_run(j, run["conclusion"], notes_of(r, j)) if j["conclusion"] == "cancelled" else ""
+        if why and not failed_steps:
+            stopped = [s["name"] for s in j.get("steps") or [] if s.get("conclusion") == "cancelled"]
+            out.append({"kind": "not-run", "headline": why, "tests": [], "excerpt": "", "where": [],
+                        "job": j["name"], "url": j["html_url"], "steps": stopped, "workflow": run["name"],
+                        "main": on_main.get(j["name"]), "signature": signature(run["name"], j["name"], why)})
+            continue
         if j["conclusion"] not in ("failure", "timed_out") and not failed_steps:
             continue
         log = gh("api", f"repos/{r}/actions/jobs/{j['id']}/logs", check=False)
@@ -435,6 +468,12 @@ def prune_prs(state: dict, r: str, current: str) -> None:
                 del state["sections"][key]
 
 
+def versus(main: str | None, new: str) -> str:
+    """A red job against the same job on the default branch; one that did not finish there
+    compares with nothing."""
+    return {"success": new, "failure": "pre-existing", "timed_out": "pre-existing"}.get(main or "", "?")
+
+
 def render(state: dict, default: str) -> tuple[str, str]:
     secs = sorted(state["sections"].values(),
                   key=lambda s: (s["origin"] != "main", int(s["origin"][3:]) if s["origin"] != "main" else 0,
@@ -444,7 +483,7 @@ def render(state: dict, default: str) -> tuple[str, str]:
         where = f"`{default}`" if s["origin"] == "main" else f"PR #{s['origin'][3:]}"
         counts[where] = counts.get(where, 0) + len(s["rows"])
     title = TITLE + (" — " + ", ".join(f"{n} on {w.strip('`')}" for w, n in counts.items()) if counts else "")
-    parts = ["Every CI step that is red right now, and where. `advisory-failures.yml` rewrites this "
+    parts = ["Every CI step that is red right now, every job that did not run, and where. `advisory-failures.yml` rewrites this "
              "after each CI and nightly run: a step leaves when its job is green again, a merged or "
              "closed PR's steps leave with it, and the issue closes itself when nothing is left.", ""]
     last_origin = None
@@ -456,16 +495,16 @@ def render(state: dict, default: str) -> tuple[str, str]:
         parts += [f"**{s['workflow']}** — [run {s['run']}]({s['run_url']}) @ `{s['sha']}`", "",
                   "| step | what failed | vs main | red since |", "|---|---|---|---|"]
         for r in s["rows"]:
-            vs = {"success": "**new**", "": "?"}.get(r["main"], "pre-existing")
-            if r["kind"] == "infra":
-                vs = "runner"
+            vs = versus(r["main"], "**new**")
+            if r["kind"] in ("infra", "not-run"):
+                vs = {"infra": "runner", "not-run": "not finished"}[r["kind"]]
             since = "this run" if r["since_run"] == s["run"] else f"[run {r['since_run']}]({r['since_url']})"
             parts.append(f"| [{defuse(r['job'])}]({r['url']}) | `{defuse(r['headline'][:100])}` | {vs} | {since} |")
         parts.append("")
         for r in s["rows"]:
             detail = []
             if r["steps"]:
-                detail.append("Failed steps: " + ", ".join(f"`{defuse(x)}`" for x in r["steps"]))
+                detail.append(("Stopped in: " if r["kind"] == "not-run" else "Failed steps: ") + ", ".join(f"`{defuse(x)}`" for x in r["steps"]))
             if r["tests"]:
                 detail.append("Failing tests: " + ", ".join(f"`{defuse(t)}`" for t in r["tests"]))
             for target, commit in r["where"]:
@@ -519,7 +558,7 @@ def pr_summary(ctx: dict, items: list[dict], issue_no: str, dry: bool) -> None:
     ref = f"#{issue_no}" if issue_no.isdigit() else issue_no
     if items:
         rows = [f"| {defuse(d['job'])} | `{defuse(d['headline'][:90])}` | "
-                f"{'new here' if d['main'] == 'success' else 'pre-existing' if d['main'] else '?'} |" for d in items]
+                f"{'not finished' if d['kind'] == 'not-run' else versus(d['main'], 'new here')} |" for d in items]
         section = (f"{start}\n**{wf}** — [run {run['id']}]({run['html_url']}) @ `{run['head_sha'][:9]}` "
                    f"(details in {ref})\n\n| advisory step | what failed | vs main |\n|---|---|---|\n"
                    + "\n".join(rows) + f"\n{end}")
@@ -632,6 +671,25 @@ def selftest() -> int:
     update_state(st, *fake(3, []))
     if st["sections"] or "Nothing is red." not in render(st, "main")[1]:
         print("FAIL combined state: a green run must empty its section")
+        bad += 1
+    # A job without a machine is no green one; a run a newer push stopped is not reported.
+    lost = {"conclusion": "cancelled", "steps": []}
+    cut = {"conclusion": "cancelled", "steps": [{"name": "Test", "conclusion": "cancelled"}]}
+    limit = ["The job has exceeded the maximum execution time of 2h0m0s"]
+    for job, run_end, notes, want in [
+        (lost, "failure", ["The job was not acquired by Runner of type hosted even after multiple attempts"], "no machine"),
+        (lost, "failure", [], "nothing of the job ran"),
+        (cut, "failure", limit, "time limit"),
+        (cut, "cancelled", ["The operation was canceled."], ""),
+        ({"conclusion": "success", "steps": []}, "success", [], ""),
+        ({"conclusion": "skipped", "steps": []}, "success", [], ""),
+    ]:
+        got = not_run(job, run_end, notes)
+        if (want not in got) or (not want and got):
+            print(f"FAIL not run: {got!r}, wanted {want!r}")
+            bad += 1
+    if (versus("success", "new"), versus("failure", "new"), versus("cancelled", "new")) != ("new", "pre-existing", "?"):
+        print("FAIL versus: a job that did not finish on main compares with nothing")
         bad += 1
     fenced = fence("x ``` y @someone")
     if not fenced.startswith("````") or "@someone" in fenced:

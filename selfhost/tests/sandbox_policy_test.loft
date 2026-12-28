@@ -1,0 +1,103 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I82 — the `[sandbox]` policy as read (`sandbox_policy.loft`): what a profile grants, and which code a
+// selector designates.  A selector that designates nothing guards nothing, with nothing said.
+use sandbox_policy;
+
+const ABS = "/home/u/proj/src/oplog.loft";
+
+fn matches(pat: text, path: text = ABS) {
+  assert(sandbox_policy::path_selector_matches(pat, path), "`{pat}` designates {path}");
+}
+
+fn passes_by(pat: text, path: text = ABS) {
+  assert(!sandbox_policy::path_selector_matches(pat, path), "`{pat}` does not designate {path}");
+}
+
+#test
+fn test_a_selector_is_written_from_the_project_down() {
+  for pat in ["src/oplog.loft", "oplog.loft", ABS, "src/*.loft", "proj/**/*.loft", "**/oplog.loft", "src/oplo?.loft", "*.loft"] {
+    matches(pat);
+  }
+  // `**/` stands for no directory as well.
+  matches("proj/**/src/oplog.loft");
+  for pat in ["src/other.loft", "oplog", "log.loft", "sr?/oplog", "src?oplog.loft", ""] { passes_by(pat); }
+  below = "/home/u/proj/src/sub/oplog.loft";
+  passes_by("src/*.loft", path: below);
+  matches("src/**/*.loft", path: below);
+}
+
+#test
+fn test_a_suggested_selector_names_no_machine() {
+  assert(sandbox_policy::suggested_selector(ABS) == "src/oplog.loft", "two parts");
+  assert(sandbox_policy::suggested_selector("oplog.loft") == "oplog.loft", "one part");
+}
+
+#test
+fn test_a_function_is_designated_by_name_or_by_its_file() {
+  cfg = sandbox_policy::parse_sandbox_config("[sandbox]\nmod = [\"fn:player_eval\", \"fn:on_tick\"]\nfiles = [\"src/oplog.loft\"]\n[profile.mod]\n");
+  assert(sandbox_policy::designation_for(cfg, "player_eval", "a.loft") == "mod", "by name");
+  assert(sandbox_policy::designation_for(cfg, "on_tick", "a.loft") == "mod", "the second name");
+  assert(sandbox_policy::designation_for(cfg, "host_update", ABS) == "files", "by its file");
+  for name in ["host_update", "", "tick"] { assert(sandbox_policy::designation_for(cfg, name, "a.loft") == "", "`{name}` runs free"); }
+}
+
+fn profile(content: text) -> sandbox_policy::SandboxProfile {
+  cfg = sandbox_policy::parse_sandbox_config("[sandbox]\nmod = [\"a.loft\"]\n{content}");
+  cfg.profiles[sandbox_policy::find_profile(cfg, "mod")]!
+}
+
+#test
+fn test_a_profile_with_nothing_written_grants_nothing() {
+  p = profile("[profile.mod]\n");
+  assert(len(p.allow) == 0 && len(p.allow_libs) == 0 && !p.native_ffi, "{p}");
+  assert(!sandbox_policy::profile_allows(p, "game#read") && !sandbox_policy::profile_allows_lib(p, "code"), "{p}");
+  assert(p.max_input_n == 0 && p.max_depth == 0 && p.max_string_len == 0 && p.data_budget == 0, "no limit is set: {p}");
+}
+
+#test
+fn test_the_limits_of_a_profile() {
+  p = profile("[profile.mod]\nmax_input_n = 10000\nmax_depth = 64 # deep\nmax_string_len = 256\ndata_budget = \"8_000_000\"\n");
+  assert(p.max_input_n == 10000 && p.max_depth == 64 && p.max_string_len == 256 && p.data_budget == 8000000, "{p}");
+}
+
+#test
+fn test_a_grant_is_a_right_on_a_group_and_what_is_below_it() {
+  p = profile("[profile.mod]\nallow = [\"game#read\", \"game.log#write\"]\nallow_libs = [\"code\"]\n");
+  for yes in ["game#read", "game.score#read", "game.log#write", "game.log.a#write"] {
+    assert(sandbox_policy::profile_allows(p, yes), "`{yes}` is granted");
+  }
+  for no in ["game#write", "gamer#read", "gam#read", "game.logs#write", "game", "#read", "game#"] {
+    assert(!sandbox_policy::profile_allows(p, no), "`{no}` is not");
+  }
+  assert(sandbox_policy::profile_allows_lib(p, "code") && !sandbox_policy::profile_allows_lib(p, "") && !sandbox_policy::profile_allows_lib(p, "cod"), "a library by its name");
+}
+
+// The cells of `a_policy_line_that_is_not_read_whole_refuses_the_program` in `tests/sandbox_cli.rs`, each
+// with the line it is told at (loft#3175).
+#test
+fn test_the_first_line_that_is_not_read_whole_is_told() {
+  on = "[sandbox]\nmod = [\"prog.loft\"]\n[profile.mod]\n";
+  for c in [
+    "2|[sandbox]\nmod = [\n  \"prog.loft\"\n]\n[profile.mod]\n",
+    "2|[sandbox]\nmod = [\"a.loft\",\n  \"prog.loft\"]\n",
+    "2|[sandbox]\r\nmod = [\r\n  \"prog.loft\"\r\n]\r\n",
+    "2|[sandbox]\nmod = ['prog.loft']\n",
+    "2|[sandbox]\nmod = [\"prog.loft\"\n",
+    "2|[sandbox]\nmod = [[\"prog.loft\"]]\n",
+    "2|[sandbox]\nmod [\"prog.loft\"]\n",
+    "1|[sandbox\nmod = [\"prog.loft\"]\n",
+    "2|[sandbox]\nmod = \"prog.loft\" and more\n",
+    "4|{on}allow = [\n  \"fs#read\"\n]\n",
+    "5|{on}allow = [\"fs#read\"]\ndata_budget = \"lots\"\n",
+    "5|{on}allow = [\"fs#read\"]\nnative_ffi = yes\n",
+    "0|{on}allow = [\"fs#read\", ]\nnative_ffi = true # so\nmax_depth = 64\ndata_budget = \"8_000,000\"\n",
+    "0|[sandbox]\nmod = prog.loft\n",
+    "0|[dependencies]\nx = {{ path = 'a b' }}\nlist = [\n1 ]\n"
+  ] {
+    cfg = sandbox_policy::parse_sandbox_config(c[2..c.size()]);
+    assert("{cfg.unread}" == c[0..1], "line {cfg.unread} of {c}");
+    assert(cfg.active || cfg.unread == 0, "it is judged: {c}");
+  }
+}

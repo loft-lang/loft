@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Text: joined, cut, compared, searched, formatted, and walked by character.
+
+fn shown(n: integer) -> text { "[{n:5}|{n:<5}|{n:x}]" }
+
+fn main() {
+  t = "loft";
+  t += " in " + "loft";
+  assert(t[0..4] == "loft" && t.find("in") == 5, t);
+  assert(t.replace("loft", "C") == "C in C", t.replace("loft", "C"));
+  vowels = 0;
+  for c in t { if c == 'o' || c == 'i' { vowels += 1; } }
+  assert(vowels == 3, "vowels {vowels}");
+  assert(shown(255) == "[  255|255  |ff]", shown(255));
+  assert("{1.5:.2}" == "1.50" && "a" < "b", "{1.5:.2}");
+}

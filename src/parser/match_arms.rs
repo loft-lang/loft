@@ -371,7 +371,7 @@ fn fn_values_called(code: &Value) -> Vec<u16> {
 }
 
 /// Every value `body` assigns to `v` (`Set(v, rhs)`), in order.
-fn values_assigned(body: &Value, v: u16) -> Vec<&Value> {
+pub(super) fn values_assigned(body: &Value, v: u16) -> Vec<&Value> {
     let mut out = Vec::new();
     collect_assigned(body, v, &mut out);
     out

@@ -1,0 +1,606 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F89, @I90, @PLN254 — `@ARMED` multi-run, `@ARMED_FAIL` must-fail controls, `@FRESH_PROCESS`,
+// and `.stdout` / `.log.conf` / `.log.expected` companion verification for the unified
+// self-hosted `loft test` executable (`lil_cli`).
+
+use lil_exit;
+use ir;
+use process;
+use lil_test_ann;
+use lil_test_run;
+use lil_c_driver;
+use lil_per_file;
+
+fn stem_of(p: text) -> text {
+  if p.ends_with(".loft") {
+    return p[0..p.size() - 5];
+  }
+  dot = p.rfind(".") ?? -1;
+  if dot > 0 { p[0..dot] } else { p }
+}
+
+fn has_companions(p: text) -> boolean {
+  st = stem_of(p);
+  is_file("{st}.stdout") || is_file("{st}.log.conf") || is_file("{st}.log.expected")
+}
+
+pub fn is_special_spec(sp: text) -> boolean {
+  sel = lil_test_ann::parse_selector(sp);
+  if !is_file(sel.path) {
+    return false;
+  }
+  if has_companions(sel.path) {
+    return true;
+  }
+  src = file(sel.path).content() ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  ann.fresh_process || len(ann.armed_runs) > 0 || len(ann.armed_fails) > 0 || len(ann.armed) > 0
+}
+
+pub fn needs_armed_runner(inputs: vector<text>) -> boolean {
+  if (env_variable("LOFT_ARMED_CHILD") ?? "") == "1" {
+    return false;
+  }
+  for sp in lil_test_run::collect_test_specs(inputs) {
+    if is_special_spec(sp) {
+      return true;
+    }
+  }
+  false
+}
+
+fn sh_quote(s: text) -> text {
+  out = "'";
+  for ch in s {
+    if ch == '\'' {
+      out += "'\\''";
+    } else {
+      out += "{ch}";
+    }
+  }
+  out + "'"
+}
+
+fn trim_cr(s: text) -> text {
+  if s.ends_with("\r") { s[0..s.size() - 1] } else { s }
+}
+
+fn split_lines_clean(raw: text) -> vector<text> {
+  t = raw;
+  if t.ends_with("\n") {
+    t = t[0..t.size() - 1];
+  }
+  if t == "" && !raw.starts_with("\n") {
+    return [];
+  }
+  [for ln in t.split('\n') { trim_cr(ln) }]
+}
+
+fn check_log_records(log_txt: text, exp_path: text) -> boolean {
+  if !is_file(exp_path) {
+    return true;
+  }
+  exp_lines = split_lines_clean(file(exp_path).content() ?? "");
+  raw = if log_txt != "" && is_file(log_txt) { file(log_txt).content() ?? "" } else { "" };
+  got_raw = split_lines_clean(raw);
+  if len(got_raw) != len(exp_lines) {
+    return false;
+  }
+  for i in 0..len(exp_lines) {
+    ln = got_raw[i]!;
+    sp = ln.find(" ") ?? -1;
+    rec = if sp >= 0 { ln[sp + 1..ln.size()] } else { ln };
+    if rec != exp_lines[i]! {
+      return false;
+    }
+  }
+  true
+}
+
+fn strip_test_noise(out_txt: text) -> text {
+  kept: vector<text> = [];
+  for raw_ln in out_txt.split('\n') {
+    ln = trim_cr(raw_ln);
+    if ln.starts_with("test result:") || ln.starts_with("coverage:") || ln.starts_with("  ok ") || ln.starts_with("  FAIL ") || ln.starts_with("  ") {
+      continue;
+    }
+    kept += [ln];
+  }
+  res = kept.join("\n");
+  while res.ends_with("\n") {
+    res = res[0..res.size() - 1];
+  }
+  if res == "" { "" } else { "{res}\n" }
+}
+
+fn has_test_attr(src: text) -> boolean {
+  for ln in src.split('\n') {
+    if ln.trim() == "#test" {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_cwd_directive(src: text) -> boolean {
+  for ln in src.split('\n') {
+    t = ln.trim();
+    if t == "#cwd" || t.starts_with("#cwd ") {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_sandbox_toml(file_path: text, cli_project: text) -> boolean {
+  cands: vector<text> = [];
+  if cli_project != "" {
+    cands += ["{cli_project}/loft.toml"];
+  }
+  cur = lil_test_run::parent_dir(lil_test_run::canonical_path(file_path));
+  for _ in 0..12 {
+    if cur == "" {
+      break;
+    }
+    cands += ["{cur}/loft.toml"];
+    par = lil_test_run::parent_dir(cur);
+    if par == cur {
+      break;
+    }
+    cur = par;
+  }
+  for toml in cands {
+    if is_file(toml) {
+      txt = file(toml).content() ?? "";
+      for ln in txt.split('\n') {
+        t = ln.trim();
+        if t == "[sandbox]" || t.starts_with("[sandbox.") || t.starts_with("[sandbox ") {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+  false
+}
+
+fn default_armed_run() -> lil_test_ann::ArmedRun {
+  lil_test_ann::ArmedRun { ship: false, vars: [], unsets: [] }
+}
+
+fn armed_var_val(vars: vector<lil_test_ann::ArmedVar>, key: text) -> text {
+  res = "";
+  for av in vars {
+    if av.key == key {
+      res = av.val;
+    }
+  }
+  res
+}
+
+fn armed_has_var(vars: vector<lil_test_ann::ArmedVar>, key: text) -> boolean {
+  for av in vars {
+    if av.key == key {
+      return true;
+    }
+  }
+  false
+}
+
+fn run_sh_script(script_path: text, script_body: text, timeout_secs: integer) -> process::Run {
+  _ = file(script_path).write(script_body);
+  cmd: process::Command = "sh {process::path(script_path)}";
+  cmd.run(timeout: if timeout_secs > 0 { timeout_secs * 1000 } else { 0 })
+}
+
+fn remove_job_dir(d: text) {
+  for nm in list_dir(d) ?? [] {
+    p = "{d}/{nm}";
+    if is_dir(p) {
+      for nm2 in list_dir(p) ?? [] {
+        _ = delete("{p}/{nm2}");
+      }
+      _ = rmdir(p);
+    } else {
+      _ = delete(p);
+    }
+  }
+  _ = rmdir(d);
+}
+
+fn run_one_special_file(
+  exe: text,
+  sp: text,
+  native_mode: boolean,
+  cli_libs: vector<text>,
+  cli_project: text,
+  leak_check: boolean,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  timeout_secs: integer,
+  tmp_root: text,
+  idx: integer,
+  pass_out: &integer,
+  fail_out: &integer,
+  ign_out: &integer,
+  rc_out: &integer
+) {
+  sel = lil_test_ann::parse_selector(sp);
+  path_part = sel.path;
+  src = file(path_part).content() ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  if ann.ignore_file {
+    pass_out = 0;
+    fail_out = 0;
+    ign_out = 1;
+    rc_out = 0;
+    println("  ok    {path_part}  (0 fns, 1 ignored)");
+    return;
+  }
+  st = stem_of(path_part);
+  stdout_p = "{st}.stdout";
+  has_exp_stdout = is_file(stdout_p);
+  exp_stdout = if has_exp_stdout { file(stdout_p).content() ?? "" } else { "" };
+  log_conf_p = if is_file("{st}.log.conf") { "{st}.log.conf" } else { "" };
+  log_exp_p = if is_file("{st}.log.expected") { "{st}.log.expected" } else { "" };
+
+  is_prog = (has_exp_stdout || log_conf_p != "" || log_exp_p != "")
+    && !sel.has_filter
+    && !has_test_attr(src)
+    && len(ann.expect_fail_file) == 0
+    && len(ann.expect_fail_fn) == 0;
+  abs_file = lil_test_run::canonical_path(path_part);
+  src_dir = lil_test_run::parent_dir(abs_file);
+  has_cwd = has_cwd_directive(src);
+
+  raw_runs = if len(ann.armed_runs) > 0 { ann.armed_runs } else { [default_armed_run()] };
+  runs: vector<lil_test_ann::ArmedRun> = [];
+  for ar in raw_runs {
+    if !native_mode && ar.ship {
+      continue;
+    }
+    runs += [ar];
+  }
+  if len(runs) == 0 {
+    runs = [default_armed_run()];
+  }
+
+  first_stdout = "";
+  has_first = false;
+  file_pass = 0;
+  report_line = "";
+  for r_idx in 0..len(runs) {
+    ar = runs[r_idx]!;
+    job_tmp = "{tmp_root}/job_{idx}_{r_idx}";
+    _ = mkdir_all(job_tmp);
+    staged_conf = "";
+    log_txt = "";
+    if log_conf_p != "" {
+      ldir = "{job_tmp}/logdir";
+      _ = mkdir_all(ldir);
+      staged_conf = "{ldir}/log.conf";
+      log_txt = "{ldir}/log.txt";
+      _ = file(staged_conf).write(file(log_conf_p).content() ?? "");
+    }
+    deny = deny_warnings || armed_var_val(ar.vars, "LOFT_DENY_WARNINGS") == "1";
+    strict_idx = armed_has_var(ar.vars, "LOFT_LINT_STRICT_INDEX") && armed_var_val(ar.vars, "LOFT_LINT_STRICT_INDEX") != "0";
+
+    script = "#!/bin/sh\n";
+    script += "export LOFT_ARMED_CHILD='1'\n";
+    script += "export TMPDIR={sh_quote(job_tmp)}\n";
+    if leak_check {
+      script += "export LOFT_LEAK_CHECK='1'\n";
+      script += "export LOFT_NATIVE_LEAK_CHECK='1'\n";
+    }
+    for uk in ar.unsets {
+      script += "unset {uk}\n";
+    }
+    if deny || strict_idx || !no_warnings {
+      script += "unset LOFT_NO_WARNINGS\n";
+    }
+    for av in ar.vars {
+      script += "export {av.key}={sh_quote(av.val)}\n";
+    }
+    if ar.ship {
+      script += "export LOFT_SHIP='1'\n";
+    }
+    if staged_conf != "" {
+      script += "export LOFT_LOG_CONF={sh_quote(staged_conf)}\n";
+    }
+    run_as_prog = is_prog && !deny;
+    if run_as_prog && !has_cwd && src_dir != "" {
+      script += "cd {sh_quote(src_dir)} || exit 2\n";
+    }
+    script += sh_quote(exe);
+    if run_as_prog {
+      script += if native_mode { " '--native'" } else { " '--interpret'" };
+      if ar.ship {
+        script += " '--ship'";
+      }
+      if no_warnings && !strict_idx {
+        script += " '--no-warnings'";
+      }
+      for lb in cli_libs {
+        script += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
+      }
+      if cli_project != "" {
+        script += " '--project' {sh_quote(lil_test_run::canonical_path(cli_project))}";
+      }
+      script += " {sh_quote(abs_file)}";
+      for ua in ann.user_args {
+        script += " {sh_quote(ua)}";
+      }
+      script += "\n";
+    } else {
+      script += " 'test'";
+      if native_mode {
+        script += " '--native'";
+      }
+      if ar.ship {
+        script += " '--ship'";
+      }
+      if deny {
+        script += " '--deny-warnings'";
+      } else if no_warnings && !strict_idx {
+        script += " '--no-warnings'";
+      }
+      for lb in cli_libs {
+        script += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
+      }
+      if cli_project != "" {
+        script += " '--project' {sh_quote(lil_test_run::canonical_path(cli_project))}";
+      }
+      script += " {sh_quote(sp)}\n";
+    }
+
+    run_res = run_sh_script("{job_tmp}/run.sh", script, timeout_secs);
+    got_out = if run_as_prog { run_res.stdout } else { strip_test_noise(run_res.stdout) };
+    if run_res.code != 0 {
+      if run_res.stderr.trim() != "" {
+        eprintln(run_res.stderr.trim());
+      }
+      println("  FAIL  {path_part}  —  armed run {r_idx + 1} exit {run_res.code}");
+      remove_job_dir(job_tmp);
+      pass_out = 0;
+      fail_out = 1;
+      ign_out = 0;
+      rc_out = if run_res.code > 0 { run_res.code } else { 1 };
+      return;
+    }
+    if has_exp_stdout && got_out != exp_stdout {
+      println("  FAIL  {path_part}  —  stdout mismatch against .stdout");
+      remove_job_dir(job_tmp);
+      pass_out = 0;
+      fail_out = 1;
+      ign_out = 0;
+      rc_out = 1;
+      return;
+    }
+    if !has_exp_stdout && len(ann.expect_fail_file) == 0 && len(ann.expect_fail_fn) == 0 && len(ann.ignore_fn) == 0 {
+      if !has_first {
+        first_stdout = got_out;
+        has_first = true;
+      } else if got_out != first_stdout {
+        println("  FAIL  {path_part}  —  armed run {r_idx + 1} stdout differed from run 1");
+        remove_job_dir(job_tmp);
+        pass_out = 0;
+        fail_out = 1;
+        ign_out = 0;
+        rc_out = 1;
+        return;
+      }
+    }
+    if !check_log_records(log_txt, log_exp_p) {
+      println("  FAIL  {path_part}  —  log records mismatch against .log.expected");
+      remove_job_dir(job_tmp);
+      pass_out = 0;
+      fail_out = 1;
+      ign_out = 0;
+      rc_out = 1;
+      return;
+    }
+    if r_idx == 0 {
+      if run_as_prog {
+        if run_res.stdout != "" {
+          print(run_res.stdout);
+        }
+        file_pass = 1;
+        report_line = "  ok    {path_part}  (1 fn: main)";
+      } else {
+        file_pass = 1;
+        kept_rep: vector<text> = [];
+        for rln in run_res.stdout.split('\n') {
+          cln = trim_cr(rln);
+          if cln.starts_with("test result:") || cln.starts_with("coverage:") || cln == "" {
+            continue;
+          }
+          if cln.starts_with("  ok ") {
+            p_at = cln.find("(") ?? -1;
+            f_at = cln.find(" fn") ?? -1;
+            if p_at >= 0 && f_at > p_at + 1 {
+              n_parsed = cln[p_at + 1..f_at] as integer ?? 1;
+              if n_parsed > 0 {
+                file_pass = n_parsed;
+              }
+            }
+          }
+          kept_rep += [cln];
+        }
+        report_line = if len(kept_rep) > 0 { kept_rep.join("\n") } else { "  ok    {path_part}  ({file_pass} fn)" };
+      }
+    }
+    remove_job_dir(job_tmp);
+  }
+
+  for f_idx in 0..len(ann.armed_fails) {
+    af = ann.armed_fails[f_idx]!;
+    if native_mode && af.interp_only {
+      continue;
+    }
+    if !native_mode && af.ship {
+      continue;
+    }
+    f_tmp = "{tmp_root}/fail_{idx}_{f_idx}";
+    _ = mkdir_all(f_tmp);
+    fdeny = deny_warnings || armed_var_val(af.vars, "LOFT_DENY_WARNINGS") == "1";
+    fscript = "#!/bin/sh\n";
+    fscript += "export LOFT_ARMED_CHILD='1'\n";
+    fscript += "export TMPDIR={sh_quote(f_tmp)}\n";
+    for uk in af.unsets {
+      fscript += "unset {uk}\n";
+    }
+    fscript += "unset LOFT_NO_WARNINGS\n";
+    for av in af.vars {
+      fscript += "export {av.key}={sh_quote(av.val)}\n";
+    }
+    if af.ship {
+      fscript += "export LOFT_SHIP='1'\n";
+    }
+    fscript += "{sh_quote(exe)} 'test'";
+    if native_mode {
+      fscript += " '--native'";
+    }
+    if af.ship {
+      fscript += " '--ship'";
+    }
+    if fdeny {
+      fscript += " '--deny-warnings'";
+    }
+    for lb in cli_libs {
+      fscript += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
+    }
+    if cli_project != "" {
+      fscript += " '--project' {sh_quote(lil_test_run::canonical_path(cli_project))}";
+    }
+    fscript += " {sh_quote(sp)}\n";
+    fres = run_sh_script("{f_tmp}/fail.sh", fscript, timeout_secs);
+    remove_job_dir(f_tmp);
+    combined = "{fres.stdout}\n{fres.stderr}";
+    if fres.code == 0 {
+      println("  FAIL  {path_part}  —  @ARMED_FAIL {f_idx + 1} unexpectedly passed");
+      pass_out = 0;
+      fail_out = 1;
+      ign_out = 0;
+      rc_out = 1;
+      return;
+    }
+    if af.expected != "" && !combined.contains(af.expected) {
+      println("  FAIL  {path_part}  —  @ARMED_FAIL {f_idx + 1} missing '{af.expected}'");
+      pass_out = 0;
+      fail_out = 1;
+      ign_out = 0;
+      rc_out = 1;
+      return;
+    }
+  }
+
+  if report_line != "" {
+    println(report_line);
+  }
+  pass_out = if file_pass > 0 { file_pass } else { 1 };
+  fail_out = 0;
+  ign_out = 0;
+  rc_out = 0;
+}
+
+pub fn run_cli_tests(
+  std: ir::Bundle,
+  inputs: vector<text>,
+  rt_dir: text,
+  tier: integer,
+  native_mode: boolean,
+  cli_libs: vector<text>,
+  cli_project: text,
+  leak_check: boolean,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  timeout_secs: integer
+) -> integer {
+  specs = lil_test_run::collect_test_specs(inputs);
+  if len(specs) == 0 {
+    eprintln("loft: no test files found");
+    return 1;
+  }
+  exe = lil_per_file::self_exe_path();
+  tmp_root = "{temp_dir() ?? \"/tmp\"}/loft-armed-{now()}-{ticks()}";
+  _ = mkdir_all(tmp_root);
+
+  total_pass = 0;
+  total_fail = 0;
+  files_failed = 0;
+  worst_rc = 0;
+  sb_seen = false;
+  sb_files = 0;
+
+  for idx in 0..len(specs) {
+    sp = specs[idx]!;
+    sel = lil_test_ann::parse_selector(sp);
+    if has_sandbox_toml(sel.path, cli_project) {
+      sb_seen = true;
+      sb_files += 1;
+    }
+    if is_special_spec(sp) {
+      fp = 0;
+      ff = 0;
+      fi = 0;
+      rc_s = 0;
+      run_one_special_file(
+        exe, sp, native_mode, cli_libs, cli_project, leak_check,
+        no_warnings, deny_warnings, timeout_secs, tmp_root, idx,
+        fp, ff, fi, rc_s
+      );
+      total_pass += fp;
+      total_fail += ff;
+      if ff > 0 || rc_s != 0 {
+        files_failed += 1;
+        worst_rc = lil_exit::worst(worst_rc, if rc_s != 0 { rc_s } else { 1 });
+      }
+    } else if native_mode {
+      rc_n = lil_c_driver::run_native_tests(std, [sp], rt_dir, tier, cli_libs, cli_project, no_warnings, deny_warnings, timeout_secs);
+      if rc_n == 0 {
+        total_pass += 1;
+      } else {
+        total_fail += 1;
+        files_failed += 1;
+        worst_rc = lil_exit::worst(worst_rc, rc_n);
+      }
+    } else {
+      rc_i = lil_test_run::run_pure_batch_from_std(std, [sp], cli_libs, cli_project, leak_check, no_warnings, deny_warnings, false);
+      if rc_i == 0 {
+        total_pass += 1;
+      } else {
+        total_fail += 1;
+        files_failed += 1;
+        worst_rc = lil_exit::worst(worst_rc, rc_i);
+      }
+    }
+  }
+
+  remove_job_dir(tmp_root);
+  adm_note = if sb_files > 0 {
+    "; admission checked on {sb_files} file{if sb_files == 1 { \"\" } else { \"s\" }}"
+  } else if sb_seen {
+    "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
+  } else {
+    "; no [sandbox] policy — admission not exercised"
+  };
+  fword = if len(specs) == 1 { "file" } else { "files" };
+  scope = if native_mode {
+    "[ran on native only — the interpreter not exercised: loft test{adm_note}]"
+  } else {
+    "[ran on the interpreter only — native not exercised: loft test --native{adm_note}]"
+  };
+  if files_failed == 0 && total_fail == 0 {
+    println("\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");
+    return 0;
+  }
+  tot = total_pass + total_fail;
+  println("\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}");
+  if len(specs) == 1 && worst_rc >= 2 {
+    return worst_rc;
+  }
+  lil_exit::worst(worst_rc, 1)
+}

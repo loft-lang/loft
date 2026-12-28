@@ -31,6 +31,14 @@
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> filter&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
 <p>The items of a cursor <code>f</code> answers true for, one per step: <code>filter(g, f)</code> or <code>g.filter(f)</code>.</p>
 </div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> filter&lt;<span class="en">T</span>&gt;(self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;</code></pre>
+<p>Keep the elements <code>f</code> answers true for, in order: <code>filter(v, f)</code> or <code>v.filter(f)</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">U</span>&gt;</code></pre>
+<p>What <code>f</code> answers for each element, in order: <code>map(v, f)</code> or <code>v.map(f)</code> — the result's element is what <code>f</code> returns, so a map can change the element type.</p>
+</div>
 
   </article>
 <script src="search-index.js"></script>

@@ -131,8 +131,23 @@ fn sf_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, def: ir::Definition, 
     },
     _ => {},
   }
-  for k in kids(n) {
-    sf_walk(b, vr, def, d, k, s);
+  match n {
+    NdSpan { inner: sub } => { sf_walk(b, vr, def, d, sub, s); },
+    NdCall { args: kids } => for kid in kids { sf_walk(b, vr, def, d, kid, s); },
+    NdCallRef { args: kids } => for kid in kids { sf_walk(b, vr, def, d, kid, s); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { sf_walk(b, vr, def, d, kid, s); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { sf_walk(b, vr, def, d, kid, s); },
+    NdInsert { items: kids } => for kid in kids { sf_walk(b, vr, def, d, kid, s); },
+    NdTuple { items: kids } => for kid in kids { sf_walk(b, vr, def, d, kid, s); },
+    NdParallel { arms: kids } => for kid in kids { sf_walk(b, vr, def, d, kid, s); },
+    NdSet { inner: sub } => { sf_walk(b, vr, def, d, sub, s); },
+    NdReturn { inner: sub } => { sf_walk(b, vr, def, d, sub, s); },
+    NdDrop { inner: sub } => { sf_walk(b, vr, def, d, sub, s); },
+    NdYield { inner: sub } => { sf_walk(b, vr, def, d, sub, s); },
+    NdTuplePut { inner: sub } => { sf_walk(b, vr, def, d, sub, s); },
+    NdIf { cond: when, t: yes, f: no } => { sf_walk(b, vr, def, d, when, s); sf_walk(b, vr, def, d, yes, s); sf_walk(b, vr, def, d, no, s); },
+    NdIter { create: made, next: walked, init: start } => { sf_walk(b, vr, def, d, made, s); sf_walk(b, vr, def, d, walked, s); sf_walk(b, vr, def, d, start, s); },
+    _ => {}
   }
 }
 
@@ -191,14 +206,27 @@ fn presence_keys(cand: vector<integer>, params: vector<opt_vr_layout::VParam>) -
 }
 
 fn calls_admitted(n: ir::Node, cand: vector<integer>) -> boolean {
-  match loop_shape::unspan(n) {
+  match n { NdSpan { inner } => { return calls_admitted(inner, cand); }, _ => {} }
+  match n {
     NdCall { def_nr, args: _ } => if opt_vr_shape::at(cand, def_nr) >= 0 { return true; },
     _ => {},
   }
-  for k in kids(n) {
-    if calls_admitted(k, cand) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if calls_admitted(kid, cand) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls_admitted(kid, cand) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls_admitted(kid, cand) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls_admitted(kid, cand) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls_admitted(kid, cand) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls_admitted(kid, cand) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls_admitted(kid, cand) { return true; } },
+    NdSet { inner: sub } => { if calls_admitted(sub, cand) { return true; } },
+    NdReturn { inner: sub } => { if calls_admitted(sub, cand) { return true; } },
+    NdDrop { inner: sub } => { if calls_admitted(sub, cand) { return true; } },
+    NdYield { inner: sub } => { if calls_admitted(sub, cand) { return true; } },
+    NdTuplePut { inner: sub } => { if calls_admitted(sub, cand) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls_admitted(when, cand) { return true; } if calls_admitted(yes, cand) { return true; } if calls_admitted(no, cand) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls_admitted(made, cand) { return true; } if calls_admitted(walked, cand) { return true; } if calls_admitted(start, cand) { return true; } },
+    _ => {}
   }
   false
 }

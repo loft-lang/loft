@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — `loft doc`: what of a source is prose for its reader, how it is shown, and the pages of a package.
+//
+// CHANNEL: the HTML, and the files written.  On the 36 guides of `tests/docs`, the standard library and
+// three packages of this repository every page is the Rust's, byte for byte (2026-12-27).
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_syntax/src
+use doc_page;
+use lil_doc;
+
+fn shown(got: text, want: text) { assert(got == want, "`{got}`, not `{want}`"); }
+
+fn test_an_apostrophe_is_prose_unless_it_marks_code() {
+  shown(doc_page::inline("write 'product.price' here"), "write <code>product.price</code> here");
+  shown(doc_page::inline("a product's name, using 'product.price'."), "a product's name, using <code>product.price</code>.");
+  shown(doc_page::inline("L'Ecuyer's combined LCG"), "L'Ecuyer's combined LCG");
+  shown(doc_page::inline("say 'don't' now"), "say <code>don't</code> now");
+  shown(doc_page::inline("use `len(v)` here"), "use <code>len(v)</code> here");
+  shown(doc_page::inline("a ** b, **so**, and a lone ` too, ''"), "a <strong> b, </strong>so**, and a lone ` too, ''");
+}
+
+fn test_prose_has_headings_lists_and_code() {
+  shown(doc_page::prose(["## Two words, more", "text <a>", "  goes on", "", "  code & all", "", "- one", "  and on", "* two", "after"]),
+    "<h2 id=\"two-words-more\">Two words, more</h2>\n<p>text &lt;a&gt; goes on</p>\n<pre><code>code &amp; all\n</code></pre>\n<ul>\n<li>one and on</li>\n<li>two</li>\n</ul>\n<p>after</p>\n");
+}
+
+fn test_code_is_marked_by_what_its_words_are() {
+  shown(doc_page::code(["fn at(x: u8) -> Point {{ len(x) + 0xFFl }} // \"no\"", "  s = \"a // b\"; go (1_0.5f, 'c')"], doc_page::Links {}),
+    "<span class=\"kw\">fn</span> <span class=\"fn-call\">at</span>(x: <span class=\"ty\">u8</span>) -&gt; <span class=\"en\">Point</span> {{ <span class=\"bi\">len</span>(x) + <span class=\"nm\">0xFFl</span> }} <span class=\"cm\">// \"no\"</span>\n  s = <span class=\"st\">\"a // b\"</span>; <span class=\"fn-call\">go</span> (<span class=\"nm\">1_0.5f</span>, <span class=\"ch\">'c'</span>)");
+}
+
+fn test_what_points_at_an_example_is_not_prose() {
+  kept = doc_page::without_citations(["The topmost node.", "Example: @STG-006 — picking samples alpha, so a click falls", "through a hole.", "", "Walks the draw order."]);
+  assert(kept == ["The topmost node.", "", "Walks the draw order."], "the citation and the line it goes on in: {kept}");
+  assert(doc_page::without_citations(["Seed.", "Example: @RND-001 — one.", "Example: @RND-003 — two."]) == ["Seed."], "two of them, and the last thing said");
+  inside = "half of `D` sits off its nominal (@HXS-002), so the";
+  assert(doc_page::without_citations([inside]) == [inside], "a tag in a sentence is the author's");
+  for l in ["Example: @STD-012", "// Example: @STD-012 — more", "  //   Example:  @STD-012"] { assert(doc_page::is_example_citation(l), l); }
+  for l in ["Example: see rand_seed", "Example: @PLN3", "@STD-012"] { assert(!doc_page::is_example_citation(l), l); }
+  for t in ["@STD-001", "@FTR-037 — more"] { assert(doc_page::is_example_tag(t), t); }
+  for t in ["@PLN3", "@P259", "@F7", "@FR-B-Copy", "@STD-01", "@ST-001", "STD-001", "@std-001"] { assert(!doc_page::is_example_tag(t), t); }
+}
+
+fn test_a_guide_shows_no_bookkeeping() {
+  head = "// Copyright (c) 2026 Someone\n// @NAME: Sample\n// @TITLE: A sample\n\n";
+  plain = "// The first words.\n//\n// ## A heading\nfn main() {{\n  // Inside.\n  assert(1 + 1 == 2);\n}}\n";
+  want = "<p>The first words.</p>\n<h2 id=\"a-heading\">A heading</h2>\n<pre><code><span class=\"kw\">fn</span> <span class=\"fn-call\">main</span>() {{</code></pre>\n<p>Inside.</p>\n<pre><code>  <span class=\"bi\">assert</span>(<span class=\"nm\">1</span> + <span class=\"nm\">1</span> == <span class=\"nm\">2</span>);\n}}</code></pre>\n";
+  shown(doc_page::guide("{head}{plain}", doc_page::Links {}), want);
+  shown(doc_page::guide("{head}// @FR-N-Div: by zero is null.\n{plain.replace("  assert(", "  // @FR-N-Arith: a sum.\n  assert(")}", doc_page::Links {}), want);
+  // An example's tag goes with the comment it stands in; what stands on either side stays.
+  tagged = doc_page::guide("// Before.\n\n// @FTR-037 — keeps its order, and\n// answers by key\nfn main() {{\n  // After.\n}}\n", doc_page::Links {});
+  assert(!tagged.contains("FTR-037") && !tagged.contains("answers by key") && tagged.contains("<p>Before.</p>") && tagged.contains("<p>After.</p>"), tagged);
+}
+
+fn test_the_pages_of_a_package() {
+  d = "{temp_dir() ?? "."}/loft-doc-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/src");
+  _ = mkdir_all("{d}/docs");
+  _ = file("{d}/loft.toml").write("[package]\nname = \"shapes\"\nversion = \"0.2.0\"\n");
+  _ = file("{d}/docs/01-start.loft").write("// @NAME: Start\n// @TITLE: The first \"box\"\n\n// Make one.\nfn main() {{ }}\n");
+  _ = file("{d}/src/shapes.loft").write("// A box of `T`, or <none>.\n// Example: @SHP-001 — a box\npub struct Box {{\n  // the label shown\n  label: text = \"a, {{b}}\",\n  w: float,   // width\n}}\n\n// --- Size & place ---\n// How wide.\npub fn wide(b: Box) -> float {{ b.w }}\nfn hidden() {{ }}\n");
+  assert(lil_doc::run([d], "{d}/nobody") == 0, "written beside it");
+  names = list_dir("{d}/doc") ?? [];
+  names.sort();
+  assert(names == ["01-start.html", "api-general.html", "api-size-place.html", "index.html"], "{names}");
+  index = file("{d}/doc/index.html").content() ?? "";
+  for want in ["<strong>shapes</strong> v0.2.0", "<li><a href=\"01-start.html\">Start</a></li>", "<li><a href=\"api-size-place.html\">Size & place</a></li>", "<nav><span class=\"cur\">shapes</span> · "] {
+    assert(index.contains(want), "{want}: {index}");
+  }
+  general = file("{d}/doc/api-general.html").content() ?? "";
+  assert(general.contains("<pre><code>pub struct Box {{\n  label: text = &quot;a, {{b}}&quot;,  // the label shown\n  w: float,  // width\n}}</code></pre>\n<p>A box of <code>T</code>, or &lt;none&gt;.</p>\n</div>"), general);
+  assert(!general.contains("SHP-001"), "no tag: {general}");
+  part = file("{d}/doc/api-size-place.html").content() ?? "";
+  assert(part.contains("pub fn wide(b: Box) -&gt; float") && !part.contains("hidden"), part);
+  guide = file("{d}/doc/01-start.html").content() ?? "";
+  assert(guide.contains("content=\"The first &quot;box&quot;\"") && guide.contains("<h1>Start</h1>") && guide.contains("<p>Make one.</p>"), guide);
+
+  // Installed: by its name, the newest, and into the user's own directory.
+  for v in ["0.1.0", "0.2.0"] {
+    at = "{d}/home/.loft/registry/shapes-{v}";
+    if !exists("{d}/home") { _ = mkdir_all("{d}/home"); }
+    _ = mkdir_all("{at}/src");
+    _ = file("{at}/loft.toml").write("[package]\nname = \"shapes\"\nversion = \"{v}\"\n");
+    _ = file("{at}/src/shapes.loft").write("pub fn v() -> text {{ \"{v}\" }}\n");
+  }
+  assert(lil_doc::run(["shapes"], "{d}/home") == 0, "by its name");
+  assert((file("{d}/home/.loft/doc/shapes-0.2.0/index.html").content() ?? "").contains("v0.2.0") && !exists("{d}/home/.loft/registry/shapes-0.2.0/doc"), "not into what is shared");
+  assert(lil_doc::run(["nobody-has-it"], "{d}/home") == 1 && lil_doc::run([d, "-o"], "{d}/home") == 1, "refused");
+}

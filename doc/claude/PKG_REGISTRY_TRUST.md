@@ -201,9 +201,9 @@ this", which no one without the key can move.
 - **The PR check** `registry re-signed this week` (`registry-heartbeat` in `ci.yml`,
   `scripts/check-registry-heartbeat.py`) reads both stamps.  Under 6 days it is silent.  At 6
   days, the last day, it stays green with a warning annotation and a run summary naming the
-  moment the block starts.  From 7 days it is red, and a PR cannot merge.  On the daily
-  schedule and on `main`, from 6 days it opens or updates an issue labelled
-  `registry-heartbeat`, and the first run that finds the registry re-signed closes it.
+  moment the block starts.  From 7 days it is red, and a PR cannot merge.  From 6 days
+  the re-signing is also a row of the issue that names overdue weekly work
+  ([CI_BUDGET.md § The weekly work](CI_BUDGET.md#the-weekly-work)).
 - **The client** ages a copy these keys signed by its signed `updated`, not by when it was
   read (`registry_cache::current_age`): `loft install` warns past 7 days and refuses past 30
   unless `--allow-stale` or `--offline`, so a mirror or network that keeps serving an old

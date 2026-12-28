@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F41 — a loft program started by a loft program lies in its own directory: its relative paths read
+// and write beside itself, not beside the program that started it (loft#3178).
+//
+// CHANNEL: which of two files of one name was read, and which directory got the new one.
+// Needs a C compiler; the test stops at its first line where there is no shell.
+// @falsified-at: 7a55ad76c — compiled in compiled read `starter` and wrote beside it.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+const STARTED = "fn main() {{ println(\"reads {{(file(\"data.txt\").content() ?? \"nothing\").trim()}}\"); _ = file(\"out.txt\").write(\"x\"); }}\n";
+
+// The `lib` of the checkout this loft is of.
+fn libraries() -> text {
+  if exists("{program_directory()}/loft") || exists("{program_directory()}/loft.exe") { "{program_directory()}/../../lib" } else { "{program_directory()}/../../../lib" }
+}
+
+fn test_a_started_program_lies_in_its_own_directory() {
+  if !exists("/bin/sh") { return; }
+  d = "{temp_dir() ?? "."}/loft-started-{now()}-{ticks()}";
+  for part in ["starter", "started"] {
+    _ = mkdir_all("{d}/{part}");
+    _ = file("{d}/{part}/data.txt").write(part);
+  }
+  _ = file("{d}/started/prog.loft").write(STARTED);
+  for mode in ["--interpret", "--native-c"] {
+    _ = delete("{d}/started/out.txt");
+    // (The starter is compiled: only a compiled program is handed its directory.)
+    inner = "{beside()} {mode} {d}/started/prog.loft";
+    _ = file("{d}/starter/prog.loft").write("use process;\nfn main() {{ c: process::Command = \"{inner}\"; print(c.run().stdout); }}\n");
+    c: process::Command = "{process::path(beside())} --native-c --lib {process::path("{libraries()}/process/src")} {process::path("{d}/starter/prog.loft")}";
+    r = c.run(timeout: 120000);
+    assert(r.stdout.contains("reads started"), "{mode}: {r.stdout}{r.stderr}");
+    assert(exists("{d}/started/out.txt") && !exists("{d}/starter/out.txt"), "{mode}: beside itself");
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

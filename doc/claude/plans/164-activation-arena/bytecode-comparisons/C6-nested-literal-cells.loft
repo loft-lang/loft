@@ -44,8 +44,9 @@ fn n3() -> text {
   "{n3_x.tag} {n3_x.pd.a} {n3_x.pd.b} {n3_x.pd.c}"
 }
 
-// n4 — a nested field expression appends to the SAME container while the element is being
-// built.  Each pass appends one `bump` op (kind 99) and one outer op; the outer op's c1 is
+// n4 — an element with a nested literal is appended to a container that a call grows between
+// the appends.  The call stands ahead of the element: inside it, it is refused, for it changes
+// the place the element is added to (`@FR-E-Asgn-Compound`).  Each pass appends one `bump` op (kind 99) and one outer op; the outer op's c1 is
 // 42 and its c2 is the pass number.  Sum over outer ops of c1 + c2 = 20 * 42 + 190 = 1030,
 // and there are 20 bump ops.  Expect "40 20 1030".
 fn bump(b_sc: Scene) -> integer {
@@ -55,7 +56,8 @@ fn bump(b_sc: Scene) -> integer {
 fn n4() -> text {
   n4_sc = Scene { ops: [] };
   for i in 0..20 {
-    n4_sc.ops += [Op { kind: i, paint: Pa { pk: 1, c1: bump(n4_sc), c2: i, spec: [] }, w: 3, pts: [] }];
+    n4_c = bump(n4_sc);
+    n4_sc.ops += [Op { kind: i, paint: Pa { pk: 1, c1: n4_c, c2: i, spec: [] }, w: 3, pts: [] }];
   }
   n4_b = 0;
   n4_s = 0;

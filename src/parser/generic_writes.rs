@@ -5,7 +5,7 @@
 //! Element writes a generic parsed against a type variable, rewritten for the concrete
 //! element type once it is known: the primitive setter calls and the matched write triplets.
 
-use super::{Data, DefType, Deps, Parser, Stores, Type, Value, v_block};
+use super::{Data, DefType, Deps, Parser, Stores, Type, Value, v_block, v_if};
 use crate::type_schema::StoreTypeOf;
 
 impl Parser {
@@ -73,7 +73,10 @@ impl Parser {
     /// with patched type-id args (struct).
     pub(crate) fn is_rewritable_vector_element_target(tp: &Type) -> bool {
         Self::is_primitive_vector_element_target(tp)
-            || matches!(tp.base(), Type::Reference(_, _) | Type::Tuple(_))
+            || matches!(
+                tp.base(),
+                Type::Reference(_, _) | Type::Tuple(_) | Type::Enum(_, true, _)
+            )
     }
 
     /// The targets an APPEND's triplet is rewritten for: every element-write target, and a
@@ -98,12 +101,12 @@ impl Parser {
     ) -> Option<Value> {
         let pos = Value::Int(0);
         // A `τ?` writes as `τ` does (`@FR-N-Shape`) — except a `boolean?`, whose null is a byte
-        // of its own: it is written as the concrete `v[i] = x` writes it, the value's byte
-        // unchanged, where the dense boolean's 0/1 wrap would turn the null into `false`.
+        // of its own: the setter that takes a boolean stores the value's byte unchanged, where
+        // the dense boolean's 0/1 wrap would turn the null into `false` and `OpSetByte` takes a
+        // number, which a boolean on the interpreter's stack is not.
         if matches!(concrete, Type::Optional(inner) if **inner == Type::Boolean) {
-            let d = data.def_nr("OpSetByte");
-            return (d != u32::MAX)
-                .then(|| Value::Call(d, vec![elm, pos, Value::Int(0), src_value]));
+            let d = data.def_nr("OpSetBoolean");
+            return (d != u32::MAX).then(|| Value::Call(d, vec![elm, pos, src_value]));
         }
         // A narrow integer's `?` is NOT written as its `τ`: a 1- or 2-byte `τ?` element reserves
         // a null code and, signed, shifts its offset, so its write takes the type WITH the `?`
@@ -257,6 +260,137 @@ impl Parser {
         Value::Call(d, args)
     }
 
+    /// The element a write of a template's `vector<T?>` stores in this instance, where storing
+    /// the null of one asks for more than its value's own setter: a tagged record
+    /// (`@FR-L-Null-Tag`), an enum's record, a link word (`@FR-L-OutOfLine`), a vector.  `tp` is
+    /// the row the write names; `None` where the element's value holds its own null.
+    fn nullable_element_binding<'b>(
+        tp: i32,
+        bindings: &'b [(u32, Type)],
+        data: &Data,
+    ) -> Option<&'b Type> {
+        let mask = i32::from(crate::keys::COPY_TP_MASK);
+        bindings
+            .iter()
+            .find(|(holder, _)| {
+                let row = data.def(*holder).known_type();
+                row != u16::MAX && i32::from(row) & mask == tp & mask
+            })
+            .filter(|(holder, bound)| {
+                data.element_holder_var(*holder).is_some()
+                    && (data.is_nullable_wrapper(bound)
+                        || (bound.is_optional()
+                            && matches!(
+                                bound.base(),
+                                Type::Enum(_, true, _) | Type::Reference(..) | Type::Vector(..)
+                            )))
+            })
+            .map(|(_, bound)| bound)
+    }
+
+    /// A write of a nullable element ([`Self::nullable_element_binding`]) in the instance's own
+    /// frame: `value`, a `τ?`, into `slot`, the element of type `elem` — as the written
+    /// `v += [x]` stores it where the element is `fresh`, as `v[i] = x` does where it is not.
+    pub(super) fn nullable_element_write(
+        &mut self,
+        elem: &Type,
+        slot: Value,
+        value: Value,
+        fresh: bool,
+    ) -> Vec<Value> {
+        let kt = i32::from(
+            self.data
+                .def(self.data.type_def_nr(elem.base()))
+                .known_type(),
+        );
+        // An element handed on as it is stored (a slice's) is copied as it is.
+        if let Value::Var(v) = value.unspan()
+            && self.data.is_nullable_wrapper(elem)
+            && self.data.is_nullable_wrapper(self.vars.tp(*v))
+        {
+            let row = if fresh {
+                kt | i32::from(crate::keys::COPY_FRESH_DEST)
+            } else {
+                kt
+            };
+            return vec![self.cl("OpCopyRecord", &[value, slot, Value::Int(row)])];
+        }
+        match elem.base() {
+            Type::Enum(syn, true, _) if self.data.is_nullable_wrapper(elem) => {
+                self.emit_nullable_slot_write(*syn, &slot, value, fresh)
+            }
+            Type::Enum(_, true, _) if fresh => {
+                let row = kt | i32::from(crate::keys::COPY_FRESH_DEST);
+                vec![self.cl("OpCopyRecord", &[value, slot, Value::Int(row)])]
+            }
+            Type::Enum(_, true, _) => {
+                let mut ops = Vec::new();
+                let (bind, source) = self.name_maybe_absent_source(&value, elem);
+                ops.extend(bind);
+                let clear = self.cl("OpSetInt4", &[slot.clone(), Value::Int(0), Value::Int(0)]);
+                let place = self.cl("OpGetField", &[slot, Value::Int(0), Value::Int(kt)]);
+                let copy = self.copy_ref(&place, &source, elem.base());
+                ops.push(match self.null_test(source, elem, false) {
+                    Some(absent) => v_if(absent, clear, copy),
+                    None => copy,
+                });
+                ops
+            }
+            Type::Reference(..) => {
+                let kt = self.out_of_line_kt(elem.base());
+                if fresh {
+                    // `slot` is the vector: the element is pushed, then filled.
+                    let (push, field) = self.link_word_push(&slot, kt);
+                    let set = self.out_of_line_set(field, kt, &value);
+                    vec![push, set]
+                } else {
+                    // The element read answers the record its word links to; the write is of
+                    // the word.
+                    let word = match slot.unspan() {
+                        Value::Call(d, a) if self.data.def(*d).name() == "OpVectorRef" => {
+                            let (vector, index) = (a[0].clone(), a[1].clone());
+                            self.cl("OpGetVector", &[vector, Value::Int(4), index])
+                        }
+                        _ => slot,
+                    };
+                    let field = self.cl("OpGetField", &[word, Value::Int(0), Value::Int(kt)]);
+                    vec![self.out_of_line_set(field, kt, &value)]
+                }
+            }
+            Type::Vector(..) => {
+                #[allow(clippy::cast_possible_wrap)]
+                let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
+                let row = i32::from(
+                    self.data
+                        .vector_element_type(elem, &mut self.database)
+                        .unwrap_or(u16::MAX),
+                );
+                let mut ops = Vec::new();
+                let (bind, source) = self.name_maybe_absent_source(&value, elem);
+                ops.extend(bind);
+                let is_null = self.cl("OpVectorIsNull", std::slice::from_ref(&source));
+                if fresh {
+                    ops.push(self.cl("OpSetInt4", &[slot.clone(), Value::Int(0), Value::Int(0)]));
+                }
+                let mark = self.cl("OpSetInt4", &[slot.clone(), Value::Int(0), absent]);
+                let mark = if fresh {
+                    mark
+                } else {
+                    let whole = i32::from(self.database.vector(u16::try_from(row).unwrap_or(0)));
+                    let held = self.cl(
+                        "OpGetField",
+                        &[slot.clone(), Value::Int(0), Value::Int(whole)],
+                    );
+                    Value::Insert(vec![self.cl("OpClearVector", &[held]), mark])
+                };
+                let copy = self.cl("OpCopyRecord", &[source, slot, Value::Int(row)]);
+                ops.push(v_if(is_null, mark, copy));
+                ops
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The binding a parametric element write stands for: the type variable whose record
     /// row the write's `OpCopyRecord` was lowered against (`tp`, its flag bits masked off —
     /// [`crate::keys::COPY_TP_MASK`]).  `None` for a write of anything else, so a record
@@ -277,6 +411,76 @@ impl Parser {
                 row != u16::MAX && i32::from(row) & mask == tp & mask
             })
             .map(|(_, bound)| bound)
+    }
+
+    /// The triplet `(elm, container, value)` written for a nullable `element` of an instance
+    /// ([`Self::nullable_element_binding`]): the element made at its own row and size, its value
+    /// left to `nullable_element_write`.
+    fn nullable_element_triplet(
+        (elm_var, container, src_value): (u16, &Value, &Value),
+        element: &Type,
+        out: &mut Vec<Value>,
+        vars: &mut crate::variables::Function,
+        data: &Data,
+        database: &mut Stores,
+    ) {
+        let new_record_d = data.def_nr("OpNewRecord");
+        let finish_record_d = data.def_nr("OpFinishRecord");
+        let pre_alloc_d = data.def_nr("OpPreAllocVector");
+        if matches!(element.base(), Type::Reference(..)) {
+            if matches!(out.last(), Some(Value::Call(op, a)) if *op == pre_alloc_d
+                && a.first().map(Value::unspan) == Some(container.unspan()))
+            {
+                out.pop();
+            }
+            out.push(v_block(
+                vec![container.clone(), src_value.clone(), Value::Int(1)],
+                element.clone(),
+                Self::TV_ELEM_SET,
+            ));
+            return;
+        }
+        let content = data
+            .vector_element_type(element, database)
+            .unwrap_or_else(|| database.db_type(element, data));
+        let vec_tp = Value::Int(i32::from(database.vector(content)));
+        let whole = Value::Int(i32::from(u16::MAX));
+        vars.set_type(
+            elm_var,
+            element.with_deps(
+                &crate::use_analysis::place_root(container, data)
+                    .map_or_else(Deps::none, Deps::frame1),
+            ),
+        );
+        if matches!(out.last(), Some(Value::Call(op, a)) if *op == pre_alloc_d
+            && a.first().map(Value::unspan) == Some(container.unspan()))
+        {
+            out.pop();
+            out.push(Value::Call(
+                pre_alloc_d,
+                vec![
+                    container.clone(),
+                    Value::Int(1),
+                    Value::Int(i32::from(database.size(content))),
+                ],
+            ));
+        }
+        out.push(Value::Set(
+            elm_var,
+            Box::new(Value::Call(
+                new_record_d,
+                vec![container.clone(), vec_tp.clone(), whole.clone()],
+            )),
+        ));
+        out.push(v_block(
+            vec![Value::Var(elm_var), src_value.clone(), Value::Int(1)],
+            element.clone(),
+            Self::TV_ELEM_SET,
+        ));
+        out.push(Value::Call(
+            finish_record_d,
+            vec![container.clone(), Value::Var(elm_var), vec_tp, whole],
+        ));
     }
 
     /// P241 fix (2026-05-11) — slice 2: integer-only.  Walks a Block's
@@ -393,11 +597,12 @@ impl Parser {
             // `τ` — at `integer?` the triplet stayed a record copy and the write crashed.  An
             // integer keeps its `?`: a narrow one's null is a reserved code and, signed, a
             // shifted offset (`@FR-L-Narrow-Enc`), so its vector and its setter are the
-            // nullable ones the element's read decodes.
+            // nullable ones the element's read decodes.  A `boolean?`'s null is a byte of its
+            // own, which the dense setter's 0/1 would write as `false`.
             let site = matched.as_ref().and_then(|(_, _, _, copy_tp)| {
                 Self::element_write_binding(*copy_tp, bindings, data)
                     .map(|bound| {
-                        if matches!(bound.base(), Type::Integer(_)) {
+                        if matches!(bound.base(), Type::Integer(_) | Type::Boolean) {
                             bound.clone()
                         } else {
                             bound.base().clone()
@@ -405,6 +610,21 @@ impl Parser {
                     })
                     .filter(Self::is_rewritable_append_target)
             });
+            let tagged = matched
+                .as_ref()
+                .and_then(|(_, _, _, tp)| Self::nullable_element_binding(*tp, bindings, data));
+            if let (Some((elm_var, container, src_value, _)), Some(element)) = (&matched, tagged) {
+                Self::nullable_element_triplet(
+                    (*elm_var, container, src_value),
+                    element,
+                    &mut out,
+                    vars,
+                    data,
+                    database,
+                );
+                buf.drain(0..3);
+                continue;
+            }
             if let (Some((elm_var, container, src_value, _)), Some(concrete)) = (matched, site) {
                 buf.drain(0..3);
                 Self::emit_rewritten_triplet(
@@ -435,7 +655,8 @@ impl Parser {
         database: &mut Stores,
         (new_record_d, copy_record_d, finish_record_d, pre_alloc_d): (u32, u32, u32, u32),
     ) {
-        let is_struct_target = matches!(concrete, Type::Reference(_, _));
+        // A record element, or an enum's whose variants hold fields: both are copied as records.
+        let is_struct_target = matches!(concrete, Type::Reference(_, _) | Type::Enum(_, true, _));
         let is_vector_target = matches!(concrete.base(), Type::Vector(_, _));
         // Look up the concrete vector-element record type-id.
         // Mirrors `vectors.rs:1532-1535` — `database.vector(content_db_type)`
@@ -635,6 +856,13 @@ impl Parser {
         let Value::Int(copy_tp) = args[2].unspan() else {
             return Value::Call(d, args);
         };
+        if let Some(element) = Self::nullable_element_binding(*copy_tp, bindings, data) {
+            return v_block(
+                vec![elem, args[0].clone()],
+                element.clone(),
+                Self::TV_ELEM_SET,
+            );
+        }
         let Some(concrete) = Self::element_write_binding(*copy_tp, bindings, data)
             .filter(|bound| Self::is_rewritable_vector_element_target(bound))
             .cloned()
@@ -672,7 +900,7 @@ impl Parser {
         // A tuple element's read is stamped for unboxing (`TV_TUPLE_READ`); as a write
         // destination it is the element reference inside.
         if let Value::Block(bl) = dest.unspan()
-            && bl.name == Self::TV_TUPLE_READ
+            && matches!(bl.name, Self::TV_TUPLE_READ | Self::TV_ELEM_READ)
             && let [inner] = bl.operators.as_slice()
         {
             return Self::element_write_destination(inner, data);
@@ -681,7 +909,10 @@ impl Parser {
             matches!(v.unspan(), Value::Call(d, _)
                 if *d != u32::MAX
                     && (*d as usize) < data.definitions.len()
-                    && (matches!(data.def(*d).name(), "OpGetVector" | "OpGetVectorNullable")
+                    && (matches!(
+                        data.def(*d).name(),
+                        "OpGetVector" | "OpGetVectorNullable" | "OpVectorRef"
+                    )
                         || data.def(*d).returned_ref))
         };
         if is_element_read(dest) {
@@ -827,9 +1058,24 @@ impl Parser {
             | Type::Trie(_, _, _)
             | Type::Hash(_, _, _)
             | Type::Iterator(..)
-            | Type::Function(..)
             | Type::Routine(_)
             | Type::RefVar(_) => return code,
+            // @FR-G-Mono — a function element is the 4-byte definition number in the slot,
+            // and its value is the pair the concrete read builds (`fn_ref_field_read`: the
+            // number, and no closure — a vector holds no capturing function).  Left the
+            // reference to the slot, a body over `vector<T>` at a function type called the
+            // slot's address.
+            Type::Function(..) => {
+                let (get, none) = (data.def_nr("OpGetInt4"), data.def_nr("OpNullRefSentinel"));
+                if get == u32::MAX || none == u32::MAX {
+                    return code;
+                }
+                return crate::data::v_block(
+                    vec![Value::Call(get, vec![code, p]), Value::Call(none, vec![])],
+                    tp.base().clone(),
+                    "fn_ref_field_read",
+                );
+            }
             // @FR-G-Mono — a tuple element is the stack tuple its twin unboxes (`v[i]`, `for x
             // in v`): stamped here, lowered in the monomorph's frame (`TV_TUPLE_READ`).  Left a
             // reference to the stored element, a callback over `vector<T>` at `(integer,

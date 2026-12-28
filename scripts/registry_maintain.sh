@@ -460,6 +460,8 @@ sha256_of() { python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[
 # error) must not abort the rest — skip it, record it, keep going so the others
 # publish and the index still gets signed.
 published=(); EXPECTS=(); META_EXPECTS=()
+LAST_LOFT=$(python3 "$here/scripts/last_release.py" newest) \
+    || { echo "  ⚠ the last loft release cannot be read — nothing published"; exit 1; }
 SKIPPED_LIBS=()
 while IFS=$'\t' read -r name ver repo libdir _why; do
     echo "publishing $name $ver from $repo ..."
@@ -472,6 +474,13 @@ while IFS=$'\t' read -r name ver repo libdir _why; do
         echo "  ⚠ $name $ver — no compatibility floor declared; cannot enter the registry."
         sed -n '1,10p' "$tmp/levels_$name.log" | sed 's/^/      /'
         echo "      Measure what it should say:  (cd $libdir && $LOFT compat floor --with-tests)"
+        SKIPPED_LIBS+=("$name-$ver"); continue
+    fi
+    # The `loft` floor names the last release, or a day after it: library CI tests a package on
+    # loft `main` and on that release, so an older floor promises a loft nothing has run it on
+    # (LIBRARY_AUTHORING.md, contract rule 16).
+    if ! python3 "$here/scripts/last_release.py" floor "$libdir" --release "$LAST_LOFT" > "$tmp/loft_floor_$name.log" 2>&1; then
+        echo "  ⚠ $name $ver — $(head -1 "$tmp/loft_floor_$name.log")"
         SKIPPED_LIBS+=("$name-$ver"); continue
     fi
     # THIRDPARTY.md: nothing reaches the registry with code, a link or a load it does not

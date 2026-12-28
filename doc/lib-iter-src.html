@@ -1,0 +1,1334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iter source — Loft, a programming language for small browser games</title>
+  <meta name="description" content="The loft source of the iter library — every file it ships, highlighted, with each public item linked to its definition, its worked example and its call sites.">
+<link rel="canonical" href="https://loft-lang.org/loft/lib-iter-src.html">
+<meta property="og:title" content="iter source — Loft, a programming language for small browser games">
+<meta property="og:description" content="The loft source of the iter library — every file it ships, highlighted, with each public item linked to its definition, its worked example and its call sites.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://loft-lang.org/loft/lib-iter-src.html">
+<meta property="og:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<meta property="og:site_name" content="Loft">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="iter source — Loft, a programming language for small browser games">
+<meta name="twitter:description" content="The loft source of the iter library — every file it ships, highlighted, with each public item linked to its definition, its worked example and its call sites.">
+<meta name="twitter:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<link rel="stylesheet" href="style.css">
+<style>.playground-link{display:inline-block;margin:0.3em 0 0.8em;padding:4px 12px;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none;font-size:0.85em}.playground-link:hover{filter:brightness(1.15)}@media print{.playground-link{display:none}}</style>
+</head>
+<body>
+<nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-lazy-map-and-filter.html">Lazy map and filter</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
+<h1>iter source</h1>
+<article>
+<p><a href="lib-iter.html">← iter</a> · <a href="lib-iter-api.html">API reference</a> · version 0.1.0</p>
+<p class="lib-legend">8 file(s), 1213 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<h2 id="items">Public items</h2>
+<p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
+<table class="lib-table">
+<tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
+<tr><td><code>lazy</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L21">21</a></td><td>—</td><td><a href="#tests-adapters-loft-L20">20</a> <a href="#tests-adapters-loft-L29">29</a> <a href="#tests-adapters-loft-L30">30</a> <a href="#tests-adapters-loft-L48">48</a> <a href="#tests-adapters-loft-L49">49</a> <a href="#tests-adapters-loft-L71">71</a> … (40 total)</td></tr>
+<tr><td><code>count_from</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L27">27</a></td><td>—</td><td><a href="#tests-adapters-loft-L73">73</a> <a href="#tests-adapters-loft-L160">160</a> <a href="#tests-builders-loft-L7">7</a> <a href="#tests-builders-loft-L10">10</a> <a href="#tests-sources-loft-L29">29</a> <a href="#tests-sources-loft-L30">30</a> … (9 total)</td></tr>
+<tr><td><code>repeat</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L37">37</a></td><td>—</td><td><a href="#tests-adapters-loft-L94">94</a> <a href="#tests-builders-loft-L12">12</a> <a href="#tests-builders-loft-L13">13</a> <a href="#tests-builders-loft-L14">14</a> <a href="#tests-sources-loft-L37">37</a> <a href="#tests-sources-loft-L38">38</a> … (7 total)</td></tr>
+<tr><td><code>forever</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L42">42</a></td><td>—</td><td><a href="#tests-builders-loft-L15">15</a> <a href="#tests-builders-loft-L18">18</a> <a href="#tests-sources-loft-L39">39</a></td></tr>
+<tr><td><code>successors</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L49">49</a></td><td>—</td><td><a href="#tests-builders-loft-L20">20</a> <a href="#tests-builders-loft-L21">21</a> <a href="#tests-builders-loft-L22">22</a> <a href="#tests-sources-loft-L44">44</a> <a href="#tests-sources-loft-L46">46</a></td></tr>
+<tr><td><code>lazy_map</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L62">62</a></td><td>—</td><td><a href="#tests-adapters-loft-L10">10</a> <a href="#tests-adapters-loft-L13">13</a> <a href="#tests-adapters-loft-L29">29</a> <a href="#tests-adapters-loft-L30">30</a> <a href="#tests-adapters-loft-L71">71</a> <a href="#tests-adapters-loft-L73">73</a> … (22 total)</td></tr>
+<tr><td><code>lazy_filter</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L68">68</a></td><td>—</td><td><a href="#tests-adapters-loft-L11">11</a> <a href="#tests-adapters-loft-L161">161</a> <a href="#tests-laziness-loft-L21">21</a> <a href="#tests-laziness-loft-L80">80</a></td></tr>
+<tr><td><code>reject</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L76">76</a></td><td>—</td><td><a href="#tests-adapters-loft-L12">12</a></td></tr>
+<tr><td><code>filter_map</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L85">85</a></td><td>—</td><td><a href="#tests-adapters-loft-L20">20</a> <a href="#tests-adapters-loft-L22">22</a></td></tr>
+<tr><td><code>inspect</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L95">95</a></td><td>—</td><td>none in this package</td></tr>
+<tr><td><code>enumerate</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L104">104</a></td><td>—</td><td><a href="#tests-adapters-loft-L29">29</a> <a href="#tests-adapters-loft-L30">30</a></td></tr>
+<tr><td><code>take</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L114">114</a></td><td>—</td><td><a href="#tests-adapters-loft-L36">36</a> <a href="#tests-adapters-loft-L37">37</a> <a href="#tests-adapters-loft-L38">38</a> <a href="#tests-adapters-loft-L93">93</a> <a href="#tests-adapters-loft-L94">94</a> <a href="#tests-adapters-loft-L165">165</a> … (15 total)</td></tr>
+<tr><td><code>skip</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L122">122</a></td><td>—</td><td><a href="#tests-adapters-loft-L39">39</a> <a href="#tests-adapters-loft-L40">40</a> <a href="#tests-adapters-loft-L163">163</a></td></tr>
+<tr><td><code>take_while</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L132">132</a></td><td>—</td><td><a href="#tests-adapters-loft-L45">45</a> <a href="#tests-adapters-loft-L46">46</a> <a href="#tests-laziness-loft-L43">43</a></td></tr>
+<tr><td><code>skip_while</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L142">142</a></td><td>—</td><td><a href="#tests-adapters-loft-L48">48</a> <a href="#tests-adapters-loft-L49">49</a></td></tr>
+<tr><td><code>step_by</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L154">154</a></td><td>—</td><td><a href="#tests-adapters-loft-L54">54</a> <a href="#tests-adapters-loft-L55">55</a> <a href="#tests-adapters-loft-L56">56</a> <a href="#tests-adapters-loft-L57">57</a> <a href="#tests-adapters-loft-L164">164</a></td></tr>
+<tr><td><code>chain</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L167">167</a></td><td>—</td><td><a href="#tests-adapters-loft-L62">62</a> <a href="#tests-adapters-loft-L63">63</a></td></tr>
+<tr><td><code>zip</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L177">177</a></td><td>—</td><td><a href="#tests-adapters-loft-L71">71</a> <a href="#tests-adapters-loft-L73">73</a> <a href="#tests-laziness-loft-L53">53</a> <a href="#tests-laziness-loft-L55">55</a> <a href="#tests-laziness-loft-L59">59</a></td></tr>
+<tr><td><code>zip_longest</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L187">187</a></td><td>—</td><td><a href="#tests-adapters-loft-L80">80</a> <a href="#tests-adapters-loft-L82">82</a> <a href="#tests-adapters-loft-L85">85</a></td></tr>
+<tr><td><code>interleave</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L204">204</a></td><td>—</td><td><a href="#tests-adapters-loft-L64">64</a></td></tr>
+<tr><td><code>intersperse</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L216">216</a></td><td>—</td><td><a href="#tests-adapters-loft-L91">91</a> <a href="#tests-adapters-loft-L92">92</a> <a href="#tests-adapters-loft-L96">96</a></td></tr>
+<tr><td><code>cycle</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L226">226</a></td><td>—</td><td><a href="#tests-adapters-loft-L93">93</a> <a href="#tests-adapters-loft-L94">94</a></td></tr>
+<tr><td><code>pairwise</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L245">245</a></td><td>—</td><td><a href="#tests-adapters-loft-L101">101</a> <a href="#tests-adapters-loft-L102">102</a></td></tr>
+<tr><td><code>windows</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L260">260</a></td><td>—</td><td><a href="#tests-adapters-loft-L103">103</a> <a href="#tests-adapters-loft-L105">105</a></td></tr>
+<tr><td><code>chunks</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L274">274</a></td><td>—</td><td><a href="#tests-adapters-loft-L106">106</a> <a href="#tests-adapters-loft-L108">108</a> <a href="#tests-adapters-loft-L155">155</a></td></tr>
+<tr><td><code>group_runs</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L291">291</a></td><td>—</td><td><a href="#tests-adapters-loft-L114">114</a> <a href="#tests-adapters-loft-L116">116</a></td></tr>
+<tr><td><code>running</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L317">317</a></td><td>—</td><td><a href="#tests-adapters-loft-L122">122</a> <a href="#tests-adapters-loft-L123">123</a> <a href="#tests-adapters-loft-L124">124</a> <a href="#tests-adapters-loft-L125">125</a> <a href="#tests-adapters-loft-L127">127</a></td></tr>
+<tr><td><code>scan</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L333">333</a></td><td>—</td><td><a href="#tests-adapters-loft-L132">132</a> <a href="#tests-adapters-loft-L133">133</a> <a href="#tests-adapters-loft-L136">136</a> <a href="#tests-adapters-loft-L138">138</a></td></tr>
+<tr><td><code>dedup</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L344">344</a></td><td>—</td><td><a href="#tests-adapters-loft-L144">144</a></td></tr>
+<tr><td><code>unique</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L362">362</a></td><td>—</td><td><a href="#tests-adapters-loft-L145">145</a> <a href="#tests-adapters-loft-L147">147</a></td></tr>
+<tr><td><code>flatten</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L374">374</a></td><td>—</td><td><a href="#tests-adapters-loft-L153">153</a> <a href="#tests-adapters-loft-L155">155</a></td></tr>
+<tr><td><code>flat_map</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L382">382</a></td><td>—</td><td><a href="#tests-adapters-loft-L154">154</a></td></tr>
+<tr><td><code>to_vector</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L392">392</a></td><td>—</td><td><a href="#tests-adapters-loft-L10">10</a> <a href="#tests-adapters-loft-L11">11</a> <a href="#tests-adapters-loft-L12">12</a> <a href="#tests-adapters-loft-L13">13</a> <a href="#tests-adapters-loft-L20">20</a> <a href="#tests-adapters-loft-L22">22</a> … (58 total)</td></tr>
+<tr><td><code>any</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L402">402</a></td><td>—</td><td><a href="#tests-answers-loft-L23">23</a> <a href="#tests-answers-loft-L26">26</a> <a href="#tests-answers-loft-L27">27</a> <a href="#tests-laziness-loft-L70">70</a> <a href="#tests-sources-loft-L14">14</a></td></tr>
+<tr><td><code>all</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L412">412</a></td><td>—</td><td><a href="#tests-adapters-loft-L37">37</a> <a href="#tests-answers-loft-L32">32</a> <a href="#tests-answers-loft-L34">34</a> <a href="#tests-answers-loft-L37">37</a> <a href="#tests-arrangements-loft-L24">24</a> <a href="#tests-arrangements-loft-L61">61</a> … (7 total)</td></tr>
+<tr><td><code>none</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L421">421</a></td><td>—</td><td><a href="#tests-adapters-loft-L38">38</a> <a href="#tests-adapters-loft-L46">46</a> <a href="#tests-answers-loft-L38">38</a> <a href="#tests-answers-loft-L101">101</a> <a href="#tests-arrangements-loft-L14">14</a> <a href="#tests-arrangements-loft-L15">15</a> … (15 total)</td></tr>
+<tr><td><code>first_where</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L431">431</a></td><td>—</td><td><a href="#tests-answers-loft-L43">43</a> <a href="#tests-answers-loft-L44">44</a> <a href="#tests-answers-loft-L46">46</a> <a href="#tests-answers-loft-L47">47</a> <a href="#tests-auto-trigger-loft-L12">12</a> <a href="#tests-laziness-loft-L67">67</a></td></tr>
+<tr><td><code>index_where</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L440">440</a></td><td>—</td><td><a href="#tests-answers-loft-L53">53</a> <a href="#tests-answers-loft-L54">54</a></td></tr>
+<tr><td><code>nth</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L450">450</a></td><td>—</td><td><a href="#tests-answers-loft-L55">55</a> <a href="#tests-answers-loft-L56">56</a> <a href="#tests-laziness-loft-L73">73</a> <a href="#tests-laziness-loft-L74">74</a></td></tr>
+<tr><td><code>last</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L459">459</a></td><td>—</td><td><a href="#src-iter-loft-L606">606</a> <a href="#src-iter-loft-L630">630</a> <a href="#tests-adapters-loft-L107">107</a> <a href="#tests-answers-loft-L25">25</a> <a href="#tests-answers-loft-L57">57</a></td></tr>
+<tr><td><code>count</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L471">471</a></td><td>—</td><td><a href="#src-iter-loft-L106">106</a> <a href="#src-iter-loft-L219">219</a> <a href="#src-iter-loft-L443">443</a> <a href="#src-iter-loft-L453">453</a> <a href="#src-iter-loft-L570">570</a> <a href="#tests-adapters-loft-L38">38</a> … (34 total)</td></tr>
+<tr><td><code>count_if</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L480">480</a></td><td>—</td><td><a href="#tests-answers-loft-L63">63</a></td></tr>
+<tr><td><code>smallest</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L490">490</a></td><td>—</td><td><a href="#tests-answers-loft-L69">69</a> <a href="#tests-answers-loft-L71">71</a> <a href="#tests-answers-loft-L73">73</a></td></tr>
+<tr><td><code>largest</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L504">504</a></td><td>—</td><td><a href="#tests-answers-loft-L69">69</a> <a href="#tests-answers-loft-L72">72</a> <a href="#tests-answers-loft-L73">73</a></td></tr>
+<tr><td><code>min_by</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L518">518</a></td><td>—</td><td><a href="#tests-answers-loft-L79">79</a> <a href="#tests-answers-loft-L83">83</a></td></tr>
+<tr><td><code>max_by</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L537">537</a></td><td>—</td><td><a href="#tests-answers-loft-L80">80</a> <a href="#tests-answers-loft-L82">82</a></td></tr>
+<tr><td><code>total</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L557">557</a></td><td>—</td><td><a href="#tests-answers-loft-L90">90</a> <a href="#tests-answers-loft-L91">91</a> <a href="#tests-answers-loft-L92">92</a> <a href="#tests-answers-loft-L94">94</a></td></tr>
+<tr><td><code>joined</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L566">566</a></td><td>—</td><td><a href="#tests-adapters-loft-L29">29</a> <a href="#tests-adapters-loft-L30">30</a> <a href="#tests-adapters-loft-L71">71</a> <a href="#tests-adapters-loft-L73">73</a> <a href="#tests-adapters-loft-L80">80</a> <a href="#tests-adapters-loft-L82">82</a> … (24 total)</td></tr>
+<tr><td><code>partition</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L577">577</a></td><td>—</td><td><a href="#tests-answers-loft-L108">108</a></td></tr>
+<tr><td><code>product</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L591">591</a></td><td>—</td><td><a href="#tests-arrangements-loft-L12">12</a> <a href="#tests-arrangements-loft-L15">15</a></td></tr>
+<tr><td><code>combinations</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L601">601</a></td><td>—</td><td><a href="#tests-arrangements-loft-L21">21</a> <a href="#tests-arrangements-loft-L23">23</a> <a href="#tests-arrangements-loft-L24">24</a> <a href="#tests-arrangements-loft-L25">25</a> <a href="#tests-arrangements-loft-L26">26</a> <a href="#tests-arrangements-loft-L61">61</a> … (7 total)</td></tr>
+<tr><td><code>combinations_with_repeats</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L625">625</a></td><td>—</td><td><a href="#tests-arrangements-loft-L32">32</a> <a href="#tests-arrangements-loft-L34">34</a> <a href="#tests-arrangements-loft-L35">35</a> <a href="#tests-arrangements-loft-L37">37</a> <a href="#tests-arrangements-loft-L38">38</a></td></tr>
+<tr><td><code>permutations</code> <span class="search-kind">fn</span></td><td><a href="#src-iter-loft-L651">651</a></td><td>—</td><td><a href="#tests-arrangements-loft-L43">43</a> <a href="#tests-arrangements-loft-L45">45</a> <a href="#tests-arrangements-loft-L47">47</a> <a href="#tests-arrangements-loft-L52">52</a> <a href="#tests-arrangements-loft-L54">54</a> <a href="#tests-arrangements-loft-L55">55</a> … (8 total)</td></tr>
+</table>
+<h2 id="src-iter-loft">src/iter.loft</h2>
+<pre class="src"><code><span id="src-iter-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="src-iter-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="src-iter-loft-L3"></span>
+<span id="src-iter-loft-L4"><span class="cm">// Pipelines over a cursor.  The standard library's `map`, `filter` and `reduce` build their</span></span>
+<span id="src-iter-loft-L5"><span class="cm">// whole answer at once; the adapters here give one item each time the next one is asked for,</span></span>
+<span id="src-iter-loft-L6"><span class="cm">// so a pipeline over a million items that needs three of them makes three.  Every routine</span></span>
+<span id="src-iter-loft-L7"><span class="cm">// is a method on `iterator&lt;T&gt;` and fires as a trigger: a program writes</span></span>
+<span id="src-iter-loft-L8"><span class="cm">// `orders.lazy().lazy_filter(open).take(3)` with no `use`.  A vector enters with `lazy()`,</span></span>
+<span id="src-iter-loft-L9"><span class="cm">// any other source with `x as iterator&lt;T&gt;`.</span></span>
+<span id="src-iter-loft-L10"><span class="cm">//</span></span>
+<span id="src-iter-loft-L11"><span class="cm">// A cursor is ONE position over its source, and an adapter does not copy it: stepping the</span></span>
+<span id="src-iter-loft-L12"><span class="cm">// adapter steps the cursor it was made from.  That is what lets `take` hand back a source</span></span>
+<span id="src-iter-loft-L13"><span class="cm">// that goes on where it stopped, and it is why a pipeline is walked once.</span></span>
+<span id="src-iter-loft-L14"></span>
+<span id="src-iter-loft-L15"><span class="cm">// ---- sources ------------------------------------------------------------------------------</span></span>
+<span id="src-iter-loft-L16"></span>
+<span id="src-iter-loft-L17"><span class="cm">/// The items of the vector `self`, one at a time: the way a vector enters a pipeline, as in</span></span>
+<span id="src-iter-loft-L18"><span class="cm">/// `names.lazy().lazy_filter(is_long).take(3)`.  The vector is not copied: an item appended</span></span>
+<span id="src-iter-loft-L19"><span class="cm">/// while the pipeline runs is given in its turn.  For any other collection write</span></span>
+<span id="src-iter-loft-L20"><span class="cm">/// `x as iterator&lt;T&gt;`.</span></span>
+<span id="src-iter-loft-L21"><span class="kw">pub</span> <span class="kw">fn</span> lazy&lt;<span class="en">T</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L22">  <span class="kw">for</span> x <span class="kw">in</span> self { yield x; }</span>
+<span id="src-iter-loft-L23">}</span>
+<span id="src-iter-loft-L24"></span>
+<span id="src-iter-loft-L25"><span class="cm">/// `start`, `start + step`, `start + 2 * step` and so on, without end: the numbering for a</span></span>
+<span id="src-iter-loft-L26"><span class="cm">/// `zip`, or a source for `take` and `take_while`.  Bound the pipeline that reads it.</span></span>
+<span id="src-iter-loft-L27"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">count_from</span>(start: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>, step: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">1</span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
+<span id="src-iter-loft-L28">  i = start;</span>
+<span id="src-iter-loft-L29">  #endless <span class="st">"the consumer stops asking"</span></span>
+<span id="src-iter-loft-L30">  while <span class="kw">true</span> {</span>
+<span id="src-iter-loft-L31">    yield i;</span>
+<span id="src-iter-loft-L32">    i += step;</span>
+<span id="src-iter-loft-L33">  }</span>
+<span id="src-iter-loft-L34">}</span>
+<span id="src-iter-loft-L35"></span>
+<span id="src-iter-loft-L36"><span class="cm">/// `item`, `times` times; nothing when `times` is 0 or less.</span></span>
+<span id="src-iter-loft-L37"><span class="kw">pub</span> <span class="kw">fn</span> repeat&lt;<span class="en">T</span>&gt;(item: <span class="en">T</span>, times: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L38">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>times { yield item; }</span>
+<span id="src-iter-loft-L39">}</span>
+<span id="src-iter-loft-L40"></span>
+<span id="src-iter-loft-L41"><span class="cm">/// `item` again and again, without end: the filler for a `zip` against a source that ends.</span></span>
+<span id="src-iter-loft-L42"><span class="kw">pub</span> <span class="kw">fn</span> forever&lt;<span class="en">T</span>&gt;(item: <span class="en">T</span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L43">  #endless <span class="st">"the consumer stops asking"</span></span>
+<span id="src-iter-loft-L44">  while <span class="kw">true</span> { yield item; }</span>
+<span id="src-iter-loft-L45">}</span>
+<span id="src-iter-loft-L46"></span>
+<span id="src-iter-loft-L47"><span class="cm">/// `first`, then `step(first)`, then `step` of that, until `step` answers null: a walk along</span></span>
+<span id="src-iter-loft-L48"><span class="cm">/// anything that knows its successor — a parent link, a halving, a retry delay.</span></span>
+<span id="src-iter-loft-L49"><span class="kw">pub</span> <span class="kw">fn</span> successors&lt;<span class="en">T</span>&gt;(first: <span class="en">T</span>, step: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">T</span>?) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L50">  cur = first;</span>
+<span id="src-iter-loft-L51">  #ends <span class="st">"step answers null"</span></span>
+<span id="src-iter-loft-L52">  while <span class="kw">true</span> {</span>
+<span id="src-iter-loft-L53">    yield cur;</span>
+<span id="src-iter-loft-L54">    cur = <span class="fn-call">step</span>(cur) ?? <span class="kw">break</span>;</span>
+<span id="src-iter-loft-L55">  }</span>
+<span id="src-iter-loft-L56">}</span>
+<span id="src-iter-loft-L57"></span>
+<span id="src-iter-loft-L58"><span class="cm">// ---- one item in, one item out ---------------------------------------------------------------</span></span>
+<span id="src-iter-loft-L59"></span>
+<span id="src-iter-loft-L60"><span class="cm">/// `f` of each item, made when it is asked for.  The standard library's `map` answers a</span></span>
+<span id="src-iter-loft-L61"><span class="cm">/// vector of every result; this answers the next result and stops there.</span></span>
+<span id="src-iter-loft-L62"><span class="kw">pub</span> <span class="kw">fn</span> lazy_map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; iterator&lt;<span class="en">U</span>&gt; {</span>
+<span id="src-iter-loft-L63">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L64">  <span class="kw">for</span> x <span class="kw">in</span> self { yield <span class="fn-call">f</span>(x); }</span>
+<span id="src-iter-loft-L65">}</span>
+<span id="src-iter-loft-L66"></span>
+<span id="src-iter-loft-L67"><span class="cm">/// The items `keep` accepts, tested when they are asked for.</span></span>
+<span id="src-iter-loft-L68"><span class="kw">pub</span> <span class="kw">fn</span> lazy_filter&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, keep: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L69">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L70">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L71">    <span class="kw">if</span> <span class="fn-call">keep</span>(x) { yield x; }</span>
+<span id="src-iter-loft-L72">  }</span>
+<span id="src-iter-loft-L73">}</span>
+<span id="src-iter-loft-L74"></span>
+<span id="src-iter-loft-L75"><span class="cm">/// The items `drop` does not accept: `lazy_filter` with the test turned around.</span></span>
+<span id="src-iter-loft-L76"><span class="kw">pub</span> <span class="kw">fn</span> reject&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, drop: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L77">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L78">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L79">    <span class="kw">if</span> !<span class="fn-call">drop</span>(x) { yield x; }</span>
+<span id="src-iter-loft-L80">  }</span>
+<span id="src-iter-loft-L81">}</span>
+<span id="src-iter-loft-L82"></span>
+<span id="src-iter-loft-L83"><span class="cm">/// `f` of each item, leaving out the items `f` answers null for: a map and a filter in one,</span></span>
+<span id="src-iter-loft-L84"><span class="cm">/// for a conversion that can fail (`words.lazy().filter_map(|w| { w as integer })`).</span></span>
+<span id="src-iter-loft-L85"><span class="kw">pub</span> <span class="kw">fn</span> filter_map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">U</span>?) -&gt; iterator&lt;<span class="en">U</span>&gt; {</span>
+<span id="src-iter-loft-L86">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L87">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L88">    y = <span class="fn-call">f</span>(x) ?? <span class="kw">continue</span>;</span>
+<span id="src-iter-loft-L89">    yield y;</span>
+<span id="src-iter-loft-L90">  }</span>
+<span id="src-iter-loft-L91">}</span>
+<span id="src-iter-loft-L92"></span>
+<span id="src-iter-loft-L93"><span class="cm">/// Each item, after `look` has seen it: a place to log or count in the middle of a pipeline</span></span>
+<span id="src-iter-loft-L94"><span class="cm">/// without changing what flows through it.</span></span>
+<span id="src-iter-loft-L95"><span class="kw">pub</span> <span class="kw">fn</span> inspect&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, look: <span class="kw">fn</span>(<span class="en">T</span>)) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L96">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L97">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L98">    <span class="fn-call">look</span>(x);</span>
+<span id="src-iter-loft-L99">    yield x;</span>
+<span id="src-iter-loft-L100">  }</span>
+<span id="src-iter-loft-L101">}</span>
+<span id="src-iter-loft-L102"></span>
+<span id="src-iter-loft-L103"><span class="cm">/// Each item with its number, counted from `start`: `(0, a)`, `(1, b)`, …</span></span>
+<span id="src-iter-loft-L104"><span class="kw">pub</span> <span class="kw">fn</span> enumerate&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, start: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>) -&gt; iterator&lt;(<span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="en">T</span>)&gt; {</span>
+<span id="src-iter-loft-L105">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L106">  <span class="kw">for</span> x <span class="kw">in</span> self { <span class="fn-call">yield</span> (start + x#count, x); }</span>
+<span id="src-iter-loft-L107">}</span>
+<span id="src-iter-loft-L108"></span>
+<span id="src-iter-loft-L109"><span class="cm">// ---- a part of the walk ------------------------------------------------------------------------</span></span>
+<span id="src-iter-loft-L110"></span>
+<span id="src-iter-loft-L111"><span class="cm">/// At most the first `n` items.  Exactly `n` are taken from `self`, never one more, so</span></span>
+<span id="src-iter-loft-L112"><span class="cm">/// `self` goes on where `take` stopped: `head = g.take(10).to_vector()` and the next</span></span>
+<span id="src-iter-loft-L113"><span class="cm">/// `g#next` is the eleventh item.</span></span>
+<span id="src-iter-loft-L114"><span class="kw">pub</span> <span class="kw">fn</span> take&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L115">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-iter-loft-L116">    x = self#next ?? <span class="kw">break</span>;</span>
+<span id="src-iter-loft-L117">    yield x;</span>
+<span id="src-iter-loft-L118">  }</span>
+<span id="src-iter-loft-L119">}</span>
+<span id="src-iter-loft-L120"></span>
+<span id="src-iter-loft-L121"><span class="cm">/// The items after the first `n`.</span></span>
+<span id="src-iter-loft-L122"><span class="kw">pub</span> <span class="kw">fn</span> skip&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L123">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-iter-loft-L124">    <span class="kw">if</span> self#next == <span class="kw">null</span> { <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L125">  }</span>
+<span id="src-iter-loft-L126">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L127">  <span class="kw">for</span> x <span class="kw">in</span> self { yield x; }</span>
+<span id="src-iter-loft-L128">}</span>
+<span id="src-iter-loft-L129"></span>
+<span id="src-iter-loft-L130"><span class="cm">/// The items up to the first one `keep` refuses.  That item has been taken from `self` to</span></span>
+<span id="src-iter-loft-L131"><span class="cm">/// be tested, and it is not given: a later step of `self` gives the item after it.</span></span>
+<span id="src-iter-loft-L132"><span class="kw">pub</span> <span class="kw">fn</span> take_while&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, keep: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L133">  #ends <span class="st">"self ends or keep refuses an item"</span></span>
+<span id="src-iter-loft-L134">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L135">    <span class="kw">if</span> !<span class="fn-call">keep</span>(x) { <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L136">    yield x;</span>
+<span id="src-iter-loft-L137">  }</span>
+<span id="src-iter-loft-L138">}</span>
+<span id="src-iter-loft-L139"></span>
+<span id="src-iter-loft-L140"><span class="cm">/// The items from the first one `drop` refuses, onward.  `drop` is not asked again after</span></span>
+<span id="src-iter-loft-L141"><span class="cm">/// that.</span></span>
+<span id="src-iter-loft-L142"><span class="kw">pub</span> <span class="kw">fn</span> skip_while&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, drop: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L143">  dropping = <span class="kw">true</span>;</span>
+<span id="src-iter-loft-L144">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L145">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L146">    <span class="kw">if</span> dropping <span class="kw">and</span> <span class="fn-call">drop</span>(x) { <span class="kw">continue</span>; }</span>
+<span id="src-iter-loft-L147">    dropping = <span class="kw">false</span>;</span>
+<span id="src-iter-loft-L148">    yield x;</span>
+<span id="src-iter-loft-L149">  }</span>
+<span id="src-iter-loft-L150">}</span>
+<span id="src-iter-loft-L151"></span>
+<span id="src-iter-loft-L152"><span class="cm">/// The first item and every `n`-th after it: `step_by(3)` of `0, 1, 2, …` is `0, 3, 6, …`.</span></span>
+<span id="src-iter-loft-L153"><span class="cm">/// A step of 1 or less gives every item.</span></span>
+<span id="src-iter-loft-L154"><span class="kw">pub</span> <span class="kw">fn</span> step_by&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L155">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L156">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L157">    yield x;</span>
+<span id="src-iter-loft-L158">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">1..</span>n {</span>
+<span id="src-iter-loft-L159">      <span class="kw">if</span> self#next == <span class="kw">null</span> { <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L160">    }</span>
+<span id="src-iter-loft-L161">  }</span>
+<span id="src-iter-loft-L162">}</span>
+<span id="src-iter-loft-L163"></span>
+<span id="src-iter-loft-L164"><span class="cm">// ---- two walks into one ------------------------------------------------------------------------</span></span>
+<span id="src-iter-loft-L165"></span>
+<span id="src-iter-loft-L166"><span class="cm">/// The items of `self`, then the items of `other`.</span></span>
+<span id="src-iter-loft-L167"><span class="kw">pub</span> <span class="kw">fn</span> chain&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, other: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L168">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L169">  <span class="kw">for</span> x <span class="kw">in</span> self { yield x; }</span>
+<span id="src-iter-loft-L170">  #ends <span class="st">"other ends"</span></span>
+<span id="src-iter-loft-L171">  <span class="kw">for</span> x <span class="kw">in</span> other { yield x; }</span>
+<span id="src-iter-loft-L172">}</span>
+<span id="src-iter-loft-L173"></span>
+<span id="src-iter-loft-L174"><span class="cm">/// Pairs of the items at the same position, until the shorter side ends.  `self` is asked</span></span>
+<span id="src-iter-loft-L175"><span class="cm">/// first: when `other` is the side that ends, one item of `self` has been taken that no</span></span>
+<span id="src-iter-loft-L176"><span class="cm">/// pair holds, and when `self` ends, `other` goes on where `zip` stopped.</span></span>
+<span id="src-iter-loft-L177"><span class="kw">pub</span> <span class="kw">fn</span> zip&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, other: iterator&lt;<span class="en">U</span>&gt;) -&gt; iterator&lt;(<span class="en">T</span>, <span class="en">U</span>)&gt; {</span>
+<span id="src-iter-loft-L178">  #ends <span class="st">"the shorter side ends"</span></span>
+<span id="src-iter-loft-L179">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L180">    y = other#next ?? <span class="kw">break</span>;</span>
+<span id="src-iter-loft-L181">    <span class="fn-call">yield</span> (x, y);</span>
+<span id="src-iter-loft-L182">  }</span>
+<span id="src-iter-loft-L183">}</span>
+<span id="src-iter-loft-L184"></span>
+<span id="src-iter-loft-L185"><span class="cm">/// Pairs of the items at the same position, until BOTH sides end: the side that ends first</span></span>
+<span id="src-iter-loft-L186"><span class="cm">/// is filled with `fill_self` or `fill_other`.</span></span>
+<span id="src-iter-loft-L187"><span class="kw">pub</span> <span class="kw">fn</span> zip_longest&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(</span>
+<span id="src-iter-loft-L188">  self: iterator&lt;<span class="en">T</span>&gt;,</span>
+<span id="src-iter-loft-L189">  other: iterator&lt;<span class="en">U</span>&gt;,</span>
+<span id="src-iter-loft-L190">  fill_self: <span class="en">T</span>,</span>
+<span id="src-iter-loft-L191">  fill_other: <span class="en">U</span></span>
+<span id="src-iter-loft-L192">) -&gt; iterator&lt;(<span class="en">T</span>, <span class="en">U</span>)&gt; {</span>
+<span id="src-iter-loft-L193">  #ends <span class="st">"both sides end"</span></span>
+<span id="src-iter-loft-L194">  while <span class="kw">true</span> {</span>
+<span id="src-iter-loft-L195">    x = self#next;</span>
+<span id="src-iter-loft-L196">    y = other#next;</span>
+<span id="src-iter-loft-L197">    <span class="kw">if</span> x == <span class="kw">null</span> <span class="kw">and</span> y == <span class="kw">null</span> { <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L198">    <span class="fn-call">yield</span> (x ?? fill_self, y ?? fill_other);</span>
+<span id="src-iter-loft-L199">  }</span>
+<span id="src-iter-loft-L200">}</span>
+<span id="src-iter-loft-L201"></span>
+<span id="src-iter-loft-L202"><span class="cm">/// One item of `self`, one of `other`, and so on in turn; when one side ends the rest of</span></span>
+<span id="src-iter-loft-L203"><span class="cm">/// the other follows.</span></span>
+<span id="src-iter-loft-L204"><span class="kw">pub</span> <span class="kw">fn</span> interleave&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, other: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L205">  #ends <span class="st">"both sides end"</span></span>
+<span id="src-iter-loft-L206">  while <span class="kw">true</span> {</span>
+<span id="src-iter-loft-L207">    a = self#next;</span>
+<span id="src-iter-loft-L208">    b = other#next;</span>
+<span id="src-iter-loft-L209">    <span class="kw">if</span> a == <span class="kw">null</span> <span class="kw">and</span> b == <span class="kw">null</span> { <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L210">    <span class="kw">if</span> a != <span class="kw">null</span> { yield a ?? <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L211">    <span class="kw">if</span> b != <span class="kw">null</span> { yield b ?? <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L212">  }</span>
+<span id="src-iter-loft-L213">}</span>
+<span id="src-iter-loft-L214"></span>
+<span id="src-iter-loft-L215"><span class="cm">/// The items with `sep` between each two: `a, sep, b, sep, c`.</span></span>
+<span id="src-iter-loft-L216"><span class="kw">pub</span> <span class="kw">fn</span> intersperse&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, sep: <span class="en">T</span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L217">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L218">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L219">    <span class="kw">if</span> x#count &gt; <span class="nm">0</span> { yield sep; }</span>
+<span id="src-iter-loft-L220">    yield x;</span>
+<span id="src-iter-loft-L221">  }</span>
+<span id="src-iter-loft-L222">}</span>
+<span id="src-iter-loft-L223"></span>
+<span id="src-iter-loft-L224"><span class="cm">/// The items of `self` again and again, without end.  The first pass keeps every item, so</span></span>
+<span id="src-iter-loft-L225"><span class="cm">/// the memory used is the length of `self`; an empty `self` gives nothing.</span></span>
+<span id="src-iter-loft-L226"><span class="kw">pub</span> <span class="kw">fn</span> cycle&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L227">  saved: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt; = [];</span>
+<span id="src-iter-loft-L228">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L229">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L230">    saved += [x];</span>
+<span id="src-iter-loft-L231">    yield x;</span>
+<span id="src-iter-loft-L232">  }</span>
+<span id="src-iter-loft-L233">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(saved) &gt; <span class="nm">0</span> {</span>
+<span id="src-iter-loft-L234">    #endless <span class="st">"the consumer stops asking"</span></span>
+<span id="src-iter-loft-L235">    while <span class="kw">true</span> {</span>
+<span id="src-iter-loft-L236">      <span class="kw">for</span> x <span class="kw">in</span> saved { yield x; }</span>
+<span id="src-iter-loft-L237">    }</span>
+<span id="src-iter-loft-L238">  }</span>
+<span id="src-iter-loft-L239">}</span>
+<span id="src-iter-loft-L240"></span>
+<span id="src-iter-loft-L241"><span class="cm">// ---- several items into one --------------------------------------------------------------------</span></span>
+<span id="src-iter-loft-L242"></span>
+<span id="src-iter-loft-L243"><span class="cm">/// Each item with the one after it: `(a, b)`, `(b, c)`, `(c, d)`.  Fewer than two items</span></span>
+<span id="src-iter-loft-L244"><span class="cm">/// give nothing.</span></span>
+<span id="src-iter-loft-L245"><span class="kw">pub</span> <span class="kw">fn</span> pairwise&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;(<span class="en">T</span>, <span class="en">T</span>)&gt; {</span>
+<span id="src-iter-loft-L246">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L247">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L248">    prev = first;</span>
+<span id="src-iter-loft-L249">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L250">    <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L251">      <span class="fn-call">yield</span> (prev, x);</span>
+<span id="src-iter-loft-L252">      prev = x;</span>
+<span id="src-iter-loft-L253">    }</span>
+<span id="src-iter-loft-L254">  }</span>
+<span id="src-iter-loft-L255">}</span>
+<span id="src-iter-loft-L256"></span>
+<span id="src-iter-loft-L257"><span class="cm">/// Every run of `n` items in a row, each one item further than the last: `windows(3)` of</span></span>
+<span id="src-iter-loft-L258"><span class="cm">/// `1, 2, 3, 4` is `[1, 2, 3]`, `[2, 3, 4]`.  Fewer than `n` items, or an `n` of 0 or less,</span></span>
+<span id="src-iter-loft-L259"><span class="cm">/// give nothing.  Each window is a vector of its own.</span></span>
+<span id="src-iter-loft-L260"><span class="kw">pub</span> <span class="kw">fn</span> windows&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt; {</span>
+<span id="src-iter-loft-L261">  held: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt; = [];</span>
+<span id="src-iter-loft-L262">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L263">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L264">    <span class="kw">if</span> n &lt;= <span class="nm">0</span> { <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L265">    held += [x];</span>
+<span id="src-iter-loft-L266">    <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(held) &gt; n { held.<span class="fn-call">remove</span>(<span class="nm">0</span>); }</span>
+<span id="src-iter-loft-L267">    <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(held) == n { yield [<span class="kw">for</span> y <span class="kw">in</span> held { y }]; }</span>
+<span id="src-iter-loft-L268">  }</span>
+<span id="src-iter-loft-L269">}</span>
+<span id="src-iter-loft-L270"></span>
+<span id="src-iter-loft-L271"><span class="cm">/// The items in vectors of `n`, the last one shorter when the items run out:</span></span>
+<span id="src-iter-loft-L272"><span class="cm">/// `chunks(3)` of seven items is three vectors of 3, 3 and 1.  An `n` of 0 or less gives</span></span>
+<span id="src-iter-loft-L273"><span class="cm">/// nothing.</span></span>
+<span id="src-iter-loft-L274"><span class="kw">pub</span> <span class="kw">fn</span> chunks&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt; {</span>
+<span id="src-iter-loft-L275">  held: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt; = [];</span>
+<span id="src-iter-loft-L276">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L277">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L278">    <span class="kw">if</span> n &lt;= <span class="nm">0</span> { <span class="kw">break</span>; }</span>
+<span id="src-iter-loft-L279">    held += [x];</span>
+<span id="src-iter-loft-L280">    <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(held) == n {</span>
+<span id="src-iter-loft-L281">      yield held;</span>
+<span id="src-iter-loft-L282">      held = [];</span>
+<span id="src-iter-loft-L283">    }</span>
+<span id="src-iter-loft-L284">  }</span>
+<span id="src-iter-loft-L285">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(held) &gt; <span class="nm">0</span> { yield held; }</span>
+<span id="src-iter-loft-L286">}</span>
+<span id="src-iter-loft-L287"></span>
+<span id="src-iter-loft-L288"><span class="cm">/// Each run of items in a row that `key` answers alike, as the key and the run:</span></span>
+<span id="src-iter-loft-L289"><span class="cm">/// `("a", [apple, avocado])`, `("b", [banana])`, `("a", [apricot])`.  Only neighbours are</span></span>
+<span id="src-iter-loft-L290"><span class="cm">/// grouped, so sort by the key first for one group per key.</span></span>
+<span id="src-iter-loft-L291"><span class="kw">pub</span> <span class="kw">fn</span> group_runs&lt;<span class="en">T</span>, <span class="en">K</span>: <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span>&gt;(</span>
+<span id="src-iter-loft-L292">  self: iterator&lt;<span class="en">T</span>&gt;,</span>
+<span id="src-iter-loft-L293">  key: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">K</span></span>
+<span id="src-iter-loft-L294">) -&gt; iterator&lt;(<span class="en">K</span>, <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;)&gt; {</span>
+<span id="src-iter-loft-L295">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L296">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L297">    k = <span class="fn-call">key</span>(first);</span>
+<span id="src-iter-loft-L298">    run = [first];</span>
+<span id="src-iter-loft-L299">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L300">    <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L301">      kx = <span class="fn-call">key</span>(x);</span>
+<span id="src-iter-loft-L302">      <span class="kw">if</span> kx == k {</span>
+<span id="src-iter-loft-L303">        run += [x];</span>
+<span id="src-iter-loft-L304">      } <span class="kw">else</span> {</span>
+<span id="src-iter-loft-L305">        <span class="fn-call">yield</span> (k, run);</span>
+<span id="src-iter-loft-L306">        k = kx;</span>
+<span id="src-iter-loft-L307">        run = [x];</span>
+<span id="src-iter-loft-L308">      }</span>
+<span id="src-iter-loft-L309">    }</span>
+<span id="src-iter-loft-L310">    <span class="fn-call">yield</span> (k, run);</span>
+<span id="src-iter-loft-L311">  }</span>
+<span id="src-iter-loft-L312">}</span>
+<span id="src-iter-loft-L313"></span>
+<span id="src-iter-loft-L314"><span class="cm">/// The running result of `f` over the items: the first item, then `f` of that and the</span></span>
+<span id="src-iter-loft-L315"><span class="cm">/// second, and so on — `running(|a, b| { a + b })` of `1, 2, 3, 4` is `1, 3, 6, 10`.</span></span>
+<span id="src-iter-loft-L316"><span class="cm">/// Where `reduce` answers the last of these, `running` gives each one.</span></span>
+<span id="src-iter-loft-L317"><span class="kw">pub</span> <span class="kw">fn</span> running&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>, <span class="en">T</span>) -&gt; <span class="en">T</span>) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L318">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L319">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L320">    acc = first;</span>
+<span id="src-iter-loft-L321">    yield acc;</span>
+<span id="src-iter-loft-L322">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L323">    <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L324">      acc = <span class="fn-call">f</span>(acc, x);</span>
+<span id="src-iter-loft-L325">      yield acc;</span>
+<span id="src-iter-loft-L326">    }</span>
+<span id="src-iter-loft-L327">  }</span>
+<span id="src-iter-loft-L328">}</span>
+<span id="src-iter-loft-L329"></span>
+<span id="src-iter-loft-L330"><span class="cm">/// The running result of `f` from `init`: `f(init, a)`, then `f` of that and `b`, and so on.</span></span>
+<span id="src-iter-loft-L331"><span class="cm">/// Where `running` stays in the items' own type, `scan` builds a value of another one —</span></span>
+<span id="src-iter-loft-L332"><span class="cm">/// `scan("", |line, word| { "{line} {word}" })` gives the line as it grows.</span></span>
+<span id="src-iter-loft-L333"><span class="kw">pub</span> <span class="kw">fn</span> scan&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, init: <span class="en">U</span>, f: <span class="kw">fn</span>(<span class="en">U</span>, <span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; iterator&lt;<span class="en">U</span>&gt; {</span>
+<span id="src-iter-loft-L334">  acc = init;</span>
+<span id="src-iter-loft-L335">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L336">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L337">    acc = <span class="fn-call">f</span>(acc, x);</span>
+<span id="src-iter-loft-L338">    yield acc;</span>
+<span id="src-iter-loft-L339">  }</span>
+<span id="src-iter-loft-L340">}</span>
+<span id="src-iter-loft-L341"></span>
+<span id="src-iter-loft-L342"><span class="cm">/// The items with each run of equal neighbours reduced to its first: `1, 1, 2, 2, 1` gives</span></span>
+<span id="src-iter-loft-L343"><span class="cm">/// `1, 2, 1`.</span></span>
+<span id="src-iter-loft-L344"><span class="kw">pub</span> <span class="kw">fn</span> dedup&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L345">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L346">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L347">    prev = first;</span>
+<span id="src-iter-loft-L348">    yield prev;</span>
+<span id="src-iter-loft-L349">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L350">    <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L351">      <span class="kw">if</span> x != prev {</span>
+<span id="src-iter-loft-L352">        yield x;</span>
+<span id="src-iter-loft-L353">        prev = x;</span>
+<span id="src-iter-loft-L354">      }</span>
+<span id="src-iter-loft-L355">    }</span>
+<span id="src-iter-loft-L356">  }</span>
+<span id="src-iter-loft-L357">}</span>
+<span id="src-iter-loft-L358"></span>
+<span id="src-iter-loft-L359"><span class="cm">/// Each different item once, in the order of its first appearance.  Every item given is</span></span>
+<span id="src-iter-loft-L360"><span class="cm">/// kept and compared with each later one, so the cost grows with the number of DIFFERENT</span></span>
+<span id="src-iter-loft-L361"><span class="cm">/// items: meant for tens or hundreds of them.</span></span>
+<span id="src-iter-loft-L362"><span class="kw">pub</span> <span class="kw">fn</span> unique&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Equatable</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L363">  seen: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt; = [];</span>
+<span id="src-iter-loft-L364">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L365">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L366">    <span class="kw">if</span> !seen.<span class="fn-call"><a href="stdlib-text.html">contains</a></span>(x) {</span>
+<span id="src-iter-loft-L367">      seen += [x];</span>
+<span id="src-iter-loft-L368">      yield x;</span>
+<span id="src-iter-loft-L369">    }</span>
+<span id="src-iter-loft-L370">  }</span>
+<span id="src-iter-loft-L371">}</span>
+<span id="src-iter-loft-L372"></span>
+<span id="src-iter-loft-L373"><span class="cm">/// The items of each vector in turn: a walk of vectors as one walk of their items.</span></span>
+<span id="src-iter-loft-L374"><span class="kw">pub</span> <span class="kw">fn</span> flatten&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt;) -&gt; iterator&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L375">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L376">  <span class="kw">for</span> v <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L377">    <span class="kw">for</span> x <span class="kw">in</span> v { yield x; }</span>
+<span id="src-iter-loft-L378">  }</span>
+<span id="src-iter-loft-L379">}</span>
+<span id="src-iter-loft-L380"></span>
+<span id="src-iter-loft-L381"><span class="cm">/// The items of `f` of each item, in turn: one item in, any number out.</span></span>
+<span id="src-iter-loft-L382"><span class="kw">pub</span> <span class="kw">fn</span> flat_map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">U</span>&gt;) -&gt; iterator&lt;<span class="en">U</span>&gt; {</span>
+<span id="src-iter-loft-L383">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L384">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L385">    <span class="kw">for</span> y <span class="kw">in</span> <span class="fn-call">f</span>(x) { yield y; }</span>
+<span id="src-iter-loft-L386">  }</span>
+<span id="src-iter-loft-L387">}</span>
+<span id="src-iter-loft-L388"></span>
+<span id="src-iter-loft-L389"><span class="cm">// ---- answers --------------------------------------------------------------------------------</span></span>
+<span id="src-iter-loft-L390"></span>
+<span id="src-iter-loft-L391"><span class="cm">/// Every remaining item, as a vector: where a pipeline ends when its whole answer is wanted.</span></span>
+<span id="src-iter-loft-L392"><span class="kw">pub</span> <span class="kw">fn</span> to_vector&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt; {</span>
+<span id="src-iter-loft-L393">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt; = [];</span>
+<span id="src-iter-loft-L394">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L395">  <span class="kw">for</span> x <span class="kw">in</span> self { out += [x]; }</span>
+<span id="src-iter-loft-L396">  out</span>
+<span id="src-iter-loft-L397">}</span>
+<span id="src-iter-loft-L398"></span>
+<span id="src-iter-loft-L399"><span class="cm">/// Whether `test` accepts an item: the standard library's `any(v, test)`, over a cursor.</span></span>
+<span id="src-iter-loft-L400"><span class="cm">/// Stops at the first one it accepts, which is the last</span></span>
+<span id="src-iter-loft-L401"><span class="cm">/// item taken from `self`; false for no items.</span></span>
+<span id="src-iter-loft-L402"><span class="kw">pub</span> <span class="kw">fn</span> any&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-iter-loft-L403">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L404">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L405">    <span class="kw">if</span> <span class="fn-call">test</span>(x) { <span class="kw">return</span> <span class="kw">true</span>; }</span>
+<span id="src-iter-loft-L406">  }</span>
+<span id="src-iter-loft-L407">  <span class="kw">false</span></span>
+<span id="src-iter-loft-L408">}</span>
+<span id="src-iter-loft-L409"></span>
+<span id="src-iter-loft-L410"><span class="cm">/// Whether `test` accepts every item.  Stops at the first one it refuses; true for no</span></span>
+<span id="src-iter-loft-L411"><span class="cm">/// items.</span></span>
+<span id="src-iter-loft-L412"><span class="kw">pub</span> <span class="kw">fn</span> all&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-iter-loft-L413">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L414">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L415">    <span class="kw">if</span> !<span class="fn-call">test</span>(x) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-iter-loft-L416">  }</span>
+<span id="src-iter-loft-L417">  <span class="kw">true</span></span>
+<span id="src-iter-loft-L418">}</span>
+<span id="src-iter-loft-L419"></span>
+<span id="src-iter-loft-L420"><span class="cm">/// Whether `test` accepts no item.  Stops at the first one it accepts; true for no items.</span></span>
+<span id="src-iter-loft-L421"><span class="kw">pub</span> <span class="kw">fn</span> none&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-iter-loft-L422">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L423">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L424">    <span class="kw">if</span> <span class="fn-call">test</span>(x) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-iter-loft-L425">  }</span>
+<span id="src-iter-loft-L426">  <span class="kw">true</span></span>
+<span id="src-iter-loft-L427">}</span>
+<span id="src-iter-loft-L428"></span>
+<span id="src-iter-loft-L429"><span class="cm">/// The first item `test` accepts, or null when there is none: the search that can miss,</span></span>
+<span id="src-iter-loft-L430"><span class="cm">/// read with `??` — `users.lazy().first_where(is_adult) ?? nobody`.</span></span>
+<span id="src-iter-loft-L431"><span class="kw">pub</span> <span class="kw">fn</span> first_where&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="en">T</span>? {</span>
+<span id="src-iter-loft-L432">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L433">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L434">    <span class="kw">if</span> <span class="fn-call">test</span>(x) { <span class="kw">return</span> x; }</span>
+<span id="src-iter-loft-L435">  }</span>
+<span id="src-iter-loft-L436">  <span class="kw">null</span></span>
+<span id="src-iter-loft-L437">}</span>
+<span id="src-iter-loft-L438"></span>
+<span id="src-iter-loft-L439"><span class="cm">/// How many items come before the first one `test` accepts, or null when there is none.</span></span>
+<span id="src-iter-loft-L440"><span class="kw">pub</span> <span class="kw">fn</span> index_where&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>? {</span>
+<span id="src-iter-loft-L441">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L442">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L443">    <span class="kw">if</span> <span class="fn-call">test</span>(x) { <span class="kw">return</span> x#count; }</span>
+<span id="src-iter-loft-L444">  }</span>
+<span id="src-iter-loft-L445">  <span class="kw">null</span></span>
+<span id="src-iter-loft-L446">}</span>
+<span id="src-iter-loft-L447"></span>
+<span id="src-iter-loft-L448"><span class="cm">/// The item with `n` items before it — `nth(0)` is the next one — or null when the items</span></span>
+<span id="src-iter-loft-L449"><span class="cm">/// run out first.</span></span>
+<span id="src-iter-loft-L450"><span class="kw">pub</span> <span class="kw">fn</span> nth&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">T</span>? {</span>
+<span id="src-iter-loft-L451">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L452">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L453">    <span class="kw">if</span> x#count == n { <span class="kw">return</span> x; }</span>
+<span id="src-iter-loft-L454">  }</span>
+<span id="src-iter-loft-L455">  <span class="kw">null</span></span>
+<span id="src-iter-loft-L456">}</span>
+<span id="src-iter-loft-L457"></span>
+<span id="src-iter-loft-L458"><span class="cm">/// The last item, or null for no items.</span></span>
+<span id="src-iter-loft-L459"><span class="kw">pub</span> <span class="kw">fn</span> last&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>? {</span>
+<span id="src-iter-loft-L460">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L461">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L462">    held = first;</span>
+<span id="src-iter-loft-L463">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L464">    <span class="kw">for</span> x <span class="kw">in</span> self { held = x; }</span>
+<span id="src-iter-loft-L465">    <span class="kw">return</span> held;</span>
+<span id="src-iter-loft-L466">  }</span>
+<span id="src-iter-loft-L467">  <span class="kw">null</span></span>
+<span id="src-iter-loft-L468">}</span>
+<span id="src-iter-loft-L469"></span>
+<span id="src-iter-loft-L470"><span class="cm">/// The number of items left.</span></span>
+<span id="src-iter-loft-L471"><span class="kw">pub</span> <span class="kw">fn</span> count&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-iter-loft-L472">  n = <span class="nm">0</span>;</span>
+<span id="src-iter-loft-L473">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L474">  <span class="kw">for</span> _ <span class="kw">in</span> self { n += <span class="nm">1</span>; }</span>
+<span id="src-iter-loft-L475">  n</span>
+<span id="src-iter-loft-L476">}</span>
+<span id="src-iter-loft-L477"></span>
+<span id="src-iter-loft-L478"><span class="cm">/// The number of items `test` accepts: the standard library's `count_if(v, test)`, over a</span></span>
+<span id="src-iter-loft-L479"><span class="cm">/// cursor.</span></span>
+<span id="src-iter-loft-L480"><span class="kw">pub</span> <span class="kw">fn</span> count_if&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-iter-loft-L481">  n = <span class="nm">0</span>;</span>
+<span id="src-iter-loft-L482">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L483">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L484">    <span class="kw">if</span> <span class="fn-call">test</span>(x) { n += <span class="nm">1</span>; }</span>
+<span id="src-iter-loft-L485">  }</span>
+<span id="src-iter-loft-L486">  n</span>
+<span id="src-iter-loft-L487">}</span>
+<span id="src-iter-loft-L488"></span>
+<span id="src-iter-loft-L489"><span class="cm">/// The smallest item, or null for no items; of equal ones, the first.</span></span>
+<span id="src-iter-loft-L490"><span class="kw">pub</span> <span class="kw">fn</span> smallest&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>? {</span>
+<span id="src-iter-loft-L491">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L492">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L493">    best = first;</span>
+<span id="src-iter-loft-L494">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L495">    <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L496">      <span class="kw">if</span> x &lt; best { best = x; }</span>
+<span id="src-iter-loft-L497">    }</span>
+<span id="src-iter-loft-L498">    <span class="kw">return</span> best;</span>
+<span id="src-iter-loft-L499">  }</span>
+<span id="src-iter-loft-L500">  <span class="kw">null</span></span>
+<span id="src-iter-loft-L501">}</span>
+<span id="src-iter-loft-L502"></span>
+<span id="src-iter-loft-L503"><span class="cm">/// The largest item, or null for no items; of equal ones, the first.</span></span>
+<span id="src-iter-loft-L504"><span class="kw">pub</span> <span class="kw">fn</span> largest&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;) -&gt; <span class="en">T</span>? {</span>
+<span id="src-iter-loft-L505">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L506">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L507">    best = first;</span>
+<span id="src-iter-loft-L508">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L509">    <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L510">      <span class="kw">if</span> x &gt; best { best = x; }</span>
+<span id="src-iter-loft-L511">    }</span>
+<span id="src-iter-loft-L512">    <span class="kw">return</span> best;</span>
+<span id="src-iter-loft-L513">  }</span>
+<span id="src-iter-loft-L514">  <span class="kw">null</span></span>
+<span id="src-iter-loft-L515">}</span>
+<span id="src-iter-loft-L516"></span>
+<span id="src-iter-loft-L517"><span class="cm">/// The item whose `key` is smallest, or null for no items; of equal keys, the first.</span></span>
+<span id="src-iter-loft-L518"><span class="kw">pub</span> <span class="kw">fn</span> min_by&lt;<span class="en">T</span>, <span class="en">K</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, key: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">K</span>) -&gt; <span class="en">T</span>? {</span>
+<span id="src-iter-loft-L519">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L520">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L521">    best = first;</span>
+<span id="src-iter-loft-L522">    best_key = <span class="fn-call">key</span>(first);</span>
+<span id="src-iter-loft-L523">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L524">    <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L525">      k = <span class="fn-call">key</span>(x);</span>
+<span id="src-iter-loft-L526">      <span class="kw">if</span> k &lt; best_key {</span>
+<span id="src-iter-loft-L527">        best = x;</span>
+<span id="src-iter-loft-L528">        best_key = k;</span>
+<span id="src-iter-loft-L529">      }</span>
+<span id="src-iter-loft-L530">    }</span>
+<span id="src-iter-loft-L531">    <span class="kw">return</span> best;</span>
+<span id="src-iter-loft-L532">  }</span>
+<span id="src-iter-loft-L533">  <span class="kw">null</span></span>
+<span id="src-iter-loft-L534">}</span>
+<span id="src-iter-loft-L535"></span>
+<span id="src-iter-loft-L536"><span class="cm">/// The item whose `key` is largest, or null for no items; of equal keys, the first.</span></span>
+<span id="src-iter-loft-L537"><span class="kw">pub</span> <span class="kw">fn</span> max_by&lt;<span class="en">T</span>, <span class="en">K</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, key: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">K</span>) -&gt; <span class="en">T</span>? {</span>
+<span id="src-iter-loft-L538">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L539">  <span class="kw">for</span> first <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L540">    best = first;</span>
+<span id="src-iter-loft-L541">    best_key = <span class="fn-call">key</span>(first);</span>
+<span id="src-iter-loft-L542">    #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L543">    <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L544">      k = <span class="fn-call">key</span>(x);</span>
+<span id="src-iter-loft-L545">      <span class="kw">if</span> k &gt; best_key {</span>
+<span id="src-iter-loft-L546">        best = x;</span>
+<span id="src-iter-loft-L547">        best_key = k;</span>
+<span id="src-iter-loft-L548">      }</span>
+<span id="src-iter-loft-L549">    }</span>
+<span id="src-iter-loft-L550">    <span class="kw">return</span> best;</span>
+<span id="src-iter-loft-L551">  }</span>
+<span id="src-iter-loft-L552">  <span class="kw">null</span></span>
+<span id="src-iter-loft-L553">}</span>
+<span id="src-iter-loft-L554"></span>
+<span id="src-iter-loft-L555"><span class="cm">/// `init` plus every item: `prices.lazy().total(0.0)`.  `init` is the answer for no items,</span></span>
+<span id="src-iter-loft-L556"><span class="cm">/// and names the type of the sum.</span></span>
+<span id="src-iter-loft-L557"><span class="kw">pub</span> <span class="kw">fn</span> total&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Addable</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, init: <span class="en">T</span>) -&gt; <span class="en">T</span> {</span>
+<span id="src-iter-loft-L558">  acc = init;</span>
+<span id="src-iter-loft-L559">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L560">  <span class="kw">for</span> x <span class="kw">in</span> self { acc = acc + x; }</span>
+<span id="src-iter-loft-L561">  acc</span>
+<span id="src-iter-loft-L562">}</span>
+<span id="src-iter-loft-L563"></span>
+<span id="src-iter-loft-L564"><span class="cm">/// The items as one text with `sep` between each two, each written as `"{item}"` writes</span></span>
+<span id="src-iter-loft-L565"><span class="cm">/// it.</span></span>
+<span id="src-iter-loft-L566"><span class="kw">pub</span> <span class="kw">fn</span> joined&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, sep: <span class="ty"><a href="stdlib-types.html">text</a></span> = <span class="st">", "</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-iter-loft-L567">  out = <span class="st">""</span>;</span>
+<span id="src-iter-loft-L568">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L569">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L570">    <span class="kw">if</span> x#count &gt; <span class="nm">0</span> { out += sep; }</span>
+<span id="src-iter-loft-L571">    out += <span class="st">"{x}"</span>;</span>
+<span id="src-iter-loft-L572">  }</span>
+<span id="src-iter-loft-L573">  out</span>
+<span id="src-iter-loft-L574">}</span>
+<span id="src-iter-loft-L575"></span>
+<span id="src-iter-loft-L576"><span class="cm">/// The items `test` accepts and the items it refuses, each in the order they came.</span></span>
+<span id="src-iter-loft-L577"><span class="kw">pub</span> <span class="kw">fn</span> partition&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, test: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; (<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;) {</span>
+<span id="src-iter-loft-L578">  yes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt; = [];</span>
+<span id="src-iter-loft-L579">  no: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt; = [];</span>
+<span id="src-iter-loft-L580">  #ends <span class="st">"self ends"</span></span>
+<span id="src-iter-loft-L581">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L582">    <span class="kw">if</span> <span class="fn-call">test</span>(x) { yes += [x]; } <span class="kw">else</span> { no += [x]; }</span>
+<span id="src-iter-loft-L583">  }</span>
+<span id="src-iter-loft-L584">  (yes, no)</span>
+<span id="src-iter-loft-L585">}</span>
+<span id="src-iter-loft-L586"></span>
+<span id="src-iter-loft-L587"><span class="cm">// ---- the arrangements of a vector ------------------------------------------------------------</span></span>
+<span id="src-iter-loft-L588"></span>
+<span id="src-iter-loft-L589"><span class="cm">/// Every pair of an item of `self` with an item of `other`, `self` varying slowest:</span></span>
+<span id="src-iter-loft-L590"><span class="cm">/// `[1, 2].product(["a", "b"])` is `(1, a)`, `(1, b)`, `(2, a)`, `(2, b)`.</span></span>
+<span id="src-iter-loft-L591"><span class="kw">pub</span> <span class="kw">fn</span> product&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, other: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">U</span>&gt;) -&gt; iterator&lt;(<span class="en">T</span>, <span class="en">U</span>)&gt; {</span>
+<span id="src-iter-loft-L592">  <span class="kw">for</span> x <span class="kw">in</span> self {</span>
+<span id="src-iter-loft-L593">    <span class="kw">for</span> y <span class="kw">in</span> other { <span class="fn-call">yield</span> (x, y); }</span>
+<span id="src-iter-loft-L594">  }</span>
+<span id="src-iter-loft-L595">}</span>
+<span id="src-iter-loft-L596"></span>
+<span id="src-iter-loft-L597"><span class="cm">/// Every way to pick `r` items of `self` keeping their order, each as a vector, in the</span></span>
+<span id="src-iter-loft-L598"><span class="cm">/// order of the positions picked: `["a", "b", "c"].combinations(2)` is `[a, b]`, `[a, c]`,</span></span>
+<span id="src-iter-loft-L599"><span class="cm">/// `[b, c]`.  Items are told apart by position, not by value.  An `r` above the length, or</span></span>
+<span id="src-iter-loft-L600"><span class="cm">/// below 0, gives nothing; an `r` of 0 gives the one empty pick.</span></span>
+<span id="src-iter-loft-L601"><span class="kw">pub</span> <span class="kw">fn</span> combinations&lt;<span class="en">T</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt; {</span>
+<span id="src-iter-loft-L602">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(self);</span>
+<span id="src-iter-loft-L603">  <span class="kw">if</span> r &gt;= <span class="nm">0</span> <span class="kw">and</span> r &lt;= n {</span>
+<span id="src-iter-loft-L604">    idx = [<span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>r { i }];</span>
+<span id="src-iter-loft-L605">    done = <span class="kw">false</span>;</span>
+<span id="src-iter-loft-L606">    #ends <span class="st">"the last combination was given"</span></span>
+<span id="src-iter-loft-L607">    while !done {</span>
+<span id="src-iter-loft-L608">      yield [<span class="kw">for</span> i <span class="kw">in</span> idx { self[i]! }];</span>
+<span id="src-iter-loft-L609">      k = r - <span class="nm">1</span>;</span>
+<span id="src-iter-loft-L610">      #decreases k + <span class="nm">1</span></span>
+<span id="src-iter-loft-L611">      while k &gt;= <span class="nm">0</span> <span class="kw">and</span> idx[k]! == k + n - r { k -= <span class="nm">1</span>; }</span>
+<span id="src-iter-loft-L612">      <span class="kw">if</span> k &lt; <span class="nm">0</span> {</span>
+<span id="src-iter-loft-L613">        done = <span class="kw">true</span>;</span>
+<span id="src-iter-loft-L614">      } <span class="kw">else</span> {</span>
+<span id="src-iter-loft-L615">        idx[k] = idx[k]! + <span class="nm">1</span>;</span>
+<span id="src-iter-loft-L616">        <span class="kw">for</span> j <span class="kw">in</span> k + <span class="nm">1..</span>r { idx[j] = idx[j - <span class="nm">1</span>]! + <span class="nm">1</span>; }</span>
+<span id="src-iter-loft-L617">      }</span>
+<span id="src-iter-loft-L618">    }</span>
+<span id="src-iter-loft-L619">  }</span>
+<span id="src-iter-loft-L620">}</span>
+<span id="src-iter-loft-L621"></span>
+<span id="src-iter-loft-L622"><span class="cm">/// Every way to pick `r` items of `self` in non-decreasing position, an item allowed more</span></span>
+<span id="src-iter-loft-L623"><span class="cm">/// than once: `["a", "b"].combinations_with_repeats(2)` is `[a, a]`, `[a, b]`, `[b, b]`.</span></span>
+<span id="src-iter-loft-L624"><span class="cm">/// A negative `r`, or an empty `self` with `r` above 0, gives nothing.</span></span>
+<span id="src-iter-loft-L625"><span class="kw">pub</span> <span class="kw">fn</span> combinations_with_repeats&lt;<span class="en">T</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt; {</span>
+<span id="src-iter-loft-L626">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(self);</span>
+<span id="src-iter-loft-L627">  <span class="kw">if</span> r == <span class="nm">0</span> <span class="kw">or</span> (r &gt; <span class="nm">0</span> <span class="kw">and</span> n &gt; <span class="nm">0</span>) {</span>
+<span id="src-iter-loft-L628">    idx = [<span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>r { <span class="nm">0</span> }];</span>
+<span id="src-iter-loft-L629">    done = <span class="kw">false</span>;</span>
+<span id="src-iter-loft-L630">    #ends <span class="st">"the last combination was given"</span></span>
+<span id="src-iter-loft-L631">    while !done {</span>
+<span id="src-iter-loft-L632">      yield [<span class="kw">for</span> i <span class="kw">in</span> idx { self[i]! }];</span>
+<span id="src-iter-loft-L633">      k = r - <span class="nm">1</span>;</span>
+<span id="src-iter-loft-L634">      #decreases k + <span class="nm">1</span></span>
+<span id="src-iter-loft-L635">      while k &gt;= <span class="nm">0</span> <span class="kw">and</span> idx[k]! == n - <span class="nm">1</span> { k -= <span class="nm">1</span>; }</span>
+<span id="src-iter-loft-L636">      <span class="kw">if</span> k &lt; <span class="nm">0</span> {</span>
+<span id="src-iter-loft-L637">        done = <span class="kw">true</span>;</span>
+<span id="src-iter-loft-L638">      } <span class="kw">else</span> {</span>
+<span id="src-iter-loft-L639">        v = idx[k]! + <span class="nm">1</span>;</span>
+<span id="src-iter-loft-L640">        <span class="kw">for</span> j <span class="kw">in</span> k..r { idx[j] = v; }</span>
+<span id="src-iter-loft-L641">      }</span>
+<span id="src-iter-loft-L642">    }</span>
+<span id="src-iter-loft-L643">  }</span>
+<span id="src-iter-loft-L644">}</span>
+<span id="src-iter-loft-L645"></span>
+<span id="src-iter-loft-L646"><span class="cm">/// Every ordering of `r` items of `self`, each as a vector, in the order of the positions</span></span>
+<span id="src-iter-loft-L647"><span class="cm">/// used: `[1, 2, 3].permutations(2)` is `[1, 2]`, `[1, 3]`, `[2, 1]`, `[2, 3]`, `[3, 1]`,</span></span>
+<span id="src-iter-loft-L648"><span class="cm">/// `[3, 2]`.  Without `r` every item is ordered: `n!` vectors for `n` items.  Items are</span></span>
+<span id="src-iter-loft-L649"><span class="cm">/// told apart by position, not by value.  An `r` above the length, or below 0, gives</span></span>
+<span id="src-iter-loft-L650"><span class="cm">/// nothing.</span></span>
+<span id="src-iter-loft-L651"><span class="kw">pub</span> <span class="kw">fn</span> permutations&lt;<span class="en">T</span>&gt;(self: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>? = <span class="kw">null</span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt; {</span>
+<span id="src-iter-loft-L652">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(self);</span>
+<span id="src-iter-loft-L653">  size = r ?? n;</span>
+<span id="src-iter-loft-L654">  <span class="kw">if</span> size &gt;= <span class="nm">0</span> <span class="kw">and</span> size &lt;= n {</span>
+<span id="src-iter-loft-L655">    used = [<span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n { <span class="kw">false</span> }];</span>
+<span id="src-iter-loft-L656">    pick: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-iter-loft-L657">    yield from <span class="fn-call">arrange</span>(self, size, used, pick);</span>
+<span id="src-iter-loft-L658">  }</span>
+<span id="src-iter-loft-L659">}</span>
+<span id="src-iter-loft-L660"></span>
+<span id="src-iter-loft-L661"><span class="cm">// The orderings that start with the positions in `pick`, depth first: each free position in</span></span>
+<span id="src-iter-loft-L662"><span class="cm">// turn is added, the rest arranged, and the position freed again.</span></span>
+<span id="src-iter-loft-L663"><span class="kw">fn</span> arrange&lt;<span class="en">T</span>&gt;(</span>
+<span id="src-iter-loft-L664">  items: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;,</span>
+<span id="src-iter-loft-L665">  size: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-iter-loft-L666">  used: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">boolean</a></span>&gt;,</span>
+<span id="src-iter-loft-L667">  pick: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;</span>
+<span id="src-iter-loft-L668">) -&gt; iterator&lt;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;&gt; {</span>
+<span id="src-iter-loft-L669">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(pick) == size {</span>
+<span id="src-iter-loft-L670">    yield [<span class="kw">for</span> i <span class="kw">in</span> pick { items[i]! }];</span>
+<span id="src-iter-loft-L671">  } <span class="kw">else</span> {</span>
+<span id="src-iter-loft-L672">    <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(items) {</span>
+<span id="src-iter-loft-L673">      <span class="kw">if</span> used[i]! { <span class="kw">continue</span>; }</span>
+<span id="src-iter-loft-L674">      used[i] = <span class="kw">true</span>;</span>
+<span id="src-iter-loft-L675">      pick += [i];</span>
+<span id="src-iter-loft-L676">      #ends <span class="st">"one position fewer is free"</span></span>
+<span id="src-iter-loft-L677">      <span class="kw">for</span> p <span class="kw">in</span> <span class="fn-call">arrange</span>(items, size, used, pick) { yield p; }</span>
+<span id="src-iter-loft-L678">      pick.<span class="fn-call">remove</span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(pick) - <span class="nm">1</span>);</span>
+<span id="src-iter-loft-L679">      used[i] = <span class="kw">false</span>;</span>
+<span id="src-iter-loft-L680">    }</span>
+<span id="src-iter-loft-L681">  }</span>
+<span id="src-iter-loft-L682">}</span>
+</code></pre>
+<h2 id="tests-adapters-loft">tests/adapters.loft</h2>
+<pre class="src"><code><span id="tests-adapters-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="tests-adapters-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="tests-adapters-loft-L3"><span class="cm">//</span></span>
+<span id="tests-adapters-loft-L4"><span class="cm">// The adapters: each takes a cursor and gives another one.  Every expected value by hand.</span></span>
+<span id="tests-adapters-loft-L5"></span>
+<span id="tests-adapters-loft-L6"><span class="kw">fn</span> <span class="fn-call">up</span>(a: <span class="ty"><a href="stdlib-types.html">integer</a></span>, b: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; { <span class="kw">for</span> i <span class="kw">in</span> a..b { yield i; } }</span>
+<span id="tests-adapters-loft-L7"></span>
+<span id="tests-adapters-loft-L8">#test</span>
+<span id="tests-adapters-loft-L9"><span class="kw">fn</span> <span class="fn-call">test_lazy_map_and_lazy_filter</span>() {</span>
+<span id="tests-adapters-loft-L10">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">lazy_map</span>(|x| { x * x }).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">4</span>, <span class="nm">9</span>, <span class="nm">16</span>], <span class="st">"squares"</span>);</span>
+<span id="tests-adapters-loft-L11">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">9</span>).<span class="fn-call">lazy_filter</span>(|x| { x % <span class="nm">2</span> == <span class="nm">0</span> }).<span class="fn-call">to_vector</span>() == [<span class="nm">2</span>, <span class="nm">4</span>, <span class="nm">6</span>, <span class="nm">8</span>], <span class="st">"even"</span>);</span>
+<span id="tests-adapters-loft-L12">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">9</span>).<span class="fn-call">reject</span>(|x| { x % <span class="nm">2</span> == <span class="nm">0</span> }).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">3</span>, <span class="nm">5</span>, <span class="nm">7</span>], <span class="st">"not even"</span>);</span>
+<span id="tests-adapters-loft-L13">  texts = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">lazy_map</span>(|x| { <span class="st">"n{x}"</span> }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L14">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(texts == [<span class="st">"n1"</span>, <span class="st">"n2"</span>, <span class="st">"n3"</span>], <span class="st">"to another type: {texts}"</span>);</span>
+<span id="tests-adapters-loft-L15">}</span>
+<span id="tests-adapters-loft-L16"></span>
+<span id="tests-adapters-loft-L17">#test</span>
+<span id="tests-adapters-loft-L18"><span class="kw">fn</span> <span class="fn-call">test_filter_map_leaves_out_what_answers_null</span>() {</span>
+<span id="tests-adapters-loft-L19">  words = [<span class="st">"4"</span>, <span class="st">"x"</span>, <span class="st">"15"</span>, <span class="st">""</span>, <span class="st">"7"</span>];</span>
+<span id="tests-adapters-loft-L20">  nums = words.<span class="fn-call">lazy</span>().<span class="fn-call">filter_map</span>(|w| { w <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>? }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L21">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nums == [<span class="nm">4</span>, <span class="nm">15</span>, <span class="nm">7</span>], <span class="st">"the texts that are numbers: {nums}"</span>);</span>
+<span id="tests-adapters-loft-L22">  big = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">7</span>).<span class="fn-call">filter_map</span>(|n| { <span class="kw">if</span> n &gt; <span class="nm">3</span> { n * <span class="nm">10</span> } <span class="kw">else</span> { <span class="kw">null</span> } }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L23">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(big == [<span class="nm">40</span>, <span class="nm">50</span>, <span class="nm">60</span>], <span class="st">"a map and a filter in one: {big}"</span>);</span>
+<span id="tests-adapters-loft-L24">}</span>
+<span id="tests-adapters-loft-L25"></span>
+<span id="tests-adapters-loft-L26">#test</span>
+<span id="tests-adapters-loft-L27"><span class="kw">fn</span> <span class="fn-call">test_enumerate_numbers_from_its_start</span>() {</span>
+<span id="tests-adapters-loft-L28">  letters = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>];</span>
+<span id="tests-adapters-loft-L29">  s = letters.<span class="fn-call">lazy</span>().<span class="fn-call">enumerate</span>().<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">","</span>);</span>
+<span id="tests-adapters-loft-L30">  t = letters.<span class="fn-call">lazy</span>().<span class="fn-call">enumerate</span>(<span class="nm">1</span>).<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">","</span>);</span>
+<span id="tests-adapters-loft-L31">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"0a,1b,2c"</span> <span class="kw">and</span> t == <span class="st">"1a,2b,3c"</span>, <span class="st">"s {s} t {t}"</span>);</span>
+<span id="tests-adapters-loft-L32">}</span>
+<span id="tests-adapters-loft-L33"></span>
+<span id="tests-adapters-loft-L34">#test</span>
+<span id="tests-adapters-loft-L35"><span class="kw">fn</span> <span class="fn-call">test_take_and_skip</span>() {</span>
+<span id="tests-adapters-loft-L36">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">100</span>).<span class="fn-call">take</span>(<span class="nm">3</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>], <span class="st">"the first three"</span>);</span>
+<span id="tests-adapters-loft-L37">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">3</span>).<span class="fn-call">take</span>(<span class="nm">9</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>], <span class="st">"all there are"</span>);</span>
+<span id="tests-adapters-loft-L38">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">9</span>).<span class="fn-call">take</span>(<span class="nm">0</span>).<span class="fn-call">count</span>() == <span class="nm">0</span> <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">9</span>).<span class="fn-call">take</span>(-<span class="nm">1</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"none"</span>);</span>
+<span id="tests-adapters-loft-L39">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">7</span>).<span class="fn-call">skip</span>(<span class="nm">4</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">5</span>, <span class="nm">6</span>], <span class="st">"after four"</span>);</span>
+<span id="tests-adapters-loft-L40">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">skip</span>(<span class="nm">0</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">skip</span>(<span class="nm">99</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"edges"</span>);</span>
+<span id="tests-adapters-loft-L41">}</span>
+<span id="tests-adapters-loft-L42"></span>
+<span id="tests-adapters-loft-L43">#test</span>
+<span id="tests-adapters-loft-L44"><span class="kw">fn</span> <span class="fn-call">test_take_while_and_skip_while</span>() {</span>
+<span id="tests-adapters-loft-L45">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">9</span>).<span class="fn-call">take_while</span>(|n| { n &lt; <span class="nm">4</span> }).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>], <span class="st">"up to the first refusal"</span>);</span>
+<span id="tests-adapters-loft-L46">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">take_while</span>(|n| { n &lt; <span class="nm">99</span> }).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>], <span class="st">"none refused"</span>);</span>
+<span id="tests-adapters-loft-L47">  v = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">5</span>, <span class="nm">1</span>, <span class="nm">7</span>];</span>
+<span id="tests-adapters-loft-L48">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">lazy</span>().<span class="fn-call">skip_while</span>(|n| { n &lt; <span class="nm">4</span> }).<span class="fn-call">to_vector</span>() == [<span class="nm">5</span>, <span class="nm">1</span>, <span class="nm">7</span>], <span class="st">"the later 1 is kept"</span>);</span>
+<span id="tests-adapters-loft-L49">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">lazy</span>().<span class="fn-call">skip_while</span>(|n| { n &lt; <span class="nm">99</span> }).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"every item dropped"</span>);</span>
+<span id="tests-adapters-loft-L50">}</span>
+<span id="tests-adapters-loft-L51"></span>
+<span id="tests-adapters-loft-L52">#test</span>
+<span id="tests-adapters-loft-L53"><span class="kw">fn</span> <span class="fn-call">test_step_by</span>() {</span>
+<span id="tests-adapters-loft-L54">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">0</span>, <span class="nm">10</span>).<span class="fn-call">step_by</span>(<span class="nm">3</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">0</span>, <span class="nm">3</span>, <span class="nm">6</span>, <span class="nm">9</span>], <span class="st">"every third"</span>);</span>
+<span id="tests-adapters-loft-L55">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">0</span>, <span class="nm">4</span>).<span class="fn-call">step_by</span>(<span class="nm">1</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">0</span>, <span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>], <span class="st">"every item"</span>);</span>
+<span id="tests-adapters-loft-L56">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">0</span>, <span class="nm">4</span>).<span class="fn-call">step_by</span>(<span class="nm">0</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">0</span>, <span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>], <span class="st">"a step below 1 is 1"</span>);</span>
+<span id="tests-adapters-loft-L57">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">0</span>, <span class="nm">3</span>).<span class="fn-call">step_by</span>(<span class="nm">9</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">0</span>], <span class="st">"the first alone"</span>);</span>
+<span id="tests-adapters-loft-L58">}</span>
+<span id="tests-adapters-loft-L59"></span>
+<span id="tests-adapters-loft-L60">#test</span>
+<span id="tests-adapters-loft-L61"><span class="kw">fn</span> <span class="fn-call">test_chain_and_interleave</span>() {</span>
+<span id="tests-adapters-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">3</span>).<span class="fn-call">chain</span>(<span class="fn-call">up</span>(<span class="nm">7</span>, <span class="nm">9</span>)).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">7</span>, <span class="nm">8</span>], <span class="st">"one after the other"</span>);</span>
+<span id="tests-adapters-loft-L63">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">chain</span>(<span class="fn-call">up</span>(<span class="nm">7</span>, <span class="nm">9</span>)).<span class="fn-call">to_vector</span>() == [<span class="nm">7</span>, <span class="nm">8</span>], <span class="st">"an empty first side"</span>);</span>
+<span id="tests-adapters-loft-L64">  mixed = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">interleave</span>(<span class="fn-call">up</span>(<span class="nm">10</span>, <span class="nm">15</span>)).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L65">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mixed == [<span class="nm">1</span>, <span class="nm">10</span>, <span class="nm">2</span>, <span class="nm">11</span>, <span class="nm">3</span>, <span class="nm">12</span>, <span class="nm">13</span>, <span class="nm">14</span>], <span class="st">"in turn, then the rest: {mixed}"</span>);</span>
+<span id="tests-adapters-loft-L66">}</span>
+<span id="tests-adapters-loft-L67"></span>
+<span id="tests-adapters-loft-L68">#test</span>
+<span id="tests-adapters-loft-L69"><span class="kw">fn</span> <span class="fn-call">test_zip_stops_with_the_shorter_side</span>() {</span>
+<span id="tests-adapters-loft-L70">  letters = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>, <span class="st">"d"</span>];</span>
+<span id="tests-adapters-loft-L71">  s = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">zip</span>(letters.<span class="fn-call">lazy</span>()).<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">","</span>);</span>
+<span id="tests-adapters-loft-L72">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"1a,2b,3c"</span>, <span class="st">"three pairs: {s}"</span>);</span>
+<span id="tests-adapters-loft-L73">  numbered = letters.<span class="fn-call">lazy</span>().<span class="fn-call">zip</span>(iter::<span class="fn-call">count_from</span>(<span class="nm">1</span>)).<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">","</span>);</span>
+<span id="tests-adapters-loft-L74">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(numbered == <span class="st">"a1,b2,c3,d4"</span>, <span class="st">"against a side without end: {numbered}"</span>);</span>
+<span id="tests-adapters-loft-L75">}</span>
+<span id="tests-adapters-loft-L76"></span>
+<span id="tests-adapters-loft-L77">#test</span>
+<span id="tests-adapters-loft-L78"><span class="kw">fn</span> <span class="fn-call">test_zip_longest_fills_the_side_that_ends</span>() {</span>
+<span id="tests-adapters-loft-L79">  short = [<span class="st">"x"</span>, <span class="st">"y"</span>];</span>
+<span id="tests-adapters-loft-L80">  s = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">zip_longest</span>(short.<span class="fn-call">lazy</span>(), <span class="nm">0</span>, <span class="st">"-"</span>).<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">","</span>);</span>
+<span id="tests-adapters-loft-L81">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"1x,2y,3-,4-"</span>, <span class="st">"the right side filled: {s}"</span>);</span>
+<span id="tests-adapters-loft-L82">  t = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">2</span>).<span class="fn-call">zip_longest</span>(short.<span class="fn-call">lazy</span>(), <span class="nm">0</span>, <span class="st">"-"</span>).<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">","</span>);</span>
+<span id="tests-adapters-loft-L83">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t == <span class="st">"1x,0y"</span>, <span class="st">"the left side filled: {t}"</span>);</span>
+<span id="tests-adapters-loft-L84">  long = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>];</span>
+<span id="tests-adapters-loft-L85">  u = long.<span class="fn-call">lazy</span>().<span class="fn-call">zip_longest</span>(short.<span class="fn-call">lazy</span>(), <span class="st">"?"</span>, <span class="st">"!"</span>).<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">","</span>);</span>
+<span id="tests-adapters-loft-L86">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(u == <span class="st">"ax,by,c!"</span>, <span class="st">"texts on both sides: {u}"</span>);</span>
+<span id="tests-adapters-loft-L87">}</span>
+<span id="tests-adapters-loft-L88"></span>
+<span id="tests-adapters-loft-L89">#test</span>
+<span id="tests-adapters-loft-L90"><span class="kw">fn</span> <span class="fn-call">test_intersperse_and_cycle</span>() {</span>
+<span id="tests-adapters-loft-L91">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">intersperse</span>(<span class="nm">0</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">0</span>, <span class="nm">2</span>, <span class="nm">0</span>, <span class="nm">3</span>], <span class="st">"between each two"</span>);</span>
+<span id="tests-adapters-loft-L92">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">2</span>).<span class="fn-call">intersperse</span>(<span class="nm">0</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>] <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">intersperse</span>(<span class="nm">0</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"edges"</span>);</span>
+<span id="tests-adapters-loft-L93">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">cycle</span>().<span class="fn-call">take</span>(<span class="nm">7</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>, <span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>, <span class="nm">1</span>], <span class="st">"again and again"</span>);</span>
+<span id="tests-adapters-loft-L94">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">cycle</span>().<span class="fn-call">take</span>(<span class="nm">3</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"nothing to repeat"</span>);</span>
+<span id="tests-adapters-loft-L95">  path = [<span class="st">"usr"</span>, <span class="st">"lib"</span>, <span class="st">"loft"</span>];</span>
+<span id="tests-adapters-loft-L96">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(path.<span class="fn-call">lazy</span>().<span class="fn-call">intersperse</span>(<span class="st">"/"</span>).<span class="fn-call">joined</span>(<span class="st">""</span>) == <span class="st">"usr/lib/loft"</span>, <span class="st">"a text between texts"</span>);</span>
+<span id="tests-adapters-loft-L97">}</span>
+<span id="tests-adapters-loft-L98"></span>
+<span id="tests-adapters-loft-L99">#test</span>
+<span id="tests-adapters-loft-L100"><span class="kw">fn</span> <span class="fn-call">test_pairwise_windows_and_chunks</span>() {</span>
+<span id="tests-adapters-loft-L101">  s = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">pairwise</span>().<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">","</span>);</span>
+<span id="tests-adapters-loft-L102">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"12,23,34"</span> <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">2</span>).<span class="fn-call">pairwise</span>().<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"neighbours: {s}"</span>);</span>
+<span id="tests-adapters-loft-L103">  w = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">6</span>).<span class="fn-call">windows</span>(<span class="nm">3</span>).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L104">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{w}"</span> == <span class="st">"[[1,2,3],[2,3,4],[3,4,5]]"</span>, <span class="st">"each window a vector of its own: {w}"</span>);</span>
+<span id="tests-adapters-loft-L105">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">3</span>).<span class="fn-call">windows</span>(<span class="nm">3</span>).<span class="fn-call">count</span>() == <span class="nm">0</span> <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">6</span>).<span class="fn-call">windows</span>(<span class="nm">0</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"too few, or no size"</span>);</span>
+<span id="tests-adapters-loft-L106">  c = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">8</span>).<span class="fn-call">chunks</span>(<span class="nm">3</span>).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L107">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{c}"</span> == <span class="st">"[[1,2,3],[4,5,6],[7]]"</span>, <span class="st">"the last one shorter: {c}"</span>);</span>
+<span id="tests-adapters-loft-L108">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">7</span>).<span class="fn-call">chunks</span>(<span class="nm">3</span>).<span class="fn-call">count</span>() == <span class="nm">2</span> <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">7</span>).<span class="fn-call">chunks</span>(<span class="nm">0</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"an exact fit, no size"</span>);</span>
+<span id="tests-adapters-loft-L109">}</span>
+<span id="tests-adapters-loft-L110"></span>
+<span id="tests-adapters-loft-L111">#test</span>
+<span id="tests-adapters-loft-L112"><span class="kw">fn</span> <span class="fn-call">test_group_runs_groups_neighbours</span>() {</span>
+<span id="tests-adapters-loft-L113">  v = [<span class="st">"apple"</span>, <span class="st">"avocado"</span>, <span class="st">"banana"</span>, <span class="st">"blueberry"</span>, <span class="st">"cherry"</span>, <span class="st">"apricot"</span>];</span>
+<span id="tests-adapters-loft-L114">  s = v.<span class="fn-call">lazy</span>().<span class="fn-call">group_runs</span>(|w| { w[<span class="nm">0..1</span>] }).<span class="fn-call">lazy_map</span>(|g| { <span class="st">"{g.0}:{len(g.1)}"</span> }).<span class="fn-call">joined</span>(<span class="st">" "</span>);</span>
+<span id="tests-adapters-loft-L115">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"a:2 b:2 c:1 a:1"</span>, <span class="st">"the later a is a run of its own: {s}"</span>);</span>
+<span id="tests-adapters-loft-L116">  runs = [<span class="nm">1</span>, <span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>, <span class="nm">3</span>, <span class="nm">3</span>].<span class="fn-call">lazy</span>().<span class="fn-call">group_runs</span>(|n| { n }).<span class="fn-call">lazy_map</span>(|g| { <span class="bi"><a href="stdlib-text.html">len</a></span>(g.<span class="nm">1</span>) }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L117">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(runs == [<span class="nm">2</span>, <span class="nm">1</span>, <span class="nm">3</span>], <span class="st">"run lengths: {runs}"</span>);</span>
+<span id="tests-adapters-loft-L118">}</span>
+<span id="tests-adapters-loft-L119"></span>
+<span id="tests-adapters-loft-L120">#test</span>
+<span id="tests-adapters-loft-L121"><span class="kw">fn</span> <span class="fn-call">test_running_gives_each_step_of_a_reduce</span>() {</span>
+<span id="tests-adapters-loft-L122">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">6</span>).<span class="fn-call">running</span>(|a, b| { a + b }).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">3</span>, <span class="nm">6</span>, <span class="nm">10</span>, <span class="nm">15</span>], <span class="st">"running sum"</span>);</span>
+<span id="tests-adapters-loft-L123">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">running</span>(|a, b| { a + b }).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"nothing for no items"</span>);</span>
+<span id="tests-adapters-loft-L124">  peak = [<span class="nm">3</span>, <span class="nm">1</span>, <span class="nm">4</span>, <span class="nm">1</span>, <span class="nm">5</span>].<span class="fn-call">lazy</span>().<span class="fn-call">running</span>(|a, b| { <span class="kw">if</span> b &gt; a { b } <span class="kw">else</span> { a } }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L125">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(peak == [<span class="nm">3</span>, <span class="nm">3</span>, <span class="nm">4</span>, <span class="nm">4</span>, <span class="nm">5</span>], <span class="st">"running maximum: {peak}"</span>);</span>
+<span id="tests-adapters-loft-L126">  words = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>];</span>
+<span id="tests-adapters-loft-L127">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(words.<span class="fn-call">lazy</span>().<span class="fn-call">running</span>(|a, b| { <span class="st">"{a}{b}"</span> }).<span class="fn-call">to_vector</span>() == [<span class="st">"a"</span>, <span class="st">"ab"</span>, <span class="st">"abc"</span>], <span class="st">"texts"</span>);</span>
+<span id="tests-adapters-loft-L128">}</span>
+<span id="tests-adapters-loft-L129"></span>
+<span id="tests-adapters-loft-L130">#test</span>
+<span id="tests-adapters-loft-L131"><span class="kw">fn</span> <span class="fn-call">test_scan_builds_another_type_from_a_start</span>() {</span>
+<span id="tests-adapters-loft-L132">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">scan</span>(<span class="nm">10</span>, |acc, x| { acc + x }).<span class="fn-call">to_vector</span>() == [<span class="nm">11</span>, <span class="nm">13</span>, <span class="nm">16</span>], <span class="st">"from 10"</span>);</span>
+<span id="tests-adapters-loft-L133">  grown = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">scan</span>(<span class="st">""</span>, |acc, x| { <span class="st">"{acc}{x}"</span> }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L134">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(grown == [<span class="st">"1"</span>, <span class="st">"12"</span>, <span class="st">"123"</span>], <span class="st">"to a text, from an empty one: {grown}"</span>);</span>
+<span id="tests-adapters-loft-L135">  prefix = <span class="st">"n{0}"</span>;</span>
+<span id="tests-adapters-loft-L136">  lines = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">3</span>).<span class="fn-call">scan</span>(prefix, |acc, x| { <span class="st">"{acc}.{x}"</span> }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L137">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(lines == [<span class="st">"n0.1"</span>, <span class="st">"n0.1.2"</span>], <span class="st">"from a text built at run time: {lines}"</span>);</span>
+<span id="tests-adapters-loft-L138">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">scan</span>(<span class="nm">5</span>, |acc, x| { acc + x }).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"nothing for no items"</span>);</span>
+<span id="tests-adapters-loft-L139">}</span>
+<span id="tests-adapters-loft-L140"></span>
+<span id="tests-adapters-loft-L141">#test</span>
+<span id="tests-adapters-loft-L142"><span class="kw">fn</span> <span class="fn-call">test_dedup_and_unique</span>() {</span>
+<span id="tests-adapters-loft-L143">  v = [<span class="nm">1</span>, <span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">2</span>, <span class="nm">2</span>, <span class="nm">1</span>, <span class="nm">3</span>, <span class="nm">3</span>];</span>
+<span id="tests-adapters-loft-L144">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">lazy</span>().<span class="fn-call">dedup</span>().<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">1</span>, <span class="nm">3</span>], <span class="st">"runs reduced to their first"</span>);</span>
+<span id="tests-adapters-loft-L145">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">lazy</span>().<span class="fn-call">unique</span>().<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>], <span class="st">"each different item once"</span>);</span>
+<span id="tests-adapters-loft-L146">  words = [<span class="st">"b"</span>, <span class="st">"a"</span>, <span class="st">"b"</span>];</span>
+<span id="tests-adapters-loft-L147">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(words.<span class="fn-call">lazy</span>().<span class="fn-call">unique</span>().<span class="fn-call">to_vector</span>() == [<span class="st">"b"</span>, <span class="st">"a"</span>], <span class="st">"in order of first appearance"</span>);</span>
+<span id="tests-adapters-loft-L148">}</span>
+<span id="tests-adapters-loft-L149"></span>
+<span id="tests-adapters-loft-L150">#test</span>
+<span id="tests-adapters-loft-L151"><span class="kw">fn</span> <span class="fn-call">test_flatten_and_flat_map</span>() {</span>
+<span id="tests-adapters-loft-L152">  nested = [[<span class="nm">1</span>, <span class="nm">2</span>], [], [<span class="nm">3</span>]];</span>
+<span id="tests-adapters-loft-L153">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nested.<span class="fn-call">lazy</span>().<span class="fn-call">flatten</span>().<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>], <span class="st">"the items of each in turn"</span>);</span>
+<span id="tests-adapters-loft-L154">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">3</span>).<span class="fn-call">flat_map</span>(|n| { [n, n * <span class="nm">10</span>] }).<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">10</span>, <span class="nm">2</span>, <span class="nm">20</span>], <span class="st">"one in, two out"</span>);</span>
+<span id="tests-adapters-loft-L155">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">3</span>).<span class="fn-call">chunks</span>(<span class="nm">1</span>).<span class="fn-call">flatten</span>().<span class="fn-call">to_vector</span>() == [<span class="nm">1</span>, <span class="nm">2</span>], <span class="st">"chunks and back"</span>);</span>
+<span id="tests-adapters-loft-L156">}</span>
+<span id="tests-adapters-loft-L157"></span>
+<span id="tests-adapters-loft-L158">#test</span>
+<span id="tests-adapters-loft-L159"><span class="kw">fn</span> <span class="fn-call">test_a_long_pipeline_reads_left_to_right</span>() {</span>
+<span id="tests-adapters-loft-L160">  top = iter::<span class="fn-call">count_from</span>(<span class="nm">1</span>)</span>
+<span id="tests-adapters-loft-L161">    .<span class="fn-call">lazy_filter</span>(|n| { n % <span class="nm">3</span> == <span class="nm">0</span> })</span>
+<span id="tests-adapters-loft-L162">    .<span class="fn-call">lazy_map</span>(|n| { n * n })</span>
+<span id="tests-adapters-loft-L163">    .<span class="fn-call">skip</span>(<span class="nm">1</span>)</span>
+<span id="tests-adapters-loft-L164">    .<span class="fn-call">step_by</span>(<span class="nm">2</span>)</span>
+<span id="tests-adapters-loft-L165">    .<span class="fn-call">take</span>(<span class="nm">3</span>)</span>
+<span id="tests-adapters-loft-L166">    .<span class="fn-call">to_vector</span>();</span>
+<span id="tests-adapters-loft-L167">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(top == [<span class="nm">36</span>, <span class="nm">144</span>, <span class="nm">324</span>], <span class="st">"6, 12 and 18 squared: {top}"</span>);</span>
+<span id="tests-adapters-loft-L168">}</span>
+</code></pre>
+<h2 id="tests-answers-loft">tests/answers.loft</h2>
+<pre class="src"><code><span id="tests-answers-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="tests-answers-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="tests-answers-loft-L3"><span class="cm">//</span></span>
+<span id="tests-answers-loft-L4"><span class="cm">// The answers a pipeline ends in: a vector, a yes or no, one item, a count, a sum, a text.</span></span>
+<span id="tests-answers-loft-L5"><span class="cm">// Every expected value by hand.</span></span>
+<span id="tests-answers-loft-L6"></span>
+<span id="tests-answers-loft-L7"><span class="kw">struct</span> <span class="en">User</span> { name: <span class="ty"><a href="stdlib-types.html">text</a></span>, age: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</span>
+<span id="tests-answers-loft-L8"></span>
+<span id="tests-answers-loft-L9"><span class="kw">fn</span> <span class="fn-call">up</span>(a: <span class="ty"><a href="stdlib-types.html">integer</a></span>, b: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; { <span class="kw">for</span> i <span class="kw">in</span> a..b { yield i; } }</span>
+<span id="tests-answers-loft-L10"></span>
+<span id="tests-answers-loft-L11"><span class="kw">fn</span> <span class="fn-call">users</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">User</span>&gt; {</span>
+<span id="tests-answers-loft-L12">  [</span>
+<span id="tests-answers-loft-L13">    <span class="en">User</span> { name: <span class="st">"ann"</span>, age: <span class="nm">9</span> },</span>
+<span id="tests-answers-loft-L14">    <span class="en">User</span> { name: <span class="st">"bob"</span>, age: <span class="nm">41</span> },</span>
+<span id="tests-answers-loft-L15">    <span class="en">User</span> { name: <span class="st">"cy"</span>, age: <span class="nm">30</span> },</span>
+<span id="tests-answers-loft-L16">    <span class="en">User</span> { name: <span class="st">"dee"</span>, age: <span class="nm">41</span> }</span>
+<span id="tests-answers-loft-L17">  ]</span>
+<span id="tests-answers-loft-L18">}</span>
+<span id="tests-answers-loft-L19"></span>
+<span id="tests-answers-loft-L20">#test</span>
+<span id="tests-answers-loft-L21"><span class="kw">fn</span> <span class="fn-call">test_any_stops_at_the_first_item_it_accepts</span>() {</span>
+<span id="tests-answers-loft-L22">  g = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">100</span>);</span>
+<span id="tests-answers-loft-L23">  hit = g.<span class="fn-call">any</span>(|n| { n == <span class="nm">5</span> });</span>
+<span id="tests-answers-loft-L24">  next = g#next ?? -<span class="nm">1</span>;</span>
+<span id="tests-answers-loft-L25">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(hit <span class="kw">and</span> next == <span class="nm">6</span>, <span class="st">"5 was the last item taken: {hit} {next}"</span>);</span>
+<span id="tests-answers-loft-L26">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">any</span>(|n| { n &gt; <span class="nm">9</span> }), <span class="st">"no item accepted"</span>);</span>
+<span id="tests-answers-loft-L27">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">any</span>(|n| { n &gt; <span class="nm">0</span> }), <span class="st">"false for no items"</span>);</span>
+<span id="tests-answers-loft-L28">}</span>
+<span id="tests-answers-loft-L29"></span>
+<span id="tests-answers-loft-L30">#test</span>
+<span id="tests-answers-loft-L31"><span class="kw">fn</span> <span class="fn-call">test_all_and_none</span>() {</span>
+<span id="tests-answers-loft-L32">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">all</span>(|n| { n &lt; <span class="nm">5</span> }), <span class="st">"every item below 5"</span>);</span>
+<span id="tests-answers-loft-L33">  g = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">9</span>);</span>
+<span id="tests-answers-loft-L34">  ok = g.<span class="fn-call">all</span>(|n| { n &lt; <span class="nm">5</span> });</span>
+<span id="tests-answers-loft-L35">  next = g#next ?? -<span class="nm">1</span>;</span>
+<span id="tests-answers-loft-L36">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!ok <span class="kw">and</span> next == <span class="nm">6</span>, <span class="st">"stops at 5, the first refused: {ok} {next}"</span>);</span>
+<span id="tests-answers-loft-L37">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">all</span>(|n| { n &gt; <span class="nm">99</span> }), <span class="st">"true for no items"</span>);</span>
+<span id="tests-answers-loft-L38">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">none</span>(|n| { n &gt; <span class="nm">10</span> }) <span class="kw">and</span> !<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">none</span>(|n| { n == <span class="nm">2</span> }), <span class="st">"none"</span>);</span>
+<span id="tests-answers-loft-L39">}</span>
+<span id="tests-answers-loft-L40"></span>
+<span id="tests-answers-loft-L41">#test</span>
+<span id="tests-answers-loft-L42"><span class="kw">fn</span> <span class="fn-call">test_first_where_is_the_search_that_can_miss</span>() {</span>
+<span id="tests-answers-loft-L43">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">50</span>).<span class="fn-call">first_where</span>(|n| { n * n &gt; <span class="nm">200</span> }) ?? -<span class="nm">1</span>) == <span class="nm">15</span>, <span class="st">"15 * 15 is 225"</span>);</span>
+<span id="tests-answers-loft-L44">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">first_where</span>(|n| { n &gt; <span class="nm">9</span> }) ?? -<span class="nm">1</span>) == -<span class="nm">1</span>, <span class="st">"a miss is null"</span>);</span>
+<span id="tests-answers-loft-L45">  nobody = <span class="en">User</span> { name: <span class="st">"nobody"</span>, age: <span class="nm">0</span> };</span>
+<span id="tests-answers-loft-L46">  adult = <span class="fn-call">users</span>().<span class="fn-call">lazy</span>().<span class="fn-call">first_where</span>(|u| { u.age &gt;= <span class="nm">18</span> }) ?? nobody;</span>
+<span id="tests-answers-loft-L47">  old = <span class="fn-call">users</span>().<span class="fn-call">lazy</span>().<span class="fn-call">first_where</span>(|u| { u.age &gt;= <span class="nm">65</span> }) ?? nobody;</span>
+<span id="tests-answers-loft-L48">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(adult.name == <span class="st">"bob"</span> <span class="kw">and</span> old.name == <span class="st">"nobody"</span>, <span class="st">"records: {adult.name} {old.name}"</span>);</span>
+<span id="tests-answers-loft-L49">}</span>
+<span id="tests-answers-loft-L50"></span>
+<span id="tests-answers-loft-L51">#test</span>
+<span id="tests-answers-loft-L52"><span class="kw">fn</span> <span class="fn-call">test_index_where_nth_and_last</span>() {</span>
+<span id="tests-answers-loft-L53">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">9</span>).<span class="fn-call">index_where</span>(|n| { n &gt; <span class="nm">3</span> }) ?? -<span class="nm">1</span>) == <span class="nm">3</span>, <span class="st">"three items come before 4"</span>);</span>
+<span id="tests-answers-loft-L54">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">9</span>).<span class="fn-call">index_where</span>(|n| { n &gt; <span class="nm">99</span> }) == <span class="kw">null</span>, <span class="st">"a miss is null"</span>);</span>
+<span id="tests-answers-loft-L55">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call">up</span>(<span class="nm">10</span>, <span class="nm">20</span>).<span class="fn-call">nth</span>(<span class="nm">3</span>) ?? -<span class="nm">1</span>) == <span class="nm">13</span> <span class="kw">and</span> (<span class="fn-call">up</span>(<span class="nm">10</span>, <span class="nm">20</span>).<span class="fn-call">nth</span>(<span class="nm">0</span>) ?? -<span class="nm">1</span>) == <span class="nm">10</span>, <span class="st">"nth"</span>);</span>
+<span id="tests-answers-loft-L56">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">10</span>, <span class="nm">12</span>).<span class="fn-call">nth</span>(<span class="nm">9</span>) == <span class="kw">null</span>, <span class="st">"the items ran out"</span>);</span>
+<span id="tests-answers-loft-L57">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">6</span>).<span class="fn-call">last</span>() ?? -<span class="nm">1</span>) == <span class="nm">5</span> <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">last</span>() == <span class="kw">null</span>, <span class="st">"last"</span>);</span>
+<span id="tests-answers-loft-L58">}</span>
+<span id="tests-answers-loft-L59"></span>
+<span id="tests-answers-loft-L60">#test</span>
+<span id="tests-answers-loft-L61"><span class="kw">fn</span> <span class="fn-call">test_count_and_count_if</span>() {</span>
+<span id="tests-answers-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">3</span>, <span class="nm">10</span>).<span class="fn-call">count</span>() == <span class="nm">7</span> <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">3</span>, <span class="nm">3</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"count"</span>);</span>
+<span id="tests-answers-loft-L63">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">10</span>).<span class="fn-call">count_if</span>(|n| { n % <span class="nm">2</span> == <span class="nm">0</span> }) == <span class="nm">4</span>, <span class="st">"2 4 6 8"</span>);</span>
+<span id="tests-answers-loft-L64">}</span>
+<span id="tests-answers-loft-L65"></span>
+<span id="tests-answers-loft-L66">#test</span>
+<span id="tests-answers-loft-L67"><span class="kw">fn</span> <span class="fn-call">test_smallest_and_largest</span>() {</span>
+<span id="tests-answers-loft-L68">  v = [<span class="nm">4</span>, <span class="nm">2</span>, <span class="nm">9</span>, <span class="nm">2</span>];</span>
+<span id="tests-answers-loft-L69">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((v.<span class="fn-call">lazy</span>().<span class="fn-call">smallest</span>() ?? -<span class="nm">1</span>) == <span class="nm">2</span> <span class="kw">and</span> (v.<span class="fn-call">lazy</span>().<span class="fn-call">largest</span>() ?? -<span class="nm">1</span>) == <span class="nm">9</span>, <span class="st">"numbers"</span>);</span>
+<span id="tests-answers-loft-L70">  words = [<span class="st">"pear"</span>, <span class="st">"apple"</span>, <span class="st">"fig"</span>];</span>
+<span id="tests-answers-loft-L71">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((words.<span class="fn-call">lazy</span>().<span class="fn-call">smallest</span>() ?? <span class="st">""</span>) == <span class="st">"apple"</span>, <span class="st">"texts in their order"</span>);</span>
+<span id="tests-answers-loft-L72">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((words.<span class="fn-call">lazy</span>().<span class="fn-call">largest</span>() ?? <span class="st">""</span>) == <span class="st">"pear"</span>, <span class="st">"texts in their order"</span>);</span>
+<span id="tests-answers-loft-L73">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">smallest</span>() == <span class="kw">null</span> <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">largest</span>() == <span class="kw">null</span>, <span class="st">"null for no items"</span>);</span>
+<span id="tests-answers-loft-L74">}</span>
+<span id="tests-answers-loft-L75"></span>
+<span id="tests-answers-loft-L76">#test</span>
+<span id="tests-answers-loft-L77"><span class="kw">fn</span> <span class="fn-call">test_min_by_and_max_by_take_the_first_of_equal_keys</span>() {</span>
+<span id="tests-answers-loft-L78">  words = [<span class="st">"pear"</span>, <span class="st">"fig"</span>, <span class="st">"apple"</span>, <span class="st">"kiwi"</span>];</span>
+<span id="tests-answers-loft-L79">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((words.<span class="fn-call">lazy</span>().<span class="fn-call"><a href="stdlib-vector-aggregates.html">min_by</a></span>(|w| { <span class="bi"><a href="stdlib-text.html">len</a></span>(w) }) ?? <span class="st">""</span>) == <span class="st">"fig"</span>, <span class="st">"the shortest"</span>);</span>
+<span id="tests-answers-loft-L80">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((words.<span class="fn-call">lazy</span>().<span class="fn-call"><a href="stdlib-vector-aggregates.html">max_by</a></span>(|w| { <span class="bi"><a href="stdlib-text.html">len</a></span>(w) }) ?? <span class="st">""</span>) == <span class="st">"apple"</span>, <span class="st">"the longest"</span>);</span>
+<span id="tests-answers-loft-L81">  nobody = <span class="en">User</span> { name: <span class="st">"nobody"</span>, age: <span class="nm">0</span> };</span>
+<span id="tests-answers-loft-L82">  oldest = <span class="fn-call">users</span>().<span class="fn-call">lazy</span>().<span class="fn-call"><a href="stdlib-vector-aggregates.html">max_by</a></span>(|u| { u.age }) ?? nobody;</span>
+<span id="tests-answers-loft-L83">  youngest = <span class="fn-call">users</span>().<span class="fn-call">lazy</span>().<span class="fn-call"><a href="stdlib-vector-aggregates.html">min_by</a></span>(|u| { u.age }) ?? nobody;</span>
+<span id="tests-answers-loft-L84">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(oldest.name == <span class="st">"bob"</span>, <span class="st">"bob and dee are both 41, bob came first: {oldest.name}"</span>);</span>
+<span id="tests-answers-loft-L85">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(youngest.name == <span class="st">"ann"</span>, <span class="st">"youngest: {youngest.name}"</span>);</span>
+<span id="tests-answers-loft-L86">}</span>
+<span id="tests-answers-loft-L87"></span>
+<span id="tests-answers-loft-L88">#test</span>
+<span id="tests-answers-loft-L89"><span class="kw">fn</span> <span class="fn-call">test_total_adds_onto_its_start</span>() {</span>
+<span id="tests-answers-loft-L90">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">total</span>(<span class="nm">0</span>) == <span class="nm">10</span>, <span class="st">"1 + 2 + 3 + 4"</span>);</span>
+<span id="tests-answers-loft-L91">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">5</span>).<span class="fn-call">total</span>(<span class="nm">100</span>) == <span class="nm">110</span>, <span class="st">"onto 100"</span>);</span>
+<span id="tests-answers-loft-L92">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">total</span>(<span class="nm">7</span>) == <span class="nm">7</span>, <span class="st">"the start alone for no items"</span>);</span>
+<span id="tests-answers-loft-L93">  prices = [<span class="nm">1.5</span>, <span class="nm">2.25</span>];</span>
+<span id="tests-answers-loft-L94">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(prices.<span class="fn-call">lazy</span>().<span class="fn-call">total</span>(<span class="nm">0.0</span>) == <span class="nm">3.75</span>, <span class="st">"floats"</span>);</span>
+<span id="tests-answers-loft-L95">}</span>
+<span id="tests-answers-loft-L96"></span>
+<span id="tests-answers-loft-L97">#test</span>
+<span id="tests-answers-loft-L98"><span class="kw">fn</span> <span class="fn-call">test_joined_writes_the_items_as_one_text</span>() {</span>
+<span id="tests-answers-loft-L99">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">joined</span>() == <span class="st">"1, 2, 3"</span>, <span class="st">"the default separator"</span>);</span>
+<span id="tests-answers-loft-L100">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">4</span>).<span class="fn-call">joined</span>(<span class="st">"-"</span>) == <span class="st">"1-2-3"</span>, <span class="st">"a separator"</span>);</span>
+<span id="tests-answers-loft-L101">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">1</span>).<span class="fn-call">joined</span>() == <span class="st">""</span> <span class="kw">and</span> <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">2</span>).<span class="fn-call">joined</span>() == <span class="st">"1"</span>, <span class="st">"none and one"</span>);</span>
+<span id="tests-answers-loft-L102">  words = [<span class="st">"a"</span>, <span class="st">"b"</span>];</span>
+<span id="tests-answers-loft-L103">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(words.<span class="fn-call">lazy</span>().<span class="fn-call">joined</span>(<span class="st">""</span>) == <span class="st">"ab"</span>, <span class="st">"texts"</span>);</span>
+<span id="tests-answers-loft-L104">}</span>
+<span id="tests-answers-loft-L105"></span>
+<span id="tests-answers-loft-L106">#test</span>
+<span id="tests-answers-loft-L107"><span class="kw">fn</span> <span class="fn-call">test_partition_keeps_both_sides_in_order</span>() {</span>
+<span id="tests-answers-loft-L108">  (even, odd) = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">7</span>).<span class="fn-call">partition</span>(|n| { n % <span class="nm">2</span> == <span class="nm">0</span> });</span>
+<span id="tests-answers-loft-L109">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(even == [<span class="nm">2</span>, <span class="nm">4</span>, <span class="nm">6</span>] <span class="kw">and</span> odd == [<span class="nm">1</span>, <span class="nm">3</span>, <span class="nm">5</span>], <span class="st">"even {even} odd {odd}"</span>);</span>
+<span id="tests-answers-loft-L110">}</span>
+<span id="tests-answers-loft-L111"></span>
+<span id="tests-answers-loft-L112">#test</span>
+<span id="tests-answers-loft-L113"><span class="kw">fn</span> <span class="fn-call">test_to_vector_takes_what_is_left</span>() {</span>
+<span id="tests-answers-loft-L114">  g = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">6</span>);</span>
+<span id="tests-answers-loft-L115">  first = g#next ?? <span class="nm">0</span>;</span>
+<span id="tests-answers-loft-L116">  rest = g.<span class="fn-call">to_vector</span>();</span>
+<span id="tests-answers-loft-L117">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first == <span class="nm">1</span> <span class="kw">and</span> rest == [<span class="nm">2</span>, <span class="nm">3</span>, <span class="nm">4</span>, <span class="nm">5</span>], <span class="st">"from where the cursor stood: {rest}"</span>);</span>
+<span id="tests-answers-loft-L118">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(g.<span class="fn-call">to_vector</span>() == [], <span class="st">"and nothing after that"</span>);</span>
+<span id="tests-answers-loft-L119">}</span>
+</code></pre>
+<h2 id="tests-arrangements-loft">tests/arrangements.loft</h2>
+<pre class="src"><code><span id="tests-arrangements-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="tests-arrangements-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="tests-arrangements-loft-L3"><span class="cm">//</span></span>
+<span id="tests-arrangements-loft-L4"><span class="cm">// The arrangements of a vector: pairs with another vector, combinations with and without</span></span>
+<span id="tests-arrangements-loft-L5"><span class="cm">// repeats, and permutations.  Every expected value by hand; the counts are the binomials.</span></span>
+<span id="tests-arrangements-loft-L6"></span>
+<span id="tests-arrangements-loft-L7"><span class="kw">fn</span> <span class="fn-call">glue</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { v.<span class="fn-call">lazy</span>().<span class="fn-call">joined</span>(<span class="st">""</span>) }</span>
+<span id="tests-arrangements-loft-L8"></span>
+<span id="tests-arrangements-loft-L9">#test</span>
+<span id="tests-arrangements-loft-L10"><span class="kw">fn</span> <span class="fn-call">test_product_pairs_every_item_with_every_other</span>() {</span>
+<span id="tests-arrangements-loft-L11">  letters = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>];</span>
+<span id="tests-arrangements-loft-L12">  s = [<span class="nm">1</span>, <span class="nm">2</span>].<span class="fn-call">product</span>(letters).<span class="fn-call">lazy_map</span>(|p| { <span class="st">"{p.0}{p.1}"</span> }).<span class="fn-call">joined</span>(<span class="st">" "</span>);</span>
+<span id="tests-arrangements-loft-L13">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"1a 1b 1c 2a 2b 2c"</span>, <span class="st">"the left side varies slowest: {s}"</span>);</span>
+<span id="tests-arrangements-loft-L14">  none: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="tests-arrangements-loft-L15">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(none.<span class="fn-call">product</span>(letters).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"an empty side gives nothing"</span>);</span>
+<span id="tests-arrangements-loft-L16">}</span>
+<span id="tests-arrangements-loft-L17"></span>
+<span id="tests-arrangements-loft-L18">#test</span>
+<span id="tests-arrangements-loft-L19"><span class="kw">fn</span> <span class="fn-call">test_combinations_pick_in_order_of_position</span>() {</span>
+<span id="tests-arrangements-loft-L20">  v = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>, <span class="st">"d"</span>];</span>
+<span id="tests-arrangements-loft-L21">  s = v.<span class="fn-call">combinations</span>(<span class="nm">2</span>).<span class="fn-call">lazy_map</span>(|c| { <span class="fn-call">glue</span>(c) }).<span class="fn-call">joined</span>(<span class="st">" "</span>);</span>
+<span id="tests-arrangements-loft-L22">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"ab ac ad bc bd cd"</span>, <span class="st">"six pairs: {s}"</span>);</span>
+<span id="tests-arrangements-loft-L23">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>([<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>, <span class="nm">4</span>, <span class="nm">5</span>].<span class="fn-call">combinations</span>(<span class="nm">3</span>).<span class="fn-call">count</span>() == <span class="nm">10</span>, <span class="st">"5 choose 3"</span>);</span>
+<span id="tests-arrangements-loft-L24">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">combinations</span>(<span class="nm">4</span>).<span class="fn-call">lazy_map</span>(|c| { <span class="fn-call">glue</span>(c) }).<span class="fn-call">joined</span>(<span class="st">" "</span>) == <span class="st">"abcd"</span>, <span class="st">"all of them"</span>);</span>
+<span id="tests-arrangements-loft-L25">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">combinations</span>(<span class="nm">0</span>).<span class="fn-call">count</span>() == <span class="nm">1</span>, <span class="st">"the one empty pick"</span>);</span>
+<span id="tests-arrangements-loft-L26">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">combinations</span>(<span class="nm">5</span>).<span class="fn-call">count</span>() == <span class="nm">0</span> <span class="kw">and</span> v.<span class="fn-call">combinations</span>(-<span class="nm">1</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"none to give"</span>);</span>
+<span id="tests-arrangements-loft-L27">}</span>
+<span id="tests-arrangements-loft-L28"></span>
+<span id="tests-arrangements-loft-L29">#test</span>
+<span id="tests-arrangements-loft-L30"><span class="kw">fn</span> <span class="fn-call">test_combinations_with_repeats</span>() {</span>
+<span id="tests-arrangements-loft-L31">  v = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>];</span>
+<span id="tests-arrangements-loft-L32">  s = v.<span class="fn-call">combinations_with_repeats</span>(<span class="nm">2</span>).<span class="fn-call">lazy_map</span>(|c| { <span class="fn-call">glue</span>(c) }).<span class="fn-call">joined</span>(<span class="st">" "</span>);</span>
+<span id="tests-arrangements-loft-L33">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"aa ab ac bb bc cc"</span>, <span class="st">"six pairs: {s}"</span>);</span>
+<span id="tests-arrangements-loft-L34">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">combinations_with_repeats</span>(<span class="nm">3</span>).<span class="fn-call">count</span>() == <span class="nm">10</span>, <span class="st">"5 choose 3"</span>);</span>
+<span id="tests-arrangements-loft-L35">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">combinations_with_repeats</span>(<span class="nm">0</span>).<span class="fn-call">count</span>() == <span class="nm">1</span>, <span class="st">"the one empty pick"</span>);</span>
+<span id="tests-arrangements-loft-L36">  none: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; = [];</span>
+<span id="tests-arrangements-loft-L37">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(none.<span class="fn-call">combinations_with_repeats</span>(<span class="nm">2</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"nothing to pick from"</span>);</span>
+<span id="tests-arrangements-loft-L38">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">combinations_with_repeats</span>(-<span class="nm">1</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"a negative size"</span>);</span>
+<span id="tests-arrangements-loft-L39">}</span>
+<span id="tests-arrangements-loft-L40"></span>
+<span id="tests-arrangements-loft-L41">#test</span>
+<span id="tests-arrangements-loft-L42"><span class="kw">fn</span> <span class="fn-call">test_permutations_order_every_item</span>() {</span>
+<span id="tests-arrangements-loft-L43">  s = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>].<span class="fn-call">permutations</span>().<span class="fn-call">lazy_map</span>(|p| { p.<span class="fn-call">lazy</span>().<span class="fn-call">joined</span>(<span class="st">""</span>) }).<span class="fn-call">joined</span>(<span class="st">" "</span>);</span>
+<span id="tests-arrangements-loft-L44">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"123 132 213 231 312 321"</span>, <span class="st">"in order of position: {s}"</span>);</span>
+<span id="tests-arrangements-loft-L45">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>([<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>, <span class="nm">4</span>].<span class="fn-call">permutations</span>().<span class="fn-call">count</span>() == <span class="nm">24</span>, <span class="st">"4 factorial"</span>);</span>
+<span id="tests-arrangements-loft-L46">  none: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="tests-arrangements-loft-L47">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(none.<span class="fn-call">permutations</span>().<span class="fn-call">count</span>() == <span class="nm">1</span>, <span class="st">"the one empty ordering"</span>);</span>
+<span id="tests-arrangements-loft-L48">}</span>
+<span id="tests-arrangements-loft-L49"></span>
+<span id="tests-arrangements-loft-L50">#test</span>
+<span id="tests-arrangements-loft-L51"><span class="kw">fn</span> <span class="fn-call">test_permutations_of_a_part</span>() {</span>
+<span id="tests-arrangements-loft-L52">  s = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>].<span class="fn-call">permutations</span>(<span class="nm">2</span>).<span class="fn-call">lazy_map</span>(|p| { p.<span class="fn-call">lazy</span>().<span class="fn-call">joined</span>(<span class="st">""</span>) }).<span class="fn-call">joined</span>(<span class="st">" "</span>);</span>
+<span id="tests-arrangements-loft-L53">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="st">"12 13 21 23 31 32"</span>, <span class="st">"six orderings of two: {s}"</span>);</span>
+<span id="tests-arrangements-loft-L54">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>([<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>, <span class="nm">4</span>].<span class="fn-call">permutations</span>(<span class="nm">2</span>).<span class="fn-call">count</span>() == <span class="nm">12</span>, <span class="st">"4 * 3"</span>);</span>
+<span id="tests-arrangements-loft-L55">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>([<span class="nm">1</span>, <span class="nm">2</span>].<span class="fn-call">permutations</span>(<span class="nm">0</span>).<span class="fn-call">count</span>() == <span class="nm">1</span>, <span class="st">"the one empty ordering"</span>);</span>
+<span id="tests-arrangements-loft-L56">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>([<span class="nm">1</span>, <span class="nm">2</span>].<span class="fn-call">permutations</span>(<span class="nm">3</span>).<span class="fn-call">count</span>() == <span class="nm">0</span> <span class="kw">and</span> [<span class="nm">1</span>, <span class="nm">2</span>].<span class="fn-call">permutations</span>(-<span class="nm">1</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"none"</span>);</span>
+<span id="tests-arrangements-loft-L57">}</span>
+<span id="tests-arrangements-loft-L58"></span>
+<span id="tests-arrangements-loft-L59">#test</span>
+<span id="tests-arrangements-loft-L60"><span class="kw">fn</span> <span class="fn-call">test_each_arrangement_is_a_vector_of_its_own</span>() {</span>
+<span id="tests-arrangements-loft-L61">  all = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>].<span class="fn-call">combinations</span>(<span class="nm">2</span>).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-arrangements-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{all}"</span> == <span class="st">"[[\"</span>a\<span class="st">",\"</span>b\<span class="st">"],[\"</span>a\<span class="st">",\"</span>c\<span class="st">"],[\"</span>b\<span class="st">",\"</span>c\<span class="st">"]]"</span>, <span class="st">"kept apart: {all}"</span>);</span>
+<span id="tests-arrangements-loft-L63">  perms = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>].<span class="fn-call">permutations</span>(<span class="nm">2</span>).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-arrangements-loft-L64">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{perms}"</span> == <span class="st">"[[1,2],[1,3],[2,1],[2,3],[3,1],[3,2]]"</span>, <span class="st">"kept apart: {perms}"</span>);</span>
+<span id="tests-arrangements-loft-L65">}</span>
+</code></pre>
+<h2 id="tests-auto-trigger-loft">tests/auto_trigger.loft</h2>
+<pre class="src"><code><span id="tests-auto-trigger-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="tests-auto-trigger-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="tests-auto-trigger-loft-L3"><span class="cm">// A method alone loads `iter`: no `use`, no `iter::`, no builder.  The methods are derived</span></span>
+<span id="tests-auto-trigger-loft-L4"><span class="cm">// from this package's source by its `[triggers] enabled`, the generic ones included.  The</span></span>
+<span id="tests-auto-trigger-loft-L5"><span class="cm">// bare sources (`count_from(1)`) load it too, in `tests/builders.loft`.</span></span>
+<span id="tests-auto-trigger-loft-L6"><span class="kw">fn</span> <span class="fn-call">up</span>(a: <span class="ty"><a href="stdlib-types.html">integer</a></span>, b: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; { <span class="kw">for</span> i <span class="kw">in</span> a..b { yield i; } }</span>
+<span id="tests-auto-trigger-loft-L7"></span>
+<span id="tests-auto-trigger-loft-L8"><span class="kw">fn</span> <span class="fn-call">main</span>() {</span>
+<span id="tests-auto-trigger-loft-L9">  squares = <span class="fn-call">up</span>(<span class="nm">1</span>, <span class="nm">100</span>).<span class="fn-call">lazy_map</span>(|x| { x * x }).<span class="fn-call">take</span>(<span class="nm">3</span>).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-auto-trigger-loft-L10">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(squares == [<span class="nm">1</span>, <span class="nm">4</span>, <span class="nm">9</span>], <span class="st">"a method on a generator loads iter: {squares}"</span>);</span>
+<span id="tests-auto-trigger-loft-L11">  words = [<span class="st">"pear"</span>, <span class="st">"fig"</span>, <span class="st">"apple"</span>];</span>
+<span id="tests-auto-trigger-loft-L12">  short = words.<span class="fn-call">lazy</span>().<span class="fn-call">first_where</span>(|w| { <span class="bi"><a href="stdlib-text.html">len</a></span>(w) &lt; <span class="nm">4</span> }) ?? <span class="st">""</span>;</span>
+<span id="tests-auto-trigger-loft-L13">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(short == <span class="st">"fig"</span>, <span class="st">"a method on a vector loads iter: {short}"</span>);</span>
+<span id="tests-auto-trigger-loft-L14">  pairs = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>].<span class="fn-call">combinations</span>(<span class="nm">2</span>).<span class="fn-call">count</span>();</span>
+<span id="tests-auto-trigger-loft-L15">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pairs == <span class="nm">3</span>, <span class="st">"and so does an arrangement: {pairs}"</span>);</span>
+<span id="tests-auto-trigger-loft-L16">}</span>
+</code></pre>
+<h2 id="tests-builders-loft">tests/builders.loft</h2>
+<pre class="src"><code><span id="tests-builders-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="tests-builders-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="tests-builders-loft-L3"><span class="cm">// A bare source loads `iter`: no `use`, no `iter::`.  The four are this package's declared</span></span>
+<span id="tests-builders-loft-L4"><span class="cm">// `builders`; a definition of the same name in the program would win.  Each is read with</span></span>
+<span id="tests-builders-loft-L5"><span class="cm">// the language's own step here, so the file asks nothing of the library but its sources.</span></span>
+<span id="tests-builders-loft-L6"><span class="kw">fn</span> <span class="fn-call">main</span>() {</span>
+<span id="tests-builders-loft-L7">  evens = <span class="fn-call">count_from</span>(<span class="nm">0</span>, <span class="nm">2</span>);</span>
+<span id="tests-builders-loft-L8">  a = evens#next ?? -<span class="nm">1</span>;</span>
+<span id="tests-builders-loft-L9">  b = evens#next ?? -<span class="nm">1</span>;</span>
+<span id="tests-builders-loft-L10">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(a == <span class="nm">0</span> <span class="kw">and</span> b == <span class="nm">2</span>, <span class="st">"count_from: {a} {b}"</span>);</span>
+<span id="tests-builders-loft-L11">  line = <span class="st">""</span>;</span>
+<span id="tests-builders-loft-L12">  #ends <span class="st">"repeat gives three items"</span></span>
+<span id="tests-builders-loft-L13">  <span class="kw">for</span> part <span class="kw">in</span> <span class="fn-call">repeat</span>(<span class="st">"ab"</span>, <span class="nm">3</span>) { line += part; }</span>
+<span id="tests-builders-loft-L14">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(line == <span class="st">"ababab"</span>, <span class="st">"repeat: {line}"</span>);</span>
+<span id="tests-builders-loft-L15">  dots = <span class="fn-call">forever</span>(<span class="st">"."</span>);</span>
+<span id="tests-builders-loft-L16">  first = dots#next ?? <span class="st">""</span>;</span>
+<span id="tests-builders-loft-L17">  second = dots#next ?? <span class="st">""</span>;</span>
+<span id="tests-builders-loft-L18">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{first}{second}"</span> == <span class="st">".."</span>, <span class="st">"forever: {first}{second}"</span>);</span>
+<span id="tests-builders-loft-L19">  halves = <span class="st">""</span>;</span>
+<span id="tests-builders-loft-L20">  #ends <span class="st">"successors ends at 5"</span></span>
+<span id="tests-builders-loft-L21">  <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">successors</span>(<span class="nm">40</span>, |n| { <span class="kw">if</span> n &gt; <span class="nm">5</span> { n / <span class="nm">2</span> } <span class="kw">else</span> { <span class="kw">null</span> } }) { halves += <span class="st">"{n} "</span>; }</span>
+<span id="tests-builders-loft-L22">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(halves == <span class="st">"40 20 10 5 "</span>, <span class="st">"successors: {halves}"</span>);</span>
+<span id="tests-builders-loft-L23">}</span>
+</code></pre>
+<h2 id="tests-laziness-loft">tests/laziness.loft</h2>
+<pre class="src"><code><span id="tests-laziness-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="tests-laziness-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="tests-laziness-loft-L3"><span class="cm">//</span></span>
+<span id="tests-laziness-loft-L4"><span class="cm">// What the library promises about WHEN an item is made and how many are taken: nothing runs</span></span>
+<span id="tests-laziness-loft-L5"><span class="cm">// before it is asked for, and an adapter takes from its source no more than it gives.  The</span></span>
+<span id="tests-laziness-loft-L6"><span class="cm">// source counts the items it makes in a record the test reads.</span></span>
+<span id="tests-laziness-loft-L7"></span>
+<span id="tests-laziness-loft-L8"><span class="kw">struct</span> <span class="en">Made</span> { n: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</span>
+<span id="tests-laziness-loft-L9"></span>
+<span id="tests-laziness-loft-L10"><span class="cm">// 1, 2, … `till`, counting each item made in `made`.</span></span>
+<span id="tests-laziness-loft-L11"><span class="kw">fn</span> <span class="fn-call">counted</span>(made: <span class="en">Made</span>, till: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; iterator&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
+<span id="tests-laziness-loft-L12">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">1..</span>=till {</span>
+<span id="tests-laziness-loft-L13">    made.n += <span class="nm">1</span>;</span>
+<span id="tests-laziness-loft-L14">    yield i;</span>
+<span id="tests-laziness-loft-L15">  }</span>
+<span id="tests-laziness-loft-L16">}</span>
+<span id="tests-laziness-loft-L17"></span>
+<span id="tests-laziness-loft-L18">#test</span>
+<span id="tests-laziness-loft-L19"><span class="kw">fn</span> <span class="fn-call">test_nothing_is_made_before_it_is_asked_for</span>() {</span>
+<span id="tests-laziness-loft-L20">  made = <span class="en">Made</span> { n: <span class="nm">0</span> };</span>
+<span id="tests-laziness-loft-L21">  p = <span class="fn-call">counted</span>(made, <span class="nm">1000000</span>).<span class="fn-call">lazy_map</span>(|x| { x * <span class="nm">2</span> }).<span class="fn-call">lazy_filter</span>(|x| { x % <span class="nm">3</span> == <span class="nm">0</span> });</span>
+<span id="tests-laziness-loft-L22">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(made.n == <span class="nm">0</span>, <span class="st">"building a pipeline makes nothing: {made.n}"</span>);</span>
+<span id="tests-laziness-loft-L23">  first = p#next ?? <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L24">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first == <span class="nm">6</span> <span class="kw">and</span> made.n == <span class="nm">3</span>, <span class="st">"the third item is the first kept: {first} {made.n}"</span>);</span>
+<span id="tests-laziness-loft-L25">  head = p.<span class="fn-call">take</span>(<span class="nm">2</span>).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-laziness-loft-L26">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(head == [<span class="nm">12</span>, <span class="nm">18</span>] <span class="kw">and</span> made.n == <span class="nm">9</span>, <span class="st">"two more kept, six more made: {head} {made.n}"</span>);</span>
+<span id="tests-laziness-loft-L27">}</span>
+<span id="tests-laziness-loft-L28"></span>
+<span id="tests-laziness-loft-L29">#test</span>
+<span id="tests-laziness-loft-L30"><span class="kw">fn</span> <span class="fn-call">test_take_leaves_the_source_where_it_stopped</span>() {</span>
+<span id="tests-laziness-loft-L31">  made = <span class="en">Made</span> { n: <span class="nm">0</span> };</span>
+<span id="tests-laziness-loft-L32">  g = <span class="fn-call">counted</span>(made, <span class="nm">100</span>);</span>
+<span id="tests-laziness-loft-L33">  head = g.<span class="fn-call">take</span>(<span class="nm">3</span>).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-laziness-loft-L34">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(head == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] <span class="kw">and</span> made.n == <span class="nm">3</span>, <span class="st">"three taken, three made: {made.n}"</span>);</span>
+<span id="tests-laziness-loft-L35">  next = g#next ?? <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L36">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(next == <span class="nm">4</span>, <span class="st">"the source goes on with the fourth: {next}"</span>);</span>
+<span id="tests-laziness-loft-L37">}</span>
+<span id="tests-laziness-loft-L38"></span>
+<span id="tests-laziness-loft-L39">#test</span>
+<span id="tests-laziness-loft-L40"><span class="kw">fn</span> <span class="fn-call">test_take_while_takes_the_item_it_refuses</span>() {</span>
+<span id="tests-laziness-loft-L41">  made = <span class="en">Made</span> { n: <span class="nm">0</span> };</span>
+<span id="tests-laziness-loft-L42">  g = <span class="fn-call">counted</span>(made, <span class="nm">100</span>);</span>
+<span id="tests-laziness-loft-L43">  low = g.<span class="fn-call">take_while</span>(|n| { n &lt; <span class="nm">4</span> }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-laziness-loft-L44">  next = g#next ?? <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L45">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(low == [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] <span class="kw">and</span> made.n == <span class="nm">5</span>, <span class="st">"4 was made to be tested: {low} {made.n}"</span>);</span>
+<span id="tests-laziness-loft-L46">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(next == <span class="nm">5</span>, <span class="st">"and is not given again: {next}"</span>);</span>
+<span id="tests-laziness-loft-L47">}</span>
+<span id="tests-laziness-loft-L48"></span>
+<span id="tests-laziness-loft-L49">#test</span>
+<span id="tests-laziness-loft-L50"><span class="kw">fn</span> <span class="fn-call">test_zip_asks_its_own_side_first</span>() {</span>
+<span id="tests-laziness-loft-L51">  letters = [<span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span>];</span>
+<span id="tests-laziness-loft-L52">  cursor = letters.<span class="fn-call">lazy</span>();</span>
+<span id="tests-laziness-loft-L53">  m = <span class="fn-call">counted</span>(<span class="en">Made</span> { n: <span class="nm">0</span> }, <span class="nm">2</span>).<span class="fn-call">zip</span>(cursor).<span class="fn-call">count</span>();</span>
+<span id="tests-laziness-loft-L54">  left = cursor#next ?? <span class="st">""</span>;</span>
+<span id="tests-laziness-loft-L55">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(m == <span class="nm">2</span> <span class="kw">and</span> left == <span class="st">"c"</span>, <span class="st">"the other side goes on where zip stopped: {m} {left}"</span>);</span>
+<span id="tests-laziness-loft-L56">  made = <span class="en">Made</span> { n: <span class="nm">0</span> };</span>
+<span id="tests-laziness-loft-L57">  long = <span class="fn-call">counted</span>(made, <span class="nm">100</span>);</span>
+<span id="tests-laziness-loft-L58">  short = [<span class="st">"a"</span>, <span class="st">"b"</span>];</span>
+<span id="tests-laziness-loft-L59">  n = long.<span class="fn-call">zip</span>(short.<span class="fn-call">lazy</span>()).<span class="fn-call">count</span>();</span>
+<span id="tests-laziness-loft-L60">  next = long#next ?? <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L61">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(n == <span class="nm">2</span> <span class="kw">and</span> next == <span class="nm">4</span>, <span class="st">"a third item was taken that no pair holds: {n} {next}"</span>);</span>
+<span id="tests-laziness-loft-L62">}</span>
+<span id="tests-laziness-loft-L63"></span>
+<span id="tests-laziness-loft-L64">#test</span>
+<span id="tests-laziness-loft-L65"><span class="kw">fn</span> <span class="fn-call">test_an_answer_stops_at_the_item_that_settles_it</span>() {</span>
+<span id="tests-laziness-loft-L66">  made = <span class="en">Made</span> { n: <span class="nm">0</span> };</span>
+<span id="tests-laziness-loft-L67">  found = <span class="fn-call">counted</span>(made, <span class="nm">1000000</span>).<span class="fn-call">first_where</span>(|n| { n * n &gt; <span class="nm">50</span> }) ?? <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L68">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(found == <span class="nm">8</span> <span class="kw">and</span> made.n == <span class="nm">8</span>, <span class="st">"8 * 8 is 64: {found} {made.n}"</span>);</span>
+<span id="tests-laziness-loft-L69">  made.n = <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L70">  hit = <span class="fn-call">counted</span>(made, <span class="nm">1000000</span>).<span class="fn-call">lazy_map</span>(|n| { n * <span class="nm">2</span> }).<span class="fn-call">any</span>(|n| { n == <span class="nm">10</span> });</span>
+<span id="tests-laziness-loft-L71">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(hit <span class="kw">and</span> made.n == <span class="nm">5</span>, <span class="st">"five made for the fifth: {made.n}"</span>);</span>
+<span id="tests-laziness-loft-L72">  made.n = <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L73">  third = <span class="fn-call">counted</span>(made, <span class="nm">1000000</span>).<span class="fn-call">nth</span>(<span class="nm">2</span>) ?? <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L74">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(third == <span class="nm">3</span> <span class="kw">and</span> made.n == <span class="nm">3</span>, <span class="st">"nth takes no further: {made.n}"</span>);</span>
+<span id="tests-laziness-loft-L75">}</span>
+<span id="tests-laziness-loft-L76"></span>
+<span id="tests-laziness-loft-L77">#test</span>
+<span id="tests-laziness-loft-L78"><span class="kw">fn</span> <span class="fn-call">test_a_pipeline_moves_the_cursor_it_was_made_from</span>() {</span>
+<span id="tests-laziness-loft-L79">  g = <span class="fn-call">counted</span>(<span class="en">Made</span> { n: <span class="nm">0</span> }, <span class="nm">6</span>);</span>
+<span id="tests-laziness-loft-L80">  evens = g.<span class="fn-call">lazy_filter</span>(|n| { n % <span class="nm">2</span> == <span class="nm">0</span> });</span>
+<span id="tests-laziness-loft-L81">  first = evens#next ?? <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L82">  next = g#next ?? <span class="nm">0</span>;</span>
+<span id="tests-laziness-loft-L83">  rest = evens.<span class="fn-call">to_vector</span>();</span>
+<span id="tests-laziness-loft-L84">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first == <span class="nm">2</span> <span class="kw">and</span> next == <span class="nm">3</span>, <span class="st">"the pipeline took 1 and 2: {first} {next}"</span>);</span>
+<span id="tests-laziness-loft-L85">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(rest == [<span class="nm">4</span>, <span class="nm">6</span>], <span class="st">"and goes on after the item taken past it: {rest}"</span>);</span>
+<span id="tests-laziness-loft-L86">}</span>
+</code></pre>
+<h2 id="tests-sources-loft">tests/sources.loft</h2>
+<pre class="src"><code><span id="tests-sources-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
+<span id="tests-sources-loft-L2"><span class="cm">// SPDX-License-Identifier: LGPL-3.0-or-later</span></span>
+<span id="tests-sources-loft-L3"><span class="cm">//</span></span>
+<span id="tests-sources-loft-L4"><span class="cm">// The sources: a vector entering a pipeline, the counters and repeaters, and a walk along</span></span>
+<span id="tests-sources-loft-L5"><span class="cm">// successors.  Every expected value by hand.</span></span>
+<span id="tests-sources-loft-L6"></span>
+<span id="tests-sources-loft-L7">#test</span>
+<span id="tests-sources-loft-L8"><span class="kw">fn</span> <span class="fn-call">test_lazy_gives_a_vector_item_by_item</span>() {</span>
+<span id="tests-sources-loft-L9">  v = [<span class="nm">3</span>, <span class="nm">1</span>, <span class="nm">2</span>];</span>
+<span id="tests-sources-loft-L10">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v.<span class="fn-call">lazy</span>().<span class="fn-call">to_vector</span>() == [<span class="nm">3</span>, <span class="nm">1</span>, <span class="nm">2</span>], <span class="st">"in order: {v.lazy().to_vector()}"</span>);</span>
+<span id="tests-sources-loft-L11">  none: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="tests-sources-loft-L12">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(none.<span class="fn-call">lazy</span>().<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"an empty vector gives nothing"</span>);</span>
+<span id="tests-sources-loft-L13">  words = [<span class="st">"b"</span>, <span class="st">"a"</span>];</span>
+<span id="tests-sources-loft-L14">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(words.<span class="fn-call">lazy</span>().<span class="fn-call">joined</span>(<span class="st">""</span>) == <span class="st">"ba"</span>, <span class="st">"any item type"</span>);</span>
+<span id="tests-sources-loft-L15">}</span>
+<span id="tests-sources-loft-L16"></span>
+<span id="tests-sources-loft-L17">#test</span>
+<span id="tests-sources-loft-L18"><span class="kw">fn</span> <span class="fn-call">test_lazy_walks_the_vector_itself_not_a_copy</span>() {</span>
+<span id="tests-sources-loft-L19">  v = [<span class="nm">1</span>, <span class="nm">2</span>];</span>
+<span id="tests-sources-loft-L20">  g = v.<span class="fn-call">lazy</span>();</span>
+<span id="tests-sources-loft-L21">  first = g#next ?? <span class="nm">0</span>;</span>
+<span id="tests-sources-loft-L22">  v += [<span class="nm">9</span>];</span>
+<span id="tests-sources-loft-L23">  rest = g.<span class="fn-call">to_vector</span>();</span>
+<span id="tests-sources-loft-L24">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(first == <span class="nm">1</span> <span class="kw">and</span> rest == [<span class="nm">2</span>, <span class="nm">9</span>], <span class="st">"an appended item is given in its turn: {first} {rest}"</span>);</span>
+<span id="tests-sources-loft-L25">}</span>
+<span id="tests-sources-loft-L26"></span>
+<span id="tests-sources-loft-L27">#test</span>
+<span id="tests-sources-loft-L28"><span class="kw">fn</span> <span class="fn-call">test_count_from_counts_without_end</span>() {</span>
+<span id="tests-sources-loft-L29">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">count_from</span>(<span class="nm">10</span>, <span class="nm">5</span>).<span class="fn-call">take</span>(<span class="nm">4</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">10</span>, <span class="nm">15</span>, <span class="nm">20</span>, <span class="nm">25</span>], <span class="st">"start and step"</span>);</span>
+<span id="tests-sources-loft-L30">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">count_from</span>().<span class="fn-call">take</span>(<span class="nm">3</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">0</span>, <span class="nm">1</span>, <span class="nm">2</span>], <span class="st">"from 0 by 1"</span>);</span>
+<span id="tests-sources-loft-L31">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">count_from</span>(<span class="nm">3</span>, -<span class="nm">1</span>).<span class="fn-call">take</span>(<span class="nm">4</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">3</span>, <span class="nm">2</span>, <span class="nm">1</span>, <span class="nm">0</span>], <span class="st">"a step down"</span>);</span>
+<span id="tests-sources-loft-L32">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">count_from</span>(<span class="nm">7</span>).<span class="fn-call">take</span>(<span class="nm">2</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">7</span>, <span class="nm">8</span>], <span class="st">"a start alone"</span>);</span>
+<span id="tests-sources-loft-L33">}</span>
+<span id="tests-sources-loft-L34"></span>
+<span id="tests-sources-loft-L35">#test</span>
+<span id="tests-sources-loft-L36"><span class="kw">fn</span> <span class="fn-call">test_repeat_and_forever</span>() {</span>
+<span id="tests-sources-loft-L37">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">repeat</span>(<span class="st">"ab"</span>, <span class="nm">3</span>).<span class="fn-call">joined</span>(<span class="st">""</span>) == <span class="st">"ababab"</span>, <span class="st">"three times"</span>);</span>
+<span id="tests-sources-loft-L38">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">repeat</span>(<span class="nm">1</span>, <span class="nm">0</span>).<span class="fn-call">count</span>() == <span class="nm">0</span> <span class="kw">and</span> iter::<span class="fn-call">repeat</span>(<span class="nm">1</span>, -<span class="nm">2</span>).<span class="fn-call">count</span>() == <span class="nm">0</span>, <span class="st">"none for 0 or less"</span>);</span>
+<span id="tests-sources-loft-L39">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">forever</span>(<span class="nm">7</span>).<span class="fn-call">take</span>(<span class="nm">3</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">7</span>, <span class="nm">7</span>, <span class="nm">7</span>], <span class="st">"as many as are taken"</span>);</span>
+<span id="tests-sources-loft-L40">}</span>
+<span id="tests-sources-loft-L41"></span>
+<span id="tests-sources-loft-L42">#test</span>
+<span id="tests-sources-loft-L43"><span class="kw">fn</span> <span class="fn-call">test_successors_walks_until_null</span>() {</span>
+<span id="tests-sources-loft-L44">  halves = iter::<span class="fn-call">successors</span>(<span class="nm">100</span>, |n| { <span class="kw">if</span> n &gt; <span class="nm">1</span> { n / <span class="nm">2</span> } <span class="kw">else</span> { <span class="kw">null</span> } }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-sources-loft-L45">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(halves == [<span class="nm">100</span>, <span class="nm">50</span>, <span class="nm">25</span>, <span class="nm">12</span>, <span class="nm">6</span>, <span class="nm">3</span>, <span class="nm">1</span>], <span class="st">"halving to 1: {halves}"</span>);</span>
+<span id="tests-sources-loft-L46">  one = iter::<span class="fn-call">successors</span>(<span class="nm">1</span>, |n| { <span class="kw">if</span> n &gt; <span class="nm">1</span> { n / <span class="nm">2</span> } <span class="kw">else</span> { <span class="kw">null</span> } }).<span class="fn-call">to_vector</span>();</span>
+<span id="tests-sources-loft-L47">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(one == [<span class="nm">1</span>], <span class="st">"the first item is given even when it has no successor: {one}"</span>);</span>
+<span id="tests-sources-loft-L48">}</span>
+<span id="tests-sources-loft-L49"></span>
+<span id="tests-sources-loft-L50">#test</span>
+<span id="tests-sources-loft-L51"><span class="kw">fn</span> <span class="fn-call">test_a_source_is_reached_by_its_qualified_name</span>() {</span>
+<span id="tests-sources-loft-L52">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">count_from</span>(<span class="nm">4</span>).<span class="fn-call">take</span>(<span class="nm">2</span>).<span class="fn-call">to_vector</span>() == [<span class="nm">4</span>, <span class="nm">5</span>], <span class="st">"iter::count_from"</span>);</span>
+<span id="tests-sources-loft-L53">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(iter::<span class="fn-call">repeat</span>(<span class="st">"x"</span>, <span class="nm">2</span>).<span class="fn-call">joined</span>(<span class="st">""</span>) == <span class="st">"xx"</span>, <span class="st">"iter::repeat"</span>);</span>
+<span id="tests-sources-loft-L54">}</span>
+</code></pre>
+
+  </article>
+<script src="search-index.js"></script>
+<script src="search.js"></script>
+<script>
+(function(){
+var m={"Keywords":"keywords","Texts":"texts","Integers":"integers","Boolean":"boolean","Float":"float","Functions":"functions","Vector":"vector","Structs":"structs","Enums":"enums","Sorted":"sorted","Index":"index","Hash":"hash","File":"file","Lexer":"lexer","Parser":"parser","Libraries":"libraries","Store Locks":"store_locks","Parallel execution":"parallel_execution","Logging":"logging","Time":"time","Safety":"safety","JSON":"json","Generics":"generics","Closures":"closures","Coroutines":"coroutines","Tuples":"tuples","Match":"match","Formatting":"formatting"};
+var h=document.querySelector('h1');
+if(!h)return;
+var key=m[h.textContent];
+if(!key)return;
+var a=document.createElement('a');
+a.className='playground-link';
+a.href='playground.html?example='+key;
+a.textContent='\u25B6 Try in Playground';
+h.parentNode.insertBefore(a,h.nextSibling);
+})();
+</script>
+</body>
+</html>

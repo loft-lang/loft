@@ -1,0 +1,26 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The code a run, a check or a test run ends with when it had several outcomes (@C200): the
+// highest-ranked of them.  A code says which phase stopped the run, never what went wrong; the text
+// does that.
+// Part of the `loft` command (`@F48`).
+
+// A defect in loft (101) over a refusal (3), over denied warnings (4), over a time bound that passed
+// (124), over a command line that names nothing (2), over a run that failed: 1 or the program's own.
+fn rank(code: integer) -> integer {
+  match code {
+    0 => 0,
+    101 => 6,
+    3 => 5,
+    4 => 4,
+    124 => 3,
+    2 => 2,
+    _ => 1
+  }
+}
+
+pub fn worst(a: integer, b: integer) -> integer {
+  if rank(b) > rank(a) { b } else { a }
+}

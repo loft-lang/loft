@@ -4,8 +4,9 @@
 The `ci` profile's `slow-timeout` (`.config/nextest.toml`) is a HANG guard: it kills a test that
 is stuck, and it must never be what a healthy test runs into.  A test whose normal run reaches
 half of it is one runner-noise spike from a false kill, and it grows with whatever it covers —
-so it is a COST defect, fixed by splitting, parallelising or caching, never by raising the limit
-(the owner, 2026-09-24).  This is the gate that keeps that true: a report of the same numbers was
+so it is a COST defect, never cured by raising the limit: loft gets faster at what the test
+compiles, or the test does (split, parallelised, cached), or it moves to the nightly (the
+owner).  This is the gate that keeps that true: a report of the same numbers was
 proposed and rejected, because a report gets ignored.
 
 Usage:  test_duration_gate.py <junit.xml> [--profile ci]
@@ -116,8 +117,9 @@ def main() -> int:
         print(f"test duration gate: {total} tests, none over {budget:.0f} s (half the {limit:.0f} s limit)")
         return 0
     print(f"test duration gate: {len(over)} of {total} tests ran longer than {budget:.0f} s, half the "
-          f"{limit:.0f} s per-test limit.  Make each one cheaper — split it, parallelise it, cache "
-          f"its work — and never raise the limit:")
+          f"{limit:.0f} s per-test limit.  In this order: make loft faster at what the test compiles; "
+          f"make the test itself faster (split it, parallelise it, cache its work); or move it to "
+          f"the nightly (miri.yml, `release-gate-sweeps`).  Never raise the limit:")
     for t, w, name in sorted(over, reverse=True):
         wait = f"  ({w:.1f} s of it a shared cdylib build; {t - w:.1f} s its own)" if w else ""
         print(f"  {t:8.1f} s  {name}{wait}")

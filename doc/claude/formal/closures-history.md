@@ -1259,6 +1259,40 @@ permanent refusal as distance from the spec overstates the register by one.
 Opened and closed in the same change, by the `(T-Chk-Lam)` walk; the chapter's `OPEN:` line
 never carried it.
 
+* **D-clo-59** *(opened and CLOSED 2026-12-26; loft#3067)* — `(L-CapOne)` in a loop: two closures over one
+  value, built in opposite arms of an `if` or `match` inside a loop, were taken as exclusive, so each
+  record owned the value and freed it (in 2026.12.0 too).  Two passes run two arms: a loop that builds
+  both says nothing unless it makes the captured value itself (`capture_adoption::loop_makes`).  Two
+  that both write one scalar are refused, as `@C74` refuses them outside a branch.  Guards
+  `L-CapOne/3067-…`, `L-CapWrite/3067-…`.
+* **D-clo-56** *(CLOSED 2026-12-26; loft#3055)* — `(L-CapOne)` over a loop variable: a closure that captured
+  only `x` of `for x in v` owned the element, so the hooks of the others never ran.  `x` is a place in
+  `v` as `x = &v[i]` is, and `Function::viewed_values` now reaches `v` through the loop's hidden
+  variable.  A walked vector with no name and with hooks is bound first (`Parser::name_loop_source`),
+  so the loop is the one a programmer would write over a local; a value a rebuilt closure replaces
+  runs its hooks there (`rebound_captures::release_unless_named`).  Tried and dropped: naming the
+  loop's own temporary, which met the rules for a loop over a call and broke nested and `par` loops.
+  Beside it, a closure over a `hash`, `sorted` or `index` ran the element's hook once on the
+  collection's header (`(H-Drop-Not)`).  Guards `L-CapOne/3055-…`,
+  `L-CapOwn/a-closure-over-a-keyed-collection-runs-no-hook`.
+* **D-clo-56, narrowed** *(CLOSED in part 2026-12-26; loft#3010)* — `(L-CapOwn)` in a loop: a closure kept past its pass that
+  captured `v` from outside the loop beside a value of the pass left `v` to the frame and to its record,
+  freed twice.  Every pass now gives its closure a copy of `v` (`src/scopes/loop_captures.rs`), and a
+  program that could tell the copy is refused.  Two causes beside it: a captured local bound again from
+  a loop's element named the vector's store (`bind_lowering::captured_whole_copy`, `(B-Copy)`), and the
+  frame's exit released the record of the closure it was returning (`free_vars::built_records`,
+  `(L-CapKeep)`).  Tried and dropped: a slot the frame fills at its exit, and the frame's record taking
+  over at run time.  Guards `L-CapOwn/3010-…`, `L-CapOwn/3010b-…`, `B-Copy/3010c-…`, `L-CapKeep/3010d-…`.
+* **D-clo-60** *(opened and CLOSED 2026-12-26; loft#3125)* — `(L-CapOwn)` in a loop over records without
+  hooks: `return fn() { x.n }` inside `for x in v` left `v` to the frame, which freed it under the closure.
+  A loop variable over records is a place in `v` whatever it holds, so the closure captures `v` as well
+  (`Function::viewed_values`), and a source with no name is named where a closure captures it.  Beside it,
+  a copy (`x = v[0]!`) and a choice of two vectors, captured inside a loop, were freed by the frame and by
+  the record: the copy now reaches the record's owner slot, and each arm of the choice is released by
+  asking the slot.  A loop variable whose vector the body reshapes is a copy: its closure leaves the
+  vector out, or is refused where it reads the vector too.  An exit that builds no closure over
+  `x = made(n).items`, a literal or a field of a call's answer, releases it: in a loop or not, the frame
+  had left that store to a record no path had made.  Guards `L-CapOwn/3125-*`, `L-CapOwn/3125b-*`.
 * **D-clo-54, narrowed** *(2026-12-25; loft#2961)* — `(L-CapOwn)`: the frame's name for a store a
   loop pass makes lived on after a closure took the store, so the next pass filled or freed what a
   kept closure read.  Closed: a struct holding a closure given a second name, its closure written
@@ -1266,6 +1300,15 @@ never carried it.
   pass (`probes/p5/2961-*.loft` of @PLN239), and a call's vector captured in a pass.  The store has
   one owning name at a time (`src/scopes/pass_handover.rs`, `returned_build.rs`).  Guards
   `2961i-*` to `2961k-*` (`L-CapOwn`), `2961l-*` (`L-CapKeep`).
+* **D-clo-55** *(opened and CLOSED 2026-12-25; loft#3007)* — `(L-CapOne)` within one record: a record that captured
+  only places in a value had no slot of the value's type, so the hooks outside the place never ran,
+  two places freed the store twice, and so did a place chosen on the run beside one of its values.
+  A link, or a place that owns a droppable, now captures the value as well
+  (`Function::viewed_values`), as a lambda does the closures a branch chose from; any other plain
+  bind takes the copy `(B-Copy)` says it is where the closure may outlive it
+  (`view_walk::kept_plain_captures`).  Guards: `L-CapOne/3007-…`, `L-CapFields/3007-…`,
+  `H-Copy-Refuse/3007-…`, `B-Copy/3007-…`.  A loop variable is D-clo-56, a parameter's place
+  D-clo-58.
 * **D-clo-53** *(opened 2026-12, CLOSED 2026-12-24; loft#2929)* — `(L-CapOne)` named no owner where a
   function answers EITHER of two lambdas and the closure they may share has no name that holds it on
   every run: an arm that is a call's answer, or a local bound again under a condition.  The parser

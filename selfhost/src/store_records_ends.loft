@@ -614,8 +614,36 @@ fn report_cascade_param_ends(r: Run, st: State, w: integer) {
       }
     }
     if relayed {
-      add_finding(r, "wrong-end", skey_site(rk), "the record `{var_name(r, w)}` releases by its cascade a capture its frame relayed from its own closure: that store is the caller's");
+      find_relayed_end(r, w, skey_site(rk));
     }
+  }
+}
+
+fn find_relayed_end(r: Run, w: integer, site: integer) {
+  add_finding(r, "wrong-end", site, "the record `{var_name(r, w)}` releases by its cascade a capture its frame relayed from its own closure: that store is the caller's");
+}
+
+// loft#3049, `@FR-L-CapOwn` — `report_cascade_param_ends` for a record that leaves the frame's
+// hands where it is built (in a struct's fn field, or in what the frame answers): its host's
+// release, or its receiver's, runs the cascade, and no release of `w` itself is there to ask, so
+// the capture is judged where it is written.
+pub fn report_relay_into_leaving(r: Run, w: integer, off: integer?, value: Val) {
+  if off == null || !is_closure_record(r, w) || !iset_has(r.leaving, w) {
+    return;
+  }
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  relayed = false;
+  for p in value.pts {
+    if p.kind == PT_PARAM && p.param >= 0 && p.param < len(f.variables) && own::label_of(f.variables[p.param]!) == "__closure" {
+      relayed = true;
+    }
+  }
+  record = match scope_fn::tp(f, w) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  if relayed && record >= 0 && iset_has(type_cascade_frees(r, record), off!) {
+    find_relayed_end(r, w, UMAX);
   }
 }
 
@@ -1074,6 +1102,23 @@ pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
   }
 }
 
+// `@FR-O-Complete`, `@FR-C-Arms` — the arms of a `parallel` block, each on a worker of its own.
+// An arm is a call of a function that is followed as any other is (`scope_arm_bodies`).  An arm
+// still written out in this body makes values no release is placed for.
+pub fn par_arms(r: Run, arms: vector<ir::Node>) {
+  for arm in arms {
+    if !(scope_fn::unspan(arm) is NdCall) {
+      add_finding(r, "leak", UMAX, "what an arm of a `parallel` block makes has no release");
+    }
+  }
+}
+
+fn par_left(r: Run, how: text) {
+  detail = "a path reaches {how} with the results of a `par` loop standing";
+  r.par_left_found += [Finding { kind: "leak", site: UMAX, detail: detail, line: r.line }];
+  add_finding(r, "leak", UMAX, detail);
+}
+
 pub fn check_exit(r: Run, st: State, how: text) {
   store_records_shapes::shapes_exit(r, st);
   buffer_params: vector<integer> = [];
@@ -1084,6 +1129,10 @@ pub fn check_exit(r: Run, st: State, how: text) {
         buffer_params += [r.params[i]!];
       }
     }
+  }
+  // `@FR-O-Complete`, loft#3054: an exit that leaves a `par` loop drops its results.
+  if len(st.par_open) > 0 {
+    par_left(r, how);
   }
   for info in st.stores {
     if !sinfo_has(info, ST_LIVE) || len(iset_inter(info.live, info.handed_by)) > 0 {
@@ -1220,6 +1269,27 @@ pub fn buffer_answer(r: Run) {
         }
       }
       return;
+    }
+  }
+}
+
+// `Run::parameter_answer` (`@FR-F-Ret`, `@FR-O-Buffer`): a function that delivers its vector into
+// the caller's buffer answers that buffer or null, never a list a parameter brought in: the caller
+// releases what comes back.  A signature that names the parameter says the answer is a view.
+// `LOFT_RECORDS_NO_PARAMETER_ANSWER=1` stays silent.
+pub fn parameter_answer(r: Run, pts: vector<Pt>) {
+  def = r.b.data.definitions[r.d_nr]!;
+  if binds::hidden_return_buffer_attr(def) == null || !(binds::base(def.returned[0] ?? ir::TyVoid) is TyVector) || own::returns_borrowed_view(def) || env_variable("LOFT_RECORDS_NO_PARAMETER_ANSWER") != null {
+    return;
+  }
+  for p in pts {
+    if p.kind == PT_PARAM || p.kind == PT_SLOT {
+      for a in def.attributes {
+        if !a.hidden && scope_fn::var(def.variables, a.name) == p.param {
+          add_finding(r, "parameter-answer", -1, "a return answers a list of the parameter `{var_name(r, p.param)}` where the function delivers into its buffer: the caller releases it");
+          return;
+        }
+      }
     }
   }
 }

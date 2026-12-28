@@ -189,7 +189,7 @@ nightly; `scripts/test_subjects.sh` gains `c`.
 
 The corpus is swept on all three hosts: Linux per PR (`ci.yml`'s `c-sweep`), macOS with Apple
 clang, Windows with MinGW-w64 gcc in the three modes and with MSVC `cl` in the default mode
-nightly (`miri.yml`'s `c-sweep-platforms`, six shards each).  The driver speaks `cl`'s dialect
+nightly (`miri.yml`'s `c-sweep-platforms` and `c-sweep-macos`).  The driver speaks `cl`'s dialect
 (`c_driver::dialect`, `msvc_args`), finds the Build Tools' `cl` itself on a Windows machine
 with no `cc` (`platform::host_c_compiler`), and the sweep the same (`c_sweep.py`, LOFT_CC=cl).
 The Windows runtime answers the file system and the OS as the interpreter does (directories,

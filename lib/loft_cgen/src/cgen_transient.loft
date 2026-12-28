@@ -170,7 +170,7 @@ fn emit_struct(x: Cx, g: integer, done: vector<boolean>, out: &text) {
 // `tr_typedefs`: the struct of every group a twin names, a group held by value written before
 // the struct that holds it; the narrow-field zeroers; the seals.
 pub fn typedefs(x: Cx) -> text {
-  if x.tr.protos == "" {
+  if len(x.tr.protos) == 0 {
     return "";
   }
   ensure_types(x);
@@ -648,7 +648,52 @@ fn returned(b: ir::Bundle, f: integer) -> ir::TypeT {
   if len(d.returned) == 0 { ir::TyVoid } else { d.returned[0]! }
 }
 
-// `dead_buffers`: the hidden buffers `code` hands to a function answering a record of `groups`.
+// `holds_a_value`: is the hidden buffer `bv` built in or read in `n`, beside being handed to a
+// producer, released, minted or asked whether it is there?  `if c { return P { … }; } made(n)`
+// builds its early exit's record in the buffer it hands to `made` (`@FR-R-Place`'s callee clause),
+// so the buffer is a value there and no dead one.
+fn holds_a_value(b: ir::Bundle, n: ir::Node, bv: integer) -> boolean {
+  u = loop_shape::unspan(n);
+  match u {
+    NdVar { n: v } => v == bv,
+    NdCall { def_nr, args } => {
+      quiet = QUIET_OPS.contains(def_name(b, def_nr)) || producer_buffer(b, def_nr, args) == bv;
+      for a in args {
+        if !(quiet && loop_shape::var_of(loop_shape::unspan(a)) == bv) && holds_a_value(b, a, bv) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => {
+      match u {
+        NdSpan { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
+        NdCall { args: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
+        NdCallRef { args: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { if holds_a_value(b, kid, bv) { return true; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { if holds_a_value(b, kid, bv) { return true; } },
+        NdInsert { items: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
+        NdTuple { items: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
+        NdParallel { arms: kids } => for kid in kids { if holds_a_value(b, kid, bv) { return true; } },
+        NdSet { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
+        NdReturn { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
+        NdDrop { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
+        NdYield { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
+        NdTuplePut { inner: sub } => { if holds_a_value(b, sub, bv) { return true; } },
+        NdIf { cond: when, t: yes, f: no } => { if holds_a_value(b, when, bv) { return true; } if holds_a_value(b, yes, bv) { return true; } if holds_a_value(b, no, bv) { return true; } },
+        NdIter { create: made, next: walked, init: start } => { if holds_a_value(b, made, bv) { return true; } if holds_a_value(b, walked, bv) { return true; } if holds_a_value(b, start, bv) { return true; } },
+        _ => {}
+      }
+      false
+    },
+  }
+}
+
+// The operators that name a buffer without building in it or reading it (`holds_a_value`).
+QUIET_OPS: vector<text> = ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRecordIn", "OpClear", "OpDistinctStore", "OpRefIsNull", "OpConvBoolFromRef", "OpDatabase", "OpDatabaseNP", "OpPutRef", "OpRefAlias"];
+
+// `dead_buffers`: the hidden buffers `code` hands to a function answering a record of `groups`,
+// and does nothing else with (`holds_a_value`).
 fn dead_buffers(x: Cx, nodes: vector<ir::Node>, tf: TrFn, groups: vector<boolean>) {
   for n in nodes {
     match n {
@@ -656,7 +701,7 @@ fn dead_buffers(x: Cx, nodes: vector<ir::Node>, tf: TrFn, groups: vector<boolean
         pb = producer_buffer(x.b, def_nr, args);
         if pb >= 0 {
           g = -1;
-          if tr_var(x, returned(x.b, def_nr), g) == 1 && (groups[g] ?? false) && pb < len(tf.dead) {
+          if tr_var(x, returned(x.b, def_nr), g) == 1 && (groups[g] ?? false) && pb < len(tf.dead) && !holds_a_value(x.b, nodes[0]!, pb) {
             tf.dead[pb] = true;
           }
         }
@@ -842,7 +887,7 @@ pub fn site_plan(x: Cx, d: integer) -> TrFn {
       tf.g[r] = g;
       tf.roots[r] = true;
       owner[r] = r;
-    } else {
+    } else if !holds_a_value(x.b, def.code[0]!, r) {
       tf.dead[r] = true;
     }
   }
@@ -1026,10 +1071,10 @@ pub fn twin(x: Cx, d: integer, params: integer, result: boolean) -> text {
   written = write_twin(x, d, params, result, name, why);
   if why == "" {
     if written.inner != "" {
-      x.tr.protos += "{written.inner};\n";
+      x.tr.protos += ["{written.inner};\n"];
     }
-    x.tr.protos += "{written.sig};\n";
-    x.tr.bodies += "\n{written.sig} {{\n{written.body}}}\n";
+    x.tr.protos += ["{written.sig};\n"];
+    x.tr.bodies += ["\n{written.sig} {{\n{written.body}}}\n"];
     return name;
   }
   x.tr.protos = x.tr.protos[0..protos];
@@ -1264,6 +1309,17 @@ fn void_e() -> E {
 
 fn vname(x: Cx, w: W, v: integer) -> text {
   x.b.data.definitions[w.index]!.variables.variables[v]!.name
+}
+
+// Does `link` name the variable of a transient value?  Such a value is a plain struct pointer, which
+// no store link can name: the body is refused, and written with stores.
+pub fn refuses_link(b: ir::Bundle, w: W, link: ir::Node) -> boolean {
+  named = cgen_ref::stack_var(b, link);
+  if named < 0 || !tr_is(w, named) {
+    return false;
+  }
+  refuse(w, "a link to a transient value");
+  true
 }
 
 pub fn tr_is(w: W, v: integer) -> boolean {

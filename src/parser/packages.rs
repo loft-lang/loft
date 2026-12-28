@@ -201,7 +201,19 @@ impl Parser {
     /// a string is a value with `?` where the author's characters were — a Windows path's
     /// `\a` — and the run then fails on what it should have declared.
     pub(super) fn report_manifest_errors(&mut self) {
-        let pending = self.manifest_errors.take();
+        self.judge_own_manifest();
+        let mut pending = self.manifest_errors.take();
+        if let Some(line) = self.sandbox.unread.filter(|_| !self.default) {
+            pending.push(crate::manifest::ManifestError {
+                file: "loft.toml".to_string(),
+                line,
+                col: 1,
+                message: "this line of the sandbox policy cannot be read: close every bracket and \
+                          quote, write a list as `mods = [\"a.loft\", \"b.loft\"]`, a limit as \
+                          a whole number and `native_ffi` as `true` or `false`"
+                    .to_string(),
+            });
+        }
         for e in pending {
             if self.reported_manifest_errors.contains(&e) {
                 continue;
@@ -214,6 +226,126 @@ impl Parser {
             self.lexer.pos_diagnostic(Level::Error, &at, &e.message);
             self.reported_manifest_errors.push(e);
         }
+    }
+
+    /// The package this parse loads is a library a consumer uses, not the author's own program:
+    /// its manifest is not judged.  A worker loads a placed library this way, and a finding
+    /// only the library's author can cure must not decide whether the consumer runs.
+    pub(crate) fn load_for_a_consumer(&mut self) {
+        self.judged_own_manifest = true;
+    }
+
+    /// The manifest of the package the program lies in, held against the list of names
+    /// ([`crate::manifest_names`]), once.  Its author is the one reader who can change it, so a
+    /// package reached by `use` is never judged, and neither is a published release in the
+    /// registry cache.  A dependency nothing on this machine answers is held against the
+    /// registry's index as it lies here; without an index nothing is said, and nothing is
+    /// fetched.
+    fn judge_own_manifest(&mut self) {
+        if self.default || self.judged_own_manifest {
+            return;
+        }
+        self.judged_own_manifest = true;
+        let Some(root) = crate::resolution_scope::project_root(&self.database.source_dir) else {
+            return;
+        };
+        #[cfg(feature = "registry")]
+        if crate::registry_index::is_published_release_dir(&root) {
+            return;
+        }
+        let toml = root.join("loft.toml");
+        let Ok(content) = crate::file_access::read_to_string(&toml) else {
+            return;
+        };
+        let file = crate::lexer::FileName::from(&*toml.to_string_lossy());
+        let judged = crate::manifest_names::judge(&content);
+        for f in judged.findings {
+            let at = Position {
+                file,
+                line: f.line,
+                pos: f.col,
+            };
+            self.lexer
+                .pos_diagnostic_coded(Level::Error, &at, f.code, &f.message);
+        }
+        #[cfg(feature = "registry")]
+        {
+            let open: Vec<_> = judged
+                .wanted
+                .into_iter()
+                .filter(|w| !self.dependency_answered(&root, &w.name))
+                .collect();
+            if open.is_empty() {
+                return;
+            }
+            let Some(names) = crate::registry_index::package_names() else {
+                return;
+            };
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            for w in open {
+                if names.contains(&w.name.as_str()) {
+                    continue;
+                }
+                let at = Position {
+                    file,
+                    line: w.line,
+                    pos: w.col,
+                };
+                self.lexer.pos_diagnostic_coded(
+                    Level::Error,
+                    &at,
+                    "unknown-dependency",
+                    &crate::manifest_names::unknown_dependency(&w.name, &names),
+                );
+            }
+        }
+    }
+
+    /// Something on this machine answers dependency `name` where the resolution looks: a
+    /// package or a file of that name in a library directory, beside the project, or a cached
+    /// release.
+    #[cfg(feature = "registry")]
+    fn dependency_answered(&self, root: &std::path::Path, name: &str) -> bool {
+        let mut dirs = vec![root.join("lib")];
+        dirs.extend(root.parent().map(std::path::Path::to_path_buf));
+        dirs.extend(
+            crate::registry_index::cache_dir()
+                .parent()
+                .map(|d| d.join("lib")),
+        );
+        dirs.extend(
+            self.flag_lib_dirs
+                .iter()
+                .chain(&self.lib_dirs)
+                .map(std::path::PathBuf::from),
+        );
+        if let Some(v) = env::var_os("LOFT_LIB") {
+            dirs.extend(env::split_paths(&v));
+        }
+        dirs.iter().any(|d| {
+            crate::file_access::exists(d.join(name))
+                || crate::file_access::exists(d.join(format!("{name}.loft")))
+        }) || crate::registry_index::installed_packages()
+            .iter()
+            .any(|(n, _, _)| n == name)
+    }
+
+    /// Whether `path` names an existing file, asked for a `use`: the look is an input of the
+    /// resolution ([`crate::resolution_inputs`]), whatever it finds.
+    fn holds(&self, path: &str) -> bool {
+        self.resolution_inputs.place(path);
+        file_exists(path)
+    }
+
+    /// [`Self::holds`] for a path built as one.
+    fn holds_path(&self, path: impl AsRef<std::path::Path>) -> bool {
+        self.holds(&path.as_ref().to_string_lossy())
+    }
+
+    /// [`Self::holds`] for a directory.
+    fn holds_dir(&self, path: &std::path::Path) -> bool {
+        self.resolution_inputs.place(&path.to_string_lossy());
+        crate::file_access::is_dir(path)
     }
 
     pub(super) fn lib_path(&mut self, id: &str) -> String {
@@ -274,7 +406,7 @@ impl Parser {
         let pin = self.pin_for(id, &scope, &cur_script);
         let mut f = String::new();
         self.probe_own_package(id, cur_dir, &mut f);
-        let flag_hit = if file_exists(&f) || Self::module_beside(id, cur_dir) {
+        let flag_hit = if self.holds(&f) || self.module_beside(id, cur_dir) {
             None
         } else {
             self.flag_lib_hit(id)
@@ -323,16 +455,16 @@ impl Parser {
             self.resolve_pinned(id, cur_dir, &cur_script, &scope, &mut f, &blocked);
             return f;
         }
-        if !file_exists(&f) {
-            f = Self::probe_project_lib(id);
+        if !self.holds(&f) {
+            f = self.probe_project_lib(id);
         }
-        Self::probe_dir_lib(id, cur_dir, &mut f);
-        Self::probe_dir_lib(id, base_dir, &mut f);
+        self.probe_dir_lib(id, cur_dir, &mut f);
+        self.probe_dir_lib(id, base_dir, &mut f);
         if blocked(&f) {
             f.clear();
         }
         self.probe_sibling_package(id, cur_dir, &mut f);
-        Self::probe_script_sibling_dir(id, &cur_script, &mut f);
+        self.probe_script_sibling_dir(id, &cur_script, &mut f);
         if blocked(&f) {
             f.clear();
         }
@@ -341,7 +473,7 @@ impl Parser {
             f.clear();
         }
         self.probe_cmdline_lib_dirs_manifest(id, &mut f);
-        Self::probe_loft_lib_flat(id, &mut f);
+        self.probe_loft_lib_flat(id, &mut f);
         self.probe_loft_lib_manifest(id, &mut f);
         self.probe_user_installed(id, &mut f);
         // A flat `<id>.loft` in the script's own directory is a file the author put beside
@@ -349,7 +481,7 @@ impl Parser {
         // registry: probed after it, a box that happened to cache a same-named package
         // bound that package instead, and a fixture library beside a test asked the
         // network about its own name on every run.
-        Self::probe_cur_dir_flat(id, cur_dir, &mut f);
+        self.probe_cur_dir_flat(id, cur_dir, &mut f);
         if blocked(&f) {
             f.clear();
         }
@@ -357,13 +489,13 @@ impl Parser {
         // declares, a `--lib` directory it was given.  What follows resolves from the
         // registry, which is a property of the BOX.  So this is the one line where the two
         // can be told apart.
-        let named_by_the_project = file_exists(&f);
+        let named_by_the_project = self.holds(&f);
         self.probe_auto_install(id, &mut f, &cur_script, &scope);
         self.probe_cache_newest(id, &mut f, &cur_script, &scope);
-        if !named_by_the_project && file_exists(&f) {
+        if !named_by_the_project && self.holds(&f) {
             self.undeclared_registry_dep(id, &cur_script);
         }
-        Self::probe_base_dir_flat(id, base_dir, &mut f);
+        self.probe_base_dir_flat(id, base_dir, &mut f);
         if blocked(&f) || f.is_empty() {
             f = format!("{id}.loft");
         }
@@ -382,11 +514,11 @@ impl Parser {
         f: &mut String,
         blocked: &dyn Fn(&str) -> bool,
     ) {
-        Self::probe_cur_dir_flat(id, Self::beside_dir(cur_dir), f);
+        self.probe_cur_dir_flat(id, Self::beside_dir(cur_dir), f);
         if blocked(f) {
             f.clear();
         }
-        let named_by_the_project = file_exists(f);
+        let named_by_the_project = self.holds(f);
         self.probe_governing_lock(id, f, cur_script, scope);
         self.probe_auto_install(id, f, cur_script, scope);
         self.probe_cache_newest(id, f, cur_script, scope);
@@ -394,7 +526,7 @@ impl Parser {
         // project lock records what the manifest resolved, so a name it pins that the
         // manifest never declares is still the box's, not the project's (loft#968).
         if !named_by_the_project
-            && file_exists(f)
+            && self.holds(f)
             && !matches!(
                 scope,
                 crate::resolution_scope::ResolutionScope::PinnedScript(_)
@@ -404,7 +536,7 @@ impl Parser {
         }
         // Nothing that lies in a directory answers for a pinned name, not even the
         // working directory's `<id>.loft` a not-found path would name.
-        if !file_exists(f) {
+        if !self.holds(f) {
             f.clear();
         }
     }
@@ -435,8 +567,8 @@ impl Parser {
 
     /// Whether `<cur_dir>/<id>.loft` exists: a module of the importing file's own source,
     /// which a `--lib` directory never rebinds.
-    fn module_beside(id: &str, cur_dir: &str) -> bool {
-        file_exists(&format!(
+    fn module_beside(&self, id: &str, cur_dir: &str) -> bool {
+        self.holds(&format!(
             "{}{}{id}.loft",
             Self::beside_dir(cur_dir),
             sep_str()
@@ -453,7 +585,7 @@ impl Parser {
     fn flag_lib_hit(&mut self, id: &str) -> Option<String> {
         let mut f = String::new();
         self.probe_flag_lib_dirs(id, &mut f);
-        file_exists(&f).then_some(f)
+        self.holds(&f).then_some(f)
     }
 
     /// `@C173` — the `--lib` directories of this command line, both layouts: the flat
@@ -463,7 +595,7 @@ impl Parser {
         let flags = self.flag_lib_dirs.clone();
         for l in &flags {
             let flat = format!("{l}{}{id}.loft", sep_str());
-            if crate::file_access::exists(&flat) {
+            if self.holds_path(&flat) {
                 f.clone_from(&flat);
                 self.register_manifest_in_ancestors(&flat);
                 return;
@@ -655,9 +787,9 @@ impl Parser {
 
     /// Initial guess: the project-supplied `lib/<id>.loft`, falling back to
     /// `<id>.loft` in the current working directory.
-    pub(super) fn probe_project_lib(id: &str) -> String {
+    pub(super) fn probe_project_lib(&self, id: &str) -> String {
         let f = format!("lib{0}{id}.loft", sep_str());
-        if file_exists(&f) {
+        if self.holds(&f) {
             f
         } else {
             format!("{id}.loft")
@@ -699,8 +831,8 @@ impl Parser {
     /// `<dir>/lib/<id>.loft` — a `lib/` directory relative to `dir`
     /// (called for the script's own dir, then for the base dir when the
     /// script lives inside a `/tests/` tree).
-    pub(super) fn probe_dir_lib(id: &str, dir: &str, f: &mut String) {
-        if !dir.is_empty() && !file_exists(f) {
+    pub(super) fn probe_dir_lib(&self, id: &str, dir: &str, f: &mut String) {
+        if !dir.is_empty() && !self.holds(f) {
             *f = format!("{dir}{0}lib{0}{id}.loft", sep_str());
         }
     }
@@ -751,7 +883,7 @@ impl Parser {
     }
 
     pub(super) fn probe_manifest_path_dep(&mut self, id: &str, cur_dir: &str, f: &mut String) {
-        if file_exists(f) || cur_dir.is_empty() {
+        if self.holds(f) || cur_dir.is_empty() {
             return;
         }
         let mut search_dir = std::path::Path::new(cur_dir).to_path_buf();
@@ -777,7 +909,7 @@ impl Parser {
                         .and_then(|m| m.entry)
                         .unwrap_or_else(|| format!("src{}{id}.loft", sep_str()));
                     let file = pkg_root.join(entry);
-                    if crate::file_access::exists(&file) {
+                    if self.holds_path(&file) {
                         *f = file.to_string_lossy().to_string();
                         if crate::file_access::exists(&dep_manifest) {
                             self.register_native_manifest(&dep_manifest, &pkg_root);
@@ -808,7 +940,7 @@ impl Parser {
     /// it does not, the two declarations disagree and the program is refused, naming both
     /// ([`Self::loaded_copy_meets_declaring_range`]).
     pub(super) fn probe_root_path_dep(&mut self, id: &str, cur_script: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let Some(root) = crate::resolution_scope::project_root(&self.database.source_dir) else {
@@ -816,7 +948,7 @@ impl Parser {
         };
         let root_dir = root.to_string_lossy().to_string();
         self.probe_manifest_path_dep(id, &root_dir, f);
-        if file_exists(f)
+        if self.holds(f)
             && let Some(pkg_root) = self.declared_path_dep_root(id, &root_dir)
         {
             self.loaded_copy_meets_declaring_range(id, cur_script, &pkg_root);
@@ -876,14 +1008,14 @@ impl Parser {
     /// found directly (not via `lib_path_manifest`), the sibling's own
     /// `loft.toml` must be registered so its `#native` symbols resolve.
     pub(super) fn probe_sibling_package(&mut self, id: &str, cur_dir: &str, f: &mut String) {
-        if file_exists(f) || cur_dir.is_empty() {
+        if self.holds(f) || cur_dir.is_empty() {
             return;
         }
         let mut search_dir = std::path::Path::new(cur_dir).to_path_buf();
         loop {
             if crate::file_access::exists(search_dir.join("loft.toml")) {
                 if let Some(parent) = search_dir.parent()
-                    && let Some(path) = Self::find_sibling_file(parent, id)
+                    && let Some(path) = self.find_sibling_file(parent, id)
                 {
                     *f = path.to_string_lossy().to_string();
                     let pkg_root = parent.join(id);
@@ -904,20 +1036,21 @@ impl Parser {
     /// Sibling lookup: prefer `<parent>/<id>/src/<id>.loft`, fall back to
     /// flat `<parent>/<id>.loft`.
     pub(super) fn find_sibling_file(
+        &self,
         parent: &std::path::Path,
         id: &str,
     ) -> Option<std::path::PathBuf> {
         let nested = parent.join(id).join("src").join(format!("{id}.loft"));
-        if crate::file_access::exists(&nested) {
+        if self.holds_path(&nested) {
             return Some(nested);
         }
         let flat = parent.join(format!("{id}.loft"));
-        crate::file_access::exists(&flat).then_some(flat)
+        self.holds_path(&flat).then_some(flat)
     }
 
     /// A directory named after the current script (minus the `.loft` suffix).
-    pub(super) fn probe_script_sibling_dir(id: &str, cur_script: &str, f: &mut String) {
-        if !file_exists(f) && cur_script.len() >= 5 {
+    pub(super) fn probe_script_sibling_dir(&self, id: &str, cur_script: &str, f: &mut String) {
+        if !self.holds(f) && cur_script.len() >= 5 {
             *f = format!(
                 "{}{}{id}.loft",
                 &cur_script[0..cur_script.len() - 5],
@@ -929,13 +1062,13 @@ impl Parser {
     /// `--lib` / `--project` command-line flag directories, flat layout.
     /// Registers any discovered `loft.toml` in the file's ancestry.
     pub(super) fn probe_cmdline_lib_dirs(&mut self, id: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let lib_dirs = self.lib_dirs.clone();
         for l in &lib_dirs {
             let candidate = format!("{l}{}{id}.loft", sep_str());
-            if crate::file_access::exists(&candidate) {
+            if self.holds_path(&candidate) {
                 f.clone_from(&candidate);
                 self.register_manifest_in_ancestors(&candidate);
                 break;
@@ -964,7 +1097,7 @@ impl Parser {
     /// `--lib` / `--project` directories, packaged layout
     /// (`<dir>/<id>/src/<id>.loft`).
     pub(super) fn probe_cmdline_lib_dirs_manifest(&mut self, id: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let lib_dirs = self.lib_dirs.clone();
@@ -977,8 +1110,8 @@ impl Parser {
     }
 
     /// `LOFT_LIB` env var, flat layout (`<dir>/<id>.loft`).
-    pub(super) fn probe_loft_lib_flat(id: &str, f: &mut String) {
-        if file_exists(f) {
+    pub(super) fn probe_loft_lib_flat(&self, id: &str, f: &mut String) {
+        if self.holds(f) {
             return;
         }
         let Some(v) = env::var_os("LOFT_LIB") else {
@@ -986,7 +1119,7 @@ impl Parser {
         };
         for l in env::split_paths(&v) {
             let candidate = l.join(format!("{id}.loft"));
-            if crate::file_access::exists(&candidate) {
+            if self.holds_path(&candidate) {
                 *f = candidate.to_string_lossy().replace(other_sep(), sep_str());
                 return;
             }
@@ -995,7 +1128,7 @@ impl Parser {
 
     /// `LOFT_LIB` env var, packaged layout (via `lib_path_manifest`).
     pub(super) fn probe_loft_lib_manifest(&mut self, id: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let Some(v) = env::var_os("LOFT_LIB") else {
@@ -1012,7 +1145,7 @@ impl Parser {
 
     /// `~/.loft/lib/<id>/src/<id>.loft` — packages installed via `loft install`.
     pub(super) fn probe_user_installed(&mut self, id: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let home = env::var("HOME")
@@ -1042,6 +1175,8 @@ impl Parser {
         if !self.advisory_checked.insert(key) {
             return;
         }
+        self.resolution_inputs
+            .stamped(&crate::registry_advisories::advisories_paths().0);
         let Some(feed) = self
             .advisory_feed
             .as_ref()
@@ -1079,7 +1214,7 @@ impl Parser {
         cur_script: &str,
         scope: &crate::resolution_scope::ResolutionScope,
     ) -> bool {
-        if file_exists(f) {
+        if self.holds(f) {
             return false;
         }
         // `None` means `Bare` scope or a superseded lock entry: no active pin governs `id`.
@@ -1087,7 +1222,7 @@ impl Parser {
             return false;
         };
         self.resolve_registry_installed(id, &version, f);
-        if file_exists(f) {
+        if self.holds(f) {
             self.pin_behind_notice(id, &version, cur_script, scope);
             return true;
         }
@@ -1140,7 +1275,7 @@ impl Parser {
     /// would leave `use <dep>` unresolved even though the package is installed.
     #[cfg(feature = "registry")]
     pub(super) fn resolve_registry_installed(&mut self, id: &str, version: &str, f: &mut String) {
-        if !f.is_empty() && file_exists(f) {
+        if !f.is_empty() && self.holds(f) {
             return;
         }
         let install_dir = crate::registry_index::extract_dir(id, version);
@@ -1155,6 +1290,23 @@ impl Parser {
             self.check_advisory(id, version);
             *f = entry;
         }
+    }
+
+    /// How a `use` of this parse asks the registry.  A parse that only looks is governed by the
+    /// project's lock as a run is, and records nothing in it.
+    #[cfg(feature = "registry")]
+    fn use_options(
+        &self,
+        scope: &crate::resolution_scope::ResolutionScope,
+        in_registry_cache: bool,
+    ) -> crate::install::InstallOptions {
+        let mut opts = crate::install::options_for_use(
+            scope,
+            in_registry_cache,
+            std::env::var_os("LOFT_OFFLINE").is_some(),
+        );
+        opts.skip_lockfile |= self.looks_only;
+        opts
     }
 
     /// Auto-install `id` from the registry on `use` when prior local and lockfile probes
@@ -1175,7 +1327,7 @@ impl Parser {
         scope: &crate::resolution_scope::ResolutionScope,
     ) {
         // A governed parse resolves what its program installed (`Parser::govern_by`).
-        if self.governed || file_exists(f) {
+        if self.governed || self.holds(f) {
             return;
         }
         // Off-switches.
@@ -1185,6 +1337,8 @@ impl Parser {
         if std::env::var("LOFT_NO_AUTO_INSTALL").is_ok() {
             return;
         }
+        self.resolution_inputs
+            .stamped(&crate::registry_index::index_paths().0);
         // Already decided this run: resolve to the SAME version rather than asking the
         // registry a second time.  Both parse passes walk this path, and a second
         // decision could answer differently — a run whose two passes read two different
@@ -1204,11 +1358,7 @@ impl Parser {
         let in_registry_cache = Self::script_in_registry_cache(cur_script);
         // Governing lock, writable lock target, and mandatory signature verification come
         // from one shared helper (`options_for_use`).
-        let opts = crate::install::options_for_use(
-            scope,
-            in_registry_cache,
-            std::env::var_os("LOFT_OFFLINE").is_some(),
-        );
+        let mut opts = self.use_options(scope, in_registry_cache);
         // Honour every declaration in force: the governing lock's exact version, the root
         // project's `[dependencies]` range (including transitive imports), and the range
         // declared by the package whose file contains `use id` (loft#1849).
@@ -1220,20 +1370,37 @@ impl Parser {
         );
         let line = self.library_api_line(id, cur_script, scope);
         // @C166 — a `use` inside a published library the project did not pin lands on the
-        // version the library's declared ranges resolve to together (`library_set_pin`), so
+        // version the library's declared ranges resolve to together (`library_set`), so
         // `use gpu_gl` takes the gpu_gl that builds against the gpu its sibling `use gpu` was
         // held on (loft#2866).
         let set_pin = if line.is_some() {
-            self.library_set_pin(id, cur_script, &opts)
+            self.library_set(cur_script, &opts)
+                .and_then(|set| set.get(id).cloned())
         } else {
             None
         };
+        // A published library tested as its own project has no lock.  A package its tests `use`
+        // and it does not declare joins the versions its declared ranges resolve to
+        // (loft#3022).
+        if line.is_none()
+            && in_registry_cache
+            && crate::resolution_scope::project_root(cur_script)
+                == crate::resolution_scope::project_root(&self.database.source_dir)
+            && let Some(set) = self.library_set(cur_script, &opts)
+        {
+            opts.beside = set;
+        }
         let (pin, line) = match set_pin {
             Some(exact) => (Some(exact), None),
             None => (pin, line),
         };
-        match crate::install::auto_install_if_in_catalog(id, pin.as_deref(), &opts, line.as_deref())
-        {
+        match crate::install::auto_install_for_run(
+            id,
+            pin.as_deref(),
+            &opts,
+            line.as_deref(),
+            &mut self.auto_install_run,
+        ) {
             Ok(Some(report)) => {
                 // Resolve `f` straight from the install report's version — no
                 // lockfile round-trip (#634): a cache-internal install writes no
@@ -1386,7 +1553,7 @@ impl Parser {
         cur_script: &str,
         scope: &crate::resolution_scope::ResolutionScope,
     ) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let mut constraints: Vec<String> =
@@ -1482,17 +1649,16 @@ impl Parser {
             .and_then(|range| crate::registry_index::api_line_floor(&range))
     }
 
-    /// The exact version of `id` in the set the published library holding `cur_script`
-    /// resolves its declared ranges to (`install::declared_set`), computed once per library.
+    /// The versions the published library holding `cur_script` resolves its declared ranges to
+    /// (`install::declared_set`), computed once per library.
     /// `None` when the library's manifest names no version or the set does not resolve: the
     /// `use` is then resolved on its own, in its API line.
     #[cfg(feature = "registry")]
-    fn library_set_pin(
+    fn library_set(
         &mut self,
-        id: &str,
         cur_script: &str,
         opts: &crate::install::InstallOptions,
-    ) -> Option<String> {
+    ) -> Option<std::collections::BTreeMap<String, String>> {
         let root = crate::resolution_scope::project_root(cur_script)?;
         let m = self.read_manifest(&root.join("loft.toml").to_string_lossy())?;
         let name = m.name.clone()?;
@@ -1502,7 +1668,7 @@ impl Parser {
             let set = crate::install::declared_set(&name, &version, opts).ok();
             self.declared_sets.insert(key.clone(), set);
         }
-        self.declared_sets.get(&key)?.as_ref()?.get(id).cloned()
+        self.declared_sets.get(&key)?.clone()
     }
 
     /// The version range the package declaring `cur_script` names for `id` in its own
@@ -1517,15 +1683,15 @@ impl Parser {
     }
 
     /// Final fallback: beside the parsed file itself.
-    pub(super) fn probe_cur_dir_flat(id: &str, cur_dir: &str, f: &mut String) {
-        if !cur_dir.is_empty() && !file_exists(f) {
+    pub(super) fn probe_cur_dir_flat(&self, id: &str, cur_dir: &str, f: &mut String) {
+        if !cur_dir.is_empty() && !self.holds(f) {
             *f = format!("{cur_dir}{0}{id}.loft", sep_str());
         }
     }
 
     /// Final fallback for scripts inside a `/tests/` tree.
-    pub(super) fn probe_base_dir_flat(id: &str, base_dir: &str, f: &mut String) {
-        if !base_dir.is_empty() && !file_exists(f) {
+    pub(super) fn probe_base_dir_flat(&self, id: &str, base_dir: &str, f: &mut String) {
+        if !base_dir.is_empty() && !self.holds(f) {
             *f = format!("{base_dir}{0}{id}.loft", sep_str());
         }
     }
@@ -1748,7 +1914,7 @@ impl Parser {
         } else {
             dir_pb.join(id)
         };
-        if !crate::file_access::is_dir(&pkg_dir_pb) {
+        if !self.holds_dir(&pkg_dir_pb) {
             return None;
         }
         let pkg_dir = pkg_dir_pb.to_string_lossy().into_owned();
@@ -1822,7 +1988,7 @@ impl Parser {
         } else {
             (nested_entry(), None)
         };
-        if file_exists(&entry) {
+        if self.holds(&entry) {
             Some(ResolvedPkg {
                 pkg_dir,
                 entry,
@@ -2222,5 +2388,25 @@ impl Parser {
                     .push((dep_name.clone(), resolved_parent, from));
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "registry"))]
+mod look_only_tests {
+    use crate::parser::Parser;
+    use crate::resolution_scope::ResolutionScope;
+    use std::path::PathBuf;
+
+    /// A look at a project reads its lock and leaves it; a run of it records there (loft#3228).
+    #[test]
+    fn a_look_is_governed_by_the_lock_it_does_not_write() {
+        let scope = ResolutionScope::Package(PathBuf::from("/proj"));
+        let lock = Some(PathBuf::from("/proj/loft.lock"));
+        let mut p = Parser::new();
+        let run = p.use_options(&scope, false);
+        assert_eq!((run.lock_path, run.skip_lockfile), (lock.clone(), false));
+        p.looks_only = true;
+        let seen = p.use_options(&scope, false);
+        assert_eq!((seen.lock_path, seen.skip_lockfile), (lock, true));
     }
 }

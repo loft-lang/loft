@@ -1,0 +1,37 @@
+// Every form of an assertion a shipped build leaves out whole: @FR-E-Assert.  A program of the C
+// comparison (scripts/emit_compare.py --form ship); it halts nowhere, so it answers alike in
+// every build.
+struct Point { x: integer }
+
+struct Amount { n: integer assert(n > 0, "n must be positive") }
+
+fn point(n: integer) -> Point { Point { x: n } }
+
+fn check_all(v: vector<integer>) {
+  for e in v {
+    assert(e > 0, "element {e}");
+  }
+  assert_eq(len(v), 2, "len");
+}
+
+// A helper made of a helper is found the same way.
+fn check_twice(v: vector<integer>) {
+  check_all(v);
+  check_all(v);
+}
+
+fn main() {
+  a = 3;
+  v = [1, 2];
+  q = Amount { n: 3 };
+  q.n = 5;
+  assert(a == 3, "plain");
+  assert(a == 3, "message {a}");
+  assert(point(a).x == 3, "a call");
+  assert("{a}-{len(v)}" == "3-2", "a text");
+  assert_eq(a + 1, 4, "eq");
+  assert_ne(a, 4, "ne");
+  check_all(v);
+  check_twice(v);
+  println("{a} {q.n} {len(v)}");
+}

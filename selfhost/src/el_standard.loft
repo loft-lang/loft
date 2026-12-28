@@ -6,6 +6,7 @@
 // the loft that states it; a file in no package, or in one with no floor, always is.
 use el_definitions;
 use el_def_package;
+use manifest_judge;
 
 // `cs_census::MARKERS_SINCE`: the first loft that reads the deviation markers (`#long`,
 // `@FR-F-Mark`).
@@ -20,40 +21,5 @@ pub fn package_meets_standard(f: text) -> boolean {
     return true;
   }
   floor = el_def_package::toml_unquote(el_def_package::toml_raw("{root}/loft.toml", "[package]", 0, "loft"));
-  trim(floor) == "" || floor_reaches(floor, MARKERS_SINCE)
-}
-
-// `manifest::floor_reaches`: a lower bound of constraint `req` (`>=`, `>`, `=` or a bare
-// version) is at least version `v`.  A part that does not parse reaches nothing.
-fn floor_reaches(req: text, v: text) -> boolean {
-  want = version_parts(v);
-  for part in req.split(',') {
-    p = trim(part);
-    low = if p.starts_with(">=") { p[2..] } else if p.starts_with("<") { "" } else if p.starts_with(">") || p.starts_with("=") { p[1..] } else { p };
-    got = version_parts(trim(low));
-    if len(got) == 3 && len(want) == 3 && (got[0] > want[0] || (got[0] == want[0] && (got[1] > want[1] || (got[1] == want[1] && got[2] >= want[2])))) {
-      return true;
-    }
-  }
-  false
-}
-
-// `manifest::parse_version`: `X`, `X.Y` or `X.Y.Z` as three numbers, or `[]` when it is not one.
-fn version_parts(s: text) -> vector<integer> {
-  r: vector<integer> = [];
-  if s == "" {
-    return r;
-  }
-  for piece in s.split('.') {
-    n = piece as integer?;
-    if n == null || len(r) == 3 {
-      return [];
-    }
-    r += [n!];
-  }
-  #decreases 3 - len(r)
-  while len(r) < 3 {
-    r += [0];
-  }
-  r
+  trim(floor) == "" || manifest_judge::floor_reaches(floor, MARKERS_SINCE)
 }

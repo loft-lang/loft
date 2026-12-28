@@ -1,0 +1,75 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src
+//
+// @F44 — a production run, by the loft this test runs on, interpreted and compiled.  A panic and a failed
+// assertion go to the log and the run goes on (@C66); one call too many goes to the log and ends it, for
+// the refused call has no answer to go on with (loft#3146).  The port's interpreter stopped at each of
+// them and logged none.
+//
+// Needs a C compiler; the test stops at its first line where there is no shell.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// What the program `src` says, its exit code, and then its log without the times.
+fn ran(mode: text, production: boolean, src: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-production-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/log.conf").write("[log]\nfile = \"{d}/log.txt\"\nlevel = info\nproduction = {production}\n");
+  _ = file("{d}/prog.loft").write(src);
+  // (Compiled, this test was itself handed the directory of its source, which would win over the program's.)
+  run: process::Command = "env -u LOFT_SOURCE_DIR {process::path(beside())} {process::flag(mode)} {process::path("{d}/prog.loft")}";
+  r = run.run(timeout: 120000);
+  out = "{r.stdout}{r.stderr.split('\n')[0] ?? ""}\nexit {r.code}\n";
+  for l in (file("{d}/log.txt").content() ?? "").split('\n') {
+    if size(l) > 25 { out += "{l[25..size(l)]}\n"; }
+  }
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+  out
+}
+
+fn same(mode: text, got: text, want: text) {
+  assert(got == want, "{mode}:\n{got}\nnot:\n{want}");
+}
+
+const HALF = "fn half(n: integer) -> integer {{ assert(n % 2 == 0, \"odd {{n}}\"); n / 2 }}\nfn main() {{\n  println(\"{{half(3)}}\");\n  panic(\"now\");\n  println(\"after\");\n}}\n";
+const TEXTS = "fn main() {{ println(\"{{len(even(0))}}\"); println(\"after\"); }}\n\nfn even(n: integer) -> text {{ \"x\" + odd(n + 1) }}\n\nfn odd(n: integer) -> text {{ \"y\" + even(n + 1) }}\n";
+const RECORDS = "fn main() {{ r = deep(0); println(\"after {{r.n}}\"); }}\n\nfn deep(n: integer) -> R {{ g = deep; r = g(n + 1); r.n += 1; r }}\nstruct R {{ t: text, n: integer }}\n";
+const WORKERS = "fn main() {{ t = 0; for x in [1, 2, 3] par(r = deep(x), 2) {{ t += r; }} println(\"after {{t}}\"); }}\n\nfn deep(n: integer) -> integer {{ deep(n + 1) + 1 }}\n";
+const OVERFLOW = "call stack overflow — exceeded 10000 stack frames";
+
+fn test_a_panic_and_a_failed_assertion_are_logged_and_the_run_goes_on() {
+  if !exists("/bin/sh") { return; }
+  for mode in ["--interpret", "--native-c"] {
+    same(mode, ran(mode, true, HALF), "1\nafter\n\nexit 1\nERROR  prog.loft:1  [assertion_failed] assertion failed: odd 3\nFATAL  prog.loft:4  [user_panic] panic: now\n");
+    same(mode, ran(mode, false, HALF), "error: assertion failed: odd 3\nexit 1\n");
+  }
+}
+
+fn test_one_call_too_many_is_logged_and_ends_the_run() {
+  if !exists("/bin/sh") { return; }
+  for mode in ["--interpret", "--native-c"] {
+    // (Told of the function that made the call, the 10000th frame: `even`.)
+    same(mode, ran(mode, true, TEXTS), "error: {OVERFLOW}\nexit 1\nFATAL  prog.loft:3  [stack_overflow] {OVERFLOW}\n");
+    same(mode, ran(mode, false, TEXTS), "error: {OVERFLOW}\nexit 1\n");
+  }
+}
+
+// (Each worker that makes one call too many writes a record, so how many there are is not told.)
+fn test_so_does_a_call_through_a_function_value_or_in_a_worker() {
+  if !exists("/bin/sh") { return; }
+  want = "error: {OVERFLOW}\nexit 1\nFATAL  prog.loft:3  [stack_overflow] {OVERFLOW}\n";
+  for mode in ["--interpret", "--native-c"] {
+    same(mode, ran(mode, true, RECORDS), want);
+    got = ran(mode, true, WORKERS);
+    assert(got.starts_with(want), "{mode}: a worker\n{got}");
+  }
+}

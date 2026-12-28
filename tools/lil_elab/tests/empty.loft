@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The smallest program: what is left is the standard library.  Its image, before the scope pass,
+// is the one every other program is elaborated on.
+
+fn main() {}

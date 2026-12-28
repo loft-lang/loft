@@ -1,0 +1,275 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft layout`, the baseline of `loft package` and the warning of a compile, by the loft this test runs
+// on (@F55, @FR-L-Upgrade-Source): what a release says its stores hold, and what the next one would lose
+// of them.
+//
+// CHANNEL: the output and the exit code of the command, and the text of `layout.lock`.
+use crt;
+use process;
+
+struct Said {
+  // Both streams, and the program's own.
+  out: text,
+  printed: text,
+  code: integer,
+}
+
+const ITEM = "struct Inner {{ label: text, size: integer }}\npub struct Item {{ id: integer, note: text, inner: Inner, count: integer = len($.inner.label), tag: integer = len($.note), both: text = \"{{$.id}} {{$.inner.size}}\" }}\nfn main() {{}}\n";
+const LOSES = "struct Inner {{ size: integer }}\npub struct Item {{ id: integer, note: text, inner: Inner, count: integer, tag: integer, both: text }}\nfn main() {{}}\n";
+const ROUTINE = "struct ItemOld {{ note: text }}\nfn upgrade(from: Release, old: ItemOld, item: Item) {{ if from < \"2.0\" {{ item.count = len(old.note) }} }}\n";
+
+fn room() -> text {
+  d = "{temp_dir() ?? "."}/loft-layout-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/src");
+  d
+}
+
+fn done(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// (Without the directory a driver handed THIS program: the one `loft` compiles reads its files beside itself.)
+fn loft(words: vector<text>) -> Said {
+  names = [for w in words if !w.starts_with("--") { w }];
+  flags = [for w in words if w.starts_with("--") { w }];
+  c: process::Command = if len(flags) == 0 {
+    "env -u LOFT_SOURCE_DIR {process::path(beside())} {process::args(names)}"
+  } else {
+    "env -u LOFT_SOURCE_DIR {process::path(beside())} {process::args(names)} {process::flag(flags[0]!)}"
+  };
+  r = c.run(timeout: 60000);
+  Said { out: "{r.stdout}{r.stderr}", printed: r.stdout, code: r.code }
+}
+
+// `loft layout <sub>` over `source` as release `version`.
+fn as_release(d: text, sub: text, version: text, more: text, source: text) -> Said {
+  _ = file("{d}/loft.toml").write("[package]\nname = \"p\"\nversion = \"{version}\"\n{more}");
+  _ = file("{d}/prog.loft").write(source);
+  loft(["layout", sub, "{d}/prog.loft"])
+}
+
+fn lock(d: text) -> text { file("{d}/layout.lock").content() ?? "" }
+
+fn test_a_release_says_where_a_value_comes_from() {
+  d = room();
+  s = as_release(d, "accept", "2.0", "", ITEM);
+  assert(s.code == 0 && s.out.contains("recorded baseline (2 user types)"), s.out);
+  want = "--sources--\nItem.both <- id, inner.size since 2.0\nItem.count <- inner.label since 2.0\nItem.tag <- note since 2.0\n";
+  assert(lock(d).contains("\nversion=2.0\n") && lock(d).ends_with(want), lock(d));
+  // A line keeps the release that first said it.
+  _ = as_release(d, "accept", "2.3", "", ITEM);
+  assert(lock(d).contains("\nversion=2.3\n") && lock(d).ends_with(want), lock(d));
+  done(d);
+}
+
+fn test_a_value_that_would_be_lost_is_refused_and_each_way_to_keep_it() {
+  d = room();
+  _ = as_release(d, "accept", "2.0", "", ITEM);
+  s = as_release(d, "check", "3.0", "", ITEM);
+  assert(s.code == 0 && s.out == "", "unchanged: {s.out}");
+  s = as_release(d, "check", "3.0", "", LOSES);
+  assert(s.code == 1 && s.out.contains("  refused: Inner.label is dropped, and 2.0 computes Item.count from it: a store older than that holds no Item.count"), s.out);
+  assert(!s.out.contains("computes Item.tag"), s.out);
+  s = as_release(d, "check", "3.0", "", "{LOSES}{ROUTINE}");
+  assert(s.code == 0 && !s.out.contains("refused"), "a routine: {s.out}");
+  s = as_release(d, "check", "3.0", "data_compatible_with = \"2.0\"\n", LOSES);
+  assert(s.code == 0 && s.out.contains("Inner.label removed: its values are not kept") && !s.out.contains("refused"), "the floor: {s.out}");
+  s = as_release(d, "check", "3.0", "data_compatible_with = \"1.5\"\n", LOSES);
+  assert(s.code == 1, "a floor below: {s.out}");
+  done(d);
+}
+
+fn test_only_what_outlives_the_program_counts() {
+  base = "struct World {{ items: vector<Item> }}\nstruct Item {{ id: integer, label: text }}\nstruct Popup {{ ttl: integer }}\nfn save(w: World) -> boolean {{ store_persist_copy(w, \"w.db\") }}\nfn main() {{}}\n";
+  any = "fn keep(r: reference) -> boolean {{ store_persist_copy(r, \"r.db\") }}\n";
+  d = room();
+  _ = as_release(d, "accept", "2.0", "", base);
+  assert(lock(d).contains("\nItem\t") && !lock(d).contains("Popup"), lock(d));
+  s = as_release(d, "check", "3.0", "", base.replace("ttl: integer", "ttl: text"));
+  assert(s.code == 0 && s.out == "", s.out);
+  s = as_release(d, "check", "3.0", "", base.replace("label: text", "label: integer"));
+  assert(s.code == 1 && s.out.contains("World.items[].label — changes from text to an integer"), s.out);
+  // A call that takes anything may store anything.
+  _ = as_release(d, "accept", "2.0", "", "{base}{any}");
+  s = as_release(d, "check", "3.0", "", "{base.replace("ttl: integer", "ttl: text")}{any}");
+  assert(s.code == 1 && s.out.contains("Popup.ttl"), s.out);
+  done(d);
+}
+
+fn test_a_compile_says_it_too() {
+  d = room();
+  _ = as_release(d, "accept", "2.0", "", ITEM);
+  _ = file("{d}/prog.loft").write(LOSES);
+  s = loft(["{d}/prog.loft"]);
+  assert(s.code == 0 && s.out.contains("[layout-upgrade-refused]") && s.out.contains("Inner.label is dropped") && s.out.contains("prog.loft:2:"), s.out);
+  _ = file("{d}/prog.loft").write(ITEM);
+  s = loft(["{d}/prog.loft"]);
+  assert(!s.out.contains("layout-upgrade-refused"), "unchanged: {s.out}");
+  _ = delete("{d}/layout.lock");
+  _ = file("{d}/prog.loft").write(LOSES);
+  s = loft(["{d}/prog.loft"]);
+  assert(!s.out.contains("layout-upgrade-refused"), "without a baseline: {s.out}");
+  done(d);
+}
+
+fn test_a_package_is_not_released_over_it() {
+  d = room();
+  _ = file("{d}/loft.toml").write("[package]\nname = \"pen\"\nversion = \"2.0.0\"\nloft = \">=0.8\"\n");
+  _ = file("{d}/src/pen.loft").write("pub struct Item {{ pub id: integer, pub label: text, pub count: integer = len($.label) }}\n");
+  s = loft(["package", d, "--tarball-only"]);
+  assert(s.code == 0 && lock(d) == "", "only an archive: {s.out}");
+  s = loft(["package", d]);
+  assert(s.code == 0 && lock(d).contains("Item.count <- label since 2.0.0\n"), "{s.out}\n{lock(d)}");
+  _ = file("{d}/loft.toml").write("[package]\nname = \"pen\"\nversion = \"3.0.0\"\nloft = \">=0.8\"\n");
+  _ = file("{d}/src/pen.loft").write("pub struct Item {{ pub id: integer, pub count: integer }}\n");
+  s = loft(["package", d]);
+  assert(s.code == 1 && s.out.contains("Item.label is dropped, and 2.0.0 computes Item.count from it"), s.out);
+  assert(lock(d).contains("\nversion=2.0.0\n"), "the baseline stays: {lock(d)}");
+  done(d);
+}
+
+// ---- The next instance of a running program ------------------------------------------------------------
+
+fn next(d: text, name: text, source: text) -> Said {
+  _ = file("{d}/{name}.loft").write("{source}\nfn main() {{ w = W {{ events: 0 }}; println(\"{{w.events}}\"); }}\n");
+  crt::set_env("LOFT_CHECK_WORLD", "{d}/a.store.dschema");
+  s = loft(["--check", "{d}/{name}.loft"]);
+  crt::unset_env("LOFT_CHECK_WORLD");
+  s
+}
+
+fn test_a_build_that_cannot_take_over_the_running_world_is_refused() {
+  d = room();
+  _ = file("{d}/w.loft").write("struct W {{ events: integer, name: text }}\nfn main() {{ w = W {{ events: 3, name: \"a\" }}; assert(store_persist_copy(w, \"{d}/a.store\"), \"kept\"); }}\n");
+  _ = loft(["--interpret", "{d}/w.loft"]);
+  s = next(d, "same", "struct W {{ events: integer, name: text }}");
+  assert(s.code == 0 && s.out == "ok\n", s.out);
+  s = next(d, "grown", "struct W {{ events: integer, name: text, bonus: integer = $.events * 10 }}");
+  assert(s.code == 0 && s.out.contains("the running world converts to this build:\n  W.bonus added"), s.out);
+  s = next(d, "refused", "struct W {{ events: integer, name: integer }}");
+  assert(s.code == 1 && s.out.contains("this build cannot take over the running world — W.name: changes from text to an integer"), s.out);
+  done(d);
+}
+
+// ---- A store file of an earlier release ----------------------------------------------------------------
+
+const V1 = "struct Item {{ id: integer, label: text }}\nstruct S {{ tag: text, items: vector<Item> }}\n";
+const V2 = "struct Item {{ id: integer, label: text, count: integer = len($.label) * 100 }}\nstruct S {{ tag: text, size: integer = 5, items: vector<Item> }}\n";
+// `label` and `tag` are gone, `count` and `size` came: a store that skipped V2 needs the routines.
+const V3 = "struct Item {{ id: integer, count: integer }}\nstruct S {{ size: integer, items: vector<Item> }}\n";
+const V3_ROUTINES = "struct ItemBefore2 {{ label: text }}\nstruct SBefore2 {{ tag: text }}\nfn upgrade(from: Release, old: ItemBefore2, item: Item) {{\n  if from < \"2.0\" {{ item.count = len(old.label) }}\n}}\nfn upgrade(from: Release, old: SBefore2, item: S) {{\n  if from < \"2.0\" {{ item.size = len(old.tag) * 100 }}\n}}\n";
+const WRITES = "fn main() {{\n  s = S {{ tag: \"ab\" }};\n  s.items += [Item {{ id: 10, label: \"x\" }}];\n  s.items += [Item {{ id: 20, label: \"yyyy\" }}];\n  println(\"saved {{store_persist_copy(s, \"a.store\")}}\");\n}}\n";
+const READS = "fn main() {{\n  s = S {{}};\n  if !store_load(s, \"a.store\") {{ println(\"not loaded\"); return; }}\n  t = \"{{s.size}}\";\n  for i in s.items {{ t += \" {{i.id}}:{{i.count}}\"; }}\n  println(t);\n}}\n";
+
+fn release(d: text, version: text, more: text) {
+  _ = file("{d}/loft.toml").write("[package]\nname = \"cell\"\nversion = \"{version}\"\n{more}");
+}
+
+// A store that release `version` wrote with the types `types`, and the program that reads it as 3.0.
+fn stored(version: text, types: text, reader: text) -> text {
+  d = room();
+  release(d, version, "");
+  _ = file("{d}/a.loft").write("{types}{WRITES}");
+  s = loft(["--interpret", "{d}/a.loft"]);
+  assert(s.out.contains("saved true"), s.out);
+  release(d, "3.0", "");
+  _ = file("{d}/b.loft").write("{reader}{READS}");
+  d
+}
+
+fn reads(d: text, expect: text) {
+  for mode in ["--interpret", "--native-c"] {
+    s = loft([mode, "{d}/b.loft"]);
+    assert(s.code == 0 && s.printed == expect, "{mode}: {s.code} {s.printed}");
+  }
+}
+
+fn version_of(d: text) -> text {
+  for l in (file("{d}/a.store.dschema").content() ?? "").split('\n') {
+    if l.starts_with("version=") { return l; }
+  }
+  ""
+}
+
+fn test_a_store_that_skipped_a_release_runs_the_routines() {
+  d = stored("1.0", V1, "{V3}{V3_ROUTINES}");
+  before = read_bytes("{d}/a.store")!;
+  reads(d, "200 10:1 20:4\n");
+  assert(read_bytes("{d}/a.store")! == before, "a load leaves the file as it is");
+  s = loft(["layout", "upgrade", "{d}/b.loft", "{d}/a.store"]);
+  assert(s.code == 0 && s.out.contains("a.store: upgraded (the old store is kept as {d}/a.store.old)"), s.out);
+  assert(version_of(d) == "version=3.0", "of this release: {version_of(d)}");
+  assert(read_bytes("{d}/a.store.old")! == before && exists("{d}/a.store.old.dschema"), "the old store is kept");
+  assert(!exists("{d}/a.store.upgrade") && !exists("{d}/a.store.upgrade.dschema"), "nothing is left beside it");
+  reads(d, "200 10:1 20:4\n");
+  s = loft(["layout", "upgrade", "{d}/b.loft", "{d}/a.store"]);
+  assert(s.code == 0 && s.out == "", "its own already: {s.out}");
+  done(d);
+}
+
+fn test_a_routine_skips_the_steps_a_store_already_took() {
+  d = stored("2.0", V2, "{V3}{V3_ROUTINES}");
+  reads(d, "5 10:100 20:400\n");
+  done(d);
+}
+
+fn test_a_newer_store_runs_no_routine() {
+  d = stored("4.0", V2, "{V3}struct ItemOld {{ label: text }}\nfn upgrade(from: Release, old: ItemOld, item: Item) {{ item.count += 1; }}\n");
+  reads(d, "5 10:100 20:400\n");
+  done(d);
+}
+
+fn test_a_field_the_old_record_lacks_is_absent_in_a_routine() {
+  d = stored("1.0", V1, "{V3}struct ItemOld {{ label: text, note: text }}\nfn upgrade(from: Release, old: ItemOld, item: Item) {{ item.count = len(old.label) + len(old.note) * 1000; }}\nfn upgrade(from: Release, old: ItemOld, item: S) {{ item.size = 9 }}\n");
+  reads(d, "9 10:1 20:4\n");
+  done(d);
+}
+
+fn test_a_module_of_its_own_carries_a_store_across() {
+  d = stored("1.0", V1, V3);
+  _ = file("{d}/up.loft").write("{V3}{V3_ROUTINES}fn main() {{ println(\"not run\"); }}\n");
+  s = loft(["layout", "upgrade", "{d}/up.loft", "{d}/a.store"]);
+  assert(s.code == 0 && !s.out.contains("not run"), s.out);
+  reads(d, "200 10:1 20:4\n");
+  done(d);
+}
+
+fn test_a_store_that_cannot_be_carried_is_left_as_it_was() {
+  d = stored("1.0", V1, V3);
+  before = read_bytes("{d}/a.store")!;
+  s = loft(["layout", "upgrade", "{d}/b.loft", "{d}/a.store", "{d}/none.store"]);
+  assert(s.code == 1 && s.out.contains("a.store: not upgraded — ") && s.out.contains("looks like a rename"), s.out);
+  assert(s.out.contains("none.store: not upgraded — ") && s.out.contains("has no recorded layout"), s.out);
+  release(d, "3.0", "data_compatible_with = \"2.0\"\ndata_bridge = \"2.3\"\n");
+  s = loft(["layout", "upgrade", "{d}/b.loft", "{d}/a.store"]);
+  assert(s.code == 1 && s.out.contains("this store was written by 1.0, and this program reads stores from 2.0 on; open it once with 2.3, then with this one"), s.out);
+  assert(read_bytes("{d}/a.store")! == before && !exists("{d}/a.store.old"), "a refusal changes nothing");
+  done(d);
+}
+
+fn test_a_guard_goes_with_its_store() {
+  d = stored("1.0", V1, "{V3}{V3_ROUTINES}");
+  // (Of any content: an upgrade reads the store itself, and writes the guard anew.)
+  stale = "LOFT-GUARD v1\nimage=0\nsidecar=0\n";
+  _ = file("{d}/a.store.guard").write(stale);
+  s = loft(["layout", "upgrade", "{d}/b.loft", "{d}/a.store"]);
+  assert(s.code == 0 && file("{d}/a.store.old.guard").content() == stale, "the old one's goes with it: {s.out}");
+  made = file("{d}/a.store.guard").content() ?? "";
+  assert(made.starts_with("LOFT-GUARD v1\nimage=") && size(made) == size(stale) + 126, made);
+  // A load asks the guard, and warns where it is of another file.
+  s = loft(["--interpret", "{d}/b.loft"]);
+  assert(s.printed == "200 10:1 20:4\n" && !s.out.contains("guard"), s.out);
+  done(d);
+}

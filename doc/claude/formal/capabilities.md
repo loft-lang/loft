@@ -38,6 +38,9 @@ gated.
 
 - **`P`** — the active profile: `P.allow` (granted `group#right` tokens) and `P.libs`
   (libraries allowed wholesale). The host owns it; a script cannot grant itself (@PLN86 §1).
+  It is read from the `loft.toml` of the package the program lies in: the nearest one at or above
+  the program's directory, and no other.  A run on either backend, a build, a check, a test and
+  the debugger all judge by that one.
 - **`ctx`** ∈ `{restricted, trusted}` — `restricted` inside a sandbox-designated def,
   `trusted` everywhere else.
 - **`P ; ctx ⊢ e ✓`** — "under profile `P` in context `ctx`, operation `e` is **admitted**."
@@ -87,7 +90,16 @@ is a literal the script owns), so such a call is judged by `Cap-Call`, never by 
 profile may call it (`Cap-Safe`): every stdlib function that reaches the host carries a gate
 (`fs#…`, `env#read`, `time#read`, `io#append` for the output stream, `process#update` for
 `exit`, `thread#update` for `par` and `parallel { … }`, `host#read` / `host#append`), and
-`index/stdlib_ungated.txt` is the reviewed list of the rest, held by a guard.  To **call** any
+`index/stdlib_ungated.txt` is the reviewed list of the rest, held by a guard.  An INSTANCE of a
+generic function is that function at the program's types (`G-Mono`): it is of its template's
+library and behind its template's gate, so an instance of an ungated stdlib generic (`map`
+over a cursor) is `Cap-Safe` and an instance of a gated one is judged by `Cap-Call`.  A function the
+compiler writes for a program (the one a default is computed in, the release of a list whose elements
+have a hook) has no gate and no name a policy could list, so what its body reaches is judged as
+part of the function that calls it.  A load of a
+whole store runs the computed defaults and the `upgrade` routines of the types it holds
+((L-Upgrade-Routine)), so the function that loads is judged as if it called them itself: a default that
+only computes needs nothing beside `fs#read`, one that reads the clock needs `time#read`.  To **call** any
 other host function you need its gate granted, or its whole library allowed (`Cap-Call`); once you may call it, you may pass any **argument** — except a parameter the
 host **locked** to its default, which needs the lock (`Cap-Set`). **Reading** a host field is
 free unless the host marked it private (`Cap-Read`); **updating or appending** to one needs

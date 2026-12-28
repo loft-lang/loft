@@ -1,0 +1,440 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what the package tool reads of a `loft.toml` and writes into it: the package's name, version
+// and entry, and its dependencies in the shapes they are written in (PACKAGES.md).
+
+pub struct Dependency {
+  pub name: text,
+  // The value as it is written, without the quotes of a plain string.
+  pub value: text,
+}
+
+pub struct Manifest {
+  // "" where the file does not say.
+  pub name: text,
+  pub version: text,
+  pub entry: text,
+  pub repository: text,
+  // What the package promises (COMPATIBILITY.md): the lofts it works with, a range, and the oldest of
+  // its own releases this one still answers for, to a program that uses it and to what it stored.
+  pub loft: text,
+  pub api_floor: text,
+  pub data_floor: text,
+  // The last release that read stores older than that.
+  pub data_bridge: text,
+  // Its tests run as a 32-bit program.
+  pub width32: boolean,
+  pub dependencies: vector<Dependency>,
+  // `[triggers]`: whether its methods load it without a `use`, and the functions that do too.
+  pub triggers: boolean,
+  pub builders: vector<text>,
+  pub c_shim: vector<text> = [],
+  pub runtime_libs: vector<text> = [],
+  pub rust_native_refused: boolean = false,
+}
+
+pub const RUST_NATIVE_REFUSED = "a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = \"c/<file>.c\"` and bind each function with a `#c` declaration in the package's loft source";
+
+// `line` up to a `#` that is not inside a string.
+pub fn before_comment(line: text) -> integer {
+  quoted = false;
+  skip = false;
+  for i in 0..size(line) {
+    c = line.byte_at(i);
+    if skip {
+      skip = false;
+    } else if quoted && c == 92 {
+      skip = true;
+    } else if c == 34 {
+      quoted = !quoted;
+    } else if c == 35 && !quoted {
+      return i;
+    }
+  }
+  size(line)
+}
+
+// Where the string that opens at `from` ends, at its first quote without a backslash; -1 for none.
+fn string_end(v: text, from: integer) -> integer {
+  i = from + 1;
+  #decreases size(v) - i
+  while i < size(v) {
+    c = v.byte_at(i);
+    if c == 34 {
+      return i;
+    }
+    i += if c == 92 { 2 } else { 1 };
+  }
+  -1
+}
+
+// The first string in `v`, its escapes read; "" when there is none.
+pub fn quoted_text(v: text) -> text {
+  from = v.find("\"") ?? -1;
+  if from < 0 {
+    return "";
+  }
+  to = string_end(v, from);
+  if to < 0 {
+    return "";
+  }
+  inside = v[from + 1..to];
+  if !inside.contains("\\") {
+    return inside;
+  }
+  out = "";
+  at = 0;
+  #decreases size(inside) - at
+  while at < size(inside) {
+    if inside.byte_at(at) == 92 && at + 1 < size(inside) { at += 1; }
+    next = at + 1;
+    // past the rest of a character of more bytes
+    while next < size(inside) && inside.byte_at(next) >= 128 && inside.byte_at(next) < 192 {
+      next += 1;
+    }
+    out += inside[at..next];
+    at = next;
+  }
+  out
+}
+
+// `v` at each `,` that lies in no string.
+fn parted(v: text) -> vector<text> {
+  out: vector<text> = [];
+  from = 0;
+  i = 0;
+  #decreases size(v) - i
+  while i < size(v) {
+    c = v.byte_at(i);
+    if c == 34 {
+      to = string_end(v, i);
+      i = if to < 0 { size(v) } else { to + 1 };
+      continue;
+    }
+    if c == 44 {
+      out += [v[from..i]];
+      from = i + 1;
+    }
+    i += 1;
+  }
+  out + [v[from..size(v)]]
+}
+
+fn scalar(v: text) -> text {
+  if v.starts_with("\"") { quoted_text(v) } else { v }
+}
+
+// The name a list holds at `part`, in any quotes or none.
+fn named(part: text) -> text {
+  if part.contains("\"") { quoted_text(part) } else { part.replace("'", "").trim() }
+}
+
+// The names of a list, `["a", "b"]`, or of one string with commas, `"a, b"`.
+pub fn strings_of(value: text) -> vector<text> {
+  v = value.trim();
+  if v.starts_with("[") {
+    inner = v[1..];
+    if inner.ends_with("]") { inner = inner[..size(inner) - 1]; }
+    return [for part in parted(inner) if named(part) != "" { named(part) }];
+  }
+  [for part in quoted_text(v).split(',') if part.trim() != "" { part.trim() }]
+}
+
+// How far the brackets of `v` that lie in no string stay open.
+fn open_brackets(v: text) -> integer {
+  depth = 0;
+  i = 0;
+  #decreases size(v) - i
+  while i < size(v) {
+    c = v.byte_at(i);
+    if c == 34 {
+      to = string_end(v, i);
+      i = if to < 0 { size(v) } else { to + 1 };
+      continue;
+    }
+    if c == 91 || c == 123 {
+      depth += 1;
+    } else if c == 93 || c == 125 {
+      depth -= 1;
+    }
+    i += 1;
+  }
+  depth
+}
+
+// What a `loft.toml` says, one table or `key = value` each, without comments and empty lines: a list
+// may stand on several lines and is one of them here.  Every reader of a manifest starts from this.
+pub fn statements(content: text) -> vector<text> { statements_at(content, []) }
+
+// `statements`, with in `lines` the line each starts on, counted from 1.
+pub fn statements_at(content: text, lines: vector<integer>) -> vector<text> {
+  out: vector<text> = [];
+  open = "";
+  from = 0;
+  for raw in content.split('\n') {
+    line = raw[0..before_comment(raw)].trim();
+    if line == "" {
+      continue;
+    }
+    if open == "" { from = raw#index + 1; }
+    whole = if open == "" { line } else { "{open} {line}" };
+    if (open != "" || !line.starts_with("[")) && open_brackets(whole) > 0 {
+      open = whole;
+    } else {
+      open = "";
+      out += [whole];
+      lines += [from];
+    }
+  }
+  if open != "" {
+    out += [open];
+    lines += [from];
+  }
+  out
+}
+
+pub struct Fault { pub line: integer, pub col: integer, pub message: text }
+
+// Why a package with a native library of its own is refused, and what to write instead (`RUST_NATIVE_REFUSED`).
+pub const NATIVE_REFUSED = "a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = \"c/<file>.c\"` and bind each function with a `#c` declaration in the package's loft source";
+const NO_ESCAPE = "a backslash in a loft.toml string starts an escape, and this one is not an escape; write a path with `/` (Windows accepts it), or double the backslash";
+
+// The backslash of `line` that starts no escape, by its place in it; -1 for none.
+fn stray_backslash(line: text) -> integer {
+  quoted = false;
+  i = 0;
+  end = before_comment(line);
+  #decreases end - i
+  while i < end {
+    c = line.byte_at(i);
+    if quoted && c == 92 {
+      if i + 1 < size(line) && !"\"'\\`trn0xu".contains(line[i + 1..i + 2]) { return i; }
+      i += 1;
+    } else if c == 34 {
+      quoted = !quoted;
+    }
+    i += 1;
+  }
+  -1
+}
+
+// What a `loft.toml` holds that it cannot: a string with a backslash that escapes nothing, one a line, and
+// a native library of the package's own, told where it is first declared.
+pub fn faults(content: text) -> vector<Fault> {
+  out: vector<Fault> = [];
+  table = "";
+  open = "";
+  native = Fault { line: 0, col: 0, message: NATIVE_REFUSED };
+  component = false;
+  for raw in content.split('\n') {
+    bad = stray_backslash(raw);
+    if bad >= 0 { out += [Fault { line: raw#index + 1, col: raw[0..bad].len() + 2, message: NO_ESCAPE }]; }
+    line = raw[0..before_comment(raw)].trim();
+    if open == "" && line.starts_with("[") {
+      table = line;
+      continue;
+    }
+    if open == "" {
+      key = line[0..max(line.find("=") ?? 0, 0)].trim();
+      if table == "[native]" && key == "component" { component = true; }
+      theirs = (table == "[library]" && key == "native") || (table == "[native]" && key == "crate") || (key != "" && (table == "[native.functions]" || table == "[native.wasm]"));
+      if theirs && native.line == 0 {
+        native.line = raw#index + 1;
+        native.col = raw.len() - raw.trim_start().len() + 1;
+      }
+    }
+    open = "{open} {line}";
+    if open_brackets(open) <= 0 { open = ""; }
+  }
+  if native.line > 0 && !component { out += [native]; }
+  out
+}
+
+pub fn read(content: text) -> Manifest {
+  out = Manifest { name: "", version: "", entry: "", repository: "", loft: "", api_floor: "", data_floor: "", data_bridge: "", width32: false, dependencies: [], triggers: false, builders: [] };
+  table = "";
+  has_rust_native = false;
+  has_component = false;
+  for line in statements(content) {
+    if line.starts_with("[") {
+      table = line;
+      continue;
+    }
+    eq = line.find("=") ?? -1;
+    if eq < 1 {
+      continue;
+    }
+    key = line[0..eq].trim();
+    rhs_raw = line[eq + 1..size(line)].trim();
+    v = scalar(rhs_raw);
+    if table == "[package]" && key == "name" {
+      out.name = v;
+    } else if table == "[package]" && key == "version" {
+      out.version = v;
+    } else if table == "[package]" && key == "repository" {
+      out.repository = v;
+    } else if table == "[package]" && key == "loft" {
+      out.loft = v;
+    } else if table == "[package]" && key == "api_compatible_with" {
+      out.api_floor = v;
+    } else if table == "[package]" && key == "data_compatible_with" {
+      out.data_floor = v;
+    } else if table == "[package]" && key == "data_bridge" {
+      out.data_bridge = v;
+    } else if table == "[package]" && key == "width32" {
+      out.width32 = v == "true";
+    } else if (table == "[library]" || table == "[package]") && key == "entry" {
+      out.entry = v;
+    } else if table == "[library]" && key == "native" {
+      has_rust_native = true;
+    } else if table == "[native]" && key == "crate" {
+      has_rust_native = true;
+    } else if table == "[native]" && key == "component" && v != "" {
+      has_component = true;
+    } else if table == "[native]" && (key == "runtime-libs" || key == "runtime_libs") {
+      out.runtime_libs += strings_of(rhs_raw);
+    } else if table == "[native.functions]" || table == "[native.wasm]" {
+      has_rust_native = true;
+    } else if table == "[c]" && key == "shim" {
+      out.c_shim = strings_of(rhs_raw);
+    } else if table == "[c]" && key == "libs" {
+      out.runtime_libs += strings_of(rhs_raw);
+    } else if table == "[triggers]" && key == "enabled" {
+      out.triggers = v == "true";
+    } else if table == "[triggers]" && key == "builders" {
+      out.builders = strings_of(rhs_raw);
+    } else if table == "[dependencies]" {
+      out.dependencies += [Dependency { name: key, value: v }];
+    }
+  }
+  out.rust_native_refused = has_rust_native && !has_component;
+  out
+}
+
+pub struct Entry { pub name: text, pub value: text }
+
+// What the table `[name]` of a manifest holds, in the order written.
+pub fn table(content: text, name: text) -> vector<Entry> {
+  out: vector<Entry> = [];
+  inside = false;
+  for line in statements(content) {
+    if line.starts_with("[") {
+      inside = line == "[{name}]";
+    } else if inside {
+      eq = line.find("=") ?? -1;
+      if eq > 0 { out += [Entry { name: line[0..eq].trim(), value: scalar(line[eq + 1..size(line)].trim()) }]; }
+    }
+  }
+  out
+}
+
+// One field of a dependency written as a table, `{ path = "../a", version = ">=0.2" }`.
+pub fn field_of(value: text, name: text) -> text {
+  v = value.trim();
+  if !v.starts_with("{{") || !v.ends_with("}}") {
+    return "";
+  }
+  for part in parted(v[1..size(v) - 1]) {
+    eq = part.find("=") ?? -1;
+    if eq > 0 && part[0..eq].trim() == name {
+      return quoted_text(part[eq + 1..size(part)]);
+    }
+  }
+  ""
+}
+
+// Where a path dependency lies; "" for one the registry serves.
+pub fn path_of(value: text) -> text {
+  field_of(value, "path")
+}
+
+// The range a dependency asks for; "" when it names none.
+pub fn range_of(value: text) -> text {
+  if value.trim().starts_with("{{") { field_of(value, "version") } else { value.trim() }
+}
+
+// Lowercase letters, digits and `_`: what `loft new` makes, and what may name a directory an install
+// writes (the name comes from the package, so any other could choose where it lands).
+pub fn is_package_name(t: text) -> boolean {
+  for i in 0..size(t) {
+    c = t.byte_at(i);
+    if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95) {
+      return false;
+    }
+  }
+  t != ""
+}
+
+fn lines_of(content: text) -> vector<text> {
+  lines = content.split('\n');
+  if len(lines) > 0 && lines[len(lines) - 1]! == "" { lines = lines[0..len(lines) - 1]; }
+  lines
+}
+
+// `content` with `name = "<range>"` declared at the end of `[dependencies]`, which is opened where
+// there is none; every other line stays as it is.  "" when `name` is declared already, in any
+// shape (loft#968).
+pub fn declared(content: text, name: text, range: text) -> text {
+  lines = lines_of(content);
+  inside = false;
+  at = -1;
+  for line in lines {
+    t = line[0..before_comment(line)].trim();
+    if t.starts_with("[") {
+      if inside && at < 0 { at = line#index; }
+      inside = t == "[dependencies]" && at < 0;
+    } else if inside && (t.split('=')[0] ?? "").trim() == name && t != "" {
+      return "";
+    }
+  }
+  entry = "{name} = \"{range}\"";
+  if at < 0 && !inside {
+    if len(lines) > 0 && lines[len(lines) - 1]!.trim() != "" { lines += [""]; }
+    lines += ["[dependencies]", entry];
+    return lines.join("\n") + "\n";
+  }
+  if at < 0 { at = len(lines); }
+  #decreases at
+  while at > 0 && lines[at - 1]!.trim() == "" {
+    at -= 1;
+  }
+  (lines[0..at] + [entry] + lines[at..len(lines)]).join("\n") + "\n"
+}
+
+// `content` with the range `name` is declared with changed to `range`, a comment behind it kept; ""
+// when it is not declared, or by its path alone.
+pub fn redeclared(content: text, name: text, range: text) -> text {
+  out: vector<text> = [];
+  inside = false;
+  changed = false;
+  for line in lines_of(content) {
+    cut = before_comment(line);
+    t = line[0..cut].trim();
+    made = "";
+    if t.starts_with("[") {
+      inside = t == "[dependencies]";
+    } else if inside && !changed {
+      eq = t.find("=") ?? -1;
+      if eq > 0 && t[0..eq].trim() == name {
+        v = t[eq + 1..size(t)].trim();
+        old = field_of(v, "version");
+        if v.starts_with("\"") {
+          made = "{name} = \"{range}\"";
+        } else if old != "" {
+          at = v.find("version")!;
+          from = at + (v[at..size(v)].find("\"")!) + 1;
+          made = "{name} = {v[0..from]}{range}{v[from + size(old)..size(v)]}";
+        }
+      }
+    }
+    if made != "" {
+      changed = true;
+      out += [if cut < size(line) { "{made}  {line[cut..size(line)]}" } else { made }];
+    } else {
+      out += [line];
+    }
+  }
+  if changed { out.join("\n") + "\n" } else { "" }
+}

@@ -40,8 +40,8 @@ call-depth cap is the one runtime halt left:
 
 | backend | today | where |
 |---|---|---|
-| `--interpret` | halts at `State::MAX_CALL_DEPTH` (10 000 frames) in development; production logs and returns from `fn_call` without the call's result | `State::fn_call`, `src/state/mod.rs` |
-| `--native`, `--native-debug` | halts at the same count, at callee entry | `loft_frame_push` / `loft_stack_overflow`, `src/c/loft_rt.h` |
+| `--interpret` | halts at `State::MAX_CALL_DEPTH` (10 000 frames); a production run logs it too | `State::fn_call`, `src/state/mod.rs` |
+| `--native`, `--native-debug` | halts at the same count, at callee entry, and logs it in production | `loft_frame_push` / `loft_stack_overflow`, `src/c/loft_rt.h` |
 | `--ship` | no count: runs until the machine's stack is full, then crashes, which `loft` names | `c::unit_defines` writes no cap |
 | wasm | the host engine's stack; running out is a trap (4 000 frames answer, 8 000 trap under `wasmtime`) | [WASM.md § How deep a program can recurse](../WASM.md) |
 

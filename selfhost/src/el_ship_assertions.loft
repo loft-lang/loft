@@ -1,0 +1,677 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): post-parse shipped assertion stripping.
+//
+// `@FR-E-Assert` (@C202) — a shipped build (`--ship`) carries no assertion, so a coding standard
+// may require assertions without making the code that ships slower.  Run once over every body
+// when parsing ends, before the scope pass lifts any call out of a condition:
+// - an `assert` (a plain call of `n_assert`, a field's check, or the `"assert"` block whose
+//   message is built only when it fails) whose condition has no effect is removed whole,
+//   condition and message;
+// - one whose condition has an effect keeps the condition's evaluation and loses only the
+//   halt, so a shipped build answers as the program with its pure assertions deleted;
+// - an assertion helper — a function that answers nothing, holds an assertion, and has no
+//   effect once its assertions are gone — loses every call whose arguments have no effect.
+//   Safe because an assertion's facts (`@FR-N-Guard`) are read while parsing, before this runs,
+//   and host gates (`@FR-Cap-Safe`) mark update/append effects.
+
+use ir;
+use own;
+use binds;
+use el;
+use el_ir;
+use el_types;
+
+struct StripRes {
+  matched: boolean,
+  node: ir::Node,
+}
+
+fn no_strip() -> StripRes {
+  StripRes { matched: false, node: ir::NdNull }
+}
+
+fn some_strip(n: ir::Node) -> StripRes {
+  StripRes { matched: true, node: n }
+}
+
+fn has_body(d: ir::Definition) -> boolean {
+  len(d.code) > 0 && !(d.code[0]! is NdNull)
+}
+
+fn is_assert_def(d: integer, a0: integer, a1: integer) -> boolean {
+  d == a0 || (a1 >= 0 && d == a1)
+}
+
+// Is `d` a helper found so far, or an instance of a generic one (`@FR-G-Key`)?
+fn is_helper(e: el::El, d: integer, helpers: vector<boolean>) -> boolean {
+  if d < 0 || d >= len(helpers) {
+    return false;
+  }
+  if helpers[d]! {
+    return true;
+  }
+  nm = e.b.data.definitions[d]!.name;
+  if binds::split_key_kind(nm) != binds::KEY_INSTANCE {
+    return false;
+  }
+  rest = binds::split_key_rest(nm);
+  t = el::def_nr(e, rest);
+  if t < 0 {
+    t = el::any_source_nr(e, rest);
+  }
+  t >= 0 && t < len(helpers) && helpers[t]!
+}
+
+fn is_work_var(vars: ir::Function, x: integer) -> boolean {
+  if x < 0 || x >= len(vars.variables) {
+    return false;
+  }
+  l = own::var_label(vars, x);
+  l.starts_with("__work") || l.starts_with("__ref_")
+}
+
+fn is_work_init(val: ir::Node) -> boolean {
+  match el_ir::unspan(val) {
+    NdText { s } => s == "",
+    NdNull => true,
+    _ => false,
+  }
+}
+
+fn mark_used_work(vars: ir::Function, v: ir::Node, used: &vector<boolean>) {
+  u = el_ir::unspan(v);
+  match u {
+    NdSet { var, inner } => {
+      if is_work_var(vars, var) && !is_work_init(inner) {
+        used[var] = true;
+      }
+      mark_used_work(vars, inner, used);
+    },
+    NdVar { n } => {
+      if is_work_var(vars, n) {
+        used[n] = true;
+      }
+    },
+    NdCall { def_nr: _, args } => {
+      for a in args { mark_used_work(vars, a, used); }
+    },
+    NdCallRef { var: _, args } => {
+      for a in args { mark_used_work(vars, a, used); }
+    },
+    NdInsert { items } => {
+      for a in items { mark_used_work(vars, a, used); }
+    },
+    NdTuple { items } => {
+      for a in items { mark_used_work(vars, a, used); }
+    },
+    NdParallel { arms } => {
+      for a in arms { mark_used_work(vars, a, used); }
+    },
+    NdBlock { block } => {
+      for a in block[0]!.operators { mark_used_work(vars, a, used); }
+    },
+    NdLoop { block } => {
+      for a in block[0]!.operators { mark_used_work(vars, a, used); }
+    },
+    NdReturn { inner } => mark_used_work(vars, inner, used),
+    NdDrop { inner } => mark_used_work(vars, inner, used),
+    NdYield { inner } => mark_used_work(vars, inner, used),
+    NdTuplePut { var: _, idx: _, inner } => mark_used_work(vars, inner, used),
+    NdIf { cond, t, f } => {
+      mark_used_work(vars, cond, used);
+      mark_used_work(vars, t, used);
+      mark_used_work(vars, f, used);
+    },
+    NdIter { var: _, create, next, init } => {
+      mark_used_work(vars, create, used);
+      mark_used_work(vars, next, used);
+      mark_used_work(vars, init, used);
+    },
+    _ => {},
+  }
+}
+
+fn drop_unused_work_buffers(e: el::El, f: integer, code: ir::Node) -> ir::Node {
+  vars = e.b.data.definitions[f]!.variables;
+  nvars = len(vars.variables);
+  used: vector<boolean> = [for _ in 0..nvars { false }];
+  mark_used_work(vars, code, used);
+  match code {
+    NdBlock { block } => {
+      bl = block[0]!;
+      kept_ops: vector<ir::Node> = [];
+      for op in bl.operators {
+        drop_it = match el_ir::unspan(op) {
+          NdSet { var, inner } => is_work_var(vars, var) && is_work_init(inner) && !used[var]!,
+          _ => false,
+        };
+        if !drop_it {
+          kept_ops += [op];
+        }
+      }
+      bl.operators = kept_ops;
+      ir::NdBlock { block: [bl] }
+    },
+    _ => code,
+  }
+}
+
+fn holds_assertion(e: el::El, code: ir::Node, a0: integer, a1: integer, helpers: vector<boolean>) -> boolean {
+  u = el_ir::unspan(code);
+  match u {
+    NdCall { def_nr, args } => {
+      if is_assert_def(def_nr, a0, a1) || is_helper(e, def_nr, helpers) {
+        return true;
+      }
+      for a in args {
+        if holds_assertion(e, a, a0, a1, helpers) { return true; }
+      }
+      false
+    },
+    NdCallRef { var: _, args } => {
+      for a in args {
+        if holds_assertion(e, a, a0, a1, helpers) { return true; }
+      }
+      false
+    },
+    NdInsert { items } => {
+      for a in items {
+        if holds_assertion(e, a, a0, a1, helpers) { return true; }
+      }
+      false
+    },
+    NdTuple { items } => {
+      for a in items {
+        if holds_assertion(e, a, a0, a1, helpers) { return true; }
+      }
+      false
+    },
+    NdParallel { arms } => {
+      for a in arms {
+        if holds_assertion(e, a, a0, a1, helpers) { return true; }
+      }
+      false
+    },
+    NdBlock { block } => {
+      for a in block[0]!.operators {
+        if holds_assertion(e, a, a0, a1, helpers) { return true; }
+      }
+      false
+    },
+    NdLoop { block } => {
+      for a in block[0]!.operators {
+        if holds_assertion(e, a, a0, a1, helpers) { return true; }
+      }
+      false
+    },
+    NdSet { var: _, inner } => holds_assertion(e, inner, a0, a1, helpers),
+    NdReturn { inner } => holds_assertion(e, inner, a0, a1, helpers),
+    NdDrop { inner } => holds_assertion(e, inner, a0, a1, helpers),
+    NdYield { inner } => holds_assertion(e, inner, a0, a1, helpers),
+    NdTuplePut { var: _, idx: _, inner } => holds_assertion(e, inner, a0, a1, helpers),
+    NdIf { cond, t, f } => holds_assertion(e, cond, a0, a1, helpers) || holds_assertion(e, t, a0, a1, helpers) || holds_assertion(e, f, a0, a1, helpers),
+    NdIter { var: _, create, next, init } => holds_assertion(e, create, a0, a1, helpers) || holds_assertion(e, next, a0, a1, helpers) || holds_assertion(e, init, a0, a1, helpers),
+    _ => false,
+  }
+}
+
+fn write_target(nm: text) -> integer {
+  if nm == "OpCopyRecord" {
+    return 1;
+  }
+  if nm.starts_with("OpSet") || nm == "OpDatabase" || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpAppendCopy" || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpSliceVector" || nm == "OpSliceView" || nm.starts_with("OpPush") {
+    return 0;
+  }
+  -1
+}
+
+fn text_write_target(nm: text) -> integer {
+  for t in ["OpAppendText", "OpAppendStackText", "OpAppendCharacter", "OpAppendStackCharacter", "OpAppendTextBytes", "OpClearText", "OpClearStackText", "OpClearVector", "OpSetTextReplace", "OpFormatText", "OpFormatStackText", "OpFormatInt", "OpFormatStackInt", "OpFormatFloat", "OpFormatStackFloat", "OpFormatSingle", "OpFormatStackSingle", "OpFormatDatabase", "OpFormatStackDatabase", "OpPutRef", "OpPutText", "OpPutInt", "OpPutFloat", "OpPutSingle", "OpPutBool", "OpPutCharacter", "OpPutEnum", "OpPutNarrow"] {
+    if nm == t {
+      return 0;
+    }
+  }
+  write_target(nm)
+}
+
+fn writes_its_first_argument(nm: text) -> boolean {
+  nm.starts_with("OpSet")
+    || nm.starts_with("OpPush")
+    || nm == "OpNewRecord"
+    || nm == "OpAppendCopy"
+    || nm == "OpAppendVector"
+    || nm == "OpClearVector"
+    || nm == "OpClearKeyed"
+    || nm == "OpSetKeyed"
+    || nm == "OpHashRemove"
+    || nm == "OpInsertVector"
+    || nm == "OpRemoveVector"
+    || nm == "OpReplaceVector"
+    || nm == "OpChildRecInPlace"
+    || nm == "OpChildRec"
+    || nm == "OpMoveChildRec"
+    || nm == "OpDemoteRec"
+    || nm == "OpMoveField"
+}
+
+fn pure_root(e: el::El, v: ir::Node) -> integer {
+  match el_ir::unspan(v) {
+    NdVar { n } => n,
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && e.b.data.definitions[def_nr]!.name.starts_with("OpGet") && len(args) > 0 {
+        pure_root(e, args[0]!)
+      } else {
+        -1
+      }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { -1 } else { pure_root(e, ops[len(ops) - 1]!) }
+    },
+    _ => -1,
+  }
+}
+
+fn native_effect(def: ir::Definition) -> boolean {
+  cap = def.cap;
+  cap.ends_with("#update")
+    || cap.ends_with("#append")
+    || def.c_sig != ""
+    || (cap == "" && def.source != el::STD_SOURCE && !def.name.starts_with("Op"))
+}
+
+fn written_args(def: ir::Definition) -> vector<integer> {
+  nm = def.name;
+  out: vector<integer> = [];
+  if nm == "OpAdoptVector" {
+    out += [0, 1];
+  } else {
+    tw = text_write_target(nm);
+    if tw >= 0 {
+      out += [tw];
+    }
+  }
+  if writes_its_first_argument(nm) && !out.contains(0) {
+    out += [0];
+  }
+  for a in def.attributes {
+    k = a#index;
+    if (el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar) && !out.contains(k) {
+      out += [k];
+    }
+  }
+  out
+}
+
+fn effect_in(e: el::El, v: ir::Node, effectful: vector<boolean>, set_out: vector<boolean>, write_out: vector<boolean>) -> boolean {
+  u = el_ir::unspan(v);
+  match u {
+    NdCallRef { var: _, args: _ } => true,
+    NdYield { inner: _ } => true,
+    NdSet { var, inner } => {
+      if var >= 0 && var < len(set_out) && set_out[var]! {
+        return true;
+      }
+      effect_in(e, inner, effectful, set_out, write_out)
+    },
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(e.b.data.definitions) {
+        return true;
+      }
+      cdef = e.b.data.definitions[def_nr]!;
+      self_eff = if has_body(cdef) {
+        def_nr < len(effectful) && effectful[def_nr]!
+      } else if native_effect(cdef) {
+        true
+      } else {
+        wrote = false;
+        for t in written_args(cdef) {
+          if t >= 0 && t < len(args) {
+            rt = pure_root(e, args[t]!);
+            if rt < 0 || (rt < len(write_out) && write_out[rt]!) {
+              wrote = true;
+              break;
+            }
+          }
+        }
+        wrote
+      };
+      if self_eff {
+        return true;
+      }
+      for a in args {
+        if effect_in(e, a, effectful, set_out, write_out) {
+          return true;
+        }
+      }
+      false
+    },
+    NdInsert { items } => {
+      for a in items {
+        if effect_in(e, a, effectful, set_out, write_out) { return true; }
+      }
+      false
+    },
+    NdTuple { items } => {
+      for a in items {
+        if effect_in(e, a, effectful, set_out, write_out) { return true; }
+      }
+      false
+    },
+    NdParallel { arms } => {
+      for a in arms {
+        if effect_in(e, a, effectful, set_out, write_out) { return true; }
+      }
+      false
+    },
+    NdBlock { block } => {
+      for a in block[0]!.operators {
+        if effect_in(e, a, effectful, set_out, write_out) { return true; }
+      }
+      false
+    },
+    NdLoop { block } => {
+      for a in block[0]!.operators {
+        if effect_in(e, a, effectful, set_out, write_out) { return true; }
+      }
+      false
+    },
+    NdReturn { inner } => effect_in(e, inner, effectful, set_out, write_out),
+    NdDrop { inner } => effect_in(e, inner, effectful, set_out, write_out),
+    NdTuplePut { var: _, idx: _, inner } => effect_in(e, inner, effectful, set_out, write_out),
+    NdIf { cond, t, f } => effect_in(e, cond, effectful, set_out, write_out) || effect_in(e, t, effectful, set_out, write_out) || effect_in(e, f, effectful, set_out, write_out),
+    NdIter { var: _, create, next, init } => effect_in(e, create, effectful, set_out, write_out) || effect_in(e, next, effectful, set_out, write_out) || effect_in(e, init, effectful, set_out, write_out),
+    _ => false,
+  }
+}
+
+fn body_effect(e: el::El, f: integer, effectful: vector<boolean>) -> boolean {
+  def = e.b.data.definitions[f]!;
+  if !has_body(def) {
+    return false;
+  }
+  vars = def.variables;
+  nvars = len(vars.variables);
+  retbuf = binds::hidden_return_buffer_attr(def) ?? -1;
+  params: vector<boolean> = [for _ in 0..nvars { false }];
+  for a in def.attributes {
+    if a#index == retbuf {
+      continue;
+    }
+    for nm in vars.names {
+      if nm.name == a.name && nm.made == a.name_made && nm.nr >= 0 && nm.nr < nvars {
+        params[nm.nr] = true;
+        break;
+      }
+    }
+  }
+  set_out: vector<boolean> = [for x in 0..nvars { params[x]! && (el_types::base(vars.variables[x]!.type_def[0] ?? ir::TyVoid) is TyRefVar) }];
+  effect_in(e, def.code[0]!, effectful, set_out, params)
+}
+
+fn effectful_functions(e: el::El, fns: vector<integer>, ndefs: integer) -> vector<boolean> {
+  eff: vector<boolean> = [for _ in 0..ndefs { false }];
+  grew = true;
+  #ends "each round that continues sets at least one more function in `eff` true, and none turns back"
+  while grew {
+    grew = false;
+    for f in fns {
+      if !eff[f]! && body_effect(e, f, eff) {
+        eff[f] = true;
+        grew = true;
+      }
+    }
+  }
+  eff
+}
+
+fn mentions_var_node(v: ir::Node, target: integer) -> boolean {
+  u = el_ir::unspan(v);
+  match u {
+    NdVar { n } => n == target,
+    NdCall { def_nr: _, args } => {
+      for a in args { if mentions_var_node(a, target) { return true; } }
+      false
+    },
+    NdCallRef { var: _, args } => {
+      for a in args { if mentions_var_node(a, target) { return true; } }
+      false
+    },
+    NdInsert { items } => {
+      for a in items { if mentions_var_node(a, target) { return true; } }
+      false
+    },
+    NdTuple { items } => {
+      for a in items { if mentions_var_node(a, target) { return true; } }
+      false
+    },
+    NdParallel { arms } => {
+      for a in arms { if mentions_var_node(a, target) { return true; } }
+      false
+    },
+    NdBlock { block } => {
+      for a in block[0]!.operators { if mentions_var_node(a, target) { return true; } }
+      false
+    },
+    NdLoop { block } => {
+      for a in block[0]!.operators { if mentions_var_node(a, target) { return true; } }
+      false
+    },
+    NdSet { var: _, inner } => mentions_var_node(inner, target),
+    NdReturn { inner } => mentions_var_node(inner, target),
+    NdDrop { inner } => mentions_var_node(inner, target),
+    NdYield { inner } => mentions_var_node(inner, target),
+    NdTuplePut { var: _, idx: _, inner } => mentions_var_node(inner, target),
+    NdIf { cond, t, f } => mentions_var_node(cond, target) || mentions_var_node(t, target) || mentions_var_node(f, target),
+    NdIter { var: _, create, next, init } => mentions_var_node(create, target) || mentions_var_node(next, target) || mentions_var_node(init, target),
+    _ => false,
+  }
+}
+
+fn walk_cond_vars(v: ir::Node, read: &vector<boolean>, own_set: &vector<boolean>) {
+  u = el_ir::unspan(v);
+  match u {
+    NdSet { var, inner } => {
+      if var >= 0 && var < len(read) && !read[var]! && !mentions_var_node(inner, var) {
+        own_set[var] = true;
+      }
+      walk_cond_vars(inner, read, own_set);
+    },
+    NdVar { n } => {
+      if n >= 0 && n < len(read) {
+        read[n] = true;
+      }
+    },
+    NdCall { def_nr: _, args } => {
+      for a in args { walk_cond_vars(a, read, own_set); }
+    },
+    NdCallRef { var: _, args } => {
+      for a in args { walk_cond_vars(a, read, own_set); }
+    },
+    NdInsert { items } => {
+      for a in items { walk_cond_vars(a, read, own_set); }
+    },
+    NdTuple { items } => {
+      for a in items { walk_cond_vars(a, read, own_set); }
+    },
+    NdParallel { arms } => {
+      for a in arms { walk_cond_vars(a, read, own_set); }
+    },
+    NdBlock { block } => {
+      for a in block[0]!.operators { walk_cond_vars(a, read, own_set); }
+    },
+    NdLoop { block } => {
+      for a in block[0]!.operators { walk_cond_vars(a, read, own_set); }
+    },
+    NdReturn { inner } => walk_cond_vars(inner, read, own_set),
+    NdDrop { inner } => walk_cond_vars(inner, read, own_set),
+    NdYield { inner } => walk_cond_vars(inner, read, own_set),
+    NdTuplePut { var: _, idx: _, inner } => walk_cond_vars(inner, read, own_set),
+    NdIf { cond, t, f } => {
+      walk_cond_vars(cond, read, own_set);
+      walk_cond_vars(t, read, own_set);
+      walk_cond_vars(f, read, own_set);
+    },
+    NdIter { var: _, create, next, init } => {
+      walk_cond_vars(create, read, own_set);
+      walk_cond_vars(next, read, own_set);
+      walk_cond_vars(init, read, own_set);
+    },
+    _ => {},
+  }
+}
+
+fn condition_effect(e: el::El, f: integer, test: ir::Node, effectful: vector<boolean>) -> boolean {
+  vars = e.b.data.definitions[f]!.variables;
+  nvars = len(vars.variables);
+  read: vector<boolean> = [for _ in 0..nvars { false }];
+  own_set: vector<boolean> = [for _ in 0..nvars { false }];
+  walk_cond_vars(test, read, own_set);
+  outside: vector<boolean> = [for x in 0..nvars { !own_set[x]! && !own::var_label(vars, x).starts_with("__") }];
+  effect_in(e, test, effectful, outside, outside)
+}
+
+fn kept(e: el::El, f: integer, test: ir::Node, effectful: vector<boolean>) -> ir::Node {
+  if condition_effect(e, f, test, effectful) {
+    el_ir::v_if(test, el_ir::v_block([], ir::TyVoid, "assert"), ir::NdNull)
+  } else {
+    ir::NdNull
+  }
+}
+
+fn stripped(e: el::El, f: integer, v: ir::Node, a0: integer, a1: integer, helpers: vector<boolean>, effectful: vector<boolean>) -> StripRes {
+  match v {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "assert" && len(bl.operators) == 1 {
+        match el_ir::unspan(bl.operators[0]!) {
+          NdIf { cond, t: _, f: _ } => return some_strip(kept(e, f, cond, effectful)),
+          _ => {},
+        }
+      }
+      no_strip()
+    },
+    NdCall { def_nr, args } => {
+      if is_assert_def(def_nr, a0, a1) {
+        if len(args) == 0 {
+          return no_strip();
+        }
+        return some_strip(kept(e, f, args[0]!, effectful));
+      }
+      if is_helper(e, def_nr, helpers) {
+        for a in args {
+          if condition_effect(e, f, a, effectful) {
+            return no_strip();
+          }
+        }
+        return some_strip(ir::NdNull);
+      }
+      no_strip()
+    },
+    _ => no_strip(),
+  }
+}
+
+fn strip_body(e: el::El, f: integer, v: ir::Node, a0: integer, a1: integer, helpers: vector<boolean>, effectful: vector<boolean>) -> ir::Node {
+  match v {
+    NdBlock { block } => {
+      bl = block[0]!;
+      kept_ops: vector<ir::Node> = [];
+      for op in bl.operators {
+        sr = stripped(e, f, el_ir::unspan(op), a0, a1, helpers, effectful);
+        if !sr.matched {
+          kept_ops += [strip_body(e, f, op, a0, a1, helpers, effectful)];
+        } else if !(sr.node is NdNull) {
+          kept_ops += [strip_body(e, f, sr.node, a0, a1, helpers, effectful)];
+        }
+      }
+      bl.operators = kept_ops;
+      return ir::NdBlock { block: [bl] };
+    },
+    NdInsert { items } => {
+      kept_items: vector<ir::Node> = [];
+      for op in items {
+        sr = stripped(e, f, el_ir::unspan(op), a0, a1, helpers, effectful);
+        if !sr.matched {
+          kept_items += [strip_body(e, f, op, a0, a1, helpers, effectful)];
+        } else if !(sr.node is NdNull) {
+          kept_items += [strip_body(e, f, sr.node, a0, a1, helpers, effectful)];
+        }
+      }
+      return ir::NdInsert { items: kept_items };
+    },
+    _ => {},
+  }
+  sr = stripped(e, f, v, a0, a1, helpers, effectful);
+  cur = if sr.matched { sr.node } else { v };
+  match cur {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: strip_body(e, f, inner, a0, a1, helpers, effectful) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { strip_body(e, f, a, a0, a1, helpers, effectful) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { strip_body(e, f, a, a0, a1, helpers, effectful) }] },
+    NdTuple { items } => ir::NdTuple { items: [for a in items { strip_body(e, f, a, a0, a1, helpers, effectful) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for a in arms { strip_body(e, f, a, a0, a1, helpers, effectful) }] },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for a in bl.operators { strip_body(e, f, a, a0, a1, helpers, effectful) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: strip_body(e, f, inner, a0, a1, helpers, effectful) },
+    NdReturn { inner } => ir::NdReturn { inner: strip_body(e, f, inner, a0, a1, helpers, effectful) },
+    NdDrop { inner } => ir::NdDrop { inner: strip_body(e, f, inner, a0, a1, helpers, effectful) },
+    NdYield { inner } => ir::NdYield { inner: strip_body(e, f, inner, a0, a1, helpers, effectful) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: strip_body(e, f, inner, a0, a1, helpers, effectful) },
+    NdIf { cond, t, f: fb } => ir::NdIf { cond: strip_body(e, f, cond, a0, a1, helpers, effectful), t: strip_body(e, f, t, a0, a1, helpers, effectful), f: strip_body(e, f, fb, a0, a1, helpers, effectful) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: strip_body(e, f, create, a0, a1, helpers, effectful), next: strip_body(e, f, next, a0, a1, helpers, effectful), init: strip_body(e, f, init, a0, a1, helpers, effectful) },
+    _ => cur,
+  }
+}
+
+// `@FR-E-Assert` — strip assertions and pure assertion-helper calls in a shipped build,
+// including loop-marker checks (@C203).
+pub fn strip(e: el::El) {
+  if e.default || e.first_pass || !el::is_shipped(e) || e.file.ends_with("__loft_test_base.loft") {
+    return;
+  }
+  a0 = el::def_nr(e, "n_assert");
+  a1 = el::def_nr(e, "n___loop_check");
+  if a0 < 0 {
+    return;
+  }
+  ndefs = len(e.b.data.definitions);
+  fns: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if has_body(d) {
+      fns += [d#index];
+    }
+  }
+  helpers: vector<boolean> = [for _ in 0..ndefs { false }];
+  #ends "each round either returns when `found` is empty or marks at least one more function in `helpers`"
+  while true {
+    effectful = effectful_functions(e, fns, ndefs);
+    asserting: vector<boolean> = [for _ in 0..ndefs { false }];
+    for f in fns {
+      if holds_assertion(e, e.b.data.definitions[f]!.code[0]!, a0, a1, helpers) {
+        asserting[f] = true;
+      }
+    }
+    for f in fns {
+      code = e.b.data.definitions[f]!.code[0]!;
+      code = strip_body(e, f, code, a0, a1, helpers, effectful);
+      code = drop_unused_work_buffers(e, f, code);
+      e.b.data.definitions[f].code = [code];
+    }
+    found: vector<integer> = [];
+    for f in fns {
+      if asserting[f]! && !helpers[f]! && (el_types::base(e.b.data.definitions[f]!.returned[0] ?? ir::TyVoid) is TyVoid) && !effectful[f]! {
+        found += [f];
+      }
+    }
+    if len(found) == 0 {
+      return;
+    }
+    for f in found {
+      helpers[f] = true;
+    }
+  }
+}

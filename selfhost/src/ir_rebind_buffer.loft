@@ -47,7 +47,7 @@ fn buffer_at(b: ir::Bundle, value: ir::Node) -> integer {
       if at < 0 || at >= len(args) {
         return -1;
       }
-      if (scope_fn::unspan(args[at]!) is NdVar) { at } else { -1 }
+      if (scope_fn::is_var(args[at]!)) { at } else { -1 }
     },
     _ => -1
   }
@@ -77,18 +77,32 @@ fn substituted(value: ir::Node, at: integer, v: integer) -> ir::Node {
 // (`scope_buffers::free_ops`): a buffer the caller never writes stays null, so those read a null
 // whether or not this call is handed it.  One walk answers every buffer of the function.
 fn count_uses(n: ir::Node, frees: vector<integer>, uses: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { count_uses(inner, frees, uses); return; }, _ => {} }
+  match n {
     NdCall { def_nr, args: _ } => if frees.contains(def_nr) { return; },
-    NdSet { var: _, inner } => if scope_fn::unspan(inner) is NdNull { return; },
+    NdSet { var: _, inner } => if scope_fn::is_null(inner) { return; },
     _ => {}
   }
-  x = binds::var_named_here(u) ?? -1;
+  x = binds::var_named_here(n) ?? -1;
   if x >= 0 && x < len(uses) {
     uses[x] += 1;
   }
-  for c in scope_fn::children(u) {
-    count_uses(c, frees, uses);
+  match n {
+    NdCall { args: kids } => for kid in kids { count_uses(kid, frees, uses); },
+    NdCallRef { args: kids } => for kid in kids { count_uses(kid, frees, uses); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count_uses(kid, frees, uses); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count_uses(kid, frees, uses); },
+    NdInsert { items: kids } => for kid in kids { count_uses(kid, frees, uses); },
+    NdTuple { items: kids } => for kid in kids { count_uses(kid, frees, uses); },
+    NdParallel { arms: kids } => for kid in kids { count_uses(kid, frees, uses); },
+    NdSet { inner: sub } => { count_uses(sub, frees, uses); },
+    NdReturn { inner: sub } => { count_uses(sub, frees, uses); },
+    NdDrop { inner: sub } => { count_uses(sub, frees, uses); },
+    NdYield { inner: sub } => { count_uses(sub, frees, uses); },
+    NdTuplePut { inner: sub } => { count_uses(sub, frees, uses); },
+    NdIf { cond: when, t: yes, f: no } => { count_uses(when, frees, uses); count_uses(yes, frees, uses); count_uses(no, frees, uses); },
+    NdIter { create: made, next: walked, init: start } => { count_uses(made, frees, uses); count_uses(walked, frees, uses); count_uses(start, frees, uses); },
+    _ => {}
   }
 }
 
@@ -121,8 +135,8 @@ fn takes_buffer(cx: Cx, v: integer, value: ir::Node) -> boolean {
 
 // The pre-order numbers of the `Set` nodes to substitute.
 fn choose(cx: Cx, n: ir::Node, wk: Walk) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { choose(cx, inner, wk); return; }, _ => {} }
+  match n {
     NdSet { var, inner } => {
       wk.at += 1;
       if wk.seen.contains(var) {
@@ -135,8 +149,22 @@ fn choose(cx: Cx, n: ir::Node, wk: Walk) {
     },
     _ => {}
   }
-  for k in scope_fn::children(u) {
-    choose(cx, k, wk);
+  match n {
+    NdCall { args: kids } => for kid in kids { choose(cx, kid, wk); },
+    NdCallRef { args: kids } => for kid in kids { choose(cx, kid, wk); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { choose(cx, kid, wk); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { choose(cx, kid, wk); },
+    NdInsert { items: kids } => for kid in kids { choose(cx, kid, wk); },
+    NdTuple { items: kids } => for kid in kids { choose(cx, kid, wk); },
+    NdParallel { arms: kids } => for kid in kids { choose(cx, kid, wk); },
+    NdSet { inner: sub } => { choose(cx, sub, wk); },
+    NdReturn { inner: sub } => { choose(cx, sub, wk); },
+    NdDrop { inner: sub } => { choose(cx, sub, wk); },
+    NdYield { inner: sub } => { choose(cx, sub, wk); },
+    NdTuplePut { inner: sub } => { choose(cx, sub, wk); },
+    NdIf { cond: when, t: yes, f: no } => { choose(cx, when, wk); choose(cx, yes, wk); choose(cx, no, wk); },
+    NdIter { create: made, next: walked, init: start } => { choose(cx, made, wk); choose(cx, walked, wk); choose(cx, start, wk); },
+    _ => {}
   }
 }
 
@@ -192,6 +220,7 @@ pub fn rewrite_program(b: ir::Bundle) {
     count_uses(code, frees, uses);
     cx = Cx { b: b, own_ops: own_ops, defs: own::function_defs(b, d#index, own_ops), d: d#index, code: code, frees: frees, uses: uses };
     wk = Walk { d: d#index, seen: [], at: 0, chosen: [] };
+    own::share(cx.own_ops, d#index);
     choose(cx, code, wk);
     if len(wk.chosen) == 0 {
       continue;

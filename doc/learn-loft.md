@@ -91,8 +91,9 @@ Alice is 30
 ```
 
 `assert(condition, message)` is the canonical "did this hold?" probe.
-It stays active in every build, `--ship` included: a failed
-assert stops the program with its message.
+A failed assert stops the program with its message.  A shipped
+build (`--ship`) leaves it out, so keep a check that must always run
+in an `if`.
 
 Loft has primitive types: `integer` (i64), `boolean`, `float` (f64),
 `single` (f32), `character` (Unicode codepoint), `text` (UTF-8
@@ -269,16 +270,16 @@ Hash lookup of 'banana': count 6
 
 (See `examples/collections.loft` for the runnable version.)
 
-Collections come in four flavours:
+The four collections you will use most:
 
 | Type | Lookup | Order | Use when |
 |---|---|---|---|
 | `vector<T>` | by index | insertion | append-only sequence |
 | `sorted<T[key]>` | by key | sorted by key | range queries |
-| `hash<T[key]>` | by key | unspecified | O(1) random access |
+| `hash<T[key]>` | by key | by key when walked | O(1) random access |
 | `index<T[key]>` | by key | sorted | both range + O(log n) lookup |
 
-Add elements with `+=`.  Iterate with `for x in collection`.
+`trie` (text keys, by prefix) and `spatial` (points) complete the set.  Add elements with `+=`.  Iterate with `for x in collection`.
 
 ---
 

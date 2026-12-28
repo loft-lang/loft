@@ -31,7 +31,7 @@ One row per ISO week (Monday).  The columns, by source:
     sev_high           of those, `sev:high`
     consumer_hit       of those, `hit-by:` naming a project other than loft
     regression         of those, `regression`
-    ci_shaped          of those, `ci-advisory` / `ci-infra` / `nightly-failure`
+    ci_shaped          of those, `ci-advisory` / `ci-infra` / `nightly-failure` / `weekly-work`
     closed             issues closed that week
     strained, settled  of those, `contract:strained` / `contract:settled` — the meter
     strained_pct       strained over judged (strained + settled)
@@ -444,7 +444,7 @@ def rows(since, until, cache=None):
             sev_high=sum(has(i, "sev:high") for i in filed),
             consumer_hit=sum(any(l.startswith("hit-by:") and l != "hit-by:loft" for l in i["labels"]) for i in filed),
             regression=sum(has(i, "regression") for i in filed),
-            ci_shaped=sum(any(l in ("ci-advisory", "ci-infra", "nightly-failure") for l in i["labels"]) for i in filed),
+            ci_shaped=sum(any(l in ("ci-advisory", "ci-infra", "nightly-failure", "weekly-work") for l in i["labels"]) for i in filed),
             closed=len(closed), strained=strained, settled=settled,
             strained_pct=f"{100 * strained / judged:.0f}" if judged else "-",
             zero_streak=streak,
@@ -500,11 +500,16 @@ def read_notes():
 def read_series():
     if not os.path.exists(SERIES):
         return []
+    with open(SERIES, encoding="utf-8") as f:
+        return parse_series(f)
+
+
+def parse_series(lines):
     out = []
     # A row is read by the HEADER it was written under, so a column added later lands in its
     # place and an older row reads `-` there instead of shifting every column after it.
     cols = COLUMNS
-    for line in open(SERIES, encoding="utf-8"):
+    for line in lines:
         # The header line names the columns: read as a row it was keyed `week_of`, sorted
         # after every date, and written back as a second header at the end of each record.
         if line.startswith("week_of\t"):

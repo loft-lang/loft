@@ -200,6 +200,7 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     get_short_full::<false>,
     set_text::<false>,
     set_text_replace::<false>,
+    set_text_append::<false>,
     var_vector::<false>,
     length_vector::<false>,
     vector_is_null::<false>,
@@ -594,6 +595,7 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     get_short_full::<true>,
     set_text::<true>,
     set_text_replace::<true>,
+    set_text_append::<true>,
     var_vector::<true>,
     length_vector::<true>,
     vector_is_null::<true>,
@@ -988,6 +990,7 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     get_short_full_r,
     set_text_r,
     set_text_replace_r,
+    set_text_append_r,
     var_vector_r,
     length_vector_r,
     vector_is_null_r,
@@ -4848,6 +4851,34 @@ fn set_text_replace_r(s: &mut State, r: Regs) -> Regs {
 }
 
 #[inline(always)]
+fn set_text_append<const F: bool>(s: &mut State) {
+    let v_fld = s.code::<u16>();
+    let v_release = s.code::<bool>();
+    let v_val = s.string();
+    let v_v1 = s.get_stack_m::<F, DbRef>();
+    {
+        let db = v_v1;
+        let s_val = crate::text_null::own(v_val.str());
+        if db.rec != 0 {
+            s.database.store_mut(&db).append_str(
+                db.rec,
+                db.pos + u32::from(v_fld),
+                &s_val,
+                v_release,
+            );
+        } else if db.absence_unreported() {
+            s.raise_recoverable(crate::runtime_error::RuntimeErrorKind::WriteDropped);
+        }
+    }
+}
+
+fn set_text_append_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    set_text_append::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
 fn var_vector<const F: bool>(s: &mut State) {
     let operands = s.operands(2);
     let v_pos = operands.get::<u16>(0);
@@ -5118,10 +5149,11 @@ fn vector_ref_nullable_r(s: &mut State, r: Regs) -> Regs {
 
 #[inline(always)]
 fn cast_vector_from_text<const F: bool>(s: &mut State) {
-    let operands = s.operands(2);
+    let operands = s.operands(3);
     let v_db_tp = operands.get::<u16>(0);
+    let v_checked = operands.get::<u8>(2);
     let v_val = s.string();
-    let new_value = s.db_from_text(v_val.str(), v_db_tp);
+    let new_value = s.db_from_text(v_val.str(), v_db_tp, v_checked != 0);
     s.put_stack_m::<F, _>(new_value);
 }
 

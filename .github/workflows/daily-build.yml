@@ -14,6 +14,10 @@
 # reference PDF + BUILD-INFO + SHA256SUMS).  A separate artefact shape would need its own
 # install instructions and its own verification story, and would drift from the release one.
 #
+# A push to `main` also puts each system's build on the public pre-release `daily`
+# (`scripts/daily_release.py`): downloads under fixed names, without a login.  The builds of a
+# pull request stay artifacts of its run.
+#
 # NOT a required check, and it must not become one: it is a convenience, and a red bundle
 # leg should never block a merge that the gate itself passed.
 name: Daily build
@@ -33,10 +37,11 @@ permissions:
   contents: read
 
 # One bundle set per ref.  A rapid re-push should replace its predecessor rather than
-# queue behind it — this job is never the thing anyone is waiting on.
+# queue behind it — this job is never the thing anyone is waiting on.  Not on `main`: a run
+# stopped while it uploads leaves files of two commits on the pre-release, so the next one waits.
 concurrency:
   group: daily-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # @PLN184 D1 — Python decodes files as UTF-8 on every runner (Windows defaults to cp1252).
@@ -268,6 +273,18 @@ jobs:
           path: dist/loft-runtime-*.tar.gz
           if-no-files-found: error
           retention-days: 30
+      # After every check of this leg, so a leg that went red hands nothing on and the
+      # pre-release keeps the files it has for that system.
+      - name: Hand the build to the pre-release (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-release-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/loft-runtime-*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
       - name: Save cargo cache (main only)
         if: steps.want.outputs.run == 'yes' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -277,3 +294,32 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  publish:
+    # @windows-exempt: moves files that each system built and checked
+    name: the pre-release `daily`
+    needs: bundle
+    # Also when a leg is red: the others are replaced.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # the only job here that may write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # which of two commits is the later one
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: daily-release-*
+          path: built
+      - name: Replace the files of each system that built
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p built
+          for d in built/daily-release-*; do
+            [ -d "$d" ] && mv "$d" "built/${d#built/daily-release-}"
+          done
+          python3 scripts/daily_release.py --dir built

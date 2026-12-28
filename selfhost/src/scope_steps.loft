@@ -52,10 +52,23 @@ fn calls(n: ir::Node, op: integer) -> boolean {
   if ir_pass_tree::is_call(n, op) {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if calls(c, op) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if calls(sub, op) { return true; } },
+    NdCall { args: kids } => for kid in kids { if calls(kid, op) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls(kid, op) { return true; } },
+    NdBlock { block: body } => for kid in body[0]!.operators { if calls(kid, op) { return true; } },
+    NdLoop { block: body } => for kid in body[0]!.operators { if calls(kid, op) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls(kid, op) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls(kid, op) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls(kid, op) { return true; } },
+    NdSet { inner: sub } => { if calls(sub, op) { return true; } },
+    NdReturn { inner: sub } => { if calls(sub, op) { return true; } },
+    NdDrop { inner: sub } => { if calls(sub, op) { return true; } },
+    NdYield { inner: sub } => { if calls(sub, op) { return true; } },
+    NdTuplePut { inner: sub } => { if calls(sub, op) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls(when, op) { return true; } if calls(yes, op) { return true; } if calls(no, op) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls(made, op) { return true; } if calls(walked, op) { return true; } if calls(start, op) { return true; } },
+    _ => {}
   }
   false
 }
@@ -88,7 +101,7 @@ fn hold_results(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Functi
       if !(scope_fn::base(given) is TyVector) {
         return n;
       }
-      tp = scope_inline_returns::reopt(given is TyOptional, scope_inline_returns::with_deps(scope_inline_returns::peeled(given), []));
+      tp = scope_inline_returns::reopt(given is TyOptional, scope_inline_returns::with_deps(scope_fn::peeled(given), []));
       holder = scope_scan::new_buffer_var(s, f, tp);
       if !scope_fn::has(f.inline_refs, holder) {
         f.inline_refs += [holder];

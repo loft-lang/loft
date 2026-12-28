@@ -16,6 +16,8 @@ port	selfhost/src/el_keyed_assign.loft
 port	selfhost/src/el_refhome.loft
 port	selfhost/src/el_ex_frame_release.loft
 port	selfhost/src/el_diag.loft
+port	selfhost/src/el_ex_place_write.loft
+port	selfhost/src/el_ex_bind.loft
 registered	@FR-N-Dense	the port asks an appended item in the routine every record item passes	selfhost/src/el_ex_into.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
@@ -41,11 +43,8 @@ registered	@FR-I-Narrow-Opt	The port's checked narrowing to a nullable narrow ty
 registered	@FR-I-Resume	The port resumes a keyed walk by key in `step_key_last_expr`.	selfhost/src/el_ex_iter_attr.loft
 registered	@FR-I-Snapshot	The port's walk snapshot is taken where the instance is filled (`fill_instance`).	selfhost/src/el_ex_instance.loft
 registered	@FR-L-Tuple	The port lays a tuple out as a record where its bytecode writer sizes it.	lib/loft_bgen/src/bgen_tuple.loft
-registered	@FR-N-Coal	The port lowers `v ?? d` and bounds it in `int_range`.	selfhost/src/el_convert.loft
-registered	@FR-N-Default	A discharge through a slot takes the slot's default in the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
 registered	@FR-N-Domain	The port gives an index read its `?` in `index`.	selfhost/src/el_ex_vector.loft
 registered	@FR-O-Latest	The port's scope pass learns a reassignment from the `Set` nodes it scans (`scan_set`).	selfhost/src/scope_scan_set.loft
-registered	@FR-O-Owner	The port's scope pass gives every store one owner (`scan_set`).	selfhost/src/scope_scan_set.loft
 registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, in the scope check.	selfhost/src/scope_check.loft
 registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_binary.loft
 registered	loft#1009	The port clamps a compound assignment's result to a narrow alias's range in `guard_compound`.	selfhost/src/el_convert.loft
@@ -87,6 +86,4 @@ registered	loft#941	The port copies a boxed tuple's record member out of the cal
 registered	loft#1557	The port builds a destructured record member into a work ref of its own in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#959	The port refuses a destructure whose arity does not match before lowering it, in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	loft#1961	the port owes it: no depth limit while it parses — a `+` chain of 310 terms runs and prints where the rule refuses past 300 levels, and one of 400 terms ends the port with exit 245 and no output (probes/owed-probes/b2_8d_310.loft); the half-tree-depth backstop behind that limit reads as absent too — loft-in-loft parity, @PLN91
 registered	@PLN249	the port neither writes nor reads the `buffer_exits` header fact: `callee_buffer_exits` answers null for a callee whose body is no block, so a callee placed from a header is not placed into (read)
-registered	loft#1837	the port owes it: a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91

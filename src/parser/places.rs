@@ -25,11 +25,12 @@ impl Parser {
     /// variable does ([`Self::create_loop_var`]).
     pub(super) fn create_loop_counter(&mut self, name: &str, suffix: &str) -> u16 {
         let tp = self.count_type();
-        self.vars.add_variable(
+        let counter = self.vars.add_variable(
             crate::variables::VarName::written(&format!("{name}#{suffix}")),
             &tp,
             &mut self.lexer,
-        )
+        );
+        self.vars.renew_counter(counter)
     }
 
     pub(crate) fn create_unique(&mut self, name: &str, var_type: &Type) -> u16 {
@@ -1064,6 +1065,22 @@ impl Parser {
             Type::Function(..) => Value::FnRef(0, u16::MAX, Box::new(tp.base().clone())),
             _ => Value::Null,
         }
+    }
+
+    /// The absent value of a `T?` bound to a tuple: the tuple of its members' nulls, which is what
+    /// the presence test reads and how an absent `-> T?` arrives at its reader.  `None` where `tp`
+    /// is no tuple.
+    pub(super) fn absent_tuple(&mut self, tp: &Type) -> Option<Value> {
+        let Type::Tuple(members) = tp.base() else {
+            return None;
+        };
+        let members = members.clone();
+        Some(Value::Tuple(
+            members
+                .iter()
+                .map(|m| self.absent_tuple(m).unwrap_or_else(|| self.null_value(m)))
+                .collect(),
+        ))
     }
 
     /// `@FR-P-Opt-Ty` / `@FR-P-Alt-Diff` — the type of a capture only some branches bind: its

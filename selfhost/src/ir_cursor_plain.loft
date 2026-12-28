@@ -1,0 +1,191 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I64, @PLN91 — `@FR-R-CursorPlain`: a cursor over a vector or a text notes, on every item, the
+// position `#index` answers and the item `#remove` takes.  Both are read only through a type
+// that keeps them, and a cursor cannot gain what its type does not keep (`@FR-I-Keep`).  So a
+// fresh cursor whose receiver — the parameter it is the argument of, or the variable the
+// program binds it to — is typed without `#index` and `#remove` is made by the twin that notes
+// nothing (`__cursor_vector_plain`, `__cursor_vector_rev_plain`, `__cursor_text_plain`): the
+// same items in the same order.
+//
+// Runs before the scope pass, where a cursor argument still stands in its call.
+// `LOFT_NO_CURSOR_PLAIN=1` keeps every note; `LOFT_TRACE_CURSOR_PLAIN=1` names each fresh
+// cursor a receiver takes, and whether it notes.
+
+use ir;
+use scope_fn;
+use lower;
+use ir_pass_tree;
+
+KEEPS_REMOVE = 8;
+KEEPS_INDEX = 16;
+
+fn off() -> boolean {
+  (env_variable("LOFT_NO_CURSOR_PLAIN") ?? "0") != "0"
+}
+
+fn trace() -> boolean {
+  (env_variable("LOFT_TRACE_CURSOR_PLAIN") ?? "0") != "0"
+}
+
+struct Count { n: integer }
+
+// The twin of the noting cursor `d` that notes nothing, where the program has one; -1 for none.
+fn plain_twin(b: ir::Bundle, d: integer) -> integer {
+  def = b.data.definitions[d];
+  if def == null || def!.def_type != 1 {
+    return -1;
+  }
+  nm = def!.name;
+  if !(nm.ends_with("n___cursor_vector") || nm.ends_with("n___cursor_vector_rev") || nm == "n___cursor_text") {
+    return -1;
+  }
+  // (The twin of an instance is made beside it, in the instance's own source: the image's
+  // current source is not the program's while its bodies are still being read.)
+  want = "{nm}_plain";
+  std = -1;
+  for c in b.data.definitions {
+    if c.name == want {
+      if c.source == def!.source {
+        return c#index;
+      }
+      if std < 0 {
+        std = c#index;
+      }
+    }
+  }
+  std
+}
+
+// The type's data shape: one `τ?` and every `&` link peeled.
+fn peel_link(t: ir::TypeT) -> ir::TypeT {
+  match scope_fn::base(t) {
+    TyRefVar { inner } => peel_link(inner),
+    TyRewritten { inner } => peel_link(inner),
+    _ => scope_fn::base(t)
+  }
+}
+
+// What a receiver typed `t` keeps of a cursor's notes: -1 when it is no cursor type (a generic
+// parameter, say, which may stand for one that keeps them).
+fn kept(t: ir::TypeT) -> integer {
+  match peel_link(t) {
+    TyIterator { keeps } => keeps & (KEEPS_INDEX | KEEPS_REMOVE),
+    _ => -1
+  }
+}
+
+fn render(keeps: integer) -> text {
+  if (keeps & KEEPS_INDEX) != 0 && (keeps & KEEPS_REMOVE) != 0 {
+    return "[#index, #remove]";
+  }
+  if (keeps & KEEPS_INDEX) != 0 { "[#index]" } else { "[#remove]" }
+}
+
+// `made`, received where the type is `t`: made by the plain twin when it is a fresh noting
+// cursor and `t` keeps neither note.
+fn receive(b: ir::Bundle, fname: text, made: ir::Node, t: ir::TypeT, c: Count) -> ir::Node {
+  match made {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: receive(b, fname, inner, t, c) },
+    NdCall { def_nr, args } => {
+      twin = plain_twin(b, def_nr);
+      if twin < 0 {
+        return made;
+      }
+      nm = ir_pass_tree::def_name(b, def_nr);
+      k = kept(t);
+      if k == 0 {
+        if trace() {
+          eprintln("cursor-plain: {fname} {nm} notes nothing");
+        }
+        c.n += 1;
+        return ir::NdCall { def_nr: twin, args: args };
+      }
+      if trace() {
+        if k > 0 {
+          eprintln("cursor-plain: {fname} {nm} notes: its receiver keeps {render(k)}");
+        } else {
+          eprintln("cursor-plain: {fname} {nm} notes: its receiver names no cursor type");
+        }
+      }
+      made
+    },
+    _ => made
+  }
+}
+
+fn arguments(f: ir::Function) -> vector<integer> {
+  [for v in f.variables if v.argument { v#index }]
+}
+
+// Every node under `node`, a fresh cursor received by a parameter or by a variable of the
+// program made by its twin.  `cur` is the function walked: its own calls are left as they are.
+fn walk(b: ir::Bundle, cur: integer, f: ir::Function, fname: text, node: ir::Node, c: Count) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: walk(b, cur, f, fname, inner, c) },
+    NdCall { def_nr, args } => {
+      callee = b.data.definitions[def_nr];
+      if callee != null && def_nr != cur && ir_pass_tree::has_body(callee!) {
+        params = arguments(callee!.variables);
+        out: vector<ir::Node> = [];
+        for a in args {
+          i = a#index;
+          got = if i < len(params) { receive(b, fname, a, scope_fn::tp(callee!.variables, params[i]!), c) } else { a };
+          out += [walk(b, cur, f, fname, got, c)];
+        }
+        return ir::NdCall { def_nr: def_nr, args: out };
+      }
+    },
+    // A variable the compiler made holds what its expression made, whatever its own type
+    // says: only a variable of the program is a receiver.
+    NdSet { var, inner } => {
+      if !scope_fn::is_compiler_generated(f, var) {
+        got = receive(b, fname, inner, scope_fn::tp(f, var), c);
+        return ir::NdSet { var: var, inner: walk(b, cur, f, fname, got, c) };
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(node);
+  if len(kids) == 0 {
+    return node;
+  }
+  ir_pass_tree::with_children(node, [for k in kids { walk(b, cur, f, fname, k, c) }])
+}
+
+fn makes_noting_cursor(b: ir::Bundle, n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr } => if plain_twin(b, def_nr) >= 0 { return true; },
+    _ => {}
+  }
+  for k in scope_fn::children(u) {
+    if makes_noting_cursor(b, k) {
+      return true;
+    }
+  }
+  false
+}
+
+// Make every fresh cursor whose receiver keeps no note by its plain twin, in the functions
+// from `upto` on (the ones before it have their walks decided).  Answers the sites changed.
+pub fn rewrite_program(b: ir::Bundle, upto: integer) -> integer {
+  if off() {
+    return 0;
+  }
+  total = 0;
+  for d in b.data.definitions {
+    d_nr = d#index;
+    if d_nr < upto || !ir_pass_tree::has_body(d) || !makes_noting_cursor(b, d.code[0]!) {
+      continue;
+    }
+    c = Count { n: 0 };
+    nc = walk(b, d_nr, d.variables, d.name, d.code[0]!, c);
+    if c.n > 0 {
+      b.data.definitions[d_nr].code = [nc];
+      total += c.n;
+    }
+  }
+  total
+}

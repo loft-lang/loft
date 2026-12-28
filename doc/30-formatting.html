@@ -175,7 +175,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{false}"</span> == <span class="st">"false"</span>, <span class="st">"boolean false"</span>);</code></pre>
 <h2 id="building-a-value-instead-of-text">Building a value instead of text</h2>
 <p>Everything above joins the pieces into one <code>text</code>.  When the type you assign to says so, the format string <strong>builds that type instead</strong>, and the type is told which bytes you wrote and which came from a value.</p>
-<p>A type opts in by defining <code>lit</code> (for your bytes) and one <code>hole_…</code> method per value kind it accepts: <code>hole_text</code>, <code>hole_int</code>, <code>hole_float</code>, <code>hole_single</code>, <code>hole_boolean</code>, <code>hole_character</code>.  There is no new syntax — the type you assign to decides — and plain <code>text</code> is unchanged.</p>
+<p>A type opts in by defining <code>operator lit</code> (for your bytes) and one <code>operator hole_…</code> per value kind it accepts: <code>hole_text</code>, <code>hole_int</code>, <code>hole_float</code>, <code>hole_single</code>, <code>hole_boolean</code>, <code>hole_character</code>.  There is no new syntax — the type you assign to decides — and plain <code>text</code> is unchanged.</p>
 <pre><code>  who = <span class="st">"ada"</span>;
   q: <span class="en">Query</span> = <span class="st">"SELECT * FROM t WHERE name = {who}"</span>;</code></pre>
 <p>The text you wrote is in <code>parts</code>; the value is in <code>values</code>, never in the text.  That separation is the point: a value cannot turn into syntax, because the only way into the text is <code>lit</code>, and <code>lit</code> only ever receives bytes from your source file.</p>
@@ -189,7 +189,7 @@
 <p>Each kind goes to its own method, so the type sees the real type.</p>
 <pre><code>  q3: <span class="en">Query</span> = <span class="st">"id={7} name={who}"</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(q3.<span class="fn-call">shape</span>() == <span class="st">"&lt;id=&gt;&lt; name=&gt;[7][ada]"</span>, <span class="st">"an integer hole calls hole_int"</span>);</code></pre>
-<p>The type is taken from an annotated binding, a struct-literal field or the function's declared return type.  A call argument does NOT target — <code>db.db_rows("… {name}")</code> is an ordinary text and reports <code>expected Query, got text</code> — so route through a local: q: SqlText = "SELECT id FROM users WHERE name = {name}"; db.db_rows(q) A format spec on a target's hole is a compile error, because the value is handed to the type rather than rendered: there is nothing for a width to pad.</p>
+<p>The type is taken from an annotated binding, a struct-literal field, a call argument or the function's declared return type.  So <code>db.db_rows("SELECT id FROM users WHERE name = {name}")</code> builds the parameter's type, with no local in between. A format spec on a target's hole is a compile error, because the value is handed to the type rather than rendered: there is nothing for a width to pad.</p>
 <pre><code>}</code></pre>
 <section id="loft-panel" class="loft-panel" hidden>
 <h2>Run it yourself</h2>
@@ -412,8 +412,8 @@ fn main() {
   // assign to says so, the format string **builds that type instead**, and the
   // type is told which bytes you wrote and which came from a value.
   //
-  // A type opts in by defining `lit` (for your bytes) and one `hole_…` method
-  // per value kind it accepts: `hole_text`, `hole_int`, `hole_float`,
+  // A type opts in by defining `operator lit` (for your bytes) and one
+  // `operator hole_…` per value kind it accepts: `hole_text`, `hole_int`, `hole_float`,
   // `hole_single`, `hole_boolean`, `hole_character`.  There is no new syntax —
   // the type you assign to decides — and plain `text` is unchanged.
   who = "ada";
@@ -433,12 +433,10 @@ fn main() {
   // Each kind goes to its own method, so the type sees the real type.
   q3: Query = "id={7} name={who}";
   assert(q3.shape() == "&lt;id=&gt;&lt; name=&gt;[7][ada]", "an integer hole calls hole_int");
-  // The type is taken from an annotated binding, a struct-literal field or the
-  // function's declared return type.  A call argument does NOT target —
-  // `db.db_rows("… {name}")` is an ordinary text and reports `expected Query, got
-  // text` — so route through a local:
-  //     q: SqlText = "SELECT id FROM users WHERE name = {name}";
-  //     db.db_rows(q)
+  // The type is taken from an annotated binding, a struct-literal field, a call
+  // argument or the function's declared return type.  So
+  // `db.db_rows("SELECT id FROM users WHERE name = {name}")` builds the
+  // parameter's type, with no local in between.
   // A format spec on a target's hole is a compile error, because the value is handed
   // to the type rather than rendered: there is nothing for a width to pad.
 }

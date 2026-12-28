@@ -8,9 +8,9 @@
 // hand-offs to tuple parameters.  Nodes are numbered as `opt_vr_shape` numbers them.
 
 use ir;
+use type_hooks;
 use loop_shape;
 use cgen_types;
-use own;
 use el_ir;
 use opt_vr_layout;
 use opt_vr_shape;
@@ -169,16 +169,27 @@ fn cl_walk(b: ir::Bundle, sz: vector<integer>, n: ir::Node, num: integer, locals
 }
 
 // `dropped_reads`: the `Var` reads whose value is dropped — the tail of a statement block, of a
-// loop body, of a `Drop`.
-pub fn dropped_reads(body: ir::Node, sz: vector<integer>) -> vector<boolean> {
+// loop body, of a `Drop`.  A block's value is its last statement before its releases.
+pub fn dropped_reads(b: ir::Bundle, body: ir::Node, sz: vector<integer>) -> vector<boolean> {
   out: vector<boolean> = [for _ in sz { false }];
-  dr_walk(body, 0, true, sz, out);
+  dr_walk(b, body, 0, true, sz, out);
   out
 }
 
-fn dr_walk(n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: vector<boolean>) {
+// `value_position`: the statement of `ops` that yields its value; -1 none.
+fn value_position(b: ir::Bundle, ops: vector<ir::Node>) -> integer {
+  at = -1;
+  for op in ops {
+    if !(loop_shape::unspan(op) is NdLine) && !own::is_release_statement(b, op) {
+      at = op#index;
+    }
+  }
+  at
+}
+
+fn dr_walk(b: ir::Bundle, n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: vector<boolean>) {
   match n {
-    NdSpan { pos: _, inner } => dr_walk(inner, num, used, sz, out),
+    NdSpan { pos: _, inner } => dr_walk(b, inner, num, used, sz, out),
     NdVar { n: _ } => {
       if !used {
         out[num] = true;
@@ -187,50 +198,52 @@ fn dr_walk(n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: v
     NdBlock { block } => {
       bl = block[0]!;
       tail_used = used && !opt_vr_shape::result_void(bl);
+      at = value_position(b, bl.operators);
       c = num + 1;
       for op in bl.operators {
-        dr_walk(op, c, tail_used && op#index + 1 == len(bl.operators), sz, out);
+        dr_walk(b, op, c, tail_used && op#index == at, sz, out);
         c += sz[c]!;
       }
     },
     NdLoop { block } => {
       c = num + 1;
       for op in block[0]!.operators {
-        dr_walk(op, c, false, sz, out);
+        dr_walk(b, op, c, false, sz, out);
         c += sz[c]!;
       }
     },
     NdIf { cond, t, f } => {
       c0 = num + 1;
-      dr_walk(cond, c0, true, sz, out);
+      dr_walk(b, cond, c0, true, sz, out);
       c1 = c0 + sz[c0]!;
-      dr_walk(t, c1, used, sz, out);
+      dr_walk(b, t, c1, used, sz, out);
       c2 = c1 + sz[c1]!;
-      dr_walk(f, c2, used, sz, out);
+      dr_walk(b, f, c2, used, sz, out);
     },
     NdInsert { items } => {
+      at = value_position(b, items);
       c = num + 1;
       for op in items {
-        dr_walk(op, c, used && op#index + 1 == len(items), sz, out);
+        dr_walk(b, op, c, used && op#index == at, sz, out);
         c += sz[c]!;
       }
     },
-    NdDrop { inner } => dr_walk(inner, num + 1, false, sz, out),
-    NdCall { def_nr: _, args } => { c = num + 1; for k in args { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
-    NdCallRef { var: _, args } => { c = num + 1; for k in args { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
-    NdTuple { items } => { c = num + 1; for k in items { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
-    NdParallel { arms } => { c = num + 1; for k in arms { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
-    NdSet { var: _, inner } => dr_walk(inner, num + 1, true, sz, out),
-    NdReturn { inner } => dr_walk(inner, num + 1, true, sz, out),
-    NdYield { inner } => dr_walk(inner, num + 1, true, sz, out),
-    NdTuplePut { var: _, idx: _, inner } => dr_walk(inner, num + 1, true, sz, out),
+    NdDrop { inner } => dr_walk(b, inner, num + 1, false, sz, out),
+    NdCall { def_nr: _, args } => { c = num + 1; for k in args { dr_walk(b, k, c, true, sz, out); c += sz[c]!; } },
+    NdCallRef { var: _, args } => { c = num + 1; for k in args { dr_walk(b, k, c, true, sz, out); c += sz[c]!; } },
+    NdTuple { items } => { c = num + 1; for k in items { dr_walk(b, k, c, true, sz, out); c += sz[c]!; } },
+    NdParallel { arms } => { c = num + 1; for k in arms { dr_walk(b, k, c, true, sz, out); c += sz[c]!; } },
+    NdSet { var: _, inner } => dr_walk(b, inner, num + 1, true, sz, out),
+    NdReturn { inner } => dr_walk(b, inner, num + 1, true, sz, out),
+    NdYield { inner } => dr_walk(b, inner, num + 1, true, sz, out),
+    NdTuplePut { var: _, idx: _, inner } => dr_walk(b, inner, num + 1, true, sz, out),
     NdIter { create, next, init } => {
       c0 = num + 1;
-      dr_walk(create, c0, true, sz, out);
+      dr_walk(b, create, c0, true, sz, out);
       c1 = c0 + sz[c0]!;
-      dr_walk(next, c1, true, sz, out);
+      dr_walk(b, next, c1, true, sz, out);
       c2 = c1 + sz[c1]!;
-      dr_walk(init, c2, true, sz, out);
+      dr_walk(b, init, c2, true, sz, out);
     },
     _ => {},
   }
@@ -239,7 +252,7 @@ fn dr_walk(n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: v
 // `served_reads`: every read at a value position and every read whose value is dropped.
 pub fn served_reads(b: ir::Bundle, body: ir::Node, sz: vector<integer>, locals: vector<integer>, own: boolean) -> vector<boolean> {
   s = collect_leaves(b, body, sz, locals, own).reads;
-  d = dropped_reads(body, sz);
+  d = dropped_reads(b, body, sz);
   [for r in s { r || d[r#index]! }]
 }
 
@@ -709,161 +722,6 @@ fn cbs_walk(n: ir::Node, num: integer, sz: vector<integer>, objects: vector<bool
   }
 }
 
-// The definition named `key` in `source`, else anywhere; -1 none.
-fn def_in(b: ir::Bundle, key: text, source: integer) -> integer {
-  for d in b.data.definitions {
-    if d.def_type == 1 && d.source == source && d.name == key {
-      return d#index;
-    }
-  }
-  for d in b.data.definitions {
-    if d.def_type == 1 && d.name == key {
-      return d#index;
-    }
-  }
-  -1
-}
-
-fn drop_hook_nr(b: ir::Bundle, d: integer) -> integer {
-  def = &b.data.definitions[d]!;
-  ir::kept_hook(b.data, def_in(b, "t_{def.name.size()}{def.name}_#drop", def.source), d, -1)
-}
-
-fn iterator_def(b: ir::Bundle) -> integer {
-  for d in b.data.definitions {
-    if d.source == 0 && d.name == "iterator" {
-      return d#index;
-    }
-  }
-  -1
-}
-
-fn closure_holds_ref_attr(b: ir::Bundle, record: integer) -> boolean {
-  for c in b.data.definitions[record]!.attributes {
-    match cgen_types::base(c.typedef[0] ?? ir::TyVoid) {
-      TyReference { n: _, dep } => if len(dep) > 0 { return true; },
-      _ => {},
-    }
-  }
-  false
-}
-
-// `Data::fn_field_record`: the closure record a fn-typed field's assigned lambda carries, when it
-// holds a reference or owns a droppable; -1 none.
-fn fn_field_record_with(b: ir::Bundle, a: ir::Attribute, iter_d: integer) -> integer {
-  if !(cgen_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction) || a.assigned_lambda_d_nr < 0 || a.assigned_lambda_d_nr >= len(b.data.definitions) {
-    return -1;
-  }
-  record = b.data.definitions[a.assigned_lambda_d_nr]!.closure_record;
-  if record < 0 || record >= len(b.data.definitions) {
-    return -1;
-  }
-  if closure_holds_ref_attr(b, record) {
-    return record;
-  }
-  seen_rec: vector<integer> = [];
-  if droppable_walk_seen(b, record, true, iter_d, seen_rec) { record } else { -1 }
-}
-
-// The record `t` names holds, at any depth
-// of its record fields, a fn field whose closure record is known (`Data::fn_field_record`).
-pub fn holds_closure_field(b: ir::Bundle, t: ir::TypeT) -> boolean {
-  d0 = own::heap_def_nr(t) ?? -1;
-  if d0 < 0 || d0 >= len(b.data.definitions) {
-    return false;
-  }
-  seen: vector<integer> = [];
-  closure_field_walk_seen(b, d0, iterator_def(b), seen)
-}
-
-fn closure_field_walk_seen(b: ir::Bundle, d: integer, iter_d: integer, seen: &vector<integer>) -> boolean {
-  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
-    return false;
-  }
-  seen += [d];
-  for a in b.data.definitions[d]!.attributes {
-    if fn_field_record_with(b, a, iter_d) >= 0 || closure_field_walk_seen(b, own::heap_def_nr(a.typedef[0] ?? ir::TyVoid) ?? -1, iter_d, seen) {
-      return true;
-    }
-  }
-  false
-}
-
-fn droppable_walk_seen(b: ir::Bundle, d: integer, settled: boolean, iter_d: integer, seen: &vector<integer>) -> boolean {
-  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
-    return false;
-  }
-  seen += [d];
-  if d == iter_d || drop_hook_nr(b, d) >= 0 {
-    return true;
-  }
-  for a in b.data.definitions[d]!.attributes {
-    if type_droppable_seen(b, a.typedef[0] ?? ir::TyVoid, settled, iter_d, seen) || (settled && fn_field_record_with(b, a, iter_d) >= 0) {
-      return true;
-    }
-  }
-  if b.data.definitions[d]!.def_type == 3 {
-    for c in b.data.definitions {
-      if c.def_type == 4 && c.parent == d && droppable_walk_seen(b, c#index, settled, iter_d, seen) {
-        return true;
-      }
-    }
-  }
-  false
-}
-
-fn may_own_droppable_shape(t: ir::TypeT) -> boolean {
-  match t {
-    TyReference => true,
-    TyEnum { is_ref } => is_ref,
-    TySorted => true,
-    TyIndex => true,
-    TyRadix => true,
-    TyTrie => true,
-    TyHash => true,
-    TyVector { inner } => may_own_droppable_shape(inner),
-    TyOptional { inner } => may_own_droppable_shape(inner),
-    TyRefVar { inner } => may_own_droppable_shape(inner),
-    TyRewritten { inner } => may_own_droppable_shape(inner),
-    TyTuple { elems } => {
-      for e in elems {
-        if may_own_droppable_shape(e) {
-          return true;
-        }
-      }
-      false
-    },
-    TyIterator => true,
-    _ => false,
-  }
-}
-
-fn type_droppable_seen(b: ir::Bundle, t: ir::TypeT, settled: boolean, iter_d: integer, seen: &vector<integer>) -> boolean {
-  match t {
-    TyReference { n, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
-    TyEnum { n, is_ref, dep: _ } => is_ref && droppable_walk_seen(b, n, settled, iter_d, seen),
-    TySorted { n, keys: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
-    TyIndex { n, keys: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
-    TyRadix { n, names: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
-    TyTrie { n, key: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
-    TyHash { n, names: _, dep: _ } => droppable_walk_seen(b, n, settled, iter_d, seen),
-    TyVector { inner, dep: _ } => type_droppable_seen(b, inner, settled, iter_d, seen),
-    TyOptional { inner } => type_droppable_seen(b, inner, settled, iter_d, seen),
-    TyRefVar { inner } => type_droppable_seen(b, inner, settled, iter_d, seen),
-    TyRewritten { inner } => type_droppable_seen(b, inner, settled, iter_d, seen),
-    TyTuple { elems } => {
-      for e in elems {
-        if type_droppable_seen(b, e, settled, iter_d, seen) {
-          return true;
-        }
-      }
-      false
-    },
-    TyIterator { step: _, inner: _ } => true,
-    _ => false,
-  }
-}
-
 // Whole-bundle O(1) lookup table for `owns_droppable` / `owns_droppable_unsettled`.
 pub fn owns_droppable_in(t: ir::TypeT, drop_defs: vector<boolean>) -> boolean {
   match t {
@@ -935,7 +793,7 @@ pub fn droppable_defs(b: ir::Bundle, settled: boolean) -> vector<boolean> {
       for a in b.data.definitions[d]!.attributes {
         if a.assigned_lambda_d_nr >= 0 && a.assigned_lambda_d_nr < nd && (cgen_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction) {
           rec = b.data.definitions[a.assigned_lambda_d_nr]!.closure_record;
-          if rec >= 0 && rec < nd && !clos_holds_ref[rec]! && closure_holds_ref_attr(b, rec) {
+          if rec >= 0 && rec < nd && !clos_holds_ref[rec]! && type_hooks::closure_holds_ref_attr(b, rec) {
             clos_holds_ref[rec] = true;
           }
         }
@@ -980,22 +838,13 @@ pub fn droppable_defs(b: ir::Bundle, settled: boolean) -> vector<boolean> {
   drop
 }
 
-// `Data::type_owns_droppable_anywhere`.
-pub fn owns_droppable(b: ir::Bundle, t: ir::TypeT) -> boolean {
-  if !may_own_droppable_shape(t) {
-    return false;
-  }
-  seen: vector<integer> = [];
-  type_droppable_seen(b, t, true, iterator_def(b), seen)
-}
-
 // `Data::type_owns_droppable_anywhere` asked before the parse unit settled the fn fields
 // (`Data::fn_fields_settled`): a struct whose closure captured a store reads as owning nothing.
 // Only the copy rule's refusal asks it, under `LOFT_NO_SETTLED_REFUSAL` (loft#2879).
 pub fn owns_droppable_unsettled(b: ir::Bundle, t: ir::TypeT) -> boolean {
-  if !may_own_droppable_shape(t) {
+  if !type_hooks::may_own_droppable_shape(t) {
     return false;
   }
   seen: vector<integer> = [];
-  type_droppable_seen(b, t, false, iterator_def(b), seen)
+  type_hooks::type_droppable_seen(b, t, false, type_hooks::hooks_of(b), seen)
 }

@@ -244,9 +244,34 @@ impl Parser {
             Value::Call(d, _) if self.data.def(*d).name() == "OpGetField" => tail,
             _ => return None,
         };
+        if let Some(held) = self.held_record_root(v) {
+            return Some(held);
+        }
         let roots = crate::use_analysis::view_root_slots(&self.data, v)?;
         match roots.as_slice() {
             [r] if *r < self.vars.count() => Some(*r),
+            _ => None,
+        }
+    }
+
+    /// The local that holds the record a member is read out of, for a member of a record no
+    /// variable names (`boxed(i)!.w`, `boxed(i)!.s.v`: `Parser::hold_member_of_temp`), or a copy of
+    /// its part (`boxed(i).s.v`), or the local an element is checked in (`many(i)[0]!.s.v`).
+    pub(super) fn held_record_root(&self, read: &Value) -> Option<u16> {
+        match read.unspan() {
+            Value::Return(inner) => self.held_record_root(inner),
+            Value::Call(d, args) if self.data.def(*d).name() == "OpGetField" => {
+                self.held_record_root(args.first()?)
+            }
+            Value::Block(bl)
+                if matches!(bl.name, "inline ref" | "inline ref copy")
+                    || (bl.name == "ncr" && !bl.result.depend().is_empty()) =>
+            {
+                match bl.operators.last()?.unspan() {
+                    Value::Var(w) => Some(*w),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -322,6 +347,21 @@ impl Parser {
         }
         let mut consumed = Vec::new();
         self.materialize_vector_arms_collect(elm, op, w, &mut consumed)
+    }
+
+    /// Copy `view`, a vector another place holds, into the return buffer `w`.  A result declared
+    /// `vector<T>?` answers `null` where the view is absent (`@FR-L-Null`): `OpReplaceVector`
+    /// carries the absence over, which a clear and an append turned into an empty vector.
+    pub(super) fn copy_view_into(&mut self, w: u16, view: Value, elm: &Type) -> Vec<Value> {
+        let rec_tp = self.append_elem_tp(elm);
+        let args = [Value::Var(w), view, Value::Int(rec_tp)];
+        if matches!(self.data.def(self.context).returned(), Type::Optional(_)) {
+            return vec![self.cl("OpReplaceVector", &args)];
+        }
+        vec![
+            self.cl("OpClearVector", &[Value::Var(w)]),
+            self.cl("OpAppendVector", &args),
+        ]
     }
 
     /// Insert `OpFreeRef(local)` into an arm that did NOT consume `local` — the
@@ -576,11 +616,10 @@ impl Parser {
             // `OpVectorRef` / `OpGetRecord`) and a tuple element (`TupleGet`), which carries
             // its base as a variable number and is a view of that tuple's store the same way.
             Value::TupleGet(_, _) => {
-                let rec_tp = self.append_elem_tp(elm);
                 let proj = std::mem::replace(op, Value::Null);
-                let clear = self.cl("OpClearVector", &[Value::Var(w)]);
-                let append = self.cl("OpAppendVector", &[Value::Var(w), proj, Value::Int(rec_tp)]);
-                *op = Value::Insert(vec![clear, append, Value::Var(w)]);
+                let mut seq = self.copy_view_into(w, proj, elm);
+                seq.push(Value::Var(w));
+                *op = Value::Insert(seq);
                 true
             }
             // A CAPTURE read (`OpGetDbRef(__closure, off)`) is a projection out of the
@@ -598,19 +637,17 @@ impl Parser {
             Value::Call(d, _)
                 if matches!(self.data.def(*d).name(), "OpGetDbRef" | "OpCursorPeek") =>
             {
-                let rec_tp = self.append_elem_tp(elm);
                 let proj = std::mem::replace(op, Value::Null);
-                let clear = self.cl("OpClearVector", &[Value::Var(w)]);
-                let append = self.cl("OpAppendVector", &[Value::Var(w), proj, Value::Int(rec_tp)]);
-                *op = Value::Insert(vec![clear, append, Value::Var(w)]);
+                let mut seq = self.copy_view_into(w, proj, elm);
+                seq.push(Value::Var(w));
+                *op = Value::Insert(seq);
                 true
             }
             Value::Call(d, _) if crate::use_analysis::is_projection_op(&self.data, *d) => {
-                let rec_tp = self.append_elem_tp(elm);
                 let proj = std::mem::replace(op, Value::Null);
-                let clear = self.cl("OpClearVector", &[Value::Var(w)]);
-                let append = self.cl("OpAppendVector", &[Value::Var(w), proj, Value::Int(rec_tp)]);
-                *op = Value::Insert(vec![clear, append, Value::Var(w)]);
+                let mut seq = self.copy_view_into(w, proj, elm);
+                seq.push(Value::Var(w));
+                *op = Value::Insert(seq);
                 true
             }
             Value::Call(_, _) => {
@@ -727,8 +764,9 @@ impl Parser {
     /// so the caller can copy it into `__retbuf` — the same value-semantics
     /// COPY the explicit `return v` path (`parse_return`) and the struct-field
     /// tail (`tail_is_struct_field_read`, #415) both perform.  Narrowed to a
-    /// bare `Var` that is a vector argument: index / call / field tails keep
-    /// their existing handling, which already gives them value semantics (A.2).
+    /// bare `Var` that is a vector argument, `vector<T>?` as well as `vector<T>` (the copy keeps
+    /// an absent one absent): index / call / field tails keep their existing handling, which
+    /// already gives them value semantics (A.2).
     pub(super) fn tail_whole_arg_vector(&self, l: &[Value]) -> Option<u16> {
         let mut v = l.last()?;
         loop {
@@ -738,11 +776,24 @@ impl Parser {
                 Value::Insert(ops) => v = ops.last()?,
                 Value::Var(bv) => {
                     return (self.vars.is_argument(*bv)
-                        && matches!(self.vars.tp(*bv), Type::Vector(_, _)))
+                        && matches!(self.vars.tp(*bv).base(), Type::Vector(_, _)))
                     .then_some(*bv);
                 }
                 _ => return None,
             }
+        }
+    }
+
+    /// Is `v` a by-value parameter the source names, or a member read out of one?
+    pub(super) fn views_a_parameter(&self, v: &Value) -> bool {
+        let named = |r: u16| self.vars.is_argument(r) && !self.is_hidden_param(r);
+        match v.unspan() {
+            Value::Var(p) => named(*p),
+            Value::Call(d, _) if crate::use_analysis::is_projection_op(&self.data, *d) => {
+                crate::use_analysis::view_root_slots(&self.data, v)
+                    .is_some_and(|roots| !roots.is_empty() && roots.iter().all(|r| named(*r)))
+            }
+            _ => false,
         }
     }
 
@@ -774,7 +825,7 @@ impl Parser {
                     None => return false,
                 },
                 Value::Var(bv) => {
-                    return matches!(self.vars.tp(*bv), Type::Vector(_, _))
+                    return matches!(self.vars.tp(*bv).base(), Type::Vector(_, _))
                         && self
                             .vars
                             .tp(*bv)
@@ -809,8 +860,6 @@ impl Parser {
         let Some(last) = l.last_mut() else {
             return false;
         };
-        let rec_tp = self.append_elem_tp(&elm_ty);
-        let clear = self.cl("OpClearVector", &[Value::Var(buf_var)]);
         // Append the borrowed tail value DIRECTLY into the buffer — no `__fwd`
         // local.  This function is only the BORROWED-arg case (the tail views a
         // visible param: a whole-arg vector, a struct-field of an arg), so `orig`
@@ -821,47 +870,21 @@ impl Parser {
         // explicit `return <borrow>` path in `parse_return`, which appends inline
         // and frees nothing.
         let orig = std::mem::replace(last, Value::Null);
-        // loft#2585 — a NULLABLE answer (`-> vector<T>? { v[i] }`, `{ s.v }` of an `s: S?`)
-        // copies only where the value is present; an absent one stays absent (`(L-Null)`),
-        // since the copy of an absent vector is an empty vector.  The element is read once
-        // into a local that only views it (skip_free: P462's over-free was such a local's free
-        // of the borrowed source).
-        let guarded = self.data.def(self.context).returned().peel_optional().1;
+        // loft#2585 — a NULLABLE answer (`-> vector<T>? { v[i] }`, `{ s.v }` of an `s: S?`) hands
+        // its absence over in the buffer (`@FR-L-Null`): the absent element itself still names the
+        // store it lies in, which a caller that owns the answer would release.
+        // `LOFT_NO_ABSENT_VIEW_COPY=1` answers that element.
+        let absent = (matches!(self.data.def(self.context).returned(), Type::Optional(_))
+            && crate::env_once!(std::env::var_os("LOFT_NO_ABSENT_VIEW_COPY").is_some()))
+        .then(|| orig.clone());
+        let mut ops = self.copy_view_into(buf_var, orig, &elm_ty);
+        ops.push(Value::Var(buf_var));
         let buf_tp = Type::Vector(Box::new(elm_ty.clone()), Deps::frame1(buf_var));
-        if guarded {
-            let fwd = self.create_unique(
-                "fwd_elm",
-                &Type::Vector(Box::new(elm_ty.clone()), Deps::none()),
-            );
-            self.vars.set_skip_free(fwd);
-            let append = self.cl(
-                "OpAppendVector",
-                &[Value::Var(buf_var), Value::Var(fwd), Value::Int(rec_tp)],
-            );
-            let copy = crate::data::v_block(
-                vec![clear, append, Value::Var(buf_var)],
-                buf_tp.clone(),
-                "borrow_tail_copy_104",
-            );
-            let absent = self.cl("OpVectorIsNull", &[Value::Var(fwd)]);
-            *last = crate::data::v_block(
-                vec![
-                    crate::data::v_set(fwd, orig),
-                    crate::data::v_if(absent, Value::Var(fwd), copy),
-                ],
-                buf_tp,
-                "borrow_tail_copy_104",
-            );
-        } else {
-            let append = self.cl(
-                "OpAppendVector",
-                &[Value::Var(buf_var), orig, Value::Int(rec_tp)],
-            );
-            *last = crate::data::v_block(
-                vec![clear, append, Value::Var(buf_var)],
-                buf_tp,
-                "borrow_tail_copy_104",
-            );
+        *last = crate::data::v_block(ops, buf_tp, "borrow_tail_copy_104");
+        if let Some(view) = absent {
+            let is_null = self.cl("OpVectorIsNull", std::slice::from_ref(&view));
+            let copied = std::mem::replace(last, Value::Null);
+            *last = crate::data::v_if(is_null, view, copied);
         }
         // Every return delivers once the function is buffer-bound — the sibling of the
         // forwarder leg's delivery (loft#2443).
@@ -940,6 +963,21 @@ impl Parser {
         }
     }
 
+    /// Does a branch of `tail` end in the buffer `w` itself?
+    fn some_end_answers(tail: &Value, w: u16) -> bool {
+        match tail.unspan() {
+            Value::Var(v) => *v == w,
+            Value::Return(inner) => Self::some_end_answers(inner, w),
+            Value::If(_, t, f) => Self::some_end_answers(t, w) || Self::some_end_answers(f, w),
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|l| Self::some_end_answers(l, w)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| Self::some_end_answers(l, w)),
+            _ => false,
+        }
+    }
+
     /// Vector counterpart of [`materialize_return_into`]: copy a return
     /// site's vector value into the fn's one buffer by element append —
     /// `{ OpClearVector(w); OpAppendVector(w, <orig>, rec_tp); w }` — the
@@ -951,6 +989,29 @@ impl Parser {
     pub(super) fn materialize_vector_return_into(&mut self, elm: &Type, tail: &mut Value, w: u16) {
         if let Value::Return(inner) = tail {
             return self.materialize_vector_return_into(elm, inner, w);
+        }
+        // `@FR-F-Ret` — an end that answers `w` has filled it already: copied, it
+        // would be appended to itself.  Beside an end that has not, each is delivered on its own.
+        if Self::some_end_answers(tail, w) {
+            match tail {
+                Value::Span(b) => self.materialize_vector_return_into(elm, &mut b.1, w),
+                Value::If(_, t, f) => {
+                    self.materialize_vector_return_into(elm, t, w);
+                    self.materialize_vector_return_into(elm, f, w);
+                }
+                Value::Block(bl) => {
+                    if let Some(last) = bl.operators.last_mut() {
+                        self.materialize_vector_return_into(elm, last, w);
+                    }
+                }
+                Value::Insert(ops) => {
+                    if let Some(last) = ops.last_mut() {
+                        self.materialize_vector_return_into(elm, last, w);
+                    }
+                }
+                _ => {}
+            }
+            return;
         }
         let rec_tp = self.append_elem_tp(elm);
         let orig = std::mem::replace(tail, Value::Null);
@@ -1048,6 +1109,35 @@ impl Parser {
         body.iter().any(|o| walk(o, cv))
     }
 
+    /// Is `v` a branch each arm of which answers a value: an `if`, or a `match`, which is the
+    /// `if` chain its block ends in?
+    fn is_branch_value(v: &Value) -> bool {
+        match v.unspan() {
+            Value::If(..) => true,
+            Value::Block(bl) if super::control::is_match_wrapper(bl.name) => bl
+                .operators
+                .last()
+                .is_some_and(|last| matches!(last.unspan(), Value::If(..))),
+            _ => false,
+        }
+    }
+
+    /// Is `v` a call of a loft function that answers a vector in a store of its own and takes no
+    /// buffer for it?  An instance of a generic is one.
+    fn calls_without_a_buffer(&self, v: &Value) -> bool {
+        let Value::Call(d, args) = v.unspan() else {
+            return false;
+        };
+        let def = self.data.def(*d);
+        self.data.loft_defined(*d)
+            && matches!(def.returned().base(), Type::Vector(_, _))
+            && !def.returns_borrowed_view()
+            && def.hidden_return_buffer_attr().is_none()
+            && !args
+                .iter()
+                .any(|a| matches!(a.unspan(), Value::Var(w) if self.vars.is_caller_hidden_buf(*w)))
+    }
+
     fn deliver_mid_vector_walk(&mut self, elm: &Type, op: &mut Value, buf_var: u16) {
         match op {
             Value::Return(inner) => {
@@ -1085,6 +1175,7 @@ impl Parser {
                     self.materialize_vector_arms_into(elm, inner.unspan_mut(), buf_var);
                 } else if !self.is_null_value(inner)
                     && (Self::call_answers_own_store(inner, &self.data, true)
+                        || self.calls_without_a_buffer(inner)
                         || self.tail_calls_through_a_value(inner))
                     && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
                 {
@@ -1112,8 +1203,8 @@ impl Parser {
                             Value::Return(Box::new(Value::Var(buf_var))),
                         ]);
                     }
-                } else if matches!(inner.unspan(), Value::If(_, _, _)) {
-                    // A mid-body `return <branch>` — a `??` chain is one — delivers ARM BY ARM,
+                } else if Self::is_branch_value(inner) {
+                    // A mid-body `return <branch>` — a `??` chain or a `match` is one — delivers ARM BY ARM,
                     // the same walk the tail takes: each arm's own value is copied into the
                     // buffer and the arm that yields a local frees the store it built
                     // (loft#1618).  Without it the branch was returned as it stands, and the

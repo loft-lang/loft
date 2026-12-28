@@ -44,6 +44,117 @@ impl Parser {
         self.cur_type_vars.iter().any(|(_, h)| *h == d_nr)
     }
 
+    /// [`Data::element_bindings`] at the current reading position.
+    pub(super) fn element_bindings(&mut self, bindings: &[(u32, Type)]) -> Vec<(u32, Type)> {
+        self.data.element_bindings(&mut self.lexer, bindings)
+    }
+
+    /// The tagged definition an element of `vector<τ?>` is stored as, for `τ` a record that has
+    /// one (`@FR-L-Null-Tag`); `None` where the element's own bytes hold its null.
+    pub(super) fn tagged_element(&mut self, elem: &Type) -> Option<u32> {
+        match self.e2_nullable_elem(elem.base().clone()) {
+            Type::Enum(syn, true, _)
+                if self.data.is_nullable_wrapper(&Type::Enum(
+                    syn,
+                    true,
+                    crate::data::Deps::none(),
+                )) =>
+            {
+                Some(syn)
+            }
+            _ => None,
+        }
+    }
+
+    /// The type a value read out of an element of type `elem` has: `T?` for the element of a
+    /// template's `vector<T?>`, `elem` itself for every other.
+    pub(crate) fn element_type(&self, elem: Type) -> Type {
+        if let Type::Reference(holder, deps) = elem.base()
+            && let Some(tv) = self.data.element_holder_var(*holder)
+        {
+            return Type::optional(Type::Reference(tv, deps.clone()));
+        }
+        elem
+    }
+
+    /// The element a written `vector<S?>` stores a record value of type `tp` = `S?` in, where
+    /// that is a form of its own (`@FR-L-Null-Tag`); `None` for every other value.
+    pub(crate) fn nullable_record_element(&mut self, tp: &Type) -> Option<Type> {
+        let Type::Optional(inner) = tp else {
+            return None;
+        };
+        let Type::Reference(d, deps) = inner.base() else {
+            return None;
+        };
+        if deps.is_pointer_marker() || self.data.is_tuple_def(*d) {
+            return None;
+        }
+        let stored = self.e2_nullable_elem(inner.without_deps());
+        (self.element_value_type(&stored) != stored).then_some(stored)
+    }
+
+    /// The element a literal is built for where `expected` is the `vector<T?>` of a template being
+    /// called ([`Parser::open_literal`]): its items say what `T` is, the parameter that each of
+    /// them may be absent.  `None` for every other type.
+    pub(crate) fn open_literal_element(&self, expected: &Type) -> Option<Type> {
+        let Type::Vector(elem, _) = expected.base() else {
+            return None;
+        };
+        let holds = match elem.base() {
+            Type::Reference(holder, _) => self.data.element_holder_var(*holder).is_some(),
+            _ => self.open_literal_element(elem).is_some(),
+        };
+        (holds && !self.seeds_vector_hint(expected)).then(|| (**elem).clone())
+    }
+
+    /// The type an item typed `item` gives the element `open` of such a literal: the element a
+    /// written `vector<τ?>` has where `open` is the template's `T?`, else `item` itself.
+    pub(crate) fn open_literal_item(&mut self, open: Option<&Type>, item: &Type) -> Type {
+        if !open.is_some_and(|o| matches!(o.base(), Type::Reference(..))) || item.is_unknown() {
+            return item.clone();
+        }
+        // A variant's literal is a value of its enum.
+        let value = match item.base() {
+            Type::Reference(v, _) if self.data.def(*v).def_type == DefType::EnumValue => {
+                Type::Enum(self.data.def(*v).parent, true, Deps::none())
+            }
+            other => other.without_deps(),
+        };
+        self.data.element_binding(&mut self.lexer, value)
+    }
+
+    /// The type of the VALUE an element of type `elem` holds: `S?` for one stored tagged
+    /// (`@FR-L-Null-Tag`), `T?` for a template's (`Self::element_type`), else `elem` itself.
+    pub(crate) fn element_value_type(&self, elem: &Type) -> Type {
+        if let Type::Enum(syn, true, _) = elem.base()
+            && let Some(payload) = self.data.nullable_payload_struct(*syn)
+        {
+            return Type::optional(Type::Reference(payload, crate::data::Deps::none()));
+        }
+        self.element_type(elem.clone())
+    }
+
+    /// The value an element of `vector<T?>` reads as inside a template, and its type `T?`:
+    /// `slot` reads the stored element, whose form each instance knows.
+    pub(crate) fn element_value(&self, slot: Value, elem: &Type) -> Option<(Value, Type)> {
+        let tp = self.element_type(elem.clone());
+        (tp != *elem).then(|| {
+            (
+                crate::data::v_block(vec![slot], tp.clone(), Self::TV_ELEM_READ),
+                tp,
+            )
+        })
+    }
+
+    /// The type `T?` of the element `place` reads out of a template's `vector<T?>`
+    /// ([`Self::element_value`]); `None` for every other place.
+    pub(crate) fn element_place(place: &Value) -> Option<&Type> {
+        match place.unspan() {
+            Value::Block(bl) if bl.name == Self::TV_ELEM_READ => Some(&bl.result),
+            _ => None,
+        }
+    }
+
     /// Check if a type is a generic type variable (a dummy struct used as T).
     /// Returns the type variable name if it is, None otherwise.
     pub(crate) fn generic_type_name(&self, tp: &Type) -> Option<&str> {
@@ -552,6 +663,12 @@ impl Parser {
             if !elems.iter().any(crate::data::has_lifetime_concern) {
                 return returned;
             }
+            // An instance still at a type variable (`mix<integer, T>`, called inside a generic)
+            // answers as its template does: whether the shape is boxed turns on what `T` becomes,
+            // and the real instance is asked again (`Parser::unbox_record_answers`).
+            if elems.iter().any(|e| self.data.mentions_type_var(e)) {
+                return returned;
+            }
             let elems_clone = elems.clone();
             let synth = self.data.tuple_def(&mut self.lexer, &elems_clone);
             // A member still a forward stub mints no record yet (`Data::tuple_def`): keep the
@@ -622,7 +739,9 @@ impl Parser {
             return Type::Unknown(0);
         }
         let (assoc, _) = self.infer_associated(g_nr, &bindings);
+        let elements = self.element_bindings(&bindings);
         bindings.extend(assoc);
+        bindings.extend(elements);
         // `-> Box<T>` predicts the instance the binding names, as the monomorph declares it.
         let open = self.open_instance_bindings(&bindings, g_nr);
         bindings.extend(open);
@@ -1149,6 +1268,7 @@ impl Parser {
         // types the list is one long and every step below reads exactly as it did.
         let mut bindings: Vec<(u32, Type)> = var_bindings.clone();
         bindings.extend(self.associated_bindings(g_nr, &var_bindings));
+        bindings.extend(self.element_bindings(&var_bindings));
         // @PLN165 D5 — each open instance the bindings close (`Box<T>` ↦ `Box<integer>`),
         // substituted wherever the template's types mention it.
         let open = self.open_instance_bindings(&bindings, g_nr);
@@ -1261,6 +1381,9 @@ impl Parser {
         }
         // Register the new definition.
         let d_nr = self.data.add_def(&mangled, &tmpl_pos, DefType::Function);
+        // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
+        let gate = self.data.def(g_nr).cap.clone();
+        self.data.definitions[d_nr as usize].cap = gate;
         // The body is the template's: 64-bit when the template's file is.
         if !self.data.width32_source(self.data.def(g_nr).source) {
             self.data.mark_wide_instance(d_nr);
@@ -1305,6 +1428,19 @@ impl Parser {
         // the answer, so the call reports no "unknown function"; parsing halts on the error.
         if !self.check_satisfaction(g_nr, &var_bindings, &bindings[var_bindings.len()..]) {
             return d_nr;
+        }
+        if !self.first_pass {
+            let own = self.data.def(d_nr);
+            let mut shapes: Vec<Type> =
+                own.attributes().iter().map(|a| a.typedef.clone()).collect();
+            shapes.push(own.returned().clone());
+            shapes.extend(
+                (0..tmpl_vars.count())
+                    .map(|v| Self::substitute_all(tmpl_vars.tp(v).clone(), &bindings)),
+            );
+            if !self.check_instance_shapes(&shapes) {
+                return d_nr;
+            }
         }
         self.fill_monomorph_body(d_nr, g_nr, new_code, &tmpl_vars, &bindings);
         self.derive_monomorph_return_deps(d_nr, g_nr);
@@ -2061,40 +2197,35 @@ impl Parser {
         bindings: &[(u32, Type)],
     ) {
         code.for_each_child_mut(&mut |c| self.resolve_pending_reflection(c, bindings));
-        let concrete_from = |this: &mut Self, expr: Option<Value>, idx: i32| -> Type {
+        let concrete_from = |this: &mut Self, expr: Option<Value>, asked: &Type| -> Type {
             if let Some(Value::Var(v)) = expr.as_ref().map(Value::unspan)
                 && (*v as usize) < this.vars.count() as usize
             {
                 return this.vars.tp(*v).clone();
             }
-            this.pending_reflect_types
-                .get(idx as usize)
-                .cloned()
-                .map_or(Type::Unknown(0), |t| {
-                    let sub = Self::substitute_all(t, bindings);
-                    this.close_open(&sub, bindings)
-                })
+            let sub = Self::substitute_all(asked.clone(), bindings);
+            this.close_open(&sub, bindings)
         };
         if let Value::Call(d_nr, args) = code.unspan() {
             let d_nr = *d_nr;
             if args.len() == 3
                 && matches!(args[0].unspan(), Value::Int(Self::REFLECT_TYPE_PENDING))
-                && let Value::Int(idx) = *args[2].unspan()
+                && let Value::Block(asked) = args[2].unspan()
             {
                 let a1 = args[1].clone();
-                let concrete = concrete_from(self, Some(a1), idx);
+                let concrete = concrete_from(self, Some(a1), &asked.result);
                 let kt = self.reflect_type_id(&concrete);
                 *code = Value::Call(d_nr, vec![Value::Int(i32::from(kt))]);
                 return;
             }
-            if args.len() == 4
+            if args.len() == 5
                 && matches!(args[2].unspan(), Value::Int(Self::REFLECT_FIELD_PENDING))
-                && let Value::Int(packed) = *args[3].unspan()
+                && let (Value::Int(stride), Value::Block(asked)) =
+                    (args[3].unspan(), args[4].unspan())
             {
-                let idx = packed & 0x00FF_FFFF;
-                let stride = (packed >> 24) & 0xFF;
+                let stride = *stride;
                 let (a0, a1) = (args[0].clone(), args[1].clone());
-                let concrete = concrete_from(self, Some(a0.clone()), idx)
+                let concrete = concrete_from(self, Some(a0.clone()), &asked.result)
                     .peel_link()
                     .clone();
                 let is_record = matches!(&concrete, Type::Reference(cd, _)
@@ -2120,9 +2251,9 @@ impl Parser {
             }
             if args.len() == 2
                 && matches!(args[0].unspan(), Value::Int(Self::TYPE_NAME_PENDING))
-                && let Value::Int(idx) = *args[1].unspan()
+                && let Value::Block(asked) = args[1].unspan()
             {
-                let concrete = concrete_from(self, None, idx);
+                let concrete = concrete_from(self, None, &asked.result);
                 *code = Value::Text(self.data.display_type_name(&concrete));
             }
         }
@@ -2602,6 +2733,7 @@ impl Parser {
         } else {
             self.promote_monomorph_text_return(d_nr);
             self.promote_monomorph_tuple_return(d_nr);
+            self.settle_absent_tuples(d_nr);
             let from_open = matches!(self.data.def(d_nr).returned().base(),
                 Type::Reference(td, _) if bindings.iter().any(|(h, b)|
                     self.data.is_open_instance(*h)
@@ -2629,6 +2761,26 @@ impl Parser {
         // loft#1040 — and lower any `par` clause the template could not: it needs the
         // types this body now carries, so it runs after every substitution above.
         self.expand_deferred_par(d_nr, bindings);
+    }
+
+    /// `@FR-L-Null`, `@FR-G-Mono` — a template's `null` for a `T?` (`TV_NULL_BLOCK`) that is bound or
+    /// passed at a tuple is the absent tuple.  Runs once the answers are boxed: a `null` answered
+    /// as a tuple's record is that record's absence, and is typed as the record by then.
+    fn settle_absent_tuples(&mut self, d_nr: u32) {
+        fn settle(p: &mut Parser, v: &mut Value) {
+            if let Value::Block(bl) = v
+                && bl.name == Parser::TV_NULL_BLOCK
+                && let Some(absent) = p.absent_tuple(&bl.result)
+            {
+                *v = absent;
+                return;
+            }
+            v.for_each_child_mut(&mut |c| settle(p, c));
+        }
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        settle(self, &mut code);
+        self.data.definitions[d_nr as usize].code = code;
     }
 
     /// `@FR-F-Ret`, `@FR-I-Peek` — a monomorph that returns an item a cursor keeps (`peek(c)`,
@@ -3302,7 +3454,7 @@ impl Parser {
                 **rhs = view;
             }
             let rec = Type::Reference(synth, Deps::none());
-            if Self::yields_stack_tuple(rhs, &self.vars, true) {
+            if Self::yields_stack_tuple(rhs, &self.data, &self.vars, true) {
                 let w_tup = self.vars.work_refs(&rec, &mut self.lexer);
                 let kt = self.data.def(synth).known_type();
                 let mut built = std::mem::replace(rhs.as_mut(), Value::Null);

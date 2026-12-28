@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I77 — what the package tool reads of a `loft.toml` (`src/manifest.rs`): a name that is not there
+// answers "", and a string is what its quotes hold, its escapes read.
+//
+// CHANNEL: the answer; a wrong one is the wrong directory or no floor, with nothing said.
+// @ARGS: --lib selfhost/src
+use lil_manifest;
+
+fn same(got: text, want: text, why: text) { assert(got == want, "{why}: `{got}`, not `{want}`"); }
+
+fn test_what_the_package_table_says() {
+  m = lil_manifest::read("# a package\n[package]\nname = \"graphics\" # its name\nversion = \"0.2.1\"\nloft = \">=2026.10\"\nrepository = \"loft-libs-core\"\nwidth32 = true\n\n[library]\nentry = \"src/graphics.loft\"\n");
+  same(m.name, "graphics", "name");
+  same(m.version, "0.2.1", "version");
+  same(m.loft, ">=2026.10", "loft");
+  same(m.repository, "loft-libs-core", "repository");
+  same(m.entry, "src/graphics.loft", "entry");
+  assert(m.width32, "width32");
+}
+
+fn test_what_it_does_not_say_is_empty() {
+  m = lil_manifest::read("[library]\nname = \"x\"\nwidth32 = true\n[build]\nversion = \"9\"\n");
+  same("{m.name}|{m.version}|{m.loft}|{m.repository}|{m.entry}", "||||", "of another table");
+  assert(!m.width32 && !m.triggers && len(m.builders) == 0 && len(m.dependencies) == 0, "nor the rest");
+}
+
+fn test_the_triggers() {
+  m = lil_manifest::read("[package]\nname = \"a\"\n[triggers]\nenabled = true\nbuilders = [\"set:unique\", \"bag:counted\"]\n");
+  assert(m.triggers, "enabled");
+  same(m.builders.join(","), "set:unique,bag:counted", "in their order");
+}
+
+// A dependency in each shape it is written in.
+fn test_the_dependencies() {
+  m = lil_manifest::read("[dependencies]\nmath = \">=0.2\"\nb = {{ path = \"../else/a\", version = \">=0.2\" }}\nc = {{ version = \">=0.2, <0.3\", path = \"../c, d\" }}\n");
+  assert(len(m.dependencies) == 3, "three: {m.dependencies}");
+  same(m.dependencies[0]!.name, "math", "the first");
+  same(lil_manifest::range_of(m.dependencies[0]!.value), ">=0.2", "a range");
+  same(lil_manifest::path_of(m.dependencies[0]!.value), "", "has no path");
+  same(lil_manifest::range_of(m.dependencies[1]!.value), ">=0.2", "the range in a table");
+  same(lil_manifest::path_of(m.dependencies[1]!.value), "../else/a", "its path");
+  same(lil_manifest::range_of(m.dependencies[2]!.value), ">=0.2, <0.3", "a comma in a string parts nothing");
+  same(lil_manifest::path_of(m.dependencies[2]!.value), "../c, d", "nor in a path");
+}
+
+fn test_a_string_ends_at_its_own_quote() {
+  m = lil_manifest::read("[package]\nname = \"a # b\"\nversion = \"say \\\"hi\\\" twice\"\n[dependencies]\nok = {{ path = \"D:\\\\a\\\\lib\" }}\nlast = \"one\\\\\"\n");
+  same(m.name, "a # b", "a `#` in it");
+  same(m.version, "say \"hi\" twice", "an escaped quote");
+  same(lil_manifest::path_of(m.dependencies[0]!.value), "D:\\a\\lib", "a doubled backslash is one");
+  same(m.dependencies[1]!.value, "one\\", "and may be the last");
+}
+
+// A list may stand on several lines, with a comment behind each; the port once read the first alone,
+// and a `[sandbox]` written so guarded nothing.
+fn test_a_list_on_several_lines_is_one_value() {
+  got = lil_manifest::statements("[sandbox] # who\nmods = [\n  \"a = [b\", # ]\n\n  \"c\"\n]\n[profile.mods]\nallow = []\nlast = [ \"x\",\n");
+  same(got.join("|"), "[sandbox]|mods = [ \"a = [b\", \"c\" ]|[profile.mods]|allow = []|last = [ \"x\",", "the statements");
+  same(lil_manifest::strings_of("[ \"a = [b\", \"c\" ]").join("|"), "a = [b|c", "its strings");
+  same(lil_manifest::strings_of(" \"a, b\" ").join("|"), "a|b", "one string with commas");
+  same(lil_manifest::strings_of("['a', b, \"c\",]").join("|"), "a|b|c", "in any quotes");
+  same(lil_manifest::strings_of("[]").join("|"), "", "an empty list");
+  m = lil_manifest::read("[triggers]\nenabled = true\nbuilders = [\n  \"bag\", # one, two\n  \"sack\"\n]\n[package]\nname = \"dep\"\n");
+  same("{m.builders.join(",")} {m.name}", "bag,sack dep", "builders, and the table after them");
+}
+
+fn told(content: text) -> text {
+  [for f in lil_manifest::faults(content) { "{f.line}:{f.col} {if f.message == lil_manifest::NATIVE_REFUSED { "native" } else { "escape" }}" }].join("|")
+}
+
+// The two a manifest is refused for, each at its own place, as the Rust tells them (`manifest.rs`).
+// @falsified-at: a9391e63d — a package with either was loaded without a word.
+fn test_what_a_manifest_cannot_hold() {
+  same(told("[library]\nentry = \"src\\own.loft\"\nname = \"a\\\\b \\\" \\t \\x41\" # \\q\n"), "2:14 escape", "a path with a backslash");
+  same(told("[library]\n  native = \"n\"\n[native.functions]\nx = \"y\"\n"), "2:3 native", "the first place alone");
+  same(told("[native]\ncrate = \"n\"\n"), "2:1 native", "a crate");
+  same(told("[native.wasm]\nx = [\n \"y\"\n]\n"), "2:1 native", "a table of it");
+  same(told("[native]\ncomponent = \"net\"\n[library]\nnative = \"n\"\n"), "", "one that names a component of loft's");
+  same(told("[package]\nnative = \"n\"\n[library]\nlist = [\n native = 1\n]\n"), "", "another key of that name");
+}

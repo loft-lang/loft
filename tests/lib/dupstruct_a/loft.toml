@@ -1,0 +1,7 @@
+[package]
+name    = "dupstruct_a"
+version = "0.1.0"
+loft    = ">=0.1"
+
+[library]
+entry = "src/dupstruct_a.loft"

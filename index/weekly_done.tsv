@@ -1,0 +1,7 @@
+# The weekly work that nothing measures, one line per time it was done, and each red run that
+# was accepted.  Written by `scripts/weekly.py done|accept`; never by hand.
+row	kind	date	commit	note
+code-scan	done	2026-12-03	-	recorded
+code-scan	done	2026-12-25	-	recorded
+fix-write-ups	done	2026-12-28	-	recorded
+registry-contract	accept	2026-12-28	96f373f267	one cause for all six red packages: older versions of gpu and graphics spell the drop hook as fn OpDrop, which loft refuses now; those versions are marked deprecated after the next numbered release

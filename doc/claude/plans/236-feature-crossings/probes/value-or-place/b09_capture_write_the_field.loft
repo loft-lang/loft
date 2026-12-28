@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 value-or-place probe (value-or-place.md § Still open, point 2).
 // The cure for a record capture: the subject's field is replaced and the capture still writes it.
-// TODAY: 18 18 x
+// The capture keeps the unit it matched, so its write reaches that one only.
+// TODAY: 17 8 x
 struct Unit { hp: integer, name: text }
 struct O { u: Unit, n: integer }
 fn main() {

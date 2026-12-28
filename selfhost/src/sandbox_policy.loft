@@ -1,0 +1,301 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The `[sandbox]` policy of a `loft.toml` (`@PLN86`): which code runs under which profile, and what each
+// profile grants.  Read here, held against a program in `sandbox.loft`.
+// Part of the capability check (`@I82`).
+use lil_manifest;
+
+pub struct SandboxProfile {
+  pub name: text,
+  pub allow_libs: vector<text>,
+  pub allow: vector<text>,
+  pub native_ffi: boolean,
+  pub max_input_n: integer,
+  pub max_depth: integer,
+  pub max_string_len: integer,
+  pub data_budget: integer,
+}
+
+pub struct SandboxDesig {
+  pub selector: text,
+  pub profile: text,
+}
+
+pub struct SandboxConfig {
+  pub active: boolean,
+  // The first line of the policy that is not read whole, 0 for none.  The program is refused for it: the
+  // code the line means to guard would run unguarded.
+  pub unread: integer,
+  pub profiles: vector<SandboxProfile>,
+  pub designations: vector<SandboxDesig>,
+}
+
+pub fn empty_sandbox_config() -> SandboxConfig {
+  SandboxConfig { active: false, unread: 0, profiles: [], designations: [] }
+}
+
+fn sb_parent_dir(p: text) -> text {
+  last = -1;
+  for i in 0..p.size() {
+    if p.byte_at(i) == 47 {
+      last = i;
+    }
+  }
+  if last < 0 { "" } else if last == 0 { "/" } else { p[0..last] }
+}
+
+fn unquote_trim(s: text) -> text {
+  t = s.trim();
+  if t.size() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+    return t[1..t.size() - 1].trim();
+  }
+  t
+}
+
+fn parse_int_val(val: text) -> integer {
+  digits = "";
+  for ch in unquote_trim(val) {
+    if ch >= '0' && ch <= '9' {
+      digits += "{ch}";
+    }
+  }
+  if digits == "" { 0 } else { digits as integer ?? 0 }
+}
+
+fn ensure_profile(cfg: SandboxConfig, name: text) -> integer {
+  for p in cfg.profiles {
+    if p.name == name {
+      return p#index;
+    }
+  }
+  cfg.profiles += [SandboxProfile {
+    name: name,
+    allow_libs: [],
+    allow: [],
+    native_ffi: false,
+    max_input_n: 0,
+    max_depth: 0,
+    max_string_len: 0,
+    data_budget: 0,
+  }];
+  len(cfg.profiles) - 1
+}
+
+pub const UNREAD = "this line of the sandbox policy cannot be read: close every bracket and quote, write a list as `mods = [\"a.loft\", \"b.loft\"]`, a limit as a whole number and `native_ffi` as `true` or `false`";
+
+fn plain(s: text) -> boolean {
+  for c in ["\"", "'", "[", "]", "{{", "}}"] { if s.contains(c) { return false; } }
+  true
+}
+
+// A bare word, or a text in quotes.
+fn whole_text(s: text) -> boolean {
+  for q in ["\"", "'"] { if s.size() > 1 && s.starts_with(q) && s.ends_with(q) { return plain(s[1..s.size() - 1]); } }
+  for c in s { if c.is_whitespace() { return false; } }
+  plain(s)
+}
+
+// Does the line `key = value` of a policy hold its whole value, in a form that is read here?  A list or a
+// quote left open does not.  `@FR-Cap-Deny`: what is not read guards nothing, so the program is refused.
+fn read_whole(key: text, value: text) -> boolean {
+  if key == "native_ffi" { return value == "true" || value == "false"; }
+  if ["max_input_n", "max_depth", "max_string_len", "data_budget"].contains(key) {
+    figure = unquote_trim(value).replace("_", "").replace(",", "");
+    for c in figure { if c < '0' || c > '9' { return false; } }
+    return figure != "" && whole_text(value);
+  }
+  if value.starts_with("[") && value.ends_with("]") && value.size() > 1 {
+    for item in value[1..value.size() - 1].split(',') { if !whole_text(item.trim()) { return false; } }
+    return true;
+  }
+  value != "" && whole_text(value)
+}
+
+// Parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
+pub fn parse_sandbox_config(content: text) -> SandboxConfig {
+  cfg = empty_sandbox_config();
+  section = "";
+  starts: vector<integer> = [];
+  for line in lil_manifest::statements_at(content, starts) {
+    if line.size() >= 2 && line.starts_with("[") && line.ends_with("]") {
+      section = line[1..line.size() - 1].trim();
+      if section.starts_with("profile.") {
+        _ = ensure_profile(cfg, section[8..section.size()]);
+      }
+      continue;
+    }
+    eq = line.find("=") ?? -1;
+    k = if eq < 0 { "" } else { line[0..eq].trim() };
+    v = if eq < 0 { "" } else { line[eq + 1..line.size()].trim() };
+    header = if line.starts_with("[") { line[1..line.size()].trim_start() } else { "" };
+    policy = section == "sandbox" || section.starts_with("profile.");
+    if cfg.unread == 0 && ((policy && !read_whole(k, v)) || header.starts_with("sandbox") || header.starts_with("profile.")) {
+      cfg.unread = starts[line#index] ?? 1;
+    }
+    if section == "sandbox" {
+      for sel in lil_manifest::strings_of(v) {
+        cfg.designations += [SandboxDesig { selector: sel, profile: k }];
+      }
+    } else if section.starts_with("profile.") {
+      pidx = ensure_profile(cfg, section[8..section.size()]);
+      if k == "allow_libs" {
+        cfg.profiles[pidx].allow_libs = lil_manifest::strings_of(v);
+      } else if k == "allow" {
+        cfg.profiles[pidx].allow = lil_manifest::strings_of(v);
+      } else if k == "native_ffi" {
+        cfg.profiles[pidx].native_ffi = v == "true";
+      } else if k == "max_input_n" {
+        cfg.profiles[pidx].max_input_n = parse_int_val(v);
+      } else if k == "max_depth" {
+        cfg.profiles[pidx].max_depth = parse_int_val(v);
+      } else if k == "max_string_len" {
+        cfg.profiles[pidx].max_string_len = parse_int_val(v);
+      } else if k == "data_budget" {
+        cfg.profiles[pidx].data_budget = parse_int_val(v);
+      }
+    }
+  }
+  cfg.active = len(cfg.designations) > 0 || cfg.unread > 0;
+  cfg
+}
+
+// `sandbox::policy_file`: the `loft.toml` whose policy judges the program `f`, named by its whole
+// path — the nearest one at or above its directory, the package its dependencies come from too.
+// That one alone: where it holds no policy there is none.  "" for a program without a package.
+pub fn policy_file(f: text) -> text {
+  d = sb_parent_dir(f);
+  #ends "each round takes one name off the path"
+  while d != "" {
+    cand = if d == "/" { "/loft.toml" } else { "{d}/loft.toml" };
+    if exists(cand) {
+      return cand;
+    }
+    d = if d == "/" { "" } else { sb_parent_dir(d) };
+  }
+  ""
+}
+
+// `sandbox::policy_of`: the policy that judges the program `f`.
+pub fn policy_of(f: text) -> SandboxConfig {
+  toml = policy_file(f);
+  if toml == "" { empty_sandbox_config() } else { parse_sandbox_config(file(toml).content() ?? "") }
+}
+
+// `sandbox::nothing_designated`: what `loft sandbox-check` says of a program in which no code is
+// designated.
+pub fn nothing_designated(f: text) -> text {
+  toml = policy_file(f);
+  looked = if toml == "" { "no loft.toml stands beside the program or above it" }
+    else if policy_of(f).active { "nothing in the program matches the [sandbox] policy of {toml}" }
+    else { "{toml} has no [sandbox] policy" };
+  "Admitted: no sandboxed code is designated ({looked})."
+}
+
+pub fn cap_prefix_match(allow: text, grp: text) -> boolean {
+  if allow == "" {
+    return false;
+  }
+  grp == allow || (grp.size() > allow.size() && grp.starts_with(allow) && grp.byte_at(allow.size()) == 46)
+}
+
+pub fn profile_allows(p: SandboxProfile, token: text) -> boolean {
+  h = token.find("#") ?? -1;
+  if h <= 0 || h + 1 >= token.size() {
+    return false;
+  }
+  grp = token[0..h];
+  right = token[h + 1..token.size()];
+  for a in p.allow {
+    ah = a.find("#") ?? -1;
+    if ah > 0 && ah + 1 < a.size() {
+      ag = a[0..ah];
+      ar = a[ah + 1..a.size()];
+      if ar == right && cap_prefix_match(ag, grp) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+pub fn profile_allows_lib(p: SandboxProfile, lib: text) -> boolean {
+  lib != "" && p.allow_libs.contains(lib)
+}
+
+pub fn find_profile(cfg: SandboxConfig, name: text) -> integer {
+  for p in cfg.profiles {
+    if p.name == name {
+      return p#index;
+    }
+  }
+  -1
+}
+
+// Does the path selector `pat` name the source file `target_file`?  `*` and `?` stay within one path
+// segment, `**` spans them; the selector is written from the project down, so it may match from any
+// `/` of the file's path on.
+pub fn path_selector_matches(pat: text, target_file: text) -> boolean {
+  if glob_matches(pat, 0, target_file, 0) {
+    return true;
+  }
+  for i in 0..size(target_file) {
+    if target_file.byte_at(i) == 47 && glob_matches(pat, 0, target_file, i + 1) {
+      return true;
+    }
+  }
+  false
+}
+
+// `glob_matches`, on bytes: `pat` from `p` on against `t` from `at` on.
+#recursive "each call reads at least one byte of the pattern"
+fn glob_matches(pat: text, p: integer, t: text, at: integer) -> boolean {
+  if p >= size(pat) {
+    return at == size(t);
+  }
+  c = pat.byte_at(p);
+  if c == 42 && p + 1 < size(pat) && pat.byte_at(p + 1) == 42 {
+    for i in at..size(t) + 1 {
+      if glob_matches(pat, p + 2, t, i) {
+        return true;
+      }
+    }
+    // A `**` with its `/` also stands for no segment at all.
+    return p + 2 < size(pat) && pat.byte_at(p + 2) == 47 && glob_matches(pat, p + 3, t, at);
+  }
+  if c == 42 {
+    for i in at..size(t) + 1 {
+      if glob_matches(pat, p + 1, t, i) {
+        return true;
+      }
+      if i < size(t) && t.byte_at(i) == 47 {
+        break;
+      }
+    }
+    return false;
+  }
+  if at >= size(t) {
+    return false;
+  }
+  if c == 63 {
+    return t.byte_at(at) != 47 && glob_matches(pat, p + 1, t, at + 1);
+  }
+  t.byte_at(at) == c && glob_matches(pat, p + 1, t, at + 1)
+}
+
+// `suggested_path_selector`: the last two parts of the path, as a policy would write it.
+pub fn suggested_selector(f: text) -> text {
+  parts = f.split('/');
+  n = len(parts);
+  if n >= 2 && parts[n - 2]! != "" { "{parts[n - 2]}/{parts[n - 1]}" } else { parts[n - 1] ?? f }
+}
+
+pub fn designation_for(cfg: SandboxConfig, fn_name: text, target_file: text) -> text {
+  fn_sel = "fn:{fn_name}";
+  for d in cfg.designations {
+    if d.selector == fn_sel || (!d.selector.starts_with("fn:") && path_selector_matches(d.selector, target_file)) {
+      return d.profile;
+    }
+  }
+  ""
+}

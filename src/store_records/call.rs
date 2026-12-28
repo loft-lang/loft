@@ -27,7 +27,9 @@ impl Run<'_> {
     /// one's answer in (`@PLN239` P4 S7 step 4a) — so the caller frees it.  Read so whatever the
     /// value's type says it borrows: with the cure on no function made a value publishes a
     /// borrow of a parameter, and with it off (`LOFT_NO_VECTOR_VALUE_BODY`) the borrow it
-    /// publishes is the defect.  A place return (`-> &…`) answers a place, and stays unknown.
+    /// publishes is the defect.  A RECORD through a value nothing here resolves is read the same
+    /// way (loft#3362): a value body copies the exit that answered a parameter, so the answer is
+    /// never an argument's store.  A place return (`-> &…`) answers a place, and stays unknown.
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -40,9 +42,8 @@ impl Run<'_> {
             return Val::unknown();
         }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
-        if keyed && crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
-            || !keyed && !self.vector_value_call(g)
-        {
+        let resolved = crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
+        if keyed && resolved || !keyed && !self.fresh_value_call(g, resolved) {
             return Val::unknown();
         }
         let site = self.site(node, Origin::ValueCall(g));
@@ -61,14 +62,17 @@ impl Run<'_> {
         }
     }
 
-    /// Does a call through `g` answer a vector in the buffer it hands (no place return)?
-    fn vector_value_call(&self, g: u16) -> bool {
+    /// Does a call through `g` answer a store of its own (no place return): a vector in the
+    /// buffer it hands, or a record where no target is `resolved`?
+    fn fresh_value_call(&self, g: u16, resolved: bool) -> bool {
         let vars = &self.data.def(self.d_nr).variables;
         g < vars.count()
             && matches!(
                 vars.tp(g).base(),
                 crate::data::Type::Function(_, ret, _, consts)
-                    if matches!(ret.base(), crate::data::Type::Vector(..)) && !consts.ret_ref()
+                    if !consts.ret_ref()
+                        && (matches!(ret.base(), crate::data::Type::Vector(..))
+                            || !resolved && crate::variants::answers_a_store(ret.base()))
             )
     }
 
@@ -772,15 +776,40 @@ impl Run<'_> {
     /// a lease of its own.  `LOFT_RECORDS_NO_LEASE=1` turns it off with the other lease checks.
     fn copy_shares_a_lease(&self, dst: u16) -> bool {
         let tp = self.data.def(self.d_nr).variables.tp(dst).clone();
+        self.type_shares_a_lease(&tp)
+    }
+
+    /// Does an append of what vector `v` holds leave each element's lease with `v` too: they
+    /// are records [`Self::copy_shares_a_lease`] answers for?
+    fn elements_share_a_lease(&self, v: u16) -> bool {
+        match self.data.def(self.d_nr).variables.tp(v).base() {
+            crate::data::Type::Vector(element, _) => self.type_shares_a_lease(element),
+            _ => false,
+        }
+    }
+
+    fn type_shares_a_lease(&self, tp: &crate::data::Type) -> bool {
         let Some(def) = tp.heap_def_nr() else {
             return false;
         };
         super::lease_on()
             && self.data.any_drop_hook()
-            && self.data.type_owns_droppable_anywhere(&tp)
+            && self.data.type_owns_droppable_anywhere(tp)
             && self.data.drop_cascade_nr(def) != u32::MAX
             && crate::lease::copy_cascade_nr(self.data, def) == u32::MAX
             && crate::lease::copy_hook_nr(self.data, def) == u32::MAX
+    }
+
+    /// The values an append may take, each with whether a branch chooses it.
+    fn appended_arms<'v>(value: &'v Value, chosen: bool, out: &mut Vec<(&'v Value, bool)>) {
+        match value.unspan() {
+            Value::If(_, t, f) => {
+                Self::appended_arms(t, true, out);
+                Self::appended_arms(f, true, out);
+            }
+            Value::Null => {}
+            v => out.push((v, chosen)),
+        }
     }
 
     /// Is `x` a local vector literal's backing store (`main_vector<T>`)?
@@ -922,13 +951,17 @@ impl Run<'_> {
         self.buffer_written(d, args, &mut st);
         self.emptied_at_scope_end(d, args, &st);
         self.record_emptied(d, args, &st);
+        self.written_over(d, args, &mut st);
         self.buffer_held(d, args, &mut st);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
         // wrapper is freed bare after it.  An adoption is the same move, of a returned answer into
-        // the caller's buffer (`OpAdoptVector(__retbuf, __fwd)`, loft#2984).
-        if matches!(self.data.def(d).name(), "OpAppendVector" | "OpAdoptVector")
-            && let Some(src) = args.get(1)
+        // the caller's buffer (`OpAdoptVector(__retbuf, __fwd)`, loft#2984), and so is a whole
+        // write of a list a temporary carries (`OpReplaceVector(b.v, __p154_rhs_N)`).
+        if matches!(
+            self.data.def(d).name(),
+            "OpAppendVector" | "OpAdoptVector" | "OpReplaceVector"
+        ) && let Some(src) = args.get(1)
         {
             for k in Self::stores_of(&Self::copy_source_pts(&st, src)) {
                 st.dropped.insert(k);
@@ -967,6 +1000,9 @@ impl Run<'_> {
                 .copied()
                 .filter(|k| !self.element_of_a_vector(&st, src, *k))
                 .collect();
+            for k in &whole {
+                st.owed.remove(k);
+            }
             st.dropped.extend(whole);
             // The destination holds new content, with a lease of its own — or the lease a
             // code-generator copy already took, carried on (a displacement of that copy's
@@ -1757,6 +1793,24 @@ impl Run<'_> {
                 self.placed_in.entry(host).or_default().insert(built);
             }
         }
+        // …and so does the lease of what a copied CALL answers (`[mk(2), mk(3)]` of vectors: each
+        // answer is copied into its element, and the buffer it came in is freed bare).  A read of
+        // a place is no answer: its host still releases what it reads.
+        // `LOFT_RECORDS_NO_COPIED_ANSWER_LEASE=1` leaves the lease with the buffer.
+        if d == ops.copy_record
+            && args.first().is_some_and(|a| match a.unspan() {
+                Value::Call(f, _) => !self.data.def(*f).is_operator(),
+                Value::CallRef(..) => true,
+                _ => false,
+            })
+            && let Some(answer) = vals.first()
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPIED_ANSWER_LEASE").is_some())
+        {
+            for k in Self::stores_of(&answer.pts) {
+                s.dropped.insert(k);
+                s.owed.remove(&k);
+            }
+        }
         // `OpCopyRecord(src, dst, tp)` copies the record's reference fields: a closure record
         // displaced into a copy (`__disp_N`, a captured type with a drop hook) leaves the stores
         // its slots name to the copy, whose cascade then releases them.
@@ -1855,6 +1909,31 @@ impl Run<'_> {
                 s.owed.remove(&k);
             }
         }
+        // …and so does a literal's, whose bare free after the append releases no element.  A
+        // local that a branch inside the value chooses is no move: it still releases the
+        // elements it named, which the destination now holds too (`k += r ?? []`, loft#3097).
+        if matches!(def.name(), "OpAppendVector" | "OpReplaceVector")
+            && let Some(value) = args.get(1)
+        {
+            let into = self.holder_root(args.first());
+            let mut arms = Vec::new();
+            Self::appended_arms(value, false, &mut arms);
+            for (arm, chosen) in arms {
+                let Some(v) = Self::tail_var(arm) else {
+                    continue;
+                };
+                let moves = !matches!(arm.unspan(), Value::Var(_));
+                let shared = into.filter(|_| !moves && chosen && self.elements_share_a_lease(v));
+                for k in Self::stores_of(&Self::pts(&s, v)) {
+                    if moves {
+                        s.dropped.insert(k);
+                        s.owed.remove(&k);
+                    } else if let Some(into) = shared {
+                        s.lease_copied.insert(k, into);
+                    }
+                }
+            }
+        }
         // …and a whole collection's: the copied elements point where the source's did
         // (`out.items = v`, `out.items += v`, a keyed `out.m = m`; loft#2907).
         let coll = match def.name() {
@@ -1870,6 +1949,22 @@ impl Run<'_> {
             && src != dst
         {
             Self::carry_points(&mut s, src, dst);
+        }
+        // A callee makes its answer anew in the buffer it is handed: what the record there
+        // referred to before is gone.
+        let refilled = if super::helper_links() {
+            def.hidden_return_buffer_attr()
+                .and_then(|i| match args.get(i).map(Value::unspan) {
+                    Some(Value::Var(b)) => Some(*b),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        if let Some(b) = refilled {
+            s.points.remove(&b);
+            s.carried.remove(&b);
+            s.linked.remove(&b);
         }
         // …and a callee's copy between two of its arguments (`fn put(o: Bag, v: vector<H>) {
         // o.items = v }`), from the callee's own records (`Run::carries`).
@@ -1917,6 +2012,12 @@ impl Run<'_> {
                 }
             }
         }
+        self.refilled = refilled.map(|b| super::Refill {
+            buffer: b,
+            points: s.points.get(&b).cloned(),
+            carried: s.carried.get(&b).cloned(),
+            linked: s.linked.get(&b).cloned(),
+        });
         // A null written into a capture slot (`OpSetDbRef(w, off, OpNullRefSentinel())`, a
         // stand-down letting a record give up its capture): the slot holds null from here.
         if d == ops.set_dbref
@@ -1995,6 +2096,10 @@ impl Run<'_> {
         if d == ops.set_dbref
             && let Some(value) = vals.get(2)
         {
+            self.place_taken(args, &value.pts);
+            if let Some(w) = Self::first_var(args, 0) {
+                self.report_relay_into_leaving(w, Self::const_offset(args.get(1)), value);
+            }
             let exit_hand = super::exit_slot_hand()
                 && Self::first_var(args, 0).is_none()
                 && self.owning_field_record_slot(args.first(), Self::const_offset(args.get(1)));
@@ -2188,20 +2293,19 @@ impl Run<'_> {
             )
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_RETURN").is_some());
         // A `par` loop's queue names the vector it iterates and its worker; the rows the body
-        // reads answer from them until the buffer is dropped (`Run::par_row`).
-        match def.name() {
-            "n_parallel_queue_ref" => {
-                let worker = match args.get(4).map(Value::unspan) {
-                    Some(Value::Int(w)) => u32::try_from(*w).unwrap_or(u32::MAX),
-                    _ => u32::MAX,
-                };
-                let input = vals.first().cloned().unwrap_or_else(Val::unknown);
-                self.par_sources.push((input, worker));
-            }
-            "n_parallel_buf_drop_ref" => {
-                self.par_sources.pop();
-            }
-            _ => {}
+        // reads answer from them until the results are dropped (`Run::par_row`).
+        if def.name().starts_with("n_parallel_queue") {
+            let worker = match args.get(4).map(Value::unspan) {
+                Some(Value::Int(w)) => u32::try_from(*w).unwrap_or(u32::MAX),
+                _ => u32::MAX,
+            };
+            s.par_open.push(super::ParQueue {
+                refs: def.name() == "n_parallel_queue_ref",
+                input: vals.first().cloned().unwrap_or_else(Val::unknown),
+                worker,
+            });
+        } else if def.name().starts_with("n_parallel_buf_drop") {
+            s.par_open.pop();
         }
         // `@FR-G-Hold` — an inline generator handle passed to a call that does not adopt it
         // (`inline_handle_needs_holder`) has no holder to release an unexhausted frame once
@@ -2450,17 +2554,25 @@ impl Run<'_> {
                     .is_some_and(|a| matches!(a.typedef.base(), crate::data::Type::Text(_)))
             {
                 // …unless that argument holds no store to answer into: a parse
-                // (`OpCastVectorFromText(text, tp)`) builds its answer in a store of its own.
+                // (`OpCastVectorFromText(text, tp, checked)`) builds its answer in a store of its
+                // own.  A checked one answers null for a text that does not fit, its store freed
+                // by the parse (`Stores::record_from_text`); what it does answer is a value, its
+                // variant's tag set.
                 let site = self.site(node, Origin::Call(d));
                 let k = Self::fresh(&mut s, site);
+                let mut pts: Pts = [Pt::Store(k)].into();
+                if matches!(args.get(2).map(Value::unspan), Some(Value::Int(1))) {
+                    pts.insert(Pt::Null);
+                    s.tagged.insert(k);
+                }
                 Val {
-                    pts: [Pt::Store(k)].into(),
+                    pts,
                     corr: [k].into(),
                 }
             } else if def.name().starts_with("Op") {
                 vals.into_iter().next().unwrap_or_else(Val::unknown)
             } else if def.name() == "n_parallel_buf_get_ref" {
-                self.par_row()
+                self.par_row(&s)
             } else {
                 self.native_answer(node, d, &vals, &mut s)
             };
@@ -2489,7 +2601,7 @@ impl Run<'_> {
         }
         let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
         self.buffer_handed(summary, args, &mut s);
-        let val = match summary {
+        let mut val = match summary {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
             Summary::Fresh => {
@@ -2716,6 +2828,17 @@ impl Run<'_> {
                 }
             }
         };
+        // A `-> T?` callee with a return that answers null does so whichever store it answers
+        // otherwise: its summary names the stores alone.  Read as never null, the default of a `??` over the call was
+        // an arm that cannot run, and what that arm released was followed by nothing (loft#3276).
+        // `LOFT_RECORDS_NO_NULL_ANSWER=1` adds the null to a store the callee made only.
+        if matches!(def.returned(), crate::data::Type::Optional(_))
+            && self.nulls.contains(&d)
+            && !val.pts.contains(&Pt::Unknown)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_NULL_ANSWER").is_some())
+        {
+            val.pts.insert(Pt::Null);
+        }
         self.held_by_answer(&mut s, node, d, &val);
         // A callee that fills a hidden buffer gives the store it answers new content, with a
         // lease of its own: a hook run on the value it held before settles nothing now.

@@ -36,7 +36,7 @@ use crate::data_store::{
 use crate::database::{Field as SchemaField, Parts, Stores, Type as SchemaType};
 use crate::keys::{Content, DbRef, Key, Str};
 use crate::lexer::Position;
-use crate::variables::{Function, RestoredVar};
+use crate::variables::{Function, PlaceLiteral, RestoredVar};
 use std::num::NonZeroU8;
 
 /// Rebuild a native [`Value`] from one store `Node` record.
@@ -323,6 +323,19 @@ fn read_dep_list(stores: &Stores, slot: Record, off: u32) -> Vec<u16> {
         .collect()
 }
 
+/// Read `Variable.place_literals`: a whole parameter's offset is -1.
+fn read_place_literals(stores: &Stores, slot: Record) -> Vec<PlaceLiteral> {
+    let v = slot.field_recvec(ds::VAR_PLACE_LITERALS, ds::INT_STRIDE);
+    let at = |i: u32| v.get(i, stores).field_int(stores, 0);
+    (0..v.len(stores) / 3)
+        .map(|k| PlaceLiteral {
+            field: u32::try_from(at(k * 3)).unwrap_or(crate::use_analysis::ANY_FIELD),
+            depth: at(k * 3 + 1) as u8,
+            row: at(k * 3 + 2) as u16,
+        })
+        .collect()
+}
+
 /// Read a `vector<SortKey>` as a `Vec<(String, bool)>`.
 fn read_sort_keys(stores: &Stores, v: ds::RecVector) -> Vec<(String, bool)> {
     (0..v.len(stores))
@@ -509,6 +522,22 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
     );
     for &[d, p] in wrs.as_chunks::<2>().0 {
         data.walk_replaced.entry(d).or_default().push(p as u16);
+    }
+    let answers = read_u32_list(
+        stores,
+        r.field_recvec(ds::DATA_ANSWERS_ELSEWHERE, ds::INT_STRIDE),
+    );
+    for (d, &packed) in answers.iter().enumerate() {
+        crate::headers::unpack_answer(&mut data, d as u32, packed);
+    }
+    let params = r.field_recvec(ds::DATA_PARAMS_ELSEWHERE, ds::INT_STRIDE);
+    for i in 0..params.len(stores) {
+        crate::headers::unpack_param(&mut data, params.get(i, stores).field_int(stores, 0));
+    }
+    let facts = r.field_recvec(ds::DATA_FACTS_ELSEWHERE, ds::NAMEREF_STRIDE);
+    for d in 0..facts.len(stores) {
+        let lines = facts.get(d, stores).field_str(stores, ds::NAMEREF_NAME);
+        crate::headers::unpack_facts(&mut data, d, lines);
     }
     data.rebuild_indices();
     data.fn_fields_settled = data.definitions();
@@ -939,7 +968,7 @@ fn read_field_groups(stores: &Stores, parent: Record) -> Vec<LinkedFieldGroup> {
 /// The variable flags `Function::from_snapshot` does not take: each store field with the setter
 /// that restores it once the function is built.  A flag stored and not listed here is lost on
 /// a cached run, so a new one is added to this table and to its writer together.
-const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 13] = [
+const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 14] = [
     (ds::VAR_ARM_CONSUMED, Function::set_arm_consumed),
     (ds::VAR_WAS_LOOP_VAR, Function::served_as_loop_var),
     (ds::VAR_PLACE_BUFFER, Function::mark_place_buffer),
@@ -962,6 +991,10 @@ const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 13] = [
     }),
     (ds::VAR_JOIN_MOVED, Function::set_join_moved),
     (ds::VAR_AMP_CONTAINER_LINK, Function::set_amp_container_link),
+    (
+        ds::VAR_NULLABLE_BUFFER,
+        Function::restore_nullable_text_buffer,
+    ),
 ];
 
 /// Read the inlined `Function` (at `base`) of a `Definition` record: `name` /
@@ -978,6 +1011,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     let mut flagged: Vec<(usize, u16)> = Vec::new();
     let mut viewed: Vec<Vec<u16>> = Vec::new();
     let mut join_owners: Vec<Vec<u16>> = Vec::new();
+    let mut literals: Vec<Vec<PlaceLiteral>> = Vec::new();
     for i in 0..vars_vec.len(stores) {
         let vr = vars_vec.get(i, stores);
         for (k, (field, _)) in SIDE_FLAGS.iter().enumerate() {
@@ -987,6 +1021,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
         join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
+        literals.push(read_place_literals(stores, vr));
         vars.push(read_restored_var(stores, vr));
     }
     let names_vec = parent.field_recvec(base + ds::FN_NAMES, ds::NAMENR_STRIDE);
@@ -1011,6 +1046,11 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     for (v, list) in join_owners.into_iter().enumerate() {
         if !list.is_empty() {
             f.add_join_owners(v as u16, &list);
+        }
+    }
+    for (v, list) in literals.into_iter().enumerate() {
+        if !list.is_empty() {
+            f.place_literals.insert(v as u16, list);
         }
     }
     f
@@ -1125,7 +1165,7 @@ fn read_db_type(stores: &Stores, r: Record) -> SchemaType {
         })
         .collect();
     let field_groups = read_field_groups_at(stores, r, ds::DBTYPE_FIELD_GROUPS);
-    SchemaType::from_stored(
+    let mut tp = SchemaType::from_stored(
         r.field_str(stores, ds::DBTYPE_NAME).to_string(),
         parts,
         keys,
@@ -1134,7 +1174,9 @@ fn read_db_type(stores: &Stores, r: Record) -> SchemaType {
         r.field_int(stores, ds::DBTYPE_SIZE) as u16,
         r.field_int(stores, ds::DBTYPE_ALIGN) as u8,
         field_groups,
-    )
+    );
+    tp.default_tag = r.field_byte(stores, ds::DBTYPE_DEFAULT_TAG);
+    tp
 }
 
 /// Read one `DbParts` record into a native `database::Parts`.
@@ -1193,7 +1235,9 @@ fn read_db_fields(stores: &Stores, parent: Record, off: u32) -> Vec<SchemaField>
                 r.field_recvec(ds::DBFIELD_DEFAULT, ds::DBCONTENT_STRIDE)
                     .get(0, stores),
             );
-            SchemaField::from_stored(
+            let range = r.field_recvec(ds::DBFIELD_RANGE, ds::INT_STRIDE);
+            let at = |i| range.get(i, stores).field_int(stores, 0);
+            let mut field = SchemaField::from_stored(
                 r.field_str(stores, ds::DBFIELD_NAME).to_string(),
                 r.field_int(stores, ds::DBFIELD_CONTENT) as u16,
                 r.field_int(stores, ds::DBFIELD_POSITION) as u16,
@@ -1201,7 +1245,15 @@ fn read_db_fields(stores: &Stores, parent: Record, off: u32) -> Vec<SchemaField>
                 r.field_bool(stores, ds::DBFIELD_NULLABLE),
                 r.field_int(stores, ds::DBFIELD_TARGET) as u16,
                 read_dep_list(stores, r, ds::DBFIELD_OTHER_INDEXES),
-            )
+            );
+            field.range = (range.len(stores) == 3).then(|| crate::database::NumberRange {
+                low: at(0),
+                high: at(1),
+                absent: at(2),
+            });
+            field.elem_null = r.field_byte(stores, ds::DBFIELD_ELEM_NULL);
+            field.computed = r.field_bool(stores, ds::DBFIELD_COMPUTED);
+            field
         })
         .collect()
 }

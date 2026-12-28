@@ -11,6 +11,10 @@ mod equality;
 mod field_groups;
 mod image_sound;
 mod layout_parse;
+#[cfg(paged_store)]
+mod paged_nulls;
+#[cfg(paged_store)]
+pub(crate) use paged_nulls::LostNulls;
 mod release;
 pub use release::{Release, version_triple};
 mod upgrade;
@@ -63,7 +67,7 @@ use crate::keys::{Content, DbRef};
 use crate::store::{Store, StoreChange};
 use std::collections::HashMap;
 use std::fmt::{Debug, Formatter, Write as _};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 // the `--html` build compiles for wasm32-unknown-unknown
 // WITHOUT the `wasm` feature (the feature carries wasm-bindgen
@@ -116,6 +120,59 @@ pub enum VarValueSnapshot {
     Other(String),
 }
 
+/// The part of a declaration that the type of a slot's content does not say, for the slot a
+/// document's value is read into ([`Field::range`], [`Field::nullable`], [`Field::elem_null`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ReadSlot {
+    /// The declared range of the number, or of the elements of the list.
+    pub range: Option<NumberRange>,
+    /// `@FR-N-Dense` — may the value be null (bit 0), and the elements `n` levels in (bit `n`)?
+    pub nulls: u16,
+}
+
+impl ReadSlot {
+    fn of(f: &Field) -> ReadSlot {
+        ReadSlot {
+            range: f.range,
+            nulls: u16::from(f.nullable) | (u16::from(f.elem_null) << 1),
+        }
+    }
+
+    /// This slot for a list that is the whole of a text: null where the text is `null`.
+    fn whole(self) -> ReadSlot {
+        ReadSlot {
+            nulls: self.nulls | 1,
+            ..self
+        }
+    }
+
+    /// The slot of an element of the list this slot holds.
+    fn element(self) -> ReadSlot {
+        ReadSlot {
+            nulls: self.nulls >> 1,
+            ..self
+        }
+    }
+}
+
+/// The numbers a declared integer type has, where its storage codes more ([`Field::range`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumberRange {
+    pub low: i64,
+    pub high: i64,
+    /// What a list's element of the type holds when nothing gave it a value: the wide null for a
+    /// `T?`, else the type's default, 0 or the bound nearest to it (`@FR-E-Uncomp-NN`).
+    pub absent: i64,
+}
+
+impl NumberRange {
+    /// Whether `n` is a number of the type.
+    #[must_use]
+    pub fn holds(&self, n: i64) -> bool {
+        self.low <= n && n <= self.high
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     pub name: String,
@@ -156,10 +213,50 @@ pub struct Field {
     /// (`Stores::eq_content`).  Carried like `nullable`, never RENDERED, so the @PLN97 layout
     /// identity is untouched.  Set by `typedef::fill_all` once every target has its row.
     pub target: u16,
+    /// `@FR-L-Narrow-Spare` — the lowest and highest number the field's DECLARED type has, where
+    /// that is less than its storage codes (`limit(0, 100)` in one byte); for a vector field the
+    /// same of its elements.  What a program assigns is held to the range by the parser; a number
+    /// read from a document has only this row to be held to ([`Stores::number_fits`]).  Carried
+    /// like `nullable`, never RENDERED.
+    pub range: Option<NumberRange>,
+    /// `@FR-L-Upgrade-Null` — which elements of a collection field were DECLARED nullable: bit
+    /// `n` for those `n + 1` levels in (`vector<integer?>` is 1, `vector<vector<text?>>` is 2),
+    /// eight levels at most.  A collection's row does not say it, for the reason `nullable`
+    /// gives.  Carried like `nullable`, never RENDERED.
+    pub elem_null: u8,
+    /// `@FR-L-Upgrade-Null` — whether the declared default is one the program computes
+    /// (`integer = $.id * 10`), which no loader that reads page by page can write.  Carried like
+    /// `nullable`, never RENDERED.
+    pub computed: bool,
     pub(self) other_indexes: Vec<u16>, // For now only fields on the same record
 }
 
 impl Field {
+    /// The owner of field `i`'s linked group — the member that holds the records, the one
+    /// whose `other_indexes` does not start with the view marker — or `None` outside a group.
+    pub(crate) fn group_owner(fields: &[Field], i: usize) -> Option<usize> {
+        let others = fields[i].other_indexes();
+        if others.is_empty() {
+            return None;
+        }
+        if others.first() != Some(&u16::MAX) {
+            return Some(i);
+        }
+        others
+            .iter()
+            .copied()
+            .filter(|m| *m != u16::MAX)
+            .map(usize::from)
+            .find(|&m| fields[m].other_indexes().first() != Some(&u16::MAX))
+    }
+
+    /// Is field `i` one a record's text and its comparison go through: a field outside every
+    /// linked group, or the group's first declared member (`@FR-Col-Group`).  The member that
+    /// owns the records may be another one ([`Self::group_owner`]).
+    pub(crate) fn group_written(fields: &[Field], i: usize) -> bool {
+        fields[i].other_indexes.iter().all(|m| usize::from(*m) > i)
+    }
+
     /// @PLN11 D2a read seam — `other_indexes` is module-private; expose it
     /// `pub(crate)` so the schema materializer (`crate::ir_store`) can cache it.
     #[must_use]
@@ -210,6 +307,9 @@ impl Field {
             default: Self::default_from_wire(default),
             nullable,
             target,
+            range: None,
+            elem_null: 0,
+            computed: false,
             other_indexes,
         }
     }
@@ -469,9 +569,21 @@ impl std::ops::DerefMut for Allocations {
     }
 }
 
+/// The types whose records must not move because a collection or a stored reference anywhere in
+/// the program names them by record id (`Stores::finish`).
+#[derive(Debug, Clone, Default)]
+pub struct ProgramLinks {
+    /// What the program's process handed a library process, each with whether a collection of
+    /// the type is laid out by record id (`program_layouts::given_links`).
+    pub given: Vec<(u16, bool)>,
+    /// What the last layout found, the given ones among them.
+    pub homes: std::collections::HashSet<u16>,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Stores {
     pub types: Vec<Type>,
+    pub links: ProgramLinks,
     pub names: HashMap<String, u16>,
     /// @PLN165 D10 — the name the loft-literal form writes for a type whose schema name is
     /// a KEY: an instance of a generic type is keyed `Box<integer(0, 255)s1>`, which no
@@ -682,6 +794,9 @@ pub struct Stores {
     /// `@PLN226` (`@FR-F-Read-Ref`) — what the top-level text read in progress knows about
     /// places and references; `None` outside one.
     read_refs: Option<structures::ReadRefs>,
+    /// What the declaration says of the place a document's value is being read into, beside
+    /// the type of its content ([`ReadSlot`]).
+    pub(crate) read_slot: ReadSlot,
     /// `@PLN226` — what this run has reported once and its store timeline ([`RunDiagnostics`]).
     pub(crate) run: RunDiagnostics,
     /// `@PLN226` — the render in progress (`format::RenderState`).
@@ -718,6 +833,9 @@ pub struct Stores {
     /// loft#2079 — the first non-null enum FIELD the running text parse left with no value
     /// (`Stores::write_absent_value`): `record_from_text` answers null for it.
     pub parse_unfilled: Option<String>,
+    /// `@FR-N-Cast?` — the running text parse is `text as T?`: a name no variant has is a value
+    /// that does not fit wherever it stands, and so is a null in an enum field that has none.
+    pub parse_checked: bool,
     /// The interpreter's context while it executes (`parallel::ParallelCtx`: its bytecode,
     /// native table and program), set by `State::execute()` and read back by its `par`
     /// natives.  Opaque here: the store a compiled program links never reads it.
@@ -791,9 +909,11 @@ pub struct Stores {
     /// agree on this typed shape, so the native path needs no 20-byte byte
     /// serialization (distinct from the interpreter's `par_fn_buffer_stack`).
     pub par_fn_native_buffer_stack: Vec<Vec<(u32, DbRef)>>,
-    /// Shared runtime logger.  Set by `main.rs` after the State is created.
-    /// Cloned (Arc clone) into worker Stores so all threads share a single logger.
-    pub logger: Option<Arc<Mutex<crate::logger::Logger>>>,
+    /// The run's logger, set by `main.rs` after the State is created and shared by every
+    /// worker's `Stores`; what this context counted is `log`.
+    pub logger: Option<Arc<crate::logger::Logger>>,
+    /// This context's counts and log handle ([`crate::logger::LogContext`]).
+    pub log: crate::logger::LogContext,
     /// Set to `true` when a loft `panic()` or failed `assert` fires in production mode
     /// (where the error is logged instead of aborting).  `main.rs` checks this after
     /// execution and exits with code 1 so shell scripts can detect failure.
@@ -950,6 +1070,7 @@ impl Clone for Stores {
     fn clone(&self) -> Self {
         Self {
             types: self.types.clone(),
+            links: self.links.clone(),
             names: self.names.clone(),
             shown: self.shown.clone(),
             allocations: Allocations::new(),
@@ -980,6 +1101,7 @@ impl Clone for Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
+            read_slot: ReadSlot::default(),
             wired: self.wired.clone(),
             bridge_labels: self.bridge_labels.clone(),
             bt_hints: crate::btree::WalkHints::default(),
@@ -1006,6 +1128,7 @@ impl Clone for Stores {
             child_releases: Vec::new(),
             child_release_depth: 0,
             parse_unfilled: None,
+            parse_checked: false,
             parallel_ctx: None,
             par_buffer_stack: Vec::new(),
             par_text_buffer_stack: Vec::new(),
@@ -1014,6 +1137,7 @@ impl Clone for Stores {
             par_fn_buffer_stack: Vec::new(),
             par_fn_native_buffer_stack: Vec::new(),
             logger: self.logger.clone(),
+            log: self.log.for_worker(),
             had_fatal: false,
             fault_line: 0,
             runtime_error: None,
@@ -1225,9 +1349,40 @@ impl Stores {
     /// recorded where a refusal inside a single `Store` can reach it
     /// ([`crate::runtime_error::register_run_logger`]).
     pub fn set_logger(&mut self, logger: crate::logger::Logger) {
-        let logger = Arc::new(Mutex::new(logger));
+        let logger = Arc::new(logger);
         crate::runtime_error::register_run_logger(&logger);
         self.logger = Some(logger);
+    }
+
+    /// Whether this is a production run: a failed check or a panic is logged and the program
+    /// goes on (@C66).
+    #[must_use]
+    pub fn in_production(&self) -> bool {
+        self.logger.as_ref().is_some_and(|l| l.is_production())
+    }
+
+    /// Log a record from this context; without a logger, nothing.
+    pub fn log(&mut self, sev: crate::logger::Severity, file: &str, line: u32, msg: &str) {
+        if let Some(logger) = &self.logger {
+            logger.log(&mut self.log, sev, file, line, msg);
+        }
+    }
+
+    /// Whether a record of `sev` from `file` would be written; without a logger, none is.
+    #[must_use]
+    pub fn log_on(&self, sev: crate::logger::Severity, file: &str) -> bool {
+        self.logger.as_ref().is_some_and(|l| l.enabled(sev, file))
+    }
+
+    /// Log a runtime fault from this context ([`crate::logger::Logger::log_runtime_kind`]).
+    pub fn log_fault(
+        &mut self,
+        kind: &crate::runtime_error::RuntimeErrorKind,
+        position: Option<&crate::lexer::Position>,
+    ) {
+        if let Some(logger) = &self.logger {
+            logger.log_runtime_kind(&mut self.log, kind, position);
+        }
     }
 
     /// Grow `allocations` to `high_water` slots (the `par` dispenser's
@@ -1819,6 +1974,7 @@ impl Stores {
     pub fn new() -> Stores {
         let mut result = Stores {
             types: Vec::new(),
+            links: ProgramLinks::default(),
             names: HashMap::new(),
             shown: HashMap::new(),
             allocations: Allocations::new(),
@@ -1849,6 +2005,7 @@ impl Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
+            read_slot: ReadSlot::default(),
             wired: std::sync::Arc::new(()),
             bridge_labels: std::sync::Arc::default(),
             bt_hints: crate::btree::WalkHints::default(),
@@ -1875,6 +2032,7 @@ impl Stores {
             child_releases: Vec::new(),
             child_release_depth: 0,
             parse_unfilled: None,
+            parse_checked: false,
             parallel_ctx: None,
             par_buffer_stack: Vec::new(),
             par_text_buffer_stack: Vec::new(),
@@ -1883,6 +2041,7 @@ impl Stores {
             par_fn_buffer_stack: Vec::new(),
             par_fn_native_buffer_stack: Vec::new(),
             logger: None,
+            log: crate::logger::LogContext::default(),
             had_fatal: false,
             fault_line: 0,
             runtime_error: None,
@@ -1955,6 +2114,23 @@ impl Stores {
     /// own failure, and the one log line is written here (`@FR-Path-Refuse`).
     #[must_use]
     pub fn resolve_path(&self, raw: &str) -> Option<String> {
+        let full = self.resolve_path_read(raw)?;
+        // Where the file system folds case, the read has looked already.
+        if !raw.is_empty()
+            && !crate::file_access::folds_case()
+            && let Err(why) = crate::file_access::case_clash(&full)
+        {
+            crate::file_access::log_refusal_once(raw, &why);
+            return None;
+        }
+        Some(full)
+    }
+
+    /// [`Stores::resolve_path`] for a question or a read, which creates no name
+    /// (`@FR-Path-Case`): where the file system keeps case apart a second spelling names
+    /// nothing, so there is nothing to look for.
+    #[must_use]
+    pub fn resolve_path_read(&self, raw: &str) -> Option<String> {
         let anchored = self.program_relative && !self.source_dir.is_empty();
         if raw.is_empty() {
             // No name to judge: the anchor itself, or nothing.
@@ -1983,7 +2159,9 @@ impl Stores {
                 .join(&norm.native())
                 .native()
         };
-        if let Err(why) = crate::file_access::case_clash(&full) {
+        if crate::file_access::folds_case()
+            && let Err(why) = crate::file_access::case_clash(&full)
+        {
             crate::file_access::log_refusal_once(raw, &why);
             return None;
         }
@@ -2004,22 +2182,14 @@ impl Stores {
     ///   `runtime_error` so the dispatch loop's short-circuit fires
     ///   and main.rs renders the typed error
     pub fn raise_runtime(&mut self, kind: crate::runtime_error::RuntimeErrorKind) {
-        let production = self
-            .logger
-            .as_ref()
-            .and_then(|l| l.lock().ok())
-            .is_some_and(|l| l.config.production);
+        let production = self.in_production();
         // `--dev-soft-halt` mirror of the `State::raise` path: when the env var
         // is set, demote to log-and-continue regardless of `logger.production`
         // so a single run surfaces every fault site.
         let dev_soft_halt =
             std::env::var("LOFT_DEV_SOFT_HALT").is_ok_and(|v| v == "1" || v == "true");
         if production || dev_soft_halt {
-            if let Some(logger) = &self.logger
-                && let Ok(mut lg) = logger.lock()
-            {
-                lg.log_runtime_kind(&kind, None);
-            }
+            self.log_fault(&kind, None);
             if dev_soft_halt {
                 crate::loft_eprintln!("soft-halt: {}", kind.describe());
             }
@@ -2131,16 +2301,14 @@ impl Stores {
             self.raise_runtime(kind);
             return;
         }
-        if let Some(logger) = &self.logger
-            && let Ok(mut lg) = logger.lock()
-        {
+        if self.logger.is_some() {
             let position = self.frames.running_position().map(|mut p| {
                 if line != 0 {
                     p.line = line;
                 }
                 p
             });
-            lg.log_runtime_kind(&kind, position.as_ref());
+            self.log_fault(&kind, position.as_ref());
         }
     }
 
@@ -2259,21 +2427,17 @@ impl Stores {
         {
             return;
         }
-        if let Some(logger) = &self.logger
-            && let Ok(mut lg) = logger.lock()
-        {
-            let usable_hi = i64::from(min) + i64::from(all_ones) - 1;
-            lg.log(
-                crate::logger::Severity::Warn,
-                "nullable-narrow-field",
-                pos,
-                &format!(
-                    "value {val} written to a nullable narrow field collides with the null \
+        let usable_hi = i64::from(min) + i64::from(all_ones) - 1;
+        self.log(
+            crate::logger::Severity::Warn,
+            "nullable-narrow-field",
+            pos,
+            &format!(
+                "value {val} written to a nullable narrow field collides with the null \
                      sentinel and reads back as null (usable {min}..={usable_hi}); declare the \
                      field `not null`, or keep values within the usable range"
-                ),
-            );
-        }
+            ),
+        );
     }
 
     /// Stores-side counterpart of `State::vec_get_or_raise`.  Same body, calls

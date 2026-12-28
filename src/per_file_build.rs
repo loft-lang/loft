@@ -186,6 +186,7 @@ fn remove_header(hdr: &Path, label: &str) {
         format!("{base}.seen"),
         format!("{base}.keys"),
         format!("{base}.dschema"),
+        format!("{base}.{}", loft::program_layouts::LAYOUTS),
         base,
     ] {
         let _ = fa::remove_file(&p);
@@ -236,6 +237,7 @@ impl Prepared {
             main_dir: main_dir.to_string(),
             std_dir: std_dir.to_string(),
             reads: true,
+            found: loft::source_name::Found::default(),
         }
     }
 }
@@ -250,6 +252,9 @@ pub(crate) enum Stop {
     /// The C backend refused a library file's unit, saying why: the whole build answers for
     /// the program, as it would have been asked to.
     Refused(String),
+    /// A library file's process refused it: its diagnostics and its exit code, which are the
+    /// program's own answer, as in a whole build.
+    Diagnosed(String, i32),
     /// Anything else, said as it is to be printed.
     Failed(String),
 }
@@ -344,12 +349,7 @@ pub(crate) fn prepare(
     }
     let mut libs = known_libs(&state, &hdr);
     if state_is_old(&prepared, &libs) {
-        // Every header and unit is the whole build's to write again.
-        let _ = fa::remove_dir_all(&state);
-        for d in [&prepared.hdr, &prepared.units] {
-            fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-        }
-        crate::build_times::reused_libraries(0, true);
+        start_over(&prepared)?;
         return Ok(prepared);
     }
     libs.retain(|l| fa::exists(&l.path));
@@ -385,7 +385,7 @@ pub(crate) fn prepare(
                 )
             })
             .collect();
-        rebuilt += build_level(
+        rebuilt += match build_level(
             &mut prepared,
             abs_file,
             lib_flags,
@@ -394,7 +394,16 @@ pub(crate) fn prepare(
             &jobs,
             &dirty,
             &before,
-        )?;
+        ) {
+            Err(Stop::Diagnosed(why, _)) if loft::per_file::misses_library(&why) => {
+                if trace() {
+                    eprintln!("per-file: a file names a library only the program loads");
+                }
+                start_over(&prepared)?;
+                return Ok(prepared);
+            }
+            built => built?,
+        };
         // A header whose `@api` moved rebuilds the files that use it.
         for (&i, old) in &before {
             let label = libs[i].label.clone();
@@ -419,6 +428,16 @@ pub(crate) fn prepare(
     }
     crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
     Ok(prepared)
+}
+
+/// Empty the state: every header and unit is the whole build's to write again.
+fn start_over(prepared: &Prepared) -> Result<(), Stop> {
+    let _ = fa::remove_dir_all(&prepared.state);
+    for d in [&prepared.hdr, &prepared.units] {
+        fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    crate::build_times::reused_libraries(0, true);
+    Ok(())
 }
 
 /// Build the groups `jobs` of one level (@PLN249 B18): a group of more than one file with one
@@ -489,7 +508,7 @@ fn build_level(
             Err(e) if job.lone => {
                 if trace() {
                     let msg = match &e {
-                        Stop::Refused(s) | Stop::Failed(s) => s.as_str(),
+                        Stop::Refused(s) | Stop::Diagnosed(s, _) | Stop::Failed(s) => s.as_str(),
                     };
                     let why = msg
                         .lines()
@@ -707,6 +726,7 @@ fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
                 with_ext(&path, "seen"),
                 with_ext(&path, "keys"),
                 with_ext(&path, "dschema"),
+                with_ext(&path, loft::program_layouts::LAYOUTS),
                 path,
             ] {
                 let _ = fa::remove_file(&p);
@@ -821,7 +841,13 @@ fn run_job(
     text.push_str("\nfn main() {\n}\n");
     fa::write(&root, text).map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = loft::platform::process::Spawn::new(loft::platform::process::Program::os(&exe));
+    let program = loft::platform::process::Program::os(&exe);
+    let peak_file = work.join("peak");
+    let mut cmd = if crate::build_times::asked() {
+        loft::platform::process::measured(program, &peak_file)
+    } else {
+        loft::platform::process::Spawn::new(program)
+    };
     // The directories as the program's process holds them (`plain_canonical_str`): a library
     // file is named by the same path in every process, or one file would be two.
     let mut args: Vec<String> = Vec::new();
@@ -878,17 +904,20 @@ fn run_job(
         }
     }
     let start = std::time::Instant::now();
-    let ran = cmd
+    let mut ran = cmd
         .run(&[])
         .map_err(|e| format!("{}: {e}", exe.display()))?;
+    ran.peak_kib = loft::platform::process::measured_peak(&peak_file).or(ran.peak_kib);
     let ms = start.elapsed().as_millis() as u64;
     if !ran.status.success() {
         if let Ok(why) = fa::read_to_string(refusal_marker(&out)) {
             return Err(Stop::Refused(why));
         }
-        return Err(Stop::Failed(
-            String::from_utf8_lossy(&ran.stderr).trim_end().to_string(),
-        ));
+        let why = String::from_utf8_lossy(&ran.stderr).trim_end().to_string();
+        return Err(match ran.status.code() {
+            Some(code) => Stop::Diagnosed(why, code),
+            None => Stop::Failed(why),
+        });
     }
     // A trace asked of the run is asked of its jobs: what a job's front end says reaches the
     // terminal, each line marked `job: ` — a job parses its own files on purpose, and its trace
@@ -898,8 +927,9 @@ fn run_job(
             eprintln!("job: {line}");
         }
     }
-    // A member's header replaces the one the build holds: a header is placed with its file's
-    // stored unit, which this job stores below.
+    // A member's header replaces the one the build holds.  A header is placed with its file's
+    // stored unit, so it moves after this job has stored that, the `.hdr` itself last: a build
+    // stopped between the two leaves the file without a header, and the next one builds it.
     let stems: HashSet<String> = members.iter().map(|m| header_stem(&m.label)).collect();
     // The file each header this job wrote describes, from the `@use` lines of its headers: a
     // header of a file the job parsed from source moves only with that file's unit.
@@ -915,8 +945,8 @@ fn run_job(
         }
     }
     let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // The members this job compiled itself: it wrote their headers.
-    let mut built: HashSet<String> = HashSet::new();
+    // The members this job compiled itself, by the headers it wrote for them.
+    let mut built: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
         let Some(name) = fa::file_name(&entry) else {
             continue;
@@ -925,8 +955,7 @@ fn run_job(
             continue;
         };
         if stems.contains(stem) {
-            built.insert(stem.to_string());
-            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
+            built.entry(stem.to_string()).or_default().push(name);
         } else {
             used.entry(stem.to_string()).or_default().push(name);
         }
@@ -958,9 +987,15 @@ fn run_job(
     }
     let c = fa::read_to_string(&out).map_err(|e| e.to_string())?;
     let mut stored: HashSet<String> = HashSet::new();
-    let own: HashSet<String> = members
+    // Each member's file, and whether this job compiled it.
+    let own: HashMap<String, bool> = members
         .iter()
-        .map(|m| fa::plain_canonical_str(&m.path))
+        .map(|m| {
+            (
+                fa::plain_canonical_str(&m.path),
+                built.contains_key(&header_stem(&m.label)),
+            )
+        })
         .collect();
     let mut parsed_units: HashMap<String, String> = HashMap::new();
     for (name, body) in units_of(&c) {
@@ -974,7 +1009,12 @@ fn run_job(
         if body.contains(loft::c::SPLIT_PLACED) {
             continue;
         }
-        if !own.contains(&path) {
+        // A member this job placed too: a job beside it parsed the file first and left its header
+        // and unit, and nothing here says so where this C names none of the file's functions.
+        if own.get(&path) == Some(&false) {
+            continue;
+        }
+        if !own.contains_key(&path) {
             if leaves.contains_key(&path) {
                 let unit = stored_unit(prepared, &path, body);
                 parsed_units.insert(path, unit);
@@ -998,7 +1038,7 @@ fn run_job(
     let mut rows = Vec::new();
     for m in members {
         if !stored.contains(&m.path) {
-            let own = built.contains(&header_stem(&m.label));
+            let own = built.contains_key(&header_stem(&m.label));
             store_absent_unit(&prepared.hdr, &prepared.units, &m.path, &m.label, own)?;
         }
         rows.push((
@@ -1010,6 +1050,13 @@ fn run_job(
                 ..crate::unit_times::Row::default()
             },
         ));
+    }
+    for (stem, mut names) in built {
+        let header = format!("{stem}.hdr");
+        names.sort_by_key(|n| *n == header);
+        for name in names {
+            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
+        }
     }
     crate::unit_times::record(&prepared.hdr, &rows);
     // A job that ends well keeps its root and its `rerun.sh`, so the slowest job of the last
@@ -1081,11 +1128,14 @@ fn store_absent_unit(
     label: &str,
     built: bool,
 ) -> Result<(), String> {
+    if built {
+        return store_unit(units, path, NO_CODE);
+    }
     let missing =
         || format!("loft: the build of {path} wrote no code for the functions it declares");
     // No header at all: neither this job nor another built the file.
     let keys = read_keys(&with_ext(&header_file(hdr, label), "keys")).ok_or_else(missing)?;
-    if built || !keys.bodied {
+    if !keys.bodied {
         return store_unit(units, path, NO_CODE);
     }
     // The header was removed before this level's jobs ran and moves after its unit is stored, so
@@ -1096,9 +1146,8 @@ fn store_absent_unit(
     Err(missing())
 }
 
-fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
-    let f = unit_file(units, path);
-    // A unit stored under other inputs is never read again.
+/// Remove every stored unit of library file `path`, whatever inputs it was stored under.
+fn remove_units(units: &Path, path: &str) {
     let prefix = unit_prefix(units, path);
     for old in fa::read_dir(units).unwrap_or_default() {
         if fa::has_extension(&old, "c")
@@ -1107,6 +1156,12 @@ fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
             let _ = fa::remove_file(&old);
         }
     }
+}
+
+fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
+    let f = unit_file(units, path);
+    // A unit stored under other inputs is never read again.
+    remove_units(units, path);
     let tmp = with_ext(&f, &format!("{}.tmp", crate::file_access::scratch_tag()));
     fa::write(&tmp, text).map_err(|e| e.to_string())?;
     fa::rename(&tmp, &f).map_err(|e| e.to_string())
@@ -1118,6 +1173,93 @@ fn units_of(c: &str) -> Vec<(&str, &str)> {
         .filter(|u| !u.is_empty())
         .filter_map(|u| u.split_once("*/\n"))
         .collect()
+}
+
+/// In the state while files are built again for a moved layout ([`layouts_moved`]).
+const AGAIN: &str = "layouts.moved";
+
+/// What [`layouts_moved`] answers.
+#[derive(PartialEq, Eq)]
+pub(crate) enum Layouts {
+    /// Every unit agrees with the program.
+    Agree,
+    /// Some units hold another layout and are gone: build the program again.
+    Moved,
+    /// The state could not be removed and would answer the same again: build whole.
+    Stuck,
+}
+
+/// Was a placed file's unit generated with another layout of a type than this program gives it
+/// (`@FR-L-Total`, loft#3041)?  Then the units of the files that can reach the type go, so the
+/// next build runs those files again, with the program's linked types as this one stored them,
+/// and the caller builds the program again.  Where that settles nothing (a hook the program's
+/// own file puts on a library's type is seen by no library process), the whole state goes, and
+/// the next build parses every file.
+pub(crate) fn layouts_moved(
+    prepared: &Prepared,
+    data: &Data,
+    stores: &loft::database::Stores,
+) -> Layouts {
+    let again = prepared.state.join(AGAIN);
+    let moved = loft::program_layouts::disagreements(&prepared.hdr.to_string_lossy(), data, stores);
+    let path_of = |s: u16| loft::headers::source_path(data, s).map(fa::plain_canonical_str);
+    let mut uses: HashMap<String, Vec<String>> = HashMap::new();
+    if !moved.is_empty() {
+        for lib in known_libs(&prepared.state, &prepared.hdr) {
+            let of = lib.keys.map(|k| k.uses).unwrap_or_default();
+            uses.insert(lib.path, of.into_iter().map(|(_, p)| p).collect());
+        }
+    }
+    // A file reads a type's records only where its uses lead to the file that declares it.
+    let reaches = |from: &str, of: &HashSet<String>| {
+        let mut seen: HashSet<&str> = HashSet::from([from]);
+        let mut todo = vec![from];
+        while let Some(f) = todo.pop() {
+            if of.contains(f) {
+                return true;
+            }
+            for u in uses.get(f).into_iter().flatten() {
+                if seen.insert(u) {
+                    todo.push(u);
+                }
+            }
+        }
+        false
+    };
+    let mut stale: Vec<(String, String)> = Vec::new();
+    for m in moved {
+        let Some(path) = path_of(m.source) else {
+            continue;
+        };
+        let std = m.types_of.contains(&loft::data::STD_SOURCE);
+        let of: HashSet<String> = m.types_of.iter().filter_map(|&s| path_of(s)).collect();
+        if std || reaches(&path, &of) {
+            stale.push((path, m.why));
+        }
+    }
+    if stale.is_empty() {
+        let _ = fa::remove_file(&again);
+        return Layouts::Agree;
+    }
+    let everything = fa::exists(&again);
+    if trace() {
+        let what = if everything { "every file" } else { "one file" };
+        for (path, why) in &stale {
+            eprintln!("per-file: {what} is built again: {path} {why}");
+        }
+    }
+    if everything || fa::write(&again, "").is_err() {
+        let _ = fa::remove_dir_all(&prepared.state);
+        return if fa::exists(&prepared.hdr) {
+            Layouts::Stuck
+        } else {
+            Layouts::Moved
+        };
+    }
+    for (path, _) in &stale {
+        remove_units(&prepared.units, path);
+    }
+    Layouts::Moved
 }
 
 /// The extern lines of every stored unit: what the link unit defines (`c::link`).
@@ -1133,6 +1275,7 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
                         || l.starts_with(loft::c::TYPE_RECIPE)
                         || loft::c::dispatcher_code(l).is_some()
                         || *l == loft::c::DROP_CLOSURE
+                        || *l == loft::c::TYPE_NAMED
                         || *l == loft::c::NET_DEFINE
                 }) {
                     seed.push_str(line);

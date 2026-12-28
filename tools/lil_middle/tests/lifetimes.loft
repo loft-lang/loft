@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// What the scope pass decides: when a value is released, which bind is a copy, and
+// what a function hands to its caller.
+
+struct Log { lines: vector<text> }
+
+fn noted(log: Log, name: text) -> vector<text> { log.lines += [name]; [name, name] }
+
+fn early(log: Log, stop: boolean) -> integer {
+  a = noted(log, "a");
+  if stop { return len(a); }
+  b = noted(log, "b");
+  len(a) + len(b)
+}
+
+fn longest(names: vector<text>) -> text {
+  best = "";
+  for n in names { if n.size() > best.size() { best = n; } }
+  best
+}
+
+fn main() {
+  log = Log { };
+  assert(early(log, true) == 2, "left early");
+  assert(early(log, false) == 4, "ran to its end");
+  assert(log.lines == ["a", "a", "b"], "{log.lines}");
+  rows = [[1, 2], [3]];
+  copy = rows[0];
+  copy += [9];
+  assert(rows == [[1, 2], [3]] && copy == [1, 2, 9], "{rows} {copy}");
+  assert(longest(["fig", "banana", "kiwi"]) == "banana", "a text handed out");
+}

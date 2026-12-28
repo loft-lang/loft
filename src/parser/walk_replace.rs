@@ -26,6 +26,9 @@ pub(crate) use crate::variables::walk_replace::{
 /// Parameter / capture slot and inner steps replaced by `=` inside a callee.
 pub(super) type ReplacedMap = HashMap<u32, Vec<(u16, Vec<PlaceStep>)>>;
 
+/// The places each local that is a link may name ([`collect_link_places`]).
+pub(super) type LinkPlaces = HashMap<u16, Vec<ReplacePlace>>;
+
 fn const_u16(v: Option<&Value>) -> Option<u16> {
     match v?.unspan() {
         Value::Int(n) => u16::try_from(*n).ok(),
@@ -51,6 +54,14 @@ impl Parser {
         {
             return self.replace_place_of(rhs);
         }
+        // The unwrap of a whole local checks the local itself and binds no temp.
+        if let Some(local) = crate::use_analysis::discharged_variable(inner) {
+            return self.replace_place_of(local);
+        }
+        // `x?` reads the local where it is present and a value of its own where it is not.
+        if let Some(local) = crate::use_analysis::defaulted_local(&self.data, inner) {
+            return self.replace_place_of(local);
+        }
         match inner {
             // A field of an OPEN instance, deferred to each monomorph (`Parser::TV_FIELD`): the
             // other spelling of `OpGetField`, so a generic body's walk over `q.items` and its
@@ -66,14 +77,30 @@ impl Parser {
                 });
                 Some(p)
             }
+            // `@FR-B-Ref-Lvalue` — a field or an element handed to a `&` parameter is bound to a
+            // carrier in front of the call: the argument names the place the carrier links.
+            Value::Insert(ops) => {
+                let [Value::Set(carrier, place), link] = ops.as_slice() else {
+                    return None;
+                };
+                let Value::Call(d, args) = link.unspan() else {
+                    return None;
+                };
+                (self.data.def(*d).name() == "OpCreateStack"
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if v == carrier))
+                .then(|| self.replace_place_of(place))
+                .flatten()
+            }
             Value::Var(v) => Some(ReplacePlace {
                 root: *v,
                 steps: Vec::new(),
+                binds_link: false,
             }),
             Value::TupleGet(base, idx) => {
                 let mut p = ReplacePlace {
                     root: *base,
                     steps: Vec::new(),
+                    binds_link: false,
                 };
                 p.steps.push(PlaceStep::TupleMember(*idx));
                 Some(p)
@@ -112,6 +139,13 @@ impl Parser {
         }
     }
 
+    /// Is a walk's source held by a local the lowering made, which no write of the program can
+    /// name or replace?  A `match` or `is` payload binding (`_mv_ts_1`) is made too, but it views
+    /// a place the program does replace (`if x is Nd { ts } { for k in ts { x = k; … } }`).
+    fn compilers_own_source(&self, root: u16) -> bool {
+        self.vars.is_compiler_generated(root) && !self.vars.label(root).starts_with("_mv_")
+    }
+
     fn walk_replace_mut(&mut self) -> &mut WalkReplaceFn {
         self.vars
             .walk_replace
@@ -130,7 +164,9 @@ impl Parser {
     /// statement ([`Parser::walk_write_mark`]): the walk's copy is made there, so the walk
     /// follows its own moves until the replace (`@FR-I-Position`).  A `+=` into a keyed
     /// collection whose element holds a walk's vector is recorded as a possible same-key
-    /// replace (`@FR-I-Write`, [`Parser::record_keyed_insert`]).
+    /// replace (`@FR-I-Write`, [`Parser::record_keyed_insert`]).  Called with the right side
+    /// still to come: a `&` there makes a local a link, and writes nothing at the place it is
+    /// bound to (`@FR-B-Ref-Repoint`).
     pub(crate) fn record_replace_write(&mut self, to: &Value, op: &str, to_tp: &Type) {
         if self.first_pass || self.default {
             return;
@@ -142,9 +178,10 @@ impl Parser {
         if op != "=" {
             return;
         }
-        let Some(place) = self.replace_place_of(to) else {
+        let Some(mut place) = self.replace_place_of(to) else {
             return;
         };
+        place.binds_link = place.steps.is_empty() && self.lexer.peek_token("&");
         if place.root >= self.vars.count() {
             return;
         }
@@ -286,7 +323,7 @@ impl Parser {
         let Some(place) = self.replace_place_of(sub) else {
             return false;
         };
-        if self.vars.is_compiler_generated(place.root) {
+        if self.compilers_own_source(place.root) {
             return false;
         }
         self.walk_replace_mut().active_walks.push(ActiveWalk {
@@ -383,7 +420,7 @@ impl Parser {
         let Some(place) = self.replace_place_of(&sub) else {
             return;
         };
-        if self.vars.is_compiler_generated(place.root) {
+        if self.compilers_own_source(place.root) {
             return;
         }
         let rewrite = if let Some(held_var) = held {
@@ -431,7 +468,7 @@ impl Parser {
         let Some(place) = self.replace_place_of(sub_expr) else {
             return;
         };
-        if self.vars.is_compiler_generated(place.root) {
+        if self.compilers_own_source(place.root) {
             return;
         }
         let seq = self.next_walk_replace_seq();
@@ -517,7 +554,7 @@ impl Parser {
 
     fn build_replaced_params_map(&self) -> ReplacedMap {
         let mut out: ReplacedMap = HashMap::default();
-        let mut fn_links: HashMap<u32, HashMap<u16, ReplacePlace>> = HashMap::default();
+        let mut fn_links: HashMap<u32, LinkPlaces> = HashMap::default();
         let mut max_target_steps: Option<usize> = None;
         for d_nr in 0..self.data.definitions() {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
@@ -527,20 +564,24 @@ impl Parser {
             if matches!(def.code.unspan(), Value::Null) {
                 continue;
             }
-            let links = collect_local_links(&def.code, &def.variables, self);
+            let links = collect_link_places(&def.code, &def.variables, self);
             if !def.variables.done
                 && let Some(wr) = def.variables.walk_replace.as_ref()
             {
                 for w in &wr.walks {
                     for sp in &w.src_places {
-                        let d = resolve_place_links(sp, &links).steps.len();
-                        max_target_steps = Some(max_target_steps.map_or(d, |m| m.max(d)));
+                        for p in link_places(sp, &links) {
+                            let d = p.steps.len();
+                            max_target_steps = Some(max_target_steps.map_or(d, |m| m.max(d)));
+                        }
                     }
                 }
                 for c in &wr.cursors {
                     for sp in &c.src_places {
-                        let d = resolve_place_links(sp, &links).steps.len();
-                        max_target_steps = Some(max_target_steps.map_or(d, |m| m.max(d)));
+                        for p in link_places(sp, &links) {
+                            let d = p.steps.len();
+                            max_target_steps = Some(max_target_steps.map_or(d, |m| m.max(d)));
+                        }
                     }
                 }
             }
@@ -563,17 +604,18 @@ impl Parser {
             let Some(wr) = def.variables.walk_replace.as_ref() else {
                 continue;
             };
-            let empty_links = HashMap::default();
+            let empty_links = LinkPlaces::default();
             let links = fn_links.get(&d_nr).unwrap_or(&empty_links);
             for ev in &wr.writes {
-                let resolved = resolve_place_links(&ev.place, links);
-                record_param_or_capture_replace(
-                    d_nr,
-                    &resolved,
-                    &def.variables,
-                    max_steps,
-                    &mut out,
-                );
+                for resolved in link_places(&ev.place, links) {
+                    record_param_or_capture_replace(
+                        d_nr,
+                        &resolved,
+                        &def.variables,
+                        max_steps,
+                        &mut out,
+                    );
+                }
             }
         }
 
@@ -610,6 +652,19 @@ impl Parser {
         out
     }
 
+    /// Does writing `=` to `w` give one of `sources` a new value, whichever of its links' places
+    /// it writes?
+    fn links_replace(
+        &self,
+        w: &ReplacePlace,
+        links: &LinkPlaces,
+        sources: &[ReplacePlace],
+    ) -> bool {
+        link_places(w, links)
+            .iter()
+            .any(|p| sources.iter().any(|sp| p.replaces(sp, &self.database)))
+    }
+
     /// The most steps any call argument's place takes (`h.r.items` takes two), in the
     /// functions this unit compiles.
     fn deepest_call_argument(&self) -> usize {
@@ -637,7 +692,7 @@ impl Parser {
         d_nr: u32,
         subtree: &Value,
         replaced: &ReplacedMap,
-        links: Option<&HashMap<u16, ReplacePlace>>,
+        links: Option<&LinkPlaces>,
     ) -> Vec<ReplacePlace> {
         let def = self.data.def(d_nr);
         let full_code = &def.code;
@@ -645,11 +700,14 @@ impl Parser {
         let fnref_targets = collect_fnref_targets(full_code);
         let clos_builds = collect_closure_builds(full_code, &self.data, self);
         let mut found = Vec::new();
-        let empty_links = HashMap::default();
+        let empty_links = LinkPlaces::default();
         let links_map = links.unwrap_or(&empty_links);
 
         subtree.walk(&mut |node| match node {
             Value::Call(callee, args) => {
+                for pl in handed_closure_replaces(args, replaced, &fnref_targets, &clos_builds) {
+                    push_links(&mut found, &pl, links_map);
+                }
                 if let Some(entries) = replaced.get(callee) {
                     for (slot, steps) in entries {
                         if slot & CAPTURE_SLOT_BIT != 0 {
@@ -658,13 +716,15 @@ impl Parser {
                         if let Some(arg) = args.get(*slot as usize)
                             && let Some(base) = self.replace_place_of(arg)
                         {
-                            let composed = resolve_place_links(&base.with_suffix(steps), links_map);
-                            push_unique(&mut found, composed);
+                            push_links(&mut found, &base.with_suffix(steps), links_map);
                         }
                     }
                 }
             }
             Value::CallRef(fn_var, args) => {
+                for pl in handed_closure_replaces(args, replaced, &fnref_targets, &clos_builds) {
+                    push_links(&mut found, &pl, links_map);
+                }
                 if let Some(targets) = fnref_targets.get(fn_var)
                     && !targets.is_empty()
                 {
@@ -679,18 +739,12 @@ impl Parser {
                                     && let Some(cap_places) = clos_builds.get(&clos_var)
                                     && let Some(cap_base) = cap_places.get(&off)
                                 {
-                                    let composed = resolve_place_links(
-                                        &cap_base.with_suffix(steps),
-                                        links_map,
-                                    );
-                                    push_unique(&mut found, composed);
+                                    push_links(&mut found, &cap_base.with_suffix(steps), links_map);
                                 }
                             } else if let Some(arg) = args.get(*slot as usize)
                                 && let Some(base) = self.replace_place_of(arg)
                             {
-                                let composed =
-                                    resolve_place_links(&base.with_suffix(steps), links_map);
-                                push_unique(&mut found, composed);
+                                push_links(&mut found, &base.with_suffix(steps), links_map);
                             }
                         }
                     }
@@ -702,8 +756,7 @@ impl Parser {
                             && let Some(arg) = args.get(j)
                             && let Some(base) = self.replace_place_of(arg)
                         {
-                            let composed = resolve_place_links(&base, links_map);
-                            push_unique(&mut found, composed);
+                            push_links(&mut found, &base, links_map);
                         }
                     }
                 }
@@ -733,7 +786,7 @@ impl Parser {
             if wr.cursors.is_empty() {
                 continue;
             }
-            let links = collect_local_links(&def.code, &def.variables, self);
+            let links = collect_link_places(&def.code, &def.variables, self);
             let cursor_vars = collect_cursor_var_places(&def.code, &wr.cursors, &links);
             let file = def.position.file;
 
@@ -757,7 +810,7 @@ impl Parser {
                     let Some(c_base) = self.replace_place_of(c_arg) else {
                         continue;
                     };
-                    let write_place = resolve_place_links(&c_base.with_suffix(steps), &links);
+                    let write_places = link_places(&c_base.with_suffix(steps), &links);
                     for (j, other_arg) in args.iter().enumerate() {
                         if j == k || reported_pair.contains(&(k, j)) {
                             continue;
@@ -775,9 +828,9 @@ impl Parser {
                             &self.data,
                             &links,
                         );
-                        if cur_places
+                        if let Some(write_place) = write_places
                             .iter()
-                            .any(|cp| write_place.replaces(cp, &self.database))
+                            .find(|w| cur_places.iter().any(|cp| w.replaces(cp, &self.database)))
                         {
                             reported_pair.insert((k, j));
                             refused_sites.insert((d_nr, line));
@@ -816,7 +869,7 @@ impl Parser {
         refused_calls: &HashSet<(u32, u32)>,
     ) {
         let mut code = self.data.definitions[d_nr as usize].code.clone();
-        let links = collect_local_links(&code, &self.data.def(d_nr).variables, self);
+        let links = collect_link_places(&code, &self.data.def(d_nr).variables, self);
         let view_aliases = collect_local_view_aliases(&code, &self.data.def(d_nr).variables, self);
 
         // The `walk replace` blocks, numbered in source order: the n-th is `wr.marks[n]`.  A
@@ -829,10 +882,10 @@ impl Parser {
         let mut walks_to_apply: Vec<(usize, WalkRewrite, Vec<ReplacePlace>)> = Vec::new();
         for (idx, walk) in wr.walks.iter().enumerate() {
             let src_places = resolved_src_places(&walk.src_places, &links, &view_aliases);
-            let direct_hit = walk.direct_writes.iter().any(|w| {
-                let rw = resolve_place_links(w, &links);
-                src_places.iter().any(|sp| rw.replaces(sp, &self.database))
-            });
+            let direct_hit = walk
+                .direct_writes
+                .iter()
+                .any(|w| self.links_replace(w, &links, &src_places));
             let by_call = find_walk_loop(&code, &walk.rewrite).is_some_and(|loop_ir| {
                 self.collect_call_replaced_places(d_nr, loop_ir, replaced, Some(&links))
                     .iter()
@@ -845,8 +898,7 @@ impl Parser {
                 let marked_only = marks_paired
                     && !by_call
                     && walk.direct_writes.iter().all(|w| {
-                        let rw = resolve_place_links(w, &links);
-                        !src_places.iter().any(|sp| rw.replaces(sp, &self.database))
+                        !self.links_replace(w, &links, &src_places)
                             || walk
                                 .src_places
                                 .iter()
@@ -929,7 +981,7 @@ impl Parser {
         d_nr: u32,
         code: &Value,
         wr: &WalkReplaceFn,
-        links: &HashMap<u16, ReplacePlace>,
+        links: &LinkPlaces,
         view_aliases: &HashMap<u16, ReplacePlace>,
         replaced: &ReplacedMap,
         refused_calls: &HashSet<(u32, u32)>,
@@ -954,10 +1006,7 @@ impl Parser {
                     ev_seq > cur.seq || loops.loops_meet(cur.loop_nr, ev_loop)
                 };
                 let direct_hit = wr.writes.iter().any(|ev| {
-                    reaches(ev.loop_nr, ev.seq) && {
-                        let rw = resolve_place_links(&ev.place, links);
-                        src_places.iter().any(|sp| rw.replaces(sp, &self.database))
-                    }
+                    reaches(ev.loop_nr, ev.seq) && self.links_replace(&ev.place, links, &src_places)
                 });
                 let call_hit = direct_hit
                     || all_call_replaces.iter().any(|(line, cw)| {
@@ -977,7 +1026,7 @@ impl Parser {
         d_nr: u32,
         code: &Value,
         replaced: &ReplacedMap,
-        links: &HashMap<u16, ReplacePlace>,
+        links: &LinkPlaces,
         refused_calls: &HashSet<(u32, u32)>,
     ) -> Vec<(u32, ReplacePlace)> {
         let def = self.data.def(d_nr);
@@ -993,6 +1042,10 @@ impl Parser {
                 // The walker visits a span's node itself: the span adds no call of its own.
                 Value::Span(..) => {}
                 Value::Call(callee, args) => {
+                    for pl in handed_closure_replaces(args, replaced, &fnref_targets, &clos_builds)
+                    {
+                        out.extend(link_places(&pl, links).into_iter().map(|p| (line, p)));
+                    }
                     if let Some(entries) = replaced.get(callee) {
                         for (slot, steps) in entries {
                             if slot & CAPTURE_SLOT_BIT != 0 {
@@ -1001,15 +1054,20 @@ impl Parser {
                             if let Some(arg) = args.get(*slot as usize)
                                 && let Some(base) = self.replace_place_of(arg)
                             {
-                                out.push((
-                                    line,
-                                    resolve_place_links(&base.with_suffix(steps), links),
-                                ));
+                                out.extend(
+                                    link_places(&base.with_suffix(steps), links)
+                                        .into_iter()
+                                        .map(|p| (line, p)),
+                                );
                             }
                         }
                     }
                 }
                 Value::CallRef(fn_var, args) => {
+                    for pl in handed_closure_replaces(args, replaced, &fnref_targets, &clos_builds)
+                    {
+                        out.extend(link_places(&pl, links).into_iter().map(|p| (line, p)));
+                    }
                     if let Some(targets) = fnref_targets.get(fn_var)
                         && !targets.is_empty()
                     {
@@ -1024,21 +1082,20 @@ impl Parser {
                                         && let Some(cap_places) = clos_builds.get(&clos_var)
                                         && let Some(cap_base) = cap_places.get(&off)
                                     {
-                                        out.push((
-                                            line,
-                                            resolve_place_links(
-                                                &cap_base.with_suffix(steps),
-                                                links,
-                                            ),
-                                        ));
+                                        out.extend(
+                                            link_places(&cap_base.with_suffix(steps), links)
+                                                .into_iter()
+                                                .map(|p| (line, p)),
+                                        );
                                     }
                                 } else if let Some(arg) = args.get(*slot as usize)
                                     && let Some(base) = self.replace_place_of(arg)
                                 {
-                                    out.push((
-                                        line,
-                                        resolve_place_links(&base.with_suffix(steps), links),
-                                    ));
+                                    out.extend(
+                                        link_places(&base.with_suffix(steps), links)
+                                            .into_iter()
+                                            .map(|p| (line, p)),
+                                    );
                                 }
                             }
                         }
@@ -1251,7 +1308,7 @@ impl Parser {
         rw: &WalkRewrite,
         src_places: &[ReplacePlace],
         marks: &[MarkedWrite],
-        links: &HashMap<u16, ReplacePlace>,
+        links: &LinkPlaces,
         mint_seq: &mut u16,
     ) -> Result<(), &'static str> {
         if let WalkRewrite::DirectIter { coll_tp, .. } = rw
@@ -1349,7 +1406,7 @@ impl Parser {
         sub_expr: &Value,
         hits: &[usize],
         marks: &[MarkedWrite],
-        links: &HashMap<u16, ReplacePlace>,
+        links: &LinkPlaces,
     ) -> Result<Vec<KeyedLookup>, &'static str> {
         let op_finish = self.data.def_nr("OpFinishRecord");
         let op_get_record = self.data.def_nr("OpGetRecord");
@@ -1359,7 +1416,7 @@ impl Parser {
             let Some((key_def, keys)) = &m.keyed else {
                 continue;
             };
-            let place = resolve_place_links(&m.place, links);
+            let place = link_places(&m.place, links);
             if lookups.iter().any(|l| l.place == place) {
                 continue;
             }
@@ -1370,7 +1427,7 @@ impl Parser {
                     && args.len() == 3 + keys.len()
                     && self
                         .replace_place_of(&args[0])
-                        .is_some_and(|p| resolve_place_links(&p, links) == place)
+                        .is_some_and(|p| link_places(&p, links) == place)
                 {
                     found = Some(args[3..].to_vec());
                     return true;
@@ -1456,7 +1513,7 @@ impl Parser {
         rw: &WalkRewrite,
         hits: &[usize],
         marks: &[MarkedWrite],
-        links: &HashMap<u16, ReplacePlace>,
+        links: &LinkPlaces,
         lookups: &[KeyedLookup],
         key_vars: &[Vec<(u16, usize, Type)>],
         flag: u16,
@@ -1471,7 +1528,7 @@ impl Parser {
                 guards.push((k, None, v_if(not_yet.clone(), switch.clone(), Value::Null)));
                 continue;
             }
-            let place = resolve_place_links(&m.place, links);
+            let place = link_places(&m.place, links);
             let Some(at) = lookups.iter().position(|l| l.place == place) else {
                 return Err("keyed lookup missing");
             };
@@ -1508,7 +1565,7 @@ impl Parser {
         loop_ir: &Value,
         src_places: &[ReplacePlace],
         marks: &[MarkedWrite],
-        links: &HashMap<u16, ReplacePlace>,
+        links: &LinkPlaces,
     ) -> Vec<usize> {
         let mut inside = Vec::new();
         loop_ir.any_node(&mut |n| {
@@ -1521,17 +1578,15 @@ impl Parser {
             false
         });
         let reaches = |m: &MarkedWrite| -> bool {
-            let place = resolve_place_links(&m.place, links);
-            if m.keyed.is_some() {
+            if m.keyed.is_none() {
+                return self.links_replace(&m.place, links, src_places);
+            }
+            link_places(&m.place, links).iter().any(|place| {
                 let element = place.with_suffix(&[PlaceStep::Element]);
                 src_places.iter().any(|sp| {
                     sp.steps.len() > element.steps.len() && element.replaces(sp, &self.database)
                 })
-            } else {
-                src_places
-                    .iter()
-                    .any(|sp| place.replaces(sp, &self.database))
-            }
+            })
         };
         inside
             .into_iter()
@@ -1550,7 +1605,7 @@ impl Parser {
         rw: &WalkRewrite,
         src_places: &[ReplacePlace],
         marks: &[MarkedWrite],
-        links: &HashMap<u16, ReplacePlace>,
+        links: &LinkPlaces,
         mint_seq: &mut u16,
     ) -> Result<(), &'static str> {
         let WalkRewrite::DirectIter {
@@ -1647,6 +1702,7 @@ impl Parser {
             cur.cursor_dnr,
             cur.occurrence,
             &mut seen,
+            &cur.sub_expr,
             copy_var,
             &ops,
         );
@@ -1739,7 +1795,12 @@ pub(super) fn collect_local_view_aliases(
             && !is_walk_copy(rhs, vars)
             && !vars.tp(*lhs).depend().is_empty()
         {
-            let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
+            // A walk's step answers the element its last statement reads.
+            let read = match rhs.unspan() {
+                Value::Block(bl) if bl.name == "iter next" => bl.operators.last().unwrap_or(rhs),
+                _ => &**rhs,
+            };
+            let target = parser.replace_place_of(read).filter(|p| p.root != *lhs);
             out.entry(*lhs)
                 .and_modify(|prev| {
                     if *prev != target {
@@ -1756,7 +1817,7 @@ pub(super) fn collect_local_view_aliases(
 
 /// A keyed insert's collection, the walk's lookup in it and that lookup's key arguments.
 struct KeyedLookup {
-    place: ReplacePlace,
+    place: Vec<ReplacePlace>,
     key_args: Vec<Value>,
     key_def: u32,
     keys: Vec<String>,
@@ -1765,25 +1826,90 @@ struct KeyedLookup {
 /// The mark a guard serves, a keyed insert's guard per finished record, or the one guard.
 type SwitchGuard = (usize, Option<HashMap<u16, Value>>, Value);
 
-/// A walk's or a cursor's source places with links resolved, and a bare view also read as
-/// the place its binding aliases.
+/// A walk's or a cursor's source places: as written, which a link bound again replaces
+/// ([`ReplacePlace::binds_link`]), with links resolved, and one that a view holds also read
+/// through the place its binding aliases.
 pub(super) fn resolved_src_places(
     places: &[ReplacePlace],
-    links: &HashMap<u16, ReplacePlace>,
+    links: &LinkPlaces,
     view_aliases: &HashMap<u16, ReplacePlace>,
 ) -> Vec<ReplacePlace> {
-    let mut out: Vec<ReplacePlace> = places
-        .iter()
-        .map(|p| resolve_place_links(p, links))
-        .collect();
+    let mut out: Vec<ReplacePlace> = Vec::new();
     for sp in places {
-        if sp.steps.is_empty()
-            && let Some(alias_base) = view_aliases.get(&sp.root)
-        {
-            push_unique(&mut out, resolve_place_links(alias_base, links));
+        push_unique(&mut out, sp.clone());
+        push_links(&mut out, sp, links);
+        // A view of a view (the item of an outer walk, whose step reads the held source) names
+        // the place at the end of the chain as well.
+        let mut read = sp.clone();
+        for _ in 0..8 {
+            let Some(alias_base) = view_aliases.get(&read.root) else {
+                break;
+            };
+            read = alias_base.with_suffix(&read.steps);
+            push_links(&mut out, &read, links);
         }
     }
     out
+}
+
+/// Is `v` a local bound to a place without a copy: a `&` local, a local bound with `&` at a
+/// record or a collection, the carrier of a place handed to a `&` parameter, or the carrier of
+/// a written place with an unwrap in it (`b.ds[0]!.xs = …`) — `@FR-B-Ref-Alias`,
+/// `@FR-B-Ref-Lvalue`.  Any other bind is a copy (`@FR-B-Copy`), made by the scope pass at the
+/// replace (`@FR-B-Disturb`), so it names nothing, whatever its type's dependencies say.
+fn is_place_link(vars: &Function, v: u16) -> bool {
+    matches!(vars.tp(v).base(), Type::RefVar(_))
+        || vars.is_amp_link(v)
+        || vars.is_amp_container_link(v)
+        || vars.is_place_argument_link(v)
+        || vars.label(v).starts_with("__place_")
+}
+
+/// The places each link of the body may name ([`is_place_link`]): every one it is bound to
+/// anywhere, so a write through a link bound in two arms reaches both places.
+pub(super) fn collect_link_places(code: &Value, vars: &Function, parser: &Parser) -> LinkPlaces {
+    let mut out = LinkPlaces::default();
+    code.walk(&mut |n| {
+        if let Value::Set(lhs, rhs) = n
+            && !vars.is_argument(*lhs)
+            && is_place_link(vars, *lhs)
+            && !matches!(rhs.unspan(), Value::Null)
+            && !is_walk_copy(rhs, vars)
+            && let Some(target) = parser.replace_place_of(rhs)
+        {
+            push_unique(out.entry(*lhs).or_default(), target);
+        }
+    });
+    out
+}
+
+/// Every place `place` may name once its links are followed: `a = &hs[i]` makes `a.r.items`
+/// the place `hs[_].r.items`.  A link bound from itself (`l = &l.next`) is followed a bounded
+/// number of times, and the written place of a bind stays the name
+/// ([`ReplacePlace::binds_link`]).
+pub(super) fn link_places(place: &ReplacePlace, links: &LinkPlaces) -> Vec<ReplacePlace> {
+    if place.binds_link {
+        return vec![place.clone()];
+    }
+    let mut done: Vec<ReplacePlace> = Vec::new();
+    let mut todo = vec![(place.clone(), 0usize)];
+    while let Some((cur, depth)) = todo.pop() {
+        match links.get(&cur.root) {
+            Some(targets) if depth < 8 && done.len() + todo.len() < 32 => {
+                for t in targets {
+                    todo.push((t.with_suffix(&cur.steps), depth + 1));
+                }
+            }
+            _ => push_unique(&mut done, cur),
+        }
+    }
+    done
+}
+
+fn push_links(out: &mut Vec<ReplacePlace>, place: &ReplacePlace, links: &LinkPlaces) {
+    for p in link_places(place, links) {
+        push_unique(out, p);
+    }
 }
 
 pub(crate) fn resolve_place_links(
@@ -1810,7 +1936,8 @@ fn record_param_or_capture_replace(
     max_steps: usize,
     out: &mut ReplacedMap,
 ) -> bool {
-    if !vars.is_argument(place.root) {
+    // `@FR-B-Ref-Repoint` — a `&` parameter bound again writes nothing its caller holds.
+    if !vars.is_argument(place.root) || place.binds_link {
         return false;
     }
     let (slot, rest_steps) = if vars.label(place.root) == "__closure" {
@@ -1926,6 +2053,56 @@ pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)
     direct
 }
 
+/// `@FR-I-Replace` — the places a call can replace through a closure it is HANDED: an argument
+/// that is a lambda's value (`FnRef` with its closure record) or a local holding one may be
+/// called by the callee, so what its body replaces among its captures is replaced at the call.
+/// A callback that `map` or `filter` over a cursor runs is the case: no `CallRef` of it stands
+/// in the function that owns the cursor.
+fn handed_closure_replaces(
+    args: &[Value],
+    replaced: &ReplacedMap,
+    fnref_targets: &HashMap<u16, Vec<(u32, u16)>>,
+    clos_builds: &HashMap<u16, HashMap<u16, ReplacePlace>>,
+) -> Vec<ReplacePlace> {
+    let mut handed: Vec<(u32, u16)> = Vec::new();
+    for arg in args {
+        if let Value::Var(v) = arg.unspan() {
+            if let Some(targets) = fnref_targets.get(v) {
+                for t in targets {
+                    push_unique(&mut handed, *t);
+                }
+            }
+            continue;
+        }
+        arg.walk(&mut |n| {
+            if let Value::FnRef(d_nr, clos_var, _) = n
+                && let Ok(d) = u32::try_from(*d_nr)
+            {
+                push_unique(&mut handed, (d, *clos_var));
+            }
+        });
+    }
+    let mut out = Vec::new();
+    for (target_d, clos_var) in handed {
+        if clos_var == u16::MAX {
+            continue;
+        }
+        let (Some(entries), Some(cap_places)) =
+            (replaced.get(&target_d), clos_builds.get(&clos_var))
+        else {
+            continue;
+        };
+        for (slot, steps) in entries {
+            if slot & CAPTURE_SLOT_BIT != 0
+                && let Some(cap_base) = cap_places.get(&(slot & !CAPTURE_SLOT_BIT))
+            {
+                push_unique(&mut out, cap_base.with_suffix(steps));
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn collect_closure_builds(
     code: &Value,
     data: &Data,
@@ -1972,7 +2149,7 @@ pub(crate) fn walk_lined_ir(code: &Value, line: u32, f: &mut impl FnMut(&Value, 
 fn collect_cursor_var_places(
     code: &Value,
     cursors: &[CursorSite],
-    links: &HashMap<u16, ReplacePlace>,
+    links: &LinkPlaces,
 ) -> HashMap<u16, Vec<ReplacePlace>> {
     let mut seen_counts: HashMap<u32, usize> = HashMap::default();
     let mut call_places: HashMap<(u32, usize), Vec<ReplacePlace>> = HashMap::default();
@@ -1980,7 +2157,7 @@ fn collect_cursor_var_places(
         let resolved = c
             .src_places
             .iter()
-            .map(|p| resolve_place_links(p, links))
+            .flat_map(|p| link_places(p, links))
             .collect();
         call_places.insert((c.cursor_dnr, c.occurrence), resolved);
     }
@@ -2059,7 +2236,7 @@ fn arg_cursor_places(
     cursors: &[CursorSite],
     cursor_vars: &HashMap<u16, Vec<ReplacePlace>>,
     data: &Data,
-    links: &HashMap<u16, ReplacePlace>,
+    links: &LinkPlaces,
 ) -> Vec<ReplacePlace> {
     let mut out = Vec::new();
     arg.walk(&mut |n| match n {
@@ -2078,7 +2255,7 @@ fn arg_cursor_places(
                         .is_some_and(|a| a.unspan() == c.sub_expr.unspan())
                 {
                     for p in &c.src_places {
-                        push_unique(&mut out, resolve_place_links(p, links));
+                        push_links(&mut out, p, links);
                     }
                 }
             }
@@ -2652,11 +2829,18 @@ enum CursorHoist {
     Done,
 }
 
+///
+/// `@FR-I-Comp` — a cursor whose argument is not `source` walks the copy its own
+/// statement took of the destination before it began to build (`v = [for y in v as … ]`:
+/// the read of `v` is renamed to that copy).  Nothing else names that copy, so no write
+/// replaces it under the walk, and the cursor keeps it: a copy taken here would read the
+/// destination after the statement emptied it for the result.
 fn hoist_nth_cursor_copy(
     node: &mut Value,
     cursor_dnr: u32,
     occurrence: usize,
     seen: &mut usize,
+    source: &Value,
     copy_var: u16,
     copy_ops: &[Value],
 ) -> CursorHoist {
@@ -2668,6 +2852,7 @@ fn hoist_nth_cursor_copy(
                 cursor_dnr,
                 occurrence,
                 seen,
+                source,
                 copy_var,
                 copy_ops,
             ) {
@@ -2688,6 +2873,7 @@ fn hoist_nth_cursor_copy(
                 cursor_dnr,
                 occurrence,
                 seen,
+                source,
                 copy_var,
                 copy_ops,
             ) {
@@ -2703,7 +2889,8 @@ fn hoist_nth_cursor_copy(
     }
     if let Value::Call(d, args) = inner {
         for a in args.iter_mut() {
-            let st = hoist_nth_cursor_copy(a, cursor_dnr, occurrence, seen, copy_var, copy_ops);
+            let st =
+                hoist_nth_cursor_copy(a, cursor_dnr, occurrence, seen, source, copy_var, copy_ops);
             if st != CursorHoist::Unhandled {
                 return st;
             }
@@ -2712,6 +2899,9 @@ fn hoist_nth_cursor_copy(
             let cur = *seen;
             *seen += 1;
             if cur == occurrence && !args.is_empty() {
+                if args[0].unspan() != source.unspan() {
+                    return CursorHoist::Done;
+                }
                 args[0] = Value::Var(copy_var);
                 return CursorHoist::NeedsHoist;
             }
@@ -2721,7 +2911,8 @@ fn hoist_nth_cursor_copy(
     let mut state = CursorHoist::Unhandled;
     inner.for_each_child_mut(&mut |c| {
         if state == CursorHoist::Unhandled {
-            state = hoist_nth_cursor_copy(c, cursor_dnr, occurrence, seen, copy_var, copy_ops);
+            state =
+                hoist_nth_cursor_copy(c, cursor_dnr, occurrence, seen, source, copy_var, copy_ops);
         }
     });
     state

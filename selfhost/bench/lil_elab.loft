@@ -4,8 +4,9 @@
 // @PLN91 — Stage 1 (`lil-elab`) of the decoupled self-host toolchain: lexing, syntax parsing,
 // script desugaring, two-pass elaboration, `TestBase` library sharing, syntax/post-scope lints,
 // `[sandbox]` capability admission, multi-round error peeling (`MAX_PEEL`), and `@EXPECT_ERROR` /
-// `@EXPECT_WARNING` / `--deny-warnings` evaluation.  Imports zero `scope*`, `ir_passes`, `bgen*`,
-// `fill*`, or `cgen*` modules so edits outside the elaborator never recompile this stage.
+// `@EXPECT_WARNING` / `--deny-warnings` evaluation.  Imports no scope pass, `ir_passes`, `bgen*`,
+// `fill*`, or `cgen*` module, so edits there never recompile this stage; the two rewrites that
+// settle a chain before the scope pass (`el_chain_settle`) bring the helpers they read.
 #cwd
 use lex;
 use syntax;
@@ -16,29 +17,36 @@ use el_expressions;
 use el_ex_instance;
 use el_ex_closure;
 use el_ex_match;
+use el_ex_match_checks;
 use el_loop_walk;
+use el_schema;
 use el_buffers;
 use el_store_text;
 use el_tret;
 use el_drop;
+use el_ship_assertions;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
-use ir_gen_inline;
+use el_chain_settle;
 use el_refhome;
 use el_closure_flow;
 use el_contract;
 use ir;
 use load;
 use front_bundle;
+use frontend;
+use lil_library_image;
 use report;
 use script;
 use diagnostics;
+use diagnostics_text;
 use lex_syntax_diag;
 use el_diag;
 use post_scope_lints;
 use scope_by_index;
 use sandbox;
+use sandbox_policy;
 use lil_test_ann;
 use lil_test_diag;
 use lil_stage_wire;
@@ -171,15 +179,16 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
+  el_schema::fold_late_defaults(e);
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
-  el_ex_match::check_match_post_pass2(e);
+  el_ex_match_checks::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
-  _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count, observes_entries: observes); // `@FR-R-GenInline`, the vector clause
+  el_chain_settle::run(e, observes_entries: observes);
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
@@ -190,6 +199,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, upto);
   el_headers::refuse_lone_cycles(e);
+  el_ship_assertions::strip(e);
 }
 
 fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs, observes: boolean) -> el::El? {
@@ -257,6 +267,16 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
   bases[idx]!.el
 }
 
+// `LOFT_EXPLAIN`: the rewrites the diagnostics offer, as lines a comparison reads
+// (`probes/diag_compare.py --fixes`).
+fn tell_fixes(d: diagnostics::Diagnostics) {
+  if env_variable("LOFT_EXPLAIN") != null {
+    for en in d.entries {
+      for l in diagnostics_text::fix_lines(en) { eprintln(l); }
+    }
+  }
+}
+
 #long "inherited"
 fn elaborate_one_spec(
   base: ir::Bundle,
@@ -269,7 +289,9 @@ fn elaborate_one_spec(
   deny_warnings: boolean,
   bases: &vector<TestBaseSlot>,
   // A test run counts the functions it enters (`@FR-R-GenInline` keeps every generator then).
-  observes: boolean
+  observes: boolean,
+  open_world: boolean = false,
+  ship: boolean = false
 ) -> lil_stage_wire::StageRow {
   sel = lil_test_ann::parse_selector(spec);
   display_f = sel.path;
@@ -293,14 +315,7 @@ fn elaborate_one_spec(
   active_src = if des.ok { des.source } else { raw_src };
   row.is_script = des.ok || ann.script;
   libs = resolve_libs(f, cli_libs, cli_project, ann);
-  eff_proj = if ann.project != "" {
-    resolve_dir_for(f, ann.project)
-  } else if cli_project != "" {
-    resolve_dir_for(f, cli_project)
-  } else {
-    ""
-  };
-  sb_cfg = sandbox::sandbox_policy_for(f, eff_proj);
+  sb_cfg = sandbox_policy::policy_of(f);
   if sb_cfg.active {
     row.sb_seen = true;
   }
@@ -316,7 +331,7 @@ fn elaborate_one_spec(
 
   depth = 0;
   while depth <= lil_test_diag::MAX_PEEL {
-    seeded = if sb_cfg.active { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases, observes) };
+    seeded = if sb_cfg.active || ship { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases, observes) };
     p = syntax::prepare(lex::lex(active_src));
     tree = syntax::parse_file(p);
     if tree == null {
@@ -326,6 +341,7 @@ fn elaborate_one_spec(
         diagnostics::remap_lines(pdg, f, des.line_map);
       }
       round_errors = lil_test_diag::push_round_lines(buckets, diagnostics::compact_lines(pdg));
+      tell_fixes(pdg);
       if depth < lil_test_diag::MAX_PEEL {
         ps = lil_test_diag::peel_failing_fns(active_src, round_errors, file_short, ann);
         if ps.peeled {
@@ -335,7 +351,7 @@ fn elaborate_one_spec(
           continue;
         }
       }
-      if !wants_diag {
+      if !wants_diag && len(round_errors) == 0 {
         row.stop_code = 2;
         row.stop_reason = "stopped: {f} does not parse";
         return row;
@@ -350,9 +366,13 @@ fn elaborate_one_spec(
       ne = el::new_el(p, f, false);
       ne.lib_dirs = libs.lib_dirs;
       ne.flag_lib_dirs = libs.flag_lib_dirs;
+      ne.sandboxed = sb_cfg.active;
       el::load_base(ne, base, upto, types_upto);
       ne
     };
+    if ship {
+      e.ship = true;
+    }
     for ln in active_src.split('\n') {
       e.lines += [ln];
     }
@@ -374,7 +394,7 @@ fn elaborate_one_spec(
     sb_errs: vector<text> = [];
     cur_bundle: ir::Bundle? = null;
     b_for_lint = front_bundle::graft(base, e.b);
-    if e.placed.per_file {
+    if open_world || e.placed.per_file {
       b_for_lint.open_world = true;
     }
     post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
@@ -402,6 +422,7 @@ fn elaborate_one_spec(
       round_lines += diagnostics::compact_lines_outside(seeded!.diags, base_pseudo);
     }
     round_lines += diagnostics::compact_lines(e.diags);
+    tell_fixes(e.diags);
     round_errors = lil_test_diag::push_round_lines(buckets, round_lines);
     for sbe in sb_errs {
       round_errors += [sbe];
@@ -569,15 +590,16 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el::reset_uses(e);
     el_definitions::elab_file(e, tree ?? 0);
     el_definitions::finish_deferred_imports(e);
+    el_schema::fold_late_defaults(e);
     el_loop_walk::decide(e);
     el_ex_instance::rebuild_stale(e);
     el_ex_closure::check_closure_keeps(e);
-    el_ex_match::check_match_post_pass2(e);
+    el_ex_match_checks::check_match_post_pass2(e);
     el_tret::promote_text_returns(e);
     el_buffers::promote_work_buffers(e);
     el_store_text::mint_store_text_instances(e);
     el_walk_replace::isolate_replaced_walk_sources(e);
-    _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count); // `@FR-R-GenInline`, the vector clause
+    el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     el_refhome::check_stored_reference_homes(e);
@@ -586,6 +608,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_upgrade::synth_upgrade_drain(e);
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
+    el_ship_assertions::strip(e);
   }
   print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {
@@ -721,6 +744,25 @@ fn main() {
     run_defs(rest);
     return;
   }
+  if cmd == "--emit-std" {
+    if len(rest) < 2 {
+      eprintln("usage: lil_elab --emit-std <out.store> <default_dir>");
+      exit(2);
+    }
+    out_std = rest[0] ?? "";
+    def_dir = rest[1] ?? "default";
+    why_std = "";
+    made_std = lil_library_image::made(def_dir, why_std);
+    if made_std == null {
+      eprintln("stopped: {why_std}");
+      exit(3);
+    }
+    if !load::save(made_std!, out_std) {
+      eprintln("stopped: cannot write std image {out_std}");
+      exit(2);
+    }
+    return;
+  }
   if cmd == "--legacy-raw" {
     if len(rest) < 4 {
       eprintln("usage: lil_elab --legacy-raw <out_raw.store> <prog.loft> <image.store> <std.store>");
@@ -735,6 +777,8 @@ fn main() {
     cli_project = "";
     no_warn = lil_stage_wire::env_flag_on("LOFT_NO_WARNINGS");
     deny_warn = lil_stage_wire::env_flag_on("LOFT_DENY_WARNINGS");
+    open_world = false;
+    ship = ir::shipped_units();
     pos_args: vector<text> = [];
     i = 0;
     while i < len(rest) {
@@ -754,6 +798,12 @@ fn main() {
       } else if tok == "--deny-warnings" {
         deny_warn = true;
         i += 1;
+      } else if tok == "--open-world" {
+        open_world = true;
+        i += 1;
+      } else if tok == "--ship" {
+        ship = true;
+        i += 1;
       } else if (tok == "--log-conf" || tok == "--timeout" || tok == "--width") && i + 1 < len(rest) {
         i += 2;
       } else if tok == "--production" {
@@ -770,13 +820,19 @@ fn main() {
     out_raw = pos_args[0] ?? "";
     spec = pos_args[1] ?? "";
     std_path = pos_args[2] ?? "";
+    for gp in [out_raw, spec, cli_project] + cli_libs {
+      if gp.find("\\") != null {
+        eprintln("loft: the path `{gp}` contains `\\`; write `/` as the path separator");
+        exit(2);
+      }
+    }
     std = load::load(std_path);
     if std == null {
       eprintln("stopped: cannot load std image {std_path}");
       exit(2);
     }
     bases: vector<TestBaseSlot> = [];
-    row = elaborate_one_spec(std!, std!, spec, out_raw, cli_libs, cli_project, no_warn, deny_warn, bases, false);
+    row = elaborate_one_spec(std!, std!, spec, out_raw, cli_libs, cli_project, no_warn, deny_warn, bases, false, open_world, ship);
     if mode == "pure" {
       if row.raw_store == "" {
         if row.diag_done {
@@ -826,6 +882,7 @@ fn main() {
     cli_project = "";
     no_warn = lil_stage_wire::env_flag_on("LOFT_NO_WARNINGS");
     deny_warn = lil_stage_wire::env_flag_on("LOFT_DENY_WARNINGS");
+    ship = ir::shipped_units();
     pos_args: vector<text> = [];
     i = 0;
     while i < len(rest) {
@@ -845,6 +902,9 @@ fn main() {
       } else if tok == "--deny-warnings" {
         deny_warn = true;
         i += 1;
+      } else if tok == "--ship" {
+        ship = true;
+        i += 1;
       } else {
         pos_args += [tok];
         i += 1;
@@ -858,6 +918,12 @@ fn main() {
     manifest_out = pos_args[1] ?? "";
     std_path = pos_args[2] ?? "";
     inputs: vector<text> = [for j in 3..len(pos_args) { pos_args[j]! }];
+    for gp in [cli_project] + cli_libs + inputs {
+      if gp.find("\\") != null {
+        eprintln("loft: the path `{gp}` contains `\\`; write `/` as the path separator");
+        exit(2);
+      }
+    }
     std = load::load(std_path);
     if std == null {
       eprintln("stopped: no std image at {std_path}");
@@ -884,7 +950,7 @@ fn main() {
         cur_dir = d;
       }
       raw_out = "{out_dir}/s_{sp#index}.raw.store";
-      rows += [elaborate_one_spec(base!, std!, sp, raw_out, cli_libs, cli_project, no_warn, deny_warn, bases, true)];
+      rows += [elaborate_one_spec(base!, std!, sp, raw_out, cli_libs, cli_project, no_warn, deny_warn, bases, true, false, ship)];
     }
     if !lil_stage_wire::write_manifest(manifest_out, rows) {
       eprintln("stopped: cannot write manifest {manifest_out}");

@@ -18,9 +18,9 @@
 #
 # The list is the rewrites whose switch CLAUDE.md documents as applying on BOTH backends;
 # a native-only rewrite has the interpreter as its oracle and is not listed.  A new
-# both-backend rewrite adds its switch here in the commit that lands it.  Three listed
-# switches belong to CURES (owner witness, callee disturb, append staging): their off form is
-# the defect, and their guards declare `// @catches:` and must move — (R-Switch)'s cure clause.
+# both-backend rewrite adds its switch here in the commit that lands it.  Some listed
+# switches belong to CURES (owner witness, callee disturb, append staging, join buffer witness):
+# their off form is the defect, and their guards declare `// @catches:` and must move — (R-Switch)'s cure clause.
 name: switch-ab
 
 on:

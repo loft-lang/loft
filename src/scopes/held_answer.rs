@@ -31,6 +31,7 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
     }
     for &d_nr in fresh {
         fold_held_answer(data, d_nr);
+        answer_chosen_apart(data, d_nr);
         name_handed_back(data, d_nr);
     }
 }
@@ -58,6 +59,35 @@ pub(crate) fn fold_held_answer(data: &mut Data, d_nr: u32) {
     held.retain(|&r| mentions(&def.code, r) == 2);
     if !held.is_empty() {
         write(&mut data.definitions[d_nr as usize].code, &held);
+    }
+}
+
+/// `@FR-L-CapOne` — `s2 = if p { s1 } else { outer }; if early { s2 } else { outer }`: an arm that
+/// names a fn local whose closure the text cannot tell leaves by an exit of its own, as `if early {
+/// return s2; } outer` does.  One exit for both arms stood the frame's other names down for `s2`
+/// and for `outer`, and the one not answered was released by nobody.
+/// A closure built in a loop keeps the one exit: its records hand their capture on
+/// (`ClosureKeep::kept_captures`).
+/// `LOFT_NO_MIXED_NAME_RELEASE=1` keeps the one exit.
+fn answer_chosen_apart(data: &mut Data, d_nr: u32) {
+    let def = data.def(d_nr);
+    if crate::keys::mixed_name_release_off()
+        || !matches!(def.def_type, DefType::Function)
+        || !matches!(def.returned().base(), Type::Function(..))
+    {
+        return;
+    }
+    let vars = def.variables();
+    if any_exit(&def.code, &mut |e| {
+        matches!(e, Value::Var(v) if !vars.is_argument(*v)
+        && super::capture_adoption::captured_record(vars, &def.code, *v).is_none()
+        && !super::capture_adoption::built_in_a_loop(
+            data,
+            &def.code,
+            &super::capture_adoption::possible_records(vars, &def.code, *v),
+        ))
+    }) {
+        crate::variants::exit_by_arm(&mut data.definitions[d_nr as usize].code);
     }
 }
 
@@ -117,9 +147,10 @@ fn name_made_for_locals(data: &mut Data, d_nr: u32) {
             && let Value::Set(_, value) = n
         {
             let mut ops = Vec::new();
-            name_args(value, vars, data, &mut ops);
+            let handed = name_args(value, vars, data, &mut ops);
             let set = std::mem::replace(n, Value::Null);
             ops.push(set);
+            ops.extend(let_go(&handed));
             *n = Value::Insert(ops);
             return;
         }
@@ -140,7 +171,8 @@ fn name_made_for_locals(data: &mut Data, d_nr: u32) {
     def.variables = vars;
 }
 
-/// Which arguments of `call` are themselves calls that answer a function value.
+/// Which arguments of `call` are themselves calls that answer a function value, and are lent to
+/// `call`: one it takes over is released there.
 fn made_args(call: &Value, vars: &Function, data: &Data) -> Vec<bool> {
     let made = |a: &Value| match a.unspan() {
         Value::Call(f, _) => matches!(data.def(*f).returned().base(), Type::Function(..)),
@@ -149,9 +181,22 @@ fn made_args(call: &Value, vars: &Function, data: &Data) -> Vec<bool> {
         _ => false,
     };
     match call.unspan() {
-        Value::Call(_, args) | Value::CallRef(_, args) => args.iter().map(made).collect(),
+        Value::Call(f, args) => args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| made(a) && !super::displaced_closure::takes_closure(data, *f, i))
+            .collect(),
+        Value::CallRef(_, args) => args.iter().map(made).collect(),
         _ => Vec::new(),
     }
+}
+
+/// The names in `handed` let go of the closures a call took over (`variants::LET_GO`).
+fn let_go(handed: &[u16]) -> Option<Value> {
+    (!handed.is_empty()).then(|| {
+        let sets = handed.iter().map(|&v| v_set(v, Value::Null)).collect();
+        v_block(sets, Type::Void, crate::variants::LET_GO)
+    })
 }
 
 /// Does `ask` hold for the value of an exit of `code`: a return's, the last statement's, or an
@@ -190,14 +235,16 @@ fn name_answer(
     data: &Data,
     ops: &mut Vec<Value>,
 ) -> u16 {
-    name_args(&mut answer, vars, data, ops);
+    let handed = name_args(&mut answer, vars, data, ops);
     let r = vars.add_temp_var(&format!("handed back {}", vars.count()), tp);
     ops.push(v_set(r, answer));
+    ops.extend(let_go(&handed));
     r
 }
 
 /// Bind each closure a call makes for `call` to a name, in `ops`, in the order they are made.
-fn name_args(call: &mut Value, vars: &mut Function, data: &Data, ops: &mut Vec<Value>) {
+/// Answers the names of those `call` takes over, which let go of them after it.
+fn name_args(call: &mut Value, vars: &mut Function, data: &Data, ops: &mut Vec<Value>) -> Vec<u16> {
     let params: Vec<Type> = match call.unspan() {
         Value::Call(f, _) => data
             .def(*f)
@@ -213,6 +260,13 @@ fn name_args(call: &mut Value, vars: &mut Function, data: &Data, ops: &mut Vec<V
     };
     let named = made_args(call, vars, data);
     let last = named.iter().rposition(|&m| m).map_or(0, |at| at + 1);
+    let callee = match call.unspan() {
+        Value::Call(f, _) => Some(*f),
+        _ => None,
+    };
+    let callee_owns =
+        |i: usize| callee.is_some_and(|f| super::displaced_closure::takes_closure(data, f, i));
+    let mut handed = Vec::new();
     if let Value::Call(_, args) | Value::CallRef(_, args) = call.unspan_mut() {
         for (i, a) in args.iter_mut().enumerate().take(last) {
             // An argument before a named one is evaluated before it still.
@@ -228,14 +282,23 @@ fn name_args(call: &mut Value, vars: &mut Function, data: &Data, ops: &mut Vec<V
                 )
             });
             let calls = a.any_node(&mut |n| matches!(n, Value::Call(..) | Value::CallRef(..)));
-            let Some(at) = params.get(i).filter(|_| named[i] || (scalar && calls)) else {
+            let given_up = callee_owns(i) && calls;
+            let Some(at) = params
+                .get(i)
+                .filter(|_| named[i] || given_up || (scalar && calls))
+            else {
                 continue;
             };
             let at = at.without_deps();
             let value = std::mem::replace(a, Value::Null);
-            *a = Value::Var(name_answer(value, &at, vars, data, ops));
+            let r = name_answer(value, &at, vars, data, ops);
+            if given_up {
+                handed.push(r);
+            }
+            *a = Value::Var(r);
         }
     }
+    handed
 }
 
 /// Is `call` one that answers a function value, and may hand back a closure this frame names or

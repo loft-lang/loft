@@ -23,7 +23,7 @@ pub enum CoroutineStatus {
 
 // ---  Cursors  ---
 
-/// A type a `for` steps and `next(x)` takes one item from: it declares `operator next`, which
+/// A type a `for` steps and `x#next` takes one item from: it declares `operator next`, which
 /// answers its item or `null` at the end.  A generic over a cursor bounds on it:
 ///
 /// ```loft
@@ -33,8 +33,8 @@ pub enum CoroutineStatus {
 /// **Any source a `for` walks becomes a cursor with `as iterator<T>`** — a vector, a slice,
 /// a range, a plain enum, a text (`iterator<character>`), a `sorted`, `index`, `hash`,
 /// `spatial` or `trie` — and gives the same items in the same order.  A cursor is one place
-/// every holder shares: `next(it)` takes one item, `peek(it)` answers the next item and leaves
-/// it there, and a `for x in it` goes on from where `next` left it.  What else a cursor
+/// every holder shares: `it#next` takes one item, `peek(it)` answers the next item and leaves
+/// it there, and a `for x in it` goes on from where `it#next` left it.  What else a cursor
 /// answers is written in its type: `iterator<T[#index]>` (`it#index`, the position of the item
 /// last taken), `[#count]` (`it#count`, items taken so far), `[#remove]` (`it#remove` removes
 /// the item last taken from the collection), `[#last]` (`it#last` in a loop over it), and a
@@ -43,7 +43,7 @@ pub enum CoroutineStatus {
 /// ```loft
 /// v = [10, 20, 30];
 /// it = v as iterator<integer[#index]>;
-/// first = next(it);        // 10, it#index is 0
+/// first = it#next;         // 10, it#index is 0
 /// ahead = peek(it);        // 20, still in the cursor
 /// for x in it { … }        // 20, then 30
 /// ```
@@ -123,7 +123,7 @@ fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {
 
 // `@FR-I-Map`, `@FR-I-Filter` (@C212) — over a CURSOR, `map` and `filter` answer a cursor: one
 // item per step, `f` run only for an item that is taken.  Over a vector or a keyed collection
-// they answer a vector at once (`01_code.loft`); the receiver's kind decides which.
+// they answer a vector, which is that cursor collected; the receiver's kind decides which.
 
 /// What `f` answers for each item of a cursor, one per step: `map(g, f)` or `g.map(f)`.
 pub fn map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
@@ -134,3 +134,16 @@ pub fn map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
 pub fn filter<T>(self: iterator<T>, f: fn(T) -> boolean) -> iterator<T> {
   for x in self { if f(x) { yield x; } }
 }
+
+/// Keep the elements `f` answers true for, in order: `filter(v, f)` or `v.filter(f)`.
+pub fn filter<T>(self: vector<T>, f: fn(T) -> boolean) -> vector<T> {
+  [for x in filter(self as iterator<T>, f) { x }]
+}
+#builtin
+
+/// What `f` answers for each element, in order: `map(v, f)` or `v.map(f)` — the result's
+/// element is what `f` returns, so a map can change the element type.
+pub fn map<T, U>(self: vector<T>, f: fn(T) -> U) -> vector<U> {
+  [for x in map(self as iterator<T>, f) { x }]
+}
+#builtin

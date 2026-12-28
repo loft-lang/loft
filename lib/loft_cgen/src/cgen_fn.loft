@@ -7,7 +7,6 @@
 // (doc/claude/plans/91-self-host/12-c-generator.md § The function writer).  A function in, the
 // C definition of its body (`<name>__fr`) out, byte for byte as the Rust writer writes it — or
 // a refusal that names the first construct this writer does not carry, never another body.
-//
 // The function writer of `@I68`, the native C99 generator.
 //
 // Carried: a function whose parameters and locals are 64-bit integers and booleans, answering
@@ -399,13 +398,33 @@ fn arg_with(x: Cx, w: W, operand: ir::Node, later_writes: boolean, ind: integer)
   shape = shape_of_kind(value.kind);
   if value.kind == K_TUP || value.kind == K_PTR {
     held_tuple = temp(w, value.tup);
-    line(w, ind, "{held_tuple} = {value.code};");
+    if (bare_operand is NdVar) && tuple_has_text(value.tup) {
+      // The variable keeps its texts; the temporary owns copies, which it frees.
+      copy_tuple_members(w, held_tuple, value.code, value.tup, ind);
+    } else {
+      line(w, ind, "{held_tuple} = {value.code};");
+    }
     return E { code: held_tuple, kind: value.kind, tup: value.tup };
   }
   code = if shape == "bool" { as_bool(w, value) } else { value.code };
   t = temp(w, shape);
   line(w, ind, "{t} = {code};");
   E { code: t, kind: kind_of(shape) }
+}
+
+// The tuple `from` copied into `to`, member by member, its texts as copies of their own.
+fn copy_tuple_members(w: W, to: text, from: text, shape: text, ind: integer) {
+  for m in tuple_members(shape) {
+    at = "{to}.f{m#index}";
+    read = "{from}.f{m#index}";
+    if m == "text" {
+      line(w, ind, "loft_text_set(cx, &{at}, loft_view(cx, &{read}));");
+    } else if is_tuple(m) {
+      copy_tuple_members(w, at, read, m, ind);
+    } else {
+      line(w, ind, "{at} = {read};");
+    }
+  }
 }
 
 // `plain_form`: the plain C form of an integer operator `opt_range` may prove fault-free.
@@ -1057,7 +1076,7 @@ fn char_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) 
 // The C shape an operator's value is held in (`op_shape`), for the operators carried; "" for
 // any other.
 fn op_shape(name: text) -> text {
-  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeScalar", "OpSizeHash", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
+  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeScalar", "OpSizeHash", "OpLengthHash", "OpLengthIndex", "OpLengthSpatial", "OpLengthTrie", "OpSizeIndex", "OpSizeSpatial", "OpSizeTrie", "OpSizeVector", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
   bools = ["OpEqInt", "OpEqLong", "OpNeInt", "OpNeLong", "OpLtInt", "OpLtLong", "OpLeInt", "OpLeLong", "OpEqBool", "OpNeBool", "OpNot", "OpEqText", "OpNeText", "OpRefIsNull", "OpConvBoolFromInt", "OpConvBoolFromLong", "OpConvBoolFromEnum", "OpConvBoolFromRef", "OpGetBoolean", "OpVectorIsNull", "OpDistinctStore", "OpConvBoolFromText", "OpConvBoolFromCharacter", "OpConvBoolFromNull", "OpRemoveVector", "OpStoreLive", "OpEqContent", "OpNeContent", "OpEqRef", "OpNeRef", "OpEqFloat", "OpNeFloat", "OpLtFloat", "OpLeFloat", "OpEqSingle", "OpNeSingle", "OpLtSingle", "OpLeSingle", "OpConvBoolFromFloat", "OpConvBoolFromSingle", "OpWalkIsLast", "OpWalkLast"];
   refs = ["OpPlaceRecord", "OpConstRef", "OpGetDbRef", "OpGetRef", "OpGetField", "OpGetVector", "OpGetVectorNullable", "OpNullRefSentinel", "OpInsertVector", "OpRefFromChildRec", "OpSlotTag", "OpGetStackRef", "OpStoreBuf", "OpStoreBufOnly", "OpChildRecInPlace", "OpChildRec", "OpCoroutineRetain", "OpCoroutineAdopt", "OpWalkVec", "OpStepKey", "OpCursorKeepCount"];
   enums = ["OpGetEnum", "OpCastEnumFromInt", "OpConvEnumFromNull", "OpConstEnum"];
@@ -1428,7 +1447,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     tp = literal(w, args[1], "type") ?? return none();
     cgen_parse::parse_type(x, w, tp);
     val = expr(x, w, args[0], ind);
-    return E { code: "loft_struct_from_jsonvalue(cx, loft_ptypes, {as_ref(w, val)}, {tp})", kind: K_REF };
+    return E { code: "loft_struct_from_jsonvalue(cx, loft_ptypes, {as_ref(w, val)}, {cgen::parse_number(x, tp)})", kind: K_REF };
   }
   if route.starts_with("n_parallel_") {
     pe = cgen_par::par_native(x, w, route, args, ind);
@@ -1465,7 +1484,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
   }
-  if (route.starts_with("n_store_") && !route.starts_with("n_store_upgrade_owed_") && route != "n_store_reclaim") || route == "n_spatial_range" || route == "n_trie_prefix" || route.starts_with("n_parallel_") || route.starts_with("n_keyed_entry_") || route.starts_with("n_struct_") || route.starts_with("t_9character_is_") || route == "n_hash_sorted" || route == "n_hash_unsorted" || route == "n_radix_sorted" || route == "n_env_variables" || (route == "t_6vector_len" && !plain_rules()) || def.native == "n_swap_world" {
+  if (route.starts_with("n_store_") && !route.starts_with("n_store_upgrade_") && route != "n_store_reclaim") || route == "n_spatial_range" || route == "n_trie_prefix" || route.starts_with("n_parallel_") || route.starts_with("n_keyed_entry_") || route.starts_with("n_struct_") || route.starts_with("t_9character_is_") || route == "n_hash_sorted" || route == "n_hash_unsorted" || route == "n_radix_sorted" || route == "n_env_variables" || (route == "t_6vector_len" && !plain_rules()) || def.native == "n_swap_world" {
     refuse(w, "a call the runtime answers by its name: {if route == "" { def.native } else { route }}");
     return none();
   }
@@ -2155,8 +2174,8 @@ fn work_twin(x: Cx, d: integer) -> text {
   walks = written.inner.find("loft_walk_begin(") != null;
   mark = (if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" }) + (if walks { "    uint32_t wm = ++cx->walk_depth;\n" } else { "" });
   back = (if walks { "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n" } else { "" }) + (if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" });
-  x.gen_decls += "{inner_sig};\n{sig};\n";
-  x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{mark}{enter}    {inner}({calls.join(", ")});\n{leave}{back}    loft_frame_pop(cx);\n}}\n";
+  x.gen_decls += ["{inner_sig};\n{sig};\n"];
+  x.gen_bodies += ["\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{mark}{enter}    {inner}({calls.join(", ")});\n{leave}{back}    loft_frame_pop(cx);\n}}\n"];
   name
 }
 
@@ -2821,43 +2840,6 @@ fn int_literal_fallback(b: ir::Bundle, cond: ir::Node, else_arm: ir::Node) -> bo
   }
 }
 
-// A scope-exit free, or the store lock the cleanup window may hold (`is_release_statement`):
-// a statement that yields no value, so a value block's value is the last statement before its
-// releases.
-fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
-  match loop_shape::unspan(v) {
-    NdCall { def_nr, args: _ } => {
-      name = def_name(b, def_nr);
-      name.starts_with("OpFree") || name == "OpDropFnRef" || (name.starts_with("t_") && (name.ends_with("_#drop") || name.ends_with("_OpDropAll")))
-    },
-    NdIf { cond: _, t, f } => {
-      if loop_shape::unspan(f) != NdNull {
-        return false;
-      }
-      is_free(b, t)
-    },
-    NdInsert { items } => {
-      any = false;
-      for i in items {
-        if is_free(b, i) {
-          any = true;
-          continue;
-        }
-        plain = match loop_shape::unspan(i) {
-          NdSet { var: _, inner: _ } => true,
-          NdLine { n: _ } => true,
-          _ => false,
-        };
-        if !plain {
-          return false;
-        }
-      }
-      any
-    },
-    _ => false,
-  }
-}
-
 // Does `v` yield no value: an operator declared with none (`OpClearVector`, the release a
 // vector local's scope end ends with), or a guarded run of such statements and binds
 // (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value block's
@@ -3119,7 +3101,7 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
       NdSet { var: _, inner: _ } => false,
       // The place of a release the take-over after it decides.
       NdNull => o#index + 1 >= len(ops) || !is_takeover(ops[o#index + 1]!),
-      _ => !is_free(x.b, o) && !yields_nothing(x.b, o),
+      _ => !own::is_release_statement(x.b, o) && !yields_nothing(x.b, o),
     };
     if value {
       at = o#index;
@@ -3161,7 +3143,7 @@ fn last_before(b: ir::Bundle, ops: vector<ir::Node>, end: integer, value: boolea
       NdLine { n: _ } => true,
       _ => false,
     };
-    if !marker && !(value && is_free(b, o)) {
+    if !marker && !(value && own::is_release_statement(b, o)) {
       at = o#index;
     }
   }
@@ -3182,7 +3164,7 @@ fn tail_capture(b: ir::Bundle, w: W, ops: vector<ir::Node>) -> integer {
   }
   match loop_shape::unspan(ops[ret]!) {
     NdReturn { inner } => {
-      if loop_shape::unspan(inner) != NdNull && !is_free(b, inner) {
+      if loop_shape::unspan(inner) != NdNull && !own::is_release_statement(b, inner) {
         return -1;
       }
     },
@@ -3832,6 +3814,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       // An `&` local is bound to the variable `OpCreateStack` names: it points there, and
       // every later read and write of it goes through.
       if w.links[var]! && (!w.params[var]! || link_set_repoints(x.b, w, var, inner)) {
+        if cgen_transient::refuses_link(x.b, w, inner) { return; }
         to = stack_target(x.b, w, inner);
         checked_ptr = false;
         if to == "" && cgen_types::is_link_target(shape) && ((loop_shape::unspan(inner) is NdCall) || (loop_shape::unspan(inner) is NdCallRef)) && !(w.store_links[var] ?? false) {
@@ -3977,7 +3960,8 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       };
       if whole {
         stmt(x, w, inner, ind);
-      } else {
+      } else if !(loop_shape::unspan(inner) is NdNull) {
+        // (A dropped `null` has nothing to run and no type to ask for.)
         dropped(x, w, inner, ind);
       }
     },
@@ -4006,6 +3990,17 @@ fn dropped(x: Cx, w: W, v: ir::Node, ind: integer) {
     line(w, ind, "(void) {e.code};");
   }
   flush(w, ind);
+}
+
+// Is a function of this name among the declarations written so far?
+fn declared(decls: vector<text>, name: text) -> boolean {
+  called = " {name}(";
+  for d in decls {
+    if d.contains(called) {
+      return true;
+    }
+  }
+  false
 }
 
 // `statement_count`: the body's own lines, without the blank ones and the bare braces.
@@ -4196,7 +4191,11 @@ fn empty_stub_default(b: ir::Bundle, d: ir::Definition, code: ir::Node) -> ir::N
     TyBoolean => ir::NdBoolean { b: false },
     TyCharacter => ir::NdInt { n: 0 },
     TyText { dep: _ } => ir::NdText { s: "" },
-    TyEnum { n, is_ref, dep: _ } => if is_ref { null_ref_sentinel(b) } else { ir::NdEnum { ord: 0, tp: b.data.definitions[n]!.known_type } },
+    TyEnum { n, is_ref, dep: _ } => {
+      // (A plain enum's default is a variant, `@FR-D-Enum`.)
+      ekt = b.data.definitions[n]!.known_type;
+      if is_ref { null_ref_sentinel(b) } else { ir::NdEnum { ord: b.types[ekt]?.default_tag ?? 0, tp: ekt } }
+    },
     TyReference { n: _, dep: _ } => null_ref_sentinel(b),
     TyVector { inner: _, dep: _ } => null_ref_sentinel(b),
     TyHash { n: _, names: _, dep: _ } => null_ref_sentinel(b),
@@ -4845,12 +4844,16 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // The arms' functions land only with the body that calls them: a body the writer declines is
   // written again, and its arms with it.
   if len(armed) == 2 {
-    x.gen_decls += armed[0]!;
-    x.gen_bodies += armed[1]!;
+    arm_decls = resolve_tuples(x, armed[0]!);
+    x.gen_decls += [arm_decls];
+    arm_bodies = resolve_tuples(x, armed[1]!);
+    x.gen_bodies += [arm_bodies];
   }
   if len(closed) == 2 {
-    x.gen_decls += resolve_tuples(x, closed[0]!);
-    x.gen_bodies += resolve_tuples(x, closed[1]!);
+    decls = resolve_tuples(x, closed[0]!);
+    x.gen_decls += [decls];
+    bodies = resolve_tuples(x, closed[1]!);
+    x.gen_bodies += [bodies];
   }
   if len(w.cold) > 0 {
     if cgen_cold::cold_escaped(w, out) {
@@ -4861,10 +4864,10 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
       if part.refused != "" {
         return Written { text: "", refused: part.refused };
       }
-      if !x.gen_decls.contains(" {a.name}(") {
+      if !declared(x.gen_decls, a.name) {
         sig = "static LOFT_NOINLINE LOFT_COLD void {a.name}({part.list})";
-        x.gen_decls += "{sig};\n";
-        x.gen_bodies += "\n{sig} {{\n{part.inner}}}\n";
+        x.gen_decls += ["{sig};\n"];
+        x.gen_bodies += ["\n{sig} {{\n{part.inner}}}\n"];
       }
     }
   }
@@ -4918,7 +4921,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // both forms: the parts under `#if LOFT_C_SPLIT_ABOVE > 0 && <sites> > LOFT_C_SPLIT_ABOVE`, so
   // each C compiler takes them above its own size (loft_cc.h), the whole body (out of line, as
   // its parts are) in the `#else` arm.
-  parts = cgen_split::split_body(outer, rret, "{name}__fr", rlist, rinner);
+  parts = cgen_split::split_body(outer, rret, "{name}__fr", rlist, rinner, whole: x.whole);
   // `@FR-R-CTable`: the parts' runs of releases are written as data.
   if parts != "" {
     parts = cgen_reltable::tables("{name}__fr", parts);

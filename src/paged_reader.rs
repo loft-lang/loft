@@ -526,29 +526,28 @@ impl PageProvider for PageSource {
 /// and neither is a mismatched one.
 #[must_use]
 ///
-/// The second answer says the sidecar predates version 3, so a record holding one NUL byte
-/// is the null text ([`PagedReader::legacy_nul`], `schema_sidecar::nul_is_null`).
+/// The second answer is the sidecar's text, empty when there is none.
 pub fn check_sidecar(
     spec: &str,
     current: &crate::schema_sidecar::LayoutIdentity,
     release: &crate::database::Release,
-) -> (crate::schema_sidecar::SchemaVerdict, bool) {
+) -> (crate::schema_sidecar::SchemaVerdict, String) {
     use crate::schema_sidecar::SchemaVerdict;
     if spec.starts_with("http://") || spec.starts_with("https://") {
         note_plain_http(spec);
         match crate::net::fetch_text(&format!("{spec}.dschema")) {
             Ok(text) => (
                 crate::schema_sidecar::verdict_for_sidecar_text(&text, current, release),
-                crate::schema_sidecar::nul_is_null(&text),
+                text,
             ),
-            Err(None) => (SchemaVerdict::Bare, false),
+            Err(None) => (SchemaVerdict::Bare, String::new()),
             // The request failed, so nothing is known about the sidecar: refused, naming
             // why, never read as "there is none".
             Err(Some(why)) => (
                 SchemaVerdict::Refused(format!(
                     "its layout sidecar (`.dschema`) could not be fetched: {why}"
                 )),
-                false,
+                String::new(),
             ),
         }
     } else {
@@ -556,7 +555,7 @@ pub fn check_sidecar(
         (
             crate::schema_sidecar::check_beside(path, current, release)
                 .unwrap_or(SchemaVerdict::Unreadable),
-            crate::schema_sidecar::nul_is_null_beside(path),
+            crate::schema_sidecar::text_beside(path),
         )
     }
 }
@@ -573,6 +572,11 @@ pub struct PagedReader<P: PageProvider> {
     /// The image predates sidecar version 3: a text record holding one NUL byte is the null
     /// text (`@FR-L-Null-Text`).  Set by the layout gate.
     pub legacy_nul: bool,
+    /// Where the image holds a null this program's types have no room for
+    /// (`@FR-L-Upgrade-Null`).  Set by the layout gate.
+    pub(crate) lost_nulls: Option<std::rc::Rc<crate::database::LostNulls>>,
+    /// The words the entry now copied has taken so far ([`PagedReader::take`]).
+    taken: u64,
     provider: P,
     page_size: usize,
     /// `page_idx -> page bytes` (always `page_size` long; the last page is
@@ -600,7 +604,23 @@ pub struct PagedReader<P: PageProvider> {
     page_ops: u64,
 }
 
+/// What the layout gate found out about an image it admits, which its reader is told
+/// ([`PagedReader::told`]).
+pub(crate) struct ImageFacts {
+    pub(crate) trie_v1: bool,
+    pub(crate) legacy_nul: bool,
+    pub(crate) lost_nulls: Option<crate::database::LostNulls>,
+}
+
 impl<P: PageProvider> PagedReader<P> {
+    /// This reader, told the `facts` of its image.
+    pub(crate) fn told(mut self, facts: ImageFacts) -> Self {
+        self.trie_v1 = facts.trie_v1;
+        self.legacy_nul = facts.legacy_nul;
+        self.lost_nulls = facts.lost_nulls.map(std::rc::Rc::new);
+        self
+    }
+
     /// A reader with the default 64 KiB page and a 64-page (4 MiB) cache.
     pub fn new(provider: P) -> Self {
         // loft#729 — the page size and the cache are separately settable so the
@@ -653,6 +673,8 @@ impl<P: PageProvider> PagedReader<P> {
         Self {
             trie_v1: false,
             legacy_nul: false,
+            lost_nulls: None,
+            taken: 0,
             provider,
             page_size: page_size.max(1),
             pages: std::collections::HashMap::new(),
@@ -1041,6 +1063,18 @@ impl<P: PageProvider> PagedReader<P> {
     pub fn extent_of(&self, rec: u32, size: i32) -> Option<u32> {
         let end = (u64::from(rec) + u64::from(size.unsigned_abs())) * 8;
         (rec != 0 && size > 0 && end <= self.size()).then_some(size.unsigned_abs())
+    }
+
+    /// An entry's copy starts: nothing of it is taken yet.
+    pub fn begin_entry(&mut self) {
+        self.taken = 0;
+    }
+
+    /// `@FR-S-Paged` — whether the entry now copied may take `words` more.  Each record has one
+    /// holder (`@FR-S-Sound`), so an entry is never larger than the image it lies in.
+    pub fn take(&mut self, words: u32) -> bool {
+        self.taken += u64::from(words);
+        self.taken * 8 <= self.size()
     }
 
     /// The record's size word and the word beside it (a string's or a vector's length), read

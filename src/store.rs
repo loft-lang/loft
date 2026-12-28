@@ -250,6 +250,19 @@ pub const RECORD_PAYLOAD: u32 = 8;
 /// Maximum store size in words; offsets are stored as `i32` so this is the limit.
 pub const MAX_STORE_WORDS: u32 = i32::MAX as u32;
 
+/// The words a store of `size` words grows to when it is asked for `to_size`: 7/3 of what it has
+/// or the request, whichever is more, and never past [`MAX_STORE_WORDS`].  None where the bytes
+/// of that many words pass `most_bytes`, the largest block the target can address — on a 32-bit
+/// target (wasm32, Tanmatsu) far below the word limit.  `loft_growth_step` (`loft_store.h`) is
+/// the same step.
+#[must_use]
+pub fn growth_step(size: u32, to_size: u32, most_bytes: u64) -> Option<u32> {
+    // (Saturating: 7 times a very large store passes a `u32`.)
+    let step = size.saturating_mul(7) / 3;
+    let words = to_size.max(step).min(MAX_STORE_WORDS);
+    (u64::from(words) * 8 <= most_bytes).then_some(words)
+}
+
 /// Minimum free-block size (words) to register in the LLRB free-space tree.
 /// A node needs 4 (left) + 4 (right) + 1 (color) bytes after the 4-byte header = 13 bytes.
 /// Two 8-byte words (16 bytes) comfortably hold these fields.
@@ -3218,19 +3231,11 @@ impl Store {
             MAX_STORE_WORDS,
             u64::from(MAX_STORE_WORDS) * 8
         );
-        // saturating_mul prevents u32 overflow when the store is very large; the step never
-        // passes the word limit the request itself was held to.
-        let inc = self.size.saturating_mul(7) / 3;
-        let size = to_size.max(inc).min(MAX_STORE_WORDS);
-        // Where an address is 32 bits (wasm32, Tanmatsu), the bytes of a store this size do not
-        // fit one: refused before any `size as usize * 8` below can wrap to a smaller block than
-        // `size` claims (`loft_resize_store` refuses it the same way).
-        assert!(
-            (size as usize)
-                .checked_mul(8)
-                .is_some_and(|b| isize::try_from(b).is_ok()),
-            "store offset overflow: {size} words do not fit this target's address space"
-        );
+        // Refused before any `size as usize * 8` below can wrap to a smaller block than `size`
+        // claims.
+        let size = growth_step(self.size, to_size, isize::MAX as u64).unwrap_or_else(|| {
+            panic!("store offset overflow: {to_size} words do not fit this target's address space")
+        });
         #[cfg(feature = "mmap")]
         if let Some(f) = &mut self.file {
             f.resize(size as usize * 8).expect("Resize");
@@ -6051,24 +6056,74 @@ impl Store {
         res
     }
 
-    #[inline]
-    pub fn append_str(&mut self, record: u32, val: &str) -> u32 {
+    /// `OpSetTextAppend` (`@FR-H-TextAppend`) — write `val` behind the text the slot at
+    /// `(rec, fld)` holds.  The bytes already there are never written, so a view of them stays
+    /// right.  A block without room is left for one with room for twice the text, so building a
+    /// text of n bytes copies O(n) of them; the old block is given back where `release` says that
+    /// no view of it is live.  Null on either side leaves the slot null.
+    pub fn append_str(&mut self, rec: u32, fld: u32, val: &str, release: bool) {
+        if self.is_locked() {
+            // Reported or discarded, as every text write is.
+            self.refill_str(rec, fld, val);
+            return;
+        }
+        if self.text_is_null(rec, fld) {
+            return;
+        }
+        if release && crate::text_null::is_null(val) {
+            self.refill_str(rec, fld, val);
+            return;
+        }
+        if crate::text_null::is_null(val) {
+            self.set_u32_raw(rec, fld, 0);
+            return;
+        }
+        if val.is_empty() {
+            return;
+        }
+        let old = self.get_u32_raw(rec, fld);
+        let len = self.get_u32_raw(old, 4) as usize;
+        let need = len + val.len();
+        let words = self.read::<i32>(old, 0);
+        let mut at = old;
+        if words <= 0 || need + 8 > words as usize * 8 {
+            if self.holds_bytes(val.as_ptr(), val.len()) {
+                let moved_out = val.to_owned();
+                self.append_str(rec, fld, &moved_out, release);
+                return;
+            }
+            let room = ((need * 2 + 15) / 8) as u32;
+            at = if release {
+                self.resize(old, room)
+            } else {
+                let new = self.claim(room);
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        self.ptr.offset(old as isize * 8 + 8),
+                        self.ptr.offset(new as isize * 8 + 8),
+                        len,
+                    );
+                }
+                new
+            };
+            if at != old {
+                self.set_u32_raw(rec, fld, at);
+            }
+        }
         #[cfg(feature = "op-census")]
         crate::op_census::moved(
             self.tap.as_deref(),
             crate::op_census::Moved::Text,
             val.len(),
         );
-        let prev = self.get_u32_raw(record, 4);
-        let result = self.resize(record, (prev as usize + val.len()).div_ceil(8) as u32);
         unsafe {
             std::ptr::copy_nonoverlapping(
                 val.as_ptr(),
-                self.ptr.offset(result as isize * 8 + 8 + prev as isize),
+                self.ptr.offset(at as isize * 8 + 8 + len as isize),
                 val.len(),
             );
         }
-        result
+        self.set_u32_raw(at, 4, need as u32);
     }
 
     #[inline]

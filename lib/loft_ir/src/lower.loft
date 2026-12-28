@@ -15,6 +15,7 @@
 // own operator, so its overflow and null are the language's by definition.  What the
 // interpreter does not carry yet is refused by name, never guessed.
 use ir;
+use type_names;
 use types;
 use show;
 use own;
@@ -24,6 +25,7 @@ use eq;
 use ret_adopt;
 use char_walk;
 use crt;
+use ptypes;
 
 // What kind of value a node, a variable or a result is, and so which stack holds it.
 pub enum Kind {
@@ -110,6 +112,8 @@ pub enum Code {
   GetText,
   SetText,
   RefillText,
+  // `a` the field, `b` 1 where the block the text outgrows is released.
+  AppendFieldText,
   RefIsNull,
   RefBool,
   Bind,
@@ -883,6 +887,7 @@ fn effect(code: Code, b: integer) -> integer {
     SetInt => -2,
     SetText => -2,
     RefillText => -2,
+    AppendFieldText => -2,
     RefIsNull => 0,
     RefBool => 0,
     Bind => -1,
@@ -1532,6 +1537,10 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     } else {
       emit(l, GetText, KText, fld, 0);
     }
+  } else if name == "OpSetTextAppend" {
+    value(l, b, args[0]!, KRef);
+    value(l, b, args[2]!, KText);
+    emit(l, AppendFieldText, KText, literal(l, args[1]!), match args[3]! { NdBoolean { b: rel } if rel => 1, _ => 0 });
   } else if name == "OpSetInt" || name == "OpSetText" || name == "OpSetTextReplace" {
     value(l, b, args[0]!, KRef);
     fld = literal(l, args[1]!);
@@ -2357,7 +2366,9 @@ fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &
       }
       if earlier {
         seen += [d];
-        out += "#{d}";
+        de = b.data.definitions[d]!;
+        owner = if de.def_type == 4 && de.parent >= 0 { "{b.data.definitions[de.parent]!.name}::" } else { "" };
+        out += "#{owner}{type_names::declared_identity(b, d) ?? dnm}";
       }
       return;
     }
@@ -2377,7 +2388,7 @@ fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &
 }
 
 pub fn wrapper_name_of(b: ir::Bundle, inner: ir::TypeT) -> text? {
-  key = type_key(b, inner);
+  key = type_names::type_key(b, inner);
   if key == null {
     return null;
   }
@@ -2407,110 +2418,27 @@ pub fn main_vector_of(b: ir::Bundle, ts: vector<ir::TypeT>) -> integer? {
   null
 }
 
-// `Type::name`: the type as the definition table keys it (`render` with `source` false), or
-// null for a keyed collection, whose key spells its key list as a Rust value.
-pub fn type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
-  match t {
-    TyOptional { inner } => {
-      k = type_key(b, inner);
-      if k == null { null } else { "{k}?" }
-    }
-    TyRewritten { inner } => type_key(b, inner),
-    TyRefVar { inner } => {
-      k = type_key(b, inner);
-      if k == null { null } else { "&{k}" }
-    }
-    TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.name,
-    TyReference { n, dep: _ } => b.data.definitions[n]?.name,
-    TyText { dep: _ } => "text",
-    TyVector { inner, dep: _ } => if inner is TyUnknown {
-      "vector"
-    } else {
-      k = type_key(b, inner);
-      if k == null { null } else { "vector<{k}>" }
-    },
-    TyInteger { spec } => integer_key(spec),
-    TyBoolean => "boolean",
-    TyFloat => "float",
-    TySingle => "single",
-    TyCharacter => "character",
-    TyKeys => "keys",
-    TyIterator { step, inner: _ } => {
-      k = type_key(b, step);
-      if k == null { null } else { "iterator<{k}>" }
-    }
-    TyTuple { elems } => {
-      r = "";
-      for e in elems {
-        k = type_key(b, e);
-        if k == null {
-          return null;
-        }
-        r += if e#index > 0 { ", {k}" } else { k! };
-      }
-      "({r})"
-    }
-    _ => null,
+// `variants::par_packed_type` (`@FR-C-Adopt`, loft#3048): the type of record the rows of a `par`
+// queue over worker `d` are packed as, for each worker copies every result it made into ONE store
+// of its own and hands that over, so the rows of a loop are not bounded by the numbers of the store
+// table.  -1 where the queue does not own the results, and where a result can hold a stored
+// reference: the store that names must come over too.  A vector's is the record its store's root
+// is, `main_vector<T>`.
+pub fn par_packed_type(b: ir::Bundle, d: integer) -> integer {
+  if !binds::worker_answers_its_own(b, d) || env_variable("LOFT_NO_PAR_PACK") != null {
+    return -1;
   }
-}
-
-// `@FR-G-Key`, `Data::tuple_key`: the name a tuple shape's record is registered under.  A member that names a
-// library's record or enum (itself, behind `?` or `&`, or as a vector's element) spells it
-// `lib::Name`, so two libraries' types of one name give two records; every other member keeps
-// its key name (loft#2933).  Null where a member has no key name.
-pub fn tuple_key(b: ir::Bundle, elems: vector<ir::TypeT>) -> text? {
-  names: vector<text> = [];
-  for e in elems {
-    k = tuple_member_key(b, e);
-    if k == null {
-      return null;
-    }
-    names += [k!];
+  ret = b.data.definitions[d]!.returned;
+  kt = match binds::base(ret[0] ?? ir::TyVoid) {
+    TyReference { n, dep: _ } => b.data.definitions[n]!.known_type,
+    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]!.known_type } else { -1 },
+    TyVector { inner: _, dep: _ } => main_vector_of(b, ret) ?? -1,
+    _ => -1,
+  };
+  if kt < 0 || kt >= len(b.types) || types::enum_parent_size(b.types, kt) <= 0 || ptypes::reaches_reference(b.types, kt, []) {
+    return -1;
   }
-  "__tuple<{names.join(",")}>"
-}
-
-fn tuple_member_key(b: ir::Bundle, t: ir::TypeT) -> text? {
-  match t {
-    TyOptional { inner } => {
-      k = tuple_member_key(b, inner);
-      if k == null { null } else { "{k}?" }
-    }
-    TyRewritten { inner } => tuple_member_key(b, inner),
-    TyRefVar { inner } => {
-      k = tuple_member_key(b, inner);
-      if k == null { null } else { "&{k}" }
-    }
-    TyVector { inner, dep: _ } => if inner is TyUnknown {
-      type_key(b, t)
-    } else {
-      k = tuple_member_key(b, inner);
-      if k == null { null } else { "vector<{k}>" }
-    },
-    TyEnum { n, is_ref: _, dep: _ } => declared_identity(b, n),
-    TyReference { n, dep: _ } => declared_identity(b, n),
-    _ => type_key(b, t),
-  }
-}
-
-// `Data::declared_identity` for a tuple member: a library's type by `lib::Name`; a type of the
-// standard library or the program, an instance (`<`) or a placeholder by its key name.
-fn declared_identity(b: ir::Bundle, n: integer) -> text? {
-  d = b.data.definitions[n];
-  if d == null {
-    return null;
-  }
-  df = d!;
-  if binds::is_type_var_placeholder(b, n) || df.source == 0 || df.source == 1 || df.name.contains("<") || df.name.contains("#") {
-    return df.name;
-  }
-  label = "#{df.source}";
-  for u in b.data.source_labels {
-    if u.source == df.source {
-      label = u.name;
-    }
-  }
-  "{label}::{df.name}"
+  kt
 }
 
 // `Cx::root_type`: the store type a value of type `t` is minted as — a record's or struct enum's
@@ -2544,18 +2472,6 @@ fn scalar_element(b: ir::Bundle, tp: integer) -> boolean {
     // A plain enum, one byte with no record (`@FR-Slice-Value`): no value names a record.
     PtEnum { values } => len([for pv in values if pv.nr != 65535 { 1 }]) == 0,
     _ => false,
-  }
-}
-
-// `IntegerSpec::source_name`, else `integer(min, max)`: the plain and the wide template are
-// `integer`, the `0..256` range `byte`.
-fn integer_key(s: ir::IntegerSpec) -> text {
-  if s.min == -2147483647 && (s.max == 2147483647 || s.max == 4294967295) {
-    "integer"
-  } else if s.min == 0 && s.max == 256 {
-    "byte"
-  } else {
-    "integer({s.min}, {s.max})"
   }
 }
 
@@ -2827,13 +2743,14 @@ fn walk_step(l: Lowering, b: ir::Bundle, c: integer) -> boolean {
   }
   mark(b, l.def_nr, c, true);
   emit(l, TextWalkStep, KInt, slot_of(l, c), len(l.walk_slots));
-  l.walk_slots += [WalkSlots {
+  walked = WalkSlots {
     index: slot_of(l, w!.index),
     next: slot_of(l, w!.next),
     src: slot_of(l, w!.src),
     src_arg: (l.var_access[w!.src] ?? 0) == 1,
     c_access: access_of(l, c),
-  }];
+  };
+  l.walk_slots += [walked];
   true
 }
 
@@ -2884,9 +2801,9 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // B1 — the facts (`re_bind`), each once.
   s1 = binds::s1_substituted(b, var, x);
   reads_v = binds::reads_var(x, var);
-  own = own::ownership_of(b, l.own_ops, l.def_nr, x);
+  own = own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs);
   rhs_base = own::base_of(own);
-  rhs_may_alias_v = binds::rhs_may_alias_v(b, l.own_ops, l.def_nr, f, var, x);
+  rhs_may_alias_v = binds::rhs_may_alias_v(b, l.own_ops, l.defs, l.def_nr, f, var, x);
   entry_w = binds::entry_witness(f, var);
   owned_ref = binds::owned_ref(b, l.own_ops, l.def_nr, f, var, x);
   // An ARGUMENT frees what it displaces only with an entry witness (`@FR-O-Buffer`): a rebound
@@ -2922,10 +2839,20 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // The S1 join (`@FR-O-Move`): a call handed `v` itself as its buffer whose answer may be an
   // argument's store joins on that argument, its stashed free after.
   s1_join = s1 && stash && (u is NdCall) && callee != null;
+  captured_call = !owned_ref && !witnessed && !buffer_kept && !s1 && !reads_v && !rhs_is_new_record
+    && binds::captured_call_bind(b, l.defs, f, var, x);
   if (owned_ref || buffer_kept) && (!s1 || s1_join)
       && (!stash || s1_join || (!reads_v && is_call && callee != null))
       && !(u is NdVar) && !v.view_elided && jb != null && jb! != var && join_rec != null {
     arm = "R1";
+  } else if !owned_ref && !witnessed && !buffer_kept && binds::captured_whole_copy(b, f, var, x) >= 0 {
+    arm = "R2c";
+  } else if captured_call {
+    if jb != null && jb! != var && join_rec != null {
+      arm = "R1";
+    } else if !binds::return_adopts_fresh_store(binds::def(b, callee!)) && !binds::adopts_minted_at_bind(b, l.own_ops, f, var, x) {
+      arm = "R2b";
+    }
   } else if (owned_ref || witnessed || buffer_kept) && !s1 {
     cd = binds::def(b, callee ?? l.def_nr);
     fresh = copies_into_fresh(rb);
@@ -2938,7 +2865,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       arm = "R2a";
     } else if hd != null
         && (!v.argument || (binds::is_promoted_return_buffer(b, l.def_nr, f, var) && (!reads_v || fresh)))
-        && is_call && callee != null && binds::is_loft_defined(cd)
+        && is_call && callee != null && binds::loft_defined(b, callee!)
         && !binds::return_adopts_fresh_store(cd)
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == 65535 && stash) && rhs_may_alias_v)
@@ -2949,7 +2876,8 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       arm = "R2c";
     } else if owned_ref && hd != null
         && (!reads_v || (stash && !binds::reads_var_unless_exiting(x, var)))
-        && !rhs_is_new_record && binds::is_copyable_projection(b, x) {
+        && !rhs_is_new_record && binds::is_copyable_projection(b, x)
+        && !binds::hands_up_the_callers_place(b, l.def_nr, f, var, x) {
       arm = "R2d";
     } else if owned_ref && stash && reads_v && !rhs_is_new_record && hd != null
         && binds::answers_a_view_to_copy(b, l.own_ops, l.def_nr, f, x) {
@@ -2982,7 +2910,9 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   } else if pre {
     emit(l, Load, KRef, slot, 0);
     // `displaced_witness_enabled` (default on): the projection's container, else the buffer.
-    witness = binds::projection_container_var(b, x) ?? buffer_w;
+    dw_env = env_variable("LOFT_NO_DISPLACED_WITNESS") ?? "";
+    proj_w = if dw_env == "" || dw_env == "0" { binds::projection_container_var(b, x) } else { null };
+    witness = proj_w ?? buffer_w;
     if witness != null && env_variable("LOFT_NO_SOLE_WITNESS") == null
       && binds::sole_witness(b, l.def_nr, f, var, x, witness!) {
       witness = null;
@@ -3003,7 +2933,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     // A join: bound or copied by the store it comes back in.  A stashed rebind still names its
     // old store, which the copy arm would refill: reset first, the stash keeps it for its free.
     note(l, "R1");
-    if stash {
+    if stash || captured_call {
       init_ref(l, slot);
     }
     value(l, b, x, KRef);
@@ -3172,7 +3102,7 @@ fn trace_var(f: ir::Function, v: integer?) -> text {
 // after a space; empty for a value that is no such call.
 fn trace_call_facts(l: Lowering, b: ir::Bundle, f: ir::Function, var: integer, x: ir::Node) -> text {
   c = binds::callee_of(b, l.defs, x);
-  if c == null || !binds::is_loft_defined(binds::def(b, c!)) {
+  if c == null || !binds::loft_defined(b, c!) {
     return "";
   }
   " callee={binds::def(b, c!).name} adopt={flag(binds::adopts_minted_at_bind(b, l.own_ops, f, var, x))}"
@@ -3265,7 +3195,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       return;
     }
   }
-  if hd != null && binds::has_no_deps(t) && binds::owner_witness(f, var) == null && binds::is_copyable_projection(b, x) {
+  if hd != null && binds::first_bind_copies_projection(b, f, var, x) {
     note_first(l, b, f, var, x, "", "F4");
     elem_copy(l, b, var, x, hd!, binds::value_can_exit(x));
     return;
@@ -3289,8 +3219,8 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   shape = binds::first_bind_shape(t);
   sd2 = own::heap_def_nr_bare(shape);
   callee = binds::callee_of(b, l.defs, x);
-  if sd2 != null && callee != null && binds::is_loft_defined(binds::def(b, callee!)) {
-    jb = own::named_join_base(own::ownership_of(b, l.own_ops, l.def_nr, x));
+  if sd2 != null && callee != null && binds::loft_defined(b, callee!) {
+    jb = own::named_join_base(own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs));
     if binds::join_record(shape) != null && !v.view_elided && jb != null {
       note_first(l, b, f, var, x, "base={trace_var(f, jb)}", "F9a");
       value(l, b, x, KRef);
@@ -3377,6 +3307,11 @@ fn push_join_witness(l: Lowering, b: ir::Bundle, base: integer) -> vector<intege
   if m != null && len(m!) > 0 {
     value(l, b, ir::NdTupleGet { var: base, idx: m![0]! }, KRef);
     return m![1..];
+  }
+  // A `&` link's slot names a stack cell: the record it links is the witness (@FR-C-Ref).
+  if binds::base(binds::tp(fn_of(b, l.def_nr), base)) is TyRefVar {
+    value(l, b, ir::NdVar { n: base }, KRef);
+    return [];
   }
   emit(l, Load, KRef, slot_of(l, base), 0);
   []
@@ -3660,7 +3595,7 @@ fn plain_set(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     // the place held: kept by value before the write, released after it unless the place
     // still names it (`amp_owned_writeback`) — a self-reading value keeps the
     // old store live while it is built.
-    displaces = inner == KRef && own::ownership_of(b, l.own_ops, l.def_nr, x) is Owned;
+    displaces = inner == KRef && own::ownership_of_with(b, l.own_ops, l.def_nr, x, l.defs) is Owned;
     if displaces {
       emit(l, Load, KRef, slot_of(l, var), 0);
       emit(l, Deref, KRef, 0, 0);
@@ -3849,54 +3784,6 @@ fn call(l: Lowering, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) {
   }
 }
 
-// `is_release_statement` — does `n` release something: a free, a drop cascade,
-// the guarded release `if <holds> <release> else null`, or a release with its reset
-// (`{ OpFreeRef(w); w = OpNullRefSentinel() }`, an owner witness's)?  The one reading the C and
-// rustc writers and the store records share of which statement of a block is no value.  Every
-// spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
-// contract is stated over this notion.
-pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
-  at = unspan(n);
-  // The guarded release's arm, followed as a loop: a tail call on a part of `unspan(n)` stays a
-  // call.
-  #ends "each round steps into the if's then-branch; the IR is a finite tree, and any other node breaks"
-  while true {
-    match at {
-      NdIf { cond: _, t, f } => {
-        if !(unspan(f) is NdNull) {
-          return false;
-        }
-        at = unspan(t);
-      },
-      _ => { break; }
-    }
-  }
-  match at {
-    NdCall { def_nr, args: _ } => {
-      if def_nr < 0 || def_nr >= len(b.data.definitions) {
-        return false;
-      }
-      name = b.data.definitions[def_nr]!.name;
-      name.starts_with("OpFree")
-        || name == "OpDropFnRef"
-        || (name.starts_with("t_") && (name.ends_with("_#drop") || name.ends_with("_OpDropAll")))
-        || name == "n_set_store_lock"
-    },
-    NdInsert { items } => {
-      any = false;
-      for i in items {
-        if is_free(b, i) {
-          any = true;
-        } else if !(unspan(i) is NdSet) && !(unspan(i) is NdLine) {
-          return false;
-        }
-      }
-      any
-    },
-    _ => false
-  }
-}
-
 // The position of the last operator of `ops` that is not a line, or -1.
 fn last_non_line(ops: vector<ir::Node>) -> integer {
   at = len(ops) - 1;
@@ -3921,7 +3808,7 @@ fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
   }
   match unspan(ops[ret]!) {
     NdReturn { inner } => {
-      if !(unspan(inner) is NdNull) && !is_free(b, inner) {
+      if !(unspan(inner) is NdNull) && !own::is_release_statement(b, inner) {
         return null;
       }
     }
@@ -3929,7 +3816,7 @@ fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
   }
   at = ret - 1;
   #decreases at
-  while at >= 0 && (unspan(ops[at]!) is NdLine || is_free(b, ops[at]!)) {
+  while at >= 0 && (unspan(ops[at]!) is NdLine || own::is_release_statement(b, ops[at]!)) {
     at -= 1;
   }
   if at < 0 || stack_of(kind_of(l, b, ops[at]!)) != stack_of(l.result) {
@@ -3964,7 +3851,7 @@ fn block_value(l: Lowering, b: ir::Bundle, whole: ir::Block) {
   at = len(blk.operators) - 1;
   while at >= 0 {
     o = unspan(blk.operators[at]!);
-    if !(o is NdLine) && !(o is NdSet) && !is_free(b, o) {
+    if !(o is NdLine) && !(o is NdSet) && !own::is_release_statement(b, o) {
       break;
     }
     at -= 1;
@@ -4627,7 +4514,8 @@ fn lower_walk(b: ir::Bundle, def_nr: integer, d: ir::Definition) -> Lowering {
     l.var_slot += [-1];
     l.var_access += [linked ?? access_for(v.type_def[0] ?? ir::TypeT.TyVoid)];
     l.var_inner += [named_kind(v.type_def[0] ?? ir::TypeT.TyVoid)];
-    l.var_shape += [if l.var_kind[v#index] == KTuple { shape_of(l, v.type_def[0] ?? ir::TypeT.TyVoid, !v.argument) } else { -1 }];
+    shape = if l.var_kind[v#index] == KTuple { shape_of(l, v.type_def[0] ?? ir::TypeT.TyVoid, !v.argument) } else { -1 };
+    l.var_shape += [shape];
     l.owned_reassigned += [false];
     shown = "{v.type_def[0] ?? ir::TypeT.TyVoid}";
     l.var_type += [shown.split(' ')[0] ?? shown];

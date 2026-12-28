@@ -379,23 +379,38 @@ pub fn mentions(n: ir::Node, v: integer) -> boolean {
   if !(n is NdSpan) && names_var(n, v) {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if mentions(c, v) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if mentions(sub, v) { return true; } },
+    NdCall { args: kids } => for kid in kids { if mentions(kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if mentions(kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if mentions(kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if mentions(kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if mentions(kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if mentions(kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if mentions(kid, v) { return true; } },
+    NdSet { inner: sub } => { if mentions(sub, v) { return true; } },
+    NdReturn { inner: sub } => { if mentions(sub, v) { return true; } },
+    NdDrop { inner: sub } => { if mentions(sub, v) { return true; } },
+    NdYield { inner: sub } => { if mentions(sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if mentions(sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if mentions(when, v) { return true; } if mentions(yes, v) { return true; } if mentions(no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if mentions(made, v) { return true; } if mentions(walked, v) { return true; } if mentions(start, v) { return true; } },
+    _ => {}
   }
   false
 }
 
 pub fn is_var(n: ir::Node, v: integer) -> boolean {
-  match scope_fn::unspan(n) {
+  match n {
+    NdSpan { inner } => is_var(inner, v),
     NdVar { n: x } => x == v,
     _ => false
   }
 }
 
 pub fn var_of(n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
+  match n {
+    NdSpan { inner } => var_of(inner),
     NdVar { n: x } => x,
     _ => -1
   }
@@ -843,7 +858,7 @@ pub fn is_buffer_guard(n: ir::Node, buf: integer, ops: Ops) -> boolean {
     NdIf { cond, t, f } => {
       c = scope_fn::unspan(cond);
       th = scope_fn::unspan(t);
-      call_of(c, ops.distinct_store) && len(args(c)) > 0 && is_var(args(c)[0]!, buf) && call_of(th, ops.free_if_distinct) && len(args(th)) > 0 && is_var(args(th)[0]!, buf) && scope_fn::unspan(f) is NdNull
+      call_of(c, ops.distinct_store) && len(args(c)) > 0 && is_var(args(c)[0]!, buf) && call_of(th, ops.free_if_distinct) && len(args(th)) > 0 && is_var(args(th)[0]!, buf) && scope_fn::is_null(f)
     },
     _ => false
   }
@@ -869,7 +884,7 @@ pub fn place_copy(n: ir::Node, ops: Ops) -> vector<integer> {
       if x < 0 || p < 0 {
         return [];
       }
-      if scope_fn::unspan(f) is NdNull && var_of(ca[0]!) == x && var_of(ca[1]!) == p { [x, p] } else { [] }
+      if scope_fn::is_null(f) && var_of(ca[0]!) == x && var_of(ca[1]!) == p { [x, p] } else { [] }
     },
     _ => []
   }
@@ -898,7 +913,7 @@ pub fn exit_value(b: ir::Bundle, n: ir::Node, buf: integer, l: Layout, ops: Ops,
         return l.presence;
       }
       at = buf_at(ops, def_nr, len(a));
-      if at < len(a) && scope_fn::unspan(a[at]!) is NdVar && non_buf_ok(ops, def_nr, a, buf) {
+      if at < len(a) && scope_fn::is_var(a[at]!) && non_buf_ok(ops, def_nr, a, buf) {
         sh.tail_calls += [def_nr];
         for x in a {
           if x#index != at && !body_shape(b, x, buf, l, ops, false, sh) {
@@ -996,7 +1011,7 @@ pub fn body_shape(b: ir::Bundle, n: ir::Node, buf: integer, l: Layout, ops: Ops,
         NdCall { def_nr: g, args: a } => {
           at = buf_at(ops, g, len(a));
           bv = if at < len(a) { var_of(a[at]!) } else { -1 };
-          if bv >= 0 && scope_fn::unspan(a[at]!) is NdVar && (bv == buf || lv == buf) {
+          if bv >= 0 && scope_fn::is_var(a[at]!) && (bv == buf || lv == buf) {
             add(sh.bound, lv);
             for x in a {
               if x#index != at && (mentions(x, buf) || !body_shape(b, x, buf, l, ops, false, sh)) {

@@ -248,6 +248,13 @@ pub struct PsClosure {
 // field, the shapes the enclosing tag-tested arms computed (each value and the local holding its
 // shape), how deep in walk closures the writer is, the statement being written as itself, and
 // the closures written so far.
+pub struct PsIndexedWalk {
+  vv: integer,
+  at: integer,
+  vtp: integer,
+  cname: text,
+}
+
 pub struct PsBody {
   mode: integer,
   d: integer,
@@ -255,6 +262,7 @@ pub struct PsBody {
   vtp: integer,
   shape_x: vector<ir::Node>,
   shape_s: vector<text>,
+  indexed_walks: vector<PsIndexedWalk>,
   walk: integer,
   bypass: boolean,
   closures: vector<PsClosure>,
@@ -266,7 +274,7 @@ pub const PS_WALK = 2;
 pub const PS_CONSUMER = 3;
 
 pub fn no_ps() -> PsBody {
-  PsBody { mode: PS_NONE, d: -1, off: 0, vtp: 0, shape_x: [], shape_s: [], walk: 0, bypass: false, closures: [] }
+  PsBody { mode: PS_NONE, d: -1, off: 0, vtp: 0, shape_x: [], shape_s: [], indexed_walks: [], walk: 0, bypass: false, closures: [] }
 }
 
 // One function's writer (`FnWriter`): what it has written and where a fault reports.
@@ -967,9 +975,15 @@ pub fn name_tuples(x: Cx, given: text) -> text {
     return code;
   }
   codes: vector<text> = [for t in x.tuples { tuple_code(x, t) }];
+  [for l in code.split('\n') { if l.find("loft_tup") == null { l } else { name_tuples_line(l, codes) } }].join("\n")
+}
+
+// `name_tuples`, over one line: a name never spans two.
+fn name_tuples_line(line: text, codes: vector<text>) -> text {
+  n = len(codes);
   out = "";
-  rest = code;
-  for _ in 0..code.size() {
+  rest = line;
+  for _ in 0..line.size() {
     at = rest.find("loft_tup") ?? break;
     out += rest[0..at + 8];
     rest = rest[at + 8..rest.size()];

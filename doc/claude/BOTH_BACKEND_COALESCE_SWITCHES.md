@@ -19,9 +19,11 @@ operand it chose — so the destination shared that operand's store (a record on
 vector and a call-first chain on both).  Either grouping answers the same operand in the same
 order, so no program's value moves with it.  **`LOFT_COALESCE_LEFT_ASSOC=1`** parses the old form
 and is the first bisect step for a wrong value, a leak or a double release out of a chain of three
-or more operands.  A chain the AUTHOR parenthesised still hands the parser a hoisted subject, and
-is right-associated in the SCOPES pass instead (**`LOFT_NO_COALESCE_REASSOC=1`** keeps loft#1591's
-destination gate, the bisect step for that spelling).  A hoist that holds a whole LOCAL rather
+or more operands.  A chain the AUTHOR parenthesised with a default after it is
+read without its brackets (`Parser::open_coalesce_group`), so it is the same chain; the same switch
+keeps them.  One with a `return`, `break` or `continue` in it keeps its brackets, and any other
+chain that hands the parser a hoisted subject is right-associated in the SCOPES pass
+(**`LOFT_NO_COALESCE_REASSOC=1`** keeps the destination gate (`@FR-G-Assoc`), the bisect step for that).  A hoist that holds a whole LOCAL rather
 than a projection — `(e as B?) ?? d`, `(if c { s } else { null }) ?? d` — is read by the arm lift
 as that local, so the destination copies it as `(B-Copy)` says
 (`loft-suite/rules/binding/B-Copy/1752-a-coalesce-over-a-whole-local-copies.loft`); a projection subject
@@ -50,6 +52,10 @@ identity test `OpDistinctStore(__own_x, x)` at a witnessed local's rebind to nul
 of itself (`cur = cur.next`: by default a null test decides), of a declared parameter
 (`s = c[5]`) and of a local no value of `x` flows into (`x = o.f`; both by default a plain
 release) — `scopes/scan_set.rs`.
+**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement, or before the release of
+an operand's temporary (`(f(mk()) ?? d).r`), as no choice (`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
+the list it came from after `e` is written, and its store is released twice
+(`loft-suite/rules/heap/H-FreeTwice/a-part-of-a-defaulted-list-outlives-the-list.loft`).
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
 only views the chain's temp and releases nothing, so `r = f() ?? S { .. }` in a block or a loop
 body runs the literal's hook nowhere.  **`LOFT_NO_RETURNED_HOOK_GUARD=1`** leaves a hook bare
@@ -57,7 +63,8 @@ where the return site made its free conditional on the store not being the one r
 temp whose record the returned local took runs the hook the caller runs again.  **`LOFT_NO_BUFFER_HOOK_SCOPE=1`** lets a call's vector buffer run its hook at the function's
 end over a binding whose own block has ended (`if c { w = mkv(); }`): that binding ran the hook
 at its block's end and emptied the vector, so the second run releases nothing, and it names a
-local outside its block.  Each is the
+local outside its block; the same in front of the call that fills the buffer, where the binding
+does not exist yet (`if c { return []; } return f() ?? [S { .. }];`).  Each is the
 bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
 (`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
 **`LOFT_NO_STORE_FLOW=1`** makes a record local's free at a record return conditional on its store
@@ -202,6 +209,13 @@ again: the caller reads the buffer and the call's store is left to the run-time 
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
 
+**An absent list handed back is null in the buffer (`@FR-L-Null`, `@FR-O-Buffer`, default-ON,
+parse time, both backends).**  A tail that views a list of a parameter (`{ e }`, `{ v[i] }` for a
+result `vector<T>?`) is copied with its absence by `OpReplaceVector`.  **`LOFT_NO_ABSENT_VIEW_COPY=1`**
+answers the absent element itself, which still names the list it lies in: a caller through a
+function value releases that list.  Guard
+`loft-suite/rules/layout/L-Null/an-absent-element-handed-back-names-no-store.loft`.
+
 **An explicit record return through a fn-ref parameter is copied into the buffer
 (`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value
 parameter answers a store of its own, or the capture of the closure the caller passed, never the
@@ -250,6 +264,18 @@ A loop's arm lifts (`x = alt(x) ?? y`) are made before its body is scanned, so a
 the bind frees them (`@FR-O-Complete`; `Scopes::pre_make_loop_arm_lifts`); **`LOFT_NO_LOOP_PRE_LIFT=1`**
 makes each at its bind, and a `return` before it leaks the store the last pass left there.
 Guards `loft-suite/rules/ownership/O-Complete/an-arm-lift-in-a-loop-is-released-at-an-early-return-ahead-of-its-bind.loft`.
+The text a value block in a loop hands out (`v[0]!`, `f(r) ?? continue`) is homed the same way where the
+body returns (`@FR-H-Free`; `Scopes::pre_home_loop_text_tails`); **`LOFT_NO_LOOP_TEXT_HOME=1`** homes it at
+its block, and a `return` before it leaks the last pass's text on the interpreter.  Guard
+`loft-suite/rules/heap/H-Free/3104-a-return-in-a-loop-releases-the-text-a-later-block-read.loft`.
+A `match` that hands a view of its subject to a call, a literal or a receiver keeps the subject to the
+end of the scope around it (`@FR-O-Borrow`; `Scopes::home_match_subjects`);
+**`LOFT_NO_MATCH_SUBJECT_HOME=1`** releases it as the match ends, ahead of the read.  Guard
+`loft-suite/rules/ownership/O-Borrow/3107-a-match-handed-to-a-call-keeps-its-subject-for-the-reader.loft`.
+A bind the scan writes out per arm is scanned again, and which locals own their store only after an
+early exit is asked of that form alone (`@FR-H-FreeTwice`; `scopes::check`);
+**`LOFT_NO_LATE_OWNER_REFRESH=1`** carries the answer of the value form, which copies where the arms
+view, and a view of a list's element is freed beside the list.
 An arm that names the local it rebinds keeps the record (`x = alt(x) ?? x`), also when an earlier
 block bound and ended a local of that name: the arm is read through the split `(B-Scope)` made of
 the name (`@FR-H-Drop`, `arm_bind`).  **`LOFT_NO_SELF_REBIND_MAPPED=1`** compares the parser's
@@ -265,6 +291,12 @@ back once the body is whole and pass 2 copies the local into the buffer at each 
 rename: the store a bind displaces leaks, and a run that took the subject temp's store frees it
 twice or reads it after its release.  Guards
 `loft-suite/rules/ownership/O-Witness/a-local-a-return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer.loft`.
+The same holds for a returned nullable record local bound by a call that may answer an argument
+living in a temporary (`t = pick(t, mk(k).code)`), at the tail as well: the temporary has no
+variable the dep list could name (`Parser::nullable_record_views_a_temp`).
+**`LOFT_NO_TEMP_VIEW_UNRENAME=1`** keeps the rename, and the temporary's store is freed twice.
+Guard `O-Buffer/3057-…` in
+`doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
 
 A `??`, `if` or `match` written to a nullable slot is bound to a name first when one of its arms
 is a captured record or a variable that holds one, so the slot takes a copy and the variable keeps
@@ -276,3 +308,45 @@ test per hidden buffer of the callee (`@FR-H-FreeTwice`; `scope_free_op_var`).
 **`LOFT_NO_GUARDED_RELEASE_VAR=1`** sees only a bare release, and
 `return if c { a } else { f(a, k) ?? a }` frees the record it answers.  Guard
 `loft-suite/rules/heap/H-FreeTwice/a-coalesced-answer-leaves-an-arm-whose-callee-takes-two-buffers.loft`.
+
+A discharge or a diverging coalesce is the bound value wherever it stands: at the tail of a value
+block (`x = { f()! }`), in an arm of an `if` or a `match`, as a comprehension's body
+(`@FR-H-FreeTwice`, `@FR-O-Buffer`; `scopes::buffers::coalesce_tail_calls`), so the local and the
+buffer the call was handed release one store once.  **`LOFT_NO_NESTED_COALESCE_WITNESS=1`** reads
+the value alone, and both release it.  Guard
+`H-FreeTwice/a-call-that-ends-a-value-block-is-released-once.loft` in
+`doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
+
+A call that answers a keyed collection of its own is handed no buffer, so `f()!` and
+`f() ?? return` hold its store in a work-ref the frame releases, and the value is copied out of it
+or viewed (`@FR-H-FreeAll`, `@FR-H-FreeTwice`; `null_coalesce_exit`, `container_dep`).
+**`LOFT_NO_KEYED_DISCHARGE_OWNER=1`** holds it in a plain temp: the store leaks, and a `match`
+around two such arms reads it after its release.  Guard
+`H-FreeAll/a-discharged-call-that-answers-a-keyed-collection-is-released-once.loft` beside the
+last.
+
+**A checked keyed default hands its collection on (`@FR-H-FreeTwice`, `@FR-H-Move`,
+default-ON, both backends).**  As an arm of a `??`, `f(2)!` is `f(2)`'s answer with its absence
+asked about, so the value of the `??` owns the collection and the `!` keeps nothing of it
+(`Parser::hand_over_discharged`; the scope pass reads such a block as the call it checks,
+`use_analysis::discharged_value`).  **`LOFT_NO_KEYED_DISCHARGE_MOVE=1`** leaves the `!` its owner,
+and the value releases the collection a second time.  A default that may answer its own argument
+(`f(a) ?? same(d)`, called by name or through a function value) makes that argument a base of the
+value's guarded free; **`LOFT_NO_NCC_ARGUMENT_ARM=1`** reads it as a fresh answer, and `d` is
+released under its reader.  Guard
+`H-FreeTwice/3252-a-checked-default-gives-its-collection-to-the-value.loft`.
+Where that argument is another call's answer (`f(a) ?? same(g(2))`, `same(g(2))!`), its temp lives
+as long as the statement that reads the value (`Scopes::keyed_arguments_answered`);
+**`LOFT_NO_KEYED_ARGUMENT_HOIST=1`** releases it at the end of the `!`, before the read.  A keyed
+name bound to `f(a) ?? r(2)`, `r` a function value, owns its copy;
+**`LOFT_NO_KEYED_JOIN_OWNS=1`** makes it borrow the arm's temp, and the copy leaks.  Guard
+`H-FreeTwice/a-default-that-answers-its-own-argument-releases-it-once.loft`.
+
+A local that takes the store of a `??` (`Function::is_join_moved`) owns what every arm beside it
+hands over as well: the record a literal stands in and the copy of an answer that may be an
+argument's are reset behind the bind (`scopes::scan_set::moved_join_holders`), and the local
+borrows from none of the temps it took (`Scopes::lift_join_arm_tails`), so it releases what it holds.
+**`LOFT_NO_MOVED_ARM_STORE=1`** leaves the literal to its buffer, which releases it a second time
+once the local is bound again to a part of another value, and lets the local borrow from the temps
+that are reset, so that nothing releases the record.  Guard
+`H-FreeTwice/3291b-a-bind-to-an-if-takes-the-literal-and-the-call-beside-its-join.loft`.

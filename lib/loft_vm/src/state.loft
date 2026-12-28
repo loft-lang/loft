@@ -15,6 +15,8 @@ use crt;
 use ir;
 use types;
 use natives;
+use op_names;
+use op_table;
 use show;
 use files;
 use eq;
@@ -37,6 +39,8 @@ pub struct State {
   pub fbase: integer,
   pub depth: integer,
   pub fault: text,
+  // The function that made one call too many (`OVERFLOW`), -1 for none.
+  pub overflowed: integer,
   // `@FR-R-DispatchStop` — set with `fault` (`stop`): what the dispatch loop tests each step.
   pub stopped: boolean,
   // The operator slot the table does not carry, when that is why the run stopped (-1: not).
@@ -135,8 +139,20 @@ pub struct State {
   pub lines: vector<u32>,
   pub cnatives: vector<text>,
   // Optional function-entry coverage bitmap (`ebase` held bytes, `elen` definitions; 0 when off).
+  // `elen` is OPEN_CODE where the program's functions may be replaced while it runs: every call then goes
+  // to where `starts` says its function is, and not to the place written in the call.
   pub ebase: integer,
   pub elen: integer,
+  // When (`ticks`) the run is next handed back to look for replaced functions, NEVER for not at all; and
+  // the code and texts of before each replacement, which a text of the run may still point into.
+  pub look_at: integer = 9223372036854775807,
+  pub held_before: vector<integer> = [],
+  // The functions an open run stands still in as they are entered, and the one it stands in now, -1 for none.
+  pub stops: vector<integer> = [],
+  pub stands_in: integer = -1,
+  // `LOFT_STRICT_STORES`: the run goes an operator at a time, each one's position told to the
+  // runtime first, so a use of a freed store names where it was made, freed and used.
+  pub watch: boolean,
   // Per `fnrefs` entry: native index in `img.natives` (`>= 0` plain, `<= -2` `-2 - idx` for `_dest`, `-1` none).
   pub fnref_nat: vector<integer>,
   // Pending `[store_nr, rec, pos]` of a `_dest` native called via `fn_call_ref` whose `Str` view is pushed on return.
@@ -173,6 +189,8 @@ pub struct State {
   // `@FR-G-Call` — per fn local whose closure a stopped frame releases
   // (`gen_facts::stopped_fn_locals`), the pair (index in `gens`, its slot).
   pub gen_fns: vector<integer>,
+  pub poison: boolean,
+  pub log_faults: boolean,
 }
 
 // What `OpNewRecord` / `OpFinishRecord` file a record into, derived once per parent type and
@@ -235,6 +253,13 @@ pub DISPLAY_OVERRIDE = 1000003;
 // `State.native` when a stopped generator's frame left releases whose drop routine runs first
 // (`stop_drops`).
 pub STOPPED_DROPS = 1000004;
+// `State.native` when it is time to look for replaced functions (`look_at`).
+pub LOOK = 1000005;
+pub NEVER = 9223372036854775807;
+// `State.elen` of a run whose functions may be replaced.
+pub OPEN_CODE = -1;
+// An `OpCall`'s bytes: the operator, the function, the size of its arguments and where it is.
+CALL_BYTES = 19;
 
 // A generator's frame while it lives (`CoroutineFrame`): its stack bytes while it is not
 // running, where it resumes, where its caller's stack and code continue, the copies of its
@@ -306,9 +331,18 @@ pub FRAME_HEADROOM = 65536;
 // The run stopped: the first reason is kept, and the dispatch loop's flag set.
 pub fn stop(self: State, why: text) {
   if !self.stopped {
-    self.fault = why;
+    self.fault = if crt::test_faulted() { crt::test_fault_msg() } else { why };
     self.stopped = true;
   }
+}
+
+// `RuntimeError::stack_overflow`: one call more than may be open.  It is told of the function that is
+// running, the one a compiled program can name too (loft#1058).
+fn overflow(self: State) {
+  if !self.stopped {
+    self.overflowed = self.frame_at(self.depth - 1).d_nr;
+  }
+  self.stop(OVERFLOW);
 }
 
 pub fn check_crt_fault(self: State) {
@@ -319,6 +353,7 @@ pub fn check_crt_fault(self: State) {
 
 // `State::MAX_CALL_DEPTH`.
 pub MAX_CALL_DEPTH = 10000;
+pub OVERFLOW = "call stack overflow — exceeded 10000 stack frames";
 
 // A frame's bytes in the frame list — four words: `d_nr`, `call_pos`, `args_base`, `args_size`
 // — and the frames the list holds past the depth a call may reach, for the frames entered
@@ -332,8 +367,11 @@ pub fn push_frame(self: State, d_nr: integer, call_pos: integer, args_base: inte
     crt::poke_u8(self.ebase, d_nr, 1);
   }
   if self.depth >= MAX_CALL_DEPTH + FRAME_SPARE {
-    self.stop("stack overflow in definition {d_nr}");
+    self.overflow();
     return;
+  }
+  if args_base + FRAME_HEADROOM > self.stack_cap {
+    self.ensure_stack(args_base + FRAME_HEADROOM - self.stack_pos);
   }
   at = self.depth * FRAME_BYTES;
   crt::poke_i64(self.fbase, at, d_nr);
@@ -341,6 +379,23 @@ pub fn push_frame(self: State, d_nr: integer, call_pos: integer, args_base: inte
   crt::poke_i64(self.fbase, at + 16, args_base);
   crt::poke_i64(self.fbase, at + 24, args_size);
   self.depth += 1;
+}
+
+// `LOFT_HEADROOM_VERIFY=1` (`@FR-R-FrameHeadroom`): after every operator, verify that the stack
+// top lies inside the running frame's reserved room and that room lies inside the stack buffer.
+pub fn verify_frame_room(self: State) {
+  if self.depth <= 0 {
+    return;
+  }
+  fr = self.frame_at(self.depth - 1);
+  room = fr.args_base + FRAME_HEADROOM;
+  if self.stack_pos > room {
+    self.stop("@FR-R-FrameHeadroom: fn {fr.d_nr} reached stack position {self.stack_pos} past its room {room}");
+    return;
+  }
+  if room > self.stack_cap {
+    self.stop("@FR-R-FrameHeadroom: fn {fr.d_nr}'s room ends at byte {room}, past the stack buffer's {self.stack_cap}");
+  }
 }
 
 // Frame `k` of the list (0: the outermost); `k` is below `depth`.
@@ -379,9 +434,21 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [] };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on(), fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false };
+  unlike = op_names::unlike(img.ops, op_table::names());
+  if unlike != "" {
+    s.stop(unlike);
+  }
+  add_natives(s, img, 0);
+  add_fnrefs(s, img, 0);
+  add_consts(s, img, 0);
+  s
+}
+
+// The natives of `img` from the `from`th on, with what runs each.
+fn add_natives(s: State, img: ir::RunImage, from: integer) {
   ptab = natives::par_natives(img);
-  for i in 0..len(img.natives) {
+  for i in from..len(img.natives) {
     name = img.natives[i] ?? "";
     // A native the runner carries itself keeps its own port.
     handler = natives::native_handler(name);
@@ -406,8 +473,13 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
     }
     s.shared_dest += [twin];
   }
-  for f in s.fnrefs {
-    s.fnref_of[f.def] = f#index;
+}
+
+// What a call through a function value needs of its target, for the entries of `s.fnrefs` from `from` on.
+fn add_fnrefs(s: State, img: ir::RunImage, from: integer) {
+  for k in from..len(s.fnrefs) {
+    f = s.fnrefs[k]!;
+    s.fnref_of[f.def] = k;
     nc = -1;
     if f.kind % 4 == 1 {
       nm = img.names[f.def] ?? "";
@@ -424,10 +496,17 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
     }
     s.fnref_nat += [nc];
   }
+}
+
+// The constants of `img` from the `from`th on.
+fn add_consts(s: State, img: ir::RunImage, from: integer) {
+  io: vector<integer> = [0, 0, 0];
   // Each constant adopted from the bytes Rust built it as (`RunImage.consts`).
-  for c in img.consts {
+  for k in from..len(img.consts) {
+    c = img.consts[k]!;
     if c.def < 0 {
       // The constant store itself: its long texts, read by record (`string_from_const_store`).
+      if s.texts_held != 0 { s.held_before += [s.texts_held]; }
       s.texts_held = crt::hold_bytes(c.bytes);
       continue;
     }
@@ -439,7 +518,41 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
       s.consts[c.def] = DbRef { store_nr: io[0] ?? NULL_STORE, rec: c.rec, pos: c.pos };
     }
   }
-  s
+}
+
+// `img`, the image this state runs, was extended: its code and its tables are longer than they were, and
+// `starts` may say another place for a function.  The run goes on with it; what it stands in stays as it was.
+pub fn extended(self: State, img: ir::RunImage, consts_from: integer) {
+  self.held_before += [self.code_held];
+  self.code = img.code;
+  self.code_len = len(img.code);
+  self.code_held = crt::hold_bytes(img.code);
+  self.starts = img.starts;
+  self.names = img.names;
+  self.def_files = img.def_files;
+  self.files = img.files;
+  self.lines = img.lines;
+  self.cnatives = img.cnatives;
+  self.gens = img.gens;
+  self.store_insts = img.store_insts;
+  self.types = img.types;
+  self.sidecars = img.sidecars;
+  self.sidecar_ix.clear();
+  add_natives(self, img, len(self.handlers));
+  #decreases len(img.starts) - len(self.fnref_of)
+  while len(self.fnref_of) < len(img.starts) {
+    self.fnref_of += [-1];
+  }
+  known = len(self.fnrefs);
+  self.fnrefs = img.fnrefs;
+  add_fnrefs(self, img, known);
+  add_consts(self, img, consts_from);
+}
+
+// Whether to look for replaced functions now: the time has come and the run stands in no `par` arm or
+// worker, whose loop is another's.
+pub fn look_due(self: State) -> boolean {
+  self.look_at != NEVER && self.arm_depth < 0 && len(self.par_depths) == 0 && (crt::live_waits() || ticks() >= self.look_at)
 }
 
 // Release the pinned stores and C-held buffers `new_state` allocated for one run.
@@ -453,6 +566,9 @@ pub fn free_state(self: State) {
   crt::free_held(self.fbase);
   crt::free_held(self.code_held);
   crt::free_held(self.texts_held);
+  for h in self.held_before {
+    crt::free_held(h);
+  }
 }
 
 // `State::ensure_stack`: room for `step` more bytes above the top, the stack store doubled
@@ -837,13 +953,26 @@ pub fn put_var_f64(self: State, pos: integer, v: float) {
 
 // ── Calls ───────────────────────────────────────────────────────────────────────────────
 
+// `OpCall`: `fn_call`, and where functions may be replaced (`OPEN_CODE`) to where the function is now.
+// When it is time to look for them, the run is handed back standing before the call.
+pub fn call(self: State, d_nr: integer, args_size: integer, to: integer) {
+  if self.elen != OPEN_CODE {
+    self.fn_call(d_nr, args_size, to);
+  } else if self.look_due() {
+    self.code_pos -= CALL_BYTES;
+    self.native = LOOK;
+  } else {
+    self.fn_call(d_nr, args_size, self.starts[d_nr] ?? to);
+  }
+}
+
 // `State::fn_call`: the position after the call pushed as the return position, the code moved
 // to the callee at `to`; past `MAX_CALL_DEPTH` frames on the stack the run stops with a stack
-// overflow named after the callee's definition (loft#1058).  The callee's whole frame is in
+// overflow.  The callee's whole frame is in
 // reach before it runs (`@FR-R-FrameHeadroom`).
 pub fn fn_call(self: State, d_nr: integer, args_size: integer, to: integer) {
   if self.depth >= MAX_CALL_DEPTH {
-    self.stop("stack overflow in definition {d_nr} ({args_size} bytes of arguments)");
+    self.overflow();
     return;
   }
   // `push_frame`: the callee's whole frame fits before it runs, so a slot above the top is
@@ -854,6 +983,10 @@ pub fn fn_call(self: State, d_nr: integer, args_size: integer, to: integer) {
   crt::stack_put(crt::SW_U32, self.stk, self.stack_pos, self.code_pos);
   self.stack_pos += 8;
   self.code_pos = to;
+  if self.elen == OPEN_CODE && self.look_at != NEVER && self.stops.contains(d_nr) && self.arm_depth < 0 && len(self.par_depths) == 0 {
+    self.stands_in = d_nr;
+    self.native = LOOK;
+  }
 }
 
 // `State::fn_return`: the frame's `discard` bytes dropped, the code back at the return position
@@ -918,7 +1051,15 @@ pub fn enter(self: State, d_nr: integer, call_pos: integer) {
 pub fn reserve_frame(self: State, size: integer) {
   step = (size + 7) / 8 * 8;
   self.ensure_stack(step);
+  base_pos = self.stack_pos;
   self.stack_pos += step;
+  if step > 0 && self.poison {
+    sb = crt::stack_base(self.stk);
+    words = step / 4;
+    for wi in 0..words {
+      crt::poke_u32(sb, base_pos + wi * 4, 3735928559);
+    }
+  }
 }
 
 // ── Texts: a local text is a C-runtime text in its frame slot, an
@@ -1044,15 +1185,72 @@ pub fn init_ref_sentinel(self: State) {
   }
 }
 
+fn recoverable_log_msg(what: text) -> text {
+  if what == "division by zero" {
+    return "[divide_by_zero] divide by zero";
+  }
+  if what.starts_with("a negative index ") {
+    return "[negative_index] negative index {what[17..what.size()]}";
+  }
+  if what.starts_with("index ") {
+    at = what.find(" outside a vector of ");
+    if at != null {
+      return "[index_out_of_bounds] index {what[6..at!]} out of bounds for length {what[at! + 21..what.size()]}";
+    }
+  }
+  if what == "a cast outside the type" {
+    return "[cast_out_of_range] cast value cannot be represented in the target type";
+  }
+  if what == "a shift outside 0..64" {
+    return "[shift_out_of_range] shift amount out of range [0,64) or result is the reserved null value";
+  }
+  if what == "a write to an absent record was dropped" {
+    return "[write_dropped] a write to a place that names no record was dropped — add `else {{ … }}` to the assignment to handle it";
+  }
+  if what == "a value outside its range took the default" {
+    return "[range_defaulted] {what}";
+  }
+  what
+}
+
 // `State::raise_recoverable`: a fault the run survives (a division by zero, a value outside its
-// range): recorded, and the operator answers its null or default — the run goes on, as a
-// production run does (@C66, @P356).
-pub fn raise_recoverable(self: State, what: text) {
+// range): recorded, logged when a production/program logger is attached (`@FR-E-Report`), and
+// the operator answers its null or default — the run goes on, as a production run does (@C66, @P356).
+pub fn raise_recoverable_at(self: State, code_pos: integer, depth: integer, what: text) {
   self.reported += [what];
+  if !self.log_faults {
+    return;
+  }
+  file = "";
+  line = 0;
+  if depth > 0 {
+    d = self.frame_at(depth - 1).d_nr;
+    file = self.files[self.def_files[d] ?? 0] ?? "";
+    start = (self.starts[d] ?? 0) as integer;
+    lo = 0;
+    hi = len(self.lines) / 2;
+    #decreases hi - lo
+    while lo < hi {
+      mid = (lo + hi) / 2;
+      if ((self.lines[2 * mid] ?? 0) as integer) < code_pos {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if lo > 0 && ((self.lines[2 * lo - 2] ?? 0) as integer) >= start {
+      line = (self.lines[2 * lo - 1] ?? 0) as integer;
+    }
+  }
+  crt::log(1, recoverable_log_msg(what), file, line);
+}
+
+pub fn raise_recoverable(self: State, what: text) {
+  self.raise_recoverable_at(self.code_pos, self.depth, what);
 }
 
 // The reference in the frame slot at byte `at`.
-fn ref_at(self: State, at: integer) -> DbRef {
+pub fn ref_at(self: State, at: integer) -> DbRef {
   // Three raw words of the slot, the store number its low 16 bits (`crt::place_ref`).
   DbRef { store_nr: crt::stack_get(4, self.stk, at) & 65535, rec: crt::stack_get(4, self.stk, at + 4), pos: crt::stack_get(4, self.stk, at + 8) }
 }
@@ -1063,7 +1261,12 @@ pub fn get_stack_dbref(self: State) -> DbRef {
     return DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 };
   }
   self.stack_pos -= 16;
-  self.ref_at(self.stack_pos)
+  r = self.ref_at(self.stack_pos);
+  if r.store_nr != NULL_STORE && r.store_nr != 65534 && r.store_nr >= crt::nstores() {
+    self.stop("get_stack<DbRef>: OOB store_nr={r.store_nr} (nstores={crt::nstores()}) rec={r.rec} pos={r.pos} — corrupt DbRef on interpreter stack");
+    return DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 };
+  }
+  r
 }
 
 // `put_stack::<DbRef>`: a reference pushed; null is `DbRef::NULL`.
@@ -1307,11 +1510,14 @@ pub fn local_tag(self: State, of: integer, a: integer) -> integer? {
 // Type `tp`'s default image, derived on its first use.  A type with no row — `u16::MAX`, the
 // type a no-prefill insert carries — has none: `Stores::set_default_value` returns for it.
 pub fn default_of(self: State, tp: integer) -> vector<u8> {
-  if tp < 0 || tp >= len(self.types) || self.types[tp] == null {
-    return [];
+  out: vector<u8> = [];
+  if tp >= 0 && tp < len(self.types) && self.types[tp] != null {
+    self.image_ready(tp);
+    for b in self.images[tp] ?? [] {
+      out += [b];
+    }
   }
-  self.image_ready(tp);
-  self.images[tp] ?? []
+  out
 }
 
 // Type `tp`'s default image derived (`images`), for a caller that reads it in place.
@@ -3300,12 +3506,12 @@ pub fn cursor_peek(self: State, value_size: integer) {
 // ── Casts between a text and a value; narrow locals. ──────────────────────────────────────
 
 // `State::db_from_text` (`t as vector<T>`): the C runtime's parser over the parse table the
-// schema gives, a new store holding the value.
-pub fn db_from_text(self: State, val: text?, tp: integer) -> DbRef {
+// schema gives, a new store holding the value; null where `checked` and the text does not fit.
+pub fn db_from_text(self: State, val: text?, tp: integer, checked: boolean) -> DbRef {
   self.load_table();
   ptypes::prepare(self.types, tp, self.ptold);
   io: vector<integer> = [NULL_STORE, 0, 0];
-  crt::record_from_text(io, val ?? "", tp);
+  crt::record_from_text(io, val ?? "", tp, checked);
   DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 }
 }
 
@@ -3462,8 +3668,9 @@ pub fn slot_tag(field: DbRef) -> DbRef {
 }
 
 // `Stores::index_group_records`: a whole vector member indexed into the view member of type
-// `tp` of its group — the primary's position, the view's row, the keyed siblings.
-pub fn index_group(self: State, primary: DbRef, tp: integer, parent_tp: integer, fld: integer) {
+// `tp` of its group — the primary's position, the view's row, the keyed siblings.  The view is
+// told by its place `at`: two vectors of one group have one type.
+pub fn index_group(self: State, primary: DbRef, at: DbRef, tp: integer, parent_tp: integer, fld: integer) {
   self.load_table();
   gm = types::group_members(self.types, parent_tp, fld);
   if gm == null || len(gm!) < 6 {
@@ -3482,7 +3689,7 @@ pub fn index_group(self: State, primary: DbRef, tp: integer, parent_tp: integer,
     mtp = gm![k + 2] ?? 0;
     nullable = nullable || self.has(F_NULLABLE_ELEMENT, mtp);
     if k > 0 {
-      if mtp == tp && vpos < 0 {
+      if mtp == tp && mpos - (gm![0] ?? 0) == at.pos - primary.pos {
         vpos = mpos;
         vkind = mkind;
       }

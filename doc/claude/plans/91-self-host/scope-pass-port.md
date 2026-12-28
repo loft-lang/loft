@@ -127,7 +127,7 @@ its release back (`regrown_flag`); `scan_set` writes `stops_target`
 flags, and records loft#1628's `witness_aliases` with their rebind hooks (`__hdsp_`).
 `arm_source_outlives_loop` (with `loop_refills`) admits the droppable first bind written out per
 arm, `lift_join_arm_tails` moves a lifted copy's release per path and records `join_holders`, and
-`lease.rs`'s `copy_reach` / `leases_whole` join `opt_lease.loft`.
+`lease.rs`'s `copy_reach` stands in `type_hooks.loft`, `leases_whole` in `opt_lease.loft`.
 
 The returned-record family of `returns.rs`: `move_join_hooks_into_arms` (the armed
 `materialized_view_return`, rewritten into the return), `return_copies_whole_local`,
@@ -137,7 +137,7 @@ and `moved_out` (`unless_moved`) at every hook leg and the null-arm join.  The c
 `remints_literal_backing`, `call_minted_member_handoff` and a tuple's vector member moved
 (`tuple_member_now`); `write_out_joined_copies` writes a join copied into a droppable container
 out per arm (`sink`).  `copy_hands_off` and `appends_to_element` read
-`type_owns_droppable_anywhere` / `owns_droppable` (`opt_vr_leaves::owns_droppable`) where a
+`type_owns_droppable_anywhere` / `owns_droppable` (`type_hooks::owns_droppable`) where a
 cascade stand-in had counted a vector element as droppable.
 
 One fact is still not in the image: a tuple member's backing (`tuple_member_backing` reads

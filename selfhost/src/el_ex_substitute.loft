@@ -39,10 +39,12 @@ pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
     // A link to a record or struct enum is named by its referent; any other link by `reference` (its layout).
     TyRefVar { inner } => if el_types::base(inner) is TyReference || match el_types::base(inner) { TyEnum { is_ref } => is_ref, _ => false } { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
     // A function value is its definition number: named by `i32`.
-    TyFunction { args: _ } => el::def_nr(e, "i32"),
+    TyFunction { args: _ } => el::source_nr(e, 0, "i32"),
     // A tuple is named by its synthetic `__tuple<…>` record, where the shape has one.
     TyTuple { elems } => el_types::tuple_def_of(e, elems),
     TyIterator { step: _ } => el::source_nr(e, 0, "iterator"),
+    // (`null` names no definition: a call it stands first in is chosen by its other arguments.)
+    TyNull => -1,
     _ => {
       el::refuse(e, "a call whose first argument is a collection, a tuple or a function: {type_kind(t)}");
       -1
@@ -660,6 +662,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
     NdBlock { block } => ir::NdBlock { block: [substitute_block(e, block[0], h, bound)] },
     NdLoop { block } => ir::NdLoop { block: [substitute_block(e, block[0], h, bound)] },
     NdInsert { items } => ir::NdInsert { items: substitute_all_code(e, items, h, bound) },
+    NdParallel { arms } => ir::NdParallel { arms: substitute_all_code(e, arms, h, bound) },
     NdSet { var, inner } => ir::NdSet { var: var, inner: substitute_code(e, inner, h, bound) },
     NdReturn { inner } => ir::NdReturn { inner: substitute_code(e, inner, h, bound) },
     NdIf { cond, t, f } => ir::NdIf { cond: substitute_code(e, cond, h, bound), t: substitute_code(e, t, h, bound), f: substitute_code(e, f, h, bound) },
@@ -803,6 +806,7 @@ pub fn retarget_trim(n: ir::Node, from: integer, to: integer, max_args: integer,
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: retarget_all_trim(items, from, to, max_args, dropped) },
+    NdParallel { arms } => ir::NdParallel { arms: retarget_all_trim(arms, from, to, max_args, dropped) },
     NdSet { var, inner } => ir::NdSet { var: var, inner: retarget_trim(inner, from, to, max_args, dropped) },
     NdReturn { inner } => ir::NdReturn { inner: retarget_trim(inner, from, to, max_args, dropped) },
     NdIf { cond, t, f } => ir::NdIf { cond: retarget_trim(cond, from, to, max_args, dropped), t: retarget_trim(t, from, to, max_args, dropped), f: retarget_trim(f, from, to, max_args, dropped) },
@@ -883,6 +887,7 @@ fn reconcile_call_node(e: el::El, f: ir::Function, n: ir::Node, ref_def: integer
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for c in items { reconcile_call_node(e, f, c, ref_def, promoted) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for c in arms { reconcile_call_node(e, f, c, ref_def, promoted) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
     NdReturn { inner } => ir::NdReturn { inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
     NdIf { cond, t, f: fn_ } => ir::NdIf { cond: reconcile_call_node(e, f, cond, ref_def, promoted), t: reconcile_call_node(e, f, t, ref_def, promoted), f: reconcile_call_node(e, f, fn_, ref_def, promoted) },
@@ -914,6 +919,7 @@ fn init_promoted_text_refs(n: ir::Node, promoted: vector<integer>) -> ir::Node {
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for c in items { init_promoted_text_refs(c, promoted) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for c in arms { init_promoted_text_refs(c, promoted) }] },
     _ => n
   }
 }
@@ -1334,79 +1340,6 @@ pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::No
   out
 }
 
-fn is_record_param_leaf(vars: el_vars::Vars, n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdVar { n: x } => {
-      b = el_types::base(el_vars::tp(vars, x));
-      vars.vars[x]!.argument && !starts_with(el_vars::label(vars, x), "__") && (b is TyReference || el_types::struct_enum_def(b) >= 0)
-    },
-    _ => false
-  }
-}
-
-fn copy_returned_params_in(vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, tail: boolean) -> ir::Node {
-  match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_params_in(vars, inner, ret, tail) },
-    NdReturn { inner } => {
-      if is_record_param_leaf(vars, inner) {
-        tmp = el_vars::create_unique(vars, "__ret_param", ret);
-        el_vars::set_defined(vars, tmp);
-        return ir::NdInsert { items: [el_ir::v_set(tmp, inner), ir::NdReturn { inner: ir::NdVar { n: tmp } }] };
-      }
-      ir::NdReturn { inner: copy_returned_params_in(vars, inner, ret, true) }
-    },
-    NdVar { n: _ } => {
-      if tail && is_record_param_leaf(vars, n) {
-        tmp = el_vars::create_unique(vars, "__ret_param", ret);
-        el_vars::set_defined(vars, tmp);
-        return ir::NdInsert { items: [el_ir::v_set(tmp, n), ir::NdVar { n: tmp }] };
-      }
-      n
-    },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_params_in(vars, t, ret, tail), f: copy_returned_params_in(vars, f, ret, tail) },
-    NdBlock { block } => {
-      bl = block[0];
-      k = len(bl.operators);
-      bl.operators = [for o in bl.operators { copy_returned_params_in(vars, o, ret, tail && o#index + 1 == k) }];
-      ir::NdBlock { block: [bl] }
-    },
-    NdLoop { block } => {
-      bl = block[0];
-      bl.operators = [for o in bl.operators { copy_returned_params_in(vars, o, ret, false) }];
-      ir::NdLoop { block: [bl] }
-    },
-    NdInsert { items } => {
-      k = len(items);
-      ir::NdInsert { items: [for o in items { copy_returned_params_in(vars, o, ret, tail && o#index + 1 == k) }] }
-    },
-    _ => n
-  }
-}
-
-// loft#2179, loft#2206.
-pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
-  ret = el::def(e, d).returned[0] ?? ir::TyVoid;
-  rb = el_types::base(ret);
-  if !(rb is TyReference || el_types::struct_enum_def(rb) >= 0) || len(el_types::deps(ret)) > 0 {
-    return;
-  }
-  code = el::def(e, d).code[0] ?? ir::NdNull;
-  match code {
-    NdBlock { block } => {
-      bl = block[0];
-      vars = el_vars::load(el::def(e, d).variables);
-      ctx = e.context;
-      e.context = d;
-      k = len(bl.operators);
-      bl.operators = [for o in bl.operators { copy_returned_params_in(vars, o, ret, o#index + 1 == k) }];
-      e.context = ctx;
-      e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-      e.b.data.definitions[d].variables = el_vars::stored(vars);
-    },
-    _ => {}
-  }
-}
-
 pub fn without_witness(e: el::El, ops: vector<ir::Node>, p: integer, orig: integer) -> vector<ir::Node> {
   r: vector<ir::Node> = [];
   for o in ops {
@@ -1436,6 +1369,7 @@ pub fn strip_rebind(e: el::El, n: ir::Node, p: integer, orig: integer) -> ir::No
       ir::NdBlock { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: without_witness(e, items, p, orig) },
+    NdParallel { arms } => ir::NdParallel { arms: without_witness(e, arms, p, orig) },
     NdLoop { block } => {
       bl = block[0]!;
       bl.operators = strip_rebind_all(e, bl.operators, p, orig);

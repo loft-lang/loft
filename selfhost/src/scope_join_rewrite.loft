@@ -11,7 +11,7 @@
 // written right-associated.
 
 use ir;
-use opt_vr_leaves;
+use type_hooks;
 use own;
 use binds;
 use scope_fn;
@@ -28,7 +28,7 @@ pub fn write_out_joined_copies(b: ir::Bundle, code: ir::Node, f: ir::Function) -
   visit(b, code, copy_d, f)
 }
 
-fn rebuild(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
+pub fn rebuild(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
   match n {
     NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0]! },
     NdCall { def_nr } => ir::NdCall { def_nr: def_nr, args: kids },
@@ -162,7 +162,7 @@ pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean
     // the variable lives in releases what is placed there, as it does for a place of its own.
     cap = own::captured_place(b, cur);
     if cap != null {
-      return scope_fn::fn_label(f, cap!.v) == "__closure" && opt_vr_leaves::owns_droppable(b, scope_fn::base(scope_fn::tp(f, cap!.v)));
+      return scope_fn::fn_label(f, cap!.v) == "__closure" && type_hooks::owns_droppable(b, scope_fn::base(scope_fn::tp(f, cap!.v)));
     }
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {
@@ -171,21 +171,36 @@ pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean
           return false;
         }
         match scope_fn::unspan(args[0]!) {
-          NdVar { n: cv } => { return opt_vr_leaves::owns_droppable(b, scope_fn::base(scope_fn::tp(f, cv))); },
+          NdVar { n: cv } => { return type_hooks::owns_droppable(b, scope_fn::base(scope_fn::tp(f, cv))); },
           _ => { cur = args[0]!; }
         }
       },
       // A `&` variable's record is released by whoever holds the place it names (loft#3004).
       NdVar { n: q } => {
         return match scope_fn::base(scope_fn::tp(f, q)) {
-          TyRefVar { inner } => env_variable("LOFT_NO_LINK_DISPLACE") == null && opt_vr_leaves::owns_droppable(b, scope_fn::base(inner)),
-          _ => false
+          TyRefVar { inner } => env_variable("LOFT_NO_LINK_DISPLACE") == null && type_hooks::owns_droppable(b, scope_fn::base(inner)),
+          _ => links_released_place(b, f, q)
         };
       },
       _ => { return false; }
     }
   }
   false
+}
+
+// Is `q` a `&` link to a field or an element whose container releases it (loft#3013)?  A link that
+// goes through a keyed read is typed `?`, and a keyed collection releases none of its records
+// (`@FR-H-Drop-Not`).
+fn links_released_place(b: ir::Bundle, f: ir::Function, q: integer) -> boolean {
+  if !f.variables[q]!.amp_link || env_variable("LOFT_NO_LINK_CHOICE_INTO") != null {
+    return false;
+  }
+  t = scope_fn::tp(f, q);
+  match t {
+    TyReference => type_hooks::owns_droppable(b, t),
+    TyEnum { is_ref } => is_ref && type_hooks::owns_droppable(b, t),
+    _ => false
+  }
 }
 
 // `_elm_N` of a record type that owns a droppable
@@ -201,7 +216,7 @@ pub fn appends_to_element(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boo
         TyEnum { n, is_ref } => if is_ref { n } else { -1 },
         _ => -1
       };
-      ed >= 0 && opt_vr_leaves::owns_droppable(b, ir::TyReference { n: ed, dep: [] })
+      ed >= 0 && type_hooks::owns_droppable(b, ir::TyReference { n: ed, dep: [] })
     },
     _ => false
   }
@@ -214,7 +229,7 @@ fn owned(b: ir::Bundle, node: ir::Node, f: ir::Function) -> ir::Node? {
       d = b.data.definitions[def_nr]!;
       // A callee that answers its argument hands back a view of a store the caller does not
       // own (`@FR-O-Derived`, loft#2665): that arm stays the bare call.
-      if !binds::is_loft_defined(d) || own::returns_borrowed_view(d) || !scope_fn::is_record(d.returned[0] ?? ir::TyVoid) {
+      if !binds::loft_defined(b, def_nr) || own::returns_borrowed_view(d) || !scope_fn::is_record(d.returned[0] ?? ir::TyVoid) {
         return null;
       }
       for a in args {

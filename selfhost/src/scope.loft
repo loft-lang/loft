@@ -67,7 +67,7 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
     code = scope_wrapper::rewrite(b, code);
     b.data.definitions[d#index].code = [code];
     iv = intervals(code, d.variables, ops);
-    assign_slots(d.variables, iv, range_aliases(code, d.variables, ops), local_start(d.variables));
+    assign_slots(d.variables, iv, range_aliases(code, d.variables, ops), local_start(d.variables), b.open_world);
     b.data.definitions[d#index].code = [zero_var_size(code)];
   }
   refused
@@ -283,7 +283,7 @@ fn tail_return(body: ir::Node) -> ir::Node {
 }
 
 // `u32::MAX`: no definition yet.
-NO_DEF = 4294967295;
+pub const NO_DEF = 4294967295;
 
 // Each variable's live interval, `[first_def, last_use]` in the walk's sequence numbers, and the
 // sequence range of each loop scope (`compute_intervals`).  The loop scopes are the ones the
@@ -681,7 +681,7 @@ fn unspan(n: ir::Node) -> ir::Node {
 
 // A counted range loop's variable and its index (`loop_shape::range_counters`), as one pair
 // of two variable numbers; -1 where the loop is not one.
-struct Alias { lv: integer, ix: integer }
+pub struct Alias { pub lv: integer, pub ix: integer }
 
 fn range_counter(lp: ir::Block, ops: Ops) -> Alias? {
   first = lp.operators[0];
@@ -849,8 +849,23 @@ fn collect_loops(n: ir::Node, out: &vector<ir::Block>) {
     NdLoop { block } => { out += [block[0]]; },
     _ => {}
   }
-  for c in children(n) {
-    collect_loops(c, out);
+  match n {
+    NdSpan { inner } => collect_loops(inner, out),
+    NdSet { inner } => collect_loops(inner, out),
+    NdReturn { inner } => collect_loops(inner, out),
+    NdDrop { inner } => collect_loops(inner, out),
+    NdYield { inner } => collect_loops(inner, out),
+    NdTuplePut { inner } => collect_loops(inner, out),
+    NdIf { cond, t, f: e } => { collect_loops(cond, out); collect_loops(t, out); collect_loops(e, out); },
+    NdIter { create, next, init } => { collect_loops(create, out); collect_loops(next, out); collect_loops(init, out); },
+    NdCall { args } => { for ch in args { collect_loops(ch, out); } },
+    NdCallRef { args } => { for ch in args { collect_loops(ch, out); } },
+    NdInsert { items } => { for ch in items { collect_loops(ch, out); } },
+    NdTuple { items } => { for ch in items { collect_loops(ch, out); } },
+    NdParallel { arms } => { for ch in arms { collect_loops(ch, out); } },
+    NdBlock { block } => { for ch in block[0]!.operators { collect_loops(ch, out); } },
+    NdLoop { block } => { for ch in block[0]!.operators { collect_loops(ch, out); } },
+    _ => {}
   }
 }
 
@@ -869,9 +884,23 @@ fn census(n: ir::Node, v: integer, under_addr: boolean, ops: Ops, c: Census) {
     NdFnRef { var } => if var == v { c.other = true; },
     _ => {}
   }
-  addr = match n { NdCall { def_nr } => def_nr == ops.create_stack, NdSpan => under_addr, _ => false };
-  for ch in children(n) {
-    census(ch, v, addr, ops, c);
+  match n {
+    NdSpan { inner } => census(inner, v, under_addr, ops, c),
+    NdSet { inner } => census(inner, v, false, ops, c),
+    NdReturn { inner } => census(inner, v, false, ops, c),
+    NdDrop { inner } => census(inner, v, false, ops, c),
+    NdYield { inner } => census(inner, v, false, ops, c),
+    NdTuplePut { inner } => census(inner, v, false, ops, c),
+    NdIf { cond, t, f: e } => { census(cond, v, false, ops, c); census(t, v, false, ops, c); census(e, v, false, ops, c); },
+    NdIter { create, next, init } => { census(create, v, false, ops, c); census(next, v, false, ops, c); census(init, v, false, ops, c); },
+    NdCall { def_nr, args } => { for ch in args { census(ch, v, def_nr == ops.create_stack, ops, c); } },
+    NdCallRef { args } => { for ch in args { census(ch, v, false, ops, c); } },
+    NdInsert { items } => { for ch in items { census(ch, v, false, ops, c); } },
+    NdTuple { items } => { for ch in items { census(ch, v, false, ops, c); } },
+    NdParallel { arms } => { for ch in arms { census(ch, v, false, ops, c); } },
+    NdBlock { block } => { for ch in block[0]!.operators { census(ch, v, false, ops, c); } },
+    NdLoop { block } => { for ch in block[0]!.operators { census(ch, v, false, ops, c); } },
+    _ => {}
   }
 }
 
@@ -880,33 +909,23 @@ fn sets_var(n: ir::Node, v: integer) -> boolean {
     NdSet { var } => if var == v { return true; },
     _ => {}
   }
-  for ch in children(n) {
-    if sets_var(ch, v) {
-      return true;
-    }
-  }
-  false
-}
-
-// The direct child nodes of `n`, in order (`Value::for_each_child`).
-fn children(n: ir::Node) -> vector<ir::Node> {
   match n {
-    NdSpan { inner } => [inner],
-    NdCall { args } => args,
-    NdCallRef { args } => args,
-    NdBlock { block } => block[0].operators,
-    NdLoop { block } => block[0].operators,
-    NdInsert { items } => items,
-    NdTuple { items } => items,
-    NdSet { inner } => [inner],
-    NdReturn { inner } => [inner],
-    NdDrop { inner } => [inner],
-    NdYield { inner } => [inner],
-    NdIf { cond, t, f } => [cond, t, f],
-    NdIter { create, next, init } => [create, next, init],
-    NdTuplePut { inner } => [inner],
-    NdParallel { arms } => arms,
-    _ => []
+    NdSpan { inner } => sets_var(inner, v),
+    NdSet { inner } => sets_var(inner, v),
+    NdReturn { inner } => sets_var(inner, v),
+    NdDrop { inner } => sets_var(inner, v),
+    NdYield { inner } => sets_var(inner, v),
+    NdTuplePut { inner } => sets_var(inner, v),
+    NdIf { cond, t, f } => sets_var(cond, v) || sets_var(t, v) || sets_var(f, v),
+    NdIter { create, next, init } => sets_var(create, v) || sets_var(next, v) || sets_var(init, v),
+    NdCall { args } => { for c in args { if sets_var(c, v) { return true; } } false },
+    NdCallRef { args } => { for c in args { if sets_var(c, v) { return true; } } false },
+    NdInsert { items } => { for c in items { if sets_var(c, v) { return true; } } false },
+    NdTuple { items } => { for c in items { if sets_var(c, v) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if sets_var(c, v) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if sets_var(c, v) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if sets_var(c, v) { return true; } } false },
+    _ => false
   }
 }
 
@@ -925,7 +944,7 @@ pub fn local_start(f: ir::Function) -> integer {
 // `variables::align`: a stack tuple aligns to the strongest of its own elements' STACK
 // alignments, recursing here rather than through the record table, where a text is weaker
 // (@PLN114).
-fn align(t: ir::TypeT) -> integer {
+pub fn align(t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => align(inner),
     TyBoolean => 1,
@@ -962,7 +981,7 @@ fn align(t: ir::TypeT) -> integer {
 // `slots_v2::slot_kind`: a slot a free releases, or one held in place.  A `τ?` shares `τ`'s
 // storage, so it carries `τ`'s kind (@PLN25): a nullable heap local classed as held in place
 // would lose its free and the interval it extends.
-fn ref_slot(t: ir::TypeT) -> boolean {
+pub fn ref_slot(t: ir::TypeT) -> boolean {
   match t {
     TyOptional { inner } => ref_slot(inner),
     TyEnum { is_ref } => is_ref,
@@ -987,8 +1006,10 @@ struct Iv { var_nr: integer, ls: integer, le: integer, size: integer, align: int
 // loop the other is wholly inside or outside of.  A range loop's variable takes its index's slot
 // and gets no interval of its own (@FR-R-LoopSlot).  The algorithm is SPEC.md § 2
 // (doc/claude/plans/finished/04-slot-assignment-redesign/).
+// `apart`: no two locals share a slot — in a program a debugger or a prompt holds, where every local
+// stays one a person may ask for or write.
 #long "inherited"
-pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer) {
+pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer, apart: boolean) {
   kept: vector<Alias> = [];
   for a in aliases {
     v = f.variables[a.ix]!;
@@ -1041,6 +1062,9 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
       }
     }
   }
+  // The intervals placed so far, by the eight-byte cell of the frame they lie in: only one that
+  // shares a cell with an offset can overlap it.
+  cells: vector<Cell> = [];
   for x in sorted {
     idx = x#index;
     pos = round_up(start, x.align);
@@ -1048,33 +1072,36 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
     #ends "each round that searches again moves pos to the end of a slot it overlaps, so pos only grows until it clears every placed slot"
     while searching {
       searching = false;
-      for p in sorted[..idx] {
-        p_end = p.slot + p.size;
-        if !(pos < p_end && p.slot < pos + x.size) {
-          continue;
-        }
-        exact = pos == p.slot && x.size == p.size;
-        life = x.ls <= p.le && p.ls <= x.le;
-        incompatible = p.kind != x.kind || p.size != x.size;
-        straddle = false;
-        for s in ranges_s {
-          e = ranges_e[s#index]!;
-          iv_in = x.ls >= s && x.le < e;
-          iv_out = x.le < s || x.ls >= e;
-          p_in = p.ls >= s && p.le < e;
-          p_out = p.le < s || p.ls >= e;
-          if !((iv_in && p_in) || (iv_out && p_out)) {
-            straddle = true;
-          }
-        }
-        if !exact || life || incompatible || straddle {
-          pos = round_up(p_end, x.align);
-          searching = true;
+      // The first interval placed that forbids the offset, over every cell it takes.
+      first = -1;
+      for c in pos / 8..last_cell(pos, x.size) + 1 {
+        if c >= len(cells) {
           break;
         }
+        for at in cells[c]!.placed {
+          if first >= 0 && at >= first {
+            break;
+          }
+          if forbids(x, sorted[at]!, pos, ranges_s, ranges_e, apart) {
+            first = at;
+            break;
+          }
+        }
+      }
+      if first >= 0 {
+        pos = round_up(sorted[first]!.slot + sorted[first]!.size, x.align);
+        searching = true;
       }
     }
     sorted[idx].slot = pos;
+    top = last_cell(pos, x.size);
+    #decreases top - len(cells)
+    while len(cells) <= top {
+      cells += [Cell { placed: [] }];
+    }
+    for c in pos / 8..top + 1 {
+      cells[c].placed += [idx];
+    }
   }
   for v in f.variables {
     if !v.argument {
@@ -1091,6 +1118,37 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
       }
     }
   }
+}
+
+// The intervals placed in one cell of the frame, in the order they were placed.
+struct Cell { placed: vector<integer> }
+
+// The last cell an interval of `size` bytes at `pos` lies in; one of no bytes lies in its own.
+fn last_cell(pos: integer, size: integer) -> integer {
+  if size == 0 { pos / 8 } else { (pos + size - 1) / 8 }
+}
+
+// May `x` not stand at `pos` for the placed `p`?  They overlap there, and `p`'s slot is not one `x`
+// can take over: another place or size or kind, alive at the same time, or one of the two inside a
+// loop the other reaches out of.
+fn forbids(x: Iv, p: Iv, pos: integer, ranges_s: vector<integer>, ranges_e: vector<integer>, apart: boolean) -> boolean {
+  if !(pos < p.slot + p.size && p.slot < pos + x.size) {
+    return false;
+  }
+  if pos != p.slot || x.size != p.size || apart || (x.ls <= p.le && p.ls <= x.le) || p.kind != x.kind {
+    return true;
+  }
+  for s in ranges_s {
+    e = ranges_e[s#index]!;
+    iv_in = x.ls >= s && x.le < e;
+    iv_out = x.le < s || x.ls >= e;
+    p_in = p.ls >= s && p.le < e;
+    p_out = p.le < s || p.ls >= e;
+    if !((iv_in && p_in) || (iv_out && p_out)) {
+      return true;
+    }
+  }
+  false
 }
 
 // `n` up to the next multiple of `a`.

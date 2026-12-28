@@ -212,8 +212,23 @@ fn mentions(n: ir::Node, w: integer) -> integer {
     return mentions(scope_fn::unspan(n), w);
   }
   k = if names_var(n, w) { 1 } else { 0 };
-  for c in scope_fn::children(n) {
-    k += mentions(c, w);
+  match n {
+    NdSpan { inner: sub } => { k += mentions(sub, w); },
+    NdCall { args: kids } => for kid in kids { k += mentions(kid, w); },
+    NdCallRef { args: kids } => for kid in kids { k += mentions(kid, w); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, w); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, w); },
+    NdInsert { items: kids } => for kid in kids { k += mentions(kid, w); },
+    NdTuple { items: kids } => for kid in kids { k += mentions(kid, w); },
+    NdParallel { arms: kids } => for kid in kids { k += mentions(kid, w); },
+    NdSet { inner: sub } => { k += mentions(sub, w); },
+    NdReturn { inner: sub } => { k += mentions(sub, w); },
+    NdDrop { inner: sub } => { k += mentions(sub, w); },
+    NdYield { inner: sub } => { k += mentions(sub, w); },
+    NdTuplePut { inner: sub } => { k += mentions(sub, w); },
+    NdIf { cond: when, t: yes, f: no } => { k += mentions(when, w); k += mentions(yes, w); k += mentions(no, w); },
+    NdIter { create: made, next: walked, init: start } => { k += mentions(made, w); k += mentions(walked, w); k += mentions(start, w); },
+    _ => {}
   }
   k
 }
@@ -292,7 +307,7 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
   cur = -1;
   match scope_fn::unspan(list[at]!) {
     NdSet { var, inner } => {
-      if !(scope_fn::unspan(inner) is NdNull) {
+      if !(scope_fn::is_null(inner)) {
         return null;
       }
       cur = var;
@@ -305,7 +320,7 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
   }
   i = at + 1;
   #decreases len(list) - i
-  while i < len(list) && scope_fn::unspan(list[i]!) is NdLine {
+  while i < len(list) && scope_fn::is_line(list[i]!) {
     i += 1;
   }
   if i >= len(list) {
@@ -500,8 +515,8 @@ fn scan_top(b: ir::Bundle, cx: Cx, code: ir::Node, mint: integer) -> text {
 // Every mention of `cur` is its null init, its mint, a free,
 // the receiver of a native op or a borrowed argument of a loft-defined call.
 fn scan(b: ir::Bundle, cx: Cx, n: ir::Node, is_mint: boolean) -> text {
-  node = scope_fn::unspan(n);
-  match node {
+  match n { NdSpan { inner } => { return scan(b, cx, inner, is_mint); }, _ => {} }
+  match n {
     NdSet { var: w, inner: val } => {
       if w == cx.cur {
         if !(scope_fn::unspan(val) is NdNull) {
@@ -520,14 +535,26 @@ fn scan(b: ir::Bundle, cx: Cx, n: ir::Node, is_mint: boolean) -> text {
     NdVar { n: x } => if x == cx.cur { return "the literal is named outside a receiver position"; },
     _ => {}
   }
-  if !(node is NdSet || node is NdReturn || node is NdDrop) && names_var(node, cx.cur) {
+  if !(n is NdSet || n is NdReturn || n is NdDrop) && names_var(n, cx.cur) {
     return "the literal is named outside a receiver position";
   }
-  for c in scope_fn::children(node) {
-    why = scan(b, cx, c, false);
-    if why != "" {
-      return why;
-    }
+  match n {
+    NdSpan { inner: sub } => { w1 = scan(b, cx, sub, false); if w1 != "" { return w1; } },
+    NdCall { args: kids } => for kid in kids { w1 = scan(b, cx, kid, false); if w1 != "" { return w1; } },
+    NdCallRef { args: kids } => for kid in kids { w1 = scan(b, cx, kid, false); if w1 != "" { return w1; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { w1 = scan(b, cx, kid, false); if w1 != "" { return w1; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { w1 = scan(b, cx, kid, false); if w1 != "" { return w1; } },
+    NdInsert { items: kids } => for kid in kids { w1 = scan(b, cx, kid, false); if w1 != "" { return w1; } },
+    NdTuple { items: kids } => for kid in kids { w1 = scan(b, cx, kid, false); if w1 != "" { return w1; } },
+    NdParallel { arms: kids } => for kid in kids { w1 = scan(b, cx, kid, false); if w1 != "" { return w1; } },
+    NdSet { inner: sub } => { w1 = scan(b, cx, sub, false); if w1 != "" { return w1; } },
+    NdReturn { inner: sub } => { w1 = scan(b, cx, sub, false); if w1 != "" { return w1; } },
+    NdDrop { inner: sub } => { w1 = scan(b, cx, sub, false); if w1 != "" { return w1; } },
+    NdYield { inner: sub } => { w1 = scan(b, cx, sub, false); if w1 != "" { return w1; } },
+    NdTuplePut { inner: sub } => { w1 = scan(b, cx, sub, false); if w1 != "" { return w1; } },
+    NdIf { cond: when, t: yes, f: no } => { w1 = scan(b, cx, when, false); if w1 != "" { return w1; } w2 = scan(b, cx, yes, false); if w2 != "" { return w2; } w3 = scan(b, cx, no, false); if w3 != "" { return w3; } },
+    NdIter { create: made, next: walked, init: start } => { w1 = scan(b, cx, made, false); if w1 != "" { return w1; } w2 = scan(b, cx, walked, false); if w2 != "" { return w2; } w3 = scan(b, cx, start, false); if w3 != "" { return w3; } },
+    _ => {}
   }
   ""
 }
@@ -569,7 +596,7 @@ fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>, is_mint: bool
     }
   }
   def = b.data.definitions[d];
-  loft_defined = def != null && binds::is_loft_defined(def!);
+  loft_defined = def != null && binds::loft_defined(b, d);
   for i in 0..len(args) {
     a = args[i]!;
     if is_var(a, cx.cur) {

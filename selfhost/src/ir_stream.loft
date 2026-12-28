@@ -10,11 +10,11 @@
 // can break out).  `LOFT_NO_STREAM=1` keeps every vector; `LOFT_TRACE_STREAM=1` names each walk.
 
 use ir;
+use own;
 use scope_fn;
 use scope;
 use lower;
 use ir_pass_tree;
-use ir_tail_frame;
 use scope_move_elide;
 
 COMPREHENSION = "Vector comprehension";
@@ -122,7 +122,7 @@ fn break_test(v: ir::Node) -> ir::Node {
         },
         _ => false
       };
-      if brk && scope_fn::unspan(f) is NdNull { cond } else { ir::NdNull }
+      if brk && scope_fn::is_null(f) { cond } else { ir::NdNull }
     },
     _ => ir::NdNull
   }
@@ -492,7 +492,7 @@ fn walk_not_local(b: ir::Bundle, ops: Ops, f: ir::Function, body: vector<ir::Nod
       }
       continue;
     }
-    if !ir_tail_frame::is_scalar(scope_fn::tp(f, x)) {
+    if !own::is_scalar(scope_fn::tp(f, x)) {
       return "the walk names a variable that is not a scalar";
     }
     if set.contains(x) {
@@ -770,7 +770,7 @@ fn walker_param(b: ir::Bundle, fnr: integer, why: &text) -> integer {
     why = "the callee is not a function";
     return -1;
   }
-  if !(scope_fn::unspan(def.code[0]!) is NdBlock) {
+  if !(scope_fn::is_block(def.code[0]!)) {
     why = "the callee has no body block";
     return -1;
   }
@@ -788,7 +788,7 @@ fn walker_param(b: ir::Bundle, fnr: integer, why: &text) -> integer {
   sn = Seen { calls_self: false, yields: false, early_return: false, sources: 0 };
   for op in body {
     i = op#index;
-    top_ok = i == last && (scope_fn::unspan(op) is NdReturn);
+    top_ok = i == last && (scope_fn::is_return(op));
     see(op, fnr, -1, top_ok, sn);
   }
   if sn.calls_self || sn.yields || sn.early_return {
@@ -800,7 +800,7 @@ fn walker_param(b: ir::Bundle, fnr: integer, why: &text) -> integer {
   why = "no parameter is a vector of scalars";
   for a in def.attributes {
     p = a#index;
-    scalar_vector = match scope_fn::base(a.typedef[0]!) { TyVector { inner } => ir_tail_frame::is_scalar(inner), _ => false };
+    scalar_vector = match scope_fn::base(a.typedef[0]!) { TyVector { inner } => own::is_scalar(inner), _ => false };
     if !scalar_vector {
       continue;
     }
@@ -1079,7 +1079,7 @@ fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vec
   in_place: vector<integer> = [];
   for a in args {
     x = a#index;
-    if x == p || ir_tail_frame::is_scalar(scope_fn::tp(callee, x)) {
+    if x == p || own::is_scalar(scope_fn::tp(callee, x)) {
       continue;
     }
     assigned = sets_var(def.code[0]!, x);
@@ -1107,7 +1107,7 @@ fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vec
       continue;
     }
     arg = a;
-    if scope_fn::unspan(a) is NdNull {
+    if scope_fn::is_null(a) {
       nl = typed_null(b, scope_fn::tp(callee, a#index));
       if nl is NdNull {
         #decreases len(f.variables) - saved

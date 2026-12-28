@@ -43,37 +43,12 @@ fn is_ident_cont_utf8(b: integer) -> boolean {
   is_ident_cont(b) || b >= 128
 }
 
-fn is_keyword(w: text) -> boolean {
-  w == "as"
-    || w == "if"
-    || w == "in"
-    || w == "else"
-    || w == "for"
-    || w == "while"
-    || w == "continue"
-    || w == "break"
-    || w == "return"
-    || w == "yield"
-    || w == "true"
-    || w == "false"
-    || w == "null"
-    || w == "struct"
-    || w == "fn"
-    || w == "type"
-    || w == "enum"
-    || w == "interface"
-    || w == "pub"
-    || w == "and"
-    || w == "or"
-    || w == "use"
-    || w == "match"
-    || w == "sizeof"
-    || w == "debug_assert"
-    || w == "assert"
-    || w == "panic"
-    || w == "is"
-    || w == "operator"
-}
+pub const KEYWORDS = [
+  "as", "if", "in", "else", "for", "while", "continue", "break", "return", "yield", "true", "false", "null", "struct", "fn", "type",
+  "enum", "interface", "pub", "and", "or", "use", "match", "sizeof", "debug_assert", "assert", "panic", "is", "operator"
+];
+
+pub fn is_keyword(w: text) -> boolean { KEYWORDS.contains(w) }
 
 // `operator` begins a definition as `fn` does (`@C132`, `@PLN182`).
 pub fn starts_top_level_def(input: text) -> boolean {
@@ -100,64 +75,36 @@ pub fn starts_top_level_def(input: text) -> boolean {
     || w == "capability"
 }
 
-// `Parser::statement_incomplete`: open string, positive bracket depth, or trailing continuation op.
+// Does `input` end mid-construct, so that the next line belongs to it: a bracket, a string, a backtick
+// text or a block comment is open, or the last token wants an operand.
 pub fn statement_incomplete(input: text) -> boolean {
   n = input.size();
   depth = 0;
-  in_str = false;
-  esc = false;
-  last = 0;
+  last = 32;
   i = 0;
   #decreases n - i
   while i < n {
     c = input.byte_at(i);
-    if in_str {
-      if esc {
-        esc = false;
-      } else if c == 92 {
-        esc = true;
-      } else if c == 34 {
-        in_str = false;
-        last = 34;
-      }
-      i += 1;
+    end = opaque_end(input, i);
+    if end > n {
+      return true;
+    }
+    if end > i {
+      last = if c == 47 { last } else { c };
+      i = end;
       continue;
     }
-    if c == 47 && i + 1 < n && input.byte_at(i + 1) == 47 {
-      while i < n && input.byte_at(i) != 10 {
-        i += 1;
-      }
-      continue;
-    }
-    if c == 34 {
-      in_str = true;
-    } else if c == 40 || c == 91 || c == 123 {
+    if c == 40 || c == 91 || c == 123 {
       depth += 1;
-      last = c;
     } else if c == 41 || c == 93 || c == 125 {
       depth -= 1;
-      last = c;
-    } else if !is_ascii_ws(c) {
+    }
+    if !is_ascii_ws(c) {
       last = c;
     }
     i += 1;
   }
-  if in_str || depth > 0 {
-    return true;
-  }
-  last == 43
-    || last == 45
-    || last == 42
-    || last == 47
-    || last == 37
-    || last == 38
-    || last == 124
-    || last == 94
-    || last == 61
-    || last == 60
-    || last == 62
-    || last == 44
-    || last == 46
+  depth > 0 || [43, 45, 42, 47, 37, 38, 124, 94, 61, 60, 62, 44, 46].contains(last)
 }
 
 fn skip_trivia(src: text, pos: integer) -> integer {
@@ -191,6 +138,11 @@ fn skip_trivia(src: text, pos: integer) -> integer {
 // Scan past a `"` string literal (including nested `{ ...  }` format holes and strings inside
 // them): a hole holding a string with an escaped quote is one literal (loft#1271).
 fn scan_string_end(src: text, open: integer) -> integer {
+  min(string_end(src, open), src.size())
+}
+
+// `scan_string_end`, or past the end of `src` for a string that does not close.
+fn string_end(src: text, open: integer) -> integer {
   n = src.size();
   ctx: vector<boolean> = [true];
   i = open + 1;
@@ -242,7 +194,53 @@ fn scan_string_end(src: text, open: integer) -> integer {
       }
     }
   }
-  n
+   n + 1
+}
+
+// Past the first `close` from `from`, a backslash taking the byte after it along where `escapes`;
+// past the end of `src` where there is none.
+fn past(src: text, from: integer, close: integer, escapes: boolean) -> integer {
+  n = src.size();
+  i = from;
+  #decreases n - i
+  while i < n && src.byte_at(i) != close {
+    i += if escapes && src.byte_at(i) == 92 { 2 } else { 1 };
+  }
+  if i < n { i + 1 } else { n + 1 }
+}
+
+// What opens at `i` and holds no code, a string, a backtick text, a character or a comment: the place
+// just past it, or past the end of `src` where it does not close.  `i` itself where none opens
+// (loft#3174).
+pub fn opaque_end(src: text, i: integer) -> integer {
+  n = src.size();
+  c = src.byte_at(i);
+  after = if i + 1 < n { src.byte_at(i + 1) } else { 0 };
+  if c == 34 {
+    end = string_end(src, i);
+    // A hole nothing closes is a fault of that line: the string ends where it seems to.
+    return if end > n { past(src, i + 1, 34, true) } else { end };
+  }
+  if c == 96 {
+    return past(src, i + 1, 96, false);
+  }
+  if c == 39 {
+    // A quote with no partner on its line opens nothing.
+    end = past(src, i + 1, 39, true);
+    return if end > n || src[i..end].contains("\n") { i } else { end };
+  }
+  if c == 47 && after == 47 {
+    return min(past(src, i, 10, false) - 1, n);
+  }
+  if c == 47 && after == 42 {
+    at = i + 2;
+    #decreases n - at
+    while at + 1 < n && !(src.byte_at(at) == 42 && src.byte_at(at + 1) == 47) {
+      at += 1;
+    }
+    return if at + 1 < n { at + 2 } else { n + 1 };
+  }
+  i
 }
 
 // A depth-0 `}` does not end the item when an `else` follows it: `else` never begins a statement
@@ -388,6 +386,26 @@ fn is_top_level_const(core: text) -> boolean {
   i < n && (core.byte_at(i) == 61 || core.byte_at(i) == 58)
 }
 
+// Does the item at `core` end at its `;`, past any `}` of its value?  A constant does: `LIMITS = L {
+// … };`, and the same behind `const` or `pub const`.
+fn ends_at_semicolon(core: text) -> boolean {
+  rest = after_word(core, "pub");
+  valued = after_word(rest, "const");
+  valued != rest || is_top_level_const(rest)
+}
+
+// `core` past the word `word` and the blanks after it, or as it is where it starts otherwise.
+fn after_word(core: text, word: text) -> text {
+  i = word.size();
+  if !core.starts_with(word) || i >= core.size() || !is_ascii_ws(core.byte_at(i)) {
+    return core;
+  }
+  while i < core.size() && is_ascii_ws(core.byte_at(i)) {
+    i += 1;
+  }
+  core[i..]
+}
+
 // `@FR-F-Mark` — an item that starts with a loop marker (`#ends`, `#bound`, `#endless`) is a
 // loose statement: the marker speaks for the loop below it, which runs in the script's `main`.
 fn starts_loop_mark(item: text) -> boolean {
@@ -489,31 +507,9 @@ fn scan_item_end(src: text, start: integer, stmt_boundary: boolean, to_semi: boo
   #decreases n - i
   while i < n {
     b = src.byte_at(i);
-    if b == 34 {
-      i = scan_string_end(src, i);
-      continue;
-    }
-    if b == 96 {
-      i += 1;
-      while i < n && src.byte_at(i) != 96 {
-        i += 1;
-      }
-      i = if i + 1 < n { i + 1 } else { n };
-      continue;
-    }
-    if b == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
-      while i < n && src.byte_at(i) != 10 {
-        i += 1;
-      }
-      continue;
-    }
-    if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
-      i += 2;
-      #decreases n - (i + 1)
-      while i + 1 < n && !(src.byte_at(i) == 42 && src.byte_at(i + 1) == 47) {
-        i += 1;
-      }
-      i = if i + 2 < n { i + 2 } else { n };
+    end = opaque_end(src, i);
+    if end > i {
+      i = min(end, n);
       continue;
     }
     if b == 40 || b == 91 || b == 123 {
@@ -552,7 +548,7 @@ pub fn split_top_level(src: text) -> vector<TopItem> {
     // A loop marker and the loop below it are ONE item: the statement scan starts at the
     // loop, or the newline after the marker would end the item there.
     from = loop_mark_end(src, start);
-    i = scan_item_end(src, if from < 0 { start } else { from }, !is_def_item(rest), is_top_level_const(strip_leading_annotations(rest)));
+    i = scan_item_end(src, if from < 0 { start } else { from }, !is_def_item(rest), ends_at_semicolon(strip_leading_annotations(rest)));
     if i <= start {
       break;
     }

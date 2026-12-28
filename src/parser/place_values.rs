@@ -136,6 +136,8 @@ impl Parser {
             .iter()
             .map(|a| (a.name.clone(), a.typedef.clone(), a.hidden, a.name_kind()))
             .collect();
+        // A variable that holds the twin knows the function's defaults (`@FR-F-Default-Held`).
+        let defaults: Vec<Value> = def.attributes.iter().map(|a| a.value.clone()).collect();
         let t_nr = self
             .data
             .add_def(name, &pos, crate::data::DefType::Function);
@@ -148,6 +150,7 @@ impl Parser {
             if *hidden {
                 self.data.definitions[t_nr as usize].attributes[a].hidden = true;
             }
+            self.data.definitions[t_nr as usize].attributes[a].value = defaults[a].clone();
             self.data.definitions[t_nr as usize].attributes[a].name_made =
                 crate::variables::VarName::new(pname, *kind).is_made();
             let kind = *kind;

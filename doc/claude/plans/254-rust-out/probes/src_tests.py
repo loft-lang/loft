@@ -5,11 +5,20 @@
 
     python3 doc/claude/plans/254-rust-out/probes/src_tests.py          the counts per subject
     python3 doc/claude/plans/254-rust-out/probes/src_tests.py --list   one line per test
+    python3 doc/claude/plans/254-rust-out/probes/src_tests.py --ledger write src-ledger.tsv and count it
+
+The ledger (G10) has a row per test: the property it guards and a verdict — `covered` by a test
+that does not need the Rust, `made` (one has to be written), or `leaves`.  Properties and
+verdicts are written by hand into `src-ledger-judged.tsv` (file, test, subject, verdict,
+silent, property, by, note), which `--ledger` reads back and never overwrites; a test without
+a line there is `open`.  A `covered` or `made` row is accepted only when its test goes red on
+the defect, which is shown on a local checkout.
 
 A test counts as `program` when its body holds loft source or starts a program, else as `rust`.
 That is a reading of the text: it orders the work and gives no verdict.
 """
 import collections
+import os
 import re
 import subprocess
 import sys
@@ -45,6 +54,28 @@ def main():
     rows = [(f, name, "program" if PROGRAM.search(body) else "rust") for f in files for name, body in tests(f)]
     if not rows:
         sys.exit("src_tests: no test found under src/: run it from the root of the repository")
+    if "--ledger" in sys.argv:
+        plan = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        judged = {}
+        path = os.path.join(plan, "src-ledger-judged.tsv")
+        if os.path.exists(path):
+            for line in open(path, encoding="utf-8"):
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) >= 4 and not line.startswith("#"):
+                    judged[(parts[0], parts[1])] = parts[2:]
+        gone = sorted(k for k in judged if k not in {(f, n) for f, n, _ in rows})
+        with open(os.path.join(plan, "src-ledger.tsv"), "w", encoding="utf-8") as out:
+            out.write("file\ttest\tkind\tsubject\tverdict\tsilent\tproperty\n")
+            for f, name, kind in rows:
+                j = judged.get((f, name))
+                out.write("\t".join([f, name, kind] + (j[:4] if j else ["—", "open", "—", "—"])) + "\n")
+        verdicts = collections.Counter(judged[(f, n)][1] if (f, n) in judged else "open" for f, n, _ in rows)
+        print(f"{len(rows)} tests in src/: " + ", ".join(f"{n} {k}" for k, n in verdicts.most_common()))
+        silent = sum(1 for (f, n, _) in rows if (f, n) in judged and judged[(f, n)][1] == "made" and judged[(f, n)][2] == "silent")
+        print(f"  made, and a fault would be silent: {silent}")
+        if gone:
+            print(f"  {len(gone)} judged lines name a test that is gone: {gone[:3]}")
+        return
     if "--list" in sys.argv:
         print("\n".join("\t".join(r) for r in rows))
         return

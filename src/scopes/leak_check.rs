@@ -423,8 +423,12 @@ impl FrameReleases {
                 // it directly (the untagged value was silently dropped by the
                 // attr-range guard before, so a returned closure's work var
                 // could surface as a false leak report).
+                // It names the last closure RECORD built, delivered or not: whether one leaves
+                // is asked of the returned values (`closure_record_leaves_frame`).
                 crate::data::DepEntry::CalleeFrame(w) => {
-                    ret_deps.insert(w);
+                    if !function.label(w).starts_with("___clos_") {
+                        ret_deps.insert(w);
+                    }
                 }
             }
         }
@@ -659,7 +663,7 @@ pub(super) fn check_ref_leaks(
     fn_name: &str,
     ret_type: &Type,
     var_scope: &BTreeMap<u16, u16>,
-    moved_join_vars: &HashSet<u16>,
+    moved: &HashSet<u16>,
 ) {
     let releases = FrameReleases::of(ir, function, data, fn_name, ret_type);
     let FrameReleases {
@@ -675,10 +679,10 @@ pub(super) fn check_ref_leaks(
         if function.is_skip_free(v) {
             continue;
         }
-        // `@FR-H-Move` — a temp of an owned-join `??` a bind took: the scope pass resets it
-        // behind the bind, so it holds no store at any exit, and the exit sweep releases
-        // nothing for it (`get_free_vars` reads the same set).
-        if moved_join_vars.contains(&v) {
+        // `@FR-H-Move` — a temp of an owned-join `??` a bind took, or a closure record its
+        // fn-ref took: the scope pass resets it behind the bind, so it holds no store at any
+        // exit, and the exit sweep releases nothing for it (`get_free_vars` reads the same).
+        if moved.contains(&v) {
             continue;
         }
         if releases.explains(data, function, v) {

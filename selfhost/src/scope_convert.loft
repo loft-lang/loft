@@ -27,7 +27,7 @@ use binds;
 // `is_return` is true for the body block of a non-void function: its frees happen before the tail
 // expression returns.
 #long "inherited"
-pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_return: boolean) -> vector<ir::Node> {
+pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_return: boolean, is_place: boolean) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   at_end: vector<ir::Node> = [];
   s.fnref_depth += 1;
@@ -49,13 +49,13 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
   void_block = (bl.result[0] ?? ir::TyVoid) is TyVoid;
   for v in ops {
     i = v#index;
-    if scope_fn::unspan(v) is NdLine {
+    if scope_fn::is_line(v) {
       ls += at_end;
       at_end = [];
     }
     // loft#1156 — a local a loop or a statement block first assigns that something after reads.
     hoist: vector<integer> = [];
-    locals_read_after(s, v, ops[i + 1..], f, hoist);
+    locals_read_after(s, v, ops, i + 1, f, hoist);
     for h in hoist {
       scope_scan::register_binding(s, h, f);
       // The pre-init holds nothing, and every later pass reaches the binding holding what the
@@ -148,6 +148,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
         _ => {}
       }
     }
+    s.place_operand = is_place && i + 1 == len(ops);
     sv = scope_scan::scan(s, b, v, f);
     s.pending_fkeep = outer_fkeep;
     s.keep_build_target = outer_target;
@@ -229,11 +230,6 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
   for stmt in ls {
     inner = match stmt { NdSpan { inner: x } => x, _ => stmt };
     match inner {
-      NdParallel { arms } => {
-        par = ir::NdParallel { arms: free_arm_texts(s, arms, f) };
-        with_frees += [respan(stmt, par)];
-        continue;
-      },
       // A condition that consumes a `??` text is evaluated into a boolean first and its temps
       // freed before the branch: an arm that returns would skip a free after it (loft#1357).
       NdIf { cond, t, f: e } => {
@@ -247,19 +243,20 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
           with_frees += [scope_fn::v_set(tmp, cond)];
           with_frees += cond_frees;
           branch = ir::NdIf { cond: ir::NdVar { n: tmp }, t: t, f: e };
-          with_frees += [respan(stmt, branch)];
+          with_frees += [respan(stmt, stage_conditions(s, branch, f))];
           continue;
         }
       },
       _ => {}
     }
-    st = respan(stmt, inner);
+    st = stage_conditions(s, respan(stmt, inner), f);
     frees = ncc_text_frees(s, st, f);
     with_frees += ncc_text_preinits(st, f);
     with_frees += [st];
     with_frees += frees;
   }
   ls = with_frees;
+  expr = stage_conditions(s, expr, f);
   // A scalar tail that consumes an `__ncc_N` text hoists its value first: the number is copied
   // out and the text would be left to nobody (loft#1357).
   result = bl.result[0] ?? ir::TyVoid;
@@ -348,7 +345,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
   }
   frame_records: vector<integer> = [];
   for r in 0..count {
-    if is_record_local(f, r) {
+    if is_record_local(f, r) && !scope_closure_keep::record_moved(s.closure_keep, r) {
       frame_records += [r];
     }
   }
@@ -391,8 +388,8 @@ fn respan(stmt: ir::Node, n: ir::Node) -> ir::Node {
 // variable is read after the loop routinely (LOFT.md) and is never taken (loft#1135); a later
 // region that assigns `v` before reading it is a binding of its own, and hoisting the two
 // together would join their ownership facts (loft#1332).
-fn locals_read_after(s: scope_scan::Scopes, op: ir::Node, rest: vector<ir::Node>, f: ir::Function, out: vector<integer>) {
-  if len(rest) == 0 {
+fn locals_read_after(s: scope_scan::Scopes, op: ir::Node, ops: vector<ir::Node>, from: integer, f: ir::Function, out: vector<integer>) {
+  if from >= len(ops) {
     return;
   }
   assigned: vector<integer> = [];
@@ -420,26 +417,40 @@ fn locals_read_after(s: scope_scan::Scopes, op: ir::Node, rest: vector<ir::Node>
     if !all_ready {
       continue;
     }
-    if first_use_in_seq(rest, v) == 1 {
+    if first_use_from(ops, from, v) == 1 {
       out += [v];
     }
   }
 }
 
 fn contains_loop(n: ir::Node) -> boolean {
-  if scope_fn::unspan(n) is NdLoop {
+  if n is NdLoop {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if contains_loop(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if contains_loop(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if contains_loop(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if contains_loop(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if contains_loop(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if contains_loop(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if contains_loop(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if contains_loop(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if contains_loop(kid) { return true; } },
+    NdSet { inner: sub } => { if contains_loop(sub) { return true; } },
+    NdReturn { inner: sub } => { if contains_loop(sub) { return true; } },
+    NdDrop { inner: sub } => { if contains_loop(sub) { return true; } },
+    NdYield { inner: sub } => { if contains_loop(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if contains_loop(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if contains_loop(when) { return true; } if contains_loop(yes) { return true; } if contains_loop(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if contains_loop(made) { return true; } if contains_loop(walked) { return true; } if contains_loop(start) { return true; } },
+    _ => {}
   }
   false
 }
 
 fn collect_loop_body_sets(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { collect_loop_body_sets(s, inner, out); return; }, _ => {} }
+  match n {
     NdLoop { block } => {
       for op in block[0].operators {
         collect_sets_in(s, op, out);
@@ -448,13 +459,28 @@ fn collect_loop_body_sets(s: scope_scan::Scopes, n: ir::Node, out: vector<intege
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_loop_body_sets(s, c, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_loop_body_sets(s, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_loop_body_sets(s, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_loop_body_sets(s, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_loop_body_sets(s, kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_loop_body_sets(s, kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_loop_body_sets(s, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_loop_body_sets(s, kid, out); },
+    NdSet { inner: sub } => { collect_loop_body_sets(s, sub, out); },
+    NdReturn { inner: sub } => { collect_loop_body_sets(s, sub, out); },
+    NdDrop { inner: sub } => { collect_loop_body_sets(s, sub, out); },
+    NdYield { inner: sub } => { collect_loop_body_sets(s, sub, out); },
+    NdTuplePut { inner: sub } => { collect_loop_body_sets(s, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_loop_body_sets(s, when, out); collect_loop_body_sets(s, yes, out); collect_loop_body_sets(s, no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_loop_body_sets(s, made, out); collect_loop_body_sets(s, walked, out); collect_loop_body_sets(s, start, out); },
+    _ => {}
   }
 }
 
 pub fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { collect_sets_in(s, inner, out); return; }, _ => {} }
+  match n {
     NdSet { var } => {
       r = scope_scan::mapped(s, var);
       if !scope_fn::has(out, r) {
@@ -463,14 +489,29 @@ pub fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>)
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_sets_in(s, c, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_sets_in(s, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_sets_in(s, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_sets_in(s, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_sets_in(s, kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_sets_in(s, kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_sets_in(s, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_sets_in(s, kid, out); },
+    NdSet { inner: sub } => { collect_sets_in(s, sub, out); },
+    NdReturn { inner: sub } => { collect_sets_in(s, sub, out); },
+    NdDrop { inner: sub } => { collect_sets_in(s, sub, out); },
+    NdYield { inner: sub } => { collect_sets_in(s, sub, out); },
+    NdTuplePut { inner: sub } => { collect_sets_in(s, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_sets_in(s, when, out); collect_sets_in(s, yes, out); collect_sets_in(s, no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_sets_in(s, made, out); collect_sets_in(s, walked, out); collect_sets_in(s, start, out); },
+    _ => {}
   }
 }
 
 // How `n` first uses `v`: 1 a read, 2 a write, 0 none.
 fn first_use_of(n: ir::Node, v: integer) -> integer {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return first_use_of(inner, v); }, _ => {} }
+  match n {
     NdSet { var: t, inner } => {
       r = first_use_of(inner, v);
       if r != 0 {
@@ -508,11 +549,22 @@ fn first_use_of(n: ir::Node, v: integer) -> integer {
     NdFnRefDnr { n: x } => if x == v { 1 } else { 0 },
     NdFnRef { var: x } => if x == v { 1 } else { 0 },
     _ => {
-      for c in scope_fn::children(scope_fn::unspan(n)) {
-        r = first_use_of(c, v);
-        if r != 0 {
-          return r;
-        }
+      match n {
+        NdCall { args: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdCallRef { args: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdInsert { items: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdTuple { items: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdParallel { arms: kids } => for kid in kids { r = first_use_of(kid, v); if r != 0 { return r; } },
+        NdSet { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdReturn { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdDrop { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdYield { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdTuplePut { inner: sub } => { r = first_use_of(sub, v); if r != 0 { return r; } },
+        NdIf { cond: when, t: yes, f: no } => { r = first_use_of(when, v); if r != 0 { return r; } r = first_use_of(yes, v); if r != 0 { return r; } r = first_use_of(no, v); if r != 0 { return r; } },
+        NdIter { create: made, next: walked, init: start } => { r = first_use_of(made, v); if r != 0 { return r; } r = first_use_of(walked, v); if r != 0 { return r; } r = first_use_of(start, v); if r != 0 { return r; } },
+        _ => {}
       }
       0
     }
@@ -520,8 +572,12 @@ fn first_use_of(n: ir::Node, v: integer) -> integer {
 }
 
 fn first_use_in_seq(ops: vector<ir::Node>, v: integer) -> integer {
-  for op in ops {
-    r = first_use_of(op, v);
+  first_use_from(ops, 0, v)
+}
+
+fn first_use_from(ops: vector<ir::Node>, from: integer, v: integer) -> integer {
+  for i in from..len(ops) {
+    r = first_use_of(ops[i]!, v);
     if r != 0 {
       return r;
     }
@@ -533,7 +589,8 @@ fn first_use_in_seq(ops: vector<ir::Node>, v: integer) -> integer {
 // repoints at a destination: @PLN93's build-into-target lowering for a capture, the one
 // lowering that assigns the accumulator something other than null.
 fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return repointed_literal_accumulator(inner, f); }, _ => {} }
+  match n {
     NdBlock { block } => {
       ops = block[0].operators;
       k = len(ops);
@@ -544,7 +601,7 @@ fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
             if nm.starts_with("__vdb") || nm.starts_with("__kvb") {
               for op in ops {
                 match scope_fn::unspan(op) {
-                  NdSet { var: t, inner } => if t == acc && !(scope_fn::unspan(inner) is NdNull) {
+                  NdSet { var: t, inner } => if t == acc && !(scope_fn::is_null(inner)) {
                     return acc;
                   },
                   _ => {}
@@ -558,11 +615,22 @@ fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
     },
     _ => {}
   }
-  for c in scope_fn::children(scope_fn::unspan(n)) {
-    r = repointed_literal_accumulator(c, f);
-    if r >= 0 {
-      return r;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdCallRef { args: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdInsert { items: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdTuple { items: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdParallel { arms: kids } => for kid in kids { r = repointed_literal_accumulator(kid, f); if r >= 0 { return r; } },
+    NdSet { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdReturn { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdDrop { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdYield { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdTuplePut { inner: sub } => { r = repointed_literal_accumulator(sub, f); if r >= 0 { return r; } },
+    NdIf { cond: when, t: yes, f: no } => { r = repointed_literal_accumulator(when, f); if r >= 0 { return r; } r = repointed_literal_accumulator(yes, f); if r >= 0 { return r; } r = repointed_literal_accumulator(no, f); if r >= 0 { return r; } },
+    NdIter { create: made, next: walked, init: start } => { r = repointed_literal_accumulator(made, f); if r >= 0 { return r; } r = repointed_literal_accumulator(walked, f); if r >= 0 { return r; } r = repointed_literal_accumulator(start, f); if r >= 0 { return r; } },
+    _ => {}
   }
   -1
 }
@@ -584,6 +652,33 @@ fn ncc_text_frees(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> vector
   arms: vector<boolean> = [];
   collect_consumed_ncc_text(n, f, false, vs, arms);
   [for v in vs { ir::NdCall { def_nr: s.ops.free_text, args: [ir::NdVar { n: v }] } }]
+}
+
+// `@FR-H-FreeAll` — each condition inside `n` that consumes a `??` text (`else if (t ?? "") == k`)
+// becomes a block that answers its boolean once the text is released: an arm may leave, and an
+// `if` that answers a text or a list is no statement whose end releases it.  Stops at a block,
+// which did its own.
+fn stage_conditions(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> ir::Node {
+  match n {
+    NdSpan { inner } => respan(n, stage_conditions(s, inner, f)),
+    NdSet { var, inner } => ir::NdSet { var: var, inner: stage_conditions(s, inner, f) },
+    NdReturn { inner } => ir::NdReturn { inner: stage_conditions(s, inner, f) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { stage_conditions(s, x, f) }] },
+    NdIf { cond, t, f: e } => {
+      frees = ncc_text_frees(s, cond, f);
+      c = cond;
+      if len(frees) > 0 {
+        s.ret_temp_counter += 1;
+        tmp = scope_fn::add_temp_var(f, "__cond_{s.ret_temp_counter}", ir::TyBoolean);
+        scope_scan::set_scope_of(s, tmp, s.scope);
+        s.var_order += [tmp];
+        ops = ncc_text_preinits(cond, f) + [scope_fn::v_set(tmp, cond)] + frees + [ir::NdVar { n: tmp }];
+        c = ir::NdBlock { block: [ir::Block { name: "condition", operators: ops, result: [ir::TyBoolean], scope: s.scope, var_size: 0 }] };
+      }
+      ir::NdIf { cond: c, t: stage_conditions(s, t, f), f: stage_conditions(s, e, f) }
+    },
+    _ => n
+  }
 }
 
 // `__ncc_N = ""` before a statement for each `??` temp
@@ -625,77 +720,71 @@ fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, v
             _ => {}
           }
         }
+        // The default of `a ?? (b ?? c)` is a `??` block at this one's tail: its temp is left to
+        // the reader too.
+        n_ncc = len(block[0].operators);
+        if n_ncc > 0 {
+          collect_answered_ncc_text(block[0].operators[n_ncc - 1]!, f, under_arm, vs, arms);
+        }
+      } else if scope_fn::base(block[0].result[0] ?? ir::TyVoid) is TyText {
+        // A block that answers a text leaves the temp its answer lives in to whoever reads the
+        // answer (`x = { …; s[k..] ?? "" }`): that is this statement (loft#3144).
+        n_ops = len(block[0].operators);
+        if n_ops > 0 {
+          collect_answered_ncc_text(block[0].operators[n_ops - 1]!, f, under_arm, vs, arms);
+        }
       }
     },
     NdLoop => {},
     _ => {
-      for c in scope_fn::children(n) {
-        collect_consumed_ncc_text(c, f, under_arm, vs, arms);
+      match n {
+        NdSpan { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdCall { args: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdCallRef { args: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdInsert { items: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdTuple { items: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdParallel { arms: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdSet { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdReturn { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdDrop { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdYield { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdTuplePut { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdIf { cond: when, t: yes, f: no } => { collect_consumed_ncc_text(when, f, under_arm, vs, arms); collect_consumed_ncc_text(yes, f, under_arm, vs, arms); collect_consumed_ncc_text(no, f, under_arm, vs, arms); },
+        NdIter { create: made, next: walked, init: start } => { collect_consumed_ncc_text(made, f, under_arm, vs, arms); collect_consumed_ncc_text(walked, f, under_arm, vs, arms); collect_consumed_ncc_text(start, f, under_arm, vs, arms); },
+        _ => {}
       }
     }
   }
 }
 
-// Each `parallel` arm frees, on its worker, the texts it
-// wrote (loft#1357): every text it sets is its own, as an arm may not write an enclosing one
-// (`@FR-C-Arms`).
-fn free_arm_texts(s: scope_scan::Scopes, arms: vector<ir::Node>, f: ir::Function) -> vector<ir::Node> {
-  out: vector<ir::Node> = [];
-  for a in arms {
-    arm = nested_arm_texts(s, a, f);
-    work: vector<integer> = [];
-    arm_work(arm, f, work);
-    if len(work) == 0 {
-      out += [arm];
-      continue;
-    }
-    ops: vector<ir::Node> = [arm];
-    for w in work {
-      ops += [ir::NdCall { def_nr: s.ops.free_text, args: [ir::NdVar { n: w }] }];
-    }
-    out += [ir::NdInsert { items: ops }];
-  }
-  out
-}
-
-fn nested_arm_texts(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> ir::Node {
-  match n {
-    NdParallel { arms } => ir::NdParallel { arms: free_arm_texts(s, arms, f) },
-    _ => {
-      if contains_parallel(n) {
-        scope_scan::refuse(s, "convert::free_arm_texts: a parallel block nested in an arm");
+// The temps the text a block answers lives in: a `??` at the end of the block, of a nested block
+// or of an arm.  What the tail only reads on the way (a condition, an argument) the block itself
+// releases, so nothing else is descended into.
+fn collect_answered_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, vs: vector<integer>, arms: vector<boolean>) {
+  match scope_fn::unspan(n) {
+    NdIf { t, f: e } => {
+      collect_answered_ncc_text(t, f, true, vs, arms);
+      collect_answered_ncc_text(e, f, true, vs, arms);
+    },
+    NdInsert { items } => {
+      n_ops = len(items);
+      if n_ops > 0 {
+        collect_answered_ncc_text(items[n_ops - 1]!, f, under_arm, vs, arms);
       }
-      n
-    }
-  }
-}
-
-fn contains_parallel(n: ir::Node) -> boolean {
-  if n is NdParallel {
-    return true;
-  }
-  for c in scope_fn::children(n) {
-    if contains_parallel(c) {
-      return true;
-    }
-  }
-  false
-}
-
-// `arm.walk`: every text a `Set` writes and every `__work_` text read, in walk order.
-fn arm_work(n: ir::Node, f: ir::Function, work: vector<integer>) {
-  w = -1;
-  match n {
-    NdVar { n: x } => if scope_fn::fn_label(f, x).starts_with("__work_") { w = x; },
-    NdSet { var } => { w = var; },
+    },
+    NdBlock => collect_consumed_ncc_text(scope_fn::unspan(n), f, under_arm, vs, arms),
     _ => {}
   }
-  if w >= 0 && scope_fn::is_text(scope_fn::tp(f, w)) && !scope_fn::is_argument(f, w) && !scope_fn::has(work, w) {
-    work += [w];
-  }
-  for c in scope_fn::children(n) {
-    arm_work(c, f, work);
-  }
+}
+
+// Does the text `n` answers live in a `??` temp of this frame, on some path?
+pub fn answers_ncc_text(n: ir::Node, f: ir::Function) -> boolean {
+  vs: vector<integer> = [];
+  arms: vector<boolean> = [];
+  collect_answered_ncc_text(n, f, false, vs, arms);
+  len(vs) > 0
 }
 
 // The per-path flag of tuple member `key`

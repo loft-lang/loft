@@ -684,7 +684,7 @@ pub(crate) fn native_writes_existing(
 }
 
 /// The setters that store a TEXT slot: a write that can reach no byte of a no-heap record.
-const TEXT_SET_OPS: [&str; 2] = ["OpSetText", "OpSetTextReplace"];
+const TEXT_SET_OPS: [&str; 3] = ["OpSetText", "OpSetTextReplace", "OpSetTextAppend"];
 
 /// Can a value of type `t` hold — as itself, a field, an inline sub-record or a collection's
 /// element, transitively — a record of SCHEMA type `tp`?  The write walk is keyed by schema

@@ -18,8 +18,8 @@
 //! frame that hands both from one place.
 
 use super::walk_replace::{
-    ReplacedMap, collect_local_links, collect_local_view_aliases, find_walk_loop, is_walk_copy,
-    resolve_place_links, resolved_src_places, walk_lined_ir,
+    LinkPlaces, ReplacedMap, collect_link_places, collect_local_view_aliases, find_walk_loop,
+    link_places, resolved_src_places, walk_lined_ir,
 };
 use super::{DefType, Function, Level, Parser, Type, Value, diagnostic_format};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -42,60 +42,6 @@ fn param_slot(vars: &Function, root: u16) -> Option<usize> {
     vars.arguments().iter().position(|&a| a == root)
 }
 
-/// The places each local of `vars` may name: a LINK bound from a place names that place, and
-/// one bound in several statements names any of them.  A link is a `&` local, a local bound
-/// with `&` at a record or a collection, or the carrier of a place handed to a `&` parameter
-/// (`@FR-B-Ref-Alias`, `@FR-B-Ref-Lvalue`).  Any other bind is a copy (`@FR-B-Copy`) — the
-/// scope pass makes it at the replace (`@FR-B-Disturb`) — so it names nothing, whatever its
-/// type's dependencies say.
-fn local_binds(code: &Value, vars: &Function, parser: &Parser) -> HashMap<u16, Vec<ReplacePlace>> {
-    let mut out: HashMap<u16, Vec<ReplacePlace>> = HashMap::default();
-    code.walk(&mut |n| {
-        if let Value::Set(lhs, rhs) = n
-            && !vars.is_argument(*lhs)
-            && (matches!(vars.tp(*lhs).base(), Type::RefVar(_))
-                || vars.is_amp_link(*lhs)
-                || vars.is_amp_container_link(*lhs)
-                || vars.is_place_argument_link(*lhs))
-            && !matches!(rhs.unspan(), Value::Null)
-            && !is_walk_copy(rhs, vars)
-            && let Some(target) = parser.replace_place_of(rhs)
-            && target.root != *lhs
-        {
-            let list = out.entry(*lhs).or_default();
-            if !list.contains(&target) {
-                list.push(target);
-            }
-        }
-    });
-    out
-}
-
-/// Every place `place` may name once the caller's locals are resolved ([`local_binds`]):
-/// `a = &hs[i]` makes `a.r.items` the place `hs[_].r.items`.
-fn resolve_arg_places(
-    place: ReplacePlace,
-    binds: &HashMap<u16, Vec<ReplacePlace>>,
-) -> Vec<ReplacePlace> {
-    let mut done: Vec<ReplacePlace> = Vec::new();
-    let mut todo = vec![(place, 0usize)];
-    while let Some((cur, depth)) = todo.pop() {
-        match binds.get(&cur.root) {
-            Some(targets) if depth < 8 && done.len() + todo.len() < 32 => {
-                for t in targets {
-                    todo.push((t.with_suffix(&cur.steps), depth + 1));
-                }
-            }
-            _ => {
-                if !done.contains(&cur) {
-                    done.push(cur);
-                }
-            }
-        }
-    }
-    done
-}
-
 impl Parser {
     /// `@FR-I-Replace` — refuse every call whose arguments may hand a walked collection beside
     /// a place the callee replaces around it while the walk runs.  `refused` holds the call
@@ -109,7 +55,7 @@ impl Parser {
         if hazards.is_empty() {
             return;
         }
-        while self.inherit_walk_hazards(&mut hazards) {}
+        self.inherit_walk_hazards(&mut hazards);
         let mut out: Vec<(crate::lexer::FileName, u32, String)> = Vec::new();
         let mut seen: HashSet<(u32, u32, u32)> = HashSet::default();
         for d_nr in 0..self.data.definitions() {
@@ -152,13 +98,13 @@ impl Parser {
                 continue;
             }
             let vars = &def.variables;
-            let links = collect_local_links(&def.code, vars, self);
+            let links = collect_link_places(&def.code, vars, self);
             let view_aliases = collect_local_view_aliases(&def.code, vars, self);
             for walk in &wr.walks {
                 let mut writes: Vec<ReplacePlace> = walk
                     .direct_writes
                     .iter()
-                    .map(|w| resolve_place_links(w, &links))
+                    .flat_map(|w| link_places(w, &links))
                     .collect();
                 if let Some(loop_ir) = find_walk_loop(&def.code, &walk.rewrite) {
                     writes.extend(self.collect_call_replaced_places(
@@ -175,6 +121,7 @@ impl Parser {
                     let sharing = crate::data::store_sharing_params(&self.data, d_nr, sp.root);
                     for w in &writes {
                         if w.root == sp.root
+                            || w.binds_link
                             || param_slot(vars, w.root).is_none()
                             || !sharing.contains(&w.root)
                             // `@FR-F-ParamNoAssign` — rebinding a non-`&` parameter's name
@@ -196,55 +143,91 @@ impl Parser {
         out
     }
 
-    /// One round of the least fixpoint: a function that hands two of its own parameters to a
-    /// callee with a hazard, where they reach its walked and its replaced place, takes that
-    /// hazard over its own parameters.  Answers whether any function gained one.
-    fn inherit_walk_hazards(&self, hazards: &mut HashMap<u32, Vec<Hazard>>) -> bool {
-        let mut gained: Vec<(u32, Hazard)> = Vec::new();
-        for d_nr in 0..self.data.definitions() {
-            let def = self.data.def(d_nr);
-            if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
-                continue;
+    /// The least fixpoint: a function that hands two of its own parameters to a callee with a
+    /// hazard, where they reach its walked and its replaced place, takes that hazard over its
+    /// own parameters.
+    ///
+    /// The lists only grow, and what a hazard gives a caller does not depend on the others.  So
+    /// a round reads the hazards the round before it added, each list from the length `read`
+    /// holds; the ones ahead of it gave their callers all they have.
+    fn inherit_walk_hazards(&self, hazards: &mut HashMap<u32, Vec<Hazard>>) {
+        let frames: Vec<(u32, LinkPlaces)> = (0..self.data.definitions())
+            .filter(|&d| {
+                let def = self.data.def(d);
+                matches!(def.def_type, DefType::Function) && !matches!(def.code, Value::Null)
+            })
+            .map(|d| {
+                let def = self.data.def(d);
+                (d, collect_link_places(&def.code, &def.variables, self))
+            })
+            .collect();
+        let mut known: HashSet<(u32, Hazard)> = hazards
+            .iter()
+            .flat_map(|(&d, list)| list.iter().map(move |hz| (d, hz.clone())))
+            .collect();
+        let mut read: HashMap<u32, usize> = HashMap::default();
+        loop {
+            let mut gained: Vec<(u32, Hazard)> = Vec::new();
+            for (d_nr, links) in &frames {
+                self.hazards_from_calls(*d_nr, links, hazards, &read, &mut |hz| {
+                    let own = (*d_nr, hz);
+                    if !known.contains(&own) {
+                        known.insert(own.clone());
+                        gained.push(own);
+                    }
+                });
             }
-            let vars = &def.variables;
-            let binds = local_binds(&def.code, vars, self);
-            def.code.walk(&mut |node| {
-                let Value::Call(callee, args) = node else {
-                    return;
-                };
-                let Some(list) = hazards.get(callee) else {
-                    return;
-                };
-                for (walked, repl) in list
-                    .iter()
-                    .flat_map(|hz| self.hazard_places(args, hz, &binds))
+            if gained.is_empty() {
+                return;
+            }
+            read = hazards.iter().map(|(&d, l)| (d, l.len())).collect();
+            for (d_nr, hz) in gained {
+                hazards.entry(d_nr).or_default().push(hz);
+            }
+        }
+    }
+
+    /// The hazards `d_nr` takes over from the callees it hands two of its parameters to, of
+    /// those past the length `read` gives for the callee.
+    fn hazards_from_calls(
+        &self,
+        d_nr: u32,
+        links: &LinkPlaces,
+        hazards: &HashMap<u32, Vec<Hazard>>,
+        read: &HashMap<u32, usize>,
+        take: &mut dyn FnMut(Hazard),
+    ) {
+        let def = self.data.def(d_nr);
+        let vars = &def.variables;
+        let mut sharing: HashMap<u16, Vec<u16>> = HashMap::default();
+        def.code.walk(&mut |node| {
+            let Value::Call(callee, args) = node else {
+                return;
+            };
+            let Some(list) = hazards.get(callee) else {
+                return;
+            };
+            let from = read.get(callee).copied().unwrap_or(0);
+            for (walked, repl) in list[from..]
+                .iter()
+                .flat_map(|hz| self.hazard_places(args, hz, links))
+            {
+                if walked.root != repl.root
+                    && param_slot(vars, walked.root).is_some()
+                    && param_slot(vars, repl.root).is_some()
+                    && walked.steps.len() <= MAX_HAZARD_STEPS
+                    && repl.steps.len() <= MAX_HAZARD_STEPS
+                    && sharing
+                        .entry(walked.root)
+                        .or_insert_with(|| {
+                            crate::data::store_sharing_params(&self.data, d_nr, walked.root)
+                        })
+                        .contains(&repl.root)
                 {
-                    if walked.root == repl.root
-                        || param_slot(vars, walked.root).is_none()
-                        || param_slot(vars, repl.root).is_none()
-                        || walked.steps.len() > MAX_HAZARD_STEPS
-                        || repl.steps.len() > MAX_HAZARD_STEPS
-                        || !crate::data::store_sharing_params(&self.data, d_nr, walked.root)
-                            .contains(&repl.root)
-                    {
-                        continue;
-                    }
-                    let own = (walked.root, walked.steps, repl.root, repl.steps);
-                    if !hazards.get(&d_nr).is_some_and(|l| l.contains(&own)) {
-                        gained.push((d_nr, own));
-                    }
+                    take((walked.root, walked.steps, repl.root, repl.steps));
                 }
-            });
-        }
-        let mut changed = false;
-        for (d_nr, hz) in gained {
-            let list = hazards.entry(d_nr).or_default();
-            if !list.contains(&hz) {
-                list.push(hz);
-                changed = true;
             }
-        }
-        changed
+        });
     }
 
     /// The caller's places for a hazard's two arguments, each pair the walked place and the
@@ -254,13 +237,13 @@ impl Parser {
         &self,
         args: &[Value],
         hz: &Hazard,
-        binds: &HashMap<u16, Vec<ReplacePlace>>,
+        links: &LinkPlaces,
     ) -> Vec<(ReplacePlace, ReplacePlace)> {
         let (p, ref t, q, ref s) = *hz;
         let place = |slot: u16, steps: &[PlaceStep]| {
             args.get(usize::from(slot))
                 .and_then(|a| self.replace_place_of(a))
-                .map(|ap| resolve_arg_places(ap.with_suffix(steps), binds))
+                .map(|ap| link_places(&ap.with_suffix(steps), links))
                 .unwrap_or_default()
         };
         let walked = place(p, t);
@@ -283,7 +266,7 @@ impl Parser {
         hazards: &HashMap<u32, Vec<Hazard>>,
     ) -> Vec<(u32, u32, Hazard)> {
         let def = self.data.def(d_nr);
-        let binds = local_binds(&def.code, &def.variables, self);
+        let links = collect_link_places(&def.code, &def.variables, self);
         let mut found = Vec::new();
         walk_lined_ir(&def.code, def.position.line, &mut |node, line| {
             let Value::Call(callee, args) = node else {
@@ -294,7 +277,7 @@ impl Parser {
             };
             for hz in list {
                 if self
-                    .hazard_places(args, hz, &binds)
+                    .hazard_places(args, hz, &links)
                     .iter()
                     .any(|(walked, repl)| repl.replaces(walked, &self.database))
                 {

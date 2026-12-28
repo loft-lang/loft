@@ -1,0 +1,274 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I70 — `loft layout accept`, `loft layout check` and `loft layout upgrade`, and the step of
+// `loft package` that records what a release stores.
+use diagnostics;
+use ir;
+use lil_integrity;
+use lil_layout_base;
+use lil_test_run;
+use per_file;
+
+const DEF_STRUCT = 5;
+const CODE = "layout-upgrade-refused";
+const UPGRADE_USAGE = "loft layout: usage: loft layout upgrade <file> <store>…";
+// The function a program is given to convert a store with.
+const CONVERT = "loft_layout_upgrade";
+const USAGE = "loft layout: usage: loft layout <accept|check> <file> | upgrade <file> <store>…";
+
+fn program(std: ir::Bundle, path: text) -> lil_layout_base::Program? {
+  entry = lil_test_run::canonical_path(path);
+  placed = per_file::empty_placed_state();
+  rc = 0;
+  // As an open program: a closed one carries a small record as a tuple, and an `upgrade` routine, which
+  // no written call reaches, would no longer show the structs it takes.
+  b = lil_test_run::compile_for_cli(std, entry, [entry.dir()], "", true, false, placed, true, rc, true);
+  if b == null {
+    return null;
+  }
+  lil_layout_base::program_of(b!, entry)
+}
+
+// `layout-upgrade-refused`: what a store of the last release would lose, said at the type it is in, so
+// that it is seen while the change is made and not when the release is.  Without a baseline there is
+// nothing to ask.
+pub fn warn(d: diagnostics::Diagnostics, b: ir::Bundle, entry: text) {
+  project = lil_layout_base::project_of(entry);
+  if !exists(lil_layout_base::file_of(project)) && !exists("{project}/.loft/layout.lock") {
+    return;
+  }
+  r = lil_layout_base::upgrades(lil_layout_base::program_of(b, entry));
+  if r == null {
+    return;
+  }
+  if r!.problem != "" {
+    diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "{lil_layout_base::file_of(project)}: {r!.problem}", entry, 1, 1);
+    return;
+  }
+  for x in r!.refused {
+    pos = holder(b, entry, x.at);
+    diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "a store written by the last release cannot be upgraded to this build: {x.why}", pos.file, pos.line, pos.pos);
+  }
+}
+
+// Where the type is written that the field path `at` starts from.
+fn holder(b: const ir::Bundle, entry: text, at: text) -> ir::Position {
+  item = at[0..at.find(".") ?? size(at)];
+  item = item[0..item.find("[") ?? size(item)];
+  pos = ir::Position { file: entry, line: 1, pos: 1 };
+  for def in b.data.definitions {
+    if def.name == item { pos = def.position; }
+  }
+  pos
+}
+
+// The same of the world a running program holds, described in the file `world`: what is changed here is
+// told before it is built, while that program goes on.
+pub fn warn_running(d: diagnostics::Diagnostics, b: ir::Bundle, entry: text, world: text) {
+  r = lil_layout_base::takes_over(lil_layout_base::program_of(b, entry), world);
+  if r == null { return; }
+  not_carried = "the running world cannot be carried into this build";
+  if len(r!.refused) == 0 && r!.problem != "" { diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "{not_carried}: {r!.problem}", entry, 1, 1); }
+  for x in r!.refused {
+    pos = holder(b, entry, x.at);
+    diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "{not_carried}: {x.at} — {x.why}", pos.file, pos.line, pos.pos);
+  }
+}
+
+// The build of a running program's next instance: may it be swapped in for the one that asks, whose
+// world `LOFT_CHECK_WORLD` describes?  Its errors say why not, and that one goes on.
+pub fn can_take_over(b: ir::Bundle, path: text) -> boolean {
+  world = env_variable("LOFT_CHECK_WORLD") ?? "";
+  if world == "" {
+    return true;
+  }
+  r = lil_layout_base::takes_over(lil_layout_base::program_of(b, lil_test_run::canonical_path(path)), world);
+  if r == null {
+    return true;
+  }
+  if r!.problem != "" {
+    eprintln("loft-live: this build cannot take over the running world — {r!.problem}");
+    return false;
+  }
+  eprintln("loft-live: the running world converts to this build:");
+  for m in r!.made { eprintln("  {m}"); }
+  true
+}
+
+fn accept(p: lil_layout_base::Program) -> integer {
+  types = 0;
+  t = lil_layout_base::recorded(p, types);
+  if !file(lil_layout_base::file_of(p.project)).write(t).ok() {
+    eprintln("loft layout: could not write baseline: {lil_layout_base::file_of(p.project)}");
+    return 1;
+  }
+  println("loft layout: recorded baseline ({types} user types)");
+  0
+}
+
+fn check(p: lil_layout_base::Program, shown: text) -> integer {
+  r = lil_layout_base::upgrades(p);
+  if r == null {
+    if lil_layout_base::kept(p.project) == null { println("loft layout: no baseline yet — run `loft layout accept {shown}`."); }
+    return 0;
+  }
+  if r!.problem != "" {
+    eprintln("loft layout: {r!.problem}");
+    return 1;
+  }
+  println("loft layout: a store written with the baseline layout upgrades as follows");
+  for m in r!.made { println("  {m}"); }
+  for x in r!.refused { println("  refused: {x.why}"); }
+  if len(r!.refused) > 0 { 1 } else { 0 }
+}
+
+// ---- `loft layout upgrade` -------------------------------------------------------------------------------
+
+// Carry each store file into the layout the program at `path` reads it with.  The new store is written
+// beside the old and swapped in, and the old one is kept as `<store>.old`; a refused store is left as it
+// was.
+fn upgrade(std: ir::Bundle, path: text, stores: const vector<text>) -> integer {
+  if len(stores) == 0 {
+    eprintln(UPGRADE_USAGE);
+    return 1;
+  }
+  if !exists(path) {
+    eprintln("loft layout: file {path} not found");
+    return 1;
+  }
+  p = program(std, path);
+  if p == null {
+    eprintln("loft layout: {path} does not compile");
+    return 1;
+  }
+  rc = 0;
+  for store in stores {
+    changes: vector<text> = [];
+    why = upgrade_one(std, p!, lil_test_run::canonical_path(path), store, changes);
+    if why != "" {
+      eprintln("{store}: not upgraded — {why}");
+      rc = 1;
+    } else if len(changes) > 0 {
+      println("{store}: upgraded (the old store is kept as {store}.old)");
+      for c in changes { println("  {c}"); }
+    }
+  }
+  rc
+}
+
+// Why `store` is not upgraded, "" when it is; `changes` is what it went through, none for a store that
+// is laid out as the program's already.
+fn upgrade_one(std: ir::Bundle, p: lil_layout_base::Program, entry: text, store: text, changes: &vector<text>) -> text {
+  kept = file("{store}.dschema").content();
+  if kept == null {
+    return "{store} has no recorded layout ({store}.dschema is missing), so what it holds cannot be known";
+  }
+  if !exists(store) {
+    return "there is no such file";
+  }
+  r = lil_layout_base::converts(p, store) ?? return "";
+  if r.problem != "" {
+    return r.problem;
+  }
+  whole = lil_test_run::canonical_path(store);
+  drop_pair("{whole}.upgrade");
+  source = "{file(entry).content() ?? ""}\n{converter(p.b, lil_layout_base::read(kept!)!.root)}";
+  rc = lil_test_run::run_source_from_std(std, entry, source, CONVERT, [entry.dir()], "", [whole], true, false);
+  if rc != 0 || !exists("{whole}.upgrade") || !exists("{whole}.upgrade.dschema") {
+    drop_pair("{whole}.upgrade");
+    return "the program did not convert it";
+  }
+  if !swapped_in(whole) {
+    return "the upgraded store could not be put in its place: it is {store}.upgrade, and the old one {store} or {store}.old";
+  }
+  for m in r.made { changes += [m]; }
+  if len(changes) == 0 { changes += ["written in this program's layout"]; }
+  ""
+}
+
+// The function that loads the store named by the program's first argument, a `root`, as this program
+// lays it out, and writes that beside it.
+fn converter(b: const ir::Bundle, root: text) -> text {
+  record = len([for d in b.data.definitions if d.name == root && d.def_type == DEF_STRUCT { 1 }]) > 0;
+  empty = if record { "{root} {{}}" } else { "[]" };
+  "fn {CONVERT}() {{\n  at = arguments()[0] ?? \"\";\n  kept: {root} = {empty};\n  if store_load(kept, at) {{ _ = store_persist_copy(kept, \"{{at}}.upgrade\"); }}\n}}\n"
+}
+
+// Put `<store>.upgrade` in the place of `store`, which is kept as `<store>.old` over an earlier one: at
+// every moment one whole store with its own sidecar is at one of the names.  A guard follows its pair
+// (`@FR-S-Guard`): the kept store's goes with it, and the new pair gets one where the old one had it.
+fn swapped_in(store: text) -> boolean {
+  guarded = exists("{store}.guard");
+  _ = delete("{store}.old.guard");
+  if !moved(store, "{store}.old") || !moved("{store}.dschema", "{store}.old.dschema") {
+    return false;
+  }
+  if guarded && !moved("{store}.guard", "{store}.old.guard") {
+    return false;
+  }
+  if !moved("{store}.upgrade", store) || !moved("{store}.upgrade.dschema", "{store}.dschema") {
+    return false;
+  }
+  !guarded || file("{store}.guard").write(guard(store)).ok()
+}
+
+fn guard(store: text) -> text {
+  image = lil_integrity::sha256_hex(read_bytes(store) ?? []);
+  sidecar = lil_integrity::sha256_hex(read_bytes("{store}.dschema") ?? []);
+  "LOFT-GUARD v1\nimage={image}\nsidecar={sidecar}\n"
+}
+
+fn moved(from: text, to: text) -> boolean {
+  _ = delete(to);
+  move(from, to).ok()
+}
+
+fn drop_pair(store: text) {
+  _ = delete(store);
+  _ = delete("{store}.dschema");
+}
+
+pub fn run(std: ir::Bundle, args: const vector<text>) -> integer {
+  if len(args) < 2 {
+    eprintln(USAGE);
+    return 1;
+  }
+  sub = args[0]!;
+  path = args[1]!;
+  if sub == "upgrade" {
+    return upgrade(std, path, args[2..]);
+  }
+  if sub != "accept" && sub != "check" {
+    eprintln("loft layout: unknown subcommand `{sub}` (use `accept` or `check`)");
+    return 1;
+  }
+  if !exists(path) {
+    eprintln("loft layout: file {path} not found");
+    return 1;
+  }
+  p = program(std, path);
+  if p == null {
+    eprintln("loft layout: {path} does not compile");
+    return 1;
+  }
+  if sub == "accept" { accept(p!) } else { check(p!, path) }
+}
+
+// The baseline of a package as it is released, whose program is `entry`: "" when it is
+// recorded, else why a store of the last release would be lost.
+pub fn release(std: ir::Bundle, entry: text) -> text {
+  p = program(std, entry);
+  if p == null {
+    return "{entry} does not compile";
+  }
+  r = lil_layout_base::upgrades(p!);
+  if r != null {
+    if r!.problem != "" { return r!.problem; }
+    if len(r!.refused) > 0 {
+      return "a store the last release wrote cannot be upgraded to this one\n{[for x in r!.refused { "  refused: {x.why}" }].join("\n")}";
+    }
+  }
+  if accept(p!) == 0 { "" } else { "the layout baseline was not recorded" }
+}

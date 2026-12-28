@@ -32,6 +32,8 @@ struct Mention {
     backing: Option<u16>,
     /// The variables the value bound names.
     reads: Vec<u16>,
+    /// What the value bound views ([`views_of_value`]).
+    views: Vec<u16>,
     /// A closure built here takes the local's store (`OpSetDbRef` into its record).
     captured: bool,
 }
@@ -79,7 +81,7 @@ enum Split {
     PerBlock,
 }
 
-/// Whether a name was split.
+/// Whether the variables changed: a name was split, or a local got the type of its own bind.
 fn split_names(
     code: &mut Value,
     vars: &mut Function,
@@ -105,11 +107,13 @@ fn split_names(
     }
     let found = found.mentions;
     let mut split: Vec<(u16, Vec<u16>)> = Vec::new();
+    let mut retyped = false;
     let mut locals: Vec<u16> = found.keys().copied().collect();
     locals.sort_unstable();
     for g in locals {
         let mentions = &found[&g];
         let Some(scopes) = scopes_of(mentions) else {
+            retyped |= view_own_record(code, vars, g, mentions);
             continue;
         };
         let mut names = vec![g; mentions.len()];
@@ -126,11 +130,18 @@ fn split_names(
                 let tp = vars.tp(g).with_deps(&Deps::frame1(record));
                 vars.set_type(local, tp);
             }
-            // Nor what the other blocks' binds read: the shared type names the last bind's.
+            // What its own binds view (`@FR-O-Complete`), and not what the other blocks' do.
             if per_block {
                 let binds = || scope.iter().map(|&m| &mentions[m]).filter(|m| m.binds);
+                // The shared type names what the name's LAST bind views, so the others say it
+                // themselves.
                 let mut deps = shared.depend();
                 deps.retain(|d| binds().any(|m| m.reads.contains(d)));
+                for &d in binds().flat_map(|m| &m.views) {
+                    if d != g && !deps.contains(&d) {
+                        deps.push(d);
+                    }
+                }
                 if let Some(b) = binds().filter_map(|m| m.backing).next_back()
                     && !deps.contains(&b)
                 {
@@ -160,7 +171,26 @@ fn split_names(
     for (g, locals) in &split {
         name_views(code, vars, *g, locals);
     }
-    !split.is_empty()
+    retyped || !split.is_empty()
+}
+
+/// An arm of a `parallel` block is a part of the body its variables were made for
+/// (`arm_bodies`), and the type of a fn local says which closure record the name's LAST bind
+/// built: with one name bound in two arms, a record of the other arm.  Here the local views the
+/// record its own last bind built, so that record has one release (`@FR-C-Arms`).
+fn view_own_record(code: &Value, vars: &mut Function, g: u16, mentions: &[Mention]) -> bool {
+    if !matches!(vars.tp(g).base(), Type::Function(..)) {
+        return false;
+    }
+    let last = mentions.iter().rfind(|m| m.binds);
+    if let Some(record) = last.and_then(|m| m.record)
+        && !vars.tp(g).depend().iter().any(|&d| names(code, d))
+    {
+        let tp = vars.tp(g).with_deps(&Deps::frame1(record));
+        vars.set_type(g, tp);
+        return true;
+    }
+    false
 }
 
 /// A variable whose type names `g` — an element handle, a view — views the one of `locals` that
@@ -272,6 +302,9 @@ impl Found<'_> {
                 reads: bound
                     .filter(|_| split == Split::PerBlock)
                     .map_or_else(Vec::new, |rhs| named_in(rhs)),
+                views: bound
+                    .filter(|_| split == Split::PerBlock && crate::keys::block_hook_views())
+                    .map_or_else(Vec::new, |rhs| views_of_value(rhs, self.vars, self.data)),
                 captured: false,
             });
         }
@@ -302,6 +335,25 @@ impl Found<'_> {
     }
 }
 
+/// What a bind of `value` views, as the type of a name bound once says it: the local the place it
+/// reads lies in (a droppable is never copied out of one, `@FR-B-View`), or what the compiler's own
+/// temp it takes over views (a captured loop variable's `__cur_k`).  A block is read as its last
+/// operator (a loop's `{#iter next … }`).  Empty for every other value: a construction and a call
+/// answer a value of their own.
+fn views_of_value(value: &Value, vars: &Function, data: &Data) -> Vec<u16> {
+    match value.unspan() {
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .map_or_else(Vec::new, |last| views_of_value(last, vars, data)),
+        Value::Var(t) if vars.is_compiler_generated(*t) => vars.tp(*t).depend(),
+        v => crate::use_analysis::view_source_place(data, v)
+            .map(|(root, _)| root)
+            .into_iter()
+            .collect(),
+    }
+}
+
 fn named_in(n: &Value) -> Vec<u16> {
     let mut out = Vec::new();
     n.walk(&mut |c| out.extend(mentioned(c)));
@@ -310,20 +362,7 @@ fn named_in(n: &Value) -> Vec<u16> {
 
 /// The local the node itself names, its children apart.
 pub(super) fn mentioned(n: &Value) -> Option<u16> {
-    match n {
-        Value::Var(v)
-        | Value::Set(v, _)
-        | Value::CallRef(v, _)
-        | Value::FnRef(_, v, _)
-        | Value::FnRefDnr(v)
-        | Value::TupleGet(v, _)
-        | Value::TuplePut(v, _, _)
-        | Value::Iter(v, ..) => Some(*v),
-        // The walk reaches the node under a `Span` by itself.
-        Value::Span(..) => None,
-        // Every other node names no local, or only through a child.
-        _ => None,
-    }
+    n.frame_var()
 }
 
 /// [`mentioned`], to write.

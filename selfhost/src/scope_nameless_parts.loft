@@ -1,0 +1,196 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — loft#3055, `@FR-L-CapOwn`: a captured local that views a part of a value nothing names
+// (`v = made(i).items`).  A closure owns what it captured, and what it captured here is a place
+// inside a value: the record would release the whole value through the part, without the hooks of
+// the rest, or hold a store the statement fills again on the next pass.  Part of the scope and
+// lifetime tracker (`@I60`).
+
+use ir;
+use type_hooks;
+use binds;
+use own;
+use scope_fn;
+use scope_handles;
+use ir_pass_tree;
+
+// What a closure does with a captured local that views a part of a value nothing names, the
+// strictest last.
+// A call's answer: a closure built once takes the value over whole.
+pub const ANSWER = 1;
+// Any other value the statement makes, whose store the frame may fill again or release: the closure
+// takes a copy of the part.
+pub const MADE = 2;
+// Releasing the value runs a `drop` the closure would not run.
+pub const DROPS = 3;
+
+// Whether releasing a value runs a `drop` outside the part a place reads of it, and that part's type.
+struct Rest { drops: boolean, part: ir::TypeT }
+
+// Per local of a function, `ANSWER`, `MADE` or `DROPS` where it is bound to a part of a value
+// nothing names (`v = made(i).items`, `v = O { items: … }.items`, `v = (a(i) ?? made(i)).items`),
+// else 0.
+pub fn parts_of_nameless(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [for _ in 0..scope_fn::count(f) { 0 }];
+  read(b, code, out);
+  out
+}
+
+#recursive "the nodes below `n`"
+fn read(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSet { var, inner } => {
+      kind = part_kind(b, inner);
+      if var < len(out) && kind > (out[var] ?? 0) {
+        out[var] = kind;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    read(b, c, out);
+  }
+}
+
+fn part_kind(b: ir::Bundle, rhs: ir::Node) -> integer {
+  source = binds::projected_source(b, rhs, true);
+  if source == null {
+    return 0;
+  }
+  whole = made_here(b, source!, rhs, []);
+  if whole == null {
+    return 0;
+  }
+  answer = answered(b, source!);
+  if if answer { rest_drops(b, rhs, whole!).drops } else { type_hooks::owns_droppable(b, whole!) } {
+    DROPS
+  } else if answer {
+    ANSWER
+  } else {
+    MADE
+  }
+}
+
+// Is `source` a call, as it stands or bound to a temporary of the frame's for the read?
+fn answered(b: ir::Bundle, source: ir::Node) -> boolean {
+  value = match scope_fn::unspan(source) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      held = if len(ops) == 2 { match scope_fn::unspan(ops[1]!) { NdVar { n } => n, _ => -1 } } else { -1 };
+      match scope_fn::unspan(ops[0] ?? ir::NdNull) {
+        NdSet { var, inner } => if var == held { scope_fn::unspan(inner) } else { ir::NdNull },
+        _ => ir::NdNull
+      }
+    },
+    other: _ => other
+  };
+  match value {
+    NdCall { def_nr } => !ir_pass_tree::is_operator(b.data.definitions[def_nr]!),
+    _ => false
+  }
+}
+
+// The type of the value `n` makes in statement `whole`, on some path; null where every path reads
+// one that has a name or is the caller's.  Any other node is no value of the statement's own, and
+// the bind stays as the rules for a named one leave it.
+#recursive "a part of `n`, or what a temporary not yet in `seen` was bound to"
+fn made_here(b: ir::Bundle, n: ir::Node, whole: ir::Node, seen: vector<integer>) -> ir::TypeT? {
+  at = scope_fn::unspan(n);
+  match at {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "Object" || bl.name == "Vector" {
+        return bl.result[0];
+      }
+      if len(bl.operators) == 0 { null } else { made_here(b, bl.operators[-1]!, whole, seen) }
+    },
+    NdIf { cond: _, t, f } => made_here(b, t, whole, seen) ?? made_here(b, f, whole, seen),
+    // A temporary of the statement's: what it was bound to in it.
+    NdVar { n: t } => {
+      if scope_fn::has(seen, t) {
+        return null;
+      }
+      seen += [t];
+      bound: vector<ir::Node> = [];
+      binds_of(whole, t, bound);
+      for rhs in bound {
+        made = made_here(b, rhs, whole, seen);
+        if made != null {
+          return made;
+        }
+      }
+      null
+    },
+    NdCall { def_nr } => {
+      source = binds::projected_source(b, at, true);
+      if source != null {
+        return made_here(b, source!, whole, seen);
+      }
+      d = b.data.definitions[def_nr]!;
+      if !ir_pass_tree::is_operator(d) && binds::loft_defined(b, def_nr) && !own::returns_borrowed_view(d) { d.returned[0] } else { null }
+    },
+    _ => null
+  }
+}
+
+#recursive "the nodes below `n`"
+fn binds_of(n: ir::Node, t: integer, out: vector<ir::Node>) {
+  match n {
+    NdSet { var, inner } => if var == t { out += [inner]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    binds_of(c, t, out);
+  }
+}
+
+// Does releasing a value of type `whole` run a `drop` outside the part `place` reads of it?  A step
+// that names no field reads one of several elements, and the others run theirs.
+#recursive "the place the projection reads out of"
+fn rest_drops(b: ir::Bundle, place: ir::Node, whole: ir::TypeT) -> Rest {
+  match scope_fn::unspan(place) {
+    NdCall { def_nr, args } => {
+      if !own::is_projection_op(b, def_nr) {
+        return Rest { drops: false, part: whole };
+      }
+      above = rest_drops(b, args[0]!, whole);
+      held = scope_fn::base(above.part);
+      off = if b.data.definitions[def_nr]!.name == "OpGetField" { match scope_fn::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 } } else { -1 };
+      s = match held { TyReference { n } => n, _ => -1 };
+      if off >= 0 && s >= 0 {
+        def = &b.data.definitions[s]!;
+        drops = above.drops || type_hooks::drop_hook_nr(b, s) != type_hooks::NONE;
+        part: ir::TypeT = ir::TyVoid;
+        found = false;
+        for a in def.attributes {
+          t = a.typedef[0] ?? ir::TyVoid;
+          if scope_handles::position(b, def.known_type, a.name) == off {
+            part = t;
+            found = true;
+          } else if type_hooks::owns_droppable(b, t) {
+            drops = true;
+          }
+        }
+        if found {
+          return Rest { drops: drops, part: part };
+        }
+      }
+      Rest { drops: above.drops || type_hooks::owns_droppable(b, held), part: element(held) }
+    },
+    _ => Rest { drops: false, part: whole }
+  }
+}
+
+fn element(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyVector { inner } => inner,
+    TySorted { n } => ir::TyReference { n: n, dep: [] },
+    TyIndex { n } => ir::TyReference { n: n, dep: [] },
+    TyRadix { n } => ir::TyReference { n: n, dep: [] },
+    TyHash { n } => ir::TyReference { n: n, dep: [] },
+    TyTrie { n } => ir::TyReference { n: n, dep: [] },
+    _ => ir::TyVoid
+  }
+}

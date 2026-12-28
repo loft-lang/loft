@@ -97,6 +97,8 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
   def_port = if legacy { "0" } else { "1" };
   port = (env_variable("LOFT_SCOPE_PORT") ?? def_port) != "0";
   seed_ivs: vector<scope::Intervals> = [];
+  st = per_file::load_placed(per_file::sidecar_path(in_raw));
+  bodies = header_write::parse_bodies(b!, st);
   sr = if port { scope_check::check_with_ivs(b!, upto, seed_ivs) } else { scope::scope_bundle(b!) };
   if len(sr) > 0 {
     if legacy {
@@ -121,9 +123,8 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
     exit(6);
   }
   store_records::observe(b!, upto);
-  st = per_file::load_placed(per_file::sidecar_path(in_raw));
   st.scoped = true;
-  herr = header_write::write_or_check_headers(b!, st);
+  herr = header_write::write_or_check_headers(b!, bodies, st);
   if herr != "" {
     eprintln("stopped: {herr}");
     exit(2);
@@ -226,13 +227,22 @@ fn main() {
     return;
   }
   if cmd == "--close" {
-    legacy = len(rest) > 0 && (rest[0] ?? "") == "--legacy";
-    off = if legacy { 1 } else { 0 };
-    if len(rest) < off + 3 {
-      eprintln("usage: lil_middle --close [--legacy] <in_raw.store> <out_closed.store> <std.store>");
+    legacy = false;
+    pos: vector<text> = [];
+    for tok in rest {
+      if tok == "--legacy" {
+        legacy = true;
+      } else if tok == "--ship" {
+        // Accepted for stage-flag symmetry (`emit_compare.py`).
+      } else {
+        pos += [tok];
+      }
+    }
+    if len(pos) < 3 {
+      eprintln("usage: lil_middle --close [--legacy] [--ship] <in_raw.store> <out_closed.store> <std.store>");
       exit(2);
     }
-    run_close_single(rest[off] ?? "", rest[off + 1] ?? "", rest[off + 2] ?? "", legacy);
+    run_close_single(pos[0] ?? "", pos[1] ?? "", pos[2] ?? "", legacy);
     return;
   }
   if cmd == "--batch-close" {

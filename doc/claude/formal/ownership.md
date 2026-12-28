@@ -80,13 +80,15 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 then read as *"the callee minted this"* — the one reading that licenses a
                 free — and the caller releases its own argument on the arm where the closure
                 handed it back.  Where the type cannot record, the caller assumes the return
-                BORROWS every heap argument it passed — EXCEPT a VECTOR answer, which the
-                caller OWNS: every function made a value answers a vector in the buffer the
-                call hands it (a lambda copies its tail; a value body or a lambda whose answer
-                may be a parameter's store calls its origin with a buffer of its own and copies
-                the answer, `variants::vector_forwarder`), so no target can hand an argument
-                back, and the buffer is released in the iteration that made it (loft#2922).  A
-                place return (`-> &…`) answers a place and still borrows.  Nor can it record what its target
+                BORROWS every heap argument it passed — EXCEPT a RECORD or a VECTOR answer,
+                which the caller OWNS (`variants::value_call_answers_owned`): every function
+                made a value answers it in a store of the caller's (a value body or a lambda
+                whose exit may answer a parameter's store copies there,
+                `variants::fill_value_bodies` for a record, `variants::vector_forwarder` for a
+                vector), so no target can hand an argument back, and the store is released in
+                the iteration that made it, a block or a `!` between the call and its bind or
+                not (loft#2922, loft#3362).  A place return (`-> &…`) answers a place, and a
+                keyed collection may be an argument's own: both still borrow.  Nor can it record what its target
                 GROWS or REMOVES: where the value can hold any function, the call is taken to
                 grow or remove from every argument that reaches a collection or a record
                 field, and a reference into one handed beside it is refused
@@ -154,6 +156,24 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 back, over a buffer only ever made again in place or released, names that
                 buffer's store or nothing wherever its guard runs — on every path, every
                 pass of a loop — so that guard needs no run-time compare either.
+                A VECTOR BUFFER IS APART FROM THE CALL'S ARGUMENTS.  A callee that builds
+                its vector result in the buffer empties it on entry, before it reads an
+                argument, and may then read an argument in place while it fills the
+                buffer (`(R-GenInline)`'s view clause); both are right only when no
+                argument reaches the buffer's store.  The CALLER keeps that.  Each call
+                site has a buffer of its own, so a straight-line site hands a store no
+                live value is in.  A loop hands one site its buffer again, and a bind
+                that feeds itself (`v = f(v)`) would hand the store `v` now lives in: it
+                rotates two buffers, or, where the elements have a drop cascade, takes
+                the buffer aside so the callee mints.  A bind whose VALUE is a branch or
+                a block with that call where its value is (`v = if c { f(v) } else { v
+                }`, a `match`, `v = { …; f(v) }`) is the same bind at each such place,
+                and is lowered as those statements; a local bound that way, anywhere
+                in the body, is never renamed onto the function's own result buffer —
+                renamed, it would be the argument and the buffer of the arm's call at
+                once (`var_bound_to_branch`).  A record buffer is not covered: at
+                `x = f(x)` it is deliberately the record the parameter names
+                (`(H-CopySelf)`).
                 A buffer that IS A DESTINATION PLACE is the exception, and the only one:
                 where (R-Place) hands a call the place its result is going — the place
                 EXISTS at the call and no argument reaches it — the buffer is not a
@@ -525,7 +545,10 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 local a `return` answers before a `??` or a view of another store binds it
                 (`x = v[i]!`, `x = s.r`) is copied into the buffer at each return.  Renamed
                 onto it, the view pointed the buffer at the viewed store, and that store
-                was released through both names (loft#2965).  A CAPTURED such local — and one assigned
+                was released through both names (loft#2965).  A nullable record local bound
+                by a call that may answer an argument living in a TEMPORARY of the statement
+                (`t = pick(t, mk(k).code)`) is such a local too, though its dep list cannot
+                name the temporary (loft#3057).  A CAPTURED such local — and one assigned
                 more than once before a closure takes it — hands its witness to the
                 closure record at the build: a hidden owner slot beside the capture takes
                 the store the frame owned there, or the sentinel where the local held a
@@ -586,7 +609,7 @@ parameter the author wrote", though the caller allocates that buffer and passes 
 not upgrade the verdict.** Naming the base is preferable to declining, since `(O-Oracle)`'s run-time
 test compares against it, but `Owned` for an unnameable one is the over-free direction.  An argument
 that may view a variable or be a store of its own has no base either: the callee can hand back
-both, so the one variable witnesses nothing and the answer is copied (loft#3000).
+both, so the one variable witnesses nothing and the answer is copied.
 
 **And the translation itself has ONE home.**  `use_analysis::structural_arg_base` carries the
 hidden-parameter rule, the delivery-buffer exception and the projection-root walk, and both

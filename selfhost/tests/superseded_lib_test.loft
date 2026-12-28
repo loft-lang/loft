@@ -1,0 +1,290 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN254 Part 7 row 6 — `#superseded` declared in an imported library emits `advice[superseded-call]`
+// when called from entry-project source, and stays silent under `LOFT_NO_STEER=1`.
+// @ARGS: --lib lib/process/src
+
+use process;
+
+#test
+fn test_library_superseded_function_steers_entry_caller() {
+  root = if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  };
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  lib_dir = "{root}/doc/claude/plans/254-rust-out/probes/src-ledger/superseded_lib/lib";
+  main_src = "{root}/doc/claude/plans/254-rust-out/probes/src-ledger/superseded_lib/main.loft";
+  assert(exists(driver), "missing {driver}");
+  assert(exists(main_src), "missing {main_src}");
+
+  // The check that runs this test turns on switches of its own (`LOFT_LEAK_CHECK`, `LOFT_SCOPE_PORT`),
+  // and a tool built under a switch is another tool: the command would build three compilers here.  `LOFT_NO_WARNINGS` silences the advice.
+  py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', 'LOFT_NO_WARNINGS')]; ";
+  py_steer = "{py_plain}sys.exit(subprocess.call(sys.argv[1:]))";
+  c1: process::Command = "python3 -c {py_steer} python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
+  r1 = c1.run(timeout: 120000);
+  combined = "{r1.stdout}\n{r1.stderr}";
+  assert(r1.code == 0, "expected exit 0, got {r1.code}: {combined}");
+  assert(combined.contains("superseded-call"), "expected superseded-call advice, got: {combined}");
+  assert(combined.contains("`stale` is superseded — use `fresh`"), "expected successor `fresh` in message, got: {combined}");
+
+  py_no_steer = "{py_plain}os.environ['LOFT_NO_STEER']='1'; sys.exit(subprocess.call(sys.argv[1:]))";
+  c2: process::Command = "python3 -c {py_no_steer} python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
+  r2 = c2.run(timeout: 120000);
+  combined2 = "{r2.stdout}\n{r2.stderr}";
+  assert(r2.code == 0, "expected exit 0 under LOFT_NO_STEER=1, got {r2.code}: {combined2}");
+  assert(!combined2.contains("superseded-call"), "expected LOFT_NO_STEER=1 to silence advice, got: {combined2}");
+}
+
+fn run_lil_check(driver: text, extra_py: text, lib_dir: text, target_file: text) -> text {
+  py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', 'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS')]; ";
+  py_run = "{py_plain}{extra_py}sys.exit(subprocess.call(sys.argv[1:]))";
+  c: process::Command = if lib_dir == "" {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools --check --explain {process::path(target_file)}"
+  } else {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools --check --explain --lib {process::path(lib_dir)} {process::path(target_file)}"
+  };
+  r = c.run(timeout: 120000);
+  "{r.code}\n{r.stdout}\n{r.stderr}"
+}
+
+#test
+fn test_part10_diagnostic_codes_and_registry_hints() {
+  root = if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  };
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  tmp = "{temp_dir() ?? \"/tmp\"}/loft-p10-{now()}-{ticks()}";
+  _ = mkdir_all("{tmp}/shadow/src");
+  _ = mkdir_all("{tmp}/over/proj/src");
+  _ = mkdir_all("{tmp}/over/lib");
+  _ = mkdir_all("{tmp}/home/.loft/registry");
+  _ = mkdir_all("{tmp}/clash_lib");
+
+  // 1. link-of-a-copy
+  _ = file("{tmp}/link_copy.loft").write("struct P {{ x: integer }}\nfn main() {{\n  xs = [P {{ x: 1 }}, P {{ x: 2 }}];\n  c = xs[0];\n  _ = c.x;\n  c = &xs[1];\n  println(\"{{c.x}}\");\n}}\n");
+  g1 = run_lil_check(driver, "", "", "{tmp}/link_copy.loft");
+  assert(g1.contains("[link-of-a-copy]") && g1.contains("bind the link under a second name"), "link-of-a-copy: {g1}");
+
+  // 2. text-parse-may-fail
+  _ = file("{tmp}/text_parse.loft").write("fn main() {{\n  s = \"12\";\n  n = s as integer;\n  println(\"{{n}}\");\n}}\n");
+  g2 = run_lil_check(driver, "", "", "{tmp}/text_parse.loft");
+  assert(g2.contains("[text-parse-may-fail]") && g2.contains("make the cast checked"), "text-parse-may-fail: {g2}");
+
+  // 3. walk-or-write
+  g3 = run_lil_check(driver, "", "", "{root}/tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft");
+  assert(g3.starts_with("0\n") && g3.contains("[walk-or-write]") && g3.contains("fg_c = &fg_c.left"), "walk-or-write: {g3}");
+
+  // 4. shadowed-by-method
+  _ = file("{tmp}/shadow/loft.toml").write("[package]\nname = \"mylib\"\nversion = \"0.1.0\"\n");
+  _ = file("{tmp}/shadow/src/mylib.loft").write("#package\npub fn contains(v: vector<integer>, x: integer) -> boolean {{ len(v) == x }}\n");
+  _ = file("{tmp}/shadow/src/main.loft").write("use mylib;\nfn main() {{ v = [1, 2]; println(\"{{mylib::contains(v, 1)}}\"); }}\n");
+  g4 = run_lil_check(driver, "", "{tmp}/shadow/src", "{tmp}/shadow/src/main.loft");
+  assert(g4.starts_with("0\n") && g4.contains("[shadowed-by-method]") && g4.contains("mylib::contains"), "shadowed-by-method: {g4}");
+
+  // 5. lib-flag-override
+  _ = file("{tmp}/over/proj/loft.toml").write("[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\npinned_dep = \"^0.1.0\"\n");
+  _ = file("{tmp}/over/proj/loft.lock").write("schema_version = 1\n\n[[package]]\nname = \"pinned_dep\"\nversion = \"0.1.2\"\nurl = \"https://example.invalid/p.tar.gz\"\nsha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nsource = \"registry\"\n");
+  _ = file("{tmp}/over/lib/pinned_dep.loft").write("pub fn greet() -> integer {{ 42 }}\n");
+  _ = file("{tmp}/over/proj/src/main.loft").write("use pinned_dep;\nfn main() {{ println(\"{{pinned_dep::greet()}}\"); }}\n");
+  g5 = run_lil_check(driver, "", "{tmp}/over/lib", "{tmp}/over/proj/src/main.loft");
+  assert(g5.starts_with("0\n") && g5.contains("[lib-flag-override]") && g5.contains("not the pinned pinned_dep 0.1.2"), "lib-flag-override: {g5}");
+
+  // 6. view-copied (disturbed slice capture + rekey)
+  g6 = run_lil_check(driver, "", "", "{root}/tests/scripts/164-callee-disturb.loft");
+  assert(g6.starts_with("0\n") && g6.contains("[view-copied]") && g6.contains("in `k_write_inline`, `e` was copied out of `sc`"), "view-copied: {g6}");
+
+  // 7. avoidable-copy (Reorder + DropDead)
+  _ = file("{tmp}/avoid.loft").write("struct Holder {{ v: vector<integer> }}\nfn use_it(h: Holder) -> integer {{ len(h.v) }}\nfn main() {{\n  src = [1, 2, 3];\n  h = Holder {{ v: src }};\n  _dead = len(src);\n  println(\"{{use_it(h)}}\");\n}}\n");
+  g7 = run_lil_check(driver, "", "", "{tmp}/avoid.loft");
+  assert(g7.starts_with("0\n") && g7.contains("[avoidable-copy]") && g7.contains("drop line 6 — `_dead` is never read"), "avoidable-copy: {g7}");
+
+  // 8. loft#789 registry index hints for unresolved bare function and type + same-name collision
+  _ = file("{tmp}/home/.loft/registry/index.json").write("{{\"schema_version\":1,\"packages\":{{\"graphics\":{{\"versions\":{{\"0.2.0\":{{\"url\":\"u\",\"sha256\":\"s\",\"size\":1,\"loft\":\"\",\"published\":\"p\",\"api\":[{{\"sig\":\"pub fn render_chart(w: integer)\"}},{{\"sig\":\"pub struct Chart {{ w: integer }}\"}}]}}}}}}}}}}");
+  _ = file("{tmp}/clash_lib/graphics.loft").write("pub fn other_fn() -> integer {{ 1 }}\n");
+  _ = file("{tmp}/fn_unres.loft").write("fn main() {{ render_chart(1); }}\n");
+  _ = file("{tmp}/fn_clash.loft").write("use graphics;\nfn main() {{ render_chart(graphics::other_fn()); }}\n");
+  set_home = "os.environ['LOFT_HOME']='{tmp}/home'; ";
+  g8 = run_lil_check(driver, set_home, "", "{tmp}/fn_unres.loft");
+  assert(g8.contains("Unknown function render_chart — the `graphics` package provides it; call `graphics::render_chart(…)`"), "loft#789 fn hint: {g8}");
+  g9 = run_lil_check(driver, set_home, "{tmp}/clash_lib", "{tmp}/fn_clash.loft");
+  assert(g9.contains("the `graphics` this build resolved does not have it, and the registry's `graphics` does"), "loft#789 clash: {g9}");
+
+  clean: process::Command = "rm -rf {process::path(tmp)}";
+  _ = clean.run();
+}
+
+fn run_lil_test_cmd(driver: text, extra_py: text, native_mode: boolean, target_file: text) -> text {
+  py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', 'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS')]; ";
+  py_run = "{py_plain}{extra_py}sys.exit(subprocess.call(sys.argv[1:]))";
+  c: process::Command = if native_mode {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools test --native {process::path(target_file)}"
+  } else {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools test {process::path(target_file)}"
+  };
+  r = c.run(timeout: 120000);
+  "{r.code}\n{r.stdout}\n{r.stderr}"
+}
+
+#test
+fn test_part3_runner_armed_companions_and_must_fail() {
+  root = if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  };
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  tmp = "{temp_dir() ?? \"/tmp\"}/loft-p3-{now()}-{ticks()}";
+  _ = mkdir_all(tmp);
+
+  // 1. Multi-run @ARMED + --ship + .stdout + .log.conf + .log.expected + @ARMED_FAIL + @FRESH_PROCESS pass
+  _ = file("{tmp}/ok_case.loft").write(
+    "// @FRESH_PROCESS\n" +
+    "// @ARMED: LOFT_P3_VAR=alpha\n" +
+    "// @ARMED: --ship LOFT_P3_VAR=alpha\n" +
+    "// @ARMED_FAIL: !LOFT_P3_VAR -- expected alpha\n" +
+    "fn main() {{\n" +
+    "  v = env_variable(\"LOFT_P3_VAR\") ?? \"missing\";\n" +
+    "  assert(v == \"alpha\", \"expected alpha\");\n" +
+    "  log_info(\"skip info\");\n" +
+    "  log_warn(\"kept warn {{v}}\");\n" +
+    "  println(\"got={{v}}\");\n" +
+    "}}\n"
+  );
+  _ = file("{tmp}/ok_case.stdout").write("got=alpha\n");
+  _ = file("{tmp}/ok_case.log.conf").write("[log]\nfile = log.txt\nlevel = warn\n");
+  _ = file("{tmp}/ok_case.log.expected").write("WARN   ok_case.loft:9  kept warn alpha\n");
+  gi = run_lil_test_cmd(driver, "", false, "{tmp}/ok_case.loft");
+  gn = run_lil_test_cmd(driver, "", true, "{tmp}/ok_case.loft");
+  assert(gi.starts_with("0\n"), "expected interpret ok_case pass: {gi}");
+  assert(gn.starts_with("0\n"), "expected native ok_case pass: {gn}");
+
+  // 2. .stdout mismatch fails
+  _ = file("{tmp}/ok_case.stdout").write("got=beta\n");
+  bad_out = run_lil_test_cmd(driver, "", false, "{tmp}/ok_case.loft");
+  assert(!bad_out.starts_with("0\n") && bad_out.contains("stdout mismatch"), "expected stdout mismatch fail: {bad_out}");
+  _ = file("{tmp}/ok_case.stdout").write("got=alpha\n");
+
+  // 3. .log.expected mismatch fails
+  _ = file("{tmp}/ok_case.log.expected").write("WARN   ok_case.loft:9  wrong record\n");
+  bad_log = run_lil_test_cmd(driver, "", false, "{tmp}/ok_case.loft");
+  assert(!bad_log.starts_with("0\n") && bad_log.contains("log records mismatch"), "expected log mismatch fail: {bad_log}");
+
+  // 4. @ARMED_FAIL control that unexpectedly exits 0 fails the run
+  _ = file("{tmp}/vacuous_fail.loft").write("// @ARMED_FAIL: LOFT_P3_VAR=ok -- must fail\nfn main() {{ assert(true, \"ok\"); }}\n");
+  bad_af = run_lil_test_cmd(driver, "", false, "{tmp}/vacuous_fail.loft");
+  assert(!bad_af.starts_with("0\n") && bad_af.contains("@ARMED_FAIL 1 unexpectedly passed"), "expected vacuous @ARMED_FAIL fail: {bad_af}");
+
+  // 5. @ARMED: LOFT_DENY_WARNINGS=1 fails on an unclaimed warning
+  _ = file("{tmp}/deny_warn.loft").write("// @ARMED: LOFT_DENY_WARNINGS=1\nfn main() {{ unused_x = 1; }}\n");
+  bad_dw = run_lil_test_cmd(driver, "", false, "{tmp}/deny_warn.loft");
+  assert(!bad_dw.starts_with("0\n"), "expected LOFT_DENY_WARNINGS=1 to fail on unused var: {bad_dw}");
+
+  // 6. Multi-run cross-run stdout divergence fails when no .stdout companion is present
+  _ = file("{tmp}/diverge.loft").write(
+    "// @ARMED: LOFT_P3_VAR=one\n" +
+    "// @ARMED: LOFT_P3_VAR=two\n" +
+    "fn main() {{ println(env_variable(\"LOFT_P3_VAR\") ?? \"\"); }}\n"
+  );
+  bad_div = run_lil_test_cmd(driver, "", false, "{tmp}/diverge.loft");
+  assert(!bad_div.starts_with("0\n") && bad_div.contains("stdout differed from run 1"), "expected multi-run divergence fail: {bad_div}");
+
+  // 7. Real text-buffer leak under LOFT_NO_LOOP_TEXT_HOME=1 is caught by the runner leak guard
+  _ = file("{tmp}/text_leak.loft").write(
+    "// @ARMED: LOFT_TEXT_TIMELINE=fail\n" +
+    "fn leak_on_early_return() -> integer {{\n" +
+    "  for i in 0..4 {{\n" +
+    "    if i == 2 {{ return i; }}\n" +
+    "    _ = len({{ s = \"buf_{{i}}\"; s }});\n" +
+    "  }}\n" +
+    "  0\n" +
+    "}}\n" +
+    "fn main() {{ assert(leak_on_early_return() == 2, \"2\"); }}\n"
+  );
+  ok_tl = run_lil_test_cmd(driver, "", false, "{tmp}/text_leak.loft");
+  bad_tl = run_lil_test_cmd(driver, "os.environ['LOFT_NO_LOOP_TEXT_HOME']='1'; ", false, "{tmp}/text_leak.loft");
+  assert(ok_tl.starts_with("0\n"), "expected clean text_leak pass: {ok_tl}");
+  assert(!bad_tl.starts_with("0\n") && bad_tl.contains("text buffer"), "expected text-buffer leak failure: {bad_tl}");
+
+  clean: process::Command = "rm -rf {process::path(tmp)}";
+  _ = clean.run();
+}
+
+#test
+fn test_part1_item14_diagnostic_places_and_never_read() {
+  root = if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  };
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  tmp = "{temp_dir() ?? "."}/loft_p1_item14_{now()}_{ticks()}";
+  mk: process::Command = "mkdir -p {process::path(tmp)}";
+  _ = mk.run();
+
+  _ = file("{tmp}/places.loft").write(
+    "fn set_off(f: File) {{ f#offset = 6; }}\n" +
+    "fn loop_words() {{\n" +
+    "  for x in [1, 2, 3] {{ x#count = 7; }}\n" +
+    "  for y in [1, 2, 3] {{ y#first = false; }}\n" +
+    "}}\n" +
+    "fn match_sep(n: integer) -> integer {{\n" +
+    "  match n {{\n" +
+    "    1 => 10\n" +
+    "    _ => 20\n" +
+    "  }}\n" +
+    "}}\n" +
+    "fn main() {{\n" +
+    "  f = file(\"no_such.bin\");\n" +
+    "  set_off(f);\n" +
+    "  loop_words();\n" +
+    "  _ = match_sep(1);\n" +
+    "}}\n"
+  );
+  out_err = run_lil_check(driver, "", "", "{tmp}/places.loft");
+  assert(out_err.contains("places.loft:1:36"), "expected f#offset write at 1:36: {out_err}");
+  assert(out_err.contains("places.loft:3:35"), "expected x#count write at 3:35: {out_err}");
+  assert(out_err.contains("places.loft:4:33"), "expected y#first write at 4:33: {out_err}");
+  assert(out_err.contains("places.loft:8:12"), "expected match comma at 8:12: {out_err}");
+  assert(!out_err.contains("never-read"), "expected no spurious never-read warning: {out_err}");
+
+  _ = file("{tmp}/places_p2.loft").write(
+    "fn div_def(a: integer, b: integer?) -> integer? {{ a / b? }}\n" +
+    "fn read_bad(f: File) -> integer? {{ f#read(4) as integer }}\n" +
+    "fn main() {{\n" +
+    "  f = file(\"no_such.bin\");\n" +
+    "  _ = div_def(1, 1);\n" +
+    "  _ = read_bad(f);\n" +
+    "}}\n"
+  );
+  out_p2 = run_lil_check(driver, "", "", "{tmp}/places_p2.loft");
+  assert(out_p2.contains("places_p2.loft:1:59"), "expected default-as-divisor at 1:59: {out_p2}");
+  assert(out_p2.contains("places_p2.loft:2:58"), "expected read-size-not-type-size at 2:58: {out_p2}");
+  assert(!out_p2.contains("never-read"), "expected no spurious never-read warning on places_p2: {out_p2}");
+
+  _ = file("{tmp}/slice_warn.loft").write(
+    "fn main() {{\n" +
+    "  s = \"éab\";\n" +
+    "  println(\"{{for d in s {{ s.char_slice(0, d#index) }}}}\");\n" +
+    "}}\n"
+  );
+  out_warn = run_lil_check(driver, "", "", "{tmp}/slice_warn.loft");
+  assert(out_warn.contains("char-slice-byte-bound") && out_warn.contains("slice_warn.loft:3:52"), "expected char-slice-byte-bound at 3:52: {out_warn}");
+  assert(!out_warn.contains("never-read"), "expected loop var d read via d#index not to warn never-read: {out_warn}");
+
+  clean: process::Command = "rm -rf {process::path(tmp)}";
+  _ = clean.run();
+}

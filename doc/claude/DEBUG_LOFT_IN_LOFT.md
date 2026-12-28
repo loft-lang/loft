@@ -45,7 +45,9 @@ script that needs one asks `scratch.cached_tool`, which takes the first that ser
 1. a build kept on this machine, under `target/selfhost-tools/`;
 2. the `tools` pre-release of the loft repository (Linux x86_64), by plain download;
 3. a build the `loft-in-loft` workflow kept, through `gh`;
-4. a build made here.
+4. where only the compiler was edited, the build of [the loft you started
+   from](#after-an-edit-of-the-compiler);
+5. a build made here.
 
 A build serves only when it was made from the same inputs: the loft sources the tool uses, the
 manifests, `selfhost/crt`, the standard library, the compiler and the switches that change a
@@ -65,8 +67,37 @@ check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools p
 | see what a check would use, changing nothing | `selfhost/bench/lil_check.py --tools` |
 | see what GitHub has for this checkout | `scripts/lil_tools_fetch.py --list` |
 | fetch ahead of the first check | `scripts/lil_tools_fetch.py` |
-| offer this checkout's builds to every machine | `scripts/lil_tools_publish.py` |
+| offer a build to every machine | push it to `integration`: `tools-build.yml` builds, tests and offers it (`scripts/lil_tools_publish.py`, which offers from the oldest supported system alone) |
+| run the tests that lie beside a tool, on this checkout's build of it | `selfhost/bench/tool_tests.py NAME` |
 | ask whether all that a checkout of this commit fetches is offered: loft, the tools, their states | `scripts/lil_tools_publish.py --ready` (exit 0 only then) |
+
+### After an edit of the compiler
+
+An edit in `src/` gives every tool another key, though nothing in the tools changed.  The check then
+takes the loft GitHub offers for the newest `integration` commit your branch holds, and the tools
+of that loft: they are downloaded, or, where you edited a tool as well, built by it with your edit
+(`selfhost/bench/offered_loft.py`).  Your loft is what they are compared with, and every run names
+the commit:
+
+```
+check tools: cgen, lil_elab, lil_middle, lil_vm built by the loft of <commit>, your loft has not compiled them; it compiles and runs each program itself
+```
+
+- **What still finds a defect in your loft.**  Its interpreter answers every program, as before.  The
+  C it writes was tested by building the tools; now it compiles and runs each checked program, and a
+  program that answers otherwise than interpreted is a `FAIL … compiled by your loft`, unless the
+  offered loft does so too.  So the C writer is tested on the programs you check and no others:
+  after an edit of it, check programs that use what you changed.  `--local-tools` also builds the
+  tools with your loft, and so does each pass on `integration`.
+- **When your loft builds them after all.**  The run says why: the standard library (`default/`), the
+  C runtime (`src/c`, all but its Rust), `loft-ffi`, `Cargo.toml`, `Cargo.lock` or `build.rs` differs
+  from that commit; the two lofts write different images of the standard library, which is how an
+  edit of the image format shows; or that loft is not among those offered, or does not build your tool.
+- **Verdicts are kept apart** from those of tools your own loft built.
+- `selfhost/bench/offered_loft_proof.py --kind codegen` (`--list` names the kinds) edits the compiler
+  harmlessly and then with a defect, and says whether the check stays green and goes red.
+
+### After an edit of a tool
 
 A tool whose sources were edited is built here, and only the edited files are: the per-file build
 ([SPLIT_BUILD.md](SPLIT_BUILD.md)) keeps a header and the C of each file under
@@ -75,9 +106,17 @@ one GitHub offers for the tool and that loft's sources (`selfhost/bench/tool_sta
 included, so the first edit there costs that file's front end and C compile, and the front end
 of the program, which every build runs.
 
-Each tool's name, program and tier are stated in `tools/<name>/loft.toml`, table `[program]`,
-and read from there by the scripts and the workflow (`scratch.tools`).  Adding a tool is adding
-its directory.  `tier = "ship"` says GitHub offers the optimised build; a build here is the
+loft and the tools offered there run on Ubuntu 24.04 (glibc 2.39) and every newer Linux of x86_64.
+That oldest system is stated once, in the `runs-on` line of the job `loft` in `tools-build.yml`:
+the last link of each tool, its tests and the check that nothing asks for a newer C library follow
+from it.  To move to a newer one, change that line; nothing older is supported.  The tools' C is
+compiled on Ubuntu 26.10, so on a machine with its C compiler the offered objects serve an edit.
+
+Each tool's name and program (`[library] entry`) are stated in `tools/<name>/loft.toml`, its tier
+in `scripts.toml` beside it, which only our scripts read; the scripts and the workflow take them
+from there (`scratch.tools`).  Adding a tool is adding its directory, with both files, a
+`README.md` and `tests/`: a build is offered only when those tests pass on
+it.  `tier = "ship"` says GitHub offers the optimised build; a build here is the
 semantics one, ready sooner, unless `LOFT_CGEN_TOOL_BUILD` (`LOFT_<NAME>_TOOL_BUILD`; for the
 three stages `LOFT_LIL_STAGE_TOOL_BUILD`) names a tier.
 
@@ -183,6 +222,21 @@ for every program: a trace is ported with its switch, its format and its points.
 `no twin` row is a port owed, and the score over a set of programs is the measure that shrinks
 as the twins are written.  The conventions a ported trace follows are
 [plans/91-self-host/port-debug-output.md](plans/91-self-host/port-debug-output.md).
+
+**The tests that read the kernels are long.**  `lil_check.py` makes the kernel files they read, and
+`lower_test`, `types_test`, `narrow_test`, `frame_test`, `run_test`, `fill_test` and `bodies.loft`
+take minutes each, most of it in `lil_elab` and `lil_middle`.  `LONG_PROGRAMS` in `lil_check.py` deals
+them over the shards; the walks behind the time are listed in
+[probes/whole_tree_walks.md](plans/254-rust-out/probes/whole_tree_walks.md).
+
+**Three of them do not pass the port check yet:** `run_test`, `fill_test` and `bodies.loft`.
+`lil_middle` reaches the check's 8 GiB of memory on each, after ten minutes or more, so a higher time
+limit would not help.  Rust runs all three in every PR (`tests/selfhost.rs`).
+
+**Nothing compares where a refusal points.**  A cell's `@EXPECT_ERROR` holds the start of the text
+alone, so the port may point elsewhere or say less and still agree.
+[probes/refusal_places.py](plans/254-rust-out/probes/refusal_places.py) compares the text and the
+place over every refusal cell, and `refusal_places.tsv` beside it holds what differs.
 
 ## Beside it
 

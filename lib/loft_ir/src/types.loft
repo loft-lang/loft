@@ -61,6 +61,8 @@ pub struct Row {
   pub keys: vector<KeyRow>,
   // A plain enum's variant count, which a loaded image's bytes are held to (0 otherwise).
   pub enum_top: integer,
+  // 2 a `File`, 1 a type that can hold one: a store that dies closes the files its records hold.
+  pub file: integer,
 }
 
 fn schema(ts: vector<ir::DbType>, tp: integer) -> ir::DbType? {
@@ -73,6 +75,54 @@ fn parts(ts: vector<ir::DbType>, tp: integer) -> ir::DbParts? {
     return null;
   }
   t.parts[0]
+}
+
+// `Stores::type_holds_file` (`@FR-H-Handle`): can a value of `tp` hold or reach a `File` record?
+pub fn holds_file(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
+  if tp < 0 || tp >= len(ts) {
+    return false;
+  }
+  for s in seen {
+    if s == tp {
+      return false;
+    }
+  }
+  seen += [tp];
+  t = ts[tp]!;
+  holds = match t.parts[0]! {
+    PtStruct { fields } => t.name == "File" || fields_hold(ts, fields, seen),
+    PtEnumValue { value: _, fields } => t.name == "File" || fields_hold(ts, fields, seen),
+    PtEnum { values } => {
+      any = false;
+      for v in values {
+        if v.nr != 65535 && holds_file(ts, v.nr, seen) {
+          any = true;
+        }
+      }
+      any
+    },
+    PtVector { content } => holds_file(ts, content, seen),
+    PtArray { content } => holds_file(ts, content, seen),
+    PtSorted { content, keys: _ } => holds_file(ts, content, seen),
+    PtOrdered { content, keys: _ } => holds_file(ts, content, seen),
+    PtHash { content, fields: _ } => holds_file(ts, content, seen),
+    PtIndex { content, keys: _ } => holds_file(ts, content, seen),
+    PtRadix { content, fields: _ } => holds_file(ts, content, seen),
+    PtTrie { content, key: _ } => holds_file(ts, content, seen),
+    PtChildRec { content } => holds_file(ts, content, seen),
+    _ => false,
+  };
+  seen.remove(len(seen) - 1);
+  holds
+}
+
+fn fields_hold(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
+  for f in fields {
+    if holds_file(ts, f.content, seen) {
+      return true;
+    }
+  }
+  false
 }
 
 // Can a value of `tp` own a heap record?  `Stores::derive_facts`, its first answer
@@ -436,6 +486,18 @@ pub fn key_contents(ts: vector<ir::DbType>, tp: integer) -> vector<integer>? {
   out
 }
 
+// Is field `i` one a record's text and its comparison go through: a field outside every linked
+// group, or the group's first declared member (`@FR-Col-Group`).  The member that owns the
+// records may be another one (`group_owner`).  `group_written`.
+pub fn group_written(fields: const vector<ir::DbField>, i: integer) -> boolean {
+  for m in fields[i]!.other_indexes {
+    if m < i {
+      return false;
+    }
+  }
+  true
+}
+
 // The owner of field `i`'s linked group — the member whose `other_indexes` does not start with
 // the view marker 65535 — or null outside a group.  `group_owner`.
 fn group_owner(fields: vector<ir::DbField>, i: integer) -> integer? {
@@ -494,6 +556,7 @@ pub fn row(ts: vector<ir::DbType>, tp: integer) -> Row {
     elem: 0,
     n: 0,
     owns_heap: owns_heap(ts, tp),
+    file: if (ts[tp]?.name ?? "") == "File" { 2 } else if holds_file(ts, tp, []) { 1 } else { 0 },
     linked: t.linked,
     fields: [],
     variants: [],
@@ -575,14 +638,14 @@ pub fn render(r: Row) -> text {
 }
 
 // The rows `crt::load_types` takes: per type `tp, kind, size, elem, n_fields, owns_heap,
-// linked, n_variants, n_keys`, then five numbers per field, the variants, and three numbers per
+// linked, n_variants, n_keys, enum_top, file`, then five numbers per field, the variants, and three numbers per
 // key part.  A struct enum's copy
 // and release find its payload through the variants, so a row without them copies the bytes of
 // a variant and not the claims it owns.
 pub fn flat(rows: vector<Row>) -> vector<integer> {
   out: vector<integer> = [];
   for r in rows {
-    out += [r.tp, r.kind, r.size, r.elem, len(r.fields), if r.owns_heap { 1 } else { 0 }, if r.linked { 1 } else { 0 }, len(r.variants), len(r.keys), r.enum_top];
+    out += [r.tp, r.kind, r.size, r.elem, len(r.fields), if r.owns_heap { 1 } else { 0 }, if r.linked { 1 } else { 0 }, len(r.variants), len(r.keys), r.enum_top, r.file];
     for f in r.fields {
       out += [f.pos, f.tp, f.view, f.hidden, f.group];
     }

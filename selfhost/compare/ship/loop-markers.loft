@@ -1,0 +1,28 @@
+// A shipped build has no check for a loop marker; a measure with an effect keeps its call:
+// @FR-F-Mark.  A program of the C comparison (scripts/emit_compare.py --form ship).
+fn rounds(v: vector<integer>) -> integer { len(v) + 1 }
+
+fn left(v: vector<integer>, i: integer) -> integer { len(v) - i }
+
+fn loud(n: integer) -> integer {
+  println("measured {n}");
+  n
+}
+
+fn main() {
+  v = [4, 5, 6];
+  s = 0;
+  i = 0;
+  #bound rounds(v)
+  while i < len(v) { s += v[i]; i += 1; }
+  j = 0;
+  #decreases left(v, j)
+  while j < len(v) { s += v[j]; j += 1; }
+  k = 0;
+  #ends "k reaches the vector's end"
+  while k < len(v) { s += v[k]; k += 1; }
+  m = 0;
+  #decreases loud(left(v, m))
+  while m < len(v) { s += v[m]; m += 1; }
+  println("{s}");
+}

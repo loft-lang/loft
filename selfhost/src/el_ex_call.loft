@@ -9,6 +9,7 @@
 // site and `??` are `el_ex_binary`, and a format string's holes, specs and appends are
 // `el_ex_format`.
 use el_rows;
+use el_held_args;
 use el_ex_base::*;
 use el_vp_census;
 use ir;
@@ -168,6 +169,60 @@ fn same_named_pair(e: el::El, a: ir::TypeT, b: ir::TypeT) -> vector<integer> {
   []
 }
 
+// `add_defaults` for parameter `nr` of `callee`, one a call of `n` parameters leaves out, `given` its
+// arguments so far (`@FR-F-Default`): the declared default, or null where the parameter is nullable
+// and declares none.  Null where the default is not carried.  An argument the default reads is held
+// in a variable (`el_held_args`), which `r` names for it.
+pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: integer, n: integer, given: vector<ir::Node>, types: vector<ir::TypeT>, r: el_held_args::Read) -> Ex? {
+  dv = el::def(e, callee).attributes[nr]!.value[0] ?? ir::NdNull;
+  pt = el::def(e, callee).attributes[nr]!.typedef[0] ?? ir::TyUnknown { n: 0 };
+  // A `&text` parameter with no default (a dispatcher's forwarded work buffer) takes a
+  // fresh "default ref" of the caller's, as a hidden one does.
+  if pt == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
+    if el_ir::is_null(dv) {
+      return ex(el_ex_text_return::default_text_ref(e, vars), pt);
+    }
+    wv_d = el_vars::caller_text_buf(vars);
+    return ex(el_ir::v_block([el_ir::v_set(wv_d, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: wv_d }, dv]), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv_d }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv_d] }, "default ref"), pt);
+  }
+  // A nullable parameter with no default is left out as its type's null.
+  if el_ir::is_null(dv) && pt is TyOptional {
+    return ex(el_convert::null_of(e, el_types::base(pt)) ?? ir::NdNull, pt);
+  }
+  el_held_args::hold(e, vars, callee, dv, given, types, r);
+  for r_nr in len(r.seen)..len(given) {
+    r.seen += [given[r_nr]!];
+  }
+  // A hoisted default (`n___dflt_<fn>_<param>` / `t_…___dflt_…`) is called at each site
+  // that leaves the parameter out, handed a buffer of the caller's as any call is.
+  hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") || ir::def_label(el::def(e, hdn)).contains("___dflt_") { hdn } else { -1 }, _ => -1 };
+  if hoisted >= 0 && !(pt is TyRefVar) {
+    hda2 = match el_ir::unspan(dv) { NdCall { args: hargs } => hargs, _ => [] };
+    hgiven: vector<ir::Node> = [];
+    htypes: vector<ir::TypeT> = [];
+    hok = true;
+    for ha_node in hda2 {
+      hi = match el_ir::unspan(ha_node) { NdVar { n: hvn } => hvn, _ => -1 };
+      if hi < 0 || hi >= len(given) {
+        hok = false;
+      } else {
+        hgiven += [r.seen[hi]!];
+        htypes += [types[hi]!];
+      }
+    }
+    if !hok {
+      el::refuse(e, "a call with defaulted or hidden parameters: {el::def(e, callee).name}");
+      return null;
+    }
+    return call_args(e, vars, hoisted, hgiven, htypes);
+  }
+  if pt is TyRefVar || !default_in_place(e, el_ir::unspan(dv), n, given) {
+    el::refuse(e, "a call with defaulted or hidden parameters: {el::def(e, callee).name}");
+    return null;
+  }
+  ex(subst_default_params(dv, r.seen), pt)
+}
+
 // A parameter default the call site can take as it is: it names none of the callee's `n`
 // parameters (`substitute_param_refs` would have to rewrite them), and a call in it supplies
 // every parameter of its own (`add_defaults` fills a default call's hidden slots, loft#699).
@@ -229,100 +284,6 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
       _ => false
     },
     _ => false
-  }
-}
-
-// which of function `f`'s parameters its body rebinds with a store it owns (`p = <owned>`), or
-// hands to a callee that does.  The caller needs the answer at the call site: the write-back
-// lands in its binding, and the callee cannot see which store it owns (loft#1287).  Over a
-// cycle of calls, the least fixpoint `param_walk` settles.
-pub fn param_rebinds_owned(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
-  if param_walk::known(w, f) {
-    return param_walk::answer(w, f);
-  }
-  df = el::def(e, f);
-  n = len(df.attributes);
-  if len(df.code) == 0 || el_ir::is_null(df.code[0]!) || n == 0 {
-    return param_walk::leaf(w, f, n);
-  }
-  param_walk::enter(w, f, n);
-  members = param_walk::leave(w, f, rebinds_owned_here(e, f, w));
-  if len(members) > 0 {
-    grew = true;
-    #ends "each round turns a member's answer bit true, and a cycle has finitely many"
-    while grew {
-      grew = false;
-      for m in members {
-        if param_walk::grow(w, m, rebinds_owned_here(e, m, w)) {
-          grew = true;
-        }
-      }
-    }
-    param_walk::settled(w, members);
-  }
-  param_walk::answer(w, f)
-}
-
-// What `f`'s own body rebinds with a store it owns, its callees asked through `w`: one step of
-// the walk's fixpoint.
-fn rebinds_owned_here(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
-  df = el::def(e, f);
-  n = len(df.attributes);
-  out: vector<boolean> = [for _ in 0..n { false }];
-  collect_rebinds_owned(e, f, df.code[0]!, n, out, w);
-  out
-}
-
-// `param_attr`: the VISIBLE parameter — its attribute index — that
-// variable `v` of `f` is, or -1 for a local or a hidden parameter (a renamed return buffer, a
-// text work buffer).  A parameter's variable is numbered by its attribute index
-// only while every attribute exists before the body's first local: a hidden one added later (a
-// text work buffer, `__work_N`) is numbered after the locals.
-fn param_attr(e: el::El, f: integer, v: integer, n: integer) -> integer {
-  df = el::def(e, f);
-  vs = df.variables.variables;
-  if v < 0 || v >= len(vs) || !vs[v]!.argument {
-    return -1;
-  }
-  name = vs[v]!.name;
-  for at in df.attributes {
-    if at#index < n && at.name == name {
-      return if at.hidden { -1 } else { at#index };
-    }
-  }
-  -1
-}
-
-pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, out: vector<boolean>, w: &param_walk::ParamWalk) {
-  c = el_ir::unspan(code);
-  match c {
-    NdSet { var, inner } => {
-      a = param_attr(e, f, var, n);
-      if a >= 0 && !el_ir::is_null(el_ir::unspan(inner)) && own::ownership_of(e.b, own::ops_of(e.b), f, inner) is Owned {
-        out[a] = true;
-      }
-    },
-    NdCall { def_nr, args } => {
-      cd = el::def(e, def_nr);
-      if len(cd.code) > 0 && !el_ir::is_null(cd.code[0]!) {
-        inner = param_rebinds_owned(e, def_nr, w);
-        for ar in args {
-          match el_ir::unspan(ar) {
-            NdVar { n: v } => {
-              a = param_attr(e, f, v, n);
-              if (inner[ar#index] ?? false) && a >= 0 {
-                out[a] = true;
-              }
-            },
-            _ => {}
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  for ch in el_ir::children(c) {
-    collect_rebinds_owned(e, f, ch, n, out, w);
   }
 }
 
@@ -501,6 +462,29 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
   ex(el_head_cells::wrap_break_checks(e, vars, out_ex.code, out_ex.tp, break_mark), out_ex.tp)
 }
 
+// `hidden_function_cure`: what to write where argument `arg` is a local that hides the function of
+// its name (@C112), or "".
+pub fn hidden_function(e: el::El, vars: el_vars::Vars, arg: ir::Node, lambda: boolean = true) -> text {
+  nm = match el_ir::unspan(arg) { NdVar { n } => el_vars::written_name_of(vars, n), _ => "" };
+  fd = if nm == "" { -1 } else { el::def_nr(e, "n_{nm}") };
+  if fd < 0 || el::def(e, fd).def_type != el::DT_FUNCTION {
+    return "";
+  }
+  // Bound where its name last stands before an `=`, a `:` or an `in`.
+  i = e.at;
+  #decreases i
+  while i > 0 && !(match e.p.src[i]! { Ident { name } => name == nm, _ => false } && (e.p.src[i + 1] is Assign || e.p.src[i + 1] is Colon || e.p.src[i + 1] is KwIn)) {
+    i -= 1;
+  }
+  params = join([for a in el::def(e, fd).attributes if !a.hidden { ["x", "y", "z", "w"][a#index] ?? "a{a#index}" }], ", ");
+  hides = "; `{nm}` here is the local bound on line {e.p.line[i] ?? 0}, which hides the function `{nm}` — ";
+  if !lambda {
+    return "{hides}rename the local";
+  }
+  std = if el::def(e, fd).source == el::STD_SOURCE { ", or name it `std::{nm}`" } else { "" };
+  "{hides}pass the function as `|{params}| {{ {nm}({params}) }}`{std}"
+}
+
 #long "inherited"
 fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>, callback: boolean) -> Ex? {
   call_arg_syn = [for s in vars.arg_syntax { s }];
@@ -511,6 +495,13 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if !e.first_pass && def.synthetic == "enum_dispatcher" {
     el_dispatch::refuse_uncovered_variants(e, d, vars.call_tok);
   }
+  if !e.first_pass && def.name == "t_4text_char_slice" {
+    past_cs = if call_site_tok >= 0 {
+      pc0 = el::past_call(e, call_site_tok);
+      if (e.p.line[pc0] ?? 0) == (e.p.eline[pc0 - 1] ?? 0) { pc0 } else { pc0 - 1 }
+    } else { e.at };
+    el_length::warn_char_slice_byte_bound(e, vars, past_cs, given);
+  }
   // A generic is called through its instance for the argument types (`@FR-G-Key`): the first
   // pass types the call by the template's predicted result and leaves it `null`; the second
   // calls the instance, made here when none exists yet.
@@ -520,9 +511,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if def.def_type == el::DT_GENERIC && !(!e.first_pass && el_ex_instance::binds_to_itself(e, d, types)) {
     // (Rust predicts with the lexer past the call: a tuple record it closes is made there.)
     past = if vars.call_tok >= 0 { el::past_call(e, vars.call_tok) } else { -1 };
-    if el_ex_generic::overfilled_call(e, vars, def, given) {
+    // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.
+  if el_ex_generic::overfilled_call(e, vars, def, given) {
       p_ov = el_ex_generic::predict_template_return(e, d, types, at: past);
-      return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
+      return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
     }
     if e.first_pass {
       p = el_ex_generic::predict_template_return(e, d, types, at: past);
@@ -571,8 +563,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     nwb = if wa.work_buffer { nwb + 1 } else { 0 };
   }
   n = if len(def.attributes) - nwb < len(given) { len(given) } else { len(def.attributes) - nwb };
+  // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.
   if el_ex_generic::overfilled_call(e, vars, def, given) {
-    return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
+    return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::user_facing_name(e, d)}");
   }
   if e.first_pass && len(given) > 0 {
     el_head_cells::note_cursor_hand_on(e, vars, def.name, given);
@@ -663,6 +656,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if n > len(given) && !retbuf && !def.attributes[len(given)]!.hidden {
     g2 = given;
     t2 = types;
+    read = el_held_args::reads(given);
     for a in def.attributes {
       if a#index >= len(given) {
         dv = a.value[0] ?? ir::NdNull;
@@ -672,56 +666,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         if a.hidden {
           break;
         }
-        // A `&text` parameter with no default (a dispatcher's forwarded work buffer) takes a
-        // fresh "default ref" of the caller's, as a hidden one does.
-        if pt == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
-          if el_ir::is_null(dv) {
-            g2 += [el_ex_text_return::default_text_ref(e, vars)];
-          } else {
-            wv_d = el_vars::caller_text_buf(vars);
-            g2 += [el_ir::v_block([el_ir::v_set(wv_d, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: wv_d }, dv]), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv_d }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv_d] }, "default ref")];
-          }
-          t2 += [pt];
-          continue;
-        }
-        // A hoisted default (`n___dflt_<fn>_<param>` / `t_…___dflt_…`) is called at each site
-        // that leaves the parameter out, handed a buffer of the caller's as any call is.
-        hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") || ir::def_label(el::def(e, hdn)).contains("___dflt_") { hdn } else { -1 }, _ => -1 };
-        if hoisted >= 0 && !(pt is TyRefVar) {
-          hda2 = match el_ir::unspan(dv) { NdCall { args: hargs } => hargs, _ => [] };
-          hgiven: vector<ir::Node> = [];
-          htypes: vector<ir::TypeT> = [];
-          hok = true;
-          for ha_node in hda2 {
-            hi = match el_ir::unspan(ha_node) { NdVar { n: hvn } => hvn, _ => -1 };
-            if hi < 0 || hi >= len(g2) {
-              hok = false;
-            } else {
-              hgiven += [g2[hi]!];
-              htypes += [t2[hi]!];
-            }
-          }
-          if !hok {
-            el::refuse(e, "a call with defaulted or hidden parameters: {def.name}");
-            return null;
-          }
-          hc = call_args(e, vars, hoisted, hgiven, htypes);
-          if hc == null {
-            return null;
-          }
-          g2 += [hc!.code];
-          t2 += [hc!.tp];
-          continue;
-        }
-        if !a.hidden && el_ir::is_null(dv) && !(pt is TyOptional) && !(pt == ir::TyRefVar { inner: ir::TyText { dep: [] } }) {
+        if el_ir::is_null(dv) && !(pt is TyOptional) && !(pt == ir::TyRefVar { inner: ir::TyText { dep: [] } }) {
           return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "missing argument for parameter '{a.name}' of `{el_dispatch::original_name(def.name)}` — the call supplies too few arguments (add it, or give the parameter a default `= …`)");
         }
-        if a.hidden || pt is TyRefVar || !default_in_place(e, el_ir::unspan(dv), n, g2) {
-          el::refuse(e, "a call with defaulted or hidden parameters: {def.name}");
+        omitted = omitted_argument(e, vars, d, a#index, n, g2, t2, read);
+        if omitted == null {
           return null;
         }
-        g2 += [subst_default_params(dv, g2)];
-        t2 += [pt];
+        g2 += [omitted!.code];
+        t2 += [omitted!.tp];
       }
     }
     // One re-entry with every default filled in, as the text buffers above.
@@ -914,28 +867,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
       continue;
     }
-    // loft#1071: a struct-enum FIELD handed to an `E` or `E?` parameter is an inline slot —
-    // a record pointer that cannot hold the handle's null — so absence (pointer word 0)
-    // arrives as the reference null.
-    if !e.first_pass && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && calls(e, el_ir::unspan(arg), "OpGetField") {
-      fa = match el_ir::unspan(arg) { NdCall { args: ga } => ga, _ => [] };
-      if len(fa) == 3 {
-        if !(at is TyOptional) && !(pt is TyOptional) {
-          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
-        } else if at is TyOptional && !(pt is TyOptional) {
-          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
-        }
-        word = el::cl(e, "OpGetInt4", [fa[0]!, fa[1]!]);
-        conv += [el_ir::v_if(el::cl(e, "OpEqInt", [word, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), arg)];
-        continue;
-      }
-    }
-    // (…and so is a variable viewing a `vector<E>` / `vector<E?>` element slot, a `for e in v` loop
-    // variable: `enum_slot_view`'s variable branch, the slot's null test then the pointer.)
-    if !e.first_pass && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && (el_ir::unspan(arg) is NdVar || el_ex_link::call_returns_enum_slot(e, vars, arg)) {
+    // loft#1071, `enum_slot_view`: an `E?` slot — a struct-enum field, or a variable viewing a
+    // `vector<E?>` element — handed to an `E` or `E?` parameter is a record pointer that cannot
+    // hold the handle's null, so absence arrives as the reference null.  Read through
+    // `enum_slot_read`, which names a holder that is no place: `f(mk(i).code)` calls `mk` once
+    // (`@FR-E-Once`).
+    if !e.first_pass && at is TyOptional && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) {
       sr = el_ex_into::enum_slot_read(e, arg, at, vars);
       if sr != arg {
-        if at is TyOptional && !(pt is TyOptional) {
+        if !(pt is TyOptional) {
           _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
         }
         conv += [sr];
@@ -960,7 +900,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // `@FR-N-Store` when the parameter is dense.
     if at is TyNull && (el_types::base(pt) is TyReference || el_types::base(pt) is TyText) {
       _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name), at: argument_at(e, vars, a#index, a.name));
-      conv += [el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, [])];
+      nul = el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, []);
+      // (A type variable's null waits for its binding: at a tuple it is the absent tuple.)
+      conv += [if el_types::type_var(e, el_types::base(pt)) >= 0 { el_ir::v_block([nul], el_types::without_deps(pt), "tvnull") } else { nul }];
       continue;
     }
     // `@FR-W-Call`, the argument's side: a 64-bit caller hands a regime callee its argument at
@@ -971,8 +913,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     ubtd = match el_types::base(el_types::peel_link(at)) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
-    if ubtd >= 0 && pt is TyTuple {
-      dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
+    if ubtd >= 0 && el_types::base(pt) is TyTuple {
+      dste = match el_types::base(pt) { TyTuple { elems: dte } => dte, _ => [] };
       if el_types::tuple_def_of(e, [for m in dste { el_types::without_deps(m) }]) == ubtd {
         ub = el_ex_tuple::unbox_tuple_dbref(e, vars, arg, ubtd, dste);
         if ub != null {
@@ -981,6 +923,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           continue;
         }
       }
+    }
+    if el_convert::refuse_empty_vector(e, empty_arg_syntax(e, vars, a#index, a.name), pt) {
+      conv += [arg];
+      continue;
     }
     if el_types::base(at) is TyTuple && el_types::base(pt) is TyTuple {
       ube = el_ex_tuple::unbox_tuple_element(e, vars, ex(arg, at));
@@ -1020,7 +966,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
     } else if display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
       // (`validate_convert`: two different types that render alike — `vector<Fill>` against
@@ -1061,7 +1007,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         conv += [td_arg!];
       } else if !e.first_pass {
         if td_errs1 == td_errs0 {
-          el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}");
+          el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}");
         }
         conv += [arg];
       } else {
@@ -1079,11 +1025,17 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
     } else if cursor_vector_mismatch(e, ex(arg, at), pt) {
       conv += [arg];
+    } else if !(el_types::base(pt) is TyFunction && plain_kind(at)) && el_convert::refuse_apart(e, at, pt, "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}", -1) {
+      conv += [arg];
     } else {
+      if !e.first_pass && el_types::base(pt) is TyFunction && plain_kind(at) {
+        el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}{hidden_function(e, vars, arg)}");
+        return null;
+      }
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
       return null;
     }
@@ -1098,7 +1050,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
             _ => el_ex_null::node_start(e, syn_n)
           }
         } else if call_site_tok >= 0 { call_site_tok } else { e.at };
-        el_diag::report_const_argument(e, vars, d, gk, def.attributes[gk]!, given[gk]!, arg_tok);
+        // (An operator of the standard library's own is asked by the one that wraps it.)
+        if !el::is_operator(def) { el_diag::report_const_argument(e, vars, d, gk, def.attributes[gk]!, given[gk]!, arg_tok); }
         if el_ex_object::fn_ref_source_captures(e, vars, conv[gk]!) {
           e.closure_args += [el::ClosureArgSite { callee: d, arg: gk, pos: el::start_pos_at(e, arg_tok) }];
         }
@@ -1110,6 +1063,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // program is read, that the callee does not keep it (`@FR-L-Escape`).
   if !e.first_pass {
     el_closure_flow::record_closure_arguments(e, vars, d, list, [for sn in vars.arg_syntax { arg_start(e, sn) }]);
+  }
+  if len(list) == 2 && !e.first_pass && el_dispatch::original_name(def.name) == "byte_at" {
+    el_ex_vector::warn_char_bound_index(e, vars, list[0], list[1], if call_site_tok >= 0 { el::past_call(e, call_site_tok) } else { e.at }, true);
   }
   // `copy_store_text_args` (pass 2, `@FR-F-ParamText`): a text parameter is bound to the
   // argument's value at the call, so one handed a text that lives in a store (a field read, a
@@ -1277,6 +1233,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // (A nullable plain scalar carries no lifetime either: `(integer?, integer)` is a value.)
   // (…and nor does a fn member: `has_lifetime_concern`, the rule the declaration boxes by.)
   plain_tuple = match ret { TyTuple { elems } => len([for t in elems if el_ex_tuple::has_lifetime_concern(t) { t }]) == 0, _ => false };
+  // (A template's call of another generic answers the tuple of its own type variable as it stands:
+  // each instance unboxes the record its callee answers, `unbox_record_answers`.)
+  if match el_types::base(ret) { TyTuple { elems } => el_types::any_names_type_var(e, elems), _ => false } {
+    return ex(ir::NdCall { def_nr: d, args: list }, ret);
+  }
   // `boxed_tuple_return`: a tuple holding a heap member is answered in a `__tuple<…>` record
   // the caller hands in (a fresh `__ref_N`) — carried where a destructure takes it apart.
   if vars.boxed_tuple_at >= 0 && vars.boxed_tuple_at == vars.call_at && !plain_tuple && !retbuf {

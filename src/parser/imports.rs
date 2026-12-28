@@ -80,6 +80,9 @@ impl Parser {
         self.lexer.switch(f);
         // A used file's own directives: `#package` (`@FR-F-Package`) and `#width`.
         self.parse_file_directives(false);
+        // The file's own types win over the standard library's above their declarations too,
+        // as the file a parse starts on has it (`parse_file_body`).
+        self.claim_declared_type_names(f);
     }
 
     /// Note what this parse read of each file, for the headers written after it: a file edited
@@ -897,6 +900,28 @@ impl Parser {
         )
     }
 
+    /// The records a stored reference of another file names (`Data::stored_ref_targets`): a
+    /// nullable of one keeps its payload in a record of its own.
+    pub(super) fn take_program_ref_targets(&mut self) {
+        if let Some(dir) = &self.headers_dir
+            && !crate::per_file::unit_ids().is_empty()
+        {
+            self.data.given_ref_targets =
+                crate::program_layouts::given_ref_targets(dir, &self.data);
+        }
+    }
+
+    /// `@FR-L-Total` — a library process of a per-file build lays its types out from the types
+    /// its program links (`program_layouts`).
+    pub(super) fn take_program_links(&mut self) {
+        if let Some(dir) = &self.headers_dir
+            && !crate::per_file::unit_ids().is_empty()
+        {
+            self.database.links.given =
+                crate::program_layouts::given_links(dir, &self.data, &self.database);
+        }
+    }
+
     /// @PLN249 B4 — with a [`Parser::headers_dir`], a library whose header there is fresh is
     /// placed from it on pass 1 instead of being parsed (`headers::place`); its `use` then
     /// binds it as it binds any loaded library.  Any reason the header cannot stand for the
@@ -934,6 +959,11 @@ impl Parser {
         let Some(dir) = self.headers_dir.clone() else {
             return;
         };
+        // `@FR-Cap-Deny` — a designation is formed where a function is parsed, and admission
+        // judges its body; a placed library has neither.  Under a policy each file is parsed.
+        if self.sandbox_is_active() {
+            return;
+        }
         if !self.declares() || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }

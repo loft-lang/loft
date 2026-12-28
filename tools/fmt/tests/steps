@@ -1,0 +1,10 @@
+# The layout is the expected one, laying it out again changes nothing, and `loft fmt` gives the same.
+LOFT_FMT_FILE={program} LOFT_FMT_PRINT=1 {tool} > {out}/once
+same {out}/once {root}/tools/fmt/tests/layout.expected
+LOFT_FMT_FILE={out}/once LOFT_FMT_PRINT=1 {tool} > {out}/twice
+same {out}/twice {out}/once
+LOFT_FMT_FILE={program} {tool}
+says OK
+cp {program} {out}/built-in.loft
+{loft} fmt --write {out}/built-in.loft
+same {out}/built-in.loft {out}/once

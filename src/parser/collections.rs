@@ -363,6 +363,7 @@ impl Parser {
         // iter_var is {id}#next — the post-advance byte position (loop driver).
         // pre_var  is {id}#index — saved to the start position of the current char.
         let index_var = pre_var.unwrap();
+        self.vars.byte_offset_locals.extend([index_var, iter_var]);
         let res_var = self
             .vars
             .unique("for_result", &Type::Character, &mut self.lexer);
@@ -870,7 +871,10 @@ impl Parser {
                             u32::MAX,
                         );
                     }
-                    let mut tp = *vtp.clone();
+                    if let Some((read, _)) = self.element_value(ref_expr.clone(), vtp) {
+                        ref_expr = read;
+                    }
+                    let mut tp = self.element_type(*vtp.clone());
                     if matches!(tp, Type::Tuple(_)) {
                         // keep block type aligned with for_type's RefVar(Tuple)
                         // — the next-expression yields a 12-byte DbRef.
@@ -906,7 +910,7 @@ impl Parser {
                         let tuple_d = self.data.tuple_def(&mut self.lexer, &elems_clone);
                         Type::Reference(tuple_d, crate::data::Deps::none())
                     } else {
-                        *vtp.clone()
+                        self.element_type(*vtp.clone())
                     };
                     let next =
                         v_block(vec![v_set(iter_var, step), ref_expr], block_tp, "iter next");
@@ -1635,7 +1639,11 @@ impl Parser {
     /// A call that gives its store away leaves the name OWNING it, so the frame frees it once
     /// the copy is made; any other source stays a borrow.  Marked a borrow, the call's record
     /// was never freed (one store per write, both backends; `LOFT_NO_MAYBE_SOURCE_OWNS=1`).
-    fn name_maybe_absent_source(&mut self, val: &Value, src_tp: &Type) -> (Option<Value>, Value) {
+    pub(super) fn name_maybe_absent_source(
+        &mut self,
+        val: &Value,
+        src_tp: &Type,
+    ) -> (Option<Value>, Value) {
         if Self::is_repeatable_place(&self.data, val) {
             return (None, val.clone());
         }
@@ -1721,28 +1729,6 @@ impl Parser {
         v_block(ops, Type::Void, "keyed_link_write")
     }
 
-    /// The whole write `p = val` through a `&R` / `&R?` parameter `v` whose place holds a record
-    /// of type `inner` (@C185): a copy INTO that record, after a fresh one is installed where a
-    /// nullable place is empty.
-    pub(crate) fn write_into_param(
-        &mut self,
-        to: &Value,
-        v: u16,
-        val: &Value,
-        inner: &Type,
-    ) -> Value {
-        let Type::Optional(rec) = inner else {
-            return self.copy_ref(to, val, inner);
-        };
-        let rec = (**rec).clone();
-        let copy = self.copy_ref(to, val, &rec);
-        if self.first_pass {
-            return copy;
-        }
-        let install = self.install_into_empty_param(v, &rec);
-        Value::Insert(vec![install, copy])
-    }
-
     /// `r = p` into the return buffer `r` (`@FR-R-Rebind`, `@FR-B-Copy`): the buffer the caller
     /// offers is kept, a fresh record minted only where it offers none, as a record literal
     /// built in the buffer does (`@PLN157 § V-d`), and `p` is copied into it.  Where the caller
@@ -1772,7 +1758,7 @@ impl Parser {
     /// (@C185): the place then holds a record the write copies into.  The fresh record goes to
     /// the place, which releases it as it releases every record it holds; the work ref that
     /// made it is never this frame's to free.
-    fn install_into_empty_param(&mut self, v: u16, rec: &Type) -> Value {
+    pub(crate) fn install_into_empty_param(&mut self, v: u16, rec: &Type) -> Value {
         let w = self.vars.work_refs_p2(rec, &mut self.lexer);
         self.vars.set_skip_free(w);
         let d = match rec.base() {
@@ -1794,6 +1780,35 @@ impl Parser {
         v_if(empty, v_set(v, fresh), Value::Null)
     }
 
+    /// The pick a block ends in, with the temp it reads through and what the block binds that
+    /// temp to: `{ t = f(h); pick(t.…) }`, or the member `k` of a tuple unboxed for the read,
+    /// `{ u = { t = elem; (pick(t.…), …) }; u.k }`.  `None` for any other value.
+    fn pick_behind_a_temp(v: &Value) -> Option<(&Value, u16, &Value)> {
+        let Value::Block(bl) = v.unspan() else {
+            return None;
+        };
+        let [Value::Set(outer, bound), tail] = &bl.operators[..] else {
+            return None;
+        };
+        if bl.name == "nullable_slot_read" {
+            return matches!(tail.unspan(), Value::If(..)).then_some((tail, *outer, &**bound));
+        }
+        let (Value::TupleGet(read, k), Value::Block(unbox)) = (tail.unspan(), bound.unspan())
+        else {
+            return None;
+        };
+        let [Value::Set(temp, element), members] = &unbox.operators[..] else {
+            return None;
+        };
+        let Value::Tuple(members) = members.unspan() else {
+            return None;
+        };
+        if read != outer || unbox.name != "tuple_unbox" {
+            return None;
+        }
+        Some((members.get(*k as usize)?, *temp, &**element))
+    }
+
     /// The tagged slot a read `if tag(slot) != 0 { payload(slot) } else { null }` picks from
     /// ([`Parser::nullable_pick`]), with its `__nullable<S>`, where `f_type` is that read's
     /// `S?`; `None` for any other value.
@@ -1807,14 +1822,41 @@ impl Parser {
         if syn == u32::MAX {
             return None;
         }
-        let Value::If(cond, payload, absent) = to.unspan() else {
-            return None;
-        };
         let call = |v: &Value, name: &str| -> Option<Vec<Value>> {
             match v.unspan() {
                 Value::Call(d, args) if self.data.def(*d).name() == name => Some(args.clone()),
                 _ => None,
             }
+        };
+        let is_slot = |slot: &Value| {
+            call(slot, "OpGetField").is_some_and(|args| {
+                matches!(args.get(2).map(Value::unspan),
+                    Some(Value::Int(k)) if *k == i32::from(self.data.def(syn).known_type()))
+            })
+        };
+        // A slot whose address runs code (`v[next(c)].t.0`) is read through a view of it.
+        if let Some(slot) = super::expressions::stashed_slot_read(to)
+            && is_slot(slot)
+        {
+            return Some((slot.unspan().clone(), syn));
+        }
+        // A place no variable names is read through a temp a block binds first: the element of a
+        // `vector<(P?, …)>` unboxed (`v[next(c)].0`), or the record behind a link a call answers
+        // (`at(h).pair.0`).  The slot is addressed off what that temp was bound to, so the write
+        // reaches the place itself.  A call that answers a record of its own has no place.
+        if let Some((pick, temp, bound)) = Self::pick_behind_a_temp(to) {
+            if let Value::Call(d, _) = bound.unspan()
+                && !crate::use_analysis::is_projection_op(&self.data, *d)
+                && !self.data.def(*d).returned_ref
+            {
+                return None;
+            }
+            let (mut slot, syn) = self.tagged_slot_of_pick(pick, f_type)?;
+            super::closures::replace_var(&mut slot, temp, bound);
+            return Some((slot, syn));
+        }
+        let Value::If(cond, payload, absent) = to.unspan() else {
+            return None;
         };
         call(absent, "OpNullRefSentinel")?;
         let not = call(cond, "OpNot")?;
@@ -1826,11 +1868,8 @@ impl Parser {
             .and_then(|a| a.first().cloned())
             .unwrap_or_else(|| payload.unspan().clone());
         let read = call(&payload, "OpGetField")?;
-        let slot_kt = call(&slot, "OpGetField")?;
         let same = read.first().map(Value::unspan) == Some(&slot);
-        let kt_ok = matches!(slot_kt.get(2).map(Value::unspan),
-            Some(Value::Int(k)) if *k == i32::from(self.data.def(syn).known_type()));
-        (same && kt_ok).then_some((slot, syn))
+        (same && is_slot(&slot)).then_some((slot, syn))
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -1885,6 +1924,14 @@ impl Parser {
         {
             let slot_tp = Type::Enum(syn, true, crate::data::Deps::none()).with_deps_of(f_type);
             return self.towards_set(&slot, val, &slot_tp, src_tp, op, lhs);
+        }
+        if op == "="
+            && !self.first_pass
+            && let Some((sets, place)) = self.record_place_turn(to, val, f_type)
+        {
+            let mut ops = sets;
+            ops.push(self.towards_set(&place, val, f_type, src_tp, op, lhs));
+            return Value::Insert(ops);
         }
         // `@FR-B-Ref-Uniform` — a local link bound to a TAGGED slot (`r = &p.inner`, `inner: I?`;
         // `r = &v[i]` of a `vector<S?>`) holds the slot's address, and a whole write through it
@@ -2364,15 +2411,17 @@ impl Parser {
         // A `&R?` (and a struct-enum `&E?`) place may be empty: a fresh record is installed
         // there first (`install_into_empty_param`), so the write copies into a record either
         // way and its value is this frame's to release — no run-time test picks a release.  A
-        // value that may be null keeps the swap, which ends the record as the place's release.
+        // value that may be null keeps the swap, which ends the record as the place's release;
+        // a choice is written out by its arms, and so is one through a link to a local
+        // (`link_writes_into`, loft#3013).
         if op == "="
             && let Value::Var(v) = to.unspan()
-            && self.param_writes_into(*v, src_tp)
             && let Type::RefVar(inner) = f_type.base()
             && (!rhs_link || self.produces_whole_record(val))
+            && (self.param_writes_into(*v, src_tp) || self.link_writes_into(*v, val, src_tp))
         {
             let inner = (**inner).clone();
-            return self.write_into_param(to, *v, val, &inner);
+            return self.write_into_link(to, *v, val, &inner, src_tp);
         }
         // @PLN25 index flip — an element WRITE `v[i] = h` is an lvalue slot, not a nullable
         // read: under the flip `v[i]` types `Optional(Reference/Enum)`, but the slot itself
@@ -5182,6 +5231,123 @@ use #count instead"
         ))
     }
 
+    /// `@FR-L-CapOne` — `for x in made()` as `v = made(); for x in v`: where the walked vector's
+    /// elements have drop hooks and it is no place in a value that has a name, it is bound to a
+    /// local beside the loop's other companions (`x#source`).  A closure over `x` then captures
+    /// the vector as it does `v` ([`Function::viewed_values`], loft#3055), and the record that
+    /// keeps `x` releases every element's hook.  Answers the bind, to run before the loop, and
+    /// leaves `expr` naming the local.
+    pub(crate) fn name_loop_source(
+        &mut self,
+        id: &str,
+        expr: &mut Value,
+        in_type: &mut Type,
+    ) -> Option<Value> {
+        if !crate::keys::viewed_value_capture()
+            || !matches!(in_type.base(), Type::Vector(..))
+            || Self::is_source_place(expr, &self.data)
+        {
+            return None;
+        }
+        let name = format!("{id}#source");
+        if !self.data.type_owns_droppable_anywhere(in_type) {
+            // The first pass meets the loop before its body, so it names the vector; the second
+            // keeps the name where a closure of the body captured it (loft#3125).
+            let records = matches!(in_type.base(), Type::Vector(e, _) if matches!(e.base(), Type::Reference(..)));
+            let named = self.vars.var(crate::variables::VarName::written(&name));
+            if !records || !self.first_pass && !self.vars.is_captured(named) {
+                return None;
+            }
+        }
+        let source_tp = self.viewing_its_holder(expr, in_type.clone());
+        let var = self.create_var(crate::variables::VarName::written(&name), &source_tp);
+        if !self.first_pass {
+            self.vars.set_type(var, source_tp);
+        }
+        self.vars.defined(var);
+        *in_type = in_type.without_deps().depending(var);
+        Some(v_set(var, std::mem::replace(expr, Value::Var(var))))
+    }
+
+    /// The type of the local that names `value`, of type `tp`.  A field read out of what a `!` or a
+    /// `??` holds (`maybe(1)!.l`) is in that record's store, and its type names no holder: the
+    /// holder is read off the value, or the local would free the store beside it (`@FR-B-View`,
+    /// `@FR-H-FreeTwice`).
+    fn viewing_its_holder(&self, value: &Value, tp: Type) -> Type {
+        let projection = matches!(value.unspan(), Value::Call(d, _)
+            if crate::use_analysis::is_projection_op(&self.data, *d));
+        if !projection || !tp.depend().is_empty() {
+            return tp;
+        }
+        let mut roots = Vec::new();
+        crate::scopes::projection_roots(value, &self.data, true, &mut roots);
+        if roots.is_empty() {
+            return tp;
+        }
+        tp.with_deps(&crate::data::Deps::frame(roots))
+    }
+
+    /// `@FR-H-Drop` for the source of a slice, `data` of type `tp`, that no local names:
+    /// `for x in made()[0..2]` is `v = made(); for x in v[0..2]`, for every source
+    /// [`Self::name_loop_source`] names in a loop over the whole vector.  The elements' hooks are
+    /// run through the local that names the vector, so one a borrowing work ref held was released
+    /// with none of them run.  What a function value answers is named whatever its elements are
+    /// (`f()[0..2]`): no buffer of this frame holds it, so the local is its one owner
+    /// (`@FR-O-Owner`), where the work ref leaked it or an element's own release freed it.
+    /// `LOFT_NO_SLICE_SOURCE=1` leaves the work ref.
+    pub(crate) fn names_slice_source(&self, data: &Value, tp: &Type) -> bool {
+        crate::keys::slice_source()
+            && *data != Value::Null
+            && matches!(tp.base(), Type::Vector(..))
+            && !Self::is_source_place(data, &self.data)
+            && (Self::of_a_function_value(data) || self.data.type_owns_droppable_anywhere(tp))
+    }
+
+    /// Does a function value answer `data`, directly or under the `!` or `??` that discharges it?
+    /// Any other node answers through a buffer or a local, which has its own release.
+    fn of_a_function_value(data: &Value) -> bool {
+        match data.unspan() {
+            Value::CallRef(..) => true,
+            Value::Block(bl) => {
+                bl.name == "fn_call_tmp"
+                    || matches!(bl.name, "ncr" | "ncc")
+                        && bl.operators.iter().any(|op| {
+                            matches!(op.unspan(), Value::Set(_, v) if Self::of_a_function_value(v))
+                        })
+            }
+            _ => false,
+        }
+    }
+
+    /// The local of [`Self::names_slice_source`], named for its site so that both passes name it
+    /// alike.  Answers the bind and leaves `data` naming the local.
+    pub(crate) fn name_slice_source(&mut self, data: &mut Value, tp: &Type) -> Value {
+        let (mut value, mut tp) = (std::mem::replace(data, Value::Null), tp.base().clone());
+        // A call held in its container (`{ w = made(); w }`): the local takes the container's
+        // place, so that the vector has one owner.
+        if let Value::Block(bl) = value.unspan()
+            && bl.name == "inline_container"
+            && let [bind, _] = &bl.operators[..]
+            && let Value::Set(container, call) = bind.unspan()
+        {
+            let container = *container;
+            tp = self.vars.tp(container).clone();
+            value = (**call).clone();
+            self.vars.set_type(container, tp.without_deps());
+        }
+        tp = self.viewing_its_holder(&value, tp);
+        let at = *self.lexer.pos();
+        let var = self
+            .vars
+            .slice_source((at.line, at.pos), &tp, &mut self.lexer);
+        if !self.first_pass {
+            self.vars.set_type(var, tp);
+        }
+        self.vars.defined(var);
+        *data = Value::Var(var);
+        v_set(var, value)
+    }
+
     /// `@FR-I-For` — a loop's source is evaluated ONCE (iteration.md), whichever spelling walks
     /// it: a `for` statement, a comprehension, a loop inside a format string.  The source is set
     /// into a temp the loop then iterates — its deps on the temp, so the store's own owner frees
@@ -5704,6 +5870,7 @@ use #count instead"
             self.last_range_open = None;
             let in_from = *self.lexer.peek_pos();
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            self.walk_chain_cursor(&mut expr, &mut in_type);
             let in_spelling = self.lexer.text_between(&in_from, self.lexer.peek_pos());
             // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
             // both passes and for every source kind, so `c#break` in the body names this loop.
@@ -5826,6 +5993,11 @@ use #count instead"
                 snapshot_tp = Self::snapshot_source_tp(&snapshot);
                 fill = snapshot;
             }
+            let named_source = if is_par {
+                None
+            } else {
+                self.name_loop_source(&id, &mut expr, &mut in_type)
+            };
             if matches!(in_type, Type::Vector(_, _)) {
                 let vec_var = self.create_unique("vector", &in_type);
                 // The loop iterates THIS temp — see `Function::iteration_source`.
@@ -6392,6 +6564,10 @@ use #count instead"
                 for_steps.extend(self.release_scratch(hash_scratch_var));
             }
             *code = v_block(for_steps, Type::Void, "For block");
+            if let Some(bind) = named_source {
+                let walk = std::mem::replace(code, Value::Null);
+                *code = v_block(vec![bind, walk], Type::Void, "block");
+            }
         } else {
             diagnostic!(self.lexer, Level::Error, "Expect variable after for");
         }
@@ -6632,9 +6808,10 @@ use #count instead"
                     mapped.push(w_attr);
                 }
             }
+            // The wrapper's own parameters, as every definition's return names them.
             raw_ret_type
                 .without_deps()
-                .with_deps(&crate::data::Deps::frame(mapped))
+                .with_deps(&crate::data::Deps::attrs(mapped))
         };
         if self.first_pass {
             let mut extra_vals = Vec::new();
@@ -7045,6 +7222,26 @@ use #count instead"
             } else {
                 self.parse_parallel_worker(src_elem_var, elem_var_nr, &elem_tp)
             };
+        // `@FR-C-ParInput` — a context argument is evaluated once, before the workers run, so it
+        // names no element: there is one for every row.
+        if !self.first_pass {
+            let bound: Vec<u16> = match destructure_var_nrs.as_ref() {
+                Some(vars) => vars.clone(),
+                None => vec![elem_var_nr],
+            };
+            for v in bound {
+                if extra_vals.iter().any(|x| x.reads_var(v)) {
+                    let name = self.vars.written_name(v).to_string();
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a context argument of a `par` worker is evaluated once, before the loop, \
+                         so it cannot name `{name}`, which is another element for every row — read \
+                         what it needs of `{name}` inside the worker"
+                    );
+                }
+            }
+        }
         // Keep temporary heap / store-carrying tuple context arguments (`Cfg { … }`,
         // `make_pool()`, `(cfg, "p")`) live in a frame slot across the entire `par` block so:
         // (1) a worker return borrowing `extra_vals[j]` (`par_result_borrows`) views a frame
@@ -7404,6 +7601,27 @@ use #count instead"
         views
     }
 
+    /// `@FR-B-Copy`, loft#3053 — the statements that give the local `b` the value of `row`, a row of
+    /// a `par` queue, as `b = row` written in the body would.  For a body that gives its result
+    /// another value (`r = mk(8)`, `r += […]`): the row's store is the queue's to free, so what
+    /// `b` holds later needs a store of `b`'s own, and `b` has that one from its first value on.
+    fn par_row_to_local(&mut self, b: u16, row: u16, out: &mut Vec<Value>) {
+        let tp = self.vars.tp(b).clone();
+        if !matches!(tp.base(), Type::Vector(_, _)) {
+            out.push(v_set(b, Value::Var(row)));
+            return;
+        }
+        let elem = tp.content();
+        out.extend(self.vector_db(&elem, b));
+        let copy = if matches!(tp, Type::Optional(_)) {
+            "OpReplaceVector"
+        } else {
+            "OpAppendVector"
+        };
+        let rec = Value::Int(self.append_elem_tp(&elem));
+        out.push(self.cl(copy, &[Value::Var(b), Value::Var(row), rec]));
+    }
+
     /// `@FR-O-Opaque` — the worker a `par` queue calls, and its answer's type: a worker answering
     /// a store answers one the queue owns.  Where its answer borrows an argument (the element it
     /// was handed, a context argument) the queue calls its VALUE BODY, which copies the borrowed
@@ -7522,12 +7740,29 @@ use #count instead"
                 && matches!(self.vars.tp(v).base(), Type::Reference(d, _)
                     if self.data.def(*d).name().starts_with("__cell_"))
         };
-        let Some(&(_, r)) = names
+        if let Some(&(_, r)) = names
             .iter()
             .find(|(n, _)| written.contains(n) || (runs_a_closure && is_cell(*n)))
-        else {
-            return;
-        };
+        {
+            let refusal = self.par_input_write(r, vec_expr);
+            diagnostic!(self.lexer, Level::Error, "{refusal}");
+        } else if runs_a_closure && !names.is_empty() {
+            let read = names
+                .iter()
+                .map(|&(n, r)| (n, self.par_input_write(r, vec_expr)))
+                .collect();
+            self.par_body_checks.push(super::par_input::ParBodyCheck {
+                def_nr: self.context,
+                body: body.clone(),
+                read,
+                at: *self.lexer.pos(),
+            });
+        }
+    }
+
+    /// The refusal of a `par` body that writes `r`, which its workers read off the source
+    /// `vec_expr` or a context argument.
+    fn par_input_write(&self, r: u16, vec_expr: &Value) -> String {
         let name = crate::variables::author_spelling(self.vars.written_name(r)).clone();
         let mut source = crate::fxhash::FxHashSet::default();
         super::closures::collect_vars_in(vec_expr, &mut source);
@@ -7540,13 +7775,11 @@ use #count instead"
         } else {
             "hand the workers the copy"
         };
-        diagnostic!(
-            self.lexer,
-            Level::Error,
+        format!(
             "the body of this `par` loop writes `{name}`, which its workers read: every worker \
              runs before the body, so none would see the write — copy it before the loop \
              (`{name}_start = {name}`) and {cure}"
-        );
+        )
     }
 
     // parallel_for IR builder; threads unrelated IR params alongside &mut self — no sensible grouping
@@ -7699,6 +7932,7 @@ use #count instead"
             VarName::written(&format!("{result_name}#index")),
             &self.count_type(),
         );
+        let idx_var = self.vars.renew_counter(idx_var);
         self.vars.defined(idx_var);
         self.vars.in_use(idx_var, true);
 
@@ -7888,7 +8122,9 @@ use #count instead"
             || matches!(&block, Value::Block(bl) if bl.operators.is_empty())
             || matches!(&block, Value::Insert(ops) if ops.is_empty());
         let discard_d_nr = self.data.def_nr("n_parallel_discard");
-        if !self.first_pass && body_is_empty && discard_d_nr != u32::MAX {
+        // (A result whose end runs a hook is not dropped unseen: the loop releases it, loft#3053.)
+        let hooked = self.data.type_owns_droppable_anywhere(ret_type);
+        if !self.first_pass && body_is_empty && !hooked && discard_d_nr != u32::MAX {
             // Build a Discard call with the same arg layout as
             // n_parallel_for (so the native fn pops in the same order).
             // The body and per-element accessor (b/a inline aliases)
@@ -8241,45 +8477,63 @@ use #count instead"
                 }
             }
         };
-        // Plan-04 B.3 follow-up v2 (b3-par-inline.md): rewrite every
-        // `Value::Var(b_var)` in the body with a clone of `get_call`.
-        // `b` is no longer a runtime variable — each reference expands
-        // inline to the accessor expression.  No `Set(b_var, get_call)`
-        // is emitted; the body references ARE the reads.  Under the B.3
-        // atomic bundle's slot-aware `OpPut*` dispatch this eliminates
-        // the type-width mismatch and the stack drift.
-        //
-        // ARC.md A6.b: fn-ref returns diverge — `f(10)` parses as
-        // `CallRef(b_var, [Int(10)])` and `replace_var_in_ir`
-        // (src/parser/collections.rs:replace_var_in_ir) walks
-        // `CallRef(_, args)` into `args` but doesn't substitute the
-        // first u16 (the fn-ref var index).  Inline substitution
-        // would leave b_var as a dangling reference.  Instead, keep
-        // b_var as a real variable with a 20-byte slot, and prepend
-        // `Set(b_var, Call(buf_get_fn, [idx]))` to the body so each
-        // iteration's CallRef reads the fresh fn-ref blob.
-        if route_fn_queue {
-            // Mark b_var as in_use so the slot allocator reserves
-            // a 20-byte slot.  The body's `f(10)` (CallRef) uses
-            // b_var implicitly through the u16 var index, which
-            // doesn't increment the standard use-count tracker.
+        // `@FR-C-Par`: `b` is its row's value, read ONCE, where its round starts: the buffer the
+        // accessor reads is the topmost of its kind there, and a `par` loop inside the body
+        // stands its own on top of it.  So a text row's bytes are copied: the body may write
+        // `b`, and may read it past an inner loop.
+        if route_through_queue {
+            // `b` is the program's variable, under a name of the lowering's: what a statement of
+            // the body does with it is what it does with any local.
+            if route_ref_queue {
+                self.vars.mark_user_named(b_var);
+            }
+            // A row the body gives another value is moved into a local first.
+            let rebound = route_ref_queue
+                && gives_value(&block, b_var)
+                && matches!(
+                    self.vars.tp(b_var).base(),
+                    Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, true, _)
+                );
+            if rebound {
+                let views = if b_type.depend().is_empty() {
+                    crate::data::Deps::frame(vec![len_var])
+                } else {
+                    crate::data::Deps::frame(b_type.depend())
+                };
+                let row = self.vars.add_variable(
+                    VarName::made(&format!("_{result_name}_row{loop_nr}")),
+                    &b_type.with_deps(&views),
+                    &mut self.lexer,
+                );
+                self.vars.defined(row);
+                self.vars.set_skip_free(row);
+                self.vars.mark_user_named(row);
+                self.vars.in_use(row, true);
+                for d in b_type.depend() {
+                    self.vars.make_independent(b_var, d);
+                }
+                let mut init = vec![v_set(row, get_call.clone())];
+                self.par_row_to_local(b_var, row, &mut init);
+                prepend_statements(&mut block, init);
+            } else if route_ref_queue {
+                // The row is the queue's, which `par_len` holds: `b` views it.
+                self.vars.set_skip_free(b_var);
+                let views = self.vars.tp(b_var).clone();
+                if views.depend().is_empty() {
+                    let views = views.with_deps(&crate::data::Deps::frame(vec![len_var]));
+                    self.vars.set_type(b_var, views);
+                }
+            }
+            // A call through `b` names it by its variable number, which the use count does
+            // not see.
             self.vars.in_use(b_var, true);
-            let init = v_set(b_var, get_call.clone());
-            // Prepend init to the body block.  If the body is not
-            // already a Block, wrap it in one.
-            if let Value::Block(ref mut bl) = block {
-                bl.operators.insert(0, init);
-            } else {
-                let inner = std::mem::replace(&mut block, Value::Null);
-                block = v_block(vec![init, inner], Type::Void, "fn-queue body");
+            if !rebound {
+                prepend_statements(&mut block, vec![v_set(b_var, get_call.clone())]);
             }
         } else {
-            // A body variable bound to the RESULT as a whole (`_ = r`, `q = r`) holds what the
-            // accessor reads — a slot of the results buffer the loop's drop releases, or, for
-            // a worker answering its element, the caller's record — and the bind's copy was
-            // decided over `Var(b_var)`, which this substitution turns into that read.  The
-            // element's bindings below take the same mark for the same reason; a text bind
-            // copies its bytes and keeps its free (loft#1357).
+            // A body variable bound to the RESULT as a whole holds what the accessor reads, a
+            // slot of the results buffer; a text bind copies its bytes and keeps its free
+            // (loft#1357).
             let result_views = self.lower_whole_binds(&mut block, b_var, &get_call);
             replace_var_in_ir(&mut block, b_var, &get_call);
             for v in result_views {
@@ -8342,7 +8596,8 @@ use #count instead"
             self.cl("OpAddInt", &[Value::Var(idx_var), Value::Int(1)]),
         );
 
-        let mut lp = vec![stop, block, idx_inc];
+        // The step to the next row comes first, so a `continue` takes it too.
+        let mut lp = vec![idx_inc, stop, block];
         if count != u16::MAX {
             lp.insert(
                 3,
@@ -8367,15 +8622,12 @@ use #count instead"
             // (`results_var`) is never allocated; per-iteration reads
             // come from `stores.par_buffer_stack` (int),
             // `par_text_buffer_stack` (text), or
-            // `par_ref_buffer_stack` (ref).  After the loop, pop
-            // the buffer with `n_parallel_buf_drop[_text/_ref]()` so
-            // the next par-call doesn't see a stale buffer
-            // underneath; the ref drop also frees adopted worker
-            // stores.
-            let (call_d_nr, drop_d_nr, label_loop, label_block) = if route_text_queue {
+            // `par_ref_buffer_stack` (ref).  `par_len` owns that
+            // buffer: the scope pass drops it at every way out of
+            // this block (`Scopes::par_rows`).
+            let (call_d_nr, label_loop, label_block) = if route_text_queue {
                 (
                     queue_text_d_nr,
-                    buf_drop_text_d_nr,
                     "Parallel for loop (queue text)",
                     "Parallel for block (queue text)",
                 )
@@ -8392,37 +8644,32 @@ use #count instead"
                 pf_args[2] = Value::Int(i32::from(route.width));
                 (
                     queue_narrow_d_nr,
-                    buf_drop_narrow_d_nr,
                     "Parallel for loop (queue narrow)",
                     "Parallel for block (queue narrow)",
                 )
             } else if route_ref_queue {
                 (
                     queue_ref_d_nr,
-                    buf_drop_ref_d_nr,
                     "Parallel for loop (queue ref)",
                     "Parallel for block (queue ref)",
                 )
             } else if route_fn_queue {
                 (
                     queue_fn_d_nr,
-                    buf_drop_fn_d_nr,
                     "Parallel for loop (queue fn)",
                     "Parallel for block (queue fn)",
                 )
             } else {
                 (
                     queue_d_nr,
-                    buf_drop_d_nr,
                     "Parallel for loop (queue)",
                     "Parallel for block (queue)",
                 )
             };
             let queue_call = Value::Call(call_d_nr, pf_args);
             for_steps.push(v_set(len_var, queue_call));
-            for_steps.push(v_set(idx_var, Value::Int(0)));
+            for_steps.push(v_set(idx_var, Value::Int(-1)));
             for_steps.push(v_loop(lp, label_loop));
-            for_steps.push(Value::Call(drop_d_nr, Vec::new()));
             *code = v_block(for_steps, Type::Void, label_block);
         } else {
             // Materialised path (text / ref / fn-ref / vector / non-
@@ -8441,7 +8688,7 @@ use #count instead"
                 ),
                 pf_call,
             ));
-            for_steps.push(v_set(idx_var, Value::Int(0)));
+            for_steps.push(v_set(idx_var, Value::Int(-1)));
             for_steps.push(v_loop(lp, "Parallel for loop"));
             *code = v_block(for_steps, Type::Void, "Parallel for block");
         }
@@ -8660,8 +8907,8 @@ use #count instead"
 
     /// Compiler special-case for `map(src, f: fn(T) -> U) -> vector<U>` over any source
     /// [`Self::combinator_source_elem`] takes.
-    /// Generates inline bytecode equivalent to `[for elm in src { f(elm) }]`.
-    #[expect(clippy::too_many_lines, reason = "inherited")]
+    /// The answer is the standard library's generator over the source's cursor, collected
+    /// ([`Self::collect_stage`]).
     // @F24 — higher-order functions (map / filter / reduce)
     pub(crate) fn parse_map(&mut self, val: &mut Value, list: &[Value], types: &[Type]) -> Type {
         self.state_route("parse_map");
@@ -8678,14 +8925,15 @@ use #count instead"
             // pass 1), return `placeholder` (`vector<unknown>`) rather than guessing
             // `vector<T>`, which locked `lm = items.map(late_fn)` to `vector<T>` and
             // rejected any `U != T` on pass 2.
-            let predicted = if let Some(Type::Function(_, ret, ..)) = types.get(1)
+            let predicted = if let Some(Type::Function(_, ret, ..)) = types.get(1).map(Type::base)
                 && !ret.is_unknown()
                 && !matches!(**ret, Type::Void)
             {
-                Type::Vector(ret.clone(), crate::data::Deps::none())
+                Type::Vector(Box::new(self.map_element(ret)), crate::data::Deps::none())
             } else {
                 placeholder
             };
+            self.stage_cursor("map", list, types);
             *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
             return predicted;
         }
@@ -8717,7 +8965,7 @@ use #count instead"
                 // cannot change type"*).  The same complaint was made about
                 // `for`, so answering it here with a fresh recovery error would be the defect it
                 // fixes.  The lambda types cleanly now, so its return is available.
-                if let Type::Function(_, ret, ..) = &types[1]
+                if let Type::Function(_, ret, ..) = types[1].base()
                     && !matches!(**ret, Type::Void)
                 {
                     return Type::Vector(ret.clone(), crate::data::Deps::none());
@@ -8727,7 +8975,8 @@ use #count instead"
             self.refuse_combinator_source("map", &types[0]);
             return placeholder;
         }
-        let (fn_param_types, fn_ret_type) = if let Type::Function(params, ret, ..) = &types[1] {
+        let (fn_param_types, fn_ret_type) = if let Type::Function(params, ret, ..) = types[1].base()
+        {
             (params.clone(), *ret.clone())
         } else {
             self.refuse_function_argument(
@@ -8791,124 +9040,104 @@ use #count instead"
                 },
             );
         }
-        // accept both static fn-refs (Value::Int) and fn-ref variables/lambdas.
-        let fn_d_nr = if let Value::Int(d) = &list[1] {
-            Some(*d as u32)
-        } else {
-            None // fn-ref variable or lambda — will use CallRef
-        };
-        // For CallRef path, store the fn-ref value in a local variable.
-        let fn_ref_var = if fn_d_nr.is_none() {
-            let v = self.create_unique("map_fn", &types[1]);
-            self.vars.defined(v);
-            Some(v)
-        } else {
-            None
-        };
-
-        let (mut fill, mut create_iter_code, in_type, held) =
-            self.combinator_source("map", &list[0], &types[0]);
-        let src_fill_for_replace = fill.clone();
-
-        let iter_var = self.create_unique("map_idx", &self.count_type());
-        self.vars.defined(iter_var);
-
-        let var_tp = self.for_type(&in_type);
-        let for_var = self.create_unique("map_elm", &var_tp);
-        self.vars.defined(for_var);
-
-        let out_elem = crate::data::Data::normalize_stored_tuple_type(&fn_ret_type);
-        let result_type = Type::Vector(Box::new(out_elem.clone()), crate::data::Deps::none());
-        let result_vec = self.create_unique("map_result", &result_type);
-        let elm = self.unique_elm_var(&result_type, &out_elem, result_vec);
-
-        let it = Type::Iterator(
-            Box::new(var_tp.clone()),
-            Box::new(Type::Null),
-            crate::data::CursorKeeps::NONE,
-        );
-        let loop_nr = self.vars.start_loop();
-        let (iter_next, walk_keep) =
-            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
-        self.vars.loop_var(for_var);
-        self.vars.finish_loop(loop_nr);
-        let mut for_next = v_set(for_var, iter_next);
-
-        // for CallRef path, assign the fn-ref value before the loop.
-        if let Some(fv) = fn_ref_var {
-            fill = Value::Insert(vec![fill, v_set(fv, list[1].clone())]);
-        }
-
-        let (elem_arg, elem_arg_tp) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let mut body = if let Some(d) = fn_d_nr {
-            self.callback_call(d, vec![elem_arg], vec![elem_arg_tp])
-        } else {
-            let rt = fn_ret_type.clone();
-            self.callback_call_ref(fn_ref_var.unwrap(), vec![elem_arg], &rt)
-        };
-        let body_tp = fn_ret_type.clone();
-        let is_coro = matches!(in_type.base(), Type::Iterator(..))
-            && matches!(for_next.unspan(), Value::Set(_, rhs)
-                if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
-        let step_var = self.split_loop_item_view(
-            for_var,
-            &var_tp,
-            &in_type,
-            is_coro,
-            u16::MAX,
-            &[&list[0]],
-            &mut for_next,
-            &[&body],
-        );
-        self.record_combinator_walk_replace(
-            &list[0],
-            &types[0],
-            &src_fill_for_replace,
-            held,
-            for_var,
-            step_var,
-        );
-        self.settle_walk_keep(
-            walk_keep,
-            step_var,
-            &mut for_next,
-            &mut Value::Null,
-            &mut body,
-            &body_tp,
-        );
-
+        let out_elem = self.map_element(&fn_ret_type);
         self.refuse_closure_carrying_collection(&out_elem);
-        self.data.vector_def(&mut self.lexer, &out_elem);
+        self.collect_stage("map", val, list, types, &out_elem)
+    }
 
-        let tp = result_type.clone();
-        // Reset val so build_comprehension_code creates a fresh result vector rather than
-        // pre-seeding it with the LHS variable (which would cause a self-reference panic).
-        *val = Value::Null;
-        self.build_comprehension_code(
-            result_vec,
-            &Value::Var(result_vec),
-            elm,
-            &out_elem,
-            &in_type,
-            &var_tp,
-            for_var,
-            for_next,
-            None,
-            // The SOURCE, not `result_vec` — that is what this loop appends to.
-            match held {
-                Some(v) if matches!(in_type, Type::Vector(_, _)) => Some((Value::Var(v), iter_var)),
-                _ => None,
-            },
-            fill,
-            create_iter_code,
-            Value::Null,
-            body,
-            val,
-            false,
-            false,
-            true,
-            tp,
-        )
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a combinator never changes its source: its
+    /// callback is handed what a cursor yields, so a write through the parameter would land
+    /// in a copy and be lost.  A callback that makes one is refused where it is handed over,
+    /// naming the parameter.  Read after every body is parsed: the callback may be declared
+    /// below the call.  A callback held in a variable names no function here and is not
+    /// read.
+    pub(crate) fn report_chain_callback_writes(&mut self) {
+        let sites = std::mem::take(&mut self.chain_callbacks);
+        let mut seen = crate::fxhash::FxHashSet::default();
+        for (at, taker, callback) in sites {
+            let named = match callback.unspan() {
+                Value::Block(bl) if bl.name == "fn_ref_with_closure" => {
+                    bl.operators.last().map(Value::unspan)
+                }
+                other => Some(other),
+            };
+            // A function or a lambda that captures nothing is its definition's number; one
+            // that captures is a reference beside its record.
+            let Some(Value::FnRef(d, _, _) | Value::Int(d)) = named else {
+                continue;
+            };
+            let Ok(d) = u32::try_from(*d) else {
+                continue;
+            };
+            // A function that answers a record borrowing its parameter is handed over as its
+            // value body (`Parser::fn_value_def`), filled later: the function it stands for
+            // has the body to read, and the name the program wrote.
+            let d = self
+                .data
+                .value_bodies
+                .iter()
+                .find(|(twin, _)| *twin == d)
+                .map_or(d, |(_, origin)| *origin);
+            if !self.data.loft_defined(d) || !seen.insert((at.file, at.line, at.pos, d)) {
+                continue;
+            }
+            let def = self.data.def(d);
+            let Some((slot, item)) = def
+                .attributes()
+                .iter()
+                .enumerate()
+                .find(|(_, a)| !a.hidden && a.name != "__closure")
+            else {
+                continue;
+            };
+            let heap = item.typedef.peel_link().heap_def_nr().is_some()
+                || matches!(item.typedef.peel_link().base(), Type::Vector(..))
+                || crate::data::is_keyed(item.typedef.peel_link());
+            // A `const` parameter's write is refused where it is written.
+            let declared_const = def
+                .variables
+                .arguments()
+                .get(slot)
+                .is_some_and(|p| def.variables.is_const_any(*p));
+            if !heap || declared_const || !crate::parser::callee_writes_param(d, &self.data, slot) {
+                continue;
+            }
+            // Over a `const` collection the call is already refused, for a parameter that is
+            // not `const` (C124): one refusal a site, and that one's cure leads here.
+            if self.lexer.diagnostics().entries().iter().any(|e| {
+                e.code == Some("const-to-plain-parameter")
+                    && e.line == at.line
+                    && e.file == at.file.as_str()
+            }) {
+                continue;
+            }
+            let param = item.name.clone();
+            let whose = if def.name().contains("__lambda_") {
+                "the callback".to_string()
+            } else {
+                format!("`{}`", def.original_name())
+            };
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Error,
+                "{taker}: {whose} writes its parameter `{param}` — `map` and `filter` never \
+                 change their source, so the write would be lost; change the elements in a \
+                 `for` loop, or build the changed value from a copy (`c = {param};`)"
+            );
+        }
+    }
+
+    /// The element `map` collects for a callback that returns `ret`: a tuple a function
+    /// hands back boxed (`fn(..) -> (integer, text)`) is the tuple in the vector, as the
+    /// comprehension that collects it types it — on both passes, so a bind keeps one type.
+    fn map_element(&mut self, ret: &Type) -> Type {
+        let boxed = match ret.base() {
+            Type::Reference(d, _) => self.data.boxed_tuple(*d),
+            _ => None,
+        };
+        let element = boxed.unwrap_or_else(|| ret.clone());
+        self.inferred_element(crate::data::Data::normalize_stored_tuple_type(&element))
     }
 
     /// Validate `filter` arguments and extract `(in_elem_type, fn_d_nr)`.
@@ -8992,10 +9221,9 @@ use #count instead"
         Ok((in_elem_type, fn_d_nr))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one filter build per source kind; a split is release work (M-file-split)"
-    )]
+    /// `@FR-I-Filter` (@C212) — `filter(src, pred)` over a vector or a keyed collection: its
+    /// arguments are checked here and the call is built by [`Self::collect_stage`].
+    // @F24 — higher-order functions (map / filter / reduce)
     pub(crate) fn parse_filter(&mut self, val: &mut Value, list: &[Value], types: &[Type]) -> Type {
         self.state_route("parse_filter");
         let placeholder = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
@@ -9007,130 +9235,197 @@ use #count instead"
                 } else {
                     placeholder
                 };
+            self.stage_cursor("filter", list, types);
             *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
             return predicted;
         }
-        let (in_elem_type, fn_d_nr) = match self.parse_filter_validate(list, types) {
-            Ok(v) => v,
+        let in_elem_type = match self.parse_filter_validate(list, types) {
+            Ok((elem, _)) => elem,
             Err(t) => return t,
         };
-        // for CallRef path, store the fn-ref value in a local variable.
-        let fn_ref_var = if fn_d_nr.is_none() {
-            let v = self.create_unique("filter_fn", &types[1]);
-            self.vars.defined(v);
-            Some(v)
-        } else {
-            None
-        };
-
-        let (mut fill, mut create_iter_code, in_type, held) =
-            self.combinator_source("filter", &list[0], &types[0]);
-        let src_fill_for_replace = fill.clone();
-
-        let iter_var = self.create_unique("filter_idx", &self.count_type());
-        self.vars.defined(iter_var);
-
-        let var_tp = self.for_type(&in_type);
-        let for_var = self.create_unique("filter_elm", &var_tp);
-        self.vars.defined(for_var);
-
-        let out_elem = in_elem_type.clone();
-        let result_type = Type::Vector(Box::new(out_elem.clone()), crate::data::Deps::none());
-        let result_vec = self.create_unique("filter_result", &result_type);
-        let elm = self.unique_elm_var(&result_type, &out_elem, result_vec);
-
-        let it = Type::Iterator(
-            Box::new(var_tp.clone()),
-            Box::new(Type::Null),
-            crate::data::CursorKeeps::NONE,
-        );
-        let loop_nr = self.vars.start_loop();
-        let (iter_next, walk_keep) =
-            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
-        self.vars.loop_var(for_var);
-        self.vars.finish_loop(loop_nr);
-        let mut for_next = v_set(for_var, iter_next);
-
-        if let Some(fv) = fn_ref_var {
-            fill = Value::Insert(vec![fill, v_set(fv, list[1].clone())]);
-        }
-
-        let (elem_arg, elem_arg_tp) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let mut if_step = if let Some(d) = fn_d_nr {
-            self.callback_call(d, vec![elem_arg], vec![elem_arg_tp])
-        } else {
-            Value::CallRef(fn_ref_var.unwrap(), vec![elem_arg])
-        };
-
-        // What the result vector COLLECTS needs the same unboxing as the predicate's
-        // argument, and for the same reason: `out_elem` is the TUPLE, so appending the
-        // loop variable's `Reference(__tuple<…>)` assigns a DbRef into a tuple slot.  A
-        // second unbox rather than reusing the one above, because the two read at
-        // different points of the loop — the collect runs only when the predicate passed.
-        let (mut body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let is_coro = matches!(in_type.base(), Type::Iterator(..))
-            && matches!(for_next.unspan(), Value::Set(_, rhs)
-                if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
-        let step_var = self.split_loop_item_view(
-            for_var,
-            &var_tp,
-            &in_type,
-            is_coro,
-            u16::MAX,
-            &[&list[0]],
-            &mut for_next,
-            &[&if_step, &body],
-        );
-        self.record_combinator_walk_replace(
-            &list[0],
-            &types[0],
-            &src_fill_for_replace,
-            held,
-            for_var,
-            step_var,
-        );
-        self.settle_walk_keep(
-            walk_keep,
-            step_var,
-            &mut for_next,
-            &mut if_step,
-            &mut body,
-            &var_tp,
-        );
-
         if !Self::is_resolved_collection(&types[0]) {
-            self.refuse_closure_carrying_collection(&out_elem);
+            self.refuse_closure_carrying_collection(&in_elem_type);
         }
-        self.data.vector_def(&mut self.lexer, &out_elem);
+        self.collect_stage("filter", val, list, types, &in_elem_type)
+    }
 
-        let tp = result_type.clone();
-        // Reset val so build_comprehension_code creates a fresh result vector.
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — the cursor one stage of a chain answers: the
+    /// standard library's generator (`05_coroutine.loft`) called over a cursor of the source,
+    /// or over the cursor of the stage the source is (`map(filter(v, p), f)`), so a chain is
+    /// one walk whatever it is over.  Run on both passes, as the cast and the call a program
+    /// writes are: the cursor over a keyed collection is a lambda its first pass makes.
+    /// Fallback `None`: a source no cursor walks, or a call the library's generator does not
+    /// take — the caller reports it, and the first pass waits for the second.
+    fn stage_cursor(
+        &mut self,
+        name: &'static str,
+        list: &[Value],
+        types: &[Type],
+    ) -> Option<(Value, Type)> {
+        if list.len() != 2 {
+            return None;
+        }
+        let (cursor, cursor_tp) = if let Some(chain) = self.collected_cursor(&list[0]) {
+            chain
+        } else {
+            let item = if types[0].is_unknown() {
+                Type::Unknown(0)
+            } else {
+                self.combinator_source_elem(&types[0])?
+            };
+            if item.is_unknown() && !types[0].is_unknown() {
+                return None;
+            }
+            let mut to = Type::Iterator(
+                Box::new(item.without_deps()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+            let mut code = list[0].clone();
+            // The cast reads what the expression before it left for it (`rev(..) as`, a range):
+            // neither is this source's, and both stay for the cast they were left for.
+            let rev = std::mem::take(&mut self.rev_cursor_pending);
+            let range = self.pending_range_cursor.take();
+            let made = self.cursor_cast(&mut code, &types[0], &mut to);
+            self.rev_cursor_pending = rev;
+            self.pending_range_cursor = range;
+            if made != Some(true) || types[0].is_unknown() {
+                return None;
+            }
+            (code, to)
+        };
+        let Type::Function(params, ret, ..) = types[1].base() else {
+            return None;
+        };
+        if ret.is_unknown() || params.iter().any(Type::is_unknown) {
+            return None;
+        }
+        let pos = *self.lexer.peek_pos();
+        let mut stage = Value::Null;
+        let stage_tp = self.call(
+            &mut stage,
+            u16::MAX,
+            name,
+            &[cursor, list[1].clone()],
+            &[cursor_tp, types[1].clone()],
+            &[],
+            &[pos, pos],
+            &pos,
+        );
+        matches!(stage_tp.base(), Type::Iterator(..)).then_some((stage, stage_tp))
+    }
+
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a `for` or a comprehension over a chain walks
+    /// its cursor: no vector is built, and the walk stops where the loop stops.  A reversed
+    /// walk (`rev(map(v, f))`) needs the vector and keeps it.
+    pub(crate) fn walk_chain_cursor(&mut self, expr: &mut Value, in_type: &mut Type) {
+        if !self.reverse_iterator
+            && let Some((cursor, cursor_tp)) = self.collected_cursor(expr)
+        {
+            *expr = cursor;
+            *in_type = cursor_tp;
+        }
+    }
+
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — the source of the comprehension that collects a
+    /// stage ([`Self::collect_stage`]) is the stage's cursor, handed over as a value where
+    /// the snippet names `__chain_stage`: the cursor's type, or `None` for any other source.
+    pub(crate) fn chain_stage_source(&mut self, expr: &mut Value) -> Option<Type> {
+        if !matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "__chain_stage")
+        {
+            return None;
+        }
+        let (stage, stage_tp) = self.chain_snippet.take()?;
+        self.lexer.has_identifier();
+        *expr = stage;
+        Some(stage_tp)
+    }
+
+    /// What the next stage of a chain is handed, when `src` is the vector the last `map` or
+    /// `filter` collected ([`Self::collected_cursor`]): the item its cursor yields.  A
+    /// `vector<S?>` stores that item tagged (`@FR-L-Null-Tag`), a form the cursor never made.
+    pub(crate) fn collected_item(&self, src: &Value) -> Option<Type> {
+        let (made, _, tp) = self.collected_chain.as_ref()?;
+        match tp.base() {
+            Type::Iterator(item, ..) if made == src.unspan() && !item.is_unknown() => {
+                Some((**item).clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The cursor of the stage `src` is, when `src` is the vector the last `map` or `filter`
+    /// over a vector collected and nothing has named it since: the walk over it takes the
+    /// cursor, and the vector is never built.
+    pub(crate) fn collected_cursor(&mut self, src: &Value) -> Option<(Value, Type)> {
+        if self
+            .collected_chain
+            .as_ref()
+            .is_some_and(|(made, ..)| made == src.unspan())
+        {
+            let (_, cursor, tp) = self.collected_chain.take()?;
+            return Some((cursor, tp));
+        }
+        None
+    }
+
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — `map` or `filter` over a vector or a keyed
+    /// collection: the stage's cursor ([`Self::stage_cursor`]) collected into a fresh vector,
+    /// as `[for x in <cursor> { x }]` collects it.  The cursor is kept beside the vector it
+    /// builds (`collected_chain`), for the stage or the `for` that walks it instead.
+    fn collect_stage(
+        &mut self,
+        name: &'static str,
+        val: &mut Value,
+        list: &[Value],
+        types: &[Type],
+        out_elem: &Type,
+    ) -> Type {
+        let result_type = Type::Vector(Box::new(out_elem.clone()), crate::data::Deps::none());
+        let Some((stage, stage_tp)) = self.stage_cursor(name, list, types) else {
+            if self.lexer.diagnostics().level() < Level::Error {
+                self.refuse_combinator_source(name, &types[0]);
+            }
+            return result_type;
+        };
+        // The vector is the comprehension a program writes over that cursor, built by the
+        // parser that builds it: one construction, so the two cannot differ.
+        const COLLECT: &str = "[for __chain_item in __chain_stage { __chain_item }]";
+        let mut lexer = crate::lexer::Lexer::default();
+        lexer.parse_string(COLLECT, "<chain>");
+        let outer = std::mem::replace(&mut self.lexer, lexer);
+        let outer_stage = self
+            .chain_snippet
+            .replace((stage.clone(), stage_tp.clone()));
         *val = Value::Null;
-        self.build_comprehension_code(
-            result_vec,
-            &Value::Var(result_vec),
-            elm,
-            &out_elem,
-            &in_type,
-            &var_tp,
-            for_var,
-            for_next,
-            None,
-            // The SOURCE, not `result_vec` — that is what this loop appends to.
-            match held {
-                Some(v) if matches!(in_type, Type::Vector(_, _)) => Some((Value::Var(v), iter_var)),
-                _ => None,
-            },
-            fill,
-            create_iter_code,
-            if_step,
-            body,
-            val,
-            false,
-            false,
-            true,
-            tp,
-        )
+        let tp = self.expression(val);
+        self.chain_snippet = outer_stage;
+        let walked = std::mem::replace(&mut self.lexer, outer);
+        if walked.diagnostics().level() >= Level::Error || !matches!(tp.base(), Type::Vector(..)) {
+            // What the comprehension refuses is refused at the call, in the same words: the
+            // programmer wrote the call, and the cure is the comprehension's.
+            let pos = *self.lexer.peek_pos();
+            let mut said = false;
+            for e in walked.diagnostics().entries() {
+                if e.level >= Level::Error {
+                    self.lexer.pos_diagnostic(e.level, &pos, &e.message);
+                    said = true;
+                }
+            }
+            if !said {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "{name}: the result of `{}` could not be collected into a vector",
+                    out_elem.source_name(&self.data)
+                );
+            }
+            return result_type;
+        }
+        self.collected_chain = Some((val.unspan().clone(), stage, stage_tp));
+        // The element is the one the first pass named (a tuple in its stored form), so a
+        // bind keeps one type over both passes; where the vector lives is the collection's.
+        tp
     }
 
     /// Build ops to construct a struct/struct-enum instance, replicating the IR that
@@ -10660,13 +10955,30 @@ pub(crate) fn rename_var(val: &mut Value, from: u16, to: u16) {
     }
 }
 
+/// Does a statement in `code` give the local `v` a value?
+fn gives_value(code: &Value, v: u16) -> bool {
+    let mut found = false;
+    code.walk(&mut |n| found |= matches!(n, Value::Set(x, _) if *x == v));
+    found
+}
+
+/// `init` in front of the statements of `block`, which becomes a block when it is none.
+fn prepend_statements(block: &mut Value, mut init: Vec<Value>) {
+    if let Value::Block(bl) = block {
+        bl.operators.splice(0..0, init);
+    } else {
+        init.push(std::mem::replace(block, Value::Null));
+        *block = v_block(init, Type::Void, "par row");
+    }
+}
+
 /// Plan-04 B.3 follow-up v2: recursively walk `val` and replace every
 /// `Value::Var(target)` with a clone of `replacement`.  Used by
 /// `build_parallel_for_ir` to inline-expand the par loop variable `b`
 /// to its element-accessor expression, so that `b` is a parse-time
 /// alias rather than a runtime slot.  See
 /// `doc/claude/plans/finished/04-slot-assignment-redesign/b3-par-inline.md`.
-fn replace_var_in_ir(val: &mut Value, target: u16, replacement: &Value) {
+pub(crate) fn replace_var_in_ir(val: &mut Value, target: u16, replacement: &Value) {
     match val {
         Value::Var(v) if *v == target => {
             *val = replacement.clone();
@@ -10867,12 +11179,21 @@ impl Parser {
                     Some("the loop item is split: the body calls through a function value")
                 }
                 Value::Yield(_) => Some("the loop item is split: the body yields"),
-                // A rebind of a plain local writes no collection: rebinding the walked source,
-                // or a holder of it, is a replacement, and the walk keeps the collection it
-                // started with (`@FR-I-Replace`), so the item it gave stays where it was.
-                // Only a `&` local writes THROUGH to a place another name reaches.
+                // A `&` local writes THROUGH to a place another name reaches.
                 Value::Set(v, _) if matches!(self.vars.tp(*v).base(), Type::RefVar(_)) => {
                     Some("the loop item is split: the body writes through a reference local")
+                }
+                // A rebind of a plain local writes no collection, and the walk keeps the one it
+                // started with (`@FR-I-Replace`), but it releases the value the local owned
+                // (`@FR-O-Latest`).  Where that value may hold the walked collection
+                // (`for k in x.sub { x = k; … }`), the round's item lies in it.
+                Value::Set(v, rhs)
+                    if !matches!(rhs.unspan(), Value::Null)
+                        && !self.vars.is_compiler_generated(*v)
+                        && !crate::data::is_collection(self.vars.tp(*v).peel_link())
+                        && crate::data::type_may_hold(&self.data, self.vars.tp(*v), walked) =>
+                {
+                    Some("the loop item is split: the body rebinds what may own the walk")
                 }
                 _ => None,
             };
@@ -11059,7 +11380,14 @@ impl Parser {
                 }
                 _ => e,
             };
-            if let Some((pl, d)) = crate::scopes::named_place_depth(inner, data) {
+            // `x?.sub` lies in `x` where that is present, and else in no place of the program.
+            let mut read = inner.clone();
+            read.map_nodes(&mut |n| {
+                if let Some(local) = crate::use_analysis::defaulted_local(data, n) {
+                    *n = local.clone();
+                }
+            });
+            if let Some((pl, d)) = crate::scopes::named_place_depth(&read, data) {
                 let elems = d.saturating_add(1);
                 match places.iter_mut().find(|(p, _)| *p == pl) {
                     Some((_, cur)) => *cur = (*cur).max(elems),

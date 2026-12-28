@@ -1675,3 +1675,45 @@ pub fn test() {
         l.len()
     );
 }
+
+/// loft#3177, `@FR-H-FreeTwice`, `@FR-H-DropOnce`, `@FR-O-Complete` — `(if c { f() } else { g() })
+/// ?? d` holds the taken arm's record in one owner: it is freed once, and its drop hook runs once.
+/// The fixtures assert the values and the order of the hooks; a leak or a second free is in what
+/// the run prints.  Each runs in a directory of its own, where the second keeps its trace.
+#[test]
+fn n3177_default_over_a_branch_of_fresh_records() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for name in [
+        "3177_default_over_a_branch.loft",
+        "3177_default_over_a_branch_hooks.loft",
+    ] {
+        for mode in ["--interpret", "--native"] {
+            let dir = std::env::temp_dir().join(format!("loft_3177_{}{mode}", std::process::id()));
+            loft::file_access::create_dir_all(&dir).expect("a directory for the trace");
+            let out = loft::platform::process::harness_command(std::path::PathBuf::from(env!(
+                "CARGO_BIN_EXE_loft"
+            )))
+            .arg(mode)
+            .arg(fixtures.join(name))
+            .current_dir(&dir)
+            .env("LOFT_NO_WARNINGS", "1")
+            .env("LOFT_LEAK_CHECK", "1")
+            .env("LOFT_NATIVE_LEAK_CHECK", "1")
+            .env("LOFT_TIMEOUT", "120")
+            .output()
+            .expect("spawn loft");
+            let _ = loft::file_access::remove_dir_all(&dir);
+            let said = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                out.status.success()
+                    && !said.contains("not freed")
+                    && !said.contains("freed twice"),
+                "{name} {mode}: {said}"
+            );
+        }
+    }
+}

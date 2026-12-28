@@ -10,9 +10,12 @@
 // each one's length, once with every start known.
 // Its `par` workers' facts are the parallel runtime's (`@I72`), its generators' the coroutine
 // runtime's (`@I84`).
+use component_rows;
 use ir;
+use type_names;
 use own;
 use binds;
+use c_signature;
 use gen_facts;
 use lower;
 use types;
@@ -31,6 +34,9 @@ pub struct Stream {
   pub stacks: vector<u32>,
   pub types: vector<u32>,
   pub vars: vector<u32>,
+  // `bgen::Gen`'s scope and store spans, for a debugger.
+  pub scopes: vector<u32>,
+  pub stores: vector<u32>,
   pub why: text,
 }
 
@@ -107,7 +113,7 @@ fn mentions_type_var(b: ir::Bundle, t: ir::TypeT) -> boolean {
 // no generic's placeholder instance (`Data::is_placeholder_instance`: an instance one of
 // whose parameters still names a type variable): a placeholder stands for its template and is
 // never code, on this backend as on the C one (`@FR-G-Mono`).
-fn coded(b: ir::Bundle, d: integer) -> boolean {
+pub fn coded(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   if def.def_type != 1 || is_operator(def) {
     return false;
@@ -132,7 +138,7 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
 pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Stream {
   ops = bgen::oracle(b);
   n = len(b.data.definitions);
-  out = Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], why: "" };
+  out = Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
   why: vector<text> = [""];
   // First the lengths, every call aimed at position zero.
   blank: vector<u32> = [];
@@ -141,7 +147,7 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
   }
   starts: vector<u32> = [];
   at = 0;
-  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [] };
+  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [] };
   for d in 0..n {
     starts += [at & 4294967295];
     if coded(b, d) {
@@ -155,7 +161,7 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
   }
   starts += [at & 4294967295];
   // Then the stream, every call aimed at its callee.
-  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [], lines: [], dbg_on: dbg, stacks: [], types: [], vars: [] };
+  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [], lines: [], dbg_on: dbg, stacks: [], types: [], vars: [], scopes: [], stores: [] };
   for d in 0..n {
     if coded(b, d) {
       bytes = bgen::function_texts(b, ops, d, starts, natives, why, t2);
@@ -172,6 +178,41 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
   out.stacks = t2.stacks;
   out.types = t2.types;
   out.vars = t2.vars;
+  out.scopes = t2.scopes;
+  out.stores = t2.stores;
+  out
+}
+
+// The functions `which` of `b` written behind a stream that ends before `from`, for an image that numbers
+// `b`'s definitions as `numbers` says: `starts` is where each function of `b` stands in that stream, those
+// of `which` set here, and `const_texts` the texts the image has, given back with what these add.
+pub fn stream_behind(b: ir::Bundle, natives: vector<text>, which: vector<integer>, numbers: vector<integer>, from: integer, starts: &vector<u32>, const_texts: vector<u8>) -> Stream {
+  ops = bgen::oracle(b);
+  out = Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
+  why: vector<text> = [""];
+  first = max(101, (len(const_texts) + 7) / 8);
+  t1 = bgen::ConstTexts { mode: 1, next_rec: first, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [], numbers: numbers };
+  t2 = bgen::ConstTexts { mode: 2, next_rec: first, bytes: const_texts, lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [], numbers: numbers };
+  at = from;
+  for writing in [false, true] {
+    for d in which {
+      if !coded(b, d) { continue; }
+      bytes = bgen::function_texts(b, ops, d, starts, natives, why, if writing { t2 } else { t1 });
+      if bytes == null {
+        out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
+        return out;
+      }
+      if writing {
+        out.code += bytes!;
+      } else {
+        starts[d] = at & 4294967295;
+        at += len(bytes!);
+      }
+    }
+  }
+  out.starts = starts;
+  out.const_texts = t2.bytes;
+  out.lines = t2.lines;
   out
 }
 
@@ -322,131 +363,24 @@ pub fn tables(b: ir::Bundle, img: ir::RunImage) {
   debug_tables(b, img);
 }
 
-fn c_words(s: text) -> text {
-  out: vector<text> = [];
-  for w in s.split(' ') {
-    t = w.trim();
-    if t != "" {
-      out += [t];
-    }
-  }
-  out.join(" ")
-}
-
-// Host C integer/void width for `ir_store::run_image_c_call`: "v", "s8".."u64", or "" otherwise.
-fn c_int_code(src: text) -> text {
-  n = c_words(src.trim());
-  if n == "void" { return "v"; }
-  if n == "char" || n == "signed char" || n == "int8_t" { return "s8"; }
-  if n == "unsigned char" || n == "uint8_t" || n == "_Bool" || n == "bool" { return "u8"; }
-  if n == "short" || n == "short int" || n == "signed short" || n == "int16_t" { return "s16"; }
-  if n == "unsigned short" || n == "unsigned short int" || n == "uint16_t" { return "u16"; }
-  if n == "int" || n == "signed" || n == "signed int" || n == "int32_t" { return "s32"; }
-  if n == "unsigned" || n == "unsigned int" || n == "uint32_t" { return "u32"; }
-  if n == "long" || n == "long int" || n == "signed long" || n == "long long" || n == "long long int" || n == "signed long long" || n == "ssize_t" || n == "intptr_t" || n == "ptrdiff_t" || n == "int64_t" || n == "loft_int" {
-    return "s64";
-  }
-  if n == "unsigned long" || n == "unsigned long int" || n == "unsigned long long" || n == "unsigned long long int" || n == "size_t" || n == "uintptr_t" || n == "uint64_t" || n == "loft_uint" {
-    return "u64";
-  }
-  ""
-}
-
-fn c_ret_code(src: text) -> text {
-  n = c_words(src.trim());
-  if n == "double" { return "f64"; }
-  if n == "float" { return "f32"; }
-  c_int_code(src)
-}
-
-fn c_vec_ok(inner: ir::TypeT) -> boolean {
-  match inner {
-    TyOptional { inner: _ } => false,
-    TyInteger { spec } => {
-      codes = spec.max - spec.min + 2;
-      w = if spec.forced_size > 0 { spec.forced_size } else if codes <= 256 { 1 } else if codes <= 65536 { 2 } else { 8 };
-      w >= 4 || spec.min == 0
-    },
-    TyBoolean => true,
-    TyCharacter => true,
-    TyFloat => true,
-    TySingle => true,
-    TyReference { n: _, dep: _ } => true,
-    _ => false,
-  }
-}
-
-fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
+// How the interpreter passes and takes back a value of loft type `t` at a `#c` call: "b" one byte, "c"
+// four, "i" eight, "f" and "g" a float and a single, "t" a text, "v" nothing.
+fn c_slot_letter(t: ir::TypeT) -> text {
   match bgen::base(t) {
-    TyVoid => if allow_void { "v" } else { "" },
     TyBoolean => "b",
-    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "b" },
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "i" } else { "b" },
     TyCharacter => "c",
-    TyInteger { spec: _ } => "i",
-    TyFloat => if allow_void { "f" } else { "" },
-    TySingle => if allow_void { "g" } else { "" },
-    // A text ARGUMENT crosses as a `char *` (`c_call::dispatch`); a text answer is not carried.
-    TyText { dep: _ } => if allow_void { "" } else { "t" },
-    TyVector { inner, dep: _ } => if allow_void || !c_vec_ok(inner) { "" } else { "v" },
-    _ => "",
+    TyFloat => "f",
+    TySingle => "g",
+    TyText { dep: _ } => "t",
+    TyVoid => "v",
+    _ => "i",
   }
 }
 
-fn plan_c_args(letters: vector<text>, cparams: vector<text>) -> text? {
-  p = len(letters);
-  a = len(cparams);
-  if a < p || a > 2 * p {
-    return null;
-  }
-  ways: vector<integer> = [for _ in 0..(p + 1) * (a + 1) { 0 }];
-  ways[p * (a + 1) + a] = 1;
-  i = p - 1;
-  while i >= 0 {
-    ch = letters[i]!;
-    c = a - 1;
-    while c >= 0 {
-      cp = cparams[c]!;
-      w = 0;
-      if ch == "t" {
-        if cp == "p" { w = ways[(i + 1) * (a + 1) + c + 1]!; }
-      } else if ch == "v" {
-        if cp == "p" {
-          if c + 1 < a && cparams[c + 1]! != "p" {
-            w += ways[(i + 1) * (a + 1) + c + 2]!;
-          }
-          w += ways[(i + 1) * (a + 1) + c + 1]!;
-        }
-      } else if cp != "" {
-        w = ways[(i + 1) * (a + 1) + c + 1]!;
-      }
-      ways[i * (a + 1) + c] = if w > 2 { 2 } else { w };
-      c -= 1;
-    }
-    i -= 1;
-  }
-  if ways[0]! == 0 {
-    return null;
-  }
-  out = "";
-  c = 0;
-  for lch in letters {
-    k = lch#index;
-    if lch == "v" {
-      if c + 1 < a && cparams[c + 1]! != "p" && ways[(k + 1) * (a + 1) + c + 2]! > 0 {
-        out += "V";
-        c += 2;
-      } else {
-        out += "v";
-        c += 1;
-      }
-    } else {
-      out += lch;
-      c += 1;
-    }
-  }
-  out
-}
-
+// The `#c` binding `name` as the interpreter calls it, "" where it cannot:
+// `symbol;arguments;c answer;loft answer`.  An argument is `c_slot_letter`'s, or "v" / "V" for a vector
+// as its pointer / its pointer and its count.
 fn run_image_c_call(b: ir::Bundle, name: text) -> text {
   def_nr = -1;
   for d in b.data.definitions {
@@ -455,50 +389,61 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     }
   }
   if def_nr < 0 {
-    return "";
+    return component_call(b, name);
   }
   def = b.data.definitions[def_nr]!;
   if def.c_sig == "" || !bgen::body_null(def) {
     return "";
   }
-  sig = def.c_sig.trim();
-  open = sig.find("(") ?? -1;
-  if open < 0 || !sig.ends_with(")") {
-    return "";
-  }
-  ret = c_ret_code(sig[0..open]);
-  if ret == "" {
-    return "";
-  }
-  inner = sig[open + 1..sig.size() - 1].trim();
-  cparams: vector<text> = [];
-  if inner != "" && inner != "void" {
-    for piece in inner.split(',') {
-      p = piece.trim();
-      pc = if p.ends_with("*") { "p" } else { c_int_code(p) };
-      if p == "..." || pc == "" || pc == "v" {
-        return "";
-      }
-      cparams += [pc];
+  why = "";
+  sig = c_signature::parse(def.c_symbol, def.c_sig, c_signature::host(), why) ?? return "";
+  types: vector<ir::TypeT> = [];
+  for a in def.attributes {
+    if !own::attr_label(a).starts_with("__") && !a.name.starts_with("#") {
+      types += [a.typedef[0] ?? ir::TyVoid];
     }
   }
-  letters: vector<text> = [];
-  for a in def.attributes {
-    if own::attr_label(a).starts_with("__") || a.name.starts_with("#") {
+  picks = c_signature::plan([for t in types { c_signature::shape_of(t, false) }], sig) ?? return "";
+  args = "";
+  for o in picks {
+    args += if o == "vc" { "V" } else if o == "s" { c_slot_letter(types[o#index]!) } else { o };
+  }
+  r = sig.ret;
+  ret = if r.kind == "void" {
+    "v"
+  } else if r.kind == "float" {
+    "f{r.bits}"
+  } else if r.kind == "ptr" {
+    "u64"
+  } else {
+    "{if r.signed { "s" } else { "u" }}{r.bits}"
+  };
+  "{def.c_symbol};{args};{ret};{c_slot_letter(def.returned[0] ?? ir::TyVoid)}"
+}
+
+// The native `name` of a component loft ships, as the interpreter calls it, "" for any other:
+// `symbol;arguments;n;loft answer;component`.
+fn component_call(b: ir::Bundle, name: text) -> text {
+  for d in b.data.definitions {
+    if d.native != name {
       continue;
     }
-    ch = c_slot_letter(a.typedef[0] ?? ir::TyVoid, false);
-    if ch == "" {
-      return "";
+    at = component_rows::row_of(b, d#index);
+    if at < 0 {
+      continue;
     }
-    letters += [ch];
+    args = "";
+    for a in d.attributes {
+      if !own::attr_label(a).starts_with("__") && !a.name.starts_with("#") {
+        args += match bgen::base(a.typedef[0] ?? ir::TyVoid) {
+          TyVector { inner: _, dep: _ } => "v",
+          _ => c_slot_letter(bgen::base(a.typedef[0] ?? ir::TyVoid)),
+        };
+      }
+    }
+    return "{name};{args};n;{c_slot_letter(bgen::base(d.returned[0] ?? ir::TyVoid))};{b.c_libraries[at]!.name}";
   }
-  args = plan_c_args(letters, cparams) ?? return "";
-  answer = c_slot_letter(def.returned[0] ?? ir::TyVoid, true);
-  if answer == "" {
-    return "";
-  }
-  "{def.c_symbol};{args};{ret};{answer}"
+  ""
 }
 
 fn trace_name_of(d: ir::Definition) -> text {
@@ -560,6 +505,8 @@ pub fn install(b: ir::Bundle, img: ir::RunImage, natives: vector<text>, st: Stre
     img.bridge = b.bridge;
   }
   img.sidecars = b.sidecars;
+  img.upgrades = b.upgrades;
+  img.version = b.version;
   img.consts = build_consts(b, img.consts, st.const_texts);
   img.workers = workers(b);
   img.gens = gens(b);
@@ -774,7 +721,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
   // The most text buffers any text-answering function of a given visible arity takes.
   widest: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && returns_text(d) {
+    if d.def_type == 1 && returns_text(d) && !binds::called_by_name(d) {
       p = visible_params(d);
       #decreases p - len(widest)
       while len(widest) <= p {
@@ -815,7 +762,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
           // The store schema's own entry for the wrapper, by its name.
           // A record element is named as the schema names its type: a type variable's
           // placeholder is `__typevar_<name>` there, not its definition's name.
-          key = lower::type_key(b, inner);
+          key = type_names::type_key(b, inner);
           rec = match bgen::base(inner) {
             TyReference { n, dep: _ } => n,
             _ => -1,
@@ -854,28 +801,11 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
 
 // ── `par` workers (`ir_store::run_image_workers`) ──
 
-fn par_worker_arg_at(name: text) -> integer {
-  if name == "n_parallel_queue"
-    || name == "n_parallel_queue_text"
-    || name == "n_parallel_queue_ref"
-    || name == "n_parallel_queue_narrow"
-    || name == "n_parallel_queue_fn"
-    || name == "n_parallel_for"
-    || name == "n_parallel_for_light"
-    || name == "n_parallel_discard" {
-    return 4;
-  }
-  if name == "n_parallel_fold" {
-    return 2;
-  }
-  -1
-}
-
 fn walk_workers(b: ir::Bundle, node: ir::Node, defs: &vector<integer>) {
   match lower::unspan(node) {
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
-        at = par_worker_arg_at(b.data.definitions[def_nr]!.name);
+        at = bgen::par_worker_arg_at(b.data.definitions[def_nr]!.name);
         if at >= 0 && at < len(args) {
           match lower::unspan(args[at]!) {
             NdInt { n: w } => {
@@ -1146,7 +1076,8 @@ pub fn workers(b: ir::Bundle) -> vector<ir::RunWorker> {
         }
       }
     }
-    out += [ir::RunWorker { def: w, input: input, ret: ret, texts: texts, dests: dests, row: row }];
+    pack = lower::par_packed_type(b, w);
+    out += [ir::RunWorker { def: w, input: input, ret: ret, texts: texts, dests: dests, row: row, pack: pack, pack_size: if pack < 0 { 0 } else { types::enum_parent_size(b.types, pack) } }];
   }
   out
 }

@@ -32,7 +32,7 @@
 # cover (see `subject_paths`).  `--full` always runs them.
 HEAVY_BINARIES=(
   deliver_wasm         # 1011s /  17 tests — cross-target delivery matrix
-  ir_schema_roundtrip  #  360s /   8 tests — IR codec over every tests/scripts file + the language suite
+  ir_schema_roundtrip  #  360s /  14 tests — IR codec over every tests/scripts file + the language suite
   exit_codes           #  210s /  26 tests — spawns a process per case
   codegen_emitter      #  187s /  21 tests — rustc per case
   multiplayer_v5       #  126s /   5 tests — networked, serialised
@@ -79,7 +79,7 @@ pattern_matches() {
   esac
 }
 
-SUBJECT_NAMES='parser scopes codegen runtime store wasm packages lsp sql docs host winrules c'
+SUBJECT_NAMES='parser scopes codegen runtime store wasm packages lsp sql docs host winrules c headers testrun'
 
 # Spelled as a case-function, not `declare -A`: macOS ships bash 3.2 as BOTH /bin/sh and
 # /bin/bash, which has no associative arrays — the array form made every `--subject` run on a
@@ -93,7 +93,7 @@ subject_patterns() {
     (runtime)   echo '~wrap ~issues ~thread ~par_ ~parallel ~parity ~coroutine ~runtime ~dispatch ~code_base ~fast_table ~frame_headroom ~panic ~exit_codes ~crash ~error_path ~soft_halt ~log ~math ~format_width ~profiling ~sandbox ~script_mode ~self_append ~timeout ~json_corpus =json_ref_read ~test ~env_ ~fs_ ~frame_readers ~ledger' ;;
     (store)     echo '=keyed_same_name ~store ~database ~data_ ~paged ~lazy ~field_without ~layout ~watermark ~binary_io ~heap_free ~clear_release ~reset_capacity ~poison_claim ~value_record ~foreign_store ~locked_writes ~constant_writes ~dropped_writes ~prefill_image ~pooled_buffer ~keyed_fast ~siphash ~data_structures ~btree =concurrent_warm_start =vector_capacity' ;;
     (wasm)      echo '~wasm ~html ~deliver ~browser ~gl_ ~android' ;;
-    (packages)  echo '~registry ~package =imports =pub_visibility ~api_ ~compat ~manifest ~extract ~resolution ~cache ~self_update ~install ~lib_ ~library ~module_name ~path_flag ~placement ~stdlib_target ~undeclared ~dep_ ~transitive =tls_trust =builder_trigger =selfhost =crt_bodies =loft_develop ~thirdparty' ;;
+    (packages)  echo '~registry =look_only ~package =imports =pub_visibility ~api_ ~compat ~manifest ~extract ~resolution ~cache ~self_update ~install ~lib_ ~library ~module_name ~path_flag ~placement ~stdlib_target ~undeclared ~dep_ ~transitive =tls_trust =builder_trigger =selfhost =crt_bodies =loft_develop ~thirdparty' ;;
     (lsp)       echo '~lsp ~dap ~debugger ~repl' ;;
     (sql)       echo '~lazy_sql ~sql' ;;
     (docs)      echo '~compiled_stdlib ~doc ~features ~index_hygiene ~comment ~viewer ~check_line ~expectation ~function_coverage ~typst' ;;
@@ -103,7 +103,13 @@ subject_patterns() {
     (winrules)  echo '=windows_rules =fs_symlink =binary_io_matrix =scalar_file_read =lib_process =process_tree =windows_probe =sweep_ignored =sweep_scratch =path_inside' ;;
     # @PLN203 C8 — the C backend's own guards.  Its corpus reading is `scripts/c_sweep.py`
     # (`make c-sweep`), which no test binary runs.
-    (c)         echo '=c_emit =c_alloc_order =store_diff =hosted_unit =hosted_coverage =c_split =per_file_build =bind_census =c_tail =c_https =c_runtime_edges =web_natives =server_natives =ssh_natives =crt_bodies' ;;
+    (c)         echo '=c_emit =c_alloc_order =store_diff =hosted_unit =hosted_coverage =c_split =per_file_build =per_file_layouts =bind_census =c_tail =c_https =c_runtime_edges =web_natives =server_natives =ssh_natives =crt_bodies' ;;
+    # A used file placed from its header: the per-file build, and the image form a header is
+    # written in with the list of fields it renumbers.
+    (headers)   echo '=per_file_build =per_file_layouts =ir_schema_roundtrip' ;;
+    # The binaries that run a program's tests (`loft test`, `--tests`): discovery, the
+    # annotations, verdicts and exit codes, on both backends.
+    (testrun)   echo '=wrap =native =testing =c_emit =test_base_equivalence =test_command_targets =test_discovery_rule =expectation_credit =exit_codes =dep_test_walk =diagnostic_reach =function_coverage =post_scope_lints_under_tests =native_ext =native_loader =ffi_c_library =own_package_resolution =path_dependency_resolution =registry_e2e =leak =ledger =log_config =store_memory_limit =timeout_breadcrumb =suggestions =profiling =windows_rules =no_main_test_runner' ;;
     (*)        return 1 ;;
   esac
 }
@@ -116,7 +122,8 @@ subject_patterns() {
 # no row claims widens the whole run to the curated set rather than letting the diff's other
 # paths narrow it.  Measured 2026-09-12 over the last 400 commits — 264 touch `src/*.rs`, and
 # 84 of those (32%) are claimed end to end and get a targeted run; the other 68% take the
-# honest fallback.  That is the whole trade: the rows cover the hot core (parser, scopes,
+# honest fallback.  `src/main.rs` stays with everything: nearly every binary spawns the program
+# it builds.  That is the whole trade: the rows cover the hot core (parser, scopes,
 # codegen, runtime, store), and a file nobody has mapped costs breadth, never a false green.
 #
 # ⚠ An alternative naming a path that does not exist matches nothing and costs the subject
@@ -140,7 +147,9 @@ subject_paths() {
     (docs)     echo '^doc/|^default/.*\.loft$|\.md$' ;;
     (host)     echo '^src/engine_host\.rs|^src/host\.rs|^src/rpc\.rs|^src/serve\.rs|^src/c/components/|^src/c/loft_web\.h|^src/c/loft_server\.h' ;;
     (winrules) echo '^src/file_access/|^src/platform\.rs|^src/database/io\.rs|^src/database/loft_file\.rs|^src/state/io\.rs|^src/png_store\.rs' ;;
-    (c)        echo '^src/c/|^src/c_driver\.rs|^scripts/c_sweep\.py' ;;
+    (c)        echo '^src/c/|^src/c_driver\.rs|^scripts/c_sweep\.py|^src/headers\.rs' ;;
+    (headers)  echo '^src/headers\.rs' ;;
+    (testrun)  echo '^src/test_runner\.rs' ;;
     (*)        return 1 ;;
   esac
 }
@@ -332,12 +341,7 @@ changed_filter() {
   d="${BASH_SOURCE[0]%/*}"
   [[ "$d" == "${BASH_SOURCE[0]}" ]] && d=.
   # Keep the per-change exclusions `curated_filter` and `ci_test_filter.py` share:
-  # nightly-only `mod rust_writer` tests and the two dedicated-leg whole-stdlib round-trips
-  # (each ~136 s isolated; the cheap `tests_scripts_round_trip` canary still runs whenever
-  # `ir_schema_roundtrip` is selected).
+  # the nightly-only `mod rust_writer` tests.
   local extra="and $(python3 "$d/ci_test_filter.py" nightly)"
-  if [[ "$seen" != *" ir_schema_roundtrip "* ]]; then
-    extra="$extra and not test(stdlib_load_compares_equal_to_fresh) and not test(stdlib_whole_data_round_trip)"
-  fi
   echo "( ${joined//+/ + } ) $extra"
 }

@@ -24,33 +24,30 @@ that one thing from the file's own header.  Seven such things cover all 31 tests
 
 ## 1 — A run under switches the header names
 
-The annotation is there; what it arms is not.  A search of `selfhost/src` and `lib/loft_*/src`
-for each switch these tests set:
+The annotation is there, and `LOFT_STRICT_STORES` and `LOFT_POISON` report on both of the port's
+backends ([PORT_WORK.md](PORT_WORK.md) Part 2).  What is still missing, by a search of
+`selfhost/src` and `lib/loft_*/src` for each switch these tests set:
 
 | Switch | In the port's loft source | In the C runtime (`src/c`) |
 |---|---|---|
-| `LOFT_STRICT_STORES` | one file, the C driver | yes |
 | `LOFT_HEADROOM_VERIFY` | no | no |
 | `LOFT_LINT_STRICT_INDEX`, `LOFT_NO_STRICT_INDEX_TEXT` | no | no |
 | `LOFT_DENY_WARNINGS` | yes | — |
 
-So on the port's interpreter a run armed with `LOFT_STRICT_STORES=1` is an ordinary run that
-passes.  **The first thing to build is the report, not the annotation**: a strict run that
-cannot report is a row closed on nothing.
+**The report comes before the annotation**: an armed run that cannot report is a row closed on
+nothing.
 
 | Tests | `.loft` file | The header it needs |
 |---|---|---|
-| `store_lifetime_1523.rs` strict ×2 | `tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft` | `@ARMED: LOFT_STRICT_STORES=1`; fail on `USE AFTER FREE` or `NEVER FREED` |
-| `store_lifetime_1954.rs` strict ×2 | `tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft` | the same |
-| `store_lifetime_953.rs` strict | `tests/scripts/953-call-result-into-nested-vector.loft` | the same; its value asserts miss three cells the strict run catches |
-| `nullable_first_bind_copy.rs` leak ×2 | `tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft` | the same, and the plain run kept: the switch also turns slot reuse off |
+| `nullable_first_bind_copy.rs` leak ×2 | `tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft` | `@ARMED: LOFT_STRICT_STORES=1`, and the plain run kept: the switch also turns slot reuse off |
 | `frame_headroom.rs` guard | `tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft` | `@ARMED: LOFT_HEADROOM_VERIFY=1`, and the verifier in the port |
 | `env_variable_null.rs` ×2 | `tests/fixtures/1302-env-variable-answers-null-when-unset.loft` | one variable set, one set empty, one unset; the file is outside every swept directory |
 | `strict_index_lint.rs` default-off ×2 | `doc/claude/plans/102-stability-contract/strict-index-corpus.loft` | warnings denied; the corpus is under `doc/`, where no runner looks |
 | `strict_index_text_lint.rs` opt-out ×2 | `doc/claude/plans/110-len-size-semantics/strict-index-text-corpus.loft` | `LOFT_NO_STRICT_INDEX_TEXT=1` and warnings denied; cannot share a file with the default-on run |
 
-The default-on text lint printed nothing on the port build probed, where the Rust prints
-three warnings for that corpus; the opt-out rows pass there for that reason alone.
+The default-on text lint prints nothing on the port (a build of `tuxedo-merger` @ `61df71c2`),
+where the Rust prints three warnings for that corpus; the opt-out rows pass there for that
+reason alone.
 
 ## 2 — A leak guard that counts text buffers
 
@@ -76,15 +73,16 @@ Made part of the runner's default guard, this needs no header and covers every o
 
 None of the four `LOFT_NO_*` keyed switches is in the port's loft source; `LOFT_KEYED_VERIFY`
 is in the C runtime only.  The keyed file has no `main`: it runs under `--tests`.  The port
-build probed refuses `tests/c_tail/exits.loft` ("a `return` of a record that is not a literal:
-an owned local"), and the directory is outside the swept ones.  The `c_tail` test also reads
+runs `tests/c_tail/exits.loft`; the directory is outside the swept ones.  The `c_tail` test also reads
 a trace to show the rewrite fired; that half is an output test.
 
 A header form that repeats `@ARMED`, one line a run, would say it.
 
 ## 4 — An expected output
 
-Three programs only print; the Rust wrapper holds the text they must print.
+The last two of these programs assert every answer themselves now, and still print it for the Rust
+wrapper.  What is left of them is the `--ship` tier, the run with the rule off (feature 3) and the
+order of what the functions print.  The first is judged by its log file, so it needs the companion.
 
 | Test | `.loft` file | Beside the text |
 |---|---|---|
@@ -92,8 +90,7 @@ Three programs only print; the Rust wrapper holds the text they must print.
 | `stream_fusion.rs` `every_case_answers_the_staged_answer_on_every_backend` | `tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft` | a second run with `LOFT_NO_STREAM=1`, the `--ship` tier |
 | `value_record_args.rs` `a_record_argument_is_read_after_the_arguments_that_write_it` | `tests/scripts/a-record-argument-is-read-after-the-arguments-that-write-it.loft` | the `--ship` tier, the only one where the defect showed |
 
-The cheap way is asserts in the three programs, which needs no runner feature; a stdout
-companion is the general one.  The `--ship` tier is its own question: the suite does not run
+The `--ship` tier is its own question: the suite does not run
 it, and two of these defects show nowhere else.
 
 ## 5 — A run that must fail
@@ -103,8 +100,6 @@ nothing shows the strict run can fail.
 
 | Test | `.loft` file | Switched off | Must report |
 |---|---|---|---|
-| `store_lifetime_1523.rs` `the_container_witness_is_load_bearing` | `tests/scripts/1523-…` | `LOFT_NO_DISPLACED_WITNESS`, `LOFT_NO_BUFFER_DETACH` | a strict-store report |
-| `store_lifetime_953.rs` `without_the_guard_the_oracle_still_fires` | `tests/scripts/953-call-result-into-nested-vector.loft` | `LOFT_NO_RETBUF_CLAIM_GUARD` | the same |
 
 None of the three switches is in the port's loft source or the C runtime.  This is what
 `make falsify` does for a guard; a header form for it would let the runner keep the control
@@ -125,9 +120,10 @@ the port's runner starts one process per file, this row closes as it stands.
 
 ## How these were found, and what they rest on
 
-- Each test was read whole and its `.loft` file run once on a build of the port from the pull
-  request head, which is older than this branch's tree.  A refusal or a missing warning seen
-  there is run again on a fresh build before it is believed.
+- Each test was read whole and its `.loft` file run once on a build of the port older than this
+  tree.  The two things that build showed beside the tests — a refusal of the `c_tail` program
+  and a text lint that stays silent — were run again on `tuxedo-merger` @ `61df71c2`: the
+  refusal is gone, the lint is still silent.
 - "Not in the port's source" is a search for the switch's name in `selfhost/src` and
   `lib/loft_*/src`, and in `src/c` for the runtime.  A switch read under another name is missed.
 - No row was closed by showing the `.loft` file fails on the defect.  That is `make falsify`

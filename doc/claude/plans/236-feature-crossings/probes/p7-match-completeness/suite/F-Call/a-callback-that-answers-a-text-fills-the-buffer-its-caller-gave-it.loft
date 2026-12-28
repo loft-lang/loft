@@ -1,0 +1,60 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Call — a function that calls two function values and joins their texts answers the same
+// wherever a wider function of that signature stands.  `scan` below takes two text buffers, so
+// each call through a value brings two; counted only after `joined` was read, they are apart from
+// the buffer `joined` answers in.
+//
+// ARMED: LOFT_POISON=1.
+
+fn joined(a: fn(integer) -> text, b: fn(integer) -> text) -> text { a(1) + b(2) }
+
+fn three(a: fn(integer) -> text, b: fn(integer) -> text) -> text {
+  x = a(1);
+  y = b(2);
+  "{x}/{y}/{a(3)}"
+}
+
+fn in_a_loop(a: fn(integer) -> text) -> text {
+  out = "";
+  for i in 0..3 { out += a(i) + a(i * 10); }
+  out
+}
+
+#test
+fn test_two_lambdas_that_capture() {
+  k = 40;
+  got = joined(fn(n: integer) -> text { "{k + n} " }, fn(n: integer) -> text { "{k * n} " });
+  assert(got == "41 80 ", "both texts, in order: '{got}'");
+}
+
+#test
+fn test_a_local_and_a_third_call() {
+  k = 7;
+  got = three(fn(n: integer) -> text { "a{k + n}" }, fn(n: integer) -> text { "b{n}" });
+  assert(got == "a8/b2/a10", "three calls: '{got}'");
+}
+
+#test
+fn test_two_calls_in_a_loop() {
+  k = 5;
+  got = in_a_loop(fn(n: integer) -> text { "{k + n}," });
+  assert(got == "5,5,6,15,7,25,", "each pass both: '{got}'");
+}
+
+#test
+fn test_the_wide_function_itself() {
+  assert(joined(scan, scan) == "<0><01>all", "a named function through the value: '{joined(scan, scan)}'");
+}
+
+// The widest function of the signature, declared last: a text it builds, and one it joins to it.
+fn scan(stop: integer) -> text {
+  seen = "<";
+  for r in 0..3 {
+    seen += "{r}";
+    if r == stop - 1 && stop < 2 { return seen + ">"; }
+    if r == 1 { break; }
+  }
+  seen + ">" + "all"
+}
