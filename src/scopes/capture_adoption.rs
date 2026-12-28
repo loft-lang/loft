@@ -3603,7 +3603,7 @@ fn carried_out(data: &Data, function: &Function, code: &Value) -> HashSet<u16> {
                 Goes::Into(v) => {
                     out.contains(&v)
                         || function.is_argument(v)
-                        || matches!(function.tp(v), Type::RefVar(_))
+                        || matches!(function.tp(v).base(), Type::RefVar(_))
                 }
                 Goes::Nowhere => false,
             };
@@ -3660,7 +3660,7 @@ fn closure_flows(data: &Data, n: &Value, goes: Goes, flows: &mut Vec<(u16, Goes)
                 // An operator keeps an operand in the place it writes, or answers it.
                 if sets.write_first_arg.contains(d) {
                     (Goes::Nowhere, into(args.first()).unwrap_or(Goes::Out))
-                } else if matches!(def.returned(), Type::Void) {
+                } else if matches!(def.returned().base(), Type::Void) {
                     let other = args.iter().skip(1).find_map(|a| into(Some(a)));
                     (
                         other.unwrap_or(Goes::Nowhere),
@@ -3675,7 +3675,7 @@ fn closure_flows(data: &Data, n: &Value, goes: Goes, flows: &mut Vec<(u16, Goes)
                 || def
                     .attributes()
                     .iter()
-                    .any(|a| matches!(a.typedef, Type::RefVar(_)))
+                    .any(|a| matches!(a.typedef.base(), Type::RefVar(_)))
             {
                 (Goes::Out, Goes::Out)
             } else {

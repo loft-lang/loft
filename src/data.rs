@@ -16007,7 +16007,7 @@ impl Data {
         | Type::Index(d, _, _)
         | Type::Radix(d, _, _)
         | Type::Trie(d, _, _)
-        | Type::Hash(d, _, _)) = inner
+        | Type::Hash(d, _, _)) = inner.base()
         else {
             return self.type_owns_droppable(inner, &mut HashSet::new());
         };
