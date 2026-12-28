@@ -520,7 +520,7 @@ The default of a `??` is read through its tag as its value is;
 **`LOFT_NO_COALESCE_DEFAULT_TAG=1`** reads the record alone, so an absent one is a record of zeroes.
 A nullable element of a generic instance (`vector<Idx<Tag>?>`) is tagged as a plain struct's
 is: the element rewrite reads an instance's origin off its template (`@FR-N-Shape`,
-`typedef::nullable_vector_elem`); **`LOFT_NO_INSTANCE_ELEM_ORIGIN=1`** reads the instance's own
+`Data::nullable_vector_elem`); **`LOFT_NO_INSTANCE_ELEM_ORIGIN=1`** reads the instance's own
 source, the stdlib's, so the element stays dense and a stored `null` reads back present.
 Guards `loft-suite/rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft`.
 A local that outlives a loop pass, rebound in it from a `??` that reads it

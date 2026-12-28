@@ -9369,7 +9369,12 @@ use a separate collection or add after the loop"
                 .tp(v_nr)
                 .depend()
                 .into_iter()
-                .filter(|&d| self.vars.label(d).starts_with("__vdb_"))
+                .filter(|&d| {
+                    let name = self.vars.label(d);
+                    // `@FR-B-Scope` — nor is a `??`'s holder, which an earlier branch's value
+                    // lies in: dropped, the holder is released at the end of that branch.
+                    name.starts_with("__vdb_") || name.starts_with("__ncc_")
+                })
                 .collect();
             let cleared = self
                 .vars

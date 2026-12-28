@@ -469,6 +469,16 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
           b.types[v#index] = at;
           return;
         }
+        // A variant's literal beside a value of its enum: both are the enum.
+        at_enum = el_types::variant_parent(e, at);
+        if at_enum >= 0 && at_enum == el_types::struct_enum_def(cur) {
+          return;
+        }
+        cur_enum = el_types::variant_parent(e, cur);
+        if cur_enum >= 0 && cur_enum == el_types::struct_enum_def(at) {
+          b.types[v#index] = at;
+          return;
+        }
         b.ok = false;
         return;
       }

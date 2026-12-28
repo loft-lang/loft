@@ -5543,6 +5543,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             },
             // `@FR-B-Copy` — a declared element type states no borrow, so the slot takes the one
             // its value has: read as an owner, it released the source's own element.
+            // @FR-O-Proxy asks copy: a declared type with no deps takes the value's borrow.
             Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
                 if in_t.depend().is_empty() =>
             {
@@ -5962,7 +5963,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     &[Value::Var(comp_var), Value::Var(elm), Value::Int(row)],
                 ));
             } else if !stored
-                && let Type::Enum(syn, true, _) = in_t
+                && let Type::Enum(syn, true, _) = in_t.base()
                 && self.data.is_nullable_wrapper(in_t)
             {
                 lp.push(self.nullable_slot_write_from(*syn, &Value::Var(elm), comp_var, true));

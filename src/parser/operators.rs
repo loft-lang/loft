@@ -1205,7 +1205,8 @@ impl Parser {
         let mut homes = Vec::new();
         self.own_join_arm(code, result_tp, &mut homes);
         if matches!(result_tp.base(), Type::Vector(_, _)) && !homes.is_empty() {
-            *result_tp = result_tp.joined_deps(&result_tp.rewrap_deps(&crate::data::Deps::frame(homes)));
+            *result_tp =
+                result_tp.joined_deps(&result_tp.rewrap_deps(&crate::data::Deps::frame(homes)));
             if let Value::Block(bl) = code.unspan_mut() {
                 bl.result = result_tp.clone();
             }

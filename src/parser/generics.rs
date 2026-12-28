@@ -83,7 +83,7 @@ impl Parser {
         let Type::Optional(inner) = tp else {
             return None;
         };
-        let Type::Reference(d, deps) = &**inner else {
+        let Type::Reference(d, deps) = inner.base() else {
             return None;
         };
         if deps.is_pointer_marker() || self.data.is_tuple_def(*d) {
@@ -110,25 +110,23 @@ impl Parser {
     /// The type an item typed `item` gives the element `open` of such a literal: the element a
     /// written `vector<τ?>` has where `open` is the template's `T?`, else `item` itself.
     pub(crate) fn open_literal_item(&mut self, open: Option<&Type>, item: &Type) -> Type {
-        match open.map(Type::base) {
-            Some(Type::Reference(..)) if !item.is_unknown() => {
-                // A variant's literal is a value of its enum.
-                let value = match item.base() {
-                    Type::Reference(v, _) if self.data.def(*v).def_type == DefType::EnumValue => {
-                        Type::Enum(self.data.def(*v).parent, true, Deps::none())
-                    }
-                    other => other.without_deps(),
-                };
-                self.data.element_binding(&mut self.lexer, value)
-            }
-            _ => item.clone(),
+        if !open.is_some_and(|o| matches!(o.base(), Type::Reference(..))) || item.is_unknown() {
+            return item.clone();
         }
+        // A variant's literal is a value of its enum.
+        let value = match item.base() {
+            Type::Reference(v, _) if self.data.def(*v).def_type == DefType::EnumValue => {
+                Type::Enum(self.data.def(*v).parent, true, Deps::none())
+            }
+            other => other.without_deps(),
+        };
+        self.data.element_binding(&mut self.lexer, value)
     }
 
     /// The type of the VALUE an element of type `elem` holds: `S?` for one stored tagged
     /// (`@FR-L-Null-Tag`), `T?` for a template's (`Self::element_type`), else `elem` itself.
     pub(crate) fn element_value_type(&self, elem: &Type) -> Type {
-        if let Type::Enum(syn, true, _) = elem
+        if let Type::Enum(syn, true, _) = elem.base()
             && let Some(payload) = self.data.nullable_payload_struct(*syn)
         {
             return Type::optional(Type::Reference(payload, crate::data::Deps::none()));

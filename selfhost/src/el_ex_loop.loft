@@ -2280,7 +2280,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el::refuse(e, "a comprehension of this element type: {type_kind(in_t)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  elem_tp = if text_el || made_vec { b.tp } else { rec_t };
+  // (A declared element that may be absent keeps its `?` where the body's vector has none.)
+  elem_tp = if made_vec && in_t is TyOptional && !(b.tp is TyOptional) { ir::TyOptional { inner: b.tp } } else if text_el || made_vec { b.tp } else { rec_t };
   has_decl = !el_types::is_unknown(declared) && !(declared is TyVoid);
   if v >= 0 && !append && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && has_decl { el_types::without_deps(in_t) } else { elem_tp }, dep: [] }) {
     el_convert::refuse_retype(e, vars);

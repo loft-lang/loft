@@ -15105,6 +15105,55 @@ impl Data {
             && matches!(&d.returned, Type::Reference(r, _) if *r == d_nr)
     }
 
+    /// Single home for resolving whether a `vector<S>` struct element uses the
+    /// synthetic `__nullable<S>` enum, returning its def.
+    /// Both the parse-time chokepoint (`e2_nullable_elem`) and the deferred forward-ref
+    /// resolver (`typedef::copy_unknown_fields`) call this so `vector<S>` resolves to the
+    /// same element type whether `S` is defined before or after its use.  Returns the
+    /// synthetic `__nullable<S>` enum def for an eligible element (a non-stdlib,
+    /// non-synthetic struct); `None` leaves the element dense.
+    /// Enforces the storage half of @FR-N-Dense: a `vector<S>` element is stored dense and non-null, and
+    /// only `vector<S?>` gets the tagged `__nullable<S>` that can hold absence (@FR-L-Null-Tag).
+    pub(crate) fn nullable_vector_elem(&mut self, lexer: &mut Lexer, struct_d: u32) -> Option<u32> {
+        // A generic instance is registered under source 0 whatever its template's source, so its
+        // origin is its TEMPLATE's: read as the stdlib's, `vector<Idx<Tag>?>` stayed dense and a
+        // stored null read back as a present record (`@FR-N-Shape`).  `LOFT_NO_INSTANCE_ELEM_ORIGIN=1`
+        // reads the instance's own source again.
+        let def = self.def(struct_d);
+        let origin = if def.instance_of != u32::MAX
+            && !crate::env_once!(std::env::var_os("LOFT_NO_INSTANCE_ELEM_ORIGIN").is_some())
+        {
+            self.def(def.instance_of).source
+        } else {
+            def.source
+        };
+        if !self.synth_nullable_target(struct_d) || origin == STD_SOURCE {
+            return None;
+        }
+        Some(self.nullable_enum_for(lexer, struct_d))
+    }
+
+    /// May a synthetic `__nullable<S>` be minted for definition `struct_d`?
+    ///
+    /// Call this before [`Self::nullable_enum_for`] from anywhere that decides a nullable
+    /// gets the ENUM representation rather than staying an `Optional`. It answers the part
+    /// of that question every caller shares; a caller with a narrower rule (the vector-element
+    /// path also excludes the stdlib) adds its own condition on top.
+    ///
+    /// A type VARIABLE is the case worth naming. A template's `T` is a `DefType::Struct` from
+    /// user source with no attributes, so it satisfies every other condition here and reads as
+    /// a perfectly ordinary struct — but it is a placeholder, and which representation `τ?`
+    /// wants is a function of `τ`. Minting for it produced `__nullable<T>` with a payload of
+    /// no fields, and a `-> (T?, integer)` was then refused with *"field 'payload' has no
+    /// position"* on both backends. Leaving it an `Optional` is what lets substitution answer
+    /// it per monomorph, which is what a bare `-> T?` already did.
+    pub(crate) fn synth_nullable_target(&self, struct_d: u32) -> bool {
+        struct_d != u32::MAX
+            && matches!(self.def_type(struct_d), DefType::Struct)
+            && self.def(struct_d).synthetic.is_none()
+            && !self.is_type_var_placeholder(struct_d)
+    }
+
     /// The element type a written `vector<τ?>` has for `elem` = `τ`.
     pub(crate) fn nullable_element(&mut self, lexer: &mut Lexer, elem: Type) -> Type {
         if self.source == STD_SOURCE {
@@ -15185,13 +15234,13 @@ impl Data {
             return Type::optional(elem);
         }
         // The eligibility (non-stdlib, non-synthetic struct) and the synth-enum
-        // lookup live in ONE home — `typedef::nullable_vector_elem` — shared with the
+        // lookup live in ONE home — `Data::nullable_vector_elem` — shared with the
         // deferred forward-ref resolver (`copy_unknown_fields`), so a `vector<S>`
         // element resolves identically whether `S` was known here or only later.
         // (A STDLIB struct stays DENSE even inside a consumer's collection — its
         // `#rust` bodies write the dense ABI — which the helper's struct-source check
         // enforces.)
-        match crate::typedef::nullable_vector_elem(self, lexer, struct_d) {
+        match self.nullable_vector_elem(lexer, struct_d) {
             Some(syn) => Type::Enum(syn, true, Deps::none()),
             None => elem,
         }
@@ -15241,14 +15290,18 @@ impl Data {
         if self.is_nullable_wrapper(&bound) {
             return bound;
         }
-        match self.nullable_element(lexer, bound.base().clone()) {
-            // A written `vector<…>?` carries its `?` from its own spelling.  A tuple's says
-            // what no declaration can (`Parser::undeclarable_part`).
-            tp @ (Type::Vector(..) | Type::Tuple(_)) => Type::Optional(Box::new(tp)),
-            tp if matches!(&tp, Type::Reference(d, _) if self.is_tuple_def(*d)) => {
-                Type::Optional(Box::new(tp))
-            }
-            tp => tp,
+        let element = self.nullable_element(lexer, bound.base().clone());
+        // A written `vector<…>?` carries its `?` from its own spelling.  A tuple's says
+        // what no declaration can (`Parser::undeclarable_part`).
+        let untagged = match element.base() {
+            Type::Vector(..) | Type::Tuple(_) => true,
+            Type::Reference(d, _) => self.is_tuple_def(*d),
+            _ => false,
+        };
+        if untagged {
+            Type::optional(element)
+        } else {
+            element
         }
     }
 

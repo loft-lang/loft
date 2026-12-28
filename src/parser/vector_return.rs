@@ -1133,9 +1133,9 @@ impl Parser {
             && matches!(def.returned().base(), Type::Vector(_, _))
             && !def.returns_borrowed_view()
             && def.hidden_return_buffer_attr().is_none()
-            && !args.iter().any(
-                |a| matches!(a.unspan(), Value::Var(w) if self.vars.is_caller_hidden_buf(*w)),
-            )
+            && !args
+                .iter()
+                .any(|a| matches!(a.unspan(), Value::Var(w) if self.vars.is_caller_hidden_buf(*w)))
     }
 
     fn deliver_mid_vector_walk(&mut self, elm: &Type, op: &mut Value, buf_var: u16) {

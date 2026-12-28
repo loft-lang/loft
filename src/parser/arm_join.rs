@@ -1149,6 +1149,7 @@ impl Parser {
         // literal's list keeps its marker: its buffer releases it, so the join is a view and the
         // first arm takes a home (`own_joined_call_arms`).  Dropped, the join read as the owner
         // of both lists and released the literal's a second time.
+        // @FR-O-Proxy asks alloc: a vector with no deps is a list its arm made.
         let owner_so_far = matches!(so_far.base(), Type::Vector(_, d) if d.is_empty());
         let joined = if owner_so_far {
             so_far.joined_deps(tp)
