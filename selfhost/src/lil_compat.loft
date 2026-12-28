@@ -14,6 +14,7 @@ use lil_install;
 use lil_manifest;
 use lil_registry_cache;
 use lil_release;
+use ir;
 use process;
 
 pub struct Side {
@@ -32,6 +33,13 @@ pub struct Tools {
   pub read: fn(text) -> Side,
   // Do the tests of the package in this directory pass?
   pub passes: fn(text) -> boolean,
+}
+
+// Tools whose reader starts from the standard library `std`.  The closure is written here because one
+// that captures is part of the record's layout: made in another file, it keeps the program from being
+// built file by file.
+pub fn tools_over(std: ir::Bundle, read: fn(ir::Bundle, text) -> Side, passes: fn(text) -> boolean) -> Tools {
+  Tools { read: fn(path: text) -> Side { read(std, path) }, passes: passes }
 }
 
 pub struct Compared {
