@@ -3526,6 +3526,9 @@ pub(super) fn owner_slot_takes(
 /// Only a local given its value once, outside every loop: a store a later value displaces is ended
 /// there, and the record that stays may still read it.
 ///
+/// Only records that hold the local's store: a reader of a value struct has a copy of its own
+/// (`@FR-L-CapScalar`), so it takes nothing over when it leaves.
+///
 /// `LOFT_NO_STAYING_CLOSURE_BORROW=1` gives the store to the first of them that is built.
 pub(super) fn stays_beside_a_leaver(
     data: &Data,
@@ -3562,7 +3565,9 @@ pub(super) fn stays_beside_a_leaver(
         }
         let name = function.name(c);
         let over = |r: u32| {
-            super::capture_builds::capture_slot(data, function, r, name) != usize::MAX
+            let slot = super::capture_builds::capture_slot(data, function, r, name);
+            slot != usize::MAX
+                && !data.inline_value_capture(&data.attr_type(r, slot))
                 && !records
                     .iter()
                     .any(|&(w, of)| of == r && builds.records_built_in_loop.contains(&w))

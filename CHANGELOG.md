@@ -992,6 +992,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A call of a function that a text left out goes on.**  After `b = "{{\"n\":3}}" as Button;`, where `Button`
+also has a function field, `b.click()` stopped the interpreter with a memory fault or ran another function.
+It answers null now, as the compiled program does (#3334).
+
 **A library's own type may have a name the standard library uses, wherever it is named.**  In a library,
 `fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
 Euler's number.  The same text as a program was accepted, and now the library is too.
@@ -1119,6 +1123,13 @@ else { find(2) }`, binding `x` that way a second time stopped with "a store was 
 function capture the same local and one of them is handed out by a choice or under a second name,
 the closure that stayed took the value along, so the other read freed data or the value leaked
 (part of #3254).
+
+**A nullable local bound again in a loop owns the record of each bind.**  `y = find(1)` followed by
+`y = no ?? R { id: 2 }` stopped with "a store was freed twice" (#3344).  And a copy that the local had before it was
+given a part of another record and then a new `R { … }`, stayed in memory on every pass (#3346).
+
+**A local bound to an `if` with `find(1) ?? null` in an arm is released.**  Bound again after that, it left the new
+record in memory on every call (#3354).
 
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).

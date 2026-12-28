@@ -3510,8 +3510,12 @@ fn call_ref(g: Gen, v: integer, args: vector<ir::Node>) -> ir::TypeT {
   extra = if len(args) > len(params) { (len(args) - len(params)) * 16 } else { 0 };
   total = declared + extra;
   args_top = g.position;
+  // `@FR-L-FnAbsent`: neither null (an element out of range) nor 0 (a field a text left out) is a
+  // function.
+  add_op(g, "OpConstInt");
+  put_i64(g.o, 0);
   init_slot(g, v, "OpVarInt");
-  add_op(g, "OpConvBoolFromInt");
+  add_op(g, "OpLtInt");
   add_op(g, "OpGotoFalseWord");
   step = len(g.o.code);
   put_i32(g.o, 0);
