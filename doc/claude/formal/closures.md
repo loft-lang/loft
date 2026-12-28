@@ -146,7 +146,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  loop, or that two names from outside keep, owns a COPY of the outer value, made with
                  it, so the frame releases the value and each record its copy.  Where a program could
                  tell the copy, the closure is refused: the value is written after the build, a
-                 `drop` runs at its release, or it is no struct, enum or vector (loft#3010).  A captured
+                 `drop` runs at its release, or it is no struct, enum or vector (loft#3010).  A struct
+                 that the closures of several structs capture is the frame's to release, after the last
+                 of those structs, whatever block made it (loft#3002).  A captured
                  PART of a value that no name holds (`v = made(i).items`, a loop's variable over it, a
                  link into it) is a place in what only the statement keeps.  The record takes the value
                  over whole where that is one call's answer, made ahead of every loop or not kept past
@@ -491,7 +493,8 @@ with the closure's environment in scope.
   In a loop pass (loft#3002), a value two closures of the pass capture, kept in two structs <!-- doc-lint: ok -->
   that outlive it, where a closure writes the value or answers it whole (`h = H { f: fn(q) { x[0] = q; x[1]! } };
   if i == 2 { j = H { f: fn(q) { q + x[0]! } } }`): the structs share the value, and a store leaks.
-  Where the closures only read it and answer a scalar or a text, each struct has a copy of its own.
+  Where the closures only read it and answer a scalar or a text, each struct has a copy of its own;
+  where releasing the value runs a `drop`, the program is refused.
   A local that a branch gives either a call's closure or a lambda over a
   local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
   x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the

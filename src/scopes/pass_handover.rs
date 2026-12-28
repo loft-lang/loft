@@ -693,6 +693,10 @@ impl Found {
         if let Some(settle) = self.settle(at, made, takers, data, stores, vars)
             && (is_struct || !settle.shares)
         {
+            // Every struct ends with the pass, and after them the value (`capture_home`).
+            if settle.shares && settle.holders.is_empty() {
+                return None;
+            }
             return Some(Given {
                 at,
                 owner: Owner::new(made),
