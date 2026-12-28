@@ -244,9 +244,9 @@ impl Parser {
         src_var: u16,
         fresh: bool,
     ) -> Value {
-        if let Some((bind, held)) = self.held_slot(syn, slot_ref) {
-            let write = self.nullable_slot_write_from(syn, &held, src_var, fresh);
-            return Value::Insert(vec![bind, write]);
+        if let Some((mut steps, held)) = self.held_slot(syn, slot_ref) {
+            steps.push(self.nullable_slot_write_from(syn, &held, src_var, fresh));
+            return Value::Insert(steps);
         }
         let some_d = self.data.variant_of(syn, "Some");
         let kt = self.data.def(syn).known_type();
@@ -790,23 +790,31 @@ impl Parser {
     }
 
     /// `@FR-E-Once` — a slot's write names its place once per step: the clear, the tag, the
-    /// payload.  A place whose address runs code (`at(h) = null`, `v[next(c)] = x`) is bound to a
-    /// view first, and every step goes through that; repeated, each step ran the code again and
-    /// could reach another slot.  Bound where the write stands, after the value was read, so
-    /// nothing the value does moves the place it names.  `None`: the place reads the same however
-    /// often it is named.
-    fn held_slot(&mut self, syn: u32, slot: &Value) -> Option<(Value, Value)> {
+    /// payload.  Repeated, a place whose address runs code (`v[next(c)] = x`, `at(h) = null`) would
+    /// run it again for each step and could reach another slot.  An index that runs code is taken
+    /// into a temp ([`Self::lift_index_temps`]); where the code stands elsewhere, the slot is bound
+    /// to a view and every step goes through that.  The temp comes first because a view bound
+    /// through an index that may write the vector reads a copy of it (`copy_written_vector_operands`).
+    /// Answers the statements that go ahead of the write, and the slot as the steps name it;
+    /// `None`: the place reads the same however often it is named.
+    fn held_slot(&mut self, syn: u32, slot: &Value) -> Option<(Vec<Value>, Value)> {
         if self.first_pass
-            || !self.ir_has_user_call(slot)
+            || !self.addressing_has_effects(slot)
             || crate::env_once!(std::env::var_os("LOFT_NO_HELD_SLOT").is_some())
         {
             return None;
+        }
+        let mut place = slot.clone();
+        if let Some(sets) = self.lift_index_temps(&mut place)
+            && !sets.is_empty()
+        {
+            return Some((sets, place));
         }
         let tp = Type::Enum(syn, true, crate::data::Deps::none());
         let held = self.vars.work_refs_p2(&tp, &mut self.lexer);
         self.vars.mark_inline_ref(held);
         self.vars.set_skip_free(held);
-        Some((v_set(held, slot.clone()), Value::Var(held)))
+        Some((vec![v_set(held, slot.clone())], Value::Var(held)))
     }
 
     /// @PLN25 E2a.5 / loft#896 — emit "this `__nullable<S>` slot is ABSENT" against `to`, the
@@ -826,9 +834,9 @@ impl Parser {
     /// assignment's.  A slot the construction just minted holds none (its bytes are not zero
     /// by any promise) and takes the fresh form of [`Self::emit_nullable_slot_write`].
     pub(crate) fn build_nullable_set_null(&mut self, syn: u32, to: Value) -> Value {
-        if let Some((bind, held)) = self.held_slot(syn, &to) {
-            let write = self.build_nullable_set_null(syn, held);
-            return Value::Insert(vec![bind, write]);
+        if let Some((mut steps, held)) = self.held_slot(syn, &to) {
+            steps.push(self.build_nullable_set_null(syn, held));
+            return Value::Insert(steps);
         }
         let set_null = self.cl(
             "OpSetEnum",
