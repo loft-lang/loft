@@ -882,6 +882,12 @@ answers what `move(a, b)` does; it was refused for a missing argument.  A lambda
 well.  Where the variable may hold functions whose defaults differ, the call says so and the argument has
 to be written (#3240).
 
+**`loft test` tells when loft itself left memory behind.**  One line per file, such as `loft did not
+free 2 stores made by test_go (V×2)`, with the address to report it at.  It is a defect in loft and not in
+your program, so the tests still pass, also with `--deny-warnings`; `--no-warnings` leaves the line out.
+`LOFT_LEAK_CHECK=1` fails such a test by name, as before, and now counts what was left rather than its
+types, and asks a test that answers a number or a boolean too (#3204).
+
 **`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
 too many for every accented letter before the `w`: `find`, `rfind`, `size` and a text loop's
 `#index` and `#after` answer a place in bytes, and `char_slice` counts characters.  Slice up to
