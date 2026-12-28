@@ -2160,6 +2160,14 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   if !e.first_pass && !el_types::fn_stands_for(el_types::base(src), el_types::base(should)) {
     return null;
   }
+  // `@FR-B-Ref-Uniform`: a `&τ` value is read as its `τ` — reading a link reads its
+  // referent (`convert`'s `RefVar` source arm, `@FR-C-Ref`).
+  match src {
+    TyRefVar { inner } => if !(should is TyRefVar) {
+      return convert_store(e, vars, code, inner, should, quiet: quiet);
+    },
+    _ => {}
+  }
   match should {
     TyOptional { inner } => {
       if src is TyNull {
@@ -2272,6 +2280,13 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   // (a numeric widening) is not carried here.
   match should {
     TyTuple { elems: want } => {
+      ubtd_cs = if e.first_pass { -1 } else { match src { TyReference { n: ubn } => if starts_with(el::def(e, ubn).name, "__tuple<") { ubn } else { -1 }, _ => -1 } };
+      if ubtd_cs >= 0 {
+        ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, want);
+        if ub_cs != null {
+          return convert_store(e, vars, ub_cs!.code, ub_cs!.tp, should, quiet: quiet);
+        }
+      }
       have = match src { TyTuple { elems: h } => h, _ => [] };
       if len(have) == len(want) && len(want) > 0 {
         as_is = true;
@@ -2320,13 +2335,6 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         return null;
       }
       return convert_store(e, vars, code, inner, should, quiet: true);
-    },
-    // `@FR-B-Ref-Uniform`: a `&τ` value is read as its `τ` — reading a link reads its
-    // referent (`convert`'s `RefVar` source arm, `@FR-C-Ref`).
-    TyRefVar { inner } => {
-      if !(should is TyRefVar) {
-        return convert_store(e, vars, code, inner, should, quiet: quiet);
-      }
     },
     _ => {}
   }

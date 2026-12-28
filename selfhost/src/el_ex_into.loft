@@ -3075,7 +3075,7 @@ pub fn dense_read(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
 // `@FR-N-Store`, `@FR-N-Dense`): a tagged slot is read through its tag, and a nullable value or a
 // bare `null` is reported and stored.  A value of another type is answered as it is.
 pub fn record_item(e: el::El, vars: el_vars::Vars, raw: Ex, to: ir::TypeT, nth: integer) -> Ex {
-  x = dense_read(e, vars, raw, to);
+  x = dense_read(e, vars, if raw.tp is TyRefVar { ex(raw.code, el_types::peel_link(raw.tp)) } else { raw }, to);
   d = struct_ref(e, to);
   if (to is TyOptional) || d < 0 {
     return x;
