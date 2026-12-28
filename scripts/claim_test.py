@@ -89,11 +89,12 @@ def main():
         (tmp / "gh").write_text(GH, encoding="utf-8")
         (tmp / "gh").chmod(0o755)
         store = tmp / "tracker.json"
-        store.write_text(json.dumps({
+        start = json.dumps({
             "log": [], "comments": {}, "labels": ["bug", "sev:low", "sev:high", "in-progress", "next-release"],
             "issues": [issue(1, "low one", ["bug", "sev:low"]), issue(2, "high one", ["bug", "sev:high"]),
                        issue(3, "a request", ["bug"], pull_request={}), issue(4, "parked", ["next-release"]),
-                       issue(5, "held", ["in-progress"], "claim: far/away@b — first")]}), encoding="utf-8")
+                       issue(5, "held", ["in-progress"], "claim: far/away@b — first")]})
+        store.write_text(start, encoding="utf-8")
         env = {**os.environ, "PATH": os.pathsep.join([str(tmp), os.environ['PATH']]), "TRACKER": str(store), "LOFT_STREAM": "here/x@y"}
 
         def run(script, *args):
