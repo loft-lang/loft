@@ -3269,7 +3269,7 @@ that variable, field or element by its own name"
                 // `@FR-L-CapScalar` — a value struct held inline is a copy the record owns, not a
                 // store it shares: the variable stays its frame's own (`Parser::capture_storage`).
                 let attr_tp = self.data.attr_type(closure_rec_d, aid);
-                let inline_copy = self.inline_value_capture(&attr_tp);
+                let inline_copy = self.data.inline_value_capture(&attr_tp);
                 let inline_nullable = match attr_tp.base() {
                     Type::Enum(syn, true, _) if inline_copy => Some(*syn),
                     _ => None,

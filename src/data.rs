@@ -13433,6 +13433,21 @@ impl Data {
         self.value_structs.contains(&d_nr)
     }
 
+    /// `@FR-L-CapScalar` (@C198) — is `tp`, an attribute of a closure record, a value struct
+    /// held INLINE: the record's own copy (`Reference` with no deps), or the tagged slot of a
+    /// `V?` (`__nullable<V>`)?  A shared capture is a `Reference` with the share marker.
+    #[must_use]
+    pub fn inline_value_capture(&self, tp: &Type) -> bool {
+        // `@FR-N-Shape`: a `τ?` is τ's own layout, so the wrapper is peeled first.
+        match tp.base() {
+            Type::Enum(syn, true, _) => self
+                .nullable_payload_struct(*syn)
+                .is_some_and(|d| self.is_value_struct(d)),
+            _ => matches!(tp.base(), Type::Reference(d, deps)
+                if self.is_value_struct(*d) && deps.is_empty()),
+        }
+    }
+
     /// @PLN99 Arc A completion — resolve ONLY a user-defined operator METHOD
     /// (`t_<len><Type>_<fn>`, under either nullability, `@FR-F-Recv`), and NOTHING ELSE: no
     /// `n_<fn>` global, no `possible`-map / built-in fallback.  `call_op` calls this

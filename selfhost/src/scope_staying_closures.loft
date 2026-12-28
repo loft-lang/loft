@@ -40,6 +40,9 @@ struct Built {
 // Only a local given its value once, outside every loop: a store a later value displaces is ended
 // there, and the record that stays may still read it.
 //
+// Only records that hold the local's store: a reader of a value struct has a copy of its own
+// (`@FR-L-CapScalar`), so it takes nothing over when it leaves.
+//
 // `LOFT_NO_STAYING_CLOSURE_BORROW=1` gives the store to the first of them that is built.
 pub fn stays_beside_a_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
@@ -92,9 +95,10 @@ pub fn stays_beside_a_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functi
   out
 }
 
-// Has record type `record` a slot for `c`, and is no local of it built in a loop?
+// Does record type `record` hold the store of `c`, and is no local of it built in a loop?
 fn captures(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, records: vector<Built>, record: integer, c: integer) -> boolean {
-  if scope_capture_builds::capture_slot(b, f, record, scope_fn::name(f, c)) < 0 {
+  slot = scope_capture_builds::capture_slot(b, f, record, scope_fn::name(f, c));
+  if slot < 0 || inline_value_capture(b, b.data.definitions[record]!.attributes[slot]!.typedef[0] ?? ir::TyVoid) {
     return false;
   }
   for r in records {
@@ -103,6 +107,37 @@ fn captures(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::Captur
     }
   }
   true
+}
+
+// `@FR-L-CapScalar` (@C198) — is `tp`, the type of a slot of a closure record, a value struct held INLINE:
+// the record's own copy (a reference with no deps), or the tagged slot of a `V?`?
+fn inline_value_capture(b: ir::Bundle, tp: ir::TypeT) -> boolean {
+  match scope_fn::base(tp) {
+    TyReference { n, dep } => len(dep) == 0 && is_value_struct(b, n),
+    TyEnum { n, is_ref } => is_ref && is_value_struct(b, nullable_payload(b, n)),
+    _ => false
+  }
+}
+
+fn is_value_struct(b: ir::Bundle, n: integer) -> boolean {
+  n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.value_struct
+}
+
+// The struct a tagged `__nullable<S>` slot holds when present (-1 for another type).
+fn nullable_payload(b: ir::Bundle, n: integer) -> integer {
+  if !b.data.definitions[n]!.name.starts_with("__nullable<") {
+    return -1;
+  }
+  for d in b.data.definitions {
+    if d.parent == n && d.name == "Some" {
+      for a in d.attributes {
+        if a.name == "payload" {
+          return match a.typedef[0] ?? ir::TyVoid { TyReference { n: s } => s, _ => -1 };
+        }
+      }
+    }
+  }
+  -1
 }
 
 fn may_leave(records: vector<Built>, record: integer) -> boolean {
