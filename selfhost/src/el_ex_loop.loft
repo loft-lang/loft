@@ -3467,7 +3467,10 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     vdb = el_vars::work_vec_db(vars, ir::TyReference { n: vrows.main_def, dep: [] });
     el_vars::set_skip_free(vars, vdb, "parse_reduce");
     el_vars::mark_inline(vars, vdb, "parse_reduce");
+    // `@FR-H-Alloc` — the mint reads the handle it fills (a null one is given a store), so it is null
+    // first: a generic's instance has no preamble that would make it so.
     ops = [
+      el_ir::v_set(vdb, el::cl(e, "OpNullRefSentinel", [])),
       el::cl(e, "OpDatabase", [ir::NdVar { n: vdb }, ir::NdInt { n: vrows.main_known }]),
       el_ir::v_set(acc, el::cl(e, "OpGetField", [ir::NdVar { n: vdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, vrows) }])),
       el::cl(e, "OpSetInt4", [ir::NdVar { n: vdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),

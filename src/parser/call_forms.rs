@@ -2306,7 +2306,10 @@ impl Parser {
                     }
                 },
             ));
+            // `@FR-H-Alloc` — the mint reads the handle it fills (a null one is given a store), so it is
+            // null first: a generic's instance has no preamble that would make it so.
             let mut init_ops = vec![
+                v_set(vdb, self.cl("OpNullRefSentinel", &[])),
                 self.cl("OpDatabase", &[Value::Var(vdb), Value::Int(db_tp)]),
                 v_set(
                     acc_var,
