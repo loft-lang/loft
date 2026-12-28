@@ -1542,6 +1542,7 @@ impl Scopes<'_> {
                     )
                     && local_records.iter().any(|&r| {
                         super::capture_adoption::arm_value_delivers_record(
+                            data,
                             &Value::Var(ret_var),
                             r,
                             function,

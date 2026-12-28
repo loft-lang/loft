@@ -42,15 +42,15 @@ pub struct ArmRelease {
 }
 
 // The statements that release the record in the arm whose value is `arm`.
-pub fn arm_ops(rel: ArmRelease, arm: ir::Node, f: ir::Function) -> vector<ir::Node> {
+pub fn arm_ops(b: ir::Bundle, rel: ArmRelease, arm: ir::Node, f: ir::Function) -> vector<ir::Node> {
   chosen = chosen_closure(arm, f, rel.code);
   taking: vector<integer> = [];
   for h in rel.holders {
-    if scope_capture_adoption::arm_value_delivers_record(arm, h, f, rel.code) {
+    if scope_capture_adoption::arm_value_delivers_record(b, arm, h, f, rel.code) {
       taking += [h];
     }
   }
-  if scope_capture_adoption::arm_value_delivers_record(arm, rel.v, f, rel.code) {
+  if scope_capture_adoption::arm_value_delivers_record(b, arm, rel.v, f, rel.code) {
     taking += [rel.v];
   }
   if len(taking) > 0 && chosen < 0 {
@@ -63,7 +63,7 @@ pub fn arm_ops(rel: ArmRelease, arm: ir::Node, f: ir::Function) -> vector<ir::No
     if (sl.known && !sl.keeps) || (!sl.known && rel.shared) || (sl.known && av != null && av! == sl.c) {
       ops += [let_go];
     } else if sl.known {
-      others = [for o in sl.others if scope_capture_adoption::arm_value_delivers_record(arm, o, f, rel.code) { o }];
+      others = [for o in sl.others if scope_capture_adoption::arm_value_delivers_record(b, arm, o, f, rel.code) { o }];
       if len(others) > 0 && chosen < 0 {
         ops += [let_go];
       } else {
@@ -100,7 +100,21 @@ fn is_not(rel: ArmRelease, r: integer, v: integer) -> ir::Node {
 pub fn chosen_closure(leaf: ir::Node, f: ir::Function, code: ir::Node) -> integer {
   match scope_fn::unspan(leaf) {
     NdVar { n: v } => if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && captured_record(f, code, v) < 0 && len(possible_records(f, code, v)) > 1 { v } else { -1 },
+    // In a tuple with one function in it, that member.
+    NdTuple { items } => {
+      held = [for m in items if holds_a_function(m, f) { m }];
+      if len(held) == 1 { chosen_closure(held[0]!, f, code) } else { -1 }
+    },
     _ => -1
+  }
+}
+
+// Is this member of a tuple a closure, or a local that holds one?
+fn holds_a_function(m: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(m) {
+    NdFnRef => true,
+    NdVar { n: v } => v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction,
+    _ => false
   }
 }
 
