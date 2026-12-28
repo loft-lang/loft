@@ -3067,12 +3067,12 @@ fn a_registry_url_that_names_a_text_list_is_refused() {
     let _ = fa::remove_dir_all(&tmp);
 }
 
-/// loft#3321: a run with many unresolved `use` statements reads the cached `index.json`
-/// once and refreshes from the registry at most once, answering every remaining `use`,
-/// manifest check, and unknown-name hint from the verified index already in memory.
+/// loft#3321: `loft --check` on a package with 12 unresolved `use` statements asks the
+/// registry once across both passes and prints all 12 diagnostics unchanged.
 #[test]
-fn unresolved_uses_read_and_ask_the_registry_index_once_per_run() {
-    let tmp = tmpdir("index_once_3321");
+fn cli_check_with_unresolved_uses_asks_the_registry_once() {
+    use std::fmt::Write as _;
+    let tmp = tmpdir("index_once_cli_3321");
     let home = tmp.join("home");
     let entries = publish_versions(&tmp, "ax", &["0.1.0"], "");
     let served = format!(
@@ -3080,13 +3080,10 @@ fn unresolved_uses_read_and_ask_the_registry_index_once_per_run() {
         entries[0]
     );
     let mut files = HashMap::new();
-    files.insert("/index.json".to_string(), served.clone().into_bytes());
+    files.insert("/index.json".to_string(), served.into_bytes());
     let server = FixtureServer::new(files);
     let url = server.url_for("/index.json");
 
-    // 1. CLI `loft --check` on a package with 12 unresolved `use`s against an unsigned
-    //    registry: before #3321 each `use` across both passes fetched `/index.json` (24 GETs);
-    //    now the run asks once and prints all 12 diagnostics unchanged.
     let app = tmp.join("app");
     write_file(
         &app.join("loft.toml"),
@@ -3094,7 +3091,7 @@ fn unresolved_uses_read_and_ask_the_registry_index_once_per_run() {
     );
     let mut src = String::new();
     for i in 1..=12 {
-        src.push_str(&format!("use zzmissing{i};\n"));
+        let _ = writeln!(src, "use zzmissing{i};");
     }
     src.push_str("fn main() { println(\"a\"); }\n");
     let x12 = app.join("x12.loft");
@@ -3126,16 +3123,30 @@ fn unresolved_uses_read_and_ask_the_registry_index_once_per_run() {
         .iter()
         .filter(|p| p.as_str() == "/index.json")
         .count();
+    drop(server);
+    let _ = fa::remove_dir_all(&tmp);
     assert_eq!(
         cli_gets, 1,
         "loft --check with 12 missing uses must ask /index.json once, got {cli_gets}"
     );
+}
 
-    // 2. Cached index + live refresh across 12 missing `use`s and hint/manifest queries:
-    //    pre-populate a fresh cached `index.json` on disk (without touching `INDEX_MEMO`),
-    //    then run 12 missing `auto_install_for_run` probes + hint/manifest lookups and verify
-    //    `index_disk_reads()` advances by 1 and `/index.json` is fetched once.
-    server.asked.lock().unwrap().clear();
+/// loft#3321: a run with many unresolved `use` statements reads the cached `index.json`
+/// once and refreshes from the registry at most once, answering every remaining `use`,
+/// manifest check, and unknown-name hint from the verified index already in memory.
+#[test]
+fn unresolved_uses_read_and_ask_the_registry_index_once_per_run() {
+    let tmp = tmpdir("index_once_3321");
+    let entries = publish_versions(&tmp, "ax", &["0.1.0"], "");
+    let served = format!(
+        r#"{{"schema_version":1,"updated":"2026-06-01T00:00:00Z","packages":{{"ax":{{"categories":[],"yanked":[],"versions":{{{}}}}}}}}}"#,
+        entries[0]
+    );
+    let mut files = HashMap::new();
+    files.insert("/index.json".to_string(), served.into_bytes());
+    let server = FixtureServer::new(files);
+    let url = server.url_for("/index.json");
+
     let home2 = tmp.join("home2");
     let reg_dir2 = home2.join(".loft/registry");
     write_file(

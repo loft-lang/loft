@@ -588,6 +588,34 @@ fn load_index_arc(opts: &InstallOptions) -> Result<std::sync::Arc<RegistryIndex>
     Ok(std::sync::Arc::new(loaded.index))
 }
 
+fn check_index_not_rolled_back(
+    pre_key: Option<&IndexMemoKey>,
+    idx_path: &Path,
+    sig_path: &Path,
+    opts: &InstallOptions,
+    fetched_content: &[u8],
+) -> Result<(), String> {
+    let memo_updated = pre_key.and_then(|key| {
+        INDEX_MEMO.lock().ok().and_then(|memo| {
+            memo.as_ref()
+                .filter(|(k, _)| index_memo_matches(k, key))
+                .map(|(_, idx)| idx.updated.clone())
+        })
+    });
+    if let Some(old_updated) = memo_updated {
+        if let Some(why) =
+            registry_index::rollback_refusal_stamp("index", fetched_content, &old_updated)
+        {
+            return Err(why);
+        }
+    } else if let Ok(cached) = read_cached_index_verified(idx_path, sig_path, opts)
+        && let Some(why) = registry_index::rollback_refusal("index", fetched_content, &cached)
+    {
+        return Err(why);
+    }
+    Ok(())
+}
+
 fn load_index_inner(
     opts: &InstallOptions,
     fallback_on_fetch_failure: bool,
@@ -655,27 +683,13 @@ fn load_index_inner(
                 // Signed is not fresh: an index older than the verified one cached is refused.
                 // Reuse the already-verified stamp in `INDEX_MEMO` when it matches the files on
                 // disk so a refresh after a cache lookup does not read `index.json` twice (loft#3321).
-                let memo_updated = pre_key.as_ref().and_then(|key| {
-                    INDEX_MEMO.lock().ok().and_then(|memo| {
-                        memo.as_ref()
-                            .filter(|(k, _)| index_memo_matches(k, key))
-                            .map(|(_, idx)| idx.updated.clone())
-                    })
-                });
-                if let Some(old_updated) = memo_updated {
-                    if let Some(why) = registry_index::rollback_refusal_stamp(
-                        "index",
-                        &fetched.content,
-                        &old_updated,
-                    ) {
-                        return Err(why);
-                    }
-                } else if let Ok(cached) = read_cached_index_verified(&idx_path, &sig_path, opts)
-                    && let Some(why) =
-                        registry_index::rollback_refusal("index", &fetched.content, &cached)
-                {
-                    return Err(why);
-                }
+                check_index_not_rolled_back(
+                    pre_key.as_ref(),
+                    &idx_path,
+                    &sig_path,
+                    opts,
+                    &fetched.content,
+                )?;
                 // Verified: now it is safe to keep.  Both files land atomically,
                 // because a plain write truncates first and another process
                 // reading this cache mid-refresh would get a half index or the
