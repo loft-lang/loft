@@ -1879,6 +1879,9 @@ pub struct Parser {
     /// How many ordinals [`Parser::next_lambda_name`] has handed out: a literal read again
     /// gives back those its first read took ([`Parser::reread_literal`]).
     pub(crate) lambdas_named: u32,
+    /// How many lambdas pass 1 read in place in a default it then gave a function of its own, by
+    /// where the default starts (`Parser::minted_default_again`).
+    pub(crate) default_lambdas: HashMap<(u16, u32, u32), u32>,
     /// `(function, line, column)` of each struct literal pass 1 read twice.
     pub(crate) reread_literals: HashSet<(u32, u32, u32)>,
     /// The single **expected type** — the `⇐` checking mode (`@FR-T-Chk`) pushed into
@@ -3138,6 +3141,7 @@ impl Parser {
             fn_ref_read_attr: None,
             lambda_counters: HashMap::new(),
             lambdas_named: 0,
+            default_lambdas: HashMap::new(),
             reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,

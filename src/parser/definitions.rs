@@ -5128,210 +5128,235 @@ impl Parser {
             } else {
                 Vec::new()
             };
-            let val = if self.lexer.has_token("=") {
-                let dpos = *self.lexer.pos();
-                // `@FR-F-Default` — where the default's value is BUILT decides whether it can be
-                // replayed at a call site.  Mark the source position first: one that turns
-                // out to need a temporary is re-parsed from here into a function of its own.
-                let value_start = self.lexer.link();
-                let unresolved_before = self.unresolved_names;
-                let unresolved_types_before = self.unresolved_types;
-                let unplaced_fields_before = self.unplaced_fields;
-                let fitted_names_before = self.fitted_names;
-                // Parsed as a VALUE (`Null`), not into the slot `Var(arguments.len())`: no variable
-                // occupies that number while the default is parsed, so a literal building
-                // "into" it met its own element temporary minted at the same number, and a
-                // seeded `vector<S>` default failed with "Variable '_elm_1' cannot change type".
-                // The slot stays the marker for a default whose parse BUILT nothing — a pass-1
-                // call to a function declared below (`@FR-F-Order`) — which is not the `null` literal
-                // that means "no default".
-                let null_literal = self.lexer.peek_token("null");
-                let mut t = Value::Null;
-                // `@FR-F-Default` — the parameter's declared type is the expected type for its
-                // DEFAULT, exactly as it is for an argument a caller passes: a default is
-                // checked against it a few lines below, and `fn takes(f: fn(integer) ->
-                // integer = |x| { x * 2 })` has no other way to say what `x` is.
-                let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
-                if let Some(h) = self.argument_hint(typedef.base().clone()) {
-                    self.expected = h;
-                }
-                let outer_reads = self.default_reads.replace(Vec::new());
-                let dtype = self.expression(&mut t);
-                let reads =
-                    std::mem::replace(&mut self.default_reads, outer_reads).unwrap_or_default();
-                // The earlier parameters the default named, by their index.
-                let named_params: Vec<u16> = injected
-                    .iter()
-                    .filter(|(_, slot, _)| reads.contains(slot))
-                    .map(|(_, _, arg_idx)| *arg_idx)
-                    .collect();
-                self.expected = saved_expected;
-                let built_nothing = matches!(t, Value::Null) && !null_literal;
-                if built_nothing {
-                    t = Value::Var(arguments.len() as u16);
-                }
-                // Type-check + coerce the default expression against the
-                // parameter type, exactly as a call-site
-                // argument is (`convert` then `validate_convert`, mod.rs:5907).
-                // An unchecked default (`text = 42`) otherwise reaches runtime and
-                // the interpreter uses the wrong-typed value as a pointer → SIGSEGV;
-                // `float = 5` here coerces to `5.0` just as `f(5)` would.  Only a
-                // definite KNOWN-vs-KNOWN mismatch is rejected; the check is skipped
-                // when either side is not a concrete type to check against:
-                //   * a literal `null` default — the internal "no default" sentinel
-                //     and a valid absent-value default for any type (@C80 in-band
-                //     null), e.g. a `&Data = null` mutable-reference param;
-                //   * an `unknown` default type — an untyped literal that takes its
-                //     type from the parameter (e.g. `&vector<integer> = []`, an
-                //     empty vector whose element type is only fixed by context);
-                //   * an `unknown` parameter type (nothing to check against).
-                // A `Rewritten(T)` marker wraps an untyped literal whose type is
-                // fixed by context later (e.g. `[]` parses as `Rewritten(Unknown)`);
-                // look through it so such a literal counts as unknown here.
-                let dtype_concrete = match &dtype {
-                    Type::Rewritten(inner) => inner.as_ref(),
-                    other => other,
-                };
-                // A by-reference param (`&T`, `Type::RefVar`) is exempt: `convert`
-                // would ref-coerce the default into a `text_ref`-style block that
-                // takes `&Var(slot)` of the DEFINING frame — valid transiently at a
-                // call site but a dangling reference once the default is stored and
-                // re-injected at each caller (segfaults at runtime).  Such a default
-                // is kept raw here; the reference is taken at injection time (the
-                // pre-check behaviour).  The check still guards by-VALUE params, which
-                // is where the wrong-type-as-pointer SIGSEGV (`text = 42`) lives.
-                if !typedef.is_unknown()
-                    && !dtype_concrete.is_unknown()
-                    && !matches!(t, Value::Null)
-                    && !matches!(typedef, Type::RefVar(_))
-                    && !self.convert(&mut t, &dtype, &typedef)
-                {
-                    self.validate_convert("default value", &dtype, &typedef, &dpos);
-                }
-                // Rewrite Var(injected_slot) → Var(arg_index) so the stored
-                // default is portable across call sites.
-                for (_name, slot, arg_idx) in &injected {
-                    t = Self::remap_var_nr(t, *slot, *arg_idx);
-                }
-                // `@FR-F-Default` — a parameter default is stored on the SIGNATURE and replayed
-                // in the CALLER's frame, so the only names that survive are the earlier
-                // parameters `substitute_param_refs` transplants.  A default needing a
-                // temporary numbered one in THIS function's table, and that index then
-                // resolved against the caller's locals: `= [1, 2]` tripped the
-                // database-reference assert, `= "a" + "b"` returned the wrong text on the
-                // interpreter and would not compile natively, `= []` on a `hash` read
-                // garbage.  Give it a function of its own, exactly as a field default gets
-                // one, and store the call — the earlier parameters it references
-                // become that function's own arguments, so nothing crosses tables.
-                //
-                // A by-reference param keeps its default RAW (see the `convert` exemption
-                // above): `add_defaults`'s `RefVar` arm appends it into the buffer it
-                // mints, so there is no crossing to remove.
-                let site = DefaultSite::Parameter {
-                    count: arguments.len() as u16,
-                };
-                //
-                // A default that named something pass 1 could not resolve is lowered too,
-                // however simple its tree looks.  What pass 1 parsed is what a call site
-                // replays — the pass-2 re-parse is discarded — so a forward-referenced
-                // constant froze the collapsed pass-1 reading: `b: integer = a + LATER`
-                // stored just `a` and answered 5 where 15 was written, silently
-                // (`@FR-F-Order`).  Lowering it puts the value in a function BODY, and a body
-                // is re-parsed in pass 2, where the name resolves.
-                let dflt_fn = self.default_fn_name(fn_name, arguments, &attr_name);
-                // A default that built nothing on pass 1 is a call to a function declared below
-                // as well, though no name went unresolved: what it passes that function is not in
-                // the tree, so the earlier parameters it reads cannot be read off it
-                // (`= twice(c)` minted a function without `c`).
-                let named_a_forward_reference = self.first_pass
-                    && (self.unresolved_names != unresolved_before || built_nothing);
-                // The same collapse reached WITHOUT losing a name.  A call to a function
-                // declared below resolves its name — definitions are recorded before bodies
-                // are parsed — while its RETURN TYPE is not linked yet, so the counter above
-                // stays still and pass 1 froze a reading it would have got right on the
-                // second: `= 1 + late(0)` stored the bare `1`, and `= true && late(0)`
-                // answered `false` and left the interpreter a short stack (`@FR-F-Order`).
-                let typed_against_a_forward_declaration =
-                    self.first_pass && self.unresolved_types != unresolved_types_before;
-                // A field read pass 1 built holds no position — no struct is laid out before
-                // pass 2 — and a call site replays that tree: `m: integer = t.k` read the
-                // field at the sentinel and answered 0, silently (`@FR-F-Default`).  Lowered,
-                // the read is in a body, which pass 2 reads with the layout.
-                let reads_a_field =
-                    self.first_pass && self.unplaced_fields != unplaced_fields_before;
-                let names_a_fitted_function =
-                    self.first_pass && self.fitted_names != fitted_names_before;
-                let hoisted_in_pass_1 =
-                    !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
-                // A default meeting a nullable narrow parameter takes the checked narrowing
-                // (`@FR-I-Narrow-Opt`), which only pass 2's `convert` applies — and a call site
-                // replays PASS 1's tree, so kept in place the default reached the slot raw
-                // (`u8? = 300` held 300).  Hoisted, its body is converted like any return.
-                // Pass 1 converts nothing, so it asks the same TYPE question `convert` will.
-                let checked_narrow_in_pass_2 =
-                    self.first_pass && Self::takes_checked_narrow(&dtype, &typedef);
-                // A struct enum's unit variant (`t: N = Void`) is a plain `Enum` constant on
-                // pass 1 and a record built into this frame's work-ref on pass 2
-                // (`EnumUnitLit`), which a call site cannot replay.  Pass 2 then hoisted a
-                // function pass 1 never minted: the lookup missed after the source was
-                // rewound, and the default's own tokens were left unread (`@FR-F-Default`).
-                let unit_record_in_pass_2 = self.first_pass
-                    && matches!(t.unspan(), Value::Enum(..))
-                    && [&dtype, &typedef]
-                        .iter()
-                        .any(|tp| matches!(tp.base(), Type::Enum(_, true, _)));
-                // The walk that declares the signature decides whether the default becomes a
-                // function; every later reading of it — the body sweep, pass 2 — follows that
-                // decision rather than deciding again.  Decided again, it read a tree in which
-                // a callee had since grown a hidden parameter from its body (a text built in a
-                // work buffer), wanted a function no definition was minted for, and left the
-                // default's own tokens unread (`@FR-F-Order`).
-                let mint = if self.declares() {
-                    named_a_forward_reference
-                        || typed_against_a_forward_declaration
-                        || reads_a_field
-                        || names_a_fitted_function
-                        || checked_narrow_in_pass_2
-                        || unit_record_in_pass_2
-                        || !default_replayable_in_place(&t, site)
-                } else {
-                    hoisted_in_pass_1
-                };
-                // `@FR-F-Order` — the body sweep reads a signature the header sweep declared:
-                // a default it minted is a call of that function, whose body the header sweep
-                // read; the value just read in place stands for nothing else.
-                if self.sweeping_bodies() {
-                    if mint {
-                        let d_nr = self.minted_default_nr(&dflt_fn, arguments);
-                        let call_args = self
-                            .hoisted_default_signature(&dflt_fn, arguments)
-                            .map(|(_, args)| args)
-                            .unwrap_or_default();
-                        t = Value::Call(d_nr, call_args);
+            let val = 'dflt: {
+                if self.lexer.has_token("=") {
+                    let dpos = *self.lexer.pos();
+                    // `@FR-F-Default` — where the default's value is BUILT decides whether it can be
+                    // replayed at a call site.  Mark the source position first: one that turns
+                    // out to need a temporary is re-parsed from here into a function of its own.
+                    let value_start = self.lexer.link();
+                    let unresolved_before = self.unresolved_names;
+                    let unresolved_types_before = self.unresolved_types;
+                    let unplaced_fields_before = self.unplaced_fields;
+                    let fitted_names_before = self.fitted_names;
+                    // Parsed as a VALUE (`Null`), not into the slot `Var(arguments.len())`: no variable
+                    // occupies that number while the default is parsed, so a literal building
+                    // "into" it met its own element temporary minted at the same number, and a
+                    // seeded `vector<S>` default failed with "Variable '_elm_1' cannot change type".
+                    // The slot stays the marker for a default whose parse BUILT nothing — a pass-1
+                    // call to a function declared below (`@FR-F-Order`) — which is not the `null` literal
+                    // that means "no default".
+                    let null_literal = self.lexer.peek_token("null");
+                    let dflt_fn = self.default_fn_name(fn_name, arguments, &attr_name);
+                    if !matches!(typedef, Type::RefVar(_))
+                        && let Some(call) =
+                            self.minted_default_again(&dflt_fn, arguments, &typedef, &dpos)
+                    {
+                        break 'dflt call;
                     }
-                } else if !matches!(typedef, Type::RefVar(_)) && mint {
-                    // Pass 1's signature is the one the function HAS, so pass 2 re-parses
-                    // the body against those parameters rather than against a list
-                    // recomputed from a tree that now resolves more names than pass 1's
-                    // did.  And a pass-1 tree that lost a name to a forward reference
-                    // cannot be asked which earlier parameters the default reads, so it
-                    // takes them all — an over-wide signature is wasteful where a short
-                    // one fails to compile.
-                    // A tree that LOST a node — a name declared below, an operator over a type
-                    // not declared yet (`call_op_as`) — does not hold every parameter the
-                    // default reads; the parameters it NAMED are known all the same, and are
-                    // the same whichever file of a `use` cycle declared its types first.
-                    let (params, call_args) = self
-                        .hoisted_default_signature(&dflt_fn, arguments)
-                        .unwrap_or_else(|| {
-                            Self::default_fn_params(&t, arguments, &injected, &named_params)
-                        });
-                    self.lexer.revert(value_start);
-                    t = self.default_value_fn(&dflt_fn, &params, &typedef, call_args);
+                    let mut t = Value::Null;
+                    // `@FR-F-Default` — the parameter's declared type is the expected type for its
+                    // DEFAULT, exactly as it is for an argument a caller passes: a default is
+                    // checked against it a few lines below, and `fn takes(f: fn(integer) ->
+                    // integer = |x| { x * 2 })` has no other way to say what `x` is.
+                    let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
+                    if let Some(h) = self.argument_hint(typedef.base().clone()) {
+                        self.expected = h;
+                    }
+                    let outer_reads = self.default_reads.replace(Vec::new());
+                    let said = self.lexer.diagnostics().mark();
+                    let loops_before = self.vars.loops_opened();
+                    let named_before = self.lambdas_named;
+                    let dtype = self.expression(&mut t);
+                    let loops = self.vars.loops_opened() != loops_before;
+                    let reads =
+                        std::mem::replace(&mut self.default_reads, outer_reads).unwrap_or_default();
+                    // The earlier parameters the default named, by their index.
+                    let named_params: Vec<u16> = injected
+                        .iter()
+                        .filter(|(_, slot, _)| reads.contains(slot))
+                        .map(|(_, _, arg_idx)| *arg_idx)
+                        .collect();
+                    self.expected = saved_expected;
+                    let built_nothing = matches!(t, Value::Null) && !null_literal;
+                    if built_nothing {
+                        t = Value::Var(arguments.len() as u16);
+                    }
+                    // Type-check + coerce the default expression against the
+                    // parameter type, exactly as a call-site
+                    // argument is (`convert` then `validate_convert`, mod.rs:5907).
+                    // An unchecked default (`text = 42`) otherwise reaches runtime and
+                    // the interpreter uses the wrong-typed value as a pointer → SIGSEGV;
+                    // `float = 5` here coerces to `5.0` just as `f(5)` would.  Only a
+                    // definite KNOWN-vs-KNOWN mismatch is rejected; the check is skipped
+                    // when either side is not a concrete type to check against:
+                    //   * a literal `null` default — the internal "no default" sentinel
+                    //     and a valid absent-value default for any type (@C80 in-band
+                    //     null), e.g. a `&Data = null` mutable-reference param;
+                    //   * an `unknown` default type — an untyped literal that takes its
+                    //     type from the parameter (e.g. `&vector<integer> = []`, an
+                    //     empty vector whose element type is only fixed by context);
+                    //   * an `unknown` parameter type (nothing to check against).
+                    // A `Rewritten(T)` marker wraps an untyped literal whose type is
+                    // fixed by context later (e.g. `[]` parses as `Rewritten(Unknown)`);
+                    // look through it so such a literal counts as unknown here.
+                    let dtype_concrete = match &dtype {
+                        Type::Rewritten(inner) => inner.as_ref(),
+                        other => other,
+                    };
+                    // A by-reference param (`&T`, `Type::RefVar`) is exempt: `convert`
+                    // would ref-coerce the default into a `text_ref`-style block that
+                    // takes `&Var(slot)` of the DEFINING frame — valid transiently at a
+                    // call site but a dangling reference once the default is stored and
+                    // re-injected at each caller (segfaults at runtime).  Such a default
+                    // is kept raw here; the reference is taken at injection time (the
+                    // pre-check behaviour).  The check still guards by-VALUE params, which
+                    // is where the wrong-type-as-pointer SIGSEGV (`text = 42`) lives.
+                    if !typedef.is_unknown()
+                        && !dtype_concrete.is_unknown()
+                        && !matches!(t, Value::Null)
+                        && !matches!(typedef, Type::RefVar(_))
+                        && !self.convert(&mut t, &dtype, &typedef)
+                    {
+                        self.validate_convert("default value", &dtype, &typedef, &dpos);
+                    }
+                    // Rewrite Var(injected_slot) → Var(arg_index) so the stored
+                    // default is portable across call sites.
+                    for (_name, slot, arg_idx) in &injected {
+                        t = Self::remap_var_nr(t, *slot, *arg_idx);
+                    }
+                    // `@FR-F-Default` — a parameter default is stored on the SIGNATURE and replayed
+                    // in the CALLER's frame, so the only names that survive are the earlier
+                    // parameters `substitute_param_refs` transplants.  A default needing a
+                    // temporary numbered one in THIS function's table, and that index then
+                    // resolved against the caller's locals: `= [1, 2]` tripped the
+                    // database-reference assert, `= "a" + "b"` returned the wrong text on the
+                    // interpreter and would not compile natively, `= []` on a `hash` read
+                    // garbage.  Give it a function of its own, exactly as a field default gets
+                    // one, and store the call — the earlier parameters it references
+                    // become that function's own arguments, so nothing crosses tables.
+                    //
+                    // A by-reference param keeps its default RAW (see the `convert` exemption
+                    // above): `add_defaults`'s `RefVar` arm appends it into the buffer it
+                    // mints, so there is no crossing to remove.
+                    let site = DefaultSite::Parameter {
+                        count: arguments.len() as u16,
+                    };
+                    //
+                    // A default that named something pass 1 could not resolve is lowered too,
+                    // however simple its tree looks.  What pass 1 parsed is what a call site
+                    // replays — the pass-2 re-parse is discarded — so a forward-referenced
+                    // constant froze the collapsed pass-1 reading: `b: integer = a + LATER`
+                    // stored just `a` and answered 5 where 15 was written, silently
+                    // (`@FR-F-Order`).  Lowering it puts the value in a function BODY, and a body
+                    // is re-parsed in pass 2, where the name resolves.
+                    // A default that built nothing on pass 1 is a call to a function declared below
+                    // as well, though no name went unresolved: what it passes that function is not in
+                    // the tree, so the earlier parameters it reads cannot be read off it
+                    // (`= twice(c)` minted a function without `c`).
+                    let named_a_forward_reference = self.first_pass
+                        && (self.unresolved_names != unresolved_before
+                            || built_nothing
+                            || self.lexer.diagnostics().mark() != said);
+                    // The same collapse reached WITHOUT losing a name.  A call to a function
+                    // declared below resolves its name — definitions are recorded before bodies
+                    // are parsed — while its RETURN TYPE is not linked yet, so the counter above
+                    // stays still and pass 1 froze a reading it would have got right on the
+                    // second: `= 1 + late(0)` stored the bare `1`, and `= true && late(0)`
+                    // answered `false` and left the interpreter a short stack (`@FR-F-Order`).
+                    let typed_against_a_forward_declaration =
+                        self.first_pass && self.unresolved_types != unresolved_types_before;
+                    // A field read pass 1 built holds no position — no struct is laid out before
+                    // pass 2 — and a call site replays that tree: `m: integer = t.k` read the
+                    // field at the sentinel and answered 0, silently (`@FR-F-Default`).  Lowered,
+                    // the read is in a body, which pass 2 reads with the layout.
+                    let reads_a_field =
+                        self.first_pass && self.unplaced_fields != unplaced_fields_before;
+                    let names_a_fitted_function =
+                        self.first_pass && self.fitted_names != fitted_names_before;
+                    let hoisted_in_pass_1 =
+                        !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
+                    // A default meeting a nullable narrow parameter takes the checked narrowing
+                    // (`@FR-I-Narrow-Opt`), which only pass 2's `convert` applies — and a call site
+                    // replays PASS 1's tree, so kept in place the default reached the slot raw
+                    // (`u8? = 300` held 300).  Hoisted, its body is converted like any return.
+                    // Pass 1 converts nothing, so it asks the same TYPE question `convert` will.
+                    let checked_narrow_in_pass_2 =
+                        self.first_pass && Self::takes_checked_narrow(&dtype, &typedef);
+                    // A struct enum's unit variant (`t: N = Void`) is a plain `Enum` constant on
+                    // pass 1 and a record built into this frame's work-ref on pass 2
+                    // (`EnumUnitLit`), which a call site cannot replay.  Pass 2 then hoisted a
+                    // function pass 1 never minted: the lookup missed after the source was
+                    // rewound, and the default's own tokens were left unread (`@FR-F-Default`).
+                    let unit_record_in_pass_2 = self.first_pass
+                        && matches!(t.unspan(), Value::Enum(..))
+                        && [&dtype, &typedef]
+                            .iter()
+                            .any(|tp| matches!(tp.base(), Type::Enum(_, true, _)));
+                    // The walk that declares the signature decides whether the default becomes a
+                    // function; every later reading of it — the body sweep, pass 2 — follows that
+                    // decision rather than deciding again.  Decided again, it read a tree in which
+                    // a callee had since grown a hidden parameter from its body (a text built in a
+                    // work buffer), wanted a function no definition was minted for, and left the
+                    // default's own tokens unread (`@FR-F-Order`).
+                    let mint = if self.declares() {
+                        named_a_forward_reference
+                            || typed_against_a_forward_declaration
+                            || reads_a_field
+                            || names_a_fitted_function
+                            || checked_narrow_in_pass_2
+                            || unit_record_in_pass_2
+                            || loops
+                            || !default_replayable_in_place(&t, site)
+                    } else {
+                        hoisted_in_pass_1
+                    };
+                    // The function's own reading of the default reports what is wrong with it.  This
+                    // one is read where no local can live: `{ q = 4; q }` lost `q`.
+                    let stopped = self.lexer.diagnostics().mark() != said;
+                    if mint && !matches!(typedef, Type::RefVar(_)) {
+                        self.lexer.rewind_diagnostics(said);
+                        self.note_default_lambdas(&dpos, named_before);
+                    }
+                    // `@FR-F-Order` — the body sweep reads a signature the header sweep declared:
+                    // a default it minted is a call of that function, whose body the header sweep
+                    // read; the value just read in place stands for nothing else.
+                    if self.sweeping_bodies() {
+                        if mint {
+                            let d_nr = self.minted_default_nr(&dflt_fn, arguments);
+                            let call_args = self
+                                .hoisted_default_signature(&dflt_fn, arguments)
+                                .map(|(_, args)| args)
+                                .unwrap_or_default();
+                            t = Value::Call(d_nr, call_args);
+                        }
+                    } else if !matches!(typedef, Type::RefVar(_)) && mint {
+                        // Pass 1's signature is the one the function HAS, so pass 2 re-parses
+                        // the body against those parameters rather than against a list
+                        // recomputed from a tree that now resolves more names than pass 1's
+                        // did.  And a pass-1 tree that lost a name to a forward reference
+                        // cannot be asked which earlier parameters the default reads, so it
+                        // takes them all — an over-wide signature is wasteful where a short
+                        // one fails to compile.
+                        // A tree that LOST a node — a name declared below, an operator over a type
+                        // not declared yet (`call_op_as`) — does not hold every parameter the
+                        // default reads; the parameters it NAMED are known all the same, and are
+                        // the same whichever file of a `use` cycle declared its types first.
+                        let (params, call_args) = self
+                            .hoisted_default_signature(&dflt_fn, arguments)
+                            .unwrap_or_else(|| {
+                                // (A reading that met an error stopped there: more may be named.)
+                                let all: Vec<u16> = injected.iter().map(|(_, _, i)| *i).collect();
+                                let named = if stopped { &all } else { &named_params };
+                                Self::default_fn_params(&t, arguments, &injected, named)
+                            });
+                        self.lexer.revert(value_start);
+                        t = self.default_value_fn(&dflt_fn, &params, &typedef, call_args);
+                    }
+                    t
+                } else {
+                    Value::Null
                 }
-                t
-            } else {
-                Value::Null
             };
             for (name, _, _) in &injected {
                 self.vars.remove_name(VarName::written(name));
@@ -9711,7 +9736,53 @@ impl Parser {
         let value_start = self.lexer.link();
         let unresolved_before = (self.unresolved_names, self.unresolved_types);
         let loops_before = self.vars.loops_opened();
+        let said = self.lexer.diagnostics().mark();
+        let null_literal = self.lexer.peek_token("null");
+        let start = *self.lexer.pos();
+        let dflt_fn = format!("__dflt_{}_{a_name}", self.data.def(d_nr).name());
+        // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
+        // OF THE RECORD: its one parameter `self` is what `$` names inside it.
+        let record = Argument {
+            name: "self".to_string(),
+            typedef: Type::Reference(d_nr, crate::data::Deps::none()),
+            default: Value::Null,
+            constant: false,
+            ref_pos: (0, 0),
+            const_pos: (0, 0),
+            name_made: false,
+        };
+        if !matches!(a_type.base(), Type::Unknown(0)) {
+            // (Only a function that takes the record reads its fields: `Var(0)` is a local else.)
+            self.init_field_tracking = self
+                .hoisted_default_signature(&dflt_fn, std::slice::from_ref(&record))
+                .is_none_or(|(params, _)| !params.is_empty());
+            let outer = self.dollar_record.replace(d_nr);
+            let again =
+                self.minted_default_again(&dflt_fn, std::slice::from_ref(&record), a_type, &start);
+            self.dollar_record = outer;
+            if let Some(call) = again {
+                *value = call;
+                self.expected = Type::Unknown(0);
+                self.init_field_tracking = false;
+                self.record_default_sources(d_nr, a_name);
+                // One function serves every instance, and each lays its fields out for itself.
+                if self.init_reads_record && self.data.def_type(d_nr) == DefType::TypeTemplate {
+                    self.lexer.pos_diagnostic(
+                        Level::Error,
+                        &start,
+                        &format!(
+                            "in a generic struct the default of `{a_name}` cannot build a value \
+                             from `$` — give `{a_name}` where the struct is made"
+                        ),
+                    );
+                }
+                return true;
+            }
+        }
+        let named_before = self.lambdas_named;
         let tp = self.expression(value);
+        // A call pass 1 cannot instantiate (`= sum([1, 2])`) builds nothing it could be read off.
+        let built_nothing = self.first_pass && matches!(value, Value::Null) && !null_literal;
         // A loop holds its counters in variables, and pass 1 lowers a comprehension to nothing
         // `default_replayable_in_place` could read them off.
         let loops = self.vars.loops_opened() != loops_before;
@@ -9770,7 +9841,8 @@ impl Parser {
         // `$` is `Var(0)`, and so is the first temporary the struct's empty
         // table hands out — the dep tracking above is what tells the two
         // apart, so the replay question cannot be asked without it.
-        let reads_record = self.init_reads_record;
+        // (A reading that met an error stopped there: what follows may read the record.)
+        let reads_record = self.init_reads_record || self.lexer.diagnostics().mark() != said;
         let site = DefaultSite::Field {
             reads_record,
             // A struct enum's variant literal builds at the VARIANT's offsets as a nested
@@ -9781,7 +9853,6 @@ impl Parser {
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             ),
         };
-        let dflt_fn = format!("__dflt_{}_{a_name}", self.data.def(d_nr).name());
         // The checked narrowing `convert` gives a nullable narrow field is pass 2's alone, so
         // pass 1 asks the same TYPE question to mint the function it will be hoisted into.
         // A default reading a function declared further down has no type yet in pass 1
@@ -9797,17 +9868,6 @@ impl Parser {
         // variable of the STRUCT's table: the construction's local of that number was written
         // over.  Lowered, it is a variable of the default's own function.
         let calls_below = forward_reference && !matches!(a_type.base(), Type::Unknown(0));
-        // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
-        // OF THE RECORD: its one parameter `self` is what `$` names inside it.
-        let record = Argument {
-            name: "self".to_string(),
-            typedef: Type::Reference(d_nr, crate::data::Deps::none()),
-            default: Value::Null,
-            constant: false,
-            ref_pos: (0, 0),
-            const_pos: (0, 0),
-            name_made: false,
-        };
         let params = if reads_record {
             std::slice::from_ref(&record)
         } else {
@@ -9825,19 +9885,33 @@ impl Parser {
             checked_narrow
                 || calls_below
                 || loops
+                || built_nothing
+                || self.lexer.diagnostics().mark() != said
                 || !default_replayable_in_place(value, site)
                 || self.calls_an_unread_text_body(value)
         } else {
             self.minted_default_nr(&dflt_fn, params) != u32::MAX
         };
         if mint {
+            // The function's own reading of the default reports what is wrong with it.  This one
+            // is read where no local can live: `{ q = 4; q }` lost `q`.
+            self.lexer.rewind_diagnostics(said);
+            self.note_default_lambdas(&start, named_before);
             // A non-empty KEYED default was refused here because loft had no
             // keyed literal as a VALUE at all — `[K { … }]` was a `vector<K>`
             // wherever it stood alone, so there was nothing for the function
             // it moves into to return.  A keyed literal is a value now, so it is
             // lowered like any other default needing a temporary.
             self.lexer.revert(value_start);
+            // So are the fields it reads: read in place, a local named as a field is (`y = 3`) was
+            // taken for that field.
+            self.init_field_deps.clear();
+            self.default_paths.clear();
+            self.default_path_reads.clear();
+            self.init_dollar_uses = 0;
+            self.init_dollar_field_reads = 0;
             if reads_record {
+                self.init_field_tracking = true;
                 // The stored default is the call with `Var(0)` — the placeholder every
                 // construction site rewrites to the record it builds — so each construction
                 // calls it with its own record, as it stands at that moment (declaration
@@ -9846,9 +9920,11 @@ impl Parser {
                 let outer = self.dollar_record.replace(d_nr);
                 *value = self.default_value_fn(&dflt_fn, &[record], a_type, vec![Value::Var(0)]);
                 self.dollar_record = outer;
+                self.init_field_tracking = false;
             } else {
                 *value = self.default_value_fn(&dflt_fn, &[], a_type, Vec::new());
             }
+            self.record_default_sources(d_nr, a_name);
         }
         true
     }
@@ -9948,6 +10024,50 @@ impl Parser {
             return u32::MAX;
         };
         self.data.made_nr(&key)
+    }
+
+    /// A default pass 1 gave a function of its own, read again on pass 2: the call of that
+    /// function, whose body is read here (`@FR-F-Default`).  `None` where pass 1 left the default
+    /// to be read in place.  Read in place once more it is read where no local can live, and a
+    /// lambda in it is a second one, over captures nobody holds.
+    fn minted_default_again(
+        &mut self,
+        dflt_fn: &str,
+        arguments: &[Argument],
+        a_type: &Type,
+        at: &Position,
+    ) -> Option<Value> {
+        if self.first_pass {
+            return None;
+        }
+        let (params, call_args) = self.hoisted_default_signature(dflt_fn, arguments)?;
+        // The lambdas pass 1 read in place took ordinals here; the ones after them keep theirs.
+        let key = (self.data.source, at.line, at.pos);
+        if let Some(&taken) = self.default_lambdas.get(&key) {
+            let root = format!("{}:{}", self.data.source, self.lambda_root());
+            *self.lambda_counters.entry(root).or_insert(0) += taken;
+        }
+        Some(self.default_value_fn(dflt_fn, &params, a_type, call_args))
+    }
+
+    /// Note how many lambdas the reading in place of the default at `at` numbered.  Nothing calls
+    /// them, for the default's own function reads its lambdas as its own, and no later reading
+    /// gives them a body over captures that hold: so they have none.
+    fn note_default_lambdas(&mut self, at: &Position, named_before: u32) {
+        let taken = self.lambdas_named - named_before;
+        if !self.first_pass || taken == 0 {
+            return;
+        }
+        self.default_lambdas
+            .insert((self.data.source, at.line, at.pos), taken);
+        let root = self.lambda_root();
+        let next = self.lambda_counters[&format!("{}:{root}", self.data.source)];
+        for k in next - taken..next {
+            let d_nr = self.data.made_nr(&Self::lambda_key(&root, k));
+            if d_nr != u32::MAX {
+                self.data.definitions[d_nr as usize].code = Value::Null;
+            }
+        }
     }
 
     /// The signature pass 1 gave this default's function, as `(parameters, call
@@ -10144,10 +10264,21 @@ impl Parser {
         let result = self.data.def(d_nr).returned().clone();
         let mut expr = Value::Null;
         self.expected = result.clone();
-        let tp = self.expression(&mut expr);
+        let start = *self.lexer.pos();
+        let mut tp = self.expression(&mut expr);
         self.expected = Type::Unknown(0);
         if !self.first_pass && !result.is_unknown() {
-            self.convert(&mut expr, &tp, &result);
+            if self.convert(&mut expr, &tp, &result) {
+                // (The delivery below converts what is not the result's type yet: a number once.)
+                if matches!(result.base(), Type::Float | Type::Single) {
+                    tp = result.clone();
+                }
+            } else if !tp.is_unknown()
+                && !matches!(expr, Value::Null)
+                && !crate::parser::vectors::is_collection(a_type)
+            {
+                self.validate_convert("default value", &tp, a_type, &start);
+            }
         }
         // The tail still has to be DELIVERED, which for a body read from source is what
         // `parse_block`'s "return from block" context does — it binds the value to the
@@ -12255,6 +12386,8 @@ pub(crate) enum DefaultSite {
 /// * an `Object` block builds the nested struct IN PLACE through `Var(0)`, so pointing it
 ///   at the record is exactly right — that is how `= P { px: 1, py: 2 }` works;
 /// * an `EnumUnitLit` block is re-homed to a fresh work-ref by `object_init`;
+/// * either build standing INSIDE a call (`= P { n: 3 }.n`, `= sum([1, 2])`) is not the
+///   field's value, so the record is no place for it: it wants a temporary of its own;
 /// * anything else naming a variable wanted its OWN temporary, and the struct's table is
 ///   discarded before replay, so the index resolves against the construction site's
 ///   locals.  `= "a" + "b"` used the record as a text buffer (`OpClearText` on the
@@ -12278,6 +12411,16 @@ pub(crate) enum DefaultSite {
 pub(crate) fn default_replayable_in_place(value: &crate::data::Value, site: DefaultSite) -> bool {
     use crate::data::Value;
     let every = |vs: &[Value]| vs.iter().all(|v| default_replayable_in_place(v, site));
+    // A value a call or a test reads: one that is BUILT there has no place in the field.
+    // (A variant pass 1 knows no row of may be a record pass 2 builds: `osh(Dot)`.)
+    let operand = |v: &Value| {
+        let built = match v.unspan() {
+            Value::Block(b) => b.name != crate::parser::Parser::TV_FIELD,
+            Value::Insert(_) | Value::Enum(_, u16::MAX) => true,
+            _ => false,
+        };
+        !built && default_replayable_in_place(v, site)
+    };
     // Is this index a name the replay site can still give a meaning to?
     let legit = |v: u16| match site {
         DefaultSite::Field { reads_record, .. } => v == 0 && reads_record,
@@ -12311,13 +12454,13 @@ pub(crate) fn default_replayable_in_place(value: &crate::data::Value, site: Defa
         Value::Set(v, inner) => legit(*v) && default_replayable_in_place(inner, site),
 
         // Operands carry the variables; the callee/branch structure itself carries none.
-        Value::Call(_, args) => every(args),
+        Value::Call(_, args) => args.iter().all(operand),
         // A statement sequence writes into a destination this frame owns — which a
         // construction site supplies (the record) and a call site does not.
         Value::Insert(items) => is_field && !builds_struct && every(items),
         Value::Tuple(items) | Value::Parallel(items) => every(items),
         Value::If(c, t, e) => {
-            default_replayable_in_place(c, site)
+            operand(c)
                 && default_replayable_in_place(t, site)
                 && default_replayable_in_place(e, site)
         }

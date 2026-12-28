@@ -2230,18 +2230,27 @@ that variable, field or element by its own name"
             .lambda_counters
             .entry(format!("{}:{root}", self.data.source))
             .or_insert(0);
-        let name = if root.is_empty() {
-            format!("__lambda_{k}")
-        } else {
-            format!("__lambda_{root}_{k}")
-        };
+        let name = Self::lambda_name(&root, *k);
         *k += 1;
         name
     }
 
+    fn lambda_name(root: &str, k: u32) -> String {
+        if root.is_empty() {
+            format!("__lambda_{k}")
+        } else {
+            format!("__lambda_{root}_{k}")
+        }
+    }
+
+    /// The name lambda `k` of `root` is defined under.
+    pub(super) fn lambda_key(root: &str, k: u32) -> String {
+        format!("n_{}", Self::lambda_name(root, k))
+    }
+
     /// The function whose lambdas are counted together with the one being parsed; empty
     /// outside any.
-    fn lambda_root(&self) -> String {
+    pub(super) fn lambda_root(&self) -> String {
         if self.context == u32::MAX {
             return String::new();
         }
@@ -3502,7 +3511,10 @@ that variable, field or element by its own name"
             //    try_fn_ref_call at the call site creates the right number of
             //    work buffers.  Without this, cross-scope fn-ref calls to
             //    text-returning lambdas crash because the work buffer is missing.
-            if let Type::Function(params, _, _, consts) = self.data.def(self.context).returned() {
+            // (A parameter's default is read before its function is recorded, and has no such type.)
+            if self.context != u32::MAX
+                && let Type::Function(params, _, _, consts) = self.data.def(self.context).returned()
+            {
                 let params = params.clone();
                 let consts = *consts;
                 // H2 step 5: `w` is a FRAME var stored in the DEF-space home
@@ -4618,7 +4630,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // A `&V` the lambda captures stays shared whatever it does (`@FR-L-CapRef`): the
             // capture context holds the pointee, so the `&` is read off the parameter of the
             // definition that binds the name.
+            // (`u32::MAX` owns the names of a parameter's default, whose function is not recorded
+            // yet: read there, the lambda is read again in the default's own function.)
             let linked = self.capture_owner.get(name).is_some_and(|&o| {
+                if o == u32::MAX {
+                    return false;
+                }
                 let a = self.data.attr(o, name);
                 a != usize::MAX && matches!(self.data.attr_type(o, a).base(), Type::RefVar(_))
             });

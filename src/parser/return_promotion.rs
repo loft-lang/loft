@@ -126,8 +126,12 @@ impl Parser {
     /// After the first promotion the attr carries the promoted local's
     /// name (the attr↔var coupling is by name), so the var is looked up
     /// through the attr's CURRENT name.  Returns None when the context
-    /// has no hidden heap attr or its var is not in this fn's table.
+    /// has no hidden heap attr or its var is not in this fn's table, and outside any function: a
+    /// parameter's default is read before the function it belongs to is recorded.
     pub(crate) fn return_buffer(&self) -> Option<(u16, u16)> {
+        if self.context == u32::MAX {
+            return None;
+        }
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
         let a = &def.attributes()[a_idx];

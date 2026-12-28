@@ -834,6 +834,22 @@ impl Parser {
         // each instance (`Parser::TV_FIELD`, bound by `bind_instance_code`).
         // Inside the function a `$`-reading default was lowered into, `$` is that function's
         // first parameter (`dollar_record`), which IS `Var(0)` there too.
+        // A lambda in that function captures the parameter, as it does any other.
+        let in_lambda = name == "$"
+            && self.context != u32::MAX
+            && self
+                .data
+                .def(self.context)
+                .label()
+                .starts_with("n___lambda_");
+        if in_lambda && self.init_field_tracking {
+            self.init_reads_record = true;
+        }
+        let name = if in_lambda && self.dollar_record.is_some() {
+            "self"
+        } else {
+            name
+        };
         if name == "$"
             && let Some(record) = self.dollar_record
         {
