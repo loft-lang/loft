@@ -6,6 +6,8 @@
 // stays a copy (`@FR-B-Copy`).
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 3 -> 0, native-c exit 3 -> 0: a plain copy in the
+//   index was refused as a link.
 struct P { a: integer, l: vector<integer> }
 struct Q { p: P, ks: hash<K[id]> }
 struct K { id: integer, n: integer }
