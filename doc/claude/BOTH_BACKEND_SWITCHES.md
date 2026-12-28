@@ -79,6 +79,9 @@ field (`x = pick(g.b, i)`): the local's end then releases by identity against `g
 is not the record's, and frees the record `x` borrowed.  With it on, such a bind keeps its copy
 (`use_analysis::in_store_of`).  A correctness switch, the cure the store records' checker is
 held to.
+**`LOFT_NO_TUPLE_HELD_ONCE=1`** (`@FR-E-Once`, parse time, BOTH backends) reads each member of a
+tuple out of an evaluation of its own: `m = made(4).t` runs `made` once for every member (loft#3339).
+
 **`LOFT_NO_REBIND_DETACH=1`** (`@FR-O-Detach`, parse time, BOTH backends) re-initialises a
 record literal's construction temporary in place again when the literal rebinds a local that
 views (`x = v[i]` before it, `x = S { …, f: x }` in a loop the local was bound outside of) —

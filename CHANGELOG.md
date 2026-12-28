@@ -1152,6 +1152,9 @@ a write `k.n = 9` changed `t` as well, and so did one through `m = t.0` or `(m, 
 in a loop could stop with "a store was freed twice".  To write into the tuple, name the place:
 `t.0.0.n = 9;` (#3129).
 
+**A tuple read off a call runs the call once.**  `m = made(4).t;`, `made(4).0` of a tuple in a tuple and
+`v[next()]!.t` ran the function once for every member of the tuple, with nothing said (#3339).
+
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
 said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.

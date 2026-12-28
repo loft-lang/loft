@@ -7090,7 +7090,7 @@ use a separate collection or add after the loop"
             && matches!(to, Value::Var(_))
             && (matches!(code.unspan(), Value::TupleGet(..))
                 || crate::use_analysis::nested_member_read(code).is_some())
-            && let Type::Tuple(_) = s_type
+            && matches!(s_type.base(), Type::Tuple(_))
         {
             // A member that is itself a tuple (`m = t.0`, `(m, z) = t`) is bound as a tuple
             // literal takes it: each heap member copied (loft#3129).
@@ -12543,12 +12543,12 @@ use a separate collection or add after the loop"
                 // stores of the tuple it is read off, a parameter's too (loft#3129).
                 let named_tuple = owned_base
                     || matches!(rhs.unspan(), Value::Var(s)
-                        if matches!(self.vars.tp(*s), Type::Tuple(_)))
+                        if matches!(self.vars.tp(*s).base(), Type::Tuple(_)))
                     || Self::stored_tuple_dest(&rhs).is_some_and(|d| d.is_place_read(&self.data));
                 // Read off a field (`(m, z) = h.p`) it is the tuple of that member's reads.
                 if let Value::Tuple(items) = rhs.unspan_mut() {
                     for (item, tp) in items.iter_mut().zip(rhs_elems.iter_mut()) {
-                        if matches!(tp, Type::Tuple(_))
+                        if matches!(tp.base(), Type::Tuple(_))
                             && let Some(owned) = self.tuple_member_owned_copy(item, tp)
                         {
                             *tp = owned;
@@ -12669,7 +12669,7 @@ use a separate collection or add after the loop"
                         } else {
                             let member = rhs_elems[i].base();
                             if (owned_base && Self::is_collection_type(member)
-                                || named_tuple && matches!(member, Type::Tuple(_)))
+                                || named_tuple && matches!(rhs_elems[i].base(), Type::Tuple(_)))
                                 && let Some(owned) =
                                     self.tuple_member_owned_copy(&mut read, &rhs_elems[i])
                                 && self.vars.exists(v_nr)
@@ -15539,8 +15539,9 @@ use a separate collection or add after the loop"
                 Value::Insert(ops)
             }
             // A member that is itself a tuple is held once, and each of ITS heap members copied.
-            Type::Tuple(elems)
-                if !self.first_pass && elems.iter().any(|e| !crate::data::is_scalar(e.base())) =>
+            _ if !self.first_pass
+                && let Type::Tuple(elems) = elem.base()
+                && elems.iter().any(|e| !crate::data::is_scalar(e.base())) =>
             {
                 let held = self.create_unique("_tup_link", &elem.depending(tmp));
                 self.vars.defined(held);

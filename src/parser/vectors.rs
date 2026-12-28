@@ -10703,7 +10703,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         // A tuple read off a record (`h.p.0`) is the tuple of its members' reads, each a place of
         // its own: every one is asked as a member is.  One already copied answers `None`.
-        if let Type::Tuple(elems) = tp
+        if let Type::Tuple(elems) = tp.base()
             && let Value::Tuple(items) = val.unspan_mut()
         {
             let mut types = elems.clone();
@@ -10714,7 +10714,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     copied = true;
                 }
             }
-            return copied.then_some(Type::Tuple(types));
+            let owned = Type::Tuple(types);
+            return copied.then(|| {
+                if tp.is_optional() {
+                    Type::optional(owned)
+                } else {
+                    owned
+                }
+            });
         }
         // `LOFT_NO_TUPLE_FN_LOCAL=1` (STORE_RECORDS.md § The checks) keeps the member's read.
         if matches!(tp.base(), Type::Function(..))

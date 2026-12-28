@@ -4002,6 +4002,21 @@ impl Parser {
                                 // already-built element read directly.
                                 if idx < elems_v.len() {
                                     *code = elems_v[idx].clone();
+                                    self.note_nested_tuple_read(idx);
+                                    // A member out of a record no variable names is held as a
+                                    // field out of one is (`@FR-B-View`); a place written is not.
+                                    if self.peek_assignment().is_none()
+                                        && let Value::Call(_, args) = code.unspan()
+                                        && let Some(record) = args.first()
+                                        && let Some(holder) = self.record_answered(record)
+                                        && let Some(w) = self.hold_member_of_temp(
+                                            code,
+                                            &holder.without_deps(),
+                                            &t,
+                                        )
+                                    {
+                                        t = t.with_deps(&crate::data::Deps::frame1(w));
+                                    }
                                 } else {
                                     *code = Value::Null;
                                 }
@@ -4429,6 +4444,9 @@ impl Parser {
             if wrap_chain && !self.first_pass && !matches!(code, Value::Iter(_, _, _, _)) {
                 let inner = std::mem::replace(code, Value::Null);
                 *code = Value::with_span(chain_pos, inner);
+            }
+            if !self.lexer.peek_token(".") {
+                t = self.tuple_value_held_once(code, t);
             }
             self.settle_operand(code);
             let is_slice = self.abstract_on() && t.without_deps() == recv_tp;

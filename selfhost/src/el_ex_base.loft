@@ -1991,7 +1991,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
   }
 }
 
-fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -> ir::Node? {
+pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -> ir::Node? {
   items: vector<ir::Node> = [];
   for ta in el::def(e, td).attributes {
     mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
