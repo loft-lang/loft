@@ -1267,7 +1267,7 @@ static int loft_um_old_index(loft_cx *cx, const loft_ln *on, const loft_lf *f) {
 static int loft_um_type_loses_null(loft_cx *cx, const loft_upmap *m, uint16_t oe, uint16_t ne) {
     if (!loft_um_has_node(cx, m->od, oe) || !loft_um_has_node(cx, m->nd, ne)) return 0;
     const loft_ln *on = &m->od->n[oe], *nn = &m->nd->n[ne];
-    int64_t lo, hi;
+    loft_word lo, hi;
     int onull, nnull;
     if (loft_um_range(cx, on, &lo, &hi, &onull) && loft_um_range(cx, nn, &lo, &hi, &nnull))
         return onull && !nnull && on->kind != LOFT_LN_BASE;
@@ -1506,7 +1506,7 @@ static int loft_um_elements(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t oe
     loft_ub ep = { 0, 0, 0 };
     loft_ub_printf(cx, &ep, "%s[]", path);
     m->lost = lost >> 1 | (uint32_t) fill;
-    int64_t e = loft_um_pair(cx, m, oe, ne, loft_ub_str(cx, &ep));
+    loft_word e = loft_um_pair(cx, m, oe, ne, loft_ub_str(cx, &ep));
     loft_ub_free(cx, &ep);
     if (e < 0) return 0;
     m->p[at].how = LOFT_HOW_ELEMENTS;
@@ -1676,7 +1676,7 @@ static int64_t loft_um_pair_as(loft_cx *cx, loft_upmap *m, uint16_t old, uint16_
         return loft_um_push(cx, m, old, nw, LOFT_HOW_SAME);
     (void) nn;
     /* The slot is reserved first, so a recursive type pairs with itself. */
-    int64_t kept = -1;
+    loft_word kept = -1;
     for (uint32_t i = 0; i < m->nm; i++)
         if (m->memo[i].old == old && m->memo[i].nw == nw) kept = m->memo[i].at;
     uint32_t at = loft_um_push(cx, m, old, nw, LOFT_HOW_SAME);
@@ -1687,7 +1687,7 @@ static int64_t loft_um_pair_as(loft_cx *cx, loft_upmap *m, uint16_t old, uint16_
         if (kept >= 0) loft_um_memo(cx, m, old, nw, (uint32_t) kept);
     }
     int ok = loft_um_how(cx, m, at, old, nw, path, lost);
-    return ok ? (int64_t) at : -1;
+    return ok ? (loft_word) at : -1;
 }
 
 /* `UpgradeMap::derive_with` from `old` (rooted at `old_root`) to `nw` (at `new_root`). */
@@ -2063,11 +2063,11 @@ static void loft_uc_needs_routine(loft_cx *cx, loft_urun *r, const char *rec, co
 static int loft_uc_null(loft_cx *cx, const loft_ln *n, loft_ref at) {
     loft_store_t *s = &cx->stores[at.store_nr];
     const uint8_t *src = loft_at(cx, s, at.rec, at.pos);
-    int64_t v;
+    loft_word v;
     uint16_t h;
     uint32_t u;
     float g;
-    double d;
+    loft_fword d;
     switch (n->kind) {
     case LOFT_LN_BASE:
         switch (n->base) {
