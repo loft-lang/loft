@@ -200,7 +200,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       if !e.first_pass && el_ir::unspan(v.code) is NdIf {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-    } else if (v.tp is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
+    } else if (v.tp is TyOptional) && !(result is TyOptional && el_ex_link::enum_slot_form(e, result, el::def(e, e.context).returned_ref, el::def(e, e.context).returned_const)) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
       v = ex(el_ex_into::enum_slot_read(e, v.code, v.tp, vars), v.tp);
     }
     // `@FR-N-Store` — a returned record, collection or tuple is a store no conversion reports.
@@ -1488,8 +1488,10 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // (A member read behind a `!` projects into the local that holds the `!`'s subject: copied out,
   // `materialised_return`.)
+  // (An `E?` slot read through its tag, `if OpGetInt4(h, pos) == 0 nullref else …`, is the same view.)
+  slot_pick = v.tp is TyOptional && el_types::struct_enum_def(result) >= 0 && match x { NdIf { t: spt } => el_ex_base::calls(e, el_ir::unspan(spt), "OpNullRefSentinel"), _ => false };
   held_member = x is NdCall && el_ex_tail_view::under_ncr(e, x) && el_ex_tail_view::projects_into_local(e, vars, x, false, false);
-  if w < 0 && !held_member && (x is NdCall || x is NdTupleGet || match x { NdBlock { block: pmp } => pmp[0].name == "tuple_tmp", _ => false } || ncr_root >= 0) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
+  if w < 0 && !held_member && (x is NdCall || x is NdTupleGet || match x { NdBlock { block: pmp } => pmp[0].name == "tuple_tmp", _ => false } || ncr_root >= 0 || slot_pick) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
     pa = attr_nr(el::def(e, d), el_vars::name_of(vars, proot));
     if pa >= 0 && !el::def(e, d).attributes[pa].hidden {
       // (Kept past the tail's own borrows, as a whole parameter handed back is.)
@@ -2024,7 +2026,8 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     jtd = heap_def(el_types::base(result));
     // (`return_views_local`: the work ref is minted only where an arm views a store of the
     // frame; arms read off locals that own their records bind the buffer, no work ref.)
-    jdeep = el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp));
+    // (A `τ?` result asks the arms themselves: one reading into a local mints it too.)
+    jdeep = el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)) || (result is TyOptional && el_ex_tail_view::projects_into_local(e, vars, x, false, true));
     jw = if jdeep { el_vars::work_ref(vars, if jenum { ir::TyReference { n: jtd, dep: [] } } else { el_types::without_deps(el_types::base(result)) }) } else { -1 };
     if jdeep && unrenamed && !el_expressions::buffer_bound(e) && !jenum {
       rename_onto_at_return(e, vars, rb, jw);
@@ -2058,7 +2061,9 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // buffer is renamed onto (or bound to `__retbuf` for a struct enum).
   ncc_ncr = match x { NdBlock { block: nb } => nb[0].name == "ncc" || nb[0].name == "ncr", _ => false };
   view_call = match x { NdCall { def_nr: vcd } => !projection_op(el::def(e, vcd).name) && returns_argument_view(el::def(e, vcd)), _ => false };
-  if (ncc_ncr || view_call) && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC {
+  // (An `E?` slot off a call's record is read through a name of this frame: copied out as well.)
+  slot_named = match x { NdBlock { block: snb } => snb[0].name == "enum_slot_read_named", _ => false };
+  if (ncc_ncr || view_call || slot_named) && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC {
     views = false;
     for dd in el_types::deps(v.tp) {
       if dd >= 0 && dd < len(vars.vars) && !vars.vars[dd].argument {
@@ -2066,8 +2071,9 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       }
     }
     stored = ncc_ncr && el_ex_tail_view::reads_stored_reference(e, x, []);
-    deep = stored || el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp));
-    if (ncc_ncr && (views || stored)) || (view_call && deep) {
+    // (…or one that cannot be the buffer: the container an element was read out of.)
+    deep = stored || slot_named || el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)) || (ncc_ncr && views && !el_convert::struct_enum(el_types::base(result)) && !el_ex_tail_view::ls_can_be_record_buffer(e, vars, el_types::deps(v.tp), result));
+    if slot_named || (ncc_ncr && (views || stored)) || (view_call && deep) {
       nenum = el_convert::struct_enum(el_types::base(result));
       ntd = heap_def(el_types::base(result));
       nw = -1;

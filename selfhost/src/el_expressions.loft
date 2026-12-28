@@ -701,7 +701,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // A struct enum's `E?` field answered at the tail leaves its slot as the pointer
   // (`read_through_enum_slot`, `@FR-L-Null-Which`): `if OpGetInt4(h, pos) == 0 nullref else …`.
-  if !e.first_pass && result is TyOptional && el_types::struct_enum_def(el_types::base(result)) >= 0 && !el_ex_link::enum_slot_form(e, result, dd.returned_ref, dd.returned_const) {
+  // (Asked of the value's own type: a dense field answered as `E?` is no slot.)
+  if !e.first_pass && b.tp is TyOptional && result is TyOptional && el_types::struct_enum_def(el_types::base(result)) >= 0 && !el_ex_link::enum_slot_form(e, result, dd.returned_ref, dd.returned_const) {
     match b.code {
       NdBlock { block: sbk } => {
         sbl = sbk[0];

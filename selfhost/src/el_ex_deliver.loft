@@ -4234,6 +4234,11 @@ pub fn grown_tail(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
     _ => -1
   };
   if gv < 0 {
+    // (A lambda with the reserved buffer has had its arms copied in: once more would append the
+    // buffer to itself.)
+    if attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
+      return code;
+    }
     return renamed_branch_tail(e, vars, code, -1, el::def(e, e.context).returned[0] ?? ir::TyVoid) ?? code;
   }
   if el_ir::unspan(bl.operators[-1]) is NdVar {

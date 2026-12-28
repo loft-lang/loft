@@ -703,7 +703,8 @@ pub fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, re
   // read twice (tag, then value) off the call — the call is named once, in a work ref minted
   // before this road's own, and the slot re-read off the name (`enum_slot_read_named`).  A
   // projection's name borrows its container: it frees nothing.
-  named = enum_slot_name(e, vars, value, enum_result && result is TyOptional);
+  slot_tail = (vars.tail_tp[0] ?? result) is TyOptional;
+  named = enum_slot_name(e, vars, value, enum_result && result is TyOptional && slot_tail);
   nbase = ir::NdNull;
   if named >= 0 {
     match el_ir::unspan(value) {
@@ -771,8 +772,8 @@ pub fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, re
   if copied != null && enum_result && result is TyOptional {
     match el_ir::unspan(value) {
       NdCall { def_nr: vfd, args: vfa } => {
-        // (A member behind a `!` was read into `__ret_src_N`, which is tested there.)
-        if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 && !under_ncr(e, value) {
+        // (A dense field answered as `E?` is no slot: only the copy's own test stands.)
+        if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 && slot_tail {
           copied = el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [vfa[0]!, vfa[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), copied!);
         }
       },
