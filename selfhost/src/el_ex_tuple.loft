@@ -1603,23 +1603,7 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
       el::refuse(e, "a tuple member copy of a keyed collection with no known type");
       return null;
     }
-    if is_opt {
-      ko = el_vars::work_ref_p2(vars, keyed_tp);
-      el_vars::mark_inline(vars, ko, "tuple_member_copy");
-      owned_kt = el_types::with_deps(keyed_tp, [ko]);
-      ksrc = x.code;
-      kpre: vector<ir::Node> = [el_ir::v_set(ko, el::cl(e, "OpNullRefSentinel", []))];
-      if !(el_ir::unspan(x.code) is NdVar) {
-        ksw = el_vars::work_ref_p2(vars, keyed_tp);
-        el_vars::mark_inline(vars, ksw, "tuple_member_copy");
-        el_vars::set_skip_free(vars, ksw, "tuple_member_copy");
-        kpre += [el_ir::v_set(ksw, x.code)];
-        ksrc = ir::NdVar { n: ksw };
-      }
-      raw_kfill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: ko }, ir::NdInt { n: kt }]), el::cl(e, "OpReplaceKeyed", [ksrc, ir::NdVar { n: ko }, ir::NdInt { n: kt }])], ir::TyVoid, "tuple_member_copy_fill");
-      kfill = el_ir::v_if(el::cl(e, "OpVectorIsNull", [ksrc]), ir::NdNull, raw_kfill);
-      return ex(el_ir::v_block(kpre + [kfill, ir::NdVar { n: ko }], owned_kt, "tuple_member_copy"), owned_kt);
-    }
+    // (An absent source is copied as absent: `OpReplaceKeyed`.)
     ko = el_vars::work_ref(vars, keyed_tp);
     owned_kt = el_types::with_deps(keyed_tp, [ko]);
     kops = [el_ir::v_set(ko, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: ko }, ir::NdInt { n: kt }]), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: ko }, ir::NdInt { n: kt }]), ir::NdVar { n: ko }];
