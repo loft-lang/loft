@@ -362,6 +362,14 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     f = if name == "OpSetText" { "loft_set_text_at" } else { "loft_refill_text_at" };
     return set_at(w, f, [as_ref(w, r), "{fld}", as_view(w, val)]);
   }
+  if name == "OpSetTextAppend" && count == 4 {
+    fld = cgen_fn::literal(w, args[1], "field") ?? return none();
+    release = match args[3] { NdBoolean { b } => b, _ => false };
+    pair = [args[0], args[2]];
+    r = cgen_fn::arg(x, w, pair, 0, ind);
+    val = cgen_fn::arg(x, w, pair, 1, ind);
+    return set_at(w, "loft_append_text_at", [as_ref(w, r), "{fld}", as_view(w, val), "{release}"]);
+  }
   if (name == "OpGetFloat" || name == "OpGetSingle") && count == 2 {
     fld = cgen_fn::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);

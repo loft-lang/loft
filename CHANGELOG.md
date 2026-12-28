@@ -758,6 +758,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**Adding to a text field costs what is added.**  `doc.out += "line"` read the whole text, added to a
+copy of it and wrote it back, so a text built from many small additions took longer for each one.  It
+now writes the addition behind the text that is there, on every way of running (#3297).
+
 **`a ?? b` is null when `b` is a null list element or a null field.**  `v[0] ?? v[1]` over a
 `vector<R?>`, and `h.r ?? k.r` over `R?` fields, answered a record with every field at zero where
 both sides were null (#3232).

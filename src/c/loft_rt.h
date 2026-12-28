@@ -4785,6 +4785,44 @@ static void loft_refill_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v) 
     loft_text_free(cx, &copy);
 }
 
+/* OpSetTextAppend (`Store::append_str`, `@FR-H-TextAppend`): `v` is written behind the text the
+ * field holds.  Bytes that are there already are never written, so a view of them stays right.
+ * A block without room is left for one with room for twice the text; the old one is given back
+ * where `release` says that no view of it is live.  Null on either side leaves the field null. */
+static void loft_append_text(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v, bool release) {
+    if (r.rec == 0) return;
+    loft_store_t *s = loft_store_of(cx, r);
+    if (LOFT_WRITE_REFUSED(s)) return;
+    if (loft_str_is_null(cx, loft_get_text(cx, r, fld))) return;
+    uint32_t old = loft_u32(cx, s, r.rec, r.pos + fld);
+    if (loft_str_is_null(cx, v)) {
+        if (release) loft_st_delete(cx, s, old);
+        loft_set_u32(cx, s, r.rec, r.pos + fld, 0);
+        return;
+    }
+    if (v.len == 0) return;
+    size_t len = loft_u32(cx, s, old, 4), need = len + v.len;
+    int32_t words = loft_st_i32(cx, s, old, 0);
+    loft_text copy = { 0, 0, 0 };
+    uint32_t at = old;
+    if (words <= 0 || need + 8 > (size_t) words * 8) {
+        if (v.p >= (const char *) s->buf && v.p < (const char *) s->buf + (size_t) s->size * 8) {
+            copy = loft_text_own(cx, v);
+            v = loft_view(cx, &copy);
+        }
+        uint32_t room = (uint32_t) ((need * 2 + 15) / 8);
+        if (release) at = loft_st_resize(cx, s, old, room);
+        else {
+            at = loft_st_claim(cx, s, room);
+            memcpy(loft_at(cx, s, at, 8), loft_at(cx, s, old, 8), len);
+        }
+        if (at != old) loft_set_u32(cx, s, r.rec, r.pos + fld, at);
+    }
+    memcpy((char *) loft_at(cx, s, at, 8) + len, v.p, v.len);
+    loft_set_u32(cx, s, at, 4, (uint32_t) need);
+    loft_text_free(cx, &copy);
+}
+
 /* ── Deep copies (Stores::copy_claims) ─────────────────────────────────────────────────────
  * A record's bytes are copied first; then every part it owns is copied into the destination's
  * store, walking a table of the program's types the emitter writes (`loft_types`). */
@@ -6865,6 +6903,11 @@ LOFT_SET_AT(loft_set_char, uint32_t)
 LOFT_SET_AT(loft_set_dbref, loft_ref)
 LOFT_SET_AT(loft_set_text, loft_str)
 LOFT_SET_AT(loft_refill_text, loft_str)
+LOFT_HOT_INLINE void loft_append_text_at(loft_cx *cx, loft_ref r, uint32_t fld, loft_str v, bool release,
+                                         const char *file, uint32_t line) {
+    if (LOFT_UNLIKELY(r.rec == 0)) { loft_write_dropped(cx, r, file, line); return; }
+    loft_append_text(cx, r, fld, v, release);
+}
 LOFT_SET_MIN_AT(loft_set_byte_v)
 LOFT_SET_MIN_AT(loft_set_byte_nullable)
 LOFT_SET_MIN_AT(loft_set_short)

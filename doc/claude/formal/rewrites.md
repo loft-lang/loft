@@ -826,7 +826,8 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  `size(h)` reports the representation, so it answers the reserved
                  table (@C150).
                  THE TEXT CLAUSE: a loop the gate declines only for its TEXT SETS —
-                 a text field or element assigned (`OpSetText`, `OpSetTextReplace`),
+                 a text field or element assigned (`OpSetText`, `OpSetTextReplace`,
+                 `OpSetTextAppend`),
                  its target and value still judged as any operand — holds its
                  headers all the same: a text set claims the new text's record and
                  frees the old one, which changes no vector's record or length.  It

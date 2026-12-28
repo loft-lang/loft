@@ -12538,6 +12538,20 @@ impl FnWriter<'_> {
                 };
                 Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), as_view(val)?]))
             }
+            ("OpSetTextAppend", [r, fld, val, release]) => {
+                let fld = Self::literal(fld, "field")?;
+                let release = matches!(release.unspan(), Value::Boolean(true));
+                let (r, val) = self.two(name, &[r, val], ind)?;
+                Ok(self.set_at(
+                    "loft_append_text_at",
+                    &[
+                        as_ref(r)?,
+                        fld.to_string(),
+                        as_view(val)?,
+                        release.to_string(),
+                    ],
+                ))
+            }
             ("OpGetFloat" | "OpGetSingle", [r, fld]) => {
                 let fld = Self::literal(fld, "field")?;
                 let r = self.expr(r, ind)?;

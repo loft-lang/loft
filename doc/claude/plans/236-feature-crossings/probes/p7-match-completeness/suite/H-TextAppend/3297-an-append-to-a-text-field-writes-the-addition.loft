@@ -1,0 +1,136 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3297: `o.s += t` adds `t` to the text the field holds (`@FR-H-TextAppend`): the text reads
+// as if it were read whole, appended to and written back, whatever the right side is, and every
+// other name of the old text keeps its bytes.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1, LOFT_MEMORY_LIMIT=2G.
+struct Doc { out: text, note: text?, n: integer }
+struct Shelf { docs: vector<Doc>, title: text }
+struct Row { k: text, body: text }
+struct Table { rows: hash<Row[k]>, words: vector<text> }
+enum Item { Empty, Named { name: text } }
+
+fn doc(out: text) -> Doc { Doc { out: out, note: null, n: 3 } }
+fn show(n: integer) -> text { "<{n}>" }
+fn deep(n: integer) -> text { if n == 0 { "." } else { "({deep(n - 1)})" } }
+fn maybe(absent: boolean) -> text? { if absent { null } else { "v" } }
+fn add(d: Doc, t: text) { d.out += t; }
+fn twice(d: Doc, t: text) -> text { d.out += t; d.out += t; t }
+fn second(t: text, n: integer) -> integer { if len(t) == 3 { n } else { 0 } }
+fn grow(d: Doc) -> text { d.out += "[g]"; "x" }
+fn repl(d: Doc) -> text { d.out = "new"; "y" }
+fn run(f: fn() -> text) -> text { f() }
+
+fn parts() {
+  d = doc("a");
+  d.out += "b"; d.out += 'c'; d.out += d.n; d.out += 1.5; d.out += true;
+  assert(d.out == "abc31.5true", "each kind of part: {d.out}");
+  d.out = "é"; d.out += "ü"; d.out += '€';
+  assert(d.out == "éü€" && d.out.size() == 7, "bytes and characters: {d.out} {d.out.size()}");
+  d.out = ""; d.out += ""; d.out += "x"; d.out += "";
+  assert(d.out == "x", "nothing added changes nothing: {d.out}");
+}
+
+fn itself() {
+  d = doc("a");
+  d.out += d.out;
+  assert(d.out == "aa", "a text added to itself: {d.out}");
+  d.out += "{d.out}-{d.out}";
+  assert(d.out == "aaaa-aa", "the right side reads the text as it was: {d.out}");
+  add(d, d.out);
+  assert(d.out == "aaaa-aaaaaa-aa", "a parameter that is the field: {d.out}");
+  t = twice(d, d.out[0..2]);
+  assert(d.out == "aaaa-aaaaaa-aaaaaa" && t == "aa", "a part of it, twice: {d.out} {t}");
+}
+
+fn absent() {
+  d = doc("a");
+  d.note += "z";
+  assert(d.note == null, "added to an absent text: {d.note}");
+  d.note += 5;
+  assert(d.note == null, "a number added to an absent text: {d.note}");
+  d.note = "k"; d.note += maybe(false);
+  assert(d.note == "kv", "a value that is there: {d.note}");
+  d.note += maybe(true);
+  assert(d.note == null, "an absent value: {d.note}");
+  d.note = "again"; d.note += "!";
+  assert(d.note == "again!", "written after that: {d.note}");
+}
+
+// A right side that writes the field it is added to: the text read first counts.
+fn through_another_name() {
+  d = doc("a"); e = &d;
+  d.out += grow(e);
+  assert(d.out == "ax", "a right side that appends to it: {d.out}");
+  d.out = "a"; d.out += repl(e);
+  assert(d.out == "ay", "a right side that replaces it: {d.out}");
+  d.out = "a"; d.out += run(fn() -> text { e.out = "q"; "z" });
+  assert(d.out == "az", "a function value that replaces it: {d.out}");
+}
+
+fn places() {
+  s = Shelf { docs: [doc("p"), doc("q")], title: "t" };
+  s.docs[1].out += "r" + s.title; s.title += s.docs[0].out;
+  assert(s.docs[1].out == "qrt" && s.docs[0].out == "p" && s.title == "tp", "fields of elements: {s}");
+  for x in s.docs { x.out += "{x#index}"; }
+  assert(s.docs[0].out == "p0" && s.docs[1].out == "qrt1", "through a loop variable: {s}");
+  s.docs[9].out += "lost";
+  assert(len(s.docs) == 2, "an element that is not there");
+  c = s.docs[0]; c.out += "!";
+  assert(s.docs[0].out == "p0" && c.out == "p0!", "a copy has its own text: {s.docs[0].out} {c.out}");
+  kept = s.docs[0].out; s.docs[0].out += "?";
+  assert(kept == "p0" && s.docs[0].out == "p0?", "a text read before keeps its bytes: {kept}");
+  i = Named { name: "e" };
+  if i is Named { name } { name += "f"; }
+  assert("{i}" == "Named {{ name: \"ef\" }}" || "{i}" == "Named {{name:\"ef\"}}", "a captured field: {i}");
+}
+
+fn elements() {
+  t = Table { rows: [Row { k: "a", body: "A" }], words: ["p", "q"] };
+  t.rows["a"].body += "+"; t.words[1] += "Q"; t.words[-2] += t.words[1];
+  assert(t.rows["a"].body == "A+" && t.words == ["pqQ", "qQ"], "elements: {t}");
+}
+
+fn early(d: Doc, stop: boolean) -> integer { d.out += if stop { return 7 } else { "go" }; 1 }
+fn right_sides() {
+  d = doc("e");
+  assert(early(d, true) == 7 && d.out == "e", "left before the write: {d.out}");
+  assert(early(d, false) == 1 && d.out == "ego", "and not left: {d.out}");
+  d.out += { x = doc("tmp"); x.out += "T"; x.out };
+  assert(d.out == "egotmpT", "a record of its own on the right: {d.out}");
+}
+
+fn many() {
+  d = doc(""); other = doc("");
+  for i in 0..500 {
+    d.out += show(i % 10); other.out += "{deep(i % 3)}";
+    if i % 100 == 99 { other.out = "{len(d.out)}"; }
+  }
+  assert(len(d.out) == 1500, "five hundred appends: {len(d.out)}");
+  assert(d.out[0..9] == "<0><1><2>" && d.out[-6..] == "<8><9>", "their first and last: {d.out[0..9]} {d.out[-6..]}");
+  assert(other.out == "1500", "replaced after it grew: {other.out}");
+}
+
+// An append made while a call holds a text may not release the text it outgrows.  Writing the
+// whole text at each of these appends would claim 5 GB and stop at the store ceiling.
+fn outgrown() {
+  d = doc(""); held = 0;
+  for i in 0..20000 { held += second(show(i % 10), { d.out += "twenty-four bytes added "; 1 }); }
+  assert(held == 20000, "the calls that held a text: {held}");
+  assert(d.out.size() == 480000, "twenty thousand appends: {d.out.size()}");
+  assert(d.out[-24..] == "twenty-four bytes added ", "the last of them: {d.out[-24..]}");
+}
+
+fn main() {
+  parts();
+  itself();
+  absent();
+  through_another_name();
+  places();
+  elements();
+  right_sides();
+  many();
+  outgrown();
+}

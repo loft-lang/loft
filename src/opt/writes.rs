@@ -879,7 +879,7 @@ pub(crate) fn fresh_text_set(name: &str, args: &[Value], fresh: &HashSet<u16>) -
 /// the record it is given, claiming the new text's record and freeing the old one in that
 /// record's store.  Neither changes a vector's record or length, so a held header survives.
 pub(crate) fn is_text_set(name: &str) -> bool {
-    matches!(name, "OpSetText" | "OpSetTextReplace")
+    matches!(name, "OpSetText" | "OpSetTextReplace" | "OpSetTextAppend")
 }
 
 /// `LOFT_NO_FRESH_TEXT_SET=1` — a text written into a just-minted element blocks the loop's

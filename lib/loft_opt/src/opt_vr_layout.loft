@@ -571,7 +571,7 @@ fn native_writes_existing(b: ir::Bundle, d: ir::Definition, def: ir::Definition,
     }
     return target != 1;
   }
-  if (name == "OpSetText" || name == "OpSetTextReplace") && !types::owns_heap(b.types, tp) {
+  if (name == "OpSetText" || name == "OpSetTextReplace" || name == "OpSetTextAppend") && !types::owns_heap(b.types, tp) {
     return false;
   }
   if name == "OpPutRef" {

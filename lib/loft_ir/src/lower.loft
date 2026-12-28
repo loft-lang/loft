@@ -111,6 +111,8 @@ pub enum Code {
   GetText,
   SetText,
   RefillText,
+  // `a` the field, `b` 1 where the block the text outgrows is released.
+  AppendFieldText,
   RefIsNull,
   RefBool,
   Bind,
@@ -884,6 +886,7 @@ fn effect(code: Code, b: integer) -> integer {
     SetInt => -2,
     SetText => -2,
     RefillText => -2,
+    AppendFieldText => -2,
     RefIsNull => 0,
     RefBool => 0,
     Bind => -1,
@@ -1533,6 +1536,10 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     } else {
       emit(l, GetText, KText, fld, 0);
     }
+  } else if name == "OpSetTextAppend" {
+    value(l, b, args[0]!, KRef);
+    value(l, b, args[2]!, KText);
+    emit(l, AppendFieldText, KText, literal(l, args[1]!), if args[3]! is NdBoolean { b: rel } && rel { 1 } else { 0 });
   } else if name == "OpSetInt" || name == "OpSetText" || name == "OpSetTextReplace" {
     value(l, b, args[0]!, KRef);
     fld = literal(l, args[1]!);

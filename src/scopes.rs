@@ -153,6 +153,7 @@ mod scan;
 mod scan_set;
 mod store_flow;
 mod stored_refs;
+mod text_append;
 mod text_replace;
 mod text_return_check;
 mod tuple_binds;
