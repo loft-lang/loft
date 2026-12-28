@@ -217,6 +217,14 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       if el_types::is_unknown(read.tp) {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
+      // (Which variant declares the field is asked on the second pass alone: the first reads the
+      // arguments, and names no temporary.)
+      if enum_recv && e.first_pass {
+        for ea in args {
+          el_ex_assign::expression(e, vars, ea);
+        }
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
       fw = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(read.tp, []));
       el_vars::set_defined(vars, fw);
       cr = el_ex_member::call_ref(e, vars, fw, args);
