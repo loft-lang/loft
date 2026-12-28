@@ -4222,6 +4222,14 @@ pub fn captor_leaver_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_CAPTOR_LEAVER"))
 }
 
+/// `LOFT_NO_TUPLE_HELD_ONCE=1` — a tuple read off a record that a call answers (`made(4).t`) reads each
+/// member out of a call of its own (`Parser::tuple_value_held_once`, `@FR-E-Once`).
+#[must_use]
+pub fn tuple_base_repeats() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_HELD_ONCE"))
+}
+
 /// `LOFT_NO_MIXED_NAME_RELEASE=1` — a fn local that holds a closure of its frame on one run and a
 /// call's on another is not released where a return released the frame's closure
 /// (`scopes::free_vars`, `@FR-L-CapKeep`), and arms that answer such a name share one exit

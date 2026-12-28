@@ -1961,6 +1961,10 @@ static void loft_host_sync(loft_cx *cx) {
 }
 #endif
 
+#ifndef LOFT_STORE_SKIP
+#define LOFT_STORE_SKIP(nr) 0
+#endif
+
 static uint32_t loft_store_make(loft_cx *cx, int counted) {
     uint32_t nr = 0;
 #ifdef LOFT_HOSTED
@@ -1978,7 +1982,7 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
     else
 #endif
     if (cx->hint_table == cx->stores && cx->hint <= cx->nstores) nr = cx->hint;
-    while (nr < cx->nstores && cx->stores[nr].live) nr++;
+    while (nr < cx->nstores && (cx->stores[nr].live || LOFT_STORE_SKIP(nr))) nr++;
 #ifdef LOFT_STRICT_STORES
     if (LOFT_STRICT_ON) cx->strict_floor = nr + 1;
     if (LOFT_STRICT_ON && nr >= 0xFFFF) {

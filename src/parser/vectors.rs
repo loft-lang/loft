@@ -10693,6 +10693,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             );
             return Some(owned);
         }
+        // A tuple read off a record (`h.p.0`) is the tuple of its members' reads, each a place of
+        // its own: every one is asked as a member is.  One already copied answers `None`.
+        if let Type::Tuple(elems) = tp.base()
+            && let Value::Tuple(items) = val.unspan_mut()
+        {
+            let owned = self.tuple_members_copied(items, elems)?;
+            return Some(if tp.is_optional() {
+                Type::optional(owned)
+            } else {
+                owned
+            });
+        }
         // `LOFT_NO_TUPLE_FN_LOCAL=1` (STORE_RECORDS.md § The checks) keeps the member's read.
         if matches!(tp.base(), Type::Function(..))
             && !crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_FN_LOCAL"))
@@ -11052,6 +11064,20 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// Each of the member reads `items` a tuple literal's member would copy, copied; the type of
+    /// the tuple they are then, `None` where none was.
+    fn tuple_members_copied(&mut self, items: &mut [Value], elems: &[Type]) -> Option<Type> {
+        let mut types = elems.to_vec();
+        let mut copied = false;
+        for (item, tp) in items.iter_mut().zip(types.iter_mut()) {
+            if let Some(owned) = self.tuple_member_owned_copy(item, tp) {
+                *tp = owned;
+                copied = true;
+            }
+        }
+        copied.then_some(Type::Tuple(types))
+    }
+
     /// The COPY half of [`Self::tuple_member_owned_copy`]: rewrite `val` into a block that
     /// copies `src`, a heap value of type `tp`, into a frame-local backing and answers it,
     /// answering the copy's type.  A keyed collection, a record, a tuple with a heap leaf and
@@ -11174,7 +11200,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let base = match &src {
                 Value::Var(v) => *v,
                 Value::TupleGet(b, _) => *b,
-                _ => return None,
+                // A member of a member (`t.0.1`) lives in the tuple its temp was read out of.
+                other => crate::use_analysis::nested_member_read(other)?.0,
             };
             let hold_tp = tp.depending(base);
             let h = self.create_unique("tuphold", &hold_tp);

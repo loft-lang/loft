@@ -951,6 +951,7 @@ impl Parser {
             let elem_val = self.get_val(et, nullable, elem_pos, code.clone(), u32::MAX);
             tuple_elems.push(elem_val);
         }
+        self.note_tuple_read(code, pos, &elems_vec);
         if let Some(field) = field {
             return crate::data::v_block(
                 vec![Value::Drop(Box::new(field)), Value::Tuple(tuple_elems)],

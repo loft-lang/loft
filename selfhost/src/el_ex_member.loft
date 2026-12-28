@@ -496,6 +496,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     // `wrap_chain`: wrapped in the `.`'s position on the second pass, as every other step is.
     return ex(if e.first_pass { fread } else { ir::NdSpan { pos: el::pos_at(e, at), inner: fread } }, t);
   }
+  el_ex_tuple::note_tuple_read(e, vars, d, a, x.code);
   got = field_get(e, d, a, x.code);
   if got == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -654,6 +655,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   }
   if non_place_recv {
     if len(offsets) < 2 {
+      el_ex_tuple::note_tuple_read(e, vars, found, fa, place);
       return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
     }
     el::refuse(e, "a field of a struct enum read off something other than a local");
@@ -661,6 +663,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   }
   if len(offsets) < 2 {
     recv = if partial { el_ir::v_if(tag_in(e, place, owning), place, el::cl(e, "OpNullRefSentinel", [])) } else { place };
+    el_ex_tuple::note_tuple_read(e, vars, found, fa, recv);
     return ex(field_get(e, found, fa, recv) ?? ir::NdNull, t);
   }
   // Where the offsets differ, a place an `is` test proved holds one variant reads that variant's field directly.
@@ -751,7 +754,7 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
 // scopes that made them.  A call's answer is lifted by the scope pass, a `??` has a temporary of
 // the statement's, a record member of a literal is copied out (`chain_hold`), and one of a record
 // that owns a droppable is a lease (`@FR-H-Lease`).
-fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT) -> Ex {
+pub fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT) -> Ex {
   member = el_types::base(x.tp);
   record_member = member is TyReference;
   lit_obj = !record_member && match el_ir::unspan(x.code) {

@@ -217,7 +217,7 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
     match u {
       NdBlock { block } => {
         bl = block[0]!;
-        if bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null {
+        if (bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null) || own::nested_member_read(bl) {
           match scope_fn::unspan(bl.operators[0]!) {
             NdSet { var: stmp, inner: sread } => {
               slot_vars += [stmp];
@@ -336,6 +336,17 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
       // `@FR-B-Copy` — a tuple local's member is a place inside the tuple, as a field is inside
       // a record (loft#2880).  The member index is not added: two members read as one place.
       NdTupleGet { var: t } => if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null {
+        held = ir::NdNull;
+        for sv3 in slot_vars {
+          if sv3 == t {
+            held = slot_reads[sv3#index]!;
+            break;
+          }
+        }
+        if !(held is NdNull) {
+          cur = held;
+          continue;
+        }
         return VPlace { v: t, f: field, depth: elems };
       } else {
         return null;

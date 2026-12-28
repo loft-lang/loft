@@ -209,15 +209,13 @@ pub struct Debugger {
     /// The watchpoint that fired during the most recent resume (for the
     /// driver to report), cleared at the start of each resume.
     pub last_watch: Option<WatchHit>,
-    /// Reverse-stepping armed.  When set, each `debug_step` checkpoints the
-    /// pre-step state into `reverse_ring` before executing, so `step_back` can restore it.
-    /// Off by default (normal debug sessions pay no snapshot cost).
+    /// Reverse-stepping armed.  When set, each `debug_step` records a 256-byte
+    /// differential step delta into `reverse_state`, so `step_back` can restore it.
+    /// Off by default (normal debug sessions pay no shadow or diff cost).
     pub reverse: bool,
-    /// The reverse-step checkpoint ring, newest at the back.  Distinct from
-    /// `undo_stack`: a `debug_step` PUSHES the back, `step_back`
-    /// POPS the back + restores.  **Bounded** to `reverse_cap`: a push past the cap drops
-    /// the oldest (front), so only the last N steps are reversible.
-    pub reverse_ring: std::collections::VecDeque<crate::state::StepCheckpoint>,
+    /// The 256-byte differential reverse-stepping engine (one shadow copy per live store +
+    /// bounded delta ring in steps and bytes).  Empty and zero-cost while `reverse` is false.
+    pub(crate) reverse_state: crate::state::ReverseState,
     /// The ring's capacity (the reversible depth), set when reverse is armed from
     /// `LOFT_REVERSE_DEPTH` (default 200).  0 = unset (never, while armed).
     pub reverse_cap: usize,

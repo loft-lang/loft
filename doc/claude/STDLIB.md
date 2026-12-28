@@ -639,7 +639,7 @@ within 0.000001 of a whole number as that number (`2e0` is 2, a rounding error i
 any other does not fit, like one outside the type's range (`@FR-N-Json`); `as_number()`/a
 `float` field read a `JNumber` as-is and widen a `JInteger`. Serialisation is exact
 in both cases: a number that `value` would write back as another one, such as
-`12345678901234567890`, `1e400` or `-9223372036854775808`, keeps the document's own spelling in
+`12345678901234567890`, `1e400` or `-9223372036854775808`, keeps the document's own spelling in <!-- doc-lint: ok -->
 `digits`, and `to_json` and `{v:j}` write that. For any other number `digits` is null.
 `json_number(x)` always builds a `JNumber` (it takes a `float`).
 

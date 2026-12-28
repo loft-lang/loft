@@ -283,7 +283,7 @@ impl State {
     pub fn append_text(&mut self) {
         let text = self.string();
         let pos = self.code::<u16>();
-        if cfg!(debug_assertions) {
+        if self.track_text_positions() {
             self.text_positions
                 .insert(self.stack_cur.pos + self.stack_pos + size_ptr() - u32::from(pos));
         }
@@ -602,6 +602,9 @@ impl State {
         }
         s.clear();
         s.shrink_to(0);
+        if self.track_text_positions() {
+            self.text_positions.remove(&at);
+        }
     }
 
     /**
@@ -622,10 +625,10 @@ impl State {
         }
         s.clear();
         s.shrink_to(0);
-        if cfg!(debug_assertions) {
+        if self.track_text_positions() {
             let var_pos = self.stack_cur.pos + self.stack_pos - u32::from(pos);
             let remove = self.text_positions.remove(&var_pos);
-            assert!(remove, "double free");
+            debug_assert!(remove, "double free");
         }
     }
 
@@ -661,7 +664,7 @@ impl State {
     /// `pos` is read from the bytecode stream as a `const u16`.
     pub fn init_text(&mut self) {
         let pos = self.code::<u16>();
-        if cfg!(debug_assertions) {
+        if self.track_text_positions() {
             self.text_positions
                 .insert(self.stack_cur.pos + self.stack_pos - u32::from(pos));
         }

@@ -2341,6 +2341,35 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     },
     _ => false
   };
+  // A member that is itself a tuple has no view to take: its words would name the stores of the
+  // tuple it is read off, a parameter's too (loft#3129).
+  named_tuple = owned_base || match el_ir::unspan(x.code) {
+    NdVar { n: nts } => el_vars::tp(vars, nts) is TyTuple,
+    NdBlock { block: nub } => nub[0].name == "tuple_unbox" && len(nub[0].operators) > 0 && match el_ir::unspan(nub[0].operators[0]!) {
+      NdSet { inner: nus } => el_ex_base::projection_op(match el_ir::unspan(nus) { NdCall { def_nr: nud } => el::def(e, nud).name, _ => "" }),
+      _ => false
+    },
+    _ => false
+  };
+  // Read off a field (`(m, z) = h.p`) it is the tuple of that member's reads.
+  if !e.first_pass {
+    parts = match el_ir::unspan(x.code) { NdTuple { items: xis } => xis, _ => [] };
+    if len(parts) == len(elems) {
+      for pt in elems {
+        inner_reads = match el_ir::unspan(parts[pt#index]!) { NdTuple { items: pis } => pis, _ => [] };
+        inner_tps = match pt { TyTuple { elems: pes } => pes, _ => [] };
+        if len(inner_reads) == 0 || len(inner_reads) != len(inner_tps) {
+          continue;
+        }
+        pc = el_ex_tuple::member_reads_copied(e, vars, inner_reads, inner_tps, true);
+        if pc != null {
+          parts[pt#index] = pc!.code;
+          elems[pt#index] = pc!.tp;
+        }
+      }
+      x = ex(ir::NdTuple { items: parts }, ir::TyTuple { elems: elems });
+    }
+  }
   tmp = el_vars::work_ref(vars, x.tp);
   if !e.first_pass {
     _ = el_vars::change_var_type(e, vars, tmp, x.tp);
@@ -2475,7 +2504,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     read = if declared_scalar && constant { match el_ir::unspan(x.code) { NdTuple { items } => items[i]!, _ => ir::NdNull } } else { ir::NdTupleGet { var: tmp, idx: i } };
     // A member binds as its own type binds (@C64, @C65): a collection read off an owned tuple
     // local is copied, anything else is read where it lives.
-    if owned_base && el_types::is_collection(etb) && !keyed_kind(etb) && !e.first_pass {
+    if ((owned_base && el_types::is_collection(etb) && !keyed_kind(etb)) || (named_tuple && etb is TyTuple)) && !e.first_pass {
       ocp = el_ex_tuple::member_owned_copy(e, vars, tmp, read, et);
       if ocp != null {
         read = ocp!.code;

@@ -3191,8 +3191,19 @@ pub fn input_byte() -> integer;
 fn c_input_waiting() -> integer;
 #c "loft_crt_input_waiting" "int64_t(void)"
 
-// Is there input to be read, or its end, without a wait?  (On Windows: when it is a pipe.)
+// Is there input to be read, or its end, without a wait?
 pub fn input_waiting() -> boolean { c_input_waiting() != 0 }
+
+fn c_watch_interrupt(on: integer);
+#c "loft_crt_watch_interrupt" "void(int64_t)"
+
+// Catch Ctrl-C / Ctrl-Break at an interactive console so a running debugged program pauses cleanly.
+pub fn watch_interrupt(on: boolean) { c_watch_interrupt(if on { 1 } else { 0 }); }
+
+fn c_take_interrupt() -> integer;
+#c "loft_crt_take_interrupt" "int64_t(void)"
+
+pub fn take_interrupt() -> boolean { c_take_interrupt() != 0 }
 
 fn c_hold_output() -> integer;
 #c "loft_crt_hold_output" "int64_t(void)"
@@ -3220,33 +3231,72 @@ fn c_tell_past(t: text, n: integer);
 // Written to the output itself, past what holds it back.
 pub fn tell_past(t: text) { c_tell_past(t, t.size()); }
 
-pub const NOT_KEPT = 0;
-pub const GOES_ON = 1;
-pub const CAME_BACK = 2;
+// ── Differential reverse-stepping (@PLN254 Part 13.11a) ──
 
-// Keep this moment of the whole program, the last `most` of them: `GOES_ON`; and `CAME_BACK` when it is
-// stepped back to, with what that told in `woken`.  `NOT_KEPT` where it cannot be: on Windows, and
-// while a store lies in a mapped file.
-pub fn keep_moment(most: integer) -> integer;
-#c "loft_crt_keep_moment" "int64_t(int64_t)"
+fn c_rev_subject(on: integer) -> integer;
+#c "loft_crt_rev_subject" "int64_t(int64_t)"
 
-fn c_step_back(t: text, n: integer) -> integer;
-#c "loft_crt_step_back" "int64_t(const char*, int64_t)"
+pub fn rev_subject(on: boolean) -> boolean { c_rev_subject(if on { 1 } else { 0 }) != 0 }
 
-// Everything as it was at the last moment kept, which is told `t`.  This comes back only where there is
-// none.
-pub fn step_back(t: text) { _ = c_step_back("{t}\n", t.size() + 1); }
+fn c_rev_mark_store(nr: integer, is_subject: integer);
+#c "loft_crt_rev_mark_store" "void(int64_t, int64_t)"
 
-fn c_woken(out: vector<u8>) -> integer;
-#c "loft_crt_woken" "int64_t(char*, int64_t)"
+pub fn rev_mark_store(nr: integer, is_subject: boolean) {
+  c_rev_mark_store(nr, if is_subject { 1 } else { 0 });
+}
 
-pub fn woken() -> text {
+pub fn rev_dirty_pause();
+#c "loft_crt_rev_dirty_pause" "void(void)"
+
+pub fn rev_clear();
+#c "loft_crt_rev_clear" "void(void)"
+
+pub fn rev_reset_session();
+#c "loft_crt_rev_reset_session" "void(void)"
+
+pub fn rev_begin_moment(max_steps: integer) -> integer;
+#c "loft_crt_rev_begin_moment" "int64_t(int64_t)"
+
+pub fn rev_abort_moment();
+#c "loft_crt_rev_abort_moment" "void(void)"
+
+pub fn rev_commit_moment() -> integer;
+#c "loft_crt_rev_commit_moment" "int64_t(void)"
+
+pub fn rev_step_back(stk_store: integer, restored_sp: integer) -> integer;
+#c "loft_crt_rev_step_back" "int64_t(int64_t, int64_t)"
+
+pub fn rev_reloc_count() -> integer;
+#c "loft_crt_rev_reloc_count" "int64_t(void)"
+
+fn c_rev_patch_owned(owned: vector<integer>);
+#c "loft_crt_rev_patch_owned" "void(int64_t*, int64_t)"
+
+pub fn rev_patch_owned(owned: vector<integer>) { c_rev_patch_owned(owned); }
+
+fn c_rev_patch_bytes(bytes: vector<u8>, at: integer, kind: integer);
+#c "loft_crt_rev_patch_bytes" "void(uint8_t*, int64_t, int64_t, int64_t)"
+
+pub fn rev_patch_bytes(bytes: vector<u8>, at: integer, kind: integer) {
+  c_rev_patch_bytes(bytes, at, kind);
+}
+
+pub fn rev_ring_bytes() -> integer;
+#c "loft_crt_rev_ring_bytes" "int64_t(void)"
+
+pub fn rev_ring_len() -> integer;
+#c "loft_crt_rev_ring_len" "int64_t(void)"
+
+fn c_rev_subject_snapshot(out: vector<u8>, stk_store: integer, sp: integer) -> integer;
+#c "loft_crt_rev_subject_snapshot" "int64_t(char*, int64_t, int64_t, int64_t)"
+
+pub fn rev_subject_snapshot(stk_store: integer, sp: integer) -> vector<u8> {
   none: vector<u8> = [];
-  n = c_woken(none);
-  if n <= 1 { return ""; }
+  n = c_rev_subject_snapshot(none, stk_store, sp);
+  if n <= 0 { return []; }
   buf = room(n);
-  _ = c_woken(buf);
-  text_from_byte_range(buf, 0, n - 1)
+  got = c_rev_subject_snapshot(buf, stk_store, sp);
+  if got < n { buf[0..got] } else { buf }
 }
 
 // The columns of the terminal this program is typed at; 0 when it is not typed at one.
