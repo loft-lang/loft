@@ -61,14 +61,14 @@ N_UPGRADE_OWED_NEXT = 44;
 N_UPGRADE_OWED_FINISH = 45;
 N_UPGRADE_OWED_RECORD = 46;
 N_UPGRADE_ROUTINE = 47;
+N_UPGRADE_OWED_OLD = 233;
+N_UPGRADE_OWED_FROM = 234;
 N_LOG = 48;
 N_SOURCE_DIR_DEST = 49;
 N_LOAD_KEY = 50;
 N_JSON_PARSE = 51;
 N_JSON_ERRORS_DEST = 52;
 N_PARSE_ERRORS_OF = 53;
-N_UPGRADE_OWED_OLD = 54;
-N_UPGRADE_OWED_FROM = 55;
 // The JsonValue natives: one number each, from `N_JV` on, in `jv_which`'s order.
 N_JV = 60;
 // The engine-host kernel's natives (`lib/engine_host`): `N_KERNEL + which` for a routine with a
@@ -78,6 +78,9 @@ N_JV = 60;
 // routine, the operands (0 none, 1 an integer, 2 two, 3 a text, 4 an integer and a text, 5 a
 // text and two integers) then the answer (0 an integer, 1 a boolean, 2 none).
 pub N_KERNEL = 400;
+// The two that serve the sockets, a server's and a client's.
+pub N_KERNEL_PUMP = 401;
+pub N_KERNEL_CLIENT_PUMP = 424;
 pub N_KERNEL_TEXT = 450;
 pub N_KERNEL_FETCH = 460;
 KERNEL_COUNT = 40;
@@ -343,6 +346,32 @@ fn ensure_table(ts: vector<ir::DbType>, tl: vector<boolean>) {
   }
 }
 
+// The run's sidecars, each its index in the C runtime's table: every persisted root's, told once with
+// what a load of another layout converts it by (`@FR-L-Sound`) and the rows that conversion writes.
+pub fn ensure_sidecars(img: ir::RunImage, ix: vector<integer>, told: vector<boolean>) {
+  if len(ix) > 0 || len(img.sidecars) == 0 {
+    return;
+  }
+  for t in img.types {
+    crt::type_name(t#index, t.name);
+  }
+  for sc in img.sidecars {
+    at = crt::sidecar_add(sc.tp, sc.hash, sc.walks, sc.before, sc.after, sc.dump, img.oldest, img.bridge);
+    ix += [at];
+    for u in img.upgrades {
+      if u.tp != sc.tp {
+        continue;
+      }
+      crt::sidecar_upgrade(at, u.desc, img.version);
+      for n in u.names {
+        id = u.ids[n#index] ?? continue;
+        crt::sidecar_upgrade_name(at, n, id);
+        ptypes::prepare(img.types, id, told);
+      }
+    }
+  }
+}
+
 // The `n` key parts on the stack under `top` — the first key on top, as `State::stack_keys`
 // pops them — pushed onto the C runtime's key stack in key order, each read as its plan says
 // (`State::keyed_facts`: the part count at `plan` in `parts`, then each part's `KP_*`).
@@ -482,8 +511,6 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
     return native_upgrade_owed_finish(nh, stk, sp, io, tb);
   } else if nh == N_UPGRADE_OWED_RECORD || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM {
     return native_upgrade_owed_ref(nh, stk, sp, io, tb);
-  } else if nh == N_UPGRADE_ROUTINE {
-    return native_upgrade_routine(nh, stk, sp, io, tb);
   } else if nh == N_YIELD_FRAME {
     return native_yield_frame(nh, stk, sp, io, tb);
   } else if nh == N_TEXT_RFIND {
@@ -557,7 +584,7 @@ pub fn is_state_native(nh: integer) -> boolean {
 
 // Whether `light` carries native handler `nh`.
 pub fn is_light(nh: integer) -> boolean {
-  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_PROCESS_RUN || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_STORE_RECLAIM || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_RECORD || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM || nh == N_UPGRADE_ROUTINE || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
+  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_PROCESS_RUN || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_STORE_RECLAIM || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_RECORD || nh == N_UPGRADE_OWED_OLD || nh == N_UPGRADE_OWED_FROM || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
 }
 
 pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>, why: vector<text>) -> integer {
@@ -577,6 +604,8 @@ pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, s
     return native_source_dir_dest(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_STORE_VERIFY {
     return native_store_verify(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
+  } else if nh == N_UPGRADE_ROUTINE {
+    return native_upgrade_routine(img, stk, sp, tl, sidecar_ix, ptold);
   } else if nh == N_LOAD_KEY {
     return native_load_key(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_STORE_PERSIST_COPY || nh == N_STORE_LOAD {
@@ -1318,24 +1347,14 @@ fn native_upgrade_owed_finish(_nh: integer, stk: integer, sp0: integer, _io: vec
   sp
 }
 
-// `light`'s branch for `nh == N_UPGRADE_OWED_RECORD / OLD / FROM`.
-fn native_upgrade_owed_ref(nh: integer, stk: integer, sp0: integer, io: vector<integer>, _tb: vector<u8>) -> integer {
+// `light`'s branch for the record a conversion owes something, its old fields and the release the
+// store came from.
+fn native_upgrade_owed_ref(nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
   sp = sp0;
-  which = if nh == N_UPGRADE_OWED_RECORD { 0 } else if nh == N_UPGRADE_OWED_OLD { 1 } else { 2 };
-  crt::upgrade_owed_ref(which, io);
-  crt::set_slot_ref(stk, sp, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0);
+  at: vector<integer> = [NULL_STORE, 0, 0];
+  crt::upgrade_owed_ref(if nh == N_UPGRADE_OWED_RECORD { 0 } else if nh == N_UPGRADE_OWED_OLD { 1 } else { 2 }, at);
+  crt::set_slot_ref(stk, sp, at[0] ?? NULL_STORE, at[1] ?? 0, at[2] ?? 0);
   sp += 16;
-  sp
-}
-
-// `light`'s branch for `nh == N_UPGRADE_ROUTINE`.
-fn native_upgrade_routine(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
-  sp = sp0;
-  tp = get(stk, sp - 24) ?? -1;
-  old = get(stk, sp - 16) ?? -1;
-  ver = get(stk, sp - 8) ?? -1;
-  sp -= 24;
-  crt::upgrade_routine(tp, old, ver);
   sp
 }
 
@@ -1625,8 +1644,23 @@ fn native_store_verify(_nh: integer, _idx: integer, img: ir::RunImage, stk: inte
   sp
 }
 
+// `call_native`'s branch for `nh == N_UPGRADE_ROUTINE`: a routine told by the types it takes, ahead of
+// the load that may owe it a call.
+fn native_upgrade_routine(img: ir::RunImage, stk: integer, sp0: integer, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>) -> integer {
+  sp = sp0;
+  ensure_table(img.types, tl);
+  ensure_sidecars(img, sidecar_ix, ptold);
+  // The runtime makes the release's record and the old one: each by the layout of its type.
+  for k in 1..4 {
+    ptypes::prepare(img.types, get(stk, sp - 8 * k) ?? 0, ptold);
+  }
+  crt::upgrade_routine(get(stk, sp - 24) ?? -1, get(stk, sp - 16) ?? -1, get(stk, sp - 8) ?? -1);
+  sp -= 24;
+  sp
+}
+
 // `call_native`'s branch for `nh == N_LOAD_KEY`.
-fn native_load_key(_nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, _ptold: vector<boolean>, why: vector<text>) -> integer {
+fn native_load_key(_nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>, why: vector<text>) -> integer {
   sp = sp0;
   // A paged load of one key (`paged_load`): the key, the path and the collection's place
   // popped; its root type's sidecar and plan from the image.
@@ -1691,11 +1725,7 @@ fn native_load_key(_nh: integer, idx: integer, img: ir::RunImage, stk: integer, 
     why[0] = "a paged load without a sidecar the runner can use: {img.natives[idx] ?? ""}";
     return -1;
   }
-  if len(sidecar_ix) == 0 {
-    for sc in img.sidecars {
-      sidecar_ix += [crt::sidecar_add(sc.tp, sc.hash, sc.walks, sc.before, sc.after, sc.dump, img.oldest, img.bridge)];
-    }
-  }
+  ensure_sidecars(img, sidecar_ix, ptold);
   lks = img.sidecars[lki]!;
   if lkname == "n_store_load_range" {
     set(stk, sp, crt::pg_load_range(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, lkpath, sidecar_ix[lki] ?? -1, lks.prangerefusal, lks.prangecontent, lks.tp, lkint, lkhi));
@@ -1716,33 +1746,6 @@ fn native_load_key(_nh: integer, idx: integer, img: ir::RunImage, stk: integer, 
   sp
 }
 
-// Stage the program's converting-load descriptions (`Bundle.upgrades`, `@FR-L-Sound`) into the
-// runtime shim and populate the parse table rows they build records through.
-pub fn install_upgrades(b: ir::Bundle, ptold: vector<boolean>) {
-  crt::upgrades_reset();
-  if len(b.upgrades) == 0 {
-    return;
-  }
-  for ut in b.upgrade_types {
-    if ut >= 0 && ut < len(b.types) {
-      ptypes::prepare(b.types, ut, ptold);
-    }
-  }
-  for u in b.upgrades {
-    if u.tp >= 0 && u.tp < len(b.types) {
-      ptypes::prepare(b.types, u.tp, ptold);
-    }
-    uix = crt::upgrade_begin(u.tp, u.desc, len(u.names), b.version);
-    for k in 0..len(u.names) {
-      id = u.ids[k] ?? -1;
-      if id >= 0 && id < len(b.types) {
-        ptypes::prepare(b.types, id, ptold);
-      }
-      crt::upgrade_item(uix, k, u.names[k] ?? "", id);
-    }
-  }
-}
-
 // `call_native`'s branch for `nh == N_STORE_PERSIST_COPY || nh == N_STORE_LOAD`.
 fn native_store_persist_copy(nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>, why: vector<text>) -> integer {
   sp = sp0;
@@ -1760,18 +1763,11 @@ fn native_store_persist_copy(nh: integer, idx: integer, img: ir::RunImage, stk: 
       pci = i;
     }
   }
-  if pci < 0 || (nh == N_STORE_PERSIST_COPY && (img.sidecars[pci]?.refs ?? false)) {
+  if pci < 0 {
     why[0] = "a store persisted or loaded without a sidecar the runner can use: {img.natives[idx] ?? ""}";
     return -1;
   }
-  if nh == N_STORE_LOAD && pck >= 0 && pck < len(img.types) {
-    ptypes::prepare(img.types, pck, ptold);
-  }
-  if len(sidecar_ix) == 0 {
-    for sc in img.sidecars {
-      sidecar_ix += [crt::sidecar_add(sc.tp, sc.hash, sc.walks, sc.before, sc.after, sc.dump, img.oldest, img.bridge)];
-    }
-  }
+  ensure_sidecars(img, sidecar_ix, ptold);
   pcix = sidecar_ix[pci] ?? -1;
   set_bool(stk, sp, if nh == N_STORE_PERSIST_COPY { crt::image_write(pcs, io[1] ?? 0, io[2] ?? 0, pcpath, pcix) } else { crt::image_load(pcs, io[1] ?? 0, io[2] ?? 0, pcpath, pcix) });
   sp += 8;

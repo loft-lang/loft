@@ -17,11 +17,12 @@ use el_expressions;
 use el_ex_base;
 use el_ex_into;
 use el_types;
+use upgrade_names;
 
 pub fn synth_upgrade_drain(e: el::El) {
   loads: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.def_type == el::DT_FUNCTION && is_loader(d.name) {
+    if d.def_type == el::DT_FUNCTION && upgrade_names::is_loader(d.name) {
       loads += [d#index];
     }
   }
@@ -40,7 +41,11 @@ pub fn synth_upgrade_drain(e: el::El) {
   }
   if drain < 0 {
     synth_upgrade_fills(e);
-    for r in upgrade_routines(e) { synth_upgrade_routine(e, r); }
+    e.b.upgrade_types = [];
+    for r in upgrade_routines(e) {
+      synth_upgrade_routine(e, r);
+      e.b.upgrade_types += [el::def(e, r.item).known_type, el::def(e, r.old).known_type, el::def(e, r.version).known_type];
+    }
     drain = drain_fn(e);
   }
   register = el::made_nr(e, "n___upgrade_register");
@@ -48,12 +53,6 @@ pub fn synth_upgrade_drain(e: el::El) {
   for c in callers {
     e.b.data.definitions[c].code = [wrap(e.b.data.definitions[c].code[0] ?? ir::NdNull, loads, drain, register)];
   }
-}
-
-// The loaders the drain follows, by name in every source (`swap_world` is the `engine_host`
-// library's).
-fn is_loader(nm: text) -> boolean {
-  nm == "n_store_load" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world"
 }
 
 // `calls_unwrapped`: does `n` call a loader outside a drain call?
@@ -197,13 +196,9 @@ fn is_release(d: const ir::Definition) -> boolean {
   d.name == "Release" && fields.join(",") == "major,minor,patch"
 }
 
-fn upgrade_routine_name(e: el::El, item: integer) -> text {
-  "__upgrade_{clean_ident(el::def(e, item).name)}"
-}
-
 // `synth_upgrade_routine`: the wrapper takes the three records as the drain hands them over.
 fn synth_upgrade_routine(e: el::El, r: Routine) {
-  name = upgrade_routine_name(e, r.item);
+  name = upgrade_names::routine_name(el::def(e, r.item));
   key = "n_{name}";
   if el::def_nr(e, key) >= 0 {
     return;
@@ -259,22 +254,6 @@ fn finish(e: el::El, f_nr: integer, vars: el_vars::Vars, body: vector<ir::Node>,
   e.context = outer;
 }
 
-fn clean_ident(s: text) -> text {
-  out = "";
-  for c in s {
-    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
-      out += "{c}";
-    } else {
-      out += "_";
-    }
-  }
-  out
-}
-
-fn upgrade_fill_name(e: el::El, d_nr: integer, a_nr: integer) -> text {
-  "__fill_{clean_ident(el::def(e, d_nr).name)}__{clean_ident(el::def(e, d_nr).attributes[a_nr]!.name)}"
-}
-
 fn synth_upgrade_fills(e: el::El) {
   todo_d: vector<integer> = [];
   todo_a: vector<integer> = [];
@@ -296,7 +275,7 @@ fn synth_upgrade_fills(e: el::El) {
 }
 
 fn synth_upgrade_fill(e: el::El, d_nr: integer, a_nr: integer) {
-  name = upgrade_fill_name(e, d_nr, a_nr);
+  name = upgrade_names::fill_name(el::def(e, d_nr), a_nr);
   key = "n_{name}";
   if el::def_nr(e, key) >= 0 {
     return;
@@ -350,7 +329,7 @@ fn drain_fn(e: el::El) -> integer {
       continue;
     }
     for a in d.attributes {
-      fill = el::def_nr(e, "n_{upgrade_fill_name(e, d#index, a#index)}");
+      fill = el::def_nr(e, "n_{upgrade_names::fill_name(el::def(e, d#index), a#index)}");
       if fill < 0 {
         continue;
       }
@@ -378,7 +357,7 @@ fn drain_fn(e: el::El) -> integer {
     owed = el::def(e, r.item).known_type * 65536 + 65535;
     lit = if owed <= 2147483647 { ir::NdInt { n: owed } } else { ir::NdLong { n: owed } };
     test = el::cl(e, "OpEqInt", [ir::NdVar { n: k }, lit]);
-    call = ir::NdCall { def_nr: el::def_nr(e, "n_{upgrade_routine_name(e, r.item)}"), args: [
+    call = ir::NdCall { def_nr: el::def_nr(e, "n_{upgrade_names::routine_name(el::def(e, r.item))}"), args: [
       ir::NdCall { def_nr: el::def_nr(e, "n_store_upgrade_owed_from"), args: [] },
       ir::NdCall { def_nr: el::def_nr(e, "n_store_upgrade_owed_old"), args: [] },
       ir::NdCall { def_nr: record, args: [] }

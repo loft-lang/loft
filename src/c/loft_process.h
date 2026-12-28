@@ -1197,11 +1197,7 @@ static int64_t loft_git_query(loft_cx *cx, int64_t kind, loft_str a, loft_str b,
                     loft_push_cstr(cx, out, sd);
                 } else {
                     char cwd[4096];
-#if defined(_WIN32)
-                    loft_push_cstr(cx, out, _getcwd(cwd, (int) sizeof cwd) ? cwd : "the working directory");
-#else
-                    loft_push_cstr(cx, out, getcwd(cwd, sizeof cwd) ? cwd : "the working directory");
-#endif
+                    loft_push_cstr(cx, out, loft_cwd(cwd, sizeof cwd) ? cwd : "the working directory");
                 }
             }
             free(o.p);

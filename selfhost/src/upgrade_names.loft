@@ -1,0 +1,187 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The functions the compiler makes for a load of an older store: what fills a field with the
+// default the program computes (`upgrade_names::fill_name`) and what calls an `upgrade` routine
+// (`upgrade_names::routine_name`).  And which functions the compiler wrote a sandboxed one is judged
+// with (`sandbox::referenced_defs`, `@FR-Cap-Safe`, `@FR-L-Upgrade-Routine`).
+// Part of the store upgrade (`@I70`) and of the sandbox policy and its enforcement (`@I82`).
+
+use ir;
+use el;
+use el_ir;
+
+fn clean_ident(s: text) -> text {
+  out = "";
+  for c in s {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+      out += "{c}";
+    } else {
+      out += "_";
+    }
+  }
+  out
+}
+
+pub fn fill_name(d: const ir::Definition, a_nr: integer) -> text {
+  "__fill_{clean_ident(d.name)}__{clean_ident(d.attributes[a_nr]!.name)}"
+}
+
+pub fn routine_name(d: const ir::Definition) -> text {
+  "__upgrade_{clean_ident(d.name)}"
+}
+
+// @PLN196, `STORE_LOADS`: the loaders the drain follows, by name in every source (`swap_world` is the
+// `engine_host` library's).
+pub fn is_loader(nm: text) -> boolean {
+  nm == "n_store_load" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world"
+}
+
+// `is_drain`: one of the two functions put around a load, which name what every load may run.
+fn is_drain(d: ir::Definition) -> boolean {
+  nm = ir::def_label(d);
+  nm == "n___upgrade_drain" || nm == "n___upgrade_register"
+}
+
+// `sandbox::compiler_wrote`: a function no program names, judged as part of the one that calls it.
+// A lambda is the program's own text and is judged as its own function.
+pub fn compiler_wrote(d: ir::Definition) -> boolean {
+  d.def_type == el::DT_FUNCTION
+    && ((d.made && !ir::def_label(d).starts_with("n___lambda_")) || d.name.starts_with("__frames_")
+        || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")
+        || d.name.ends_with("_OpCopyAll") || d.name.ends_with("_OpCopyTail"))
+}
+
+// `referenced_defs`: the functions judged with `nr`, those the compiler wrote that its body calls
+// or that its loads run, and theirs in turn.
+pub fn judged_with(b: ir::Bundle, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  collect_judged(b, nr, out);
+  out
+}
+
+#recursive "a function enters `out` before its body is read, so each is read once"
+fn collect_judged(b: ir::Bundle, nr: integer, out: &vector<integer>) {
+  found: vector<integer> = [];
+  if len(b.data.definitions[nr]!.code) > 0 {
+    collect_calls(b, nr, b.data.definitions[nr]!.code[0]!, found);
+  }
+  for f in found {
+    if f != nr && !out.contains(f) {
+      out += [f];
+      collect_judged(b, f, out);
+    }
+  }
+}
+
+fn collect_calls(b: ir::Bundle, nr: integer, n: ir::Node, found: &vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => {
+      if is_loader(b.data.definitions[def_nr]!.name) {
+        found += run_by_load(b, store_owner(b, nr, args[0] ?? ir::NdNull));
+      } else if compiler_wrote(b.data.definitions[def_nr]!) && !is_drain(b.data.definitions[def_nr]!) {
+        found += [def_nr];
+      }
+    },
+    NdFnRef { def_nr } => if def_nr >= 0 && compiler_wrote(b.data.definitions[def_nr]!) {
+      found += [def_nr];
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_calls(b, nr, c, found);
+  }
+}
+
+// Does a call of `d` run more than `d` names: a loader, or a function the compiler wrote?
+pub fn runs_more(d: ir::Definition) -> boolean {
+  is_loader(d.name) || (compiler_wrote(d) && !is_drain(d))
+}
+
+// `store_owner`: the types the variable names whose store the value `n` lies in: `t` for
+// `t.world`.  Empty where the call does not say.
+fn store_owner(b: ir::Bundle, nr: integer, n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match n {
+    NdSpan { inner } => out = store_owner(b, nr, inner),
+    NdVar { n: v } => named_defs(b.data.definitions[nr]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid, out),
+    NdCall { args } => if len(args) > 0 { out = store_owner(b, nr, args[0]!); },
+    _ => {}
+  }
+  out
+}
+
+// `run_by_load`: the value may be a part of the record its store holds, so every type that holds
+// an owner counts with all it holds itself; without an owner, every type counts.
+fn run_by_load(b: ir::Bundle, owner: vector<integer>) -> vector<integer> {
+  held: vector<integer> = [];
+  for d in b.data.definitions {
+    if held.contains(d#index) || !holds_values(d.def_type) {
+      continue;
+    }
+    within: vector<integer> = [];
+    defs_within(b, d#index, within);
+    if len(owner) == 0 || any(owner, |o| { within.contains(o) }) {
+      for w in within {
+        if !held.contains(w) {
+          held += [w];
+        }
+      }
+    }
+  }
+  names: vector<text> = [];
+  for h in held {
+    for a in b.data.definitions[h]!.attributes {
+      names += ["n_{fill_name(b.data.definitions[h]!, a#index)}"];
+    }
+    names += ["n_{routine_name(b.data.definitions[h]!)}"];
+  }
+  [for d in b.data.definitions if (d.name.starts_with("n___fill_") || d.name.starts_with("n___upgrade_")) && names.contains(d.name) { d#index }]
+}
+
+fn holds_values(kind: integer) -> boolean {
+  kind == el::DT_STRUCT || kind == el::DT_ENUM || kind == el::DT_ENUM_VALUE || kind == el::DT_VECTOR
+}
+
+// `defs_within`: `d` and every definition a value of it holds.
+#recursive "a definition enters `seen` before what it holds is read, so each is read once"
+fn defs_within(b: ir::Bundle, d: integer, seen: &vector<integer>) {
+  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) || !holds_values(b.data.definitions[d]!.def_type) {
+    return;
+  }
+  seen += [d];
+  held: vector<integer> = [];
+  for a in b.data.definitions[d]!.attributes {
+    named_defs(a.typedef[0] ?? ir::TyVoid, held);
+  }
+  named_defs(b.data.definitions[d]!.returned[0] ?? ir::TyVoid, held);
+  if b.data.definitions[d]!.def_type == el::DT_ENUM {
+    for v in b.data.definitions {
+      if v.def_type == el::DT_ENUM_VALUE && v.parent == d {
+        held += [v#index];
+      }
+    }
+  }
+  for h in held {
+    defs_within(b, h, seen);
+  }
+}
+
+// `named_defs`: each struct or enum with fields that `t` names itself.
+fn named_defs(t: ir::TypeT, out: &vector<integer>) {
+  match t {
+    TyReference { n } => out += [n],
+    TyEnum { n, is_ref } => if is_ref { out += [n]; },
+    TySorted { n } => out += [n],
+    TyIndex { n } => out += [n],
+    TyHash { n } => out += [n],
+    TyRadix { n } => out += [n],
+    TyTrie { n } => out += [n],
+    TyVector { inner } => named_defs(inner, out),
+    TyOptional { inner } => named_defs(inner, out),
+    TyRefVar { inner } => named_defs(inner, out),
+    TyRewritten { inner } => named_defs(inner, out),
+    TyTuple { elems } => for e in elems { named_defs(e, out); },
+    _ => {}
+  }
+}

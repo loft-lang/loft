@@ -1,0 +1,300 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51 — a frame of a stopped program: which of its locals are in scope where it stands, which of
+// those the frame still holds, and what they hold (`State::frame_view`, `render_frame_local`).
+//
+// Three facts decide it, all written by the bytecode writer with its debug tables on:
+// a local is IN SCOPE inside a span of the block that declares it; it is SET once a store of it has
+// been passed; and it OWNS its slot until another local's store took the same bytes, for the slots of
+// one frame are shared by locals that do not live together.
+use ir;
+use crt;
+use state;
+use bgen;
+use bgen_image;
+use frame;
+use narrow;
+use natives;
+use binds;
+use lower;
+use scope;
+use lil_literal;
+
+pub const HELD = 0;
+pub const UNSET = 1;
+pub const REUSED = 2;
+pub const ELSEWHERE = 3;
+
+pub struct Local {
+  pub name: text,
+  pub var: integer,
+  // Its place in the stack store, and how the slot is read: a view of a text rather than a text
+  // (`arg`), a narrow integer in its field's bytes (`linked`).
+  pub at: integer,
+  pub view: boolean,
+  pub linked: boolean,
+  pub argument: boolean,
+  pub state: integer,
+  // The local that has the slot now, where `state` is `REUSED`.
+  pub by: text,
+}
+
+// The place in `tbl`'s (position, value) pairs of the last one at or before `pc`; -1 for none.
+fn pair_before(tbl: const vector<u32>, pc: integer) -> integer {
+  lo = 0;
+  hi = len(tbl) / 2;
+  #decreases hi - lo
+  while lo < hi {
+    mid = (lo + hi) / 2;
+    if (tbl[2 * mid] ?? 0) as integer <= pc { lo = mid + 1; } else { hi = mid; }
+  }
+  lo - 1
+}
+
+// The source line of code position `pc`; 0 before the first.
+pub fn line_at(st: const bgen_image::Stream, pc: integer) -> integer {
+  k = pair_before(st.lines, pc);
+  if k < 0 { 0 } else { (st.lines[2 * k + 1] ?? 0) as integer }
+}
+
+// Does a line of the source start exactly at `pc`?
+pub fn starts_line(st: const bgen_image::Stream, pc: integer) -> boolean {
+  k = pair_before(st.lines, pc);
+  k >= 0 && (st.lines[2 * k] ?? 0) as integer == pc
+}
+
+// The lines of definition `d`'s own code, as (position, line) pairs in code order.
+pub fn lines_of(st: const bgen_image::Stream, d: integer) -> vector<integer> {
+  from = (st.starts[d] ?? 0) as integer;
+  till = (st.starts[d + 1] ?? 0) as integer;
+  out: vector<integer> = [];
+  k = pair_before(st.lines, from - 1) + 1;
+  #decreases len(st.lines) / 2 - k
+  while 2 * k + 1 < len(st.lines) {
+    pc = (st.lines[2 * k] ?? 0) as integer;
+    if pc >= till {
+      break;
+    }
+    out += [pc, (st.lines[2 * k + 1] ?? 0) as integer];
+    k += 1;
+  }
+  out
+}
+
+fn overlap(a: integer, la: integer, b: integer, lb: integer) -> boolean {
+  a < b + lb && b < a + la
+}
+
+// Every local of definition `d` that has a slot, as frame `args_base` holds it at `pc`.
+pub fn view(b: ir::Bundle, st: const bgen_image::Stream, d: integer, args_base: integer, pc: integer) -> vector<Local> {
+  def = b.data.definitions[d]!;
+  vars = def.variables.variables;
+  views = bgen::mark_text_views(b, d);
+  from = (st.starts[d] ?? 0) as integer;
+  till = (st.starts[d + 1] ?? 0) as integer;
+  body = till;
+  k = 0;
+  #decreases len(st.scopes) - k
+  while k + 2 < len(st.scopes) {
+    s = (st.scopes[k] ?? 0) as integer;
+    if s >= from && s < body { body = s; }
+    k += 3;
+  }
+  open: vector<integer> = [];
+  k = 0;
+  #decreases len(st.scopes) - k
+  while k + 2 < len(st.scopes) {
+    s = (st.scopes[k] ?? 0) as integer;
+    // The function's first line starts at what lays out its frame, just before the body's block opens.
+    here = if pc < body { body } else { pc };
+    if s >= from && s < till && here >= s && here < (st.scopes[k + 1] ?? 0) as integer {
+      open += [(st.scopes[k + 2] ?? 0) as integer];
+    }
+    k += 3;
+  }
+  // Per local, where its latest store at or before `pc` ends; -1 for none yet.
+  stored = [for _ in 0..len(vars) { -1 }];
+  k = 0;
+  #decreases len(st.stores) - k
+  while k + 2 < len(st.stores) {
+    s = (st.stores[k] ?? 0) as integer;
+    e = (st.stores[k + 1] ?? 0) as integer;
+    v = (st.stores[k + 2] ?? 0) as integer;
+    if s >= from && s < till && e <= pc && v < len(vars) && e > (stored[v] ?? -1) {
+      stored[v] = e;
+    }
+    k += 3;
+  }
+  same = if def.code[0] == null { [] } else { scope::range_aliases(def.code[0]!, def.variables, scope::ops_of(b)) };
+  out: vector<Local> = [];
+  arg_at = 0;
+  for v in vars {
+    i = v#index;
+    t = v.type_def[0] ?? ir::TyVoid;
+    slot = v.stack_pos;
+    if v.argument {
+      slot = arg_at;
+      arg_at += frame::stepped(frame::width(t, true));
+    } else if slot == 65535 {
+      continue;
+    }
+    x = Local { name: v.name, var: i, at: args_base + slot, view: v.argument || (views[i] ?? false), linked: v.linked_narrow, argument: v.argument, state: HELD, by: "" };
+    if !v.argument {
+      if !open.contains(v.scope) {
+        x.state = ELSEWHERE;
+      } else if stored[i] < 0 {
+        x.state = UNSET;
+      } else {
+        // Whoever wrote these bytes last has them.
+        last = stored[i] ?? -1;
+        for w in vars {
+          j = w#index;
+          if j == i || w.argument || w.stack_pos == 65535 || (stored[j] ?? -1) <= last {
+            continue;
+          }
+          one_value = false;
+          for a in same {
+            one_value = one_value || ((a.lv == i && a.ix == j) || (a.lv == j && a.ix == i));
+          }
+          if !one_value && overlap(slot, frame::width(t, false), w.stack_pos, frame::width(w.type_def[0] ?? ir::TyVoid, false)) {
+            last = stored[j] ?? -1;
+            x.state = REUSED;
+            x.by = w.name;
+          }
+        }
+      }
+    }
+    out += [x];
+  }
+  out
+}
+
+// What a reader is told in place of the value of a local the frame does not hold; "" for one it does.
+pub fn marker(x: const Local) -> text {
+  if x.state == UNSET { "<unset>" } else if x.state == REUSED { "<reused by {x.by}>" } else if x.state == ELSEWHERE { "<out of scope>" } else { "" }
+}
+
+// Why the frame cannot answer for local `x`; "" when it can.
+pub fn reason(x: const Local) -> text {
+  if x.state == ELSEWHERE {
+    "`{x.name}` is a local of this function but is not in scope at this line — break inside the block that declares it"
+  } else if x.state == UNSET {
+    "`{x.name}` is in scope but has no value yet at this line — its first assignment has not run"
+  } else if x.state == REUSED {
+    "`{x.name}` is in scope but the frame no longer holds it — its stack slot was reused by `{x.by}`; break earlier in the function to read it"
+  } else {
+    ""
+  }
+}
+
+// A local the source names, and not one the compiler made or a `#` counter of a loop.
+pub fn written(x: const Local) -> boolean {
+  !x.name.starts_with("__") && !x.name.contains("#")
+}
+
+pub fn type_of(b: ir::Bundle, d: integer, x: const Local) -> ir::TypeT {
+  b.data.definitions[d]!.variables.variables[x.var]!.type_def[0] ?? ir::TyVoid
+}
+
+// The schema type of the values of `t`; -1 for one the schema has no type for.
+pub fn schema_type(b: ir::Bundle, t: ir::TypeT) -> integer {
+  k = match binds::base(t) {
+    // A value on the stack takes its whole eight bytes, whatever its range.
+    TyInteger { spec: _ } => 0,
+    TyFloat => 3,
+    TySingle => 2,
+    _ => bgen::known_type_of(b, t)
+  };
+  if k == 65535 { -1 } else { k }
+}
+
+// The value local `x` of definition `d` holds, as `f` writes it.  A keyed collection is named by its
+// type, for its contents may be anything: `<hash<P[a]>>`.
+pub fn shown(b: ir::Bundle, s: state::State, d: integer, x: const Local, f: lil_literal::Form) -> text {
+  shown_type(b, s, type_of(b, d, x), x, f)
+}
+
+fn shown_type(b: ir::Bundle, s: state::State, declared: ir::TypeT, x: const Local, f: lil_literal::Form) -> text {
+  t = binds::base(declared);
+  if t is TyText {
+    v = if x.view { crt::stack_str(s.stk, x.at) } else { crt::slot_text(s.stk, x.at, false) };
+    return if v == null { "null" } else if f.json { json_string(v!).to_json() } else { lil_literal::quoted(v!, f.source) };
+  }
+  if t is TyInteger && x.linked {
+    sl = narrow::local_slot(declared);
+    if sl != null {
+      n = narrow_at(sl!, s.stk, 1, 8 + x.at);
+      return if n == null { "null" } else { "{n}" };
+    }
+  }
+  match t {
+    TyRefVar { inner } => {
+      r = s.ref_at(x.at);
+      if r.rec == 0 || r.store_nr == state::NULL_STORE {
+        return "null";
+      }
+      return linked_value(b, s, inner, r, f);
+    }
+    _ => {}
+  }
+  if t is TyTuple || t is TyFunction || t is TyIterator || t is TyRoutine {
+    return "<{type_named(b, declared)}>";
+  }
+  heap = frame::width(t, false) == 12;
+  tp = schema_type(b, t);
+  if heap {
+    r = s.ref_at(x.at);
+    if r.store_nr == state::NULL_STORE || (r.rec == 0 && r.pos == 0) {
+      return "null";
+    }
+    keyed = t is TyHash || t is TySorted || t is TyIndex || t is TyRadix || t is TyTrie;
+    if tp < 0 || (keyed && f.elements >= 0) {
+      return "<{type_named(b, t)}>";
+    }
+    return if crt::store_live(r.store_nr) { lil_literal::value(b, tp, crt::Pos { s: r.store_nr, r: r.rec, p: r.pos }, f) } else { "<freed>" };
+  }
+  if tp < 0 {
+    return "<{type_named(b, t)}>";
+  }
+  o = lil_literal::value(b, tp, crt::Pos { s: s.stk, r: 1, p: 8 + x.at }, f);
+  if t is TySingle && o != "null" { "{o}f" } else { o }
+}
+
+// The integer a place keeps in the bytes of slot `sl`.
+fn narrow_at(sl: narrow::Slot, store: integer, rec: integer, pos: integer) -> integer? {
+  kind = narrow::kind_code(sl.kind);
+  bits = 0;
+  for i in 0..natives::narrow_width(kind) {
+    bits += (crt::get_w(crt::W_BYTE, store, rec, pos, i, 0) ?? 0) << (8 * i);
+  }
+  natives::narrow_decode(kind, sl.min, bits)
+}
+
+// The value behind a `&`: in a frame's slot it is as wide as a local, in a record as its field is.
+pub fn linked_value(b: ir::Bundle, s: state::State, inner: ir::TypeT, r: state::DbRef, f: lil_literal::Form) -> text {
+  t = binds::base(inner);
+  if r.store_nr == s.stk {
+    behind = Local { name: "", var: -1, at: r.pos - 8, view: false, linked: narrow::local_slot(inner) != null, argument: false, state: HELD, by: "" };
+    return shown_type(b, s, inner, behind, f);
+  }
+  if t is TyInteger {
+    sl = narrow::local_slot(inner);
+    n = if sl == null { crt::get_int(r.store_nr, r.rec, r.pos, 0) } else { narrow_at(sl!, r.store_nr, r.rec, r.pos) };
+    return if n == null { "null" } else { "{n}" };
+  }
+  tp = schema_type(b, inner);
+  if tp < 0 { "<{type_named(b, inner)}>" } else { lil_literal::value(b, tp, crt::Pos { s: r.store_nr, r: r.rec, p: r.pos }, f) }
+}
+
+fn type_named(b: ir::Bundle, t: ir::TypeT) -> text {
+  n = lil_literal::type_source(b, t, 1);
+  if n == "" { "value" } else { n }
+}
+
+// The bytes a scalar takes where a `&` onto it finds it.
+pub fn kept_width(t: ir::TypeT) -> integer {
+  sl = narrow::local_slot(t);
+  if sl == null { frame::width(t, false) } else { natives::narrow_width(narrow::kind_code(sl!.kind)) }
+}

@@ -668,6 +668,13 @@ pub const KEY_METHOD = 1;
 pub const KEY_FREE_OVERLOAD = 2;
 pub const KEY_INSTANCE = 3;
 
+// Whether `d` is only ever called by its name, never through a function value: what an overload is chosen in
+// while a program can be changed, and a changed body behind a function with the rooms its callers know.  Its
+// text rooms are not among those a call through a value provides.
+pub fn called_by_name(d: ir::Definition) -> boolean {
+  (d.synthetic == "dynamic_dispatcher" && d.name.contains("__sel_")) || (d.name.starts_with("n___reload_v") && d.name.ends_with("__body"))
+}
+
 // Its `kind` only: `t_`/`i_`/`f_`, a length in ASCII digits, that
 // many bytes of spelling, then `_`.
 pub fn split_key_kind(nm: text) -> integer {
@@ -1041,16 +1048,20 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
 }
 
 // `@FR-B-Copy`, `@FR-O-Complete` — a projection out of a CALL's answer, held in a temporary of the
-// frame's (`def(e, 0).list[0]`).  A local with this bind alone views the temporary; one that owns,
-// because another bind of it is a copy, takes a copy here too, or it and the temporary release one
-// store.  `LOFT_NO_CALL_PART_COPY=1` answers false.
+// frame's (`def(e, 0).list[0]`; `(if c { mk(1) } else { mk(2) }).r`, whose record is held).  A local
+// with this bind alone views the temporary; one that owns, because another bind of it is a copy,
+// takes a copy here too, or it and the temporary release one store.  `LOFT_NO_CALL_PART_COPY=1`
+// answers false.
 pub fn projects_from_call(b: ir::Bundle, value: ir::Node) -> boolean {
   root = projected_source(b, value, false);
   if root == null {
     return false;
   }
   match root! {
-    NdBlock { block } => block[0]!.name == "inline_container" && env_variable("LOFT_NO_CALL_PART_COPY") == null,
+    NdBlock { block } => {
+      nm = block[0]!.name;
+      (nm == "inline_container" || nm == "inline ref" || nm == "inline ref copy") && env_variable("LOFT_NO_CALL_PART_COPY") == null
+    },
     _ => false
   }
 }
@@ -3397,6 +3408,51 @@ fn is_null_or_sentinel(b: ir::Bundle, n: ir::Node) -> boolean {
     NdNull => true,
     NdCall { def_nr: d, args: a } => len(a) == 0 && def(b, d).name == "OpNullRefSentinel",
     _ => false,
+  }
+}
+
+// `writes_slot_here` with `fresh`, for every slot at once: marks each slot this one node may write
+// in `out`; true where it may write any slot.
+pub fn note_fresh_writes(b: ir::Bundle, n: ir::Node, out: vector<boolean>) -> boolean {
+  at = -1;
+  match n {
+    NdSet { var: target, inner: val } => if !is_null_or_sentinel(b, val) { at = target; },
+    NdCallRef => return true,
+    NdIter { var: ix } => { at = ix; },
+    NdTupleGet { var: gx } => { at = gx; },
+    NdTuplePut { var: px } => { at = px; },
+    NdFnRef { var: fx } => { at = fx; },
+    NdFnRefDnr { n: dx } => { at = dx; },
+    NdCall { def_nr: d, args } => if len(args) > 0 && d >= 0 && d < len(b.data.definitions) {
+      callee = &b.data.definitions[d]!;
+      nm = callee.name;
+      if nm.starts_with("Op") {
+        if nm.starts_with("OpInit") || nm.starts_with("OpClear") || nm.starts_with("OpAppend") || nm.starts_with("OpCreate") || nm.starts_with("OpPut") {
+          at = slot_of(args[0]!);
+        }
+      } else {
+        for a in args {
+          k = a#index;
+          x = slot_of(a);
+          if x >= 0 && x < len(out) && (k >= len(callee.attributes) || (peel_base(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) is TyRefVar)) {
+            out[x] = true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  if at >= 0 && at < len(out) {
+    out[at] = true;
+  }
+  false
+}
+
+fn slot_of(arg: ir::Node) -> integer {
+  match arg {
+    NdSpan { inner } => slot_of(inner),
+    NdVar { n } => n,
+    _ => -1
   }
 }
 

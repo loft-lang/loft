@@ -1033,12 +1033,23 @@ def _encode_wire_item(s):
              .replace("|", "\\p"))
 
 
+def _attic_cli_lib_flags(f):
+    if "/attic/" in f.replace("\\", "/"):
+        repo_lib = os.path.join(ROOT, "lib")
+        if os.path.isdir(repo_lib):
+            return ["--lib", repo_lib]
+    return []
+
+
 def _lib_flags(f):
     """The `--lib` directories the file's `@ARGS` names: without them a downloaded package of the same
     name as the module it uses is taken in its place."""
     found = re.findall(r"^// @ARGS:(.*)$", open(f, encoding="utf-8", errors="replace").read(), re.M)
     dirs = re.findall(r"--lib[ =](\S+)", " ".join(found))
-    return [x for d in dirs for x in ("--lib", os.path.join(ROOT, d))]
+    out = [x for d in dirs for x in ("--lib", os.path.join(ROOT, d))]
+    for fl in _attic_cli_lib_flags(f):
+        out.append(fl)
+    return out
 
 
 def _parse_stage_row(line):
@@ -1167,7 +1178,7 @@ def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeou
             front, discovered_fns = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, pure_prog=True)
         else:
             rc_w, out_w, _ = _proc([loft, *lib_flags, "--tests", f], cenv, cell_timeout, cwd=run_cwd)
-            rc_g, out_g, err_g = _proc([runner, "--tests", std, f], vm_env, cell_timeout, cwd=run_cwd)
+            rc_g, out_g, err_g = _proc([runner, "--tests", *lib_flags, std, f], vm_env, cell_timeout, cwd=run_cwd)
             front, discovered_fns = _eval_vm_output(
                 is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, compare_stdout=compare_stdout,
             )
@@ -1177,7 +1188,7 @@ def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeou
             return front, "refused (fault timeout)"
         st_path = os.path.join(job_tmp, "prog.store")
         got_c = os.path.join(job_tmp, "prog.c")
-        rc_e, out_e, err_e = _proc([runner, "--emit-image", st_path, f, std], tool_env, cell_timeout, cwd=run_cwd)
+        rc_e, out_e, err_e = _proc([runner, "--emit-image", *lib_flags, st_path, f, std], tool_env, cell_timeout, cwd=run_cwd)
         if rc_e == 0 and not os.path.exists(st_path):
             return front, "pass"
         if rc_e != 0 or not os.path.exists(st_path):
@@ -1441,7 +1452,7 @@ def _run_armed_fail_one(f, src, libs, loft, cgen, std, stages, job_tmp, base_cen
     interp_only = fail_spec["interp_only"]
     cenv = _apply_armed_run({**base_cenv, "TMPDIR": job_tmp}, fail_spec)
     tool_env, vm_env = _tool_stage_envs(cenv)
-    elab_flags = ["--ship"] if fail_spec.get("ship") else []
+    elab_flags = [*_attic_cli_lib_flags(f), *(["--ship"] if fail_spec.get("ship") else [])]
     m1_path = os.path.join(job_tmp, "m1.tsv")
     rc_el, out_el, err_el = _proc(
         [elab_exe, "--batch-tests", *elab_flags, job_tmp, m1_path, std, f],
@@ -1560,7 +1571,7 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
             tool_env, vm_env = _tool_stage_envs(cenv)
             check_df = bool(cenv.get("LOFT_DOUBLE_FREE"))
             is_ship = bool(run_spec.get("ship"))
-            elab_flags = ["--ship"] if is_ship else []
+            elab_flags = [*_attic_cli_lib_flags(f), *(["--ship"] if is_ship else [])]
             m1_path = os.path.join(job_tmp, "m1.tsv")
             rc_el, out_el, err_el = _proc(
                 [elab_exe, "--batch-tests", *elab_flags, job_tmp, m1_path, std, f],
@@ -1771,7 +1782,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
             STATS.note(f, "elab", "ran", "no record for this elaborator and program")
             m1_path = os.path.join(job_tmp, "m1.tsv")
             rc_el, out_el, err_el = _proc(
-                [elab_exe, "--batch-tests", job_tmp, m1_path, std, f], tool_env, cell_timeout, cwd=run_cwd,
+                [elab_exe, "--batch-tests", *_attic_cli_lib_flags(f), job_tmp, m1_path, std, f], tool_env, cell_timeout, cwd=run_cwd,
             )
             if rc_el != 0 or not os.path.isfile(m1_path):
                 stop_el = _classify_runner_stop(rc_el, out_el, err_el)
@@ -2025,7 +2036,7 @@ def _prewarm_non_plain_chunk(chunk, run_cwd, cenv_base, loft, elab_exe, mid_exe,
             m1_path = os.path.join(chunk_dir, "m1.tsv")
             btimeout = min(timeout, WARM_UP_LIMIT)
             rc_el, _, _ = _proc(
-                [elab_exe, "--batch-tests", chunk_dir, m1_path, std, *(f for f, _ in need_elab)],
+                [elab_exe, "--batch-tests", *_attic_cli_lib_flags(need_elab[0][0]), chunk_dir, m1_path, std, *(f for f, _ in need_elab)],
                 tool_env, btimeout, cwd=run_cwd,
             )
             if rc_el == 0 and os.path.isfile(m1_path):
@@ -2150,12 +2161,12 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
         run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
         cenv_base = _cell_env_for(src, env)
         esig = _elab_env_sig(cenv_base, run_cwd)
-        np_groups.setdefault((run_cwd, esig), (cenv_base, []))[1].append((f, libs))
+        np_groups.setdefault((run_cwd, esig, bool(_attic_cli_lib_flags(f))), (cenv_base, []))[1].append((f, libs))
 
     tasks = []
     total_np = sum(len(items) for _, items in np_groups.values())
     np_chunk = max(3, min(BATCH_SIZE, (total_np + max(1, jobs) - 1) // max(1, jobs))) if total_np else BATCH_SIZE
-    for (run_cwd, _), (cenv_base, items) in np_groups.items():
+    for (run_cwd, _, _), (cenv_base, items) in np_groups.items():
         if len(items) >= 2:
             for k in range(0, len(items), np_chunk):
                 tasks.append((items[k:k + np_chunk], run_cwd, cenv_base))
@@ -2271,16 +2282,8 @@ def _git(args, cwd):
 
 
 # Programs no run checks through the port's two halves unless it is given them by name, and says
-# so: the front end alone takes minutes on each, since they read the port's own sources.  Rust
-# still runs each of them in every PR (`tests/selfhost.rs`).  Shrink-only (`lil_check_test.py`): the cure is a faster front end.
+# so.  Empty and locked (`lil_check_test.py`): a slow program is a defect of the front end to cure.
 SLOW_PROGRAMS = {
-    "selfhost/tests/lifetime_report_test.loft":
-        "reads the elaborator's sources: lil_elab not done after 1500 s, 5.9 GB at 858 s",
-    "selfhost/tests/op_names_test.loft":
-        "reads the runner's sources: lil_elab takes 268 s and 4.5 GB, then refuses it",
-    "selfhost/tests/load_test.loft":
-        "reads the loader's sources: lil_elab takes 147 s, lil_middle is not done after 300 s; "
-        "and it wants the images tests/selfhost.rs writes",
 }
 
 

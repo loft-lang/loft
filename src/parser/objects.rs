@@ -785,6 +785,13 @@ impl Parser {
         {
             self.alias_spelled.push((*v, name.to_string()));
         }
+        // An element of a template's `vector<T?>` a callback was handed reads as its `T?`.
+        if let Value::Var(v) = code
+            && let Some((read, tp)) = self.element_value(Value::Var(*v), &t)
+        {
+            *code = read;
+            return tp;
+        }
         // C18 step 3 — a linked local of a type on a size cycle lives in a head node.
         if !self.first_pass
             && let Value::Var(v) = code
@@ -4191,8 +4198,13 @@ impl Parser {
                 self.convert(&mut text_expr, &tp, &Type::Text(crate::data::Deps::none()));
             }
             // Get the database vector type for vector<elem>.
+            // A narrow number's alias has no store type of its own: its elements' row is asked.
             let elem_kt = self.data.def(elem_d_nr).known_type();
-            let vec_kt = self.database.vector(elem_kt);
+            let vec_kt = if elem_kt == u16::MAX {
+                self.vector_of(&elem_tp)
+            } else {
+                self.database.vector(elem_kt)
+            };
             let vec_kt = self.text_list_type(&elem_tp, vec_kt);
             let parse_call = self.cl(
                 "OpCastVectorFromText",
@@ -10581,6 +10593,9 @@ impl Parser {
             let fld = self
                 .database
                 .position(self.data.def(td_nr).known_type(), &nm);
+            // A template's record is not laid out: its fields have no place (`u16::MAX`), and the
+            // code of its literal never runs.
+            let at = pos.wrapping_add(fld);
             // Skip computed fields (not stored) and already-provided fields.
             if found_fields.contains(&nm)
                 || matches!(tp, Type::Routine(_))
@@ -10620,14 +10635,10 @@ impl Parser {
                 // siblings', ahead of every fill. Writing it again here is what made
                 // an OMITTED view field lose the records the primary already holds:
                 // `object_init` runs after the whole literal body.
-                if !group_primed.contains(&(pos + fld)) {
+                if !group_primed.contains(&at) {
                     let prime = self.cl(
                         "OpSetInt4",
-                        &[
-                            code.clone(),
-                            Value::Int(i32::from(pos + fld)),
-                            Value::Int(0),
-                        ],
+                        &[code.clone(), Value::Int(i32::from(at)), Value::Int(0)],
                     );
                     list.push(prime);
                 }
@@ -10646,7 +10657,7 @@ impl Parser {
                 // a keyed collection by writing its 4-byte header), now after the
                 // siblings' records went in.  That is what left an OMITTED view
                 // field empty while the primary held the records.
-                if group_primed.contains(&(pos + fld)) && default == Value::Null {
+                if group_primed.contains(&at) && default == Value::Null {
                     continue;
                 }
             }
@@ -10667,11 +10678,11 @@ impl Parser {
                 && crate::parser::vectors::is_collection(tp.base())
                 && default == Value::Null
             {
-                let mark = self.mark_collection_absent(code, i32::from(pos + fld));
+                let mark = self.mark_collection_absent(code, i32::from(at));
                 list.push(mark);
                 continue;
             }
-            if self.omitted_struct_enum_is_absent(list, &tp, code, pos + fld, &default) {
+            if self.omitted_struct_enum_is_absent(list, &tp, code, at, &default) {
                 continue;
             }
             // #328/#332: a POINTER field (`reference<T>`, the u16::MAX share
@@ -10705,7 +10716,7 @@ impl Parser {
                 // The prelude primed THIS struct's group fields; an inline nested
                 // struct's own fields are none of them, and nothing has filled them
                 // yet, so they prime here as they always did.
-                self.object_init(list, tp, pos + fld, code, &HashSet::new(), &HashSet::new());
+                self.object_init(list, tp, at, code, &HashSet::new(), &HashSet::new());
                 continue;
             } else if default == Value::Null {
                 // @FR-D-Enum — a BARE (non-`Optional`) enum field takes the variant its enum
@@ -10795,11 +10806,7 @@ impl Parser {
                 let enum_kt = i32::from(self.data.def(syn).known_type());
                 let slot = self.cl(
                     "OpGetField",
-                    &[
-                        code.clone(),
-                        Value::Int(i32::from(pos + fld)),
-                        Value::Int(enum_kt),
-                    ],
+                    &[code.clone(), Value::Int(i32::from(at)), Value::Int(enum_kt)],
                 );
                 let write = self.emit_nullable_slot_write(syn, &slot, default, false);
                 list.extend(write);

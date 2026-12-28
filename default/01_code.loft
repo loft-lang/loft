@@ -172,7 +172,7 @@ fn OpGotoFalseWord(step: const i32, if_false: boolean);
 #loft"if if_false != 1 {{ s.code_pos += step; }}"
 fn OpCall(d_nr: const __word, args_size: const u16, to: const __word);
 #rust"s.fn_call(@d_nr as u32, @args_size, @to);"
-#loft"s.fn_call(d_nr, args_size, to);"
+#loft"s.call(d_nr, args_size, to);"
 fn OpReturn(ret: const u16, value: const u16, discard: const u16);
 #rust"s.fn_return(@ret, @value, @discard);"
 #loft"s.fn_return(ret, value, discard);"
@@ -2216,7 +2216,7 @@ fn OpClearKeyed(dest: reference, tp: const u16);
 // member, not only the one it collided in (loft#1576, `(Col-Group-Dup)`).
 fn OpIndexGroup(primary: reference, view: reference, tp: const u16, parent_tp: const u16, fld: const u16);
 #rust"s.database.index_group_records(&@primary, &@view, @tp, @parent_tp, @fld);"
-#loft"s.index_group(primary, tp, parent_tp, fld);"
+#loft"s.index_group(primary, view, tp, parent_tp, fld);"
 // A record that field `fld` of the struct at `data` ALREADY holds is put into every OTHER
 // member of that field's linked group — the sibling half of `Stores::record_finish` on its
 // own.  An element-level write through the vector member (`w.es[i] = e`) keeps the record's

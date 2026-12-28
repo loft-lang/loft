@@ -60,8 +60,10 @@ selfhost/compare/scoped.loft	move_param	selfhost/src/store_records_ends.loft	n_e
 selfhost/compare/scoped.loft	move_param	selfhost/src/store_records_eval.loft	n_consume_val	sk#index
 selfhost/cover/run_program.loft	move_param_type_unknown	lib/loft_vm/src/state.loft	t_5State_push_hidden	hb#index
 selfhost/front/cgen.loft	skip	did not finish compiling in 300 s
+selfhost/front/components.loft	skip	its libraries are named by `--lib`, which the census does not pass
 selfhost/front/create.loft	skip	did not finish compiling in 300 s
 selfhost/front/elab.loft	skip	did not finish compiling in 300 s
+selfhost/front/gendoc.loft	skip	its libraries are named by `--lib`, which the census does not pass
 selfhost/front/loft.loft	skip	did not finish compiling in 300 s
 selfhost/front/parse.loft	-
 selfhost/front/tokens.loft	-

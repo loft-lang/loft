@@ -10,7 +10,7 @@
 
 use super::control::{FORWARD_CALL, arm_body_is_null, behind_a_halt, is_block_divergent};
 use super::match_arms::{EnumArm, match_arm_types_unify};
-use super::{DefType, Level, Parser, Type, Value, diagnostic_format};
+use super::{DefType, Level, Parser, Position, Type, Value, diagnostic_format};
 use crate::data::Deps;
 
 /// `LOFT_NO_CAPTURE_ARM_COPY=1` ([`Parser::copy_captured_record`]).
@@ -773,6 +773,37 @@ impl Parser {
         (lo >= i64::from(sp.min) && hi <= sp.max).then(|| sibling.clone())
     }
 
+    /// `@FR-I-Join` — an arm that is no number beside one of a NAMED width.  The sibling asks
+    /// nothing of it ([`Self::arm_expectation`]), so it is asked here: `if c { a } else { "t" }`
+    /// over `a: i32` read the text as a number.
+    pub(super) fn misfits_named_width(sibling: &Type, arm: &Type) -> bool {
+        matches!(sibling.base(), Type::Integer(sp) if sp.forced_size.is_some())
+            && !matches!(
+                arm.peel_link().base(),
+                Type::Integer(_)
+                    | Type::Float
+                    | Type::Single
+                    | Type::Character
+                    | Type::Null
+                    | Type::Never
+                    | Type::Void
+                    | Type::Unknown(_)
+            )
+    }
+
+    pub(super) fn refuse_misfit(
+        &mut self,
+        context: &str,
+        arm: &Type,
+        sibling: &Type,
+        at: &Position,
+    ) {
+        if !self.first_pass {
+            self.refuse_convert(context, arm, sibling, at);
+            self.arm_convert_reported = true;
+        }
+    }
+
     /// `@FR-I-Join` — two integer arms join to the UNION of their ranges, optional when either
     /// is (`@FR-N-Join`); `None` when either arm is not an integer, or the ranges are one.
     pub(super) fn integer_arm_union(&self, a: &Type, b: &Type) -> Option<Type> {
@@ -1071,6 +1102,16 @@ impl Parser {
             *arm_type = pointer.clone();
             return Some(pointer);
         }
+        if Self::misfits_named_width(result_type, arm_type) {
+            if !self.arm_convert_reported {
+                let at = arm_body
+                    .span_pos()
+                    .copied()
+                    .unwrap_or_else(|| *self.lexer.pos());
+                self.refuse_misfit("match_arm", &arm_type.clone(), result_type, &at);
+            }
+            return None;
+        }
         if !self.tuple_join_open(result_type) {
             return None;
         }
@@ -1145,7 +1186,17 @@ impl Parser {
     pub(super) fn join_arm_into(&self, so_far: &Type, arm: &Value, tp: &Type) -> Type {
         let fitted = self.arm_fits_named_width(so_far, arm, tp);
         let tp = fitted.as_ref().unwrap_or(tp);
-        let joined = so_far.joined_deps(&self.arm_join_type(arm, tp));
+        // `@FR-H-FreeTwice` — beside an arm that answers a list of its own (a generic's call), a
+        // literal's list keeps its marker: its buffer releases it, so the join is a view and the
+        // first arm takes a home (`own_joined_call_arms`).  Dropped, the join read as the owner
+        // of both lists and released the literal's a second time.
+        // @FR-O-Proxy asks alloc: a vector with no deps is a list its arm made.
+        let owner_so_far = matches!(so_far.base(), Type::Vector(_, d) if d.is_empty());
+        let joined = if owner_so_far {
+            so_far.joined_deps(tp)
+        } else {
+            so_far.joined_deps(&self.arm_join_type(arm, tp))
+        };
         // `@FR-I-Join` — two integer arms join to the UNION of their ranges: `joined_deps`
         // keeps the first arm's, which an arithmetic arm (`@FR-N-Arith`) makes narrower.
         let joined = self.integer_arm_union(&joined, tp).unwrap_or(joined);

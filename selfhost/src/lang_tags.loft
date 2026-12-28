@@ -1,0 +1,171 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — the tags of loft's own tracker in a file (`@PLN254`, `@F12`): what each is, and the page it has.
+// Read from the index beneath the workspace, `index/tags.json` and `index/features.json`; elsewhere than
+// in loft's own repository there is none, and then a tag is only text.
+use lang_buffer;
+
+pub struct Index {
+  pub read: boolean,
+  stamp: integer,
+  tags: JsonValue,
+  features: JsonValue,
+}
+
+pub struct Tag { pub name: text, pub line: integer, pub from: integer, pub upto: integer }
+
+pub struct About {
+  pub name: text,
+  pub kind: text,
+  pub title: text,
+  pub summary: text,
+  pub url: text,
+  pub uses: integer,
+}
+
+// How many `v` holds; none where there is no such field.
+fn held(v: const JsonValue) -> integer { v.len() ?? 0 }
+
+pub fn none() -> Index { Index { read: false, stamp: -1, tags: json_null(), features: json_null() } }
+
+// The index beneath `root`, read again when it was made anew.
+pub fn refresh(x: Index, root: text) {
+  if root == "" { return; }
+  path = "{root}/index/tags.json";
+  stamp = if exists(path) { mtime(path) ?? 0 } else { -1 };
+  if stamp == x.stamp { return; }
+  x.stamp = stamp;
+  x.read = stamp >= 0;
+  if x.read {
+    x.tags = json_parse(file(path).content() ?? "");
+    x.features = json_parse(file("{root}/index/features.json").content() ?? "[]");
+    x.read = x.tags.kind() == "JObject";
+  }
+}
+
+fn upper(b: integer) -> boolean { b >= 65 && b <= 90 }
+
+fn digit(b: integer) -> boolean { b >= 48 && b <= 57 }
+
+fn letter_or_digit(b: integer) -> boolean { upper(b) || digit(b) || (b >= 97 && b <= 122) }
+
+// `@`, capitals, digits, and at most one small letter that ends it.
+pub fn in_line(l: text, line: integer) -> vector<Tag> {
+  out: vector<Tag> = [];
+  i = 0;
+  #decreases l.size() - i
+  while i < l.size() {
+    at = i;
+    i += 1;
+    if l.byte_at(at) != 64 { continue; }
+    j = i;
+    #decreases l.size() - j
+    while j < l.size() && upper(l.byte_at(j)) { j += 1; }
+    n = j;
+    #decreases l.size() - n
+    while n < l.size() && digit(l.byte_at(n)) { n += 1; }
+    if j == i || n == j { continue; }
+    if n < l.size() && l.byte_at(n) >= 97 && l.byte_at(n) <= 122 && !(n + 1 < l.size() && letter_or_digit(l.byte_at(n + 1))) { n += 1; }
+    from = l[0..at].len();
+    out += [Tag { name: l[at..n], line: line, from: from, upto: from + n - at }];
+    i = n;
+  }
+  out
+}
+
+pub fn all(lines: const vector<text>) -> vector<Tag> {
+  out: vector<Tag> = [];
+  for l in lines { if l.contains("@") { out += in_line(l, l#index + 1); } }
+  out
+}
+
+// The `@PL` before the cursor; "" for none.
+pub fn begun(line: text, col: integer) -> text {
+  head = line.char_slice(0, max(col - 1, 0));
+  i = head.size();
+  #decreases i
+  while i > 0 && (upper(head.byte_at(i - 1)) || digit(head.byte_at(i - 1))) { i -= 1; }
+  if i > 0 && head.byte_at(i - 1) == 64 { head[i - 1..head.size()] } else { "" }
+}
+
+pub fn is_broken(x: const Index, tag: text) -> boolean {
+  if !x.read { return false; }
+  b = x.tags.field("broken");
+  for i in 0..held(b) { if b.item(i).field("tag").as_text() == tag { return true; } }
+  false
+}
+
+fn number_at(tag: text) -> integer {
+  i = 1;
+  #decreases tag.size() - i
+  while i < tag.size() && upper(tag.byte_at(i)) { i += 1; }
+  i
+}
+
+fn first_paragraph(body: text) -> text {
+  for p in body.split_text("\n\n") {
+    t = p.trim();
+    if t != "" && !t.starts_with("#") && !t.starts_with("```") { return t.replace("\n", " "); }
+  }
+  ""
+}
+
+pub fn about(x: const Index, tag: text) -> About? {
+  if !x.read { return null; }
+  at = number_at(tag);
+  family = tag[1..at];
+  number = "";
+  for c in tag[at..tag.size()] { if c >= '0' && c <= '9' { number += "{c}"; } }
+  repository = match family { "GH" => "loft", "PLN" => "plans", "F" => "features", "I" => "features", _ => "" };
+  kind = match family { "GH" => "github", "PLN" => "plan", "F" => "feature", "I" => "infra", "P" => "problem", "PLAN" => "plan-legacy", _ => "tag" };
+  uses = x.tags.field(tag);
+  title = "";
+  summary = "";
+  if family == "F" || family == "I" {
+    for i in 0..held(x.features) {
+      f = x.features.item(i);
+      if "{f.field("number").as_long()}" == number {
+        title = f.field("title").as_text();
+        summary = first_paragraph(f.field("body").as_text());
+      }
+    }
+  }
+  if title == "" && held(uses) > 0 { summary = uses.item(0).field("context").as_text().trim().char_slice(0, 200); }
+  if held(uses) == 0 && title == "" && repository == "" { return null; }
+  About {
+    name: tag,
+    kind: kind,
+    title: title,
+    summary: summary,
+    url: if repository == "" { "" } else { "https://github.com/loft-lang/{repository}/issues/{number}" },
+    uses: held(uses)
+  }
+}
+
+pub fn markdown(a: const About) -> text {
+  s = "**{a.name}** · {a.kind}";
+  if a.url != "" { s += "  ·  [issue]({a.url})"; }
+  if a.title != "" { s += "\n\n**{a.title}**"; }
+  if a.summary != "" { s += "\n\n{a.summary}"; }
+  "{s}\n\n_{a.uses} {if a.uses == 1 { "reference" } else { "references" }} indexed_"
+}
+
+pub fn offers(x: const Index, typed: text) -> vector<lang_buffer::Offer> {
+  if !x.read { return []; }
+  names = [for k in x.tags.keys() if k.starts_with("@") && k.starts_with(typed) { k }];
+  for i in 0..held(x.features) {
+    f = x.features.item(i);
+    family = match f.field("kind").as_text() { "feature" => "F", "infra" => "I", _ => "" };
+    name = "@{family}{f.field("number").as_long()}";
+    if family != "" && name.starts_with(typed) && !names.contains(name) { names += [name]; }
+  }
+  names.sort();
+  out: vector<lang_buffer::Offer> = [];
+  for n in names {
+    a = about(x, n);
+    if a != null && len(out) < 200 { out += [lang_buffer::Offer { label: n, kind: 18, detail: if a!.title == "" { a!.kind } else { a!.title } }]; }
+  }
+  out
+}

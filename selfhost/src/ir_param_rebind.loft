@@ -51,7 +51,8 @@ fn var_is(v: ir::Node, x: integer) -> boolean {
 }
 
 fn call_is_2(v: ir::Node, op: integer, a0: integer, a1: integer) -> boolean {
-  match scope_fn::unspan(v) {
+  match v {
+    NdSpan { inner } => call_is_2(inner, op, a0, a1),
     NdCall { def_nr: g, args } => g == op && len(args) == 2 && var_is(args[0]!, a0) && var_is(args[1]!, a1),
     _ => false
   }

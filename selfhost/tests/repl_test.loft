@@ -1,0 +1,145 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F49 — `loft repl`, by the loft this test runs on: what an input answers, what the next one finds of it,
+// and what a stop in a function it calls shows (the Rust's `repl_session.rs`).
+//
+// CHANNEL: lines from a pipe, and both streams of the answer in the order they were written.
+//
+// The test stops at its first line where there is no shell.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+// What each line of `typed` is answered, one text for all of it, without the prompts.
+fn drive(typed: vector<text>) -> text {
+  d = "{temp_dir() ?? "."}/loft-repl-{now()}-{ticks()}";
+  assert(mkdir_all("{d}/lib").ok() && file("{d}/lib/counted.loft").write(LIBRARY).ok(), d);
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && HOME=\"$1\" exec \"$2\" repl --lib \"$1/lib\" 2>&1", "sh", d, beside()])}";
+  r = c.run(input: "{typed.join("\n")}\n", timeout: 200000);
+  left = exists("{d}/.loft_session");
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+  assert(!left, "a piped session is not kept");
+  r.stdout.replace("loft> ", "").replace("..... > ", "").replace("(dbg) ", "")
+}
+
+const LIBRARY = "pub struct Tally {{ pub n: integer }}\npub fn tally(n: integer) -> Tally {{ Tally {{ n: n }} }}\npub fn more(t: &Tally) {{ t.n += 1; }}\n";
+
+fn shell() -> boolean {
+  c: process::Command = "bash --version";
+  c.run().ok
+}
+
+fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in:\n{whole}"); }
+
+// All that `typed` answered, but for the greeting.
+fn answers(typed: vector<text>, want: text) {
+  got = drive(typed);
+  told = got[(got.find("\n") ?? 0) + 1..got.size()].trim();
+  assert(told == want, "answered\n{told}\nnot\n{want}");
+}
+
+fn test_a_variable_is_there_for_the_next_input() {
+  if !shell() { return; }
+  answers(["x = 5", "y = x * 2", "y", "x = 7", "x", "y", "t = \"a{{x}}b\"", "t", "t.size()"], "10\n7\n10\na7b\n3");
+}
+
+// What an input did is done once: the next ones find what it left, and none of it is said or drawn again.
+fn test_an_input_runs_once() {
+  if !shell() { return; }
+  answers(["fn say(n: integer) -> integer {{ println(\"said {{n}}\"); n + 1 }}", "q = say(4)", "q", "q", "println(\"side\")", "q"], "said 4\n5\n5\nside\n5");
+}
+
+fn test_a_change_in_place_stays() {
+  if !shell() { return; }
+  answers([
+    "struct P {{ a: integer, b: text }}", "p = P {{ a: 1, b: \"q\" }}", "p", "p.a = 9", "p", "p.b += \"!\"", "p.b",
+    "v = [3, 1, 2]", "v.sort()", "v", "v += [8]", "v", "n = 1", "n += 1", "n += 1", "n",
+    "fn bump(x: &integer) {{ x += 10; }}", "bump(n)", "n"
+  ], "{{a:1,b:\"q\"}}\n{{a:9,b:\"q\"}}\nq!\n[1,2,3]\n[1,2,3,8]\n3\n13");
+}
+
+// A library is used once for the session, also when it is asked for again and after `:reset`.
+fn test_a_library_serves_every_later_input() {
+  if !shell() { return; }
+  answers(["use counted::*;", "t = tally(4)", "more(t)", "t.n", "use counted::*;", "more(t)", "t.n", ":reset", "use counted::*;", "tally(9).n"], "5\n6\nsession reset.\n9");
+}
+
+// A value that no source can write is made again by the input that made it.
+fn test_a_keyed_collection_keeps_its_changes() {
+  if !shell() { return; }
+  answers([
+    "struct E1 {{ name: text, k: integer }}", "struct DB {{ h: hash<E1[name]> }}", "h = DB {{}}",
+    "h.h += [E1 {{ name: \"a\", k: 1 }}]", "len(h.h)", "h.h += [E1 {{ name: \"b\", k: 2 }}]", "len(h.h)", "h.h[\"b\"]?.k"
+  ], "1\n2\n2");
+}
+
+fn test_a_declared_type_is_kept_and_a_null_is_one() {
+  if !shell() { return; }
+  answers(["f: float = 1", "f / 2", "n: integer? = null", "n", "n = 4", "n", "b: boolean? = null", "b", "w: float? = null", "w", "e: vector<integer> = []", "e += [1]", "e"], "0.5\nnull\n4\nnull\nnull\n[1]");
+}
+
+fn test_an_input_goes_on_while_it_is_not_complete() {
+  if !shell() { return; }
+  answers(["x = 7", "x +", "3", "fn dbl(x: integer) -> integer {{", "  x * 2", "}}", "dbl(4)"], "10\n8");
+}
+
+fn test_what_is_wrong_is_told_and_leaves_the_session_as_it_was() {
+  if !shell() { return; }
+  got = drive(["x = 7", "nope", "x", "y = nope + 1", "x + 1", "assert(1 == 2, \"bad\")", "x + 2", "struct A {{ a: nothing }}", "x + 3", "x = \"a\"", "x + 4"]);
+  has(got, "Unknown variable 'nope' at <repl>:1:1\n7\n");
+  has(got, "\n8\n");
+  has(got, "Error: assertion failed: bad at <repl>:1:1\n9\n");
+  has(got, "nothing");
+  has(got, "\n10\n");
+  assert(got.trim_end().ends_with("\n11"), got);
+}
+
+fn test_the_commands_about_the_session() {
+  if !shell() { return; }
+  got = drive([
+    ":vars", "x = 7", "t = \"q\"", "n: integer? = null", ":vars", "fn say(n: integer) -> integer {{ n }}", "fn noth() {{ println(\"void\") }}",
+    "noth()", ":fns", ":type x + 1", ":type nope", ":bogus", ":reset", "x"
+  ]);
+  has(got, "no variables bound yet\nx = 7\nt = q\nn = null\nvoid\nsay -> integer\nnoth -> void\ninteger\ncould not infer the type of `nope`\nunknown command: :bogus  (:help)\nsession reset.\n");
+  has(got, "Unknown variable 'x'");
+}
+
+fn test_a_statement_runs_and_a_value_is_shown() {
+  if !shell() { return; }
+  answers([
+    "x = 7", "for i in 0..2 {{ println(\"{{i}}\") }}", "x == 7", "if x > 3 {{ println(\"big\") }}", "c = 'x'", "c", "\"{{x}}\"",
+    "enum Hue {{ Red, Green }}", "k = Hue.Green", "k", "k == Red"
+  ], "0\n1\ntrue\nbig\nx\n7\nGreen\nfalse");
+}
+
+fn test_a_stop_in_a_function_of_the_session() {
+  if !shell() { return; }
+  got = drive([
+    "n = 77", "fn say(n: integer) -> integer {{", "  m = n + 1;", "  println(\"said {{m}}\");", "  m", "}}", ":break say", ":break", "say(3)",
+    "n", "n + 100", "n = 10", ":next", "m", ":continue", "n", ":break clear", ":break", "say(1)", ":trace say:4 n, n + 1", "say(5)", "n"
+  ]);
+  has(got, "breakpoint set: say\nbreakpoints: say\n⏸ paused in say | n = 3");
+  has(got, "\n3\n103\n⏸ paused in say | n = 10");
+  has(got, "\n11\nsaid 11\n11\n▶ resumed — run finished\n77\nbreakpoints cleared\nno breakpoints (`:break <fn>` / `<fn>:<line>` to add)\nsaid 2\n2\ntracepoint set: say:4 n, n + 1\n");
+  has(got, "⤳ trace | n = 5, n + 1 = 6\n");
+  assert(got.trim_end().ends_with("\n77"), got);
+}
+
+fn test_a_stop_where_a_condition_holds_and_a_run_that_fails_there() {
+  if !shell() { return; }
+  got = drive([
+    "fn step(k: integer) -> integer {{", "  j = k * 2;", "  assert(j < 6, \"too far\");", "  j", "}}",
+    "fn all() -> integer {{ s = 0; for i in 0..5 {{ s += step(i) }}; s }}", ":break step:3 if j == 4", "x = 1", "all()", "k", ":break clear", ":continue", "x"
+  ]);
+  has(got, "⏸ paused in step | k = 2, j = 4");
+  has(got, "\n2\n");
+  has(got, "too far");
+  assert(got.trim_end().ends_with("\n1"), got);
+}

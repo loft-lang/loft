@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a component loft ships, by the loft this test runs on: a package whose `#native` functions are the
+// `net` component's (`[native] component = "net"`) serves a page and fetches it, interpreted and
+// compiled.  The library is built here, from the C runtime's own sources, and found through
+// `LOFT_COMPONENTS`.  Without it a program that calls one does not start, and says what is not installed
+// and where that was looked for.
+//
+// Needs a C compiler; the test stops at its first line where there is none.
+// @ARGS: --lib lib/process/src
+// @falsified-at: 259fa59b4 — the interpreter stops with "native function `n_tcp_listen_on` not loaded", and
+// `--native-c` with "cgen: not carried: n_tcp_listen_on: a function without a loft body".
+use process;
+
+struct Said { out: text, code: integer }
+
+fn said(c: process::Command) -> Said {
+  r = c.run(timeout: 300000);
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+// Two packages on the component, the serving side and the asking side, and a program of each.
+fn made(d: text) {
+  for sub in ["lib/serves/src", "lib/asks/src"] { _ = mkdir_all("{d}/{sub}"); }
+  for name in ["serves", "asks"] {
+    _ = file("{d}/lib/{name}/loft.toml").write("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[native]\ncomponent = \"net\"\n");
+  }
+  _ = file("{d}/lib/serves/src/serves.loft").write("pub fn listen(addr: text, port: integer) -> integer;\n#native \"n_tcp_listen_on\"\npub fn accept(handle: integer) -> boolean;\n#native \"n_tcp_accept\"\npub fn path() -> text;\n#native \"n_tcp_path\"\npub fn respond(status: integer, body: text, content_type: text);\n#native \"n_tcp_respond_typed\"\npub fn respond_bytes(status: integer, body: vector<u8>, content_type: text);\n#native \"n_tcp_respond_bytes\"\n");
+  _ = file("{d}/lib/asks/src/asks.loft").write("pub fn fetch(method: text, url: text, body: text, headers: text) -> integer;\n#native \"n_http_do\"\npub fn answer() -> text;\n#native \"n_http_body\"\n");
+  _ = file("{d}/serve.loft").write("use serves;\nfn main() {{\n  h = serves::listen(\"127.0.0.1\", (env_variable(\"PAGE_PORT\") ?? \"0\") as integer ?? 0);\n  if h < 0 {{ exit(7); }}\n  if serves::accept(h) {{ serves::respond(201, \"page {{serves::path()}}\", \"text/x-test\"); }}\n  raw: vector<u8> = [72, 105, 10];\n  if serves::accept(h) {{ serves::respond_bytes(200, raw, \"\"); }}\n}}\n");
+  // (The server may not listen yet: a refused port answers below zero.)
+  _ = file("{d}/ask.loft").write("use asks;\nfn ask(path: text) -> integer {{\n  st = -1;\n  for _ in 0..3000 {{\n    st = asks::fetch(\"GET\", \"http://127.0.0.1:{{env_variable(\"PAGE_PORT\") ?? \"0\"}}{{path}}\", \"\", \"\");\n    if st >= 0 {{ break; }}\n    t = ticks();\n    #ends \"the clock runs on\"\n    while ticks() - t < 20000 {{ }}\n  }}\n  st\n}}\nfn main() {{\n  st = ask(\"/one\");\n  println(\"{{st}} {{asks::answer()}}\");\n  st = ask(\"/two\");\n  println(\"{{st}} {{asks::answer().size()}} {{asks::answer().trim()}}\");\n}}\n");
+}
+
+fn command(mode: text, d: text, prog: text, where_c: text, port: integer) -> process::Command {
+  "env LOFT_COMPONENTS={process::path(where_c)} PAGE_PORT={port} {process::path(beside())} {process::flag(mode)} --lib {process::path("{d}/lib")} {process::path("{d}/{prog}.loft")}"
+}
+
+fn test_a_page_is_served_and_fetched_through_the_component() {
+  if !exists("/bin/sh") { return; }
+  d = "{temp_dir() ?? "."}/loft-component-{now()}-{ticks()}";
+  made(d);
+  build: process::Command = "{process::path("{beside()}-components")} --out {process::path("{d}/net")}";
+  s = said(build);
+  assert(s.code == 0 && s.out == "" && exists("{d}/net"), "built: {s.code} {s.out}");
+  port = 20000 + ticks() % 20000;
+  for mode in ["--interpret", "--native-c"] {
+    port += 1;
+    // (Compiled ahead, so that the one that asks does not wait on the other's compiler.)
+    serve = command(mode, d, "serve", "{d}/net", port).start();
+    s = said(command(mode, d, "ask", "{d}/net", port));
+    assert(s.code == 0 && s.out == "201 page /one\n200 3 Hi\n", "{mode}: {s.code} {s.out}");
+    _ = serve.wait(60000);
+    assert(serve.code == 0, "{mode}: the server ended with {serve.code}");
+  }
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+}
+
+fn test_a_program_that_calls_a_missing_component_does_not_start() {
+  if !exists("/bin/sh") { return; }
+  d = "{temp_dir() ?? "."}/loft-component-{now()}-{ticks()}";
+  made(d);
+  _ = mkdir_all("{d}/bare");
+  // Beside a loft of its own, so none of this checkout's is found.
+  copy: process::Command = "sh {process::flag("-c")} {process::args(["cp \"$1\" $(ls \"$(dirname \"$1\")\"/libcrt_shim_*.so 2>/dev/null) \"$2\"", "sh", beside(), "{d}/bare"])}";
+  if said(copy).code != 0 { return; }
+  _ = file("{d}/ask.loft").write("use asks;\nfn main() {{\n  println(\"first\");\n  println(\"{{asks::fetch(\"GET\", \"\", \"\", \"\")}}\");\n}}\n");
+  c: process::Command = "env LOFT_COMPONENTS={process::path("{d}/none")} LOFT_HOME={process::path(d)} {process::path("{d}/bare/loft")} --interpret --lib {process::path("{d}/lib")} {process::path("{d}/ask.loft")}";
+  s = said(c);
+  assert(s.code == 1 && !s.out.contains("first") && s.out.contains("loft's component `net` (") && s.out.contains("is not installed: looked in {d}/none, ") && s.out.contains("Refusing to start"), "{s.code} {s.out}");
+  // One that only names the package runs.
+  _ = file("{d}/ask.loft").write("use asks;\nfn main() {{ println(\"runs\"); }}\n");
+  s = said(c);
+  assert(s.code == 0 && s.out.contains("runs"), "{s.code} {s.out}");
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+}

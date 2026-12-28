@@ -4065,14 +4065,16 @@ pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
 
 /// `@FR-B-Copy`, `@FR-O-Complete` — is `value` a projection out of a CALL's answer, held in a
 /// temporary of the frame's (`def(e, 0).list[0]`, the block `Parser::bind_inline_container`
-/// makes)?  A local with this bind alone views the temporary; one that owns, because another
-/// bind of it is a copy, takes a copy here too, or it and the temporary release one store.
+/// makes; `(if c { mk(1) } else { mk(2) }).r`, `Parser::hold_projected`'s)?  A local with this
+/// bind alone views the temporary; one that owns, because another bind of it is a copy, takes
+/// a copy here too, or it and the temporary release one store.
 ///
 /// Fallback (`false`): the call itself, and every other root.  `LOFT_NO_CALL_PART_COPY=1`
 /// answers `false`.
 #[must_use]
 pub fn projects_from_call(data: &Data, value: &Value) -> bool {
-    matches!(projected_source(data, value, false), Some(Value::Block(bl)) if bl.name == "inline_container")
+    matches!(projected_source(data, value, false), Some(Value::Block(bl))
+        if matches!(bl.name, "inline_container" | "inline ref" | "inline ref copy"))
         && !crate::env_once!(std::env::var_os("LOFT_NO_CALL_PART_COPY").is_some())
 }
 
@@ -6940,18 +6942,19 @@ pub(crate) fn span_put_holds(data: &Data, key: (u32, u32, u32), holds: bool) {
     });
 }
 
-pub(crate) type OwnershipMemoScope = crate::data::ScopedSpan;
+pub(crate) type OwnershipMemoScope = (crate::data::ScopedSpan, crate::data::ScopedSpan);
 
 /// Open a span in which no body of `data` changes: see [`SpanMemo`].  Restores whatever span
 /// it replaced when dropped, so a nested one leaves the outer one intact.
 pub(crate) fn ownership_memo_scope(data: &Data) -> OwnershipMemoScope {
-    data.span_memo.open(SpanMemo {
+    let facts = data.span_memo.open(SpanMemo {
         round_defs: HashMap::default(),
         ret: HashMap::default(),
         reassigned: HashMap::default(),
         dead: HashMap::default(),
         holds: HashMap::default(),
-    })
+    });
+    (facts, data.open_droppable_memo())
 }
 
 fn span_return_class(data: &Data, d_nr: u32) -> Option<Own> {

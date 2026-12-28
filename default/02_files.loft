@@ -614,6 +614,9 @@ pub fn store_verify(r: const reference) -> boolean;
 /// dropped alternately they leave 1997 blocks standing forever — the live records
 /// between them are what keeps them apart — and hand back 16312.
 ///
+/// A `hash` that lost most of its rows still has the table it needed for them. The next row
+/// added makes that table again at the size of what is left, so call this after that add.
+///
 /// Example: @FTR-001
 /// Example: @FTR-002
 ///

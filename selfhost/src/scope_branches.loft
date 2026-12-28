@@ -84,7 +84,9 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
         reads = true;
       }
     }
-    if reads {
+    // `@FR-B-Copy`: a copy-rule event is judged of the name and reaches every split; a
+    // container disturbance reaches only the split whose bind reads that container.
+    if reads || s.views_written.contains(ov) {
       f.variables[nv].materialised = true;
       scope_scan::put(s.views_to_materialise, nv, cause_c);
       scope_scan::vp_census_copy(s, ov, nv);
@@ -118,8 +120,15 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   }
   arm_scoped: vector<integer> = [];
   kept: vector<integer> = [];
+  // Every local is asked of the same two arms, so each arm is counted once.
+  count_t: vector<integer> = [];
+  count_f: vector<integer> = [];
+  if len(pre_inits) > 0 {
+    count_t = scope_phase::var_mentions_in(t_val);
+    count_f = scope_phase::var_mentions_in(f_val);
+  }
   for v in pre_inits {
-    if confined_to_one_arm(s, b, v, t_val, f_val, f) {
+    if confined_among(s, b, v, t_val, f_val, f, count_t, count_f) {
       arm_scoped += [v];
     } else {
       kept += [v];
@@ -360,18 +369,26 @@ fn holds_answered_record(b: ir::Bundle, f: ir::Function, v: integer) -> boolean 
 }
 
 fn confined_to_one_arm(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> boolean {
+  confined_among(s, b, v, t_val, f_val, f, scope_phase::var_mentions_in(t_val), scope_phase::var_mentions_in(f_val))
+}
+
+// `confined_to_one_arm`, over how often each arm names each variable (`var_mentions_in`).
+fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function, count_t: vector<integer>, count_f: vector<integer>) -> boolean {
   total = scope_scan::get(s.mentions, v);
   if total <= 0 || scope_fn::has(s.sunk, v) || (scope_fn::is_compiler_generated(f, v) && !holds_answered_record(b, f, v)) || scope_scan::get(s.var_mapping, v) >= 0 || scope_fn::has(s.var_mapping, v) {
     return false;
   }
-  in_t = scope_phase::mentions_of(t_val, v);
-  in_f = scope_phase::mentions_of(f_val, v);
+  in_t = count_t[v] ?? 0;
+  in_f = count_f[v] ?? 0;
+  if in_t + in_f != total {
+    return false;
+  }
   t = scope_fn::base(scope_fn::tp(f, v));
   collection = t is TyVector || t is TyTuple;
   // A VECTOR bound in both arms is each arm's own when each arm's bind names the backing it
   // fills (`bind_backing`, loft#1607): the arm's release then reads that one.
   per_arm_backing = t is TyVector && arm_bind_backing(s, t_val, v, f) >= 0 && arm_bind_backing(s, f_val, v, f) >= 0;
-  if in_t + in_f != total || (collection && in_t > 0 && in_f > 0 && !per_arm_backing) {
+  if collection && in_t > 0 && in_f > 0 && !per_arm_backing {
     return false;
   }
   if (env_variable("LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE") ?? "") == ""
@@ -390,7 +407,7 @@ fn confined_to_one_arm(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: 
       continue;
     }
     n = scope_scan::get(s.mentions, x);
-    if n >= 0 && scope_phase::mentions_of(t_val, x) + scope_phase::mentions_of(f_val, x) != n {
+    if n >= 0 && (count_t[x] ?? 0) + (count_f[x] ?? 0) != n {
       return false;
     }
   }

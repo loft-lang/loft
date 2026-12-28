@@ -361,6 +361,25 @@ fn free_subject(cx: Cx, op: ir::Node) -> integer {
   }
 }
 
+// Whether the guarded free at `k` keeps its witness when the root is handed over: a local's own
+// call buffer, which the same exit releases after it.  The two may be one store, and only this
+// pair says so — keyed on the root, each would release it (`@FR-O-Complete`).
+fn released_after(cx: Cx, ops: vector<ir::Node>, k: integer, root: integer) -> boolean {
+  w = match scope_fn::unspan(ops[k]!) {
+    NdCall { def_nr, args } => if def_nr == cx.ops.free_if_distinct && len(args) == 2 { var_of(args[1]!) } else { -1 },
+    _ => -1
+  };
+  if w < 0 || w == root || w == cx.rb {
+    return false;
+  }
+  for l in k + 1..len(ops) {
+    if free_subject(cx, ops[l]!) == w {
+      return true;
+    }
+  }
+  false
+}
+
 // A bind, or the guarded mint of a caller-handed buffer
 // (`@FR-O-LazyBuffer`).
 fn before_copy(vars: ir::Function, cx: Cx, op: ir::Node) -> boolean {
@@ -442,7 +461,25 @@ fn admit(b: ir::Bundle, vars: ir::Function, cx: Cx, bl: ir::Block) -> integer {
       frees_root = true;
     }
   }
-  if frees_root { root } else { -1 }
+  if !frees_root {
+    return -1;
+  }
+  // A local that keeps its own buffer as its witness is not compared with the root, so the root's
+  // release may not be the one that knows the two for one store.
+  for k in i + 1..n - 1 {
+    if free_subject(cx, ops[k]!) == root {
+      rw = match scope_fn::unspan(ops[k]!) {
+        NdCall { def_nr, args } => if def_nr == cx.ops.free_if_distinct { var_of(args[1]!) } else { -1 },
+        _ => -1
+      };
+      for j in i + 1..n - 1 {
+        if rw >= 0 && free_subject(cx, ops[j]!) == rw && released_after(cx, ops, j, root) {
+          return -1;
+        }
+      }
+    }
+  }
+  root
 }
 
 // `op` (a call, spanned or not) with its definition and arguments replaced.
@@ -481,7 +518,7 @@ fn apply(vars: ir::Function, cx: Cx, bl: ir::Block, root: integer) -> ir::Block 
           out += [op];
         } else if def_nr == cx.ops.free_if_distinct {
           if var_of(args[0]!) != root {
-            out += [with_call(op, def_nr, [args[0]!, ir::NdVar { n: root }])];
+            out += [if released_after(cx, ops, k, root) { op } else { with_call(op, def_nr, [args[0]!, ir::NdVar { n: root }]) }];
           }
         } else if def_nr == cx.ops.free_ref {
           if var_of(args[0]!) != root {

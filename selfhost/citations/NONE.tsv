@@ -29,6 +29,7 @@ selfhost/src/lil_project.loft	port only: the unified self-hosted CLI project, ca
 selfhost/src/lil_registry.loft	port only: the unified self-hosted CLI package, lockfile, self-verification, and registry subcommands
 selfhost/src/lil_targets.loft	port only: the unified self-hosted CLI WebAssembly, HTML, ESP-IDF, and Android cross-target builders
 selfhost/src/lil_test.loft	port only: the loft-in-loft test runner
+selfhost/src/lil_test_armed.loft	port only: armed multi-run, must-fail, fresh-process, and companion runner for the unified self-hosted CLI
 selfhost/src/run_image.loft	port only: run-image setup for the loft runner
 src/android.rs	host
 src/app_files.rs	host
@@ -168,6 +169,7 @@ src/parser/parallel.rs	not ported
 src/parser/passes.rs	not ported
 src/parser/place_values.rs	not ported
 src/parser/places.rs	not ported
+src/parser/kept_kinds_tests.rs	host
 src/parser/plan86_admission_tests.rs	host
 src/parser/plan86_nesting_guard_tests.rs	host
 src/parser/plan86_reachable_set_tests.rs	host
@@ -245,7 +247,42 @@ selfhost/src/fix_choice.loft	the choice of `loft fix --apply`, which the Rust ma
 selfhost/src/lil_app_files.loft	the files a built program carries, which the Rust finds in host modules
 selfhost/src/lil_build_plan.loft	what `loft build` does, which the Rust reads in a host module
 selfhost/src/lil_doc.loft	the command `loft doc`, a host module of the Rust
+selfhost/src/el_place_node.loft	port only: two places compared and replaced in the tree
 selfhost/src/lil_html.loft	the page around a wasm module, a host module of the Rust
 selfhost/src/lil_wasm.loft	the clang and the WASI sysroot of this machine, a host module of the Rust
 selfhost/src/slot_check.loft	port only: the invariants of the slot placement, asked by its tests
 selfhost/src/text_ends.loft	a function answers no text it released, asked after the scope pass
+lib/loft_cgen/src/cgen_device.loft	the entry of a program that is an ESP-IDF app (`--native-esp`), a host module of the Rust
+lib/loft_ir/src/component_rows.loft	the row of a shipped component among the C libraries of a program, a host module of the Rust
+selfhost/src/catalogue.loft	the catalogue of loft's features, as the prompt and an editor answer from it, a host module of the Rust
+selfhost/src/lang_buffer.loft	what an editor asks of one file that is open in it, a host module of the Rust
+selfhost/src/lang_construct.loft	which construct of the language stands under the cursor, by the name its entry of the catalogue has (`op:??`, `kw:match`, `index:hash`), a host module of the Rust
+selfhost/src/lang_extract.loft	whole statements of a function made a function of their own, a host module of the Rust
+selfhost/src/lang_names.loft	what each name in a file means, for an editor, a host module of the Rust
+selfhost/src/lang_overview.loft	what a program can use here, a host module of the Rust
+selfhost/src/lang_server.loft	`loft lsp`, the language server, a host module of the Rust
+selfhost/src/lang_tags.loft	the tags of the tracker in a file, a host module of the Rust
+selfhost/src/lang_workspace.loft	a name across the files of a workspace, a host module of the Rust
+selfhost/src/lil_android.loft	`--native-android`, a host module of the Rust
+selfhost/src/lil_complete.loft	what the word under the cursor of an interactive session can be, a host module of the Rust
+selfhost/src/lil_components.loft	the prebuilt shared libraries loft ships beside its program, a host module of the Rust
+selfhost/src/lil_dap.loft	the debug adapter (`loft dap`), a host module of the Rust
+selfhost/src/lil_debug.loft	a program run under a debugger (`loft debug <file>:<line>`), a host module of the Rust
+selfhost/src/lil_esp.loft	`--native-esp`, a host module of the Rust
+selfhost/src/lil_frame.loft	a frame of a stopped program, a host module of the Rust
+selfhost/src/lil_keygen.loft	the keys the registry is trusted by, a host module of the Rust
+selfhost/src/lil_line.loft	the lines typed at a prompt, a host module of the Rust
+selfhost/src/lil_literal.loft	a value of a running program as the loft source that makes it, a host module of the Rust
+selfhost/src/lil_profile.loft	the profiler, a host module of the Rust
+selfhost/src/lil_reload.loft	live code reload, a host module of the Rust
+selfhost/src/lil_rpc.loft	a program debugged by another program (`loft debug --rpc`), a host module of the Rust
+selfhost/src/lil_sampling.loft	when the profiler takes its next sample, a host module of the Rust
+selfhost/src/lil_serve.loft	the debugger in a browser (`loft debug <file> --serve`), a host module of the Rust
+selfhost/src/lil_session.loft	an interactive session (`loft repl`), a host module of the Rust
+selfhost/src/lil_width64.loft	the 64-bit gate of a 32-bit device image (`--native-esp --width 32`), a host module of the Rust
+selfhost/src/lil_wire.loft	messages with an editor, as its language server and its debug adapter exchange them, a host module of the Rust
+selfhost/src/site.loft	the site and the reference document, written into `doc/` of a checkout of loft from `tests/docs`, `default` and the registry, a host module of the Rust
+selfhost/src/site_libs.loft	the library pages of the site, from the registry's index and the packages in the cache, a host module of the Rust
+selfhost/src/site_pages.loft	the site's own pages, a host module of the Rust
+selfhost/src/site_std.loft	the standard library as the reference shows it, a host module of the Rust
+selfhost/src/site_typst.loft	the reference as one Typst document, for the PDF, a host module of the Rust

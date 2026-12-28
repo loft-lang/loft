@@ -6,9 +6,12 @@
     scripts/integration.py update              merge integration-ready, the suite commit it pins
                                                included, and fetch its loft and check tools
     scripts/integration.py check [--loft F]    check what this branch changed since it left
-                                               integration-ready; a green run is kept for `offer`
+                                               integration-ready; a green run is kept for `offer`.
+                                               `--all` runs here what the queue would run
     scripts/integration.py offer [--note T]    offer the checked, pushed commit to the joins
-    scripts/integration.py offers              what is offered, and what integration has already
+                                               (`--as NAME` from a worktree without a branch)
+    scripts/integration.py offers              what is offered, what the queue says of it, and what
+                                               integration has already; `--json` for a script
     scripts/integration.py push [--urgent WHY] move `integration` to this commit (the joins alone)
 
 `update` merges and never rebases: the receipts of the tests name commits (`@falsified-at`), and a
@@ -18,13 +21,20 @@ merge of the two in this branch's suite checkout (`LOFT_SUITE_DIR`, else `../lof
 other conflict it stops with the list; solve those, `git add` them and run `update` again, which
 finishes the merge.  A tool's per-file state is fetched by the first build of that tool.
 
-`check` runs `scripts/after.py join`, the suite's rules whose cells changed, the walk census of the
-selfhost programs that a changed file reaches, which compiles them, and
-`selfhost/bench/lil_check.py --changed`, all against the merge base with integration-ready.
+`check` runs `scripts/after.py join` against the merge base with integration-ready.  With `--all`
+also the suite's rules whose cells changed, the walk census of the selfhost programs that a changed
+file reaches, which compiles them, and `selfhost/bench/lil_check.py --changed`: the queue runs the
+last of these for every offer.
 
 An offer is a commit under `refs/offers/<branch>` on GitHub, outside the branches: its message
 names the loft commit, the suite commit, the issues and what was run, and its parent is the loft
-commit.  Anyone with a git login writes and reads it.  A new offer of a branch replaces its last.
+commit.  A new offer of a branch replaces its last.  A session that may push its own branch alone, in
+the cloud, gets that commit as the tip of the branch instead, and `offers` lists both alike.  Its
+suite cells lie under `suite-cells/` until somebody pushes them to loft-suite; the offer names them.
+
+An offer sets the queue going (`.github/workflows/offer-queue.yml`, `scripts/offer_queue.py`), which
+checks every waiting offer in one batch.  `offers` then says of each `waiting`, `checked` with the
+commit it was checked on, or `refused` with why.  The joins take the checked ones.
 
 `push` only moves the branch forward, and only to a commit that holds `daily-pr`, while that
 exists, and `main`: it names the commits that are missing and the merge that adds them.  With `--urgent`, for an important fix, it first stops the
@@ -46,6 +56,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 READY, INTEGRATION = "origin/integration-ready", "origin/integration"
 CARRIED = ("daily-pr", "main")   # what every pass has to hold, where it exists
 PIN = "tests/loft-suite.pin"
+OFFERS, ANSWERS, KEEP = "refs/offers", "refs/offer-answers", "refs/keep"
+# A push to this branch starts the queue: GitHub starts no workflow for a push to `refs/offers/`.
+QUEUE = "offer-queue"
+QUEUE_WORKFLOW = ".github/workflows/offer-queue.yml"
+CELLS = "suite-cells"
 REPO = "loft-lang/loft"
 # What `push --urgent` stops, and only on integration-ready.
 STOPPED = ("ready-checks.yml", "ready-round.yml")
@@ -258,16 +273,19 @@ def check(o):
     env = {**os.environ, "LOFT_SUITE_DIR": d}
     script = lambda *path: [sys.executable, os.path.join(ROOT, *path)]
     steps = [ran("the changed files", script("scripts", "after.py") + ["join", "--since", base], env)]
-    rules = rules_changed(d, pin_of(base), at["suite"])
-    if rules:
-        steps.append(ran("the changed suite rules", [sys.executable, os.path.join(d, "loft-suite"), "run", "--loft",
-                                                     loft, "--mode", "both-c", "--exact", *rules], env))
-    steps.append(ran("the selfhost programs that a changed file reaches", script("scripts", "walk_census.py") + ["--changed", base],
-                     {**env, "LOFT_BIN": loft}))
-    steps.append(ran("loft in loft", script("selfhost", "bench", "lil_check.py") + ["--loft", loft, "--changed", base], env))
+    tools = "not used, the queue runs the programs"
+    if o.all:
+        rules = rules_changed(d, pin_of(base), at["suite"])
+        if rules:
+            steps.append(ran("the changed suite rules", [sys.executable, os.path.join(d, "loft-suite"), "run", "--loft",
+                                                         loft, "--mode", "both-c", "--exact", *rules], env))
+        steps.append(ran("the selfhost programs that a changed file reaches", script("scripts", "walk_census.py") + ["--changed", base],
+                         {**env, "LOFT_BIN": loft}))
+        steps.append(ran("loft in loft", script("selfhost", "bench", "lil_check.py") + ["--loft", loft, "--changed", base], env))
+        tools = compiled_by(steps[-1][1])
     if at_head() != at or changed(ROOT):
         sys.exit("the tree was changed during the check: nothing is kept of it")
-    got = {**at, "base": base, "tools": compiled_by(steps[-1][1]), "steps": [s for s, _ in steps]}
+    got = {**at, "base": base, "tools": tools, "steps": [s for s, _ in steps]}
     with open(record(), "w", encoding="utf-8") as fh:
         json.dump(got, fh, indent=1)
     red = [s["name"] for s in got["steps"] if not s["ok"]]
@@ -304,13 +322,41 @@ def pushed_suite_or_stop(pin):
             sys.exit(f"the suite branch {branch(d)} is {more} commits past the pin: pin its tip first")
 
 
+def cells_of(ref, base):
+    """The suite cells that `ref` carries itself since `base`: nobody has pushed them to loft-suite yet."""
+    names = git("diff", "--name-only", "--diff-filter=AMR", base, ref, "--", CELLS).splitlines()
+    return [n for n in names if n.endswith(".loft")]
+
+
+def pushed(*spec):
+    """Push, and say whether GitHub took it."""
+    p = subprocess.run(["git", "push", "-q", "origin", *spec], cwd=ROOT, capture_output=True, text=True)
+    if p.returncode and not re.search(r"\b403\b|denied|rejected|declined", p.stderr):
+        sys.exit(f"git push: {p.stderr.strip()}")
+    return p.returncode == 0
+
+
+def start_queue(name):
+    """Move the branch that starts the queue: to integration's tree, or to this one while integration
+    has no queue yet."""
+    fetch()
+    tip = INTEGRATION if git("cat-file", "-e", f"{INTEGRATION}:{QUEUE_WORKFLOW}", ok=True) is not None else "HEAD"
+    commit = git("commit-tree", f"{tip}^{{tree}}", "-p", tip, "-m", f"Queue: {name} is offered")
+    print("the queue is started" if pushed(f"+{commit}:refs/heads/{QUEUE}") else
+          "the queue was not started: GitHub refused the push that starts it; the next offer starts it")
+
+
 def offer(o):
     clean_or_stop()
-    name = branch() or sys.exit("not on a branch")
-    at = at_head()
-    theirs = git("ls-remote", "origin", f"refs/heads/{name}").split("\t")[0]
-    if theirs != at["loft"]:
-        sys.exit(f"{name} is not pushed: origin has {theirs[:10] or 'no such branch'}, this is {at['loft'][:10]}")
+    at, own = at_head(), branch()
+    name = o.name or own or sys.exit("not on a branch: name the offer with --as NAME")
+    if o.name and o.name != own:
+        if not pushed(f"+HEAD:{KEEP}/{name}"):
+            sys.exit(f"GitHub refused {KEEP}/{name}: offer from the branch of this session")
+    else:
+        theirs = git("ls-remote", "origin", f"refs/heads/{name}").split("\t")[0]
+        if theirs != at["loft"]:
+            sys.exit(f"{name} is not pushed: origin has {theirs[:10] or 'no such branch'}, this is {at['loft'][:10]}")
     pushed_suite_or_stop(at["suite"])
     got = checked(at)
     log = git("log", "--format=%B", f"{got['base']}..HEAD")
@@ -318,32 +364,85 @@ def offer(o):
     lines = [f"Offer {name} at {at['loft'][:10]}", "", *([o.note, ""] if o.note else []),
              f"Loft: {at['loft']}", f"Suite: {at['suite']}", f"Base: {got['base']}",
              f"Issues: {' '.join(f'#{n}' for n in sorted(issues)) or 'none named'}", f"Tools: {got['tools']}",
-             *(f"Ran: {s['name']}, green in {s['seconds']} s" for s in got["steps"])]
+             *(f"Ran: {s['name']}, green in {s['seconds']} s" for s in got["steps"]),
+             *(f"Cell: {n}" for n in cells_of("HEAD", got["base"]))]
     commit = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "\n".join(lines))
-    git("push", "-q", "origin", f"+{commit}:refs/offers/{name}")
     print("\n".join(lines))
+    if pushed(f"+{commit}:{OFFERS}/{name}"):
+        start_queue(name)
+    elif name != own:
+        sys.exit(f"GitHub refused {OFFERS}/{name}: offer from the branch of this session")
+    else:
+        # The branch moves with it: the offer is its tip, and the next commit goes on from there.
+        git("merge", "-q", "--ff-only", commit)
+        git("push", "-q", "origin", f"HEAD:refs/heads/{name}")
+        print(f"GitHub refused {OFFERS}/{name}, so the offer is the tip of the branch {name}; its push starts the queue")
     return 0
 
 
-def offers(_o):
-    git("fetch", "-q", "--prune", "origin", "+refs/offers/*:refs/offers/*",
-        "+refs/heads/integration*:refs/remotes/origin/integration*")
-    names = git("for-each-ref", "--sort=committerdate", "--format=%(refname)", "refs/offers").splitlines()
-    if not names:
-        print("nothing is offered")
-    for ref in names:
-        body = git("log", "-1", "--format=%B", ref)
-        loft, name = re.search(r"^Loft: (\w+)$", body, re.M), ref[len("refs/offers/"):]
-        if loft is None or commit_of(loft[1]) is None:
-            print(f"{name}: not an offer of this script")
+def field(body, key):
+    m = re.search(rf"^{key}: (.+)$", body, re.M)
+    return m[1].strip() if m else ""
+
+
+def fetch_offers():
+    git("fetch", "-q", "--prune", "origin", f"+{OFFERS}/*:{OFFERS}/*", f"+{ANSWERS}/*:{ANSWERS}/*",
+        "+refs/heads/*:refs/remotes/origin/*")
+
+
+def offered():
+    """Every offer, the oldest first: those under `refs/offers/`, and those that are the tip of a branch."""
+    rows = git("for-each-ref", "--format=%(refname)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)",
+               OFFERS, "refs/remotes/origin").splitlines()
+    found = {}
+    for ref, commit, when, subject in (r.split("\t", 3) for r in rows):
+        head = "refs/remotes/origin/"
+        name = ref[len(OFFERS) + 1:] if ref.startswith(OFFERS) else ref[len(head):]
+        if ref.startswith(head) and not subject.startswith(f"Offer {name} at "):
             continue
-        has = [b.split("/", 1)[1] for b in (READY, INTEGRATION) if commit_of(b) and holds(loft[1], b)]
+        body = git("log", "-1", "--format=%B", commit)
+        loft = field(body, "Loft")
+        good = bool(re.fullmatch(r"[0-9a-f]{40}", loft)) and commit_of(loft) and commit_of(f"{commit}^") == loft
+        x = {"name": name, "commit": commit, "when": int(when), "body": body, "loft": loft if good else None,
+             "suite": pin_of(loft) if good else None, "cells": re.findall(r"^Cell: (.+)$", body, re.M)}
+        if name not in found or found[name]["when"] < x["when"]:
+            found[name] = x
+    return sorted((x for x in found.values() if x["loft"]), key=lambda x: (x["when"], x["name"]))
+
+
+def answer_of(x):
+    """What the queue said of this offer, and nothing where it spoke of an earlier one of that name."""
+    body = git("log", "-1", "--format=%B", f"{ANSWERS}/{x['name']}", ok=True) or ""
+    if field(body, "Offer") != x["commit"]:
+        return {}
+    return {"State": field(body, "State"), "On": field(body, "On"), "Why": re.findall(r"^Why: (.+)$", body, re.M)}
+
+
+def offers(o):
+    fetch_offers()
+    out = []
+    for x in offered():
+        has = [b.split("/", 1)[1] for b in (READY, INTEGRATION) if commit_of(b) and holds(x["loft"], b)]
+        said = answer_of(x)
+        out.append({"name": x["name"], "loft": x["loft"], "offer": x["commit"], "in": has[0] if has else "",
+                    "state": said.get("State") or "waiting", "on": said.get("On", ""), "why": said.get("Why", []),
+                    "cells": x["cells"]})
+        if o.json:
+            continue
+        name, last = x["name"], out[-1]
         if has:
-            print(f"{name}: {loft[1][:10]}, {has[0]} has it")
+            print(f"{name}: {x['loft'][:10]}, {has[0]} has it")
             continue
-        more = git("rev-list", "--count", "--no-merges", loft[1], *([f"^{INTEGRATION}"] if commit_of(INTEGRATION) else []))
-        print(f"{name}: {more} commits to join, offered {git('log', '-1', '--format=%cr', ref)}")
-        print(listed(line for line in body.splitlines()[2:] if line))
+        more = git("rev-list", "--count", "--no-merges", x["loft"], *([f"^{INTEGRATION}"] if commit_of(INTEGRATION) else []))
+        on = f" (on integration {last['on'][:10]}{last['on'][40:]})" if last["on"] else ""
+        print(f"{name}: {last['state']}{on}, {more} commits to join, offered {git('log', '-1', '--format=%cr', x['commit'])}")
+        if last["why"]:
+            print(listed(last["why"]))
+        print(listed(line for line in x["body"].splitlines()[2:] if line))
+    if o.json:
+        print(json.dumps(out, indent=1))
+    elif not out:
+        print("nothing is offered")
     return 0
 
 
@@ -428,11 +527,15 @@ def main():
     sub.add_parser("update").set_defaults(run=update)
     p = sub.add_parser("check")
     p.add_argument("--loft", help="this tree's loft (target/release/loft, fetched where it is offered)")
+    p.add_argument("--all", action="store_true", help="run here what the queue runs too: the changed cells, programs and walks")
     p.set_defaults(run=check)
     p = sub.add_parser("offer")
     p.add_argument("--note", default="", help="what the joins should know")
+    p.add_argument("--as", dest="name", metavar="NAME", help="offer HEAD under this name, kept as refs/keep/NAME")
     p.set_defaults(run=offer)
-    sub.add_parser("offers").set_defaults(run=offers)
+    p = sub.add_parser("offers")
+    p.add_argument("--json", action="store_true", help="for a script")
+    p.set_defaults(run=offers)
     p = sub.add_parser("push")
     p.add_argument("--urgent", metavar="WHY", help="stop the checks and the round on integration-ready first")
     p.set_defaults(run=push)

@@ -187,10 +187,10 @@ fn import_named(e: el::El, kind: text, name: text) {
   }
 }
 
-// Why the method `name` on a `receiver` is not there although a library provides it: two of them
-// do and nothing chooses, or one does and nothing loaded it — the file declares a method of that
-// name itself, or writes its own `use` lines.  "" when no library is the answer, or the program
-// uses it already.
+// loft#2393 — why the method `name` on a `receiver` is not there although a library provides it:
+// two of them do and nothing chooses, or one does and nothing loaded it — the file declares a
+// method of that name itself, or writes its own `use` lines.  "" when no library is the answer, or
+// the program uses it already.
 pub fn unloaded_method(e: el::El, receiver: text, name: text) -> text {
   read_packages(e);
   package = chosen(e, el_triggers::METHOD, name);

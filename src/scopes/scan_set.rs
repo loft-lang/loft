@@ -50,7 +50,7 @@ use crate::variables::Function;
 /// the lowering that copies a materialised view reads the same home
 /// (`bind_lowering::first_arm`), and a walk that named a container the emitter
 /// cannot is a copy the compiler reports and does not make.
-fn base_container_var(value: &Value, data: &Data) -> Option<u16> {
+pub(super) fn base_container_var(value: &Value, data: &Data) -> Option<u16> {
     crate::use_analysis::projection_container_var(data, value)
 }
 

@@ -2509,6 +2509,7 @@ static uint16_t loft_up_convert(loft_cx *cx, loft_urun *run, const loft_upmap *m
     run->w.P = run->P;
     run->w.unfilled = 0;
     run->w.checked = 0;
+    memset(&run->w.slot, 0, sizeof run->w.slot);
     run->self_slot = self_slot;
     run->old_nr = old_nr;
     run->dst_nr = dst_nr;

@@ -633,8 +633,10 @@ that fits `i64` parses to **`JInteger`** and preserves the exact integer — so
 `json_parse("9007199254740993").as_long()` and a typed `integer` field both read
 `9007199254740993`, not the `f64`-rounded `…992` (fixes @PLN102 H5). A number with
 a `.` or an exponent (`1.5`, `1e3`), or one that overflows `i64`, is a **`JNumber`**
-(`f64`). `1e3` is a float (`1000.0`), matching mainstream JSON. `as_long()`/an
-`integer` field read a `JInteger` exactly and truncate a `JNumber`; `as_number()`/a
+(`f64`). `1e3` is a float (`1000.0`), matching mainstream JSON. `as_long()` reads
+a `JInteger` exactly and truncates a `JNumber`; a field of a whole-number type takes a `JNumber`
+within 0.000001 of a whole number as that number (`2e0` is 2, a rounding error in a `29` is gone), and
+any other does not fit, like one outside the type's range (`@FR-N-Json`); `as_number()`/a
 `float` field read a `JNumber` as-is and widen a `JInteger`. Serialisation is exact
 in both cases. `json_number(x)` always builds a `JNumber` (it takes a `float`).
 
@@ -709,7 +711,7 @@ return response.to_json_pretty();
 | Expression | Description |
 |---|---|
 | `"{value:j}"` | Serialise any struct/enum/vector to JSON text |
-| `Type.parse(text)` | Parse JSON or loft-native text into a struct; `Type.parse(JsonValue)` is the staged form.  A field the text leaves out takes its default (an enum field its first variant).  `text as Type?` answers null when a value does not fit |
+| `Type.parse(text)` | Parse JSON or loft-native text into a struct; `Type.parse(JsonValue)` is the staged form.  A field the text leaves out takes its default (an enum field its first variant), and so does a list's element that is `null` or does not fit; an element of a `vector<T?>` is null.  `text as Type?` answers null when a value does not fit |
 | `vector<T>.parse(text)` | Parse a JSON array into an iterable vector |
 | `record#errors` | The errors of the `Type.parse(…)` call that built `record`, as a `vector<text>` with one entry per value that did not fit — the one-step `Type.parse(text)` and the staged `Type.parse(json_parse(text))` form alike, every mismatch, the misfit field left at its default; empty after a success, unchanged by a read, and carried with the whole value (@C148) |
 

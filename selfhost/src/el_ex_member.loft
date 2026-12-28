@@ -752,10 +752,17 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
 fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT) -> Ex {
   member = el_types::base(x.tp);
   record_member = member is TyReference;
-  if len(el_types::deps(x.tp)) > 0 || !scope_fn::is_dbref(member) || env_variable("LOFT_NO_TEMP_MEMBER_HOLD") != null {
+  lit_obj = !record_member && match el_ir::unspan(x.code) {
+    NdCall { def_nr: od, args: oa } => el::def(e, od).name == "OpGetField" && len(oa) > 0 && match el_ir::unspan(oa[0]!) {
+      NdBlock { block: obl } => obl[0].name == "Object",
+      _ => false
+    },
+    _ => false
+  };
+  if (!lit_obj && len(el_types::deps(x.tp)) > 0) || !scope_fn::is_dbref(member) || env_variable("LOFT_NO_TEMP_MEMBER_HOLD") != null {
     return x;
   }
-  rec = match el_types::base(holder) { TyReference { n, dep } => if len(dep) == 0 { n } else { -1 }, _ => -1 };
+  rec = match el_types::base(holder) { TyReference { n, dep } => if len(dep) == 0 || lit_obj { n } else { -1 }, _ => -1 };
   if rec < 0 || el_types::owns_droppable(e, rec, []) {
     return x;
   }
@@ -768,7 +775,7 @@ fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT)
       } {
         return x;
       }
-      hold_projected(vars, x, def_nr, args, rec)
+      hold_projected(vars, if lit_obj { ex(x.code, el_types::without_deps(x.tp)) } else { x }, def_nr, args, rec)
     },
     _ => x
   }
@@ -1129,7 +1136,7 @@ fn fn_value_arg_refused(e: el::El, vars: el_vars::Vars, x: Ex, pt: ir::TypeT, nr
   }
   callee = fn_value_name(vars, v);
   shown = if callee == "" { "a function value" } else { callee };
-  el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}");
+  el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}{el_convert::present_list_cure(e, x.tp, pt)}");
   true
 }
 
@@ -1431,7 +1438,7 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
   }
   most = 1;
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyText) {
+    if d.def_type != el::DT_FUNCTION || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyText) || binds::called_by_name(d) {
       continue;
     }
     // `fnref_visible_params`: neither a hidden parameter nor the closure record.
@@ -2578,6 +2585,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
   }
   peeled_recv = match x.tp { TyRefVar { inner: pri } => pri, _ => x.tp };
+  // `@FR-N-Coal`: a dense-only method on a nullable collection receiver names the `?` as the cause.
   if (peeled_recv is TyOptional) && name != "len" && name != "size" && find_fn(e, name, mrecv) < 0 {
     if el_ex_loop::nullable_collection_refusal(e, peeled_recv, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
@@ -2997,8 +3005,12 @@ pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
     // handle, measured by the row the outer storage is registered with — never the inner
     // element's width.
     TyVector { inner: _ } => {
-      vr = el_schema::content_type(e, t);
-      if vr >= 0 && vr < len(e.b.types) { e.b.types[vr]!.size } else { -1 }
+      if e.first_pass {
+        4
+      } else {
+        vr = el_schema::content_type(e, t);
+        if vr >= 0 && vr < len(e.b.types) { e.b.types[vr]!.size } else { -1 }
+      }
     },
     _ => -1
   }

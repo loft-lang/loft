@@ -1514,6 +1514,9 @@ pub struct Parser {
     /// destination.  Keyed by the variable alone, `b: vector<integer> = []` lost its
     /// declared type on pass 2 because a LATER `b = [1, 2][0..1]` was a receiver (loft#1923).
     literal_chain_lhs: std::collections::HashSet<(u32, u16, u32, u32)>,
+    /// `@FR-T-Chk-Vec`, `@FR-G-Mono` — the element of the `vector<T?>` parameter the next vector
+    /// literal is handed to, taken by that literal ([`Self::open_literal_element`]).
+    open_literal: Option<Type>,
     /// @PLN125 — every bound-method stub built on pass 1, as
     /// `(stub, the interface method it stands in for, the holder that replaced `Self`)`.
     /// Consumed by `refresh_bound_method_stubs` between the passes, where a forward-
@@ -2553,7 +2556,6 @@ pub(super) mod builtins;
 pub(crate) mod collections;
 pub(super) mod control;
 pub(super) mod definitions;
-pub(crate) use definitions::STORE_LOADS;
 pub use definitions::UpgradeRoutineDef;
 pub(super) mod dispatch;
 pub(super) mod expressions;
@@ -2970,6 +2972,7 @@ impl Parser {
             amp_vector_locals: std::collections::HashSet::new(),
             amp_vector_link_partners: std::collections::HashMap::new(),
             literal_chain_lhs: std::collections::HashSet::new(),
+            open_literal: None,
             bound_method_stubs: Vec::new(),
             stub_origin: std::collections::HashMap::new(),
             reverse_iterator: false,
@@ -3306,6 +3309,13 @@ impl Parser {
     /// substitution cannot mint the unboxing temp (it has no frame), so it stamps the read and
     /// the monomorph lowers it through `unbox_tuple_from_dbref`.
     pub(crate) const TV_TUPLE_READ: &'static str = "tvtupleread";
+    /// The read of an element of `vector<T?>`: `[slot read]`, its `result` `T?`.  An instance
+    /// whose element is a tagged slot projects the payload (`emit_nullable_slot_read`); any
+    /// other reads its null in the slot.
+    pub(crate) const TV_ELEM_READ: &'static str = "tvelemread";
+    /// A write of such an element: `[slot, value]`, its `result` the element's stored type, a
+    /// third operand marking a slot no value was ever in.
+    pub(crate) const TV_ELEM_SET: &'static str = "tvelemset";
     /// The empty block a template's generator step carries as its last operand, typed as the
     /// item it gives: substitution rewrites that type with every other, and the instance reads
     /// its step's size and channel off it (`retarget_parametric_steps`).
@@ -5055,6 +5065,8 @@ pub(crate) fn rename(op: &str) -> &str {
 mod h5_changed_source_tests;
 #[cfg(test)]
 mod header_sweep_tests;
+#[cfg(test)]
+mod kept_kinds_tests;
 #[cfg(test)]
 mod plan86_admission_tests;
 #[cfg(test)]

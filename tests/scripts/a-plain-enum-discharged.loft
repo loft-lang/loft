@@ -1,0 +1,15 @@
+// A postfix `!` on a `?` of a plain enum: a local, a call's answer, a field and an element.
+//
+// @falsified-at: 441279c2a — the port refuses it: "a `!` on this type: TyEnum"
+// CHANNEL: the values asserted.
+enum Hue { Red, Green }
+struct R { h: Hue? }
+fn f(i: integer) -> Hue? { if i > 0 { Green } else { null } }
+fn main() {
+  x = f(1);
+  assert(x! == Green, "local");
+  assert(f(1)! == Green, "call");
+  r = R { h: Red }; assert(r.h! == Red, "field");
+  v = [Red, Green]; assert(v[1]! == Green, "elem");
+  assert("{x!}" == "Green", "shown");
+}

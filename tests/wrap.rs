@@ -644,7 +644,7 @@ fn ignored_scripts() -> HashSet<&'static str> {
 const SCRIPTS_LEAK_ALLOW: &[&str] = &[];
 
 /// Per-package library tests that BOTH the interpreter (`library_suite`) and
-/// native (`tests/native.rs::native_library_suite`) suites skip, keyed by
+/// native (`tests/native.rs::native_library_suite_N`) suites skip, keyed by
 /// `"<pkg>/<file>.loft"`, each with a one-line rationale.  Mirrors
 /// `tests/native.rs::SCRIPTS_NATIVE_SKIP`.  Reserved for tests that need a GL
 /// display or block forever — none today (no lib test creates a window or runs
@@ -707,7 +707,7 @@ pub fn collect_library_tests() -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Run `loft [extra_args] test <stem>` for a lib package in a UNIQUE temp CWD so
-/// the interpreter `library_suite` and the native `native_library_suite` (separate
+/// the interpreter `library_suite` and the native `native_library_suite_N` (separate
 /// test binaries, run concurrently by nextest) don't race on cwd-relative test
 /// artifacts (e.g. `moros_render_test.glb`, which several tests write+`delete` in
 /// the package dir).  The temp dir is a `.loft_test_tmp_*` SIBLING inside `lib/`
@@ -769,7 +769,7 @@ pub fn run_lib_test_in_temp_cwd(
 /// reuses `loft test`'s correct package resolution + native-extension loading
 /// (an in-process harness mis-resolves intra-package `use` and skips
 /// `extensions::load_all`).  The native counterpart is
-/// `tests/native.rs::native_library_suite`.
+/// `tests/native.rs::native_library_suite_N`.
 // @speed 7.9
 #[test]
 fn library_suite() -> std::io::Result<()> {

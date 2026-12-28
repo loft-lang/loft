@@ -1,0 +1,186 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — a name across the files of a workspace: where it stands, and what renaming it changes.  A file
+// that is open is read as the editor holds it, any other as it is on disk.
+use el;
+use ir;
+use lang_buffer;
+use lang_names;
+use lex;
+use lil_test_run;
+use script;
+use syntax::*;
+
+pub struct Place { pub file: text, pub line: integer, pub col: integer }
+
+struct Known { name: text, places: vector<Place> }
+
+pub struct Workspace {
+  pub root: text,
+  words: hash<Known[name]>,
+  made: boolean,
+}
+
+pub struct Open { pub file: text, pub source: text }
+
+pub fn over(root: text) -> Workspace { Workspace { root: root, words: [], made: false } }
+
+pub fn path_of(uri: text) -> text {
+  if !uri.starts_with("file://") { return uri; }
+  p = unescaped(uri[7..uri.size()]);
+  // `/C:/…`: a drive stands behind the slash.
+  if p.size() > 2 && p.byte_at(0) == 47 && p.byte_at(2) == 58 { p[1..p.size()] } else { p }
+}
+
+fn hex(b: integer) -> integer {
+  if b >= 48 && b <= 57 { return b - 48; }
+  low = b | 32;
+  if low >= 97 && low <= 102 { low - 87 } else { -1 }
+}
+
+// `%20` as the byte it stands for.
+fn unescaped(t: text) -> text {
+  if !t.contains("%") { return t; }
+  bytes: vector<u8> = [];
+  i = 0;
+  #decreases t.size() - i
+  while i < t.size() {
+    b = t.byte_at(i);
+    n = if b == 37 && i + 2 < t.size() { hex(t.byte_at(i + 1)) * 16 + hex(t.byte_at(i + 2)) } else { -1 };
+    if b == 37 && i + 2 < t.size() && hex(t.byte_at(i + 1)) >= 0 && hex(t.byte_at(i + 2)) >= 0 {
+      bytes += [(n & 255) as u8];
+      i += 3;
+    } else {
+      bytes += [(b & 255) as u8];
+      i += 1;
+    }
+  }
+  text_from_bytes(bytes)
+}
+
+pub fn uri_of(path: text) -> text {
+  out = if path.starts_with("/") { "file://" } else { "file:///" };
+  for i in 0..path.size() {
+    b = path.byte_at(i);
+    plain = b == 47 || b == 58 || b == 45 || b == 46 || b == 95 || b == 126 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+    out += if plain { "{path[i..i + 1]}" } else { "%{b:02X}" };
+  }
+  out
+}
+
+fn files_in(dir: text, out: &vector<text>) {
+  for f in file(dir).files() {
+    name = lil_test_run::base_name(f.path);
+    if is_dir(f.path) {
+      if !name.starts_with(".") && name != "target" && name != "node_modules" { files_in(f.path, out); }
+    } else if name.ends_with(".loft") {
+      out += [f.path];
+    }
+  }
+}
+
+pub fn files(root: text) -> vector<text> {
+  out: vector<text> = [];
+  if root != "" && is_dir(root) { files_in(root, out); }
+  out.sort();
+  [for p in out { lil_test_run::canonical_path(p) }]
+}
+
+fn scan(source: text, path: text, name: text, out: &vector<Place>) {
+  toks = lex::lex(source);
+  for i in 0..len(toks.src) {
+    if (match toks.src[i]! { Ident { name: n } => n == name, _ => false }) { out += [Place { file: path, line: toks.line[i] ?? 1, col: toks.col[i] ?? 1 }]; }
+  }
+}
+
+fn index(w: Workspace) {
+  if w.made { return; }
+  w.made = true;
+  for p in files(w.root) {
+    source = file(p).content();
+    if source == null { continue; }
+    toks = lex::lex(source!);
+    for i in 0..len(toks.src) {
+      name = match toks.src[i]! { Ident { name } => name, _ => "" };
+      if name == "" { continue; }
+      if w.words[name] == null { w.words += [Known { name: name, places: [] }]; }
+      w.words[name]!.places += [Place { file: p, line: toks.line[i] ?? 1, col: toks.col[i] ?? 1 }];
+    }
+  }
+}
+
+// What is on disk changed: it is read again when it is asked for.
+pub fn stale(w: Workspace) {
+  w.words = [];
+  w.made = false;
+}
+
+fn in_order(all: const vector<Place>) -> vector<Place> {
+  keyed = [for p in all { "{p.file}\t{p.line:08}{p.col:06}{p#index:08}" }];
+  keyed.sort();
+  [for k in keyed { all[k[k.size() - 8..k.size()] as integer ?? 0]! }]
+}
+
+// Every place `name` is spelled.
+pub fn spelled(w: Workspace, open: const vector<Open>, name: text) -> vector<Place> {
+  index(w);
+  out: vector<Place> = [];
+  if w.words[name] != null {
+    for p in w.words[name]!.places { if len([for o in open if o.file == p.file { 1 }]) == 0 { out += [p]; } }
+  }
+  for o in open { scan(o.source, o.file, name, out); }
+  in_order(out)
+}
+
+pub fn is_name(t: text) -> boolean {
+  if t == "" || script::is_keyword(t) { return false; }
+  for i in 0..t.size() {
+    b = t.byte_at(i);
+    if !(b == 95 || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (i > 0 && b >= 48 && b <= 57)) { return false; }
+  }
+  true
+}
+
+// Is `name` a word of the standard library?
+pub fn of_std(std: ir::Bundle, name: text) -> boolean {
+  for d in std.data.definitions {
+    if d.name == name || d.name == "n_{name}" { return true; }
+    if d.name.starts_with("t_") {
+      r = ir::reader_name_of_key(d.name);
+      if r.ends_with(".{name}") { return true; }
+    }
+  }
+  false
+}
+
+// The places of `name` where it is what stands at `line`: those of one function when it is a local there.
+pub fn reached(e: el::El, w: Workspace, open: const vector<Open>, path: text, name: text, line: integer) -> vector<Place> {
+  all = spelled(w, open, name);
+  within = lang_buffer::reach(e, name, line);
+  if len(within) == 0 { return all; }
+  [for p in all if p.file == path && p.line >= within[0]! && p.line <= within[1]! { p }]
+}
+
+// Every call of the method `key`, in any file: `len` of a text is not `len` of a vector.
+pub fn calls(std: ir::Bundle, w: Workspace, open: const vector<Open>, name: text, key: text, libs: vector<text>, project: text) -> vector<Place> {
+  out: vector<Place> = [];
+  // (Only a file that spells the name can call it.)
+  for p in in_files(spelled(w, open, name)) {
+    source = "";
+    for o in open { if o.file == p { source = o.source; } }
+    if source == "" { source = file(p).content() ?? ""; }
+    e = lil_test_run::read_in_memory(std, source, p, libs, project, telling: true);
+    for s in lang_names::all(e) {
+      if s.kind == lang_names::METHOD && el::def(e, s.def_nr).name == key { out += [Place { file: p, line: s.line, col: s.col }]; }
+    }
+  }
+  in_order(out)
+}
+
+fn in_files(all: const vector<Place>) -> vector<text> {
+  out: vector<text> = [];
+  for p in all { if !out.contains(p.file) { out += [p.file]; } }
+  out
+}

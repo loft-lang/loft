@@ -1,0 +1,256 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — what each name in a file means, for an editor: read from the tree and from what the elaborator
+// told of its nodes (`El::told`).  So two locals of one name are two things, and `p.x` is no local `x`.
+use el;
+use el_ex_base;
+use el_ex_member;
+use el_ex_substitute;
+use el_length;
+use el_types;
+use ir;
+use syntax::*;
+
+pub const GLOBAL = 0;
+pub const LOCAL = 1;
+pub const FIELD = 2;
+pub const METHOD = 3;
+
+// One name: where it stands (1-based, `size` characters) and what it is.  `def_nr` is the function of a
+// local, the type of a field, and the definition itself of the others; `nr` counts the function's
+// variables, or the type's fields.
+pub struct Seen {
+  pub line: integer,
+  pub col: integer,
+  pub size: integer,
+  pub kind: integer,
+  pub def_nr: integer,
+  pub nr: integer,
+  pub declares: boolean,
+}
+
+struct Walk {
+  seen: vector<Seen>,
+}
+
+pub fn same(a: const Seen, b: const Seen) -> boolean { a.kind == b.kind && a.def_nr == b.def_nr && a.nr == b.nr }
+
+fn line_of(e: el::El, tok: integer) -> integer {
+  l = e.p.line[tok] ?? 0;
+  if len(e.line_map) > 0 { e.line_map[l - 1] ?? l } else { l }
+}
+
+fn see(w: Walk, e: el::El, tok: integer, name: text, kind: integer, def_nr: integer, nr: integer, declares: boolean = false) {
+  w.seen += [Seen { line: line_of(e, tok), col: e.p.col[tok] ?? 0, size: name.len(), kind: kind, def_nr: def_nr, nr: nr, declares: declares }];
+}
+
+// The token of `name` at or after `from`, before `upto`; -1 for none.
+fn token_of(e: el::El, name: text, from: integer, upto: integer) -> integer {
+  for i in from..upto {
+    if (match e.p.src[i]! { Ident { name: n } => n == name, _ => false }) { return i; }
+  }
+  -1
+}
+
+// The function the nodes beneath `n` are read in; -1 where none was read.
+fn owner_in(e: el::El, n: integer) -> integer {
+  open = [n];
+  #ends "a node is taken out for each round, and those beneath it were made before it"
+  while len(open) > 0 {
+    i = open[len(open) - 1]!;
+    open.remove(len(open) - 1);
+    t = e.told[i];
+    if t != null { return t!.owner; }
+    if !(e.p.nodes[i] is SLambda) { open += el_length::children_in(e.p, i); }
+  }
+  -1
+}
+
+// The variable `name` is in the nodes beneath `n`; -1 where it is not read there.
+pub fn variable_in(e: el::El, name: text, n: integer) -> integer {
+  open = [n];
+  #ends "a node is taken out for each round, and those beneath it were made before it"
+  while len(open) > 0 {
+    i = open[len(open) - 1]!;
+    open.remove(len(open) - 1);
+    if (match e.p.nodes[i] { SName { name: s, member } => s == name && member == "", _ => false }) {
+      t = e.told[i];
+      if t != null && t!.nr >= 0 { return t!.nr; }
+    }
+    if !(e.p.nodes[i] is SLambda) { open += el_length::children_in(e.p, i); }
+  }
+  -1
+}
+
+// The type `n` was read as.  A place that is written to was not: what is under it tells.
+fn type_at(e: el::El, n: integer) -> ir::TypeT {
+  t = e.told[n];
+  if t != null { return t!.tp; }
+  match e.p.nodes[n] {
+    SMember { e: of, name } => {
+      d = if of == null { -1 } else { record_of(e, type_at(e, of!)) };
+      if d >= 0 {
+        a = el_ex_base::attr_nr(el::def(e, d), name);
+        if a >= 0 { return el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid; }
+      }
+      ir::TyVoid
+    },
+    SIndex { e: of } => if of == null { ir::TyVoid } else { element(type_at(e, of!)) },
+    SPostfix { e: of } => if of == null { ir::TyVoid } else { el_types::base(type_at(e, of!)) },
+    SParen { e: of } => if of == null { ir::TyVoid } else { type_at(e, of!) },
+    _ => ir::TyVoid
+  }
+}
+
+fn element(t: ir::TypeT) -> ir::TypeT {
+  match bare(t) {
+    TyVector { inner } => inner,
+    TySorted { n } => ir::TyReference { n: n, dep: [] },
+    TyIndex { n } => ir::TyReference { n: n, dep: [] },
+    TyHash { n } => ir::TyReference { n: n, dep: [] },
+    TyRadix { n } => ir::TyReference { n: n, dep: [] },
+    TyTrie { n } => ir::TyReference { n: n, dep: [] },
+    _ => ir::TyVoid
+  }
+}
+
+fn bare(t: ir::TypeT) -> ir::TypeT { el_types::base(match el_types::base(t) { TyRefVar { inner } => inner, _ => t }) }
+
+fn record_of(e: el::El, t: ir::TypeT) -> integer { el_ex_substitute::type_def_nr(e, bare(t)) }
+
+fn member(e: el::El, w: Walk, tok: integer, of: integer, name: text) {
+  t = type_at(e, of);
+  d = record_of(e, t);
+  if d < 0 { return; }
+  a = el_ex_base::attr_nr(el::def(e, d), name);
+  r = if a < 0 { -1 } else { match el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 } };
+  if a >= 0 && r < 0 {
+    see(w, e, tok, name, FIELD, d, a);
+    return;
+  }
+  m = if r >= 0 { r } else { el_ex_member::find_fn(e, name, bare(t)) };
+  if m >= 0 { see(w, e, tok, name, METHOD, m, d); }
+}
+
+// A binder of a loop: the variable its body reads by that name.
+fn binders(e: el::El, w: Walk, at: integer, binds: const vector<text>, source: integer, body: integer?) {
+  if body == null { return; }
+  owner = owner_in(e, body!);
+  if owner < 0 { return; }
+  upto = e.p.nodes[source].at;
+  for b in binds {
+    v = variable_in(e, b, body!);
+    tok = token_of(e, b, at, upto);
+    if v >= 0 && tok >= 0 { see(w, e, tok, b, LOCAL, owner, v, declares: true); }
+  }
+}
+
+// The parameters are the function's first variables, in their order.
+fn parameters(e: el::El, w: Walk, owner: integer, params: const vector<integer>) {
+  if owner < 0 { return; }
+  for p in params {
+    if e.p.nodes[p] is SParam { at, name } {
+      tok = token_of(e, name, at, at + 4);
+      if tok >= 0 { see(w, e, tok, name, LOCAL, owner, p#index, declares: true); }
+    }
+  }
+}
+
+fn look(e: el::El, w: Walk, n: integer) {
+  match e.p.nodes[n] {
+    SName { at, name, member, via } => {
+      t = e.told[n];
+      if member == "" && t != null && t!.nr >= 0 {
+        see(w, e, at, name, LOCAL, t!.owner, t!.nr);
+      } else if member == "" {
+        d = el::def_nr(e, "n_{name}");
+        if d >= 0 { see(w, e, at, name, GLOBAL, d, 0); }
+      } else if via == "" {
+        lib = el::get_source(e, name);
+        d = if lib < 0 { -1 } else { el::source_nr(e, lib, "n_{member}") };
+        tok = token_of(e, member, at + 1, at + 4);
+        if d >= 0 && tok >= 0 { see(w, e, tok, member, GLOBAL, d, 0); }
+      }
+    },
+    SLet { at, name } => {
+      t = e.told[n];
+      tok = token_of(e, name, at, at + 4);
+      if t != null && t!.nr >= 0 && tok >= 0 { see(w, e, tok, name, LOCAL, t!.owner, t!.nr, declares: true); }
+    },
+    SMember { at, e: of, name } => { if of != null { member(e, w, token_of(e, name, at, at + 2), of!, name); } },
+    SFor { at, binds, source, body } => { binders(e, w, at, binds, source, body); },
+    SComprehension { at, binds, source, body } => { binders(e, w, at, binds, source, body); },
+    SLambda { at, params } => {
+      for l in e.told_lambdas { if l.at == at { parameters(e, w, l.def_nr, params); } }
+    },
+    _ => {}
+  }
+  for c in el_length::children_in(e.p, n) { look(e, w, c); }
+}
+
+// Every name of the program `e` read, in the order of the file.
+pub fn all(e: el::El) -> vector<Seen> {
+  w = Walk { seen: [] };
+  if e.tree < 0 { return []; }
+  match e.p.nodes[e.tree] {
+    SFile { items } => {
+      for i in items {
+        if e.p.nodes[i] is SFn { params, body } {
+          if body != null {
+            parameters(e, w, owner_in(e, body!), params);
+            look(e, w, body!);
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  sorted_by_place(w.seen)
+}
+
+fn sorted_by_place(all: const vector<Seen>) -> vector<Seen> {
+  keyed = [for s in all { s.line * 100000000 + s.col * 100000 + s#index }];
+  keyed.sort();
+  [for k in keyed { all[k % 100000]! }]
+}
+
+// The name at `line`, `col`: on it or just behind it; null for none.
+pub fn at(all: const vector<Seen>, line: integer, col: integer) -> Seen? {
+  for s in all { if s.line == line && col >= s.col && col <= s.col + s.size { return s; } }
+  null
+}
+
+// Is what stands behind the name an `=` that assigns?
+pub fn assigns(line: text, s: const Seen) -> boolean {
+  rest = line.char_slice(s.col - 1 + s.size, line.len()).trim_start();
+  rest.starts_with("=") && !rest.starts_with("==")
+}
+
+// Every place of the local at `line`, `col`; none where that is no local, or where this file does not show
+// where it is bound.
+pub fn local_places(all: const vector<Seen>, lines: const vector<text>, line: integer, col: integer) -> vector<Seen> {
+  s = at(all, line, col);
+  if s == null || s!.kind != LOCAL { return []; }
+  mine = [for o in all if same(o, s!) { o }];
+  known = assigns(lines[mine[0]!.line - 1] ?? "", mine[0]!);
+  for o in mine { if o.declares { known = true; } }
+  if known { mine } else { [] }
+}
+
+// The name of the type of what stands at `line`, `col`, without its parameters: `vector`, `text`, `Point`;
+// "" where nothing is known of it.
+pub fn type_name(e: el::El, all: const vector<Seen>, line: integer, col: integer) -> text {
+  s = at(all, line, col);
+  if s == null { return ""; }
+  t = match s!.kind {
+    LOCAL => el::def(e, s!.def_nr).variables.variables[s!.nr]!.type_def[0] ?? ir::TyVoid,
+    FIELD => el::def(e, s!.def_nr).attributes[s!.nr]!.typedef[0] ?? ir::TyVoid,
+    _ => el::def(e, s!.def_nr).returned[0] ?? ir::TyVoid
+  };
+  b = bare(t);
+  if el_types::is_unknown(b) || b is TyVoid || b is TyNull || b is TyNever { return ""; }
+  d = record_of(e, b);
+  if d < 0 { "" } else { el::def(e, d).name }
+}

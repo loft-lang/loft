@@ -63,12 +63,14 @@ pub fn rep_tp(r: integer) -> integer {
   if is_v(r) { r - R_V } else if is_e(r) { r - R_E } else { -1 }
 }
 
-// A walk of a vector field (`Walk`): the `for` block's path, its element variable, the vector
-// variable the loop reads, the walk twin's key and the first body statement in the loop.
+// A walk of a vector field (`Walk`): the `for` block's path, its element variable (or 65535 when
+// walked by `for i in 0..len(vec)`), the vector variable the loop reads, the index variable `i`
+// of an indexed walk (-1 otherwise), the walk twin's key and the first body statement in the loop.
 pub struct Walk {
   pub path: text,
   pub elem: integer,
   pub vec: integer,
+  pub indexed_at: integer,
   pub off: integer,
   pub vtp: integer,
   pub body_from: integer,
@@ -109,6 +111,28 @@ struct Arm {
   tag: integer,
 }
 
+// Alias local (`_is_subj_N`) bound in an `is` arm's prelude to a proven subject.
+struct ArmVar {
+  var: integer,
+  tag: integer,
+}
+
+// Enclosing `for i in 0..len(vv)` walk.
+struct ActiveWalk {
+  vv: integer,
+  at: integer,
+  vtp: integer,
+}
+
+pub struct TagPrelude {
+  pub ok: boolean,
+  pub prelude: vector<ir::Node>,
+  pub alias: integer,
+  pub tail: ir::Node,
+  pub subject: ir::Node,
+  pub tag: integer,
+}
+
 struct CScan {
   b: ir::Bundle,
   plan: PsPlan,
@@ -119,6 +143,8 @@ struct CScan {
   depth_of: vector<integer>,
   depth: integer,
   arms: vector<Arm>,
+  arm_vars: vector<ArmVar>,
+  active_walks: vector<ActiveWalk>,
   callees: vector<integer>,
   why: text,
   in_walk: integer,
@@ -157,26 +183,66 @@ fn set_depth(s: CScan, v: integer, depth: integer) {
 fn hand_on(s: CScan, expr: ir::Node) {
   var = -1;
   off = -1;
-  match loop_shape::unspan(expr) {
+  u = loop_shape::unspan(expr);
+  match u {
     NdVar { n } => var = n,
     NdCall { def_nr, args } => {
-      if op_name(s.b, def_nr) != "OpGetField" || len(args) != 3 {
+      if op_name(s.b, def_nr) == "OpGetField" && len(args) == 3 {
+        o = int_of(args[1]!);
+        if o == null {
+          return;
+        }
+        v = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+        if v >= 0 {
+          var = v;
+          off = o;
+        } else {
+          hit = false;
+          for i in rev(0..len(s.active_walks)) {
+            aw = s.active_walks[i]!;
+            if indexed_elem(s.b, args[0]!, aw.vv, aw.at) {
+              hit = true;
+            }
+          }
+          if hit {
+            var = 65535;
+            off = o;
+          }
+        }
+      }
+      if var < 0 {
+        for i in rev(0..len(s.active_walks)) {
+          aw = s.active_walks[i]!;
+          el = elem_of(s.p, aw.vtp);
+          if el != null && el.whole && indexed_elem(s.b, expr, aw.vv, aw.at) {
+            var = 65535;
+            off = -1;
+          }
+        }
+      }
+      if var < 0 {
         return;
       }
-      v = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => return };
-      o = int_of(args[1]!);
-      if o == null {
-        return;
-      }
-      var = v;
-      off = o;
     },
-    _ => return,
+    _ => {
+      for i in rev(0..len(s.active_walks)) {
+        aw = s.active_walks[i]!;
+        el = elem_of(s.p, aw.vtp);
+        if el != null && el.whole && indexed_elem(s.b, expr, aw.vv, aw.at) {
+          var = 65535;
+          off = -1;
+        }
+      }
+      if var < 0 {
+        return;
+      }
+    },
   }
-  for u in s.uses {
-    if u.var == var && u.off == off {
-      s.uses[u#index].count = u.count + 1;
-      fail(s, "`{name(s, var)}` is handed on twice: read once (6) does not hold");
+  for u0 in s.uses {
+    if u0.var == var && u0.off == off {
+      s.uses[u0#index].count = u0.count + 1;
+      who = if var == 65535 { "element" } else { name(s, var) };
+      fail(s, "`{who}` is handed on twice: read once (6) does not hold");
       return;
     }
   }
@@ -228,6 +294,17 @@ fn proven(s: CScan, expr: ir::Node) -> VFields {
       return variant_fields(s.b, s.p.t_tp, a.tag);
     }
   }
+  match u {
+    NdVar { n: v } => {
+      for i in rev(0..len(s.arm_vars)) {
+        av = s.arm_vars[i]!;
+        if av.var == v {
+          return variant_fields(s.b, s.p.t_tp, av.tag);
+        }
+      }
+    },
+    _ => {},
+  }
   VFields { ok: false, offs: [], contents: [] }
 }
 
@@ -240,8 +317,27 @@ fn has_field(f: VFields, off: integer, content: integer) -> boolean {
   false
 }
 
+fn variant_field(s: CScan, base: ir::Node, off: integer, vtp_arg: ir::Node) -> integer {
+  vtp = int_of(vtp_arg);
+  if vtp == null || vtp < 0 || vtp > 65535 || !has_elem(s.p, vtp) || walked_key(s.p, off, vtp) < 0 {
+    return R_NONE;
+  }
+  pf = proven(s, base);
+  if !pf.ok || !has_field(pf, off, vtp) || len(s.b.types) <= vtp {
+    return R_NONE;
+  }
+  rep_v(vtp)
+}
+
 // A position expression (`t_expr`): its rep, `R_NONE` for none.
 fn t_expr(s: CScan, v: ir::Node) -> integer {
+  for i in rev(0..len(s.active_walks)) {
+    aw = s.active_walks[i]!;
+    el = elem_of(s.p, aw.vtp);
+    if el != null && el.whole && indexed_elem(s.b, v, aw.vv, aw.at) {
+      return R_T;
+    }
+  }
   match loop_shape::unspan(v) {
     NdVar { n } => {
       r = rep(s, n);
@@ -252,21 +348,55 @@ fn t_expr(s: CScan, v: ir::Node) -> integer {
       r
     },
     NdCall { def_nr, args } => {
-      if op_name(s.b, def_nr) != "OpGetField" || len(args) != 3 {
+      nm = op_name(s.b, def_nr);
+      if !nm.starts_with("Op") && def_nr != s.pd && opt_decode_structure::producer_of(s.plan, def_nr) == null {
+        r = rep_of(s.b, s.p, returned(s.b, def_nr));
+        if r == R_NONE {
+          return R_NONE;
+        }
+        consumer_call(s, def_nr, args, true, "");
+        return r;
+      }
+      if nm != "OpGetField" || len(args) != 3 {
         return R_NONE;
       }
-      expr = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => return R_NONE };
       off = int_of(args[1]!);
       if off == null {
         return R_NONE;
       }
-      r = rep(s, expr);
+      expr_v = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+      if expr_v < 0 {
+        if off == s.p.vo && t_expr(s, args[0]!) == R_D {
+          return R_T;
+        }
+        if off != s.p.vo && call_name(s.b, args[0]!) == "OpGetField" && t_expr(s, args[0]!) == R_T {
+          return variant_field(s, args[0]!, off, args[2]!);
+        }
+        for i in rev(0..len(s.active_walks)) {
+          aw = s.active_walks[i]!;
+          if indexed_elem(s.b, args[0]!, aw.vv, aw.at) {
+            el = elem_of(s.p, aw.vtp);
+            if el == null || el.whole {
+              return R_NONE;
+            }
+            fs = fields(s.b, el.etp) ?? return R_NONE;
+            for f in fs {
+              if f.position == off {
+                return R_T;
+              }
+            }
+            return R_NONE;
+          }
+        }
+        return R_NONE;
+      }
+      r = rep(s, expr_v);
       if r == R_D && off == s.p.vo {
-        read(s, expr);
+        read(s, expr_v);
         return R_T;
       }
       if is_e(r) {
-        read(s, expr);
+        read(s, expr_v);
         fs = fields(s.b, rep_tp(r)) ?? return R_NONE;
         for f in fs {
           if f.position == off {
@@ -276,16 +406,12 @@ fn t_expr(s: CScan, v: ir::Node) -> integer {
         return R_NONE;
       }
       if r == R_T {
-        vtp = int_of(args[2]!);
-        if vtp == null || vtp < 0 || vtp > 65535 || !has_elem(s.p, vtp) || walked_key(s.p, off, vtp) < 0 {
+        rv = variant_field(s, args[0]!, off, args[2]!);
+        if rv == R_NONE {
           return R_NONE;
         }
-        pf = proven(s, args[0]!);
-        if !pf.ok || !has_field(pf, off, vtp) || len(s.b.types) <= vtp {
-          return R_NONE;
-        }
-        read(s, expr);
-        return rep_v(vtp);
+        read(s, expr_v);
+        return rv;
       }
       R_NONE
     },
@@ -489,6 +615,9 @@ fn position_read(s: CScan, nm: text, args: vector<ir::Node>) -> boolean {
     }
     return true;
   }
+  if (nm == "OpRefIsNull" || nm == "OpConvBoolFromRef") && n == 1 && t_expr(s, args[0]!) == R_T {
+    return true;
+  }
   // Releases, clears and buffer mints of positions: nothing to release.
   if nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct" || nm == "OpClear" || nm == "OpDatabase" || nm == "OpDatabaseNP" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpDistinctStore" || nm == "OpRefAlias" {
     any_rep = false;
@@ -680,13 +809,72 @@ fn ret(s: CScan, r: ir::Node, rp: text) {
     expr(s, r, rp);
     return;
   }
+  rup = under(rp, r);
+  match loop_shape::unspan(r) {
+    NdIf { cond, t, f } => {
+      expr(s, cond, child(rup, 0));
+      tp = tag_test_with_prelude(s.b, cond);
+      if tp.ok {
+        read_vars: vector<integer> = [];
+        opt_decode_view::vars_read(tp.subject, read_vars);
+        for var in read_vars {
+          if opt_decode_view::assigns(t, var) {
+            fail(s, "a matched value is assigned inside its arm");
+          }
+        }
+        if tp.alias >= 0 && opt_decode_view::assigns(t, tp.alias) {
+          fail(s, "a matched value is assigned inside its arm");
+        }
+        s.arms += [Arm { subject: tp.subject, tag: tp.tag }];
+        if tp.alias >= 0 {
+          s.arm_vars += [ArmVar { var: tp.alias, tag: tp.tag }];
+        }
+        ret(s, t, child(rup, 1));
+        if tp.alias >= 0 {
+          s.arm_vars.remove(len(s.arm_vars) - 1);
+        }
+        s.arms.remove(len(s.arms) - 1);
+      } else {
+        ret(s, t, child(rup, 1));
+      }
+      ret(s, f, child(rup, 2));
+      return;
+    },
+    NdBlock { block } => {
+      if unit_literal(s.b, r) < 0 {
+        ops = block[0].operators;
+        if len(ops) == 0 {
+          fail(s, "a return of an empty block");
+          return;
+        }
+        for o in ops {
+          if o#index < len(ops) - 1 {
+            stmt(s, o, child(rup, o#index));
+          }
+        }
+        ret(s, ops[len(ops) - 1]!, child(rup, len(ops) - 1));
+        return;
+      }
+    },
+    _ => {},
+  }
   hand_on(s, r);
   got = R_NONE;
   v = match loop_shape::unspan(r) { NdVar { n } => n, _ => -1 };
+  cd = call_def(r);
+  cnm = call_name(s.b, r);
+  ret_tp = returned(s.b, s.d);
+  nullable_ret = ret_tp is TyOptional || (match ret_tp { TyRefVar { inner } => inner is TyOptional, _ => false }) || s.b.data.definitions[s.d]!.returned_ref;
   if v >= 0 && rep(s, v) != R_NONE {
     read(s, v);
     got = rep(s, v);
   } else if opt_decode_view::is_block(r) && unit_literal(s.b, r) >= 0 {
+    got = R_T;
+  } else if cd >= 0 && !cnm.starts_with("Op") {
+    cr = rep_of(s.b, s.p, returned(s.b, cd));
+    consumer_call(s, cd, call_args(r), cr != R_NONE, rup);
+    got = cr;
+  } else if opt_decode_structure::null_position(s.b, r) && nullable_ret {
     got = R_T;
   } else {
     got = t_expr(s, r);
@@ -717,11 +905,19 @@ fn block_(s: CScan, v: ir::Node, p: text, bl: ir::Block, up: text) {
       s.depth += 1;
       s.in_walk += 1;
       saved_depth = s.depth;
-      set_depth(s, wk.elem, s.depth);
+      if wk.indexed_at >= 0 {
+        s.active_walks += [ActiveWalk { vv: wk.vec, at: wk.indexed_at, vtp: wk.vtp }];
+      } else {
+        set_depth(s, wk.elem, s.depth);
+      }
       for o in lops {
         if o#index >= wk.body_from {
           expr(s, o, child(lup, o#index));
         }
+      }
+      if wk.indexed_at >= 0 {
+        s.active_walks.remove(len(s.active_walks) - 1);
+        s.uses = [for u in s.uses if u.var != 65535 { u }];
       }
       s.depth = saved_depth - 1;
       s.in_walk -= 1;
@@ -863,19 +1059,27 @@ fn if_(s: CScan, node: ir::Node, p: text, cond: ir::Node, then: ir::Node, otherw
     return;
   }
   expr(s, cond, child(up, 0));
-  tag = -1;
-  subject = tag_test(s.b, cond, tag);
-  if tag >= 0 {
+  tp = tag_test_with_prelude(s.b, cond);
+  if tp.ok {
     // The arm's value may not change inside the arm.
     read_vars: vector<integer> = [];
-    opt_decode_view::vars_read(subject, read_vars);
+    opt_decode_view::vars_read(tp.subject, read_vars);
     for var in read_vars {
       if opt_decode_view::assigns(then, var) {
         fail(s, "a matched value is assigned inside its arm");
       }
     }
-    s.arms += [Arm { subject: subject, tag: tag }];
+    if tp.alias >= 0 && opt_decode_view::assigns(then, tp.alias) {
+      fail(s, "a matched value is assigned inside its arm");
+    }
+    s.arms += [Arm { subject: tp.subject, tag: tp.tag }];
+    if tp.alias >= 0 {
+      s.arm_vars += [ArmVar { var: tp.alias, tag: tp.tag }];
+    }
     expr(s, then, child(up, 1));
+    if tp.alias >= 0 {
+      s.arm_vars.remove(len(s.arm_vars) - 1);
+    }
     s.arms.remove(len(s.arms) - 1);
   } else {
     expr(s, then, child(up, 1));
@@ -908,6 +1112,21 @@ fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
   lb = ir::NdNull;
   len_var = -1;
   if len(ops) == 3 {
+    i_len = opt_decode_view::set_var(ops[0]!);
+    i_lr = opt_decode_view::set_rhs(ops[0]!);
+    i_idx = opt_decode_view::set_var(ops[1]!);
+    i_init = opt_decode_view::set_rhs(ops[1]!);
+    i_lb = ops[2]!;
+    i_la = call_args(i_lr);
+    i_vv = if call_name(s.b, i_lr) == "OpLengthVector" && len(i_la) == 1 { var_of(i_la[0]!) } else { -1 };
+    if i_len >= 0 && i_idx >= 0 && i_vv >= 0 && is_v(rep(s, i_vv)) && int_of(i_init) == -1 && (i_lb is NdLoop) {
+      iw = indexed_walk(s, i_lb, i_vv, i_idx, i_len, rep_tp(rep(s, i_vv)));
+      if iw != null {
+        iout = iw!;
+        iout.path = p;
+        return iout;
+      }
+    }
     vv = opt_decode_view::set_var(ops[0]!);
     if vv < 0 {
       return null;
@@ -971,7 +1190,7 @@ fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
   if !owner {
     return null;
   }
-  off = vector_field(s, src);
+  off = vector_field(s, src, vtp);
   if off == null {
     return null;
   }
@@ -1162,18 +1381,126 @@ fn walk_tail(s: CScan, elem: integer, rest: vector<ir::Node>, own: vector<intege
       }
     }
   }
-  Walk { path: "", elem: elem, vec: head.vv, off: head.off, vtp: head.vtp, body_from: body_from }
+  Walk { path: "", elem: elem, vec: head.vv, indexed_at: -1, off: head.off, vtp: head.vtp, body_from: body_from }
 }
 
-// The offset a vector position names: its `OpGetField`, through copies of position locals
-// (`vector_field`); null for none.
-fn vector_field(s: CScan, src: ir::Node) -> integer? {
+// `for i in 0..len(vv) { … vv[i] … }` (`indexed_walk`).
+fn indexed_walk(s: CScan, lb: ir::Node, vv: integer, idx: integer, len_v: integer, vtp: integer) -> Walk? {
+  lops = opt_decode_view::block_ops(lb);
+  loop_ops: vector<ir::Node> = [];
+  loop_at: vector<integer> = [];
+  for o in lops {
+    match loop_shape::unspan(o) {
+      NdLine { n: _ } => {},
+      _ => {
+        loop_ops += [loop_shape::unspan(o)];
+        loop_at += [o#index];
+      },
+    }
+  }
+  if len(loop_ops) == 0 {
+    return null;
+  }
+  at_v = opt_decode_view::set_var(loop_ops[0]!);
+  if at_v < 0 {
+    return null;
+  }
+  iter = opt_decode_view::set_rhs(loop_ops[0]!);
+  if !opt_decode_view::is_block(iter) {
+    return null;
+  }
+  rops: vector<ir::Node> = [];
+  for o in opt_decode_view::block_ops(iter) {
+    match loop_shape::unspan(o) {
+      NdLine { n: _ } => {},
+      _ => rops += [loop_shape::unspan(o)],
+    }
+  }
+  if len(rops) != 3 {
+    return null;
+  }
+  stepped = opt_decode_view::set_var(rops[0]!);
+  step = opt_decode_view::set_rhs(rops[0]!);
+  cond = match rops[1]! { NdIf { cond, t: _, f: _ } => cond, _ => return null };
+  last = match rops[2]! { NdVar { n } => n, _ => return null };
+  cond_vars: vector<integer> = [];
+  opt_decode_view::vars_read(cond, cond_vars);
+  other_cond = false;
+  for cv in cond_vars {
+    if cv != len_v && cv != idx {
+      other_cond = true;
+    }
+  }
+  if stepped != idx || last != idx || !steps(s, step, idx) || !cond_vars.contains(len_v) || other_cond || !has_elem(s.p, vtp) {
+    return null;
+  }
+  for o in loop_ops {
+    if o#index >= 1 && !valid_indexed_body(s.b, o, vv, at_v, idx, len_v) {
+      return null;
+    }
+  }
+  off = vector_field(s, ir::NdVar { n: vv }, vtp);
+  if off == null {
+    return null;
+  }
+  read(s, vv);
+  hand_on(s, ir::NdVar { n: vv });
+  body_from = if len(loop_at) > 1 { loop_at[1]! } else { loop_at[0]! + 1 };
+  Walk { path: "", elem: 65535, vec: vv, indexed_at: at_v, off: off!, vtp: vtp, body_from: body_from }
+}
+
+// `vv[at]` inside an in-order `for at in 0..len(vv)` walk, seen through `OpGetField(…, 0, T)`.
+pub fn indexed_elem(b: ir::Bundle, node: ir::Node, vv: integer, at: integer) -> boolean {
+  e = element_read(b, node);
+  nm = call_name(b, e);
+  a = call_args(e);
+  (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(a) == 3 && is_var(a[0]!, vv) && is_var(a[2]!, at)
+}
+
+fn valid_indexed_body(b: ir::Bundle, node: ir::Node, vv: integer, at: integer, idx: integer, len_v: integer) -> boolean {
+  u = loop_shape::unspan(node);
+  match u {
+    NdSet { var: w, inner: _ } => if w == vv || w == at || w == idx || w == len_v { return false; },
+    NdVar { n: w } => if w == vv || w == at || w == idx || w == len_v { return false; },
+    NdCall { def_nr, args } => {
+      nm = op_name(b, def_nr);
+      if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3 && is_var(args[0]!, vv) && is_var(args[2]!, at) {
+        return valid_indexed_body(b, args[1]!, vv, at, idx, len_v);
+      }
+    },
+    _ => {},
+  }
+  for c in el_ir::children(u) {
+    if !valid_indexed_body(b, c, vv, at, idx, len_v) {
+      return false;
+    }
+  }
+  true
+}
+
+// The offset a vector position names: its `OpGetField`, through copies of position locals, or
+// the unique walked vector field of `vtp` for a parameter (`vector_field`); null for none.
+fn vector_field(s: CScan, src: ir::Node, vtp: integer) -> integer? {
   if call_name(s.b, src) == "OpGetField" {
     a = call_args(src);
     return if len(a) > 1 { int_of(a[1]!) } else { null };
   }
   local = match loop_shape::unspan(src) { NdVar { n } => n, _ => return null };
-  last_field_set(s.b, s.b.data.definitions[s.d]!.code[0] ?? ir::NdNull, local, null)
+  found = last_field_set(s.b, s.b.data.definitions[s.d]!.code[0] ?? ir::NdNull, local, null);
+  if found == null {
+    only = -1;
+    count = 0;
+    for w in s.p.walked {
+      if w.vtp == vtp {
+        only = w.off;
+        count += 1;
+      }
+    }
+    if count == 1 {
+      return only;
+    }
+  }
+  found
 }
 
 // The offset of the last `local = OpGetField(…, off, …)` in pre-order, `found` the one before
@@ -1196,12 +1523,51 @@ fn last_field_set(b: ir::Bundle, x: ir::Node, local: integer, found: integer?) -
   out
 }
 
-// `OpEqInt(OpConvIntFromEnum(OpGetEnum(x, 0)), tag)` (`tag_test`): answers `x`, its tag in
-// `tag` (-1 for no test).
+fn is_non_null_guard(b: ir::Bundle, g: ir::Node, subj: ir::Node) -> boolean {
+  gu = loop_shape::unspan(g);
+  su = loop_shape::unspan(subj);
+  nm = call_name(b, gu);
+  ga = call_args(gu);
+  if nm == "OpConvBoolFromRef" && len(ga) == 1 {
+    return loop_shape::unspan(ga[0]!) == su;
+  }
+  if nm == "OpNot" && len(ga) == 1 {
+    ia = call_args(ga[0]!);
+    return call_name(b, ga[0]!) == "OpRefIsNull" && len(ia) == 1 && loop_shape::unspan(ia[0]!) == su;
+  }
+  false
+}
+
+// `OpEqInt(OpConvIntFromEnum(OpGetEnum(x, 0)), tag)` (optionally guarded by a non-null test of
+// `x`, `tag_test`): answers `x`, its tag in `tag` (-1 for no test).
 pub fn tag_test(b: ir::Bundle, cond: ir::Node, tag: &integer) -> ir::Node {
   tag = -1;
-  ea = call_args(cond);
-  if call_name(b, cond) != "OpEqInt" || len(ea) != 2 {
+  has_guard = false;
+  guard = ir::NdNull;
+  inner = cond;
+  cu = loop_shape::unspan(cond);
+  if call_name(b, cu) == "OpAnd" && len(call_args(cu)) == 2 {
+    ca = call_args(cu);
+    has_guard = true;
+    guard = ca[0]!;
+    inner = ca[1]!;
+  } else {
+    match cu {
+      NdIf { cond: g, t, f } => {
+        match loop_shape::unspan(f) {
+          NdBoolean { b: fv } => if !fv {
+            has_guard = true;
+            guard = g;
+            inner = t;
+          },
+          _ => {},
+        }
+      },
+      _ => {},
+    }
+  }
+  ea = call_args(inner);
+  if call_name(b, inner) != "OpEqInt" || len(ea) != 2 {
     return ir::NdNull;
   }
   conv = ea[0]!;
@@ -1213,6 +1579,9 @@ pub fn tag_test(b: ir::Bundle, cond: ir::Node, tag: &integer) -> ir::Node {
   if call_name(b, get) != "OpGetEnum" || len(ga) < 2 || int_of(ga[1]!) != 0 {
     return ir::NdNull;
   }
+  if has_guard && !is_non_null_guard(b, guard, ga[0]!) {
+    return ir::NdNull;
+  }
   t = int_of(ea[1]!);
   if t == null || t < 0 || t > 255 {
     return ir::NdNull;
@@ -1221,12 +1590,49 @@ pub fn tag_test(b: ir::Bundle, cond: ir::Node, tag: &integer) -> ir::Node {
   ga[0]!
 }
 
+// A tag test, possibly preceded by an `Insert` binding `_is_subj_N = <subject>` (`if x is V`).
+pub fn tag_test_with_prelude(b: ir::Bundle, cond: ir::Node) -> TagPrelude {
+  match loop_shape::unspan(cond) {
+    NdInsert { items } => if len(items) > 0 {
+      last = items[len(items) - 1]!;
+      t0 = -1;
+      subj0 = tag_test(b, last, t0);
+      if t0 >= 0 {
+        prelude: vector<ir::Node> = [];
+        alias = -1;
+        su = loop_shape::unspan(subj0);
+        for it in items {
+          if it#index < len(items) - 1 {
+            prelude += [it];
+            if alias < 0 {
+              match loop_shape::unspan(it) {
+                NdSet { var: sv, inner: rhs } => if loop_shape::unspan(rhs) == su {
+                  alias = sv;
+                },
+                _ => {},
+              }
+            }
+          }
+        }
+        return TagPrelude { ok: true, prelude: prelude, alias: alias, tail: last, subject: subj0, tag: t0 };
+      }
+    },
+    _ => {},
+  }
+  t1 = -1;
+  subj1 = tag_test(b, cond, t1);
+  if t1 < 0 {
+    return TagPrelude { ok: false, prelude: [], alias: -1, tail: ir::NdNull, subject: ir::NdNull, tag: -1 };
+  }
+  TagPrelude { ok: true, prelude: [], alias: -1, tail: cond, subject: subj1, tag: t1 }
+}
+
 // Scan consumer `d` of producer `pd` (`consumer`); `why` names the reason it is not one.
 fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, root: boolean, why: &text) -> Consumer {
   p = opt_decode_structure::producer_of(plan, pd)!;
   def = b.data.definitions[d]!;
   c = Consumer { d: d, producer: pd, reps: [], skip: [], walks: [], retbuf: -1, returns: R_NONE, frame: -1, callees: [] };
-  s = CScan { b: b, plan: plan, p: p, pd: pd, d: d, c: c, depth_of: [for _ in def.variables.variables { -1 }], depth: 0, arms: [], callees: [], why: "", in_walk: 0, uses: [] };
+  s = CScan { b: b, plan: plan, p: p, pd: pd, d: d, c: c, depth_of: [for _ in def.variables.variables { -1 }], depth: 0, arms: [], arm_vars: [], active_walks: [], callees: [], why: "", in_walk: 0, uses: [] };
   frames = opt_decode_view::bparams(dv, d);
   if root {
     s.c.frame = opt_decode_view::root_of(dv, d);
@@ -1243,12 +1649,16 @@ fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, ro
     return copy_consumer(s.c);
   }
   if s.c.returns != R_NONE {
-    rb = opt_vr_shape::ret_buffer_attr(def);
-    if rb < 0 {
-      why = "answers a position without a buffer";
-      return copy_consumer(s.c);
+    if def.returned_ref {
+      s.c.retbuf = -1;
+    } else {
+      rb = opt_vr_shape::ret_buffer_attr(def);
+      if rb < 0 {
+        why = "answers a position without a buffer";
+        return copy_consumer(s.c);
+      }
+      s.c.retbuf = var_named(b, d, def.attributes[rb]!.name);
     }
-    s.c.retbuf = var_named(b, d, def.attributes[rb]!.name);
   }
   any = false;
   for v in def.variables.variables {
@@ -1289,7 +1699,7 @@ fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, ro
 
 // A consumer of its own: the scan that made `c` frees it with itself.
 fn copy_consumer(c: Consumer) -> Consumer {
-  Consumer { d: c.d, producer: c.producer, reps: [for r in c.reps { r }], skip: [for k in c.skip { k }], walks: [for w in c.walks { Walk { path: w.path, elem: w.elem, vec: w.vec, off: w.off, vtp: w.vtp, body_from: w.body_from } }], retbuf: c.retbuf, returns: c.returns, frame: c.frame, callees: [for k in c.callees { k }] }
+  Consumer { d: c.d, producer: c.producer, reps: [for r in c.reps { r }], skip: [for k in c.skip { k }], walks: [for w in c.walks { Walk { path: w.path, elem: w.elem, vec: w.vec, indexed_at: w.indexed_at, off: w.off, vtp: w.vtp, body_from: w.body_from } }], retbuf: c.retbuf, returns: c.returns, frame: c.frame, callees: [for k in c.callees { k }] }
 }
 
 // Admit each decode-view root whose chain holds every decoded value as a position (`roots`).

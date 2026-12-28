@@ -238,6 +238,15 @@ fn enum_tag(v: ir::Node) -> integer {
   }
 }
 
+// `null` as a position answer (`-> const &T?`): `NdNull` or `OpNullRefSentinel()`.
+pub fn null_position(b: ir::Bundle, v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) {
+    NdNull => true,
+    NdCall { def_nr, args } => op_name(b, def_nr) == "OpNullRefSentinel" && len(args) == 0,
+    _ => false,
+  }
+}
+
 fn non_line(ops: vector<ir::Node>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for o in ops {

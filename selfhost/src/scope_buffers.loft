@@ -707,6 +707,13 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
     return code;
   }
   frees = free_ops(b);
+  // One walk for every buffer: how often each is set, and which a loop walks a call's answer in.
+  // A guard written below sets its own buffer alone, and can only hide a walk from the second.
+  sets_at: vector<integer> = [for _ in f.variables { 0 }];
+  walks_at: vector<boolean> = [for _ in f.variables { false }];
+  for op in ops {
+    buffer_uses(op, sets_at, walks_at);
+  }
   for x in f.variables {
     av = x#index;
     if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !own::label_of(x).starts_with("__ref_") {
@@ -727,11 +734,7 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
         _ => {}
       }
     }
-    sets = 0;
-    for op in ops {
-      sets += sets_of(op, av);
-    }
-    if top_inits != 1 || sets != 1 || iterates_a_call_into(ops, av) {
+    if top_inits != 1 || sets_at[av]! != 1 || (walks_at[av]! && iterates_a_call_into(ops, av)) {
       continue;
     }
     f.variables[av].lazy_buffer = true;
@@ -785,29 +788,65 @@ fn suspends_or_forks(n: ir::Node) -> boolean {
   false
 }
 
-// The `Set(av, _)` nodes in `n` (`Value::walk`, which steps through a span).
-fn sets_of(n: ir::Node, av: integer) -> integer {
+// For each variable, how often `n` sets it, added to `sets_at`, and whether a loop in `n` walks the
+// answer of a call that fills it, marked in `walks_at` (`iterates_a_call_into`).
+fn buffer_uses(n: ir::Node, sets_at: vector<integer>, walks_at: vector<boolean>) {
   // (Where a closure takes the store the buffer lets go of it, and the guard mints the next one.)
-  k = match n { NdSet { var, inner } => if var == av && (scope_fn::is_null(inner) || !names_no_store(inner)) { 1 } else { 0 }, _ => 0 };
   match n {
-    NdSpan { inner: sub } => { k += sets_of(sub, av); },
-    NdCall { args: kids } => for kid in kids { k += sets_of(kid, av); },
-    NdCallRef { args: kids } => for kid in kids { k += sets_of(kid, av); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { k += sets_of(kid, av); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { k += sets_of(kid, av); },
-    NdInsert { items: kids } => for kid in kids { k += sets_of(kid, av); },
-    NdTuple { items: kids } => for kid in kids { k += sets_of(kid, av); },
-    NdParallel { arms: kids } => for kid in kids { k += sets_of(kid, av); },
-    NdSet { inner: sub } => { k += sets_of(sub, av); },
-    NdReturn { inner: sub } => { k += sets_of(sub, av); },
-    NdDrop { inner: sub } => { k += sets_of(sub, av); },
-    NdYield { inner: sub } => { k += sets_of(sub, av); },
-    NdTuplePut { inner: sub } => { k += sets_of(sub, av); },
-    NdIf { cond: when, t: yes, f: no } => { k += sets_of(when, av); k += sets_of(yes, av); k += sets_of(no, av); },
-    NdIter { create: made, next: walked, init: start } => { k += sets_of(made, av); k += sets_of(walked, av); k += sets_of(start, av); },
+    NdSet { var, inner } => if var >= 0 && var < len(sets_at) && (scope_fn::is_null(inner) || !names_no_store(inner)) {
+      sets_at[var] = sets_at[var]! + 1;
+    },
+    NdBlock { block } => {
+      w = walked_buffer(block[0]!);
+      if w >= 0 && w < len(walks_at) {
+        walks_at[w] = true;
+      }
+    },
     _ => {}
   }
-  k
+  match n {
+    NdSpan { inner: sub } => { buffer_uses(sub, sets_at, walks_at); },
+    NdCall { args: kids } => for kid in kids { buffer_uses(kid, sets_at, walks_at); },
+    NdCallRef { args: kids } => for kid in kids { buffer_uses(kid, sets_at, walks_at); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { buffer_uses(kid, sets_at, walks_at); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { buffer_uses(kid, sets_at, walks_at); },
+    NdInsert { items: kids } => for kid in kids { buffer_uses(kid, sets_at, walks_at); },
+    NdTuple { items: kids } => for kid in kids { buffer_uses(kid, sets_at, walks_at); },
+    NdParallel { arms: kids } => for kid in kids { buffer_uses(kid, sets_at, walks_at); },
+    NdSet { inner: sub } => { buffer_uses(sub, sets_at, walks_at); },
+    NdReturn { inner: sub } => { buffer_uses(sub, sets_at, walks_at); },
+    NdDrop { inner: sub } => { buffer_uses(sub, sets_at, walks_at); },
+    NdYield { inner: sub } => { buffer_uses(sub, sets_at, walks_at); },
+    NdTuplePut { inner: sub } => { buffer_uses(sub, sets_at, walks_at); },
+    NdIf { cond: when, t: yes, f: no } => { buffer_uses(when, sets_at, walks_at); buffer_uses(yes, sets_at, walks_at); buffer_uses(no, sets_at, walks_at); },
+    NdIter { create: made, next: walked, init: start } => { buffer_uses(made, sets_at, walks_at); buffer_uses(walked, sets_at, walks_at); buffer_uses(start, sets_at, walks_at); },
+    _ => {}
+  }
+}
+
+// The buffer the call a `for` walks is handed last, -1 for none.
+fn walked_buffer(bl: ir::Block) -> integer {
+  if bl.name != "For block" || len(bl.operators) == 0 {
+    return -1;
+  }
+  bound_buffer(bl.operators[0]!)
+}
+
+// The last argument of the call `n` binds, where it is a variable; -1 for anything else.
+fn bound_buffer(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => bound_buffer(inner),
+    NdSet { inner } => last_argument(inner),
+    _ => -1
+  }
+}
+
+fn last_argument(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => last_argument(inner),
+    NdCall { args } => if len(args) == 0 { -1 } else { ir_pass_tree::var_of(args[len(args) - 1]!) ?? -1 },
+    _ => -1
+  }
 }
 
 // Is `av` the buffer of a call a `for` loop iterates?

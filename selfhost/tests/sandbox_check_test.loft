@@ -13,8 +13,9 @@ struct Said { out: text, code: integer }
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 // What the command says of `source` with the functions of `names` designated.
@@ -67,6 +68,32 @@ fn test_a_budget_counts_the_bytes_of_an_element() {
   assert(s.code == 0, "just within: {s.out}");
 }
 
+// `@FR-Cap-Deny`: a function of the program that is not designated is refused by its name, with and
+// without a list of the program's own struct beside it; a gated call is refused in both.
+fn test_an_undesignated_function_is_refused_beside_a_list_of_a_struct() {
+  item = "struct Item {{ x: integer, y: integer = 3 }}\n";
+  for types in ["", item, "{item}struct Bag {{ items: vector<Item> }}\n"] {
+    s = checked("\"fn:f\"", "", "{types}fn stamp(n: integer) -> integer {{ n + now() }}\nfn f() -> integer {{ stamp(1) }}\n");
+    assert(s.code != 0 && s.out.contains("sandboxed `f` reaches `stamp`, a helper in its OWN library"), "{types}: {s.out}");
+    s = checked("\"fn:f\"", "", "{types}fn f() -> integer {{ now() }}\n");
+    assert(s.code != 0 && s.out.contains("sandboxed `f` reaches `now`, which needs capability `time#read`"), "{types}: {s.out}");
+  }
+}
+
+// `@FR-Cap-Safe`: a load needs the grants of the defaults it runs, and one that computes needs none.
+fn test_a_load_needs_the_grants_of_the_defaults_it_runs() {
+  load = "struct Q {{ ts: vector<T> }}\nstruct N {{ k: integer }}\nstruct R {{ q: Q, n: N }}\nfn f(r: R) -> boolean {{ store_load(r, \"w.store\") }}\nfn g(n: N) -> boolean {{ store_load(n, \"w.store\") }}\n";
+  clock = "struct T {{ a: integer, at: integer = now() }}\n";
+  for f in ["f", "g"] {
+    s = checked_with("\"fs#read\"", "\"fn:{f}\"", "", "{clock}{load}");
+    assert(s.code != 0 && s.out.contains("sandboxed `{f}` reaches `now`, which needs capability `time#read`"), "{f}: {s.out}");
+    s = checked_with("\"fs#read\", \"time#read\"", "\"fn:{f}\"", "", "{clock}{load}");
+    assert(s.code == 0, "{f}, granted: {s.out}");
+  }
+  s = checked_with("\"fs#read\"", "\"fn:f\"", "", "struct Z {{ z: integer = now() }}\nstruct T {{ a: integer, at: integer = $.a * 2 }}\n{load}");
+  assert(s.code == 0, "a default that computes: {s.out}");
+}
+
 fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
   s = checked("\"fn:f\"", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
   assert(s.code == 1 && s.out.contains("Rejected: 1 admission violation(s):") && !s.out.contains("RAN"), s.out);
@@ -79,6 +106,14 @@ fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
   assert(s.code == 1 && s.out.contains("now") && s.out.contains("library `files`") && s.out.contains("allow_libs"), "a library: {s.out}");
   s = checked("\"fn:f\"", "", "fn push(n: integer) -> integer {{ n }}\nfn f() -> integer {{ push(1) }}\n");
   assert(s.code == 1 && s.out.contains("\"fn:push\"") && s.out.contains("do NOT"), "a helper of its own: {s.out}");
+}
+
+// `@FR-F-Order`: a lambda defined inside `f` reports its capability refusal in source order ahead of a later call in `f`.
+fn test_lambda_refusal_is_in_source_order() {
+  s = checked("\"fn:f\"", "", "fn f() -> integer {{ g = fn() -> integer {{ mtime(\"x\") }}; g() + now() }}\n");
+  i_mt = s.out.find("`mtime`") ?? -1;
+  i_nw = s.out.find("`now`") ?? -1;
+  assert(s.code == 1 && i_mt >= 0 && i_nw > i_mt, "mtime before now: {s.out}");
 }
 
 // The nearest `loft.toml` at or above a program judges it, and that one alone: a package without a
@@ -109,7 +144,7 @@ fn test_the_nearest_package_judges_a_program() {
 // written so held nothing and said nothing.
 fn test_a_list_on_several_lines_guards_as_one_line_does() {
   s = checked("\n  \"fn:other\", # not this one\n  \"fn:f\" # but this\n", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
-  assert(s.code == 1 && s.out.contains("`mtime`"), "guarded: {s.out}");
+  assert(s.code == 3 && s.out.contains("this line of the sandbox policy cannot be read") && s.out.contains("loft.toml:") && !s.out.contains("RAN"), s.out);
 }
 
 // A field may carry several links, and each is asked for by its own use of the field (@FR-Cap-Deny).
@@ -128,4 +163,27 @@ fn test_every_link_of_a_field_is_held() {
   assert(s.code == 0, "all granted: {s.out}");
   s = checked("\"fn:f\"", "", "{types}fn f(e: Entity) -> integer {{ e.id }}\n");
   assert(s.code == 0, "a field without a link: {s.out}");
+}
+
+// A guarded field is held wherever the expression that reads it stands.
+fn test_a_guarded_field_is_held_in_every_place() {
+  types = "capability stats\nstruct Entity {{ id: integer, health: integer stats#read }}\n";
+  for body in [
+    "e.health as float; 1",
+    "len(type_name(e.health))",
+    "(a, b) = (e.health, 1); a + b",
+    "s = 0; for i in 0..e.health {{ s += i; }} s",
+    "r = [1; e.health]; len(r)",
+    "r = [e.health; 2]; len(r)",
+    "\"{{e.health}}\".size()",
+    "\"{{1.5:.{{e.health}}}}\".size()",
+    "v = [1, 2]; v[e.health]!",
+    "v = [1, 2]; len(v[0..e.health])",
+    "match e.id {{ 1 if e.health > 1 => 1, _ => 2 }}",
+    "if !(e.health > 1) {{ 1 }} else {{ 2 }}",
+    "sizeof(e.health)"
+  ] {
+    s = checked("\"fn:f\"", "", "{types}fn f(e: Entity) -> integer {{ {body} }}\n");
+    assert(s.code == 1 && s.out.contains("needs capability `stats#read`"), "{body}: {s.out}");
+  }
 }

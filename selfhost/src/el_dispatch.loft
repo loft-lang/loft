@@ -47,6 +47,14 @@ pub fn open_identity(e: el::El, t: ir::TypeT) -> text {
       }
       "__tuple<{join(parts, ",")}>"
     },
+    TyOptional { inner } => {
+      sp = open_identity(e, inner);
+      if sp == "" { "" } else { "{sp}?" }
+    },
+    TyVector { inner } => {
+      sp = if el_types::is_unknown(inner) { "" } else { open_identity(e, inner) };
+      if sp == "" { "" } else { "vector<{sp}>" }
+    },
     _ => identity(e, t)
   }
 }
@@ -149,9 +157,15 @@ fn keeps_render(keeps: integer) -> text {
   "[{join(parts, ", ")}]"
 }
 
+// The type variable placeholder `h` stands for: `T` for the element holder of its `vector<T?>`.
+fn named_var(e: el::El, h: integer) -> integer {
+  ev = el_types::element_holder_var(e, h);
+  if ev >= 0 { ev } else { h }
+}
+
 // The type variables `t` names, appended to `out` in order of first appearance.
 pub fn collect_type_vars(e: el::El, t: ir::TypeT, out: vector<integer>) {
-  h = el_types::type_var(e, t);
+  h = named_var(e, el_types::type_var(e, t));
   if h >= 0 {
     if !out.contains(h) {
       out += [h];
@@ -427,8 +441,9 @@ fn methods_named(e: el::El, name: text, source: integer) -> vector<integer> {
 }
 
 pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>, pos: ir::Position) -> text {
-  // The standard library never overloads a name: its keys are the native registry's.
-  if e.default {
+  // The standard library overloads a method (`compare` of `Release`) and never a free name: those keys are
+  // the native registry's.
+  if e.default && !key.starts_with("t_") {
     return key;
   }
   if key.starts_with("t_") {
@@ -513,7 +528,7 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
 fn method_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>, pos: ir::Position) -> text {
   incumbent = el::source_nr(e, e.source, key);
   if incumbent < 0 || (el::def(e, incumbent).def_type != el::DT_FUNCTION && el::def(e, incumbent).def_type != el::DT_GENERIC) {
-    if e.first_pass {
+    if e.first_pass && !e.default {
       free_t = el::source_nr(e, e.source, "n_{name}");
       if free_t >= 0 && el::def(e, free_t).def_type == el::DT_GENERIC && el::def(e, free_t).source == e.source {
         admit_overload_set(e, name, free_t, pos);
@@ -1135,8 +1150,9 @@ pub fn original_name(key: text) -> text {
   if r.starts_with("#") { r[1..] } else { r }
 }
 
-// `Data::user_facing_name`: `Type.name` for a method so the receiver stays visible, the
-// template's user-facing name for an instance, and the unmangled author name for a free function.
+// `Data::user_facing_name` (tests/scripts/850, tests/lib/dupmethod_a): `Type.name` for a method
+// so the receiver stays visible, the template's user-facing name for an instance, and the
+// unmangled author name for a free function.
 pub fn user_facing_name(e: el::El, d0: integer) -> text {
   cur = d0;
   for _step in 0..8 {
@@ -1856,6 +1872,16 @@ fn member_signature(e: el::El, member: integer, method: text, self_nr: integer, 
   "`operator {if method.starts_with("#") { method[1..] } else { method }}({shown.join(", ")}){tail}`"
 }
 
+// Does the type `d` have everything interface `iface` asks, and those it builds on?
+pub fn meets(e: el::El, iface: integer, d: integer) -> boolean {
+  none = el_ex_generic::Binding { vars: [], types: [], ok: true };
+  checked_methods: vector<text> = [];
+  for i in el::expand_interface_bounds(e, [iface]) {
+    if len(satisfaction_failures(e, i, d, el::def(e, d).returned[0] ?? ir::TyVoid, none, checked_methods)) > 0 { return false; }
+  }
+  true
+}
+
 // Why `concrete` does not satisfy interface `iface`: one line per member it lacks or gets wrong
 // (missing, arity, parameter or answer mismatch); empty when it satisfies it.
 #long "inherited"
@@ -1998,7 +2024,9 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       hi = identity(e, ph);
       // (Beside another type: one side taking `&` where the other takes the value.)
       amp = wi != "" && hi != "" && (el_types::base(w) is TyRefVar) != (el_types::base(have_p) is TyRefVar);
-      if amp || (wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph)) {
+      // (`Data::param_fits`: by definition, and an integer of any width is `integer`'s.)
+      ints = el_types::base(pw) is TyInteger && el_types::base(ph) is TyInteger;
+      if amp || (wi != "" && hi != "" && wi != hi && !ints && !variant_of(e, ph, pw) && !variant_of(e, pw, ph)) {
         param_bad = true;
         if param_why == "" {
           param_why = "'{shown_method}' takes '{source_type_name(e, have_p)}' where the interface declares '{source_type_name(e, w)}'";
@@ -2426,6 +2454,15 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
       }
     }
   }
+  // `Data::element_bindings`: how the elements of its `vector<T?>` are stored, for a variable that
+  // has one.
+  for ev in b.vars {
+    eh = el_types::element_holder_of(e, ev);
+    if eh >= 0 {
+      vars += [eh];
+      types += [el_types::element_binding(e, b.types[ev#index] ?? ir::TyVoid)];
+    }
+  }
   el_ex_generic::Binding { vars: vars, types: types, ok: true }
 }
 
@@ -2441,7 +2478,7 @@ fn substitute_all(t: ir::TypeT, b: el_ex_generic::Binding) -> ir::TypeT {
 // The type-variable placeholders `t` names anywhere, appended to `out`.  An open instance is not
 // carried by this port.
 fn collect_placeholders(e: el::El, t: ir::TypeT, out: &vector<integer>) {
-  h = el_types::type_var(e, el_types::base(t));
+  h = named_var(e, el_types::type_var(e, el_types::base(t)));
   if h >= 0 && !out.contains(h) {
     out += [h];
   }
@@ -2959,6 +2996,12 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
     if len(decided) > 0 {
       return dynamic_dispatcher(e, set, name, args, decided, pos, one);
     }
+    if e.open_dispatch && one >= 0 && only < 0 && len(args) > 0 && stub_admissible(e, set) {
+      stub = dynamic_dispatcher(e, set, name, args, [], pos);
+      if stub >= 0 {
+        return stub;
+      }
+    }
   }
   if one == -1 && only < 0 && len(args) > 0 {
     ld = ladder(e, name, types);
@@ -3066,7 +3109,7 @@ pub fn program_definition_applies(e: el::El, source: integer, name: text, types:
     return false;
   }
   def = el::def(e, d);
-  (def.def_type == el::DT_FUNCTION || def.def_type == el::DT_GENERIC) && def.source != el::STD_SOURCE && definition_ranks(e, d, r) != null
+  (def.def_type == el::DT_FUNCTION || def.def_type == el::DT_GENERIC) && def.source != el::STD_SOURCE && definition_ranks(e, d, if len(types) == 0 { [] } else { r }) != null
 }
 
 // The name's ladder (`select_fn`), where the overload set cannot decide:
@@ -3167,16 +3210,43 @@ fn variant_positions(e: el::El, set: integer, args: vector<ir::TypeT>, nullable:
   out
 }
 
+// `Parser::stub_admissible` (`@FR-Disp-World`): whether a call of `set` that its static types decide goes
+// through a function of its own, `n_<name>__sel_<spelling>`, so that an overload added while the program
+// runs has one place per spelling to change.  Not the standard library's, which is not watched; not in a
+// generic body or for a generic member, which are made per use; not where a member takes a link.
+pub fn stub_admissible(e: el::El, set: integer) -> boolean {
+  if set < 0 || el::def(e, set).source == el::STD_SOURCE || e.context < 0 || el::def(e, e.context).def_type == el::DT_GENERIC {
+    return false;
+  }
+  for a in el::def(e, set).attributes {
+    match a.typedef[0] {
+      TyRoutine { n } => {
+        if el::def(e, n).def_type != el::DT_FUNCTION {
+          return false;
+        }
+        for p in el::def(e, n).attributes {
+          if !p.hidden && (p.typedef[0] ?? ir::TyVoid) is TyRefVar {
+            return false;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  true
+}
+
 // `Parser::dynamic_dispatcher` / `build_specialisation`: the function `n_<name>__dyn_<spelling>`
 // a call whose run-time variants decide it reaches — one parameter per argument (an enum held
 // position as its enum), and for every tuple of variants at those positions a tag test that
 // returns the member `Disp-Select` picks for the tuple's types; the result type's null last.
 // Made once per spelling, on the second pass.  A tuple no member or two members take, members of
-// different result types, or a member with hidden parameters is refused by name.
+// different result types, or a member with hidden parameters is refused by name.  With no position to
+// decide it is the stub of `stub_admissible`: the one member called.
 #long "inherited"
 fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::TypeT>, positions: vector<integer>, pos: ir::Position, fallback: integer = -1) -> integer {
   spelling = full_spelling(e, args);
-  key = "n_{name}__dyn_{spelling}";
+  key = "n_{name}__{if len(positions) == 0 { "sel" } else { "dyn" }}_{spelling}";
   existing = el::source_nr(e, e.source, key);
   if existing >= 0 {
     return existing;
@@ -3285,7 +3355,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   } else {
     el_convert::null_of(e, ret)
   };
-  if null_leaf < 0 && null_ret == null && !(ret is TyVoid) {
+  if len(positions) > 0 && null_leaf < 0 && null_ret == null && !(ret is TyVoid) {
     el::refuse(e, "a call decided by variant answering a type with no null");
     return -1;
   }
@@ -3327,6 +3397,13 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     if len(hidden) == 0 {
       hidden = [for a in el::def(e, m).attributes if a.hidden { a }];
     }
+  }
+  // (Which rooms a text is written in follows from a member's body.  Where the program can be changed while
+  // it runs its calls keep the rooms they have, so there is one to hand on whatever the member is.)
+  if e.open_dispatch && len(hidden) == 0 && el_types::base(ret) is TyText {
+    room = el::attribute("__fwd_0", ir::TyRefVar { inner: ir::TyText { dep: [] } });
+    room.hidden = true;
+    hidden = [room];
   }
   for h in hidden {
     fw = el::attribute("__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid);
@@ -3403,9 +3480,11 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     visible = [for a in el::def(e, leaves[k]!).attributes if !a.hidden { a }];
     omitted = [for a in visible[len(dv)..] { a.value[0] ?? ir::NdNull }];
     call = ir::NdCall { def_nr: leaves[k]!, args: [for v in dv { ir::NdVar { n: v } }] + omitted + if has_hidden { [for v in fwd { ir::NdVar { n: v } }] } else { [] } };
-    ls += [el_ir::v_if(cond, el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
+    ls += [if len(positions) == 0 { ir::NdReturn { inner: call } } else { el_ir::v_if(cond, el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull) }];
   }
-  if null_leaf >= 0 {
+  if len(positions) == 0 {
+    // (The one member is every answer.)
+  } else if null_leaf >= 0 {
     has_hidden = len([for a in el::def(e, null_leaf).attributes if a.hidden { a }]) > 0;
     visible = [for a in el::def(e, null_leaf).attributes if !a.hidden { a }];
     omitted = [for a in visible[len(dv)..] { a.value[0] ?? ir::NdNull }];

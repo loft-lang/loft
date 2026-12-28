@@ -36,6 +36,8 @@ pub struct World {
   pub layouts: vector<ir_vr_shape::Layout>,
   pub cands: vector<Callee>,
   pub params: vector<integer>,
+  // Has definition `d` a row in `params`?  (The pass only takes rows away.)
+  pub received: vector<boolean>,
   pub lendable: vector<integer>,
   // `World::value_locals`: per function asked, its value locals (key per variable, -1 none).
   pub vl_d: vector<integer>,
@@ -86,7 +88,27 @@ pub fn cand(w: World, d: integer) -> integer {
 
 // The key parameter `(d, idx)` is received as, -1 none.
 pub fn param_key(w: World, d: integer, idx: integer) -> integer {
-  triple_get(w.params, d, idx)
+  if w.received[d] ?? false { triple_get(w.params, d, idx) } else { -1 }
+}
+
+// `triple_get` of a table whose rows stand in the order of their definitions, as the lendable
+// parameters do: found by halving.
+pub fn sorted_triple_get(t: vector<integer>, d: integer, idx: integer) -> integer {
+  low = 0;
+  high = len(t) / 3;
+  #decreases high - low
+  while low < high {
+    mid = (low + high) / 2;
+    if t[mid * 3]! < d { low = mid + 1; } else { high = mid; }
+  }
+  #decreases len(t) / 3 - low
+  while low < len(t) / 3 && t[low * 3]! == d {
+    if t[low * 3 + 1]! == idx {
+      return t[low * 3 + 2]!;
+    }
+    low += 1;
+  }
+  -1
 }
 
 pub fn triple_get(t: vector<integer>, d: integer, idx: integer) -> integer {
@@ -526,35 +548,24 @@ fn scan_args(b: ir::Bundle, d: integer, a: vector<ir::Node>, upto: integer, w: W
     if i >= upto {
       break;
     }
+    v = ir_vr_shape::var_of(x);
     if param_key(w, d, i) >= 0 {
-      u = scope_fn::unspan(x);
-      match u {
-        NdVar { n: v } => {
-          s.h_x += [v];
-          s.h_d += [d];
-          s.h_i += [i];
-          continue;
-        },
-        _ => {}
+      if v >= 0 {
+        s.h_x += [v];
+        s.h_d += [d];
+        s.h_i += [i];
+        continue;
       }
       if !ir_vr_shape::pure_place(x, w.ops) || len(ir_vr_shape::place_of(x, w.ops)) == 0 {
         add_pair(s.unserved, d, i);
       } else {
         s.reads_place = true;
       }
-    } else {
-      u = scope_fn::unspan(x);
-      match u {
-        NdVar { n: v } => {
-          if triple_get(w.lendable, d, i) >= 0 {
-            s.l_x += [v];
-            s.l_d += [d];
-            s.l_i += [i];
-            continue;
-          }
-        },
-        _ => {}
-      }
+    } else if v >= 0 && sorted_triple_get(w.lendable, d, i) >= 0 {
+      s.l_x += [v];
+      s.l_d += [d];
+      s.l_i += [i];
+      continue;
     }
     scan(b, x, false, w, s);
   }
@@ -1227,7 +1238,7 @@ fn lent_unserved(w: World, s: Scan, l: integer, record: integer) -> boolean {
       continue;
     }
     i = x#index;
-    if triple_get(w.lendable, s.l_d[i]!, s.l_i[i]!) != ir_vr_shape::rec_of(record) || scope_fn::has(s.returns, l) || ir_vr_shape::has_views(layout(w, record)) {
+    if sorted_triple_get(w.lendable, s.l_d[i]!, s.l_i[i]!) != ir_vr_shape::rec_of(record) || scope_fn::has(s.returns, l) || ir_vr_shape::has_views(layout(w, record)) {
       return true;
     }
   }

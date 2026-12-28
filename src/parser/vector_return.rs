@@ -1122,6 +1122,22 @@ impl Parser {
         }
     }
 
+    /// Is `v` a call of a loft function that answers a vector in a store of its own and takes no
+    /// buffer for it?  An instance of a generic is one.
+    fn calls_without_a_buffer(&self, v: &Value) -> bool {
+        let Value::Call(d, args) = v.unspan() else {
+            return false;
+        };
+        let def = self.data.def(*d);
+        self.data.loft_defined(*d)
+            && matches!(def.returned().base(), Type::Vector(_, _))
+            && !def.returns_borrowed_view()
+            && def.hidden_return_buffer_attr().is_none()
+            && !args
+                .iter()
+                .any(|a| matches!(a.unspan(), Value::Var(w) if self.vars.is_caller_hidden_buf(*w)))
+    }
+
     fn deliver_mid_vector_walk(&mut self, elm: &Type, op: &mut Value, buf_var: u16) {
         match op {
             Value::Return(inner) => {
@@ -1159,6 +1175,7 @@ impl Parser {
                     self.materialize_vector_arms_into(elm, inner.unspan_mut(), buf_var);
                 } else if !self.is_null_value(inner)
                     && (Self::call_answers_own_store(inner, &self.data, true)
+                        || self.calls_without_a_buffer(inner)
                         || self.tail_calls_through_a_value(inner))
                     && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
                 {

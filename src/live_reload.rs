@@ -65,6 +65,15 @@ pub struct ReloadHost {
     files: Vec<WatchedFile>,
     last_check: Instant,
     version: u32,
+    /// How many types the shadow's schema had beside the running program's, where the two have the
+    /// same: a type an edit brings in is then put behind them.  `None`: such an edit is refused.
+    types: Option<usize>,
+}
+
+/// Is live reload asked for (`LOFT_LIVE_RELOAD`, any value but `0`)?
+#[must_use]
+pub fn asked() -> bool {
+    std::env::var("LOFT_LIVE_RELOAD").is_ok_and(|v| v != "0")
 }
 
 /// Does a saved edit wait for the editor's Apply (`LOFT_LIVE_RELOAD=hold`)?
@@ -90,6 +99,7 @@ pub fn install(
     stdlib_dir: &str,
     lib_dirs: &[String],
     running: &crate::data::Data,
+    schema: &crate::database::Stores,
 ) -> Option<Box<ReloadHost>> {
     let Ok(content) = crate::file_access::read_to_string(path) else {
         eprintln!("live-reload: cannot read {path}; reload disabled");
@@ -126,6 +136,10 @@ pub fn install(
         }
         return None;
     }
+    // The running program went through the scope pass, which gives locals their slots and may add
+    // definitions (a moved variant); the shadow does too, and after it only an edit's own.
+    parser.data.open_world = true;
+    crate::scopes::check(&mut parser.data, &mut parser.database);
     // Parity: the patch writes MAIN-space def numbers into the running
     // state; the shadow's bytecode embeds SHADOW-space numbers.  They must
     // be the same space — same count, same names, same order.
@@ -188,6 +202,7 @@ pub fn install(
     }
     let module_count = files.len() - 1;
     let host = Box::new(ReloadHost {
+        types: Some(schema.types.len()).filter(|&n| n == parser.database.types.len()),
         parser,
         files,
         last_check: Instant::now(),
@@ -238,15 +253,16 @@ fn poll_host(host: &mut ReloadHost, state: &mut State) -> bool {
             let new_fns = fn_blocks(&content);
             host.files[i].last_content = content;
             let source = host.files[i].source;
+            let path = host.files[i].path.clone();
             // A head that is gone is a removal or a re-signature; neither half-applies
             // (`@FR-Disp-World`: the world only ever GROWS, and a signature is a call site's frame).
             // The names it touches are refused whole; every other head is judged on its own.
             let mut refused: Vec<&str> = Vec::new();
-            for (head, (name, _)) in &old_fns {
+            for (head, (name, _, _)) in &old_fns {
                 if new_fns.contains_key(head) {
                     continue;
                 }
-                if new_fns.values().any(|(n, _)| n == name) {
+                if new_fns.values().any(|(n, _, _)| n == name) {
                     eprintln!("live-reload: '{name}' changed its signature; restart to apply");
                 } else {
                     eprintln!(
@@ -255,14 +271,21 @@ fn poll_host(host: &mut ReloadHost, state: &mut State) -> bool {
                 }
                 refused.push(name);
             }
-            for (head, (name, new_src)) in &new_fns {
+            for (head, (name, new_src, above)) in &new_fns {
                 if refused.iter().any(|r| r == name) {
                     continue;
                 }
                 match old_fns.get(head) {
-                    Some((_, old_src)) if old_src == new_src => {}
-                    Some(_) => grew |= reload_fn(host, state, name, head, new_src, source),
-                    None => grew |= add_fn_block(host, state, name, head, new_src, source),
+                    Some((_, old_src, _)) if old_src == new_src => {}
+                    Some(_) => {
+                        // Read at its place in the file, so that a fault and a break point name it.
+                        let placed = format!("{}{new_src}", "\n".repeat(*above));
+                        grew |= reload_fn(host, state, name, head, &placed, (source, &path));
+                    }
+                    None => {
+                        let placed = format!("{}{new_src}", "\n".repeat(*above));
+                        grew |= add_fn_block(host, state, name, head, &placed, (source, &path));
+                    }
                 }
             }
         }
@@ -272,12 +295,12 @@ fn poll_host(host: &mut ReloadHost, state: &mut State) -> bool {
 
 /// Extract every column-0 `fn`/`pub fn` block, keyed by its declaration HEAD — the first
 /// line with `pub ` stripped, whitespace collapsed and the opening `{` dropped — to
-/// `(name, full text)`.  The head, not the name, is the key: an overload set spells one name
+/// `(name, full text, lines above it)`.  The head, not the name, is the key: an overload set spells one name
 /// several times (`Disp-Key`, @PLN162), and keyed by name the map held only the last block,
 /// so an edit to the first overload was skipped in silence and an added overload read as an
 /// edit of the last (measured, IMPL.md step 14).  Repo style: the body's closing `}` sits at
 /// column 0 (the same shape the extraction-hygiene scanner relies on).
-fn fn_blocks(src: &str) -> std::collections::HashMap<String, (String, String)> {
+fn fn_blocks(src: &str) -> std::collections::HashMap<String, (String, String, usize)> {
     let mut out = std::collections::HashMap::new();
     let lines: Vec<&str> = src.lines().collect();
     let mut i = 0;
@@ -299,7 +322,7 @@ fn fn_blocks(src: &str) -> std::collections::HashMap<String, (String, String)> {
                 i += 1;
             }
             if i < lines.len() && !name.is_empty() {
-                out.insert(head, (name, lines[start..=i].join("\n")));
+                out.insert(head, (name, lines[start..=i].join("\n"), start));
             }
         }
         i += 1;
@@ -316,7 +339,7 @@ fn reload_fn(
     name: &str,
     head: &str,
     new_src: &str,
-    source: u16,
+    (source, path): (u16, &str),
 ) -> bool {
     host.version += 1;
     let v = host.version;
@@ -370,8 +393,9 @@ fn reload_fn(
     };
     let parser = &mut host.parser;
     let pre_defs = parser.data.definitions();
+    let pre_types = parser.database.types.len();
     let pre_diag = parser.diagnostics.entries().len();
-    parser.parse_snippet(&rewritten, "<live-reload>", orig_source);
+    parser.parse_snippet(&rewritten, path, orig_source);
     let produced = &parser.diagnostics.entries()[pre_diag..];
     if produced
         .iter()
@@ -416,6 +440,11 @@ fn reload_fn(
         return false;
     }
 
+    if let Some(why) = asks_too_much(parser, host.types, pre_types, pre_defs) {
+        parser.data.rollback_to(pre_defs);
+        eprintln!("live-reload: '{name}' {why}; restart to apply");
+        return false;
+    }
     let sites = commit(parser, state, pre_defs, &[(orig, temp)]);
     eprintln!(
         "live-reload: '{name}' v{v} live ({sites} call site(s) patched, fn-refs via dispatch)"
@@ -484,7 +513,7 @@ fn add_fn_block(
     name: &str,
     head: &str,
     src: &str,
-    source: u16,
+    (source, path): (u16, &str),
 ) -> bool {
     let data = &host.parser.data;
     let set = overload_set(data, source, name);
@@ -504,8 +533,9 @@ fn add_fn_block(
     let world = host.version;
     let parser = &mut host.parser;
     let pre_defs = parser.data.definitions();
+    let pre_types = parser.database.types.len();
     let pre_diag = parser.diagnostics.entries().len();
-    parser.parse_snippet(src, "<live-reload>", set_source);
+    parser.parse_snippet(src, path, set_source);
     let produced = &parser.diagnostics.entries()[pre_diag..];
     if produced
         .iter()
@@ -585,12 +615,60 @@ fn add_fn_block(
         );
         return false;
     }
+    if let Some(why) = asks_too_much(parser, host.types, pre_types, pre_defs) {
+        parser.data.rollback_to(pre_defs);
+        eprintln!("live-reload: '{head}' {why}; restart to apply");
+        return false;
+    }
     let sites = commit(parser, state, pre_defs, &swaps);
     eprintln!(
         "live-reload: '{head}' added — world {world}: {} specialisation(s) of '{name}' rebuilt, {sites} call site(s) patched",
         swaps.len()
     );
     true
+}
+
+/// What an edit that compiled asks of the running program that it cannot give, or `None`.
+fn asks_too_much(
+    parser: &crate::parser::Parser,
+    types: Option<usize>,
+    pre_types: usize,
+    pre_defs: u32,
+) -> Option<&'static str> {
+    if types.is_none() && parser.database.types.len() > pre_types {
+        Some("brings in a type the running program has no place for")
+    } else if raises_buffers(&parser.data, pre_defs) {
+        Some("changes the room of calls through function values")
+    } else {
+        None
+    }
+}
+
+/// Does a function an edit brought in take more text buffers than a call through a function value of
+/// its shape gives (`Data::fnref_text_buffers`)?  The running program's sites push what was enough
+/// for the functions it started with.
+fn raises_buffers(data: &crate::data::Data, pre_defs: u32) -> bool {
+    (pre_defs..data.definitions()).any(|d| {
+        let def = data.def(d);
+        if !matches!(def.def_type(), crate::data::DefType::Function)
+            || !matches!(def.returned().base(), crate::data::Type::Text(_))
+        {
+            return false;
+        }
+        let params = def.fnref_visible_params();
+        let most = (0..pre_defs)
+            .map(|o| data.def(o))
+            .filter(|o| {
+                matches!(o.def_type(), crate::data::DefType::Function)
+                    && matches!(o.returned().base(), crate::data::Type::Text(_))
+                    && o.fnref_visible_params() == params
+            })
+            .map(crate::data::Definition::text_work_buffers)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        def.text_work_buffers() > most
+    })
 }
 
 /// Generate every def the shadow session added since `pre_defs` into the running state and
@@ -602,6 +680,13 @@ fn commit(
     pre_defs: u32,
     swaps: &[(u32, u32)],
 ) -> usize {
+    // The slots of the new bodies' locals, and what each releases where it ends.
+    crate::scopes::check(&mut parser.data, &mut parser.database);
+    crate::typedef::sync_capture_ownership(&parser.data, &mut parser.database);
+    let have = state.database.types.len();
+    for new in parser.database.types.iter().skip(have) {
+        state.database.types.push(new.clone());
+    }
     // The shadow session only PARSES — it never generates bytecode, so its
     // defs carry no code positions.  A call emitted from the new body embeds
     // the callee's `code_position` (codegen's OpCall `to` operand), so sync
@@ -644,6 +729,8 @@ fn commit(
         }
         state.fn_positions.extend(ext);
     }
+    // A call through a function value reads its target's definition; the new ones are in the shadow's.
+    state.data_ptr = crate::data_ref::DataRef::new(std::sync::Arc::new(parser.data.clone()));
     if std::env::var_os("LOFT_RELOAD_DEBUG").is_some() {
         for &(orig, new) in swaps {
             eprintln!(

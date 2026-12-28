@@ -436,7 +436,7 @@ fn top_item(e: el::El, it: integer) {
     SAlias { at, name, tp, size } => { el_def_types::parse_typedef(e, at, name, tp, size); },
     SEnum { at, name, tvars, variants } => { el_def_types::parse_enum(e, at, name, tvars, variants); },
     SInterface { at, name, supers, members, end } => { el_def_types::parse_interface(e, at, name, supers, members, end); },
-    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots, test, marks } => {
+    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, cap, body, annots, test, marks } => {
       // @PLN244 — the deviation markers above it are kept on its node; each carries its reason
       for m in marks {
         match e.p.nodes[m] {
@@ -444,8 +444,16 @@ fn top_item(e: el::El, it: integer) {
           _ => {}
         }
       }
+      e.machine_types = e.default && body == null;
       key = parse_function(e, at, name, params, ret, body, is_op, tvars, ret_const, annots, ret_amp: ret_amp);
+      e.machine_types = false;
       e.type_vars = [];
+      // A written body of the standard library is under the regime it is made in (@PLN217).
+      if e.default && body != null && el_types::regime32(e) && key != "" && el::def_nr(e, key) >= 0 {
+        e.b.data.definitions[el::def_nr(e, key)].width32 = true;
+      }
+      // What a restricted caller must be granted to call it: read on each pass, so set as written.
+      if cap != null && key != "" && el::def_nr(e, key) >= 0 { e.b.data.definitions[el::def_nr(e, key)].cap = syntax::cap_text(e.p, cap!); }
       // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test
       if test && key != "" && el::def_nr(e, key) >= 0 {
         if is_op || len(params) > 0 {
@@ -964,7 +972,7 @@ fn publish(e: el::El, it: integer, before: integer) {
     // (The stub adopted may be another file's — a module this one imports constructed the type
     // above it, loft#797 — and keeps that file's source: it is published all the same.)
     t = el::source_nr(e, e.source, nm);
-    if t >= 0 && el::def(e, t).source != el::STD_SOURCE && el::def(e, t).def_type != el::DT_UNKNOWN {
+    if t >= 0 && el::may_adopt(e, t) && el::def(e, t).def_type != el::DT_UNKNOWN {
       e.b.data.definitions[t].pub_visible = true;
     }
   }
@@ -2223,6 +2231,39 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
         e.b.data.definitions[rec].attributes += [o];
       }
     }
+    // `@FR-L-CapOwn`: if a captured fn-ref local was rebound to another closure later in
+    // `parent` (after an inner lambda's record had provisionally typed `<name>__clos` to the
+    // first lambda's record on pass 1), widen `<name>__clos` to `__fn_record` so `_OpDropAll`
+    // dispatches dynamically through the stored `d_nr`.
+    n_attrs = len(el::def(e, rec).attributes);
+    for c_nr in 0..n_attrs {
+      cname = el::def(e, rec).attributes[c_nr]!.name;
+      if !cname.ends_with("__clos") {
+        continue;
+      }
+      base = cname[0..len(cname) - 6];
+      if el_ex_base::attr_nr(el::def(e, rec), base) < 0 {
+        continue;
+      }
+      v_nr = el_vars::var(vars, base);
+      if v_nr < 0 {
+        continue;
+      }
+      held_d = -1;
+      for cb in vars.closure_bound {
+        if cb == v_nr {
+          held_d = vars.closure_bound_d[cb#index] ?? -1;
+        }
+      }
+      if held_d < 0 {
+        fr = el::made_nr(e, "__fn_record");
+        if fr < 0 {
+          fr = el::add_made_def(e, "__fn_record", ir::Position { ..el::def(e, rec).position }, el::DT_STRUCT);
+          e.b.data.definitions[fr].returned = [ir::TyReference { n: fr, dep: [] }];
+        }
+        e.b.data.definitions[rec].attributes[c_nr].typedef = [ir::TyReference { n: fr, dep: [el_types::MARKER] }];
+      }
+    }
   }
 }
 
@@ -2313,6 +2354,10 @@ fn type_mentions_assoc(e: el::El, t: ir::TypeT) -> boolean {
 pub fn mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
   for tv in e.type_vars {
     if el_ex_substitute::type_mentions(t, tv.holder) {
+      return true;
+    }
+    eh = el_types::element_holder_of(e, tv.holder);
+    if eh >= 0 && el_ex_substitute::type_mentions(t, eh) {
       return true;
     }
   }
@@ -3081,8 +3126,14 @@ pub fn alias_fact(e: el::El, tn: integer) -> text {
 
 // `Data::body_width32`: each function from definition `from` on whose body is in a file under
 // the 32-bit regime (`width32_files`).  An instance keeps its template's position, so one minted
-// from a template in a 64-bit file is wide (`mark_wide_instance`).
+// from a template in a 64-bit file is wide (`mark_wide_instance`).  The standard library's own
+// bodies were marked where they were read.
 pub fn mark_width32(e: el::El, from: integer) {
+  for wd in e.b.data.definitions {
+    if wd#index >= from && wd.def_type == el::DT_FUNCTION && wd.instance_of >= 0 && el::def(e, wd.instance_of).width32 {
+      e.b.data.definitions[wd#index].width32 = true;
+    }
+  }
   if len(e.width32_files) == 0 {
     return;
   }
@@ -3092,7 +3143,7 @@ pub fn mark_width32(e: el::El, from: integer) {
     }
   }
   for wd in e.b.data.definitions {
-    if wd#index >= from && wd.def_type == el::DT_FUNCTION && (wd.source != el::STD_SOURCE || wd.instance_of >= 0) && e.width32_files.contains(wd.position.file) {
+    if wd#index >= from && wd.def_type == el::DT_FUNCTION && wd.source != el::STD_SOURCE && e.width32_files.contains(wd.position.file) {
       e.b.data.definitions[wd#index].width32 = true;
     }
   }

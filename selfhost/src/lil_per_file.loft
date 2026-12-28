@@ -19,6 +19,7 @@ use per_file;
 use cgen_names;
 use el;
 use lil_test_run;
+use lil_components;
 use lil_c_driver;
 use program_layouts;
 
@@ -167,6 +168,8 @@ fn unit_inputs() -> text {
     env_variable("LOFT_WIDTH") ?? "",
     env_variable("LOFT_CALL_CHAIN") ?? "",
     env_variable("LOFT_PRODUCTION") ?? "",
+    // A unit names the component it calls by where it was found, or says that it was not.
+    [for n in lil_components::NAMES { lil_components::path(n) }].join(" "),
   ])
 }
 

@@ -892,6 +892,11 @@ LOFT_STATE int (*loft_fault_logger)(loft_cx *cx, int sev, const char *label, con
 #ifndef LOFT_LOGS_FAULTS
 #define LOFT_LOGS_FAULTS(cx) (!(cx)->in_test)
 #endif
+/* Is a fault that stops the program told here, on stderr?  An interpreter that tells the ones of the
+ * program it runs, with the place each has in it, answers no. */
+#ifndef LOFT_SAYS_FAULT
+#define LOFT_SAYS_FAULT(cx) 1
+#endif
 
 static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str file, int64_t line) {
     if (test == 1) return;
@@ -901,9 +906,11 @@ static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str fi
         return;
     loft_halt_claim(cx);
     fflush(stdout);
-    fputs("error: assertion failed: ", stderr);
-    loft_fput(cx, message, stderr);
-    fputc('\n', stderr);
+    if (LOFT_SAYS_FAULT(cx)) {
+        fputs("error: assertion failed: ", stderr);
+        loft_fput(cx, message, stderr);
+        fputc('\n', stderr);
+    }
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, "assertion failed: ", 18);
@@ -952,9 +959,7 @@ static int loft_locked_write_on(loft_cx *cx, uint8_t kind) {
     if (LOFT_LOGS_FAULTS(cx) && loft_locked_logger && loft_locked_logger(cx, msg)) return 1;
     loft_halt_claim(cx);
     fflush(stdout);
-    fputs("error: ", stderr);
-    fputs(msg, stderr);
-    fputc('\n', stderr);
+    if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", msg);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, msg, strlen(msg));
     if (cx->in_test) { LOFT_RELEASE_HELD(0); LOFT_LONGJMP(cx->test_jmp); }
@@ -979,9 +984,7 @@ static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line) {
         loft_fault_logger(cx, 3, "stack_overflow", "", loft_lit(cx, msg, (size_t) n), loft_lit(cx, file, strlen(file)), line);
     loft_halt_claim(cx);
     fflush(stdout);
-    fputs("error: ", stderr);
-    fwrite(msg, 1, (size_t) n, stderr);
-    fputc('\n', stderr);
+    if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %.*s\n", n, msg);
     if (!cx->in_test) {
         loft_fault_where(cx, loft_lit(cx, file, strlen(file)), line);
         /* What to write instead (`runtime_error::STACK_OVERFLOW_HELP`, the interpreter's line). */
@@ -1167,9 +1170,11 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
         return;
     loft_halt_claim(cx);
     fflush(stdout);
-    fputs("error: panic: ", stderr);
-    loft_fput(cx, message, stderr);
-    fputc('\n', stderr);
+    if (LOFT_SAYS_FAULT(cx)) {
+        fputs("error: panic: ", stderr);
+        loft_fput(cx, message, stderr);
+        fputc('\n', stderr);
+    }
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, "panic: ", 7);
@@ -1191,7 +1196,7 @@ static void loft_exit(loft_cx *cx, int64_t code) {
         char m[48];
         sprintf(m, "exit(%lld)", (long long) code);
         fflush(stdout);
-        fprintf(stderr, "error: %s\n", m);
+        if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", m);
         cx->fail_msg.len = 0;
         loft_push(cx, &cx->fail_msg, m, strlen(m));
         LOFT_RELEASE_HELD(0);
@@ -2003,6 +2008,9 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
 #ifdef LOFT_LEAK_SITES
     loft_note_site(cx, nr);
 #endif
+#ifdef LOFT_STORE_MADE
+    LOFT_STORE_MADE(nr);
+#endif
     if (!s->buf) {
         loft_heap_moved(cx, s, 0, 100);
         s->size = 100;
@@ -2454,7 +2462,7 @@ static void loft_drop_enter(loft_cx *cx, loft_ref r, uint16_t tp) {
              "#%u — a defect in the loft compiler (please report it)",
              (unsigned) r.rec, (unsigned) r.store_nr);
     fflush(stdout);
-    fprintf(stderr, "error: %s\n", m);
+    if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", m);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, m, strlen(m));
     if (cx->in_test) { LOFT_RELEASE_HELD(0); LOFT_LONGJMP(cx->test_jmp); }
@@ -2478,7 +2486,7 @@ static void loft_refree_fail(loft_cx *cx, uint32_t nr) {
         loft_fault_logger(cx, 3, "store_freed_twice", "", loft_lit(cx, m, strlen(m)), loft_lit(cx, "", 0), 0))
         return;
     fflush(stdout);
-    fprintf(stderr, "error: %s\n", m);
+    if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", m);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, m, strlen(m));
     if (cx->in_test) { LOFT_RELEASE_HELD(0); LOFT_LONGJMP(cx->test_jmp); }
@@ -8379,6 +8387,12 @@ static unsigned __stdcall loft_timeout_watch(void *arg) {
 __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *from, const wchar_t *to, unsigned long flags);
 __declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *name, unsigned long len, wchar_t *buf, wchar_t **file);
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
+struct HINSTANCE__;
+__declspec(dllimport) wchar_t *__stdcall GetCommandLineW(void);
+__declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(struct HINSTANCE__ *module, wchar_t *name, unsigned long len);
+__declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableW(const wchar_t *name, wchar_t *buf, unsigned long len);
+__declspec(dllimport) wchar_t *__stdcall GetEnvironmentStringsW(void);
+__declspec(dllimport) int __stdcall FreeEnvironmentStringsW(wchar_t *all);
 /* `@FR-Path-Utf8` on Windows — a path is UTF-8 in loft and UTF-16 to the OS, as Rust's `OsStr`
  * hands it to the interpreter's calls: every call here that names a path takes the WIDE form
  * (`_wfopen`, `_wstat64`, `_wfindfirst64`, `CreateFileW` …).  The ANSI form reads the bytes in
@@ -8430,6 +8444,123 @@ static wchar_t *loft_wpath(const char *s) {
         free(full);
     }
     return w;
+}
+/* A name the OS gives in UTF-16 as loft shows it (malloc'd UTF-8): an unpaired surrogate — a
+ * name that is not text — is U+FFFD, as Rust's `to_string_lossy` shows it, and sets `*lossy`. */
+static char *loft_wname(const wchar_t *w, int *lossy) {
+    size_t n = wcslen(w), o = 0;
+    char *s = (char *) malloc(n * 3 + 1);
+    if (!s) { fputs("loft: out of memory\n", stderr); abort(); }
+    for (size_t i = 0; i < n; i++) {
+        uint32_t c = (uint32_t) w[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < n && w[i + 1] >= 0xDC00 && w[i + 1] < 0xE000) {
+            c = 0x10000 + ((c - 0xD800) << 10) + ((uint32_t) w[i + 1] - 0xDC00);
+            i++;
+        } else if (c >= 0xD800 && c < 0xE000) {
+            c = 0xFFFD;
+            *lossy = 1;
+        }
+        if (c < 0x80) s[o++] = (char) c;
+        else if (c < 0x800) { s[o++] = (char) (0xC0 | (c >> 6)); s[o++] = (char) (0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) {
+            s[o++] = (char) (0xE0 | (c >> 12));
+            s[o++] = (char) (0x80 | ((c >> 6) & 0x3F));
+            s[o++] = (char) (0x80 | (c & 0x3F));
+        } else {
+            s[o++] = (char) (0xF0 | (c >> 18));
+            s[o++] = (char) (0x80 | ((c >> 12) & 0x3F));
+            s[o++] = (char) (0x80 | ((c >> 6) & 0x3F));
+            s[o++] = (char) (0x80 | (c & 0x3F));
+        }
+    }
+    s[o] = 0;
+    return s;
+}
+
+/* The arguments, as Rust's std reads them for the interpreter: from the command line in UTF-16,
+ * by the rules of the C runtime since 2008 — in the program's own name a quote only groups; after
+ * it a run of backslashes before a quote halves, an odd one makes the quote a character, and `""`
+ * inside quotes is one.  `main`'s own are in the machine's code page, where a character outside it
+ * is `?`, and some C runtimes expand `*` in them. */
+static char **loft_win_args(int *count) {
+    const wchar_t *c = GetCommandLineW();
+    size_t len = wcslen(c), k = 0;
+    char **args = (char **) calloc(len / 2 + 2, sizeof *args);
+    wchar_t *one = (wchar_t *) malloc((len + 1) * sizeof *one);
+    if (!args || !one) { fputs("loft: out of memory\n", stderr); abort(); }
+    int lossy = 0;
+    for (int first = 1; first || *c; first = 0) {
+        size_t o = 0;
+        int quoted = 0;
+        while (*c && (quoted || (*c != L' ' && *c != L'\t'))) {
+            size_t slashes = 0;
+            while (!first && *c == L'\\') { slashes++; c++; }
+            if (!first && *c == L'"') {
+                for (size_t n = slashes / 2; n > 0; n--) one[o++] = L'\\';
+                if (slashes % 2) one[o++] = *c;
+                else if (quoted && c[1] == L'"') one[o++] = *c++;
+                else quoted = !quoted;
+                c++;
+            } else if (slashes) {
+                while (slashes-- > 0) one[o++] = L'\\';
+            } else {
+                if (*c == L'"') quoted = !quoted; else one[o++] = *c;
+                c++;
+            }
+        }
+        one[o] = 0;
+        args[k++] = loft_wname(one, &lossy);
+        while (*c == L' ' || *c == L'\t') c++;
+    }
+    free(one);
+    *count = (int) k;
+    return args;
+}
+/* The variable `name`, as `loft_host_env` answers it. */
+static char *loft_win_env(const char *name) {
+    wchar_t *key = (wchar_t *) malloc((strlen(name) + 1) * sizeof *key);
+    if (!key) { fputs("loft: out of memory\n", stderr); abort(); }
+    size_t o = 0;
+    for (const char *c = name; *c;) {
+        /* A name is no path: `loft_wpath` would make a long one absolute. */
+        uint32_t u = (unsigned char) *c++;
+        int more = u < 0xC0 ? 0 : u < 0xE0 ? 1 : u < 0xF0 ? 2 : 3;
+        if (more) u &= 0x3Fu >> more;
+        for (; more > 0 && ((unsigned char) *c & 0xC0) == 0x80; more--) u = (u << 6) | ((unsigned char) *c++ & 0x3F);
+        if (u >= 0x10000) {
+            key[o++] = (wchar_t) (0xD800 | ((u - 0x10000) >> 10));
+            u = 0xDC00 | ((u - 0x10000) & 0x3FF);
+        }
+        key[o++] = (wchar_t) u;
+    }
+    key[o] = 0;
+    wchar_t *w = 0;
+    /* The length asked for counts the closing zero, the one answered does not; another thread may
+     * set a longer value between the two. */
+    for (unsigned long need = GetEnvironmentVariableW(key, 0, 0); need > 0;) {
+        w = (wchar_t *) realloc(w, need * sizeof *w);
+        if (!w) { fputs("loft: out of memory\n", stderr); abort(); }
+        w[0] = 0;
+        unsigned long got = GetEnvironmentVariableW(key, w, need);
+        if (got < need) break;
+        need = got;
+    }
+    free(key);
+    int lossy = 0;
+    char *v = w ? loft_wname(w, &lossy) : 0;
+    free(w);
+    return v;
+}
+/* The program's own path as loft shows it, `""` where the OS does not say; at most `len` bytes. */
+static void loft_win_program(char *buf, size_t len) {
+    wchar_t w[4096];
+    unsigned long n = GetModuleFileNameW(0, w, sizeof w / sizeof *w);
+    buf[0] = 0;
+    if (n == 0 || n >= sizeof w / sizeof *w) return;
+    int lossy = 0;
+    char *s = loft_wname(w, &lossy);
+    if (strlen(s) < len) strcpy(buf, s);
+    free(s);
 }
 static int loft_rename(loft_cx *cx, const char *from, const char *to) {
     wchar_t *wf = loft_wpath(from), *wt = loft_wpath(to);
@@ -8682,6 +8813,9 @@ static void loft_start(loft_cx *cx, int argc, char **argv) {
 #endif
     loft_argc = argc;
     loft_argv = argv;
+#if defined(_WIN32)
+    if (argv) loft_argv = loft_win_args(&loft_argc);
+#endif
     loft_start_us = loft_now_us(cx);
     loft_clock_fakes(cx);
     loft_heap_read_limit(cx);

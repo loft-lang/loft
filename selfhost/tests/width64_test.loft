@@ -1,0 +1,128 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN217 — the 64-bit gate of a 32-bit device image (`lil_width64.loft`; the Rust's
+// `esp_width64.rs`), over a disassembly and a linker's map written out here.
+//
+// CHANNEL: which functions are found, which are refused, and the sentences.
+// @ARGS: --lib selfhost/src
+use lil_width64;
+
+fn disasm() -> text {
+  [
+    "4200a000 <n_cell_key>:",
+    "4200a000:\taddi\tsp,sp,-16",
+    "4200a004:\tjal\tra,4201f3a8 <__muldi3>",
+    "4200a008:\tjal\tra,4201f3a8 <__muldi3>",
+    "4200a00c:\tret",
+    "",
+    "4200a010 <n_draw>:",
+    "4200a010:\tjal\tra,4200a000 <n_cell_key>",
+    "4200a014:\tret",
+    "",
+    "4200a018 <loft_format_float>:",
+    "4200a018:\tjalr\t244(ra) # 4fc00868 <__extendsfdf2>",
+    "4200a01c:\tjal\tra,4201f000 <__adddf3>",
+    "4200a020:\tj\t4200a018 <loft_format_float+0x0>",
+    "4200a024:\tret",
+    "",
+    "4200a026 <loft_h_ensure_table.isra.0>:",
+    "4200a026:\tjal\tra,4201f100 <__udivdi3>",
+    "",
+    "4200a028 <vTaskDelay>:",
+    "4200a028:\tjal\tra,4201f100 <__udivdi3>",
+    "",
+    "4201f3a8 <__muldi3>:",
+    "4201f3a8:\tjal\tra,4201f200 <__ashldi3>",
+    ""
+  ].join("\n")
+}
+
+fn map() -> text {
+  [
+    "Linker script and memory map",
+    " .text.n_cell_key",
+    "                0x000000004200a000       0x10 esp-idf/main/libmain.a(loft_app.c.obj)",
+    " .text.n_draw   0x000000004200a010        0x8 esp-idf/main/libmain.a(loft_app.c.obj)",
+    " .text.loft_format_float",
+    "                0x000000004200a018        0xe esp-idf/main/libmain.a(loft_app.c.obj)",
+    " .text.loft_h_ensure_table.isra.0",
+    "                0x000000004200a026        0x2 esp-idf/main/libmain.a(loft_app.c.obj)",
+    " .iram1.vTaskDelay",
+    "                0x000000004200a028        0x4 esp-idf/freertos/libfreertos.a(tasks.c.obj)",
+    ""
+  ].join("\n")
+}
+
+fn wide() -> vector<lil_width64::Wide> { lil_width64::wide_functions(disasm(), lil_width64::origins(map())) }
+
+fn names(list: const vector<lil_width64::Wide>) -> text { [for w in list { w.name }].join(" ") }
+
+fn read(said: text) -> vector<lil_width64::Allow> {
+  wrong = "";
+  out = lil_width64::read_allow(said, "x.allow", wrong);
+  assert(wrong == "", wrong);
+  out
+}
+
+fn test_the_functions_that_call_a_helper_are_found() {
+  all = wide();
+  assert(names(all) == "n_cell_key loft_format_float loft_h_ensure_table vTaskDelay", names(all));
+  assert(len(all[0]!.calls) == 1 && all[0]!.calls["__muldi3"]?.times == 2, "{all[0]}");
+  assert([for c in all[1]!.calls { c.helper }].join(" ") == "__adddf3 __extendsfdf2", "{all[1]}");
+  assert([for w in all { w.origin }].join(", ") == "the program (loft_app.c), loft runtime (loft_app.c), loft runtime (loft_app.c), libfreertos.a", "{all}");
+}
+
+fn test_an_exception_allows_its_function_and_nothing_else() {
+  all = wide();
+  none = lil_width64::judge(all, []);
+  assert(names(none.refused) == "n_cell_key loft_format_float loft_h_ensure_table", names(none.refused));
+  allow = read("# the program\nn_cell_key  the cell key is a 64-bit hash\nloft_format_*  a float is rendered through a double\nloft_h_ensure_table  sized in 64 bits\nn_gone  it was needed once\n");
+  v = lil_width64::judge(all, allow);
+  assert(len(v.refused) == 0 && len(v.allowed) == 3, "{v}");
+  assert(len(v.unused) == 1 && v.unused[0]!.name == "n_gone", "{v.unused}");
+  told = lil_width64::report(v);
+  assert(told == "\n64-bit arithmetic in this 32-bit app\n  n_cell_key (the program (loft_app.c)) calls __muldi3 x2 — allowed: the cell key is a 64-bit hash\n  loft_format_float (loft runtime (loft_app.c)) calls __adddf3, __extendsfdf2 — allowed: a float is rendered through a double\n  loft_h_ensure_table (loft runtime (loft_app.c)) calls __udivdi3 — allowed: sized in 64 bits\n  an exception that allows nothing now, to remove from x.allow: n_gone\n", told);
+  one = lil_width64::judge(all, [allow[0]!, allow[2]!]);
+  assert(len(one.refused) == 1, "{one.refused}");
+  said = lil_width64::refusal(one.refused, "esp-width64.allow");
+  assert(said.contains("  loft_format_float (loft runtime (loft_app.c)) calls __adddf3, __extendsfdf2\n"), said);
+  assert(said.contains(" in 1 function — "), said);
+}
+
+fn test_an_exception_covers_a_functions_twins() {
+  a = read("n_words_from  a JSON number is a double\n")[0]!;
+  assert(lil_width64::covers(a, "n_words_from") && lil_width64::covers(a, "n_words_from__fr") && lil_width64::covers(a, "n_words_from__inv__fr"), "its twins");
+  assert(!lil_width64::covers(a, "n_words_from_json"), "another function");
+}
+
+fn test_an_exception_without_a_reason_is_refused() {
+  wrong = "";
+  _ = lil_width64::read_allow("n_a  a hash\nn_b\n", "x.allow", wrong);
+  assert(wrong.starts_with("x.allow:2: `n_b`"), wrong);
+}
+
+fn test_the_helpers_are_told_from_other_functions() {
+  for h in "__adddf3 __muldf3 __divdf3 __ltdf2 __extendsfdf2 __truncdfsf2 __fixdfsi __fixunsdfdi __floatsidf __floatundidf __powidf2".split(' ') {
+    assert(lil_width64::helper_kind(h) == "double", h);
+  }
+  for h in "__muldi3 __divdi3 __udivdi3 __umoddi3 __ashldi3 __clzdi2".split(' ') {
+    assert(lil_width64::helper_kind(h) == "64-bit integer", h);
+  }
+  for h in "__addsf3 __mulsi3 __divsi3 __fixsfsi n_muldi3 memcpy".split(' ') {
+    assert(lil_width64::helper_kind(h) == "", h);
+  }
+}
+
+fn test_the_gate_answers_the_report_or_why_it_stops() {
+  wrong = "";
+  runtime = "loft_format_float  shortest double\nloft_h_ensure_table  growth\nloft_other  not in this app\n";
+  own: vector<lil_width64::Allowance> = [];
+  _ = lil_width64::gate(disasm(), map(), runtime, own, "app/esp-width64.allow", wrong);
+  assert(wrong.contains("in 1 function — ") && wrong.contains("  n_cell_key (") && wrong.contains("a line in app/esp-width64.allow: "), wrong);
+  own += [lil_width64::Allowance { from: "app/esp-width64.allow", said: "n_cell_key  a hash\n" }];
+  wrong = "";
+  told = lil_width64::gate(disasm(), map(), runtime, own, "app/esp-width64.allow", wrong);
+  assert(wrong == "", wrong);
+  assert(told.contains("n_cell_key (the program (loft_app.c)) calls __muldi3 x2 — allowed: a hash") && !told.contains("loft_other"), told);
+}

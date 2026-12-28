@@ -1288,6 +1288,27 @@ impl Parser {
         )
     }
 
+    /// `@FR-T-Chk-Vec` — the cure a refusal appends where a list whose elements are always there
+    /// is given for one whose elements may be absent: a `null` written through the second name
+    /// would stand in the first.
+    fn present_list_cure(&self, from: &Type, to: &Type) -> String {
+        let (Type::Vector(have, _), Type::Vector(want, _)) = (from.base(), to.base()) else {
+            return String::new();
+        };
+        if have.is_unknown()
+            || have.peel_optional().1
+            || self.data.is_nullable_wrapper(have)
+            || !(want.peel_optional().1 || self.data.is_nullable_wrapper(want))
+        {
+            return String::new();
+        }
+        let list = to.base().source_name(&self.data);
+        format!(
+            " — a `null` stored through the one would stand in the other: declare the list \
+             `{list}`, or fill such a list with `[for x in list {{ x }}]`"
+        )
+    }
+
     /// `@FR-Op-EnumNum` — a plain enum bound to a local declared as a number, refused with the
     /// cure.
     pub(crate) fn refuse_enum_as_number(
@@ -1317,6 +1338,12 @@ impl Parser {
     #[track_caller]
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+        // `@FR-G-Mono` — a value is stored into the element of a template's `vector<T?>` as the
+        // `T?` it is: how the slot holds it is the instance's to say (`Parser::TV_ELEM_SET`).
+        let element = self.element_type(should.clone());
+        if element != *should && self.element_type(is_type.clone()) == *is_type {
+            return self.convert(code, is_type, &element);
+        }
         // `@FR-Op-EnumNum` — a plain enum becomes its variant number only where the program asks
         // for it (`enum_number_asked`): `k as integer`, never a slot that happens to hold one.
         if !self.enum_number_asked
@@ -2481,12 +2508,14 @@ impl Parser {
     }
 
     /// The type a text read as a list of `elem` names to the runtime: the list's own `list`, or,
-    /// where `elem` is a number whose declared range its storage does not say, the record that
-    /// wraps such a list, whose field carries the range (`@FR-L-Narrow-Spare`,
-    /// `Stores::text_shape`).
+    /// where its storage does not say what `elem` declares, the record that wraps such a list,
+    /// whose field does (`Stores::text_shape`): the range of a number (`@FR-L-Narrow-Spare`), and
+    /// elements that may be null (`@FR-N-Dense`).
     pub(super) fn text_list_type(&mut self, elem: &Type, list: u16) -> u16 {
         let tp = Type::Vector(Box::new(elem.without_deps()), crate::data::Deps::none());
-        if crate::typedef::declared_range(&tp, &self.database, list).is_none() {
+        if crate::typedef::declared_range(&tp, &self.database, list).is_none()
+            && crate::typedef::nullable_elements(&tp) == 0
+        {
             return list;
         }
         let wrapper = self.data.vector_def(&mut self.lexer, elem);
@@ -2928,11 +2957,12 @@ impl Parser {
             );
         } else {
             let cure = self.enum_number_cure(test_type, should);
+            let list_cure = self.present_list_cure(test_type, should);
             diagnostic_at!(
                 self.lexer,
                 pos,
                 Level::Error,
-                "expected {want}, got {have} on {context}{cure}"
+                "expected {want}, got {have} on {context}{cure}{list_cure}"
             );
         }
     }

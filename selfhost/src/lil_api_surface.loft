@@ -24,9 +24,9 @@ const DEF_GENERIC = 9;
 const DEF_INTERFACE = 10;
 const DEF_TEMPLATE = 11;
 
-struct Kind {
-  kind: text,
-  name: text
+pub struct Kind {
+  pub kind: text,
+  pub name: text
 }
 
 struct Bind {
@@ -116,7 +116,7 @@ pub fn spelled(b: const ir::Bundle, t: const ir::TypeT) -> text {
 }
 
 // What `d` is and the name a user writes for it; null for what the compiler made.
-fn classify(b: const ir::Bundle, d: integer) -> Kind? {
+pub fn classify(b: const ir::Bundle, d: integer) -> Kind? {
   x = def(b, d);
   bound = x.name.starts_with("t_") && x.name.contains("#g");
   if placeholder(b, d) || x.instance_of >= 0 || x.name.starts_with("i_") || bound {
@@ -287,7 +287,7 @@ fn fields(b: const ir::Bundle, atts: const vector<ir::Attribute>) -> text {
   [for f in out { f.shown }].join(", ")
 }
 
-fn signature(b: const ir::Bundle, d: integer, kind: text) -> text {
+pub fn signature(b: const ir::Bundle, d: integer, kind: text) -> text {
   x = def(b, d);
   answer = spelled(b, x.returned[0] ?? ir::TyVoid);
   if ["fn", "method", "operator"].contains(kind) {

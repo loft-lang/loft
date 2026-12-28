@@ -9,6 +9,10 @@
 // frame's releases around the closure are decided by the text alone.  Only where every such bind
 // lies AHEAD of every build that captures the local: a bind after a build leaves the captured
 // elements to the closure, which still reads them.  Part of the scope and lifetime tracker (`@I60`).
+//
+// loft#3002 — and a struct local two structs' closures share lives as long as those structs
+// (`live_as_long_as_the_holders`).  Neither closure can own the value alone, so the frame releases
+// it; at the end of the block that made it, the structs of an outer block still read it.
 
 use ir;
 use scope_fn;
@@ -16,6 +20,9 @@ use scope_scan;
 use scope_backings;
 use scope_move_elide;
 use ir_pass_tree;
+use scope_capture_adoption;
+use scope_reshape_refusals;
+use type_hooks;
 
 // A literal bind of a captured local: the backing it fills, its place in the text, its loop depth.
 struct Bind { x: integer, backing: integer, at: integer, depth: integer }
@@ -143,4 +150,274 @@ fn note_build(found: Found, x: integer, in_loop: boolean) {
     }
   }
   found.built += [Built { x: x, at: found.at, in_loop: in_loop }];
+}
+
+// A closure record's build takes a local.
+struct Taken { record: integer, x: integer, line: integer }
+
+// A local handed whole to another, or the struct (`to`) in whose field a record (`from`) is built.
+struct Pair { from: integer, to: integer }
+
+// What the structs of a frame hold by their closures.
+struct Held { hosts: vector<Pair>, captures: vector<Taken>, moved: vector<Pair> }
+
+// One list of statements around a statement: its number in the text, the statement in it, and
+// whether it is the body of a loop.
+struct Step { list: integer, at: integer, of_loop: boolean }
+
+// Where the text first binds a local: the lists around it, the outermost first.
+struct Place { x: integer, around: vector<Step> }
+
+struct Places { lists: integer, wanted: vector<integer>, of: vector<Place> }
+
+// Where a holder is declared outside the block that made the value it holds.
+struct Home { depth: integer, list: integer, at: integer, across_a_loop: boolean }
+
+// A local several builds in fields capture, with the line of the first build and where the
+// structs from outside its block are declared.
+struct Shared { x: integer, line: integer, homes: vector<Home> }
+
+// A local to declare ahead of statement `at` of list `list`.
+struct Lift { list: integer, at: integer, x: integer }
+
+// loft#3002, `@FR-L-CapOwn` — a struct local that the closures of several structs capture is
+// declared where the first of those structs is, so the frame's release of it comes after theirs.
+// Not across a loop: a struct from outside it keeps closures of one pass, and
+// `scope_pass_handover` says what each of them reads.
+pub fn live_as_long_as_the_holders(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+  lifts: vector<Lift> = [];
+  for s in shared_captures(code, f, ops.set_dbref, ops.copy_record, ops.child_rec) {
+    // A vector's store has a backing local, which the frame declares: only the hooks of its elements
+    // go by its own name.
+    own_store = match scope_fn::base(scope_fn::tp(f, s.x)) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
+    if !own_store && !type_hooks::owns_droppable(b, scope_fn::tp(f, s.x)) {
+      continue;
+    }
+    first: Home? = null;
+    for h in s.homes {
+      if !h.across_a_loop && (first == null || h.depth < first!.depth || (h.depth == first!.depth && h.at < first!.at)) {
+        first = h;
+      }
+    }
+    if first != null {
+      lifts += [Lift { list: first!.list, at: first!.at, x: s.x }];
+    }
+  }
+  if len(lifts) == 0 {
+    return code;
+  }
+  lists = Places { lists: 0, wanted: [], of: [] };
+  declare(code, lifts, lists)
+}
+
+// `@FR-H-Drop`, `@FR-L-CapOwn` — the values two closures of a pass share past its end and whose
+// release runs a `drop`: the hook has to wait for the last closure, which is a fact of the run, and
+// a copy for each would run it once per copy.
+pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
+  out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
+  set_ref = scope_fn::def_nr(b, "OpSetDbRef");
+  copy = scope_fn::def_nr(b, "OpCopyRecord");
+  child = scope_fn::def_nr(b, "OpChildRec");
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    if def.def_type != 1 || len(def.code) == 0 {
+      continue;
+    }
+    f = def.variables;
+    for s in shared_captures(def.code[0]!, f, set_ref, copy, child) {
+      if len([for h in s.homes if h.across_a_loop { 1 }]) == 0 || !type_hooks::owns_droppable(b, scope_fn::tp(f, s.x)) {
+        continue;
+      }
+      x = scope_fn::name(f, s.x);
+      out += [scope_reshape_refusals::ReshapeRefusal {
+        file: def.position.file,
+        line: if s.line == 0 { def.position.line } else { s.line },
+        message: "closures made in this loop share `{x}` and are kept after its pass, and releasing `{x}` runs a `drop`, which has to wait for the last of them — read what they need of `{x}` into a variable of the loop first, or make them after the loop"
+      }];
+    }
+  }
+  out
+}
+
+fn shared_captures(code: ir::Node, f: ir::Function, set_ref: integer, copy: integer, child: integer) -> vector<Shared> {
+  out: vector<Shared> = [];
+  if env_variable("LOFT_NO_CAPTURE_OUTLIVES_BLOCK") != null {
+    return out;
+  }
+  records = 0;
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::fn_label(f, v).starts_with("___clos_") {
+      records += 1;
+    }
+  }
+  // Each build has a record of its own.
+  if records < 2 {
+    return out;
+  }
+  held = Held { hosts: [], captures: [], moved: [] };
+  hold(code, 0, held, set_ref, copy, child);
+  taken = [for c in held.captures if len([for h in held.hosts if h.from == c.record { 1 }]) > 0 { c }];
+  for c in taken {
+    x = c.x;
+    if len([for o in taken if o.x == x { 1 }]) < 2 || len([for s in out if s.x == x { 1 }]) > 0 || scope_fn::is_argument(f, x) {
+      continue;
+    }
+    out += [Shared { x: x, line: c.line, homes: [] }];
+  }
+  if len(out) == 0 {
+    return out;
+  }
+  places = Places { lists: 0, wanted: [], of: [] };
+  for s in out {
+    places.wanted += [s.x];
+    for h in holders_of(s.x, taken, held) { places.wanted += [h]; }
+  }
+  find_places(code, places, []);
+  for s in out {
+    made = place_of(places, s.x);
+    for h in holders_of(s.x, taken, held) {
+      home = outside(place_of(places, h), made);
+      if home != null {
+        s.homes += [home!];
+      }
+    }
+  }
+  out
+}
+
+// The place of the holder declared at `holder`, where it lies outside the block of `made`.
+fn outside(holder: vector<Step>, made: vector<Step>) -> Home? {
+  depth = len(holder) - 1;
+  if depth < 0 || len(made) < len(holder) + 1 || made[depth]!.list != holder[depth]!.list {
+    return null;
+  }
+  Home {
+    depth: depth, list: holder[depth]!.list, at: holder[depth]!.at,
+    across_a_loop: len([for s in made[depth + 1..] if s.of_loop { 1 }]) > 0
+  }
+}
+
+fn place_of(places: Places, x: integer) -> vector<Step> {
+  for k in places.of {
+    if k.x == x {
+      return [for s in k.around { s }];
+    }
+  }
+  []
+}
+
+// The structs that may hold a closure over `x`, by a build or by a move.
+fn holders_of(x: integer, taken: vector<Taken>, held: Held) -> vector<integer> {
+  out: vector<integer> = [];
+  for c in taken {
+    if c.x == x {
+      for h in held.hosts {
+        if h.from == c.record && !scope_fn::has(out, h.to) {
+          out += [h.to];
+        }
+      }
+    }
+  }
+  i = 0;
+  #decreases len(held.moved) + len(held.hosts) - i
+  while i < len(out) {
+    from = out[i]!;
+    for m in held.moved {
+      if m.from == from && !scope_fn::has(out, m.to) {
+        out += [m.to];
+      }
+    }
+    i += 1;
+  }
+  out
+}
+
+fn hold(n: ir::Node, line: integer, held: Held, set_ref: integer, copy: integer, child: integer) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: to, inner } => match scope_fn::unspan(inner) {
+      NdVar { n: from } => { held.moved += [Pair { from: from, to: to }]; },
+      NdCall { def_nr, args } => if def_nr == child && len(args) > 0 {
+        h = scope_capture_adoption::base_var(args[0]!);
+        if h >= 0 {
+          held.hosts += [Pair { from: to, to: h }];
+        }
+      },
+      _ => {}
+    },
+    NdCall { def_nr, args } => if def_nr == copy && len(args) > 1 {
+      from = ir_pass_tree::var_of(args[0]!) ?? -1;
+      to = ir_pass_tree::var_of(args[1]!) ?? -1;
+      if from >= 0 && to >= 0 {
+        held.moved += [Pair { from: from, to: to }];
+      }
+    } else if def_nr == set_ref && len(args) > 2 {
+      r = ir_pass_tree::var_of(args[0]!) ?? -1;
+      x = ir_pass_tree::var_of(args[2]!) ?? -1;
+      if r >= 0 && x >= 0 {
+        held.captures += [Taken { record: r, x: x, line: line }];
+      }
+    },
+    _ => {}
+  }
+  cur = line;
+  for c in scope_fn::children(u) {
+    match scope_fn::unspan(c) {
+      NdLine { n: l } => { cur = l; },
+      _ => {}
+    }
+    hold(c, cur, held, set_ref, copy, child);
+  }
+}
+
+fn is_list(u: ir::Node) -> boolean {
+  match u { NdBlock => true, NdLoop => true, NdInsert => true, _ => false }
+}
+
+fn find_places(n: ir::Node, places: Places, around: vector<Step>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x } => if scope_fn::has(places.wanted, x) && len([for k in places.of if k.x == x { 1 }]) == 0 {
+      places.of += [Place { x: x, around: [for s in around { s }] }];
+    },
+    _ => {}
+  }
+  listed = is_list(u);
+  if listed {
+    places.lists += 1;
+  }
+  nr = places.lists;
+  of_loop = u is NdLoop;
+  for c in scope_fn::children(u) {
+    if listed {
+      find_places(c, places, around + [Step { list: nr, at: c#index, of_loop: of_loop }]);
+    } else {
+      find_places(c, places, around);
+    }
+  }
+}
+
+// Declare each local of `lifts` ahead of its statement, the lists numbered as `find_places` does.
+fn declare(n: ir::Node, lifts: vector<Lift>, lists: Places) -> ir::Node {
+  u = scope_fn::unspan(n);
+  own = -1;
+  if is_list(u) {
+    lists.lists += 1;
+    own = lists.lists;
+  }
+  kids = scope_fn::children(u);
+  if len(kids) == 0 {
+    return n;
+  }
+  out: vector<ir::Node> = [];
+  for c in kids {
+    for l in lifts {
+      if l.list == own && l.at == c#index {
+        out += [ir::NdSet { var: l.x, inner: ir::NdNull }];
+      }
+    }
+    out += [declare(c, lifts, lists)];
+  }
+  made = ir_pass_tree::with_children(u, out);
+  match n { NdSpan { pos } => ir::NdSpan { pos: pos, inner: made }, _ => made }
 }

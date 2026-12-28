@@ -3394,6 +3394,15 @@ impl Type {
                     .collect();
                 format!("{}<{}>", data.def(d.instance_of).name, args.join(", "))
             }
+            // `__nullable<R>` is how a list or a field stores the `R?` the author wrote.
+            Type::Enum(t, _, _) | Type::Reference(t, _)
+                if source && let Some(payload) = data.nullable_payload_struct(*t) =>
+            {
+                format!(
+                    "{}?",
+                    Type::Reference(payload, Deps::none()).render(data, true)
+                )
+            }
             // A `__tuple<…>` RECORD is how `(T-Ref-Rep)` stores the tuple a record-backed `&(…)`
             // names; the author wrote the TUPLE, so a message shows `(integer, text)` and not the
             // compiler's record.  The key keeps the def name.
@@ -7179,6 +7188,11 @@ pub struct Data {
     op_sets: OpSetCache,
     /// @PLN187 — the name-only types ([`Self::is_name_only`]).
     name_only: NameOnlyCache,
+    /// The enums, and the interface default bodies by their name, in definition order: what a
+    /// lookup of either asks instead of every definition of the program.  Filled where a
+    /// definition enters the table, and by the index rebuild.
+    enum_defs: Vec<u32>,
+    iface_default_defs: Vec<u32>,
     /// `@PLN226` — the range analysis's call memo (`opt::range`).
     pub(crate) range_memo: PassAny,
     /// `@PLN226` — the non-null analysis's answers (`opt::non_sentinel`).
@@ -7192,6 +7206,8 @@ pub struct Data {
     /// `@PLN226` — every callee's return class and definitions walk inside a span in which no
     /// body changes (`use_analysis::ownership_memo_scope`).
     pub(crate) span_memo: ScopedCell,
+    /// The open span of [`Data::open_droppable_memo`].
+    droppable_memo: ScopedCell,
     /// `@PLN226` — the parameter-write summary (`parser::param_writes_summary`).
     pub(crate) param_writes: ScopedCell,
     /// `@PLN226` — the written-parameter summary (`use_analysis::written_params_summary`).
@@ -7446,7 +7462,7 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
         }
     }
     let mut seen: Vec<u32> = Vec::new();
-    let mut work = vec![from.clone()];
+    let mut work = vec![from];
     while let Some(t) = work.pop() {
         let t = match t {
             // A wrapper says nothing about what its value can hold, so it is looked
@@ -7454,17 +7470,17 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
             // holds it as surely as a plain one, and a wrapper inside another is peeled
             // on the next turn.
             Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
-                work.push(*b);
+                work.push(b);
                 continue;
             }
             other => other,
         };
-        if goals.iter().any(|g| shape_eq(&t, g)) {
+        if goals.iter().any(|g| shape_eq(t, g)) {
             return true;
         }
         match t.base() {
-            Type::Vector(e, _) => work.push((**e).clone()),
-            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Vector(e, _) => work.push(e),
+            Type::Tuple(ms) => work.extend(ms),
             Type::Reference(d, _)
             | Type::Enum(d, true, _)
             | Type::Sorted(d, _, _)
@@ -7476,12 +7492,8 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
                     continue;
                 }
                 seen.push(*d);
-                let mut defs = vec![*d];
-                defs.extend(data.children_of(*d));
-                for r in defs {
-                    for a in 0..data.attributes(r) {
-                        work.push(data.attr_type(r, a));
-                    }
+                for r in std::iter::once(*d).chain(data.children_of(*d)) {
+                    work.extend(data.def(r).attributes.iter().map(|a| &a.typedef));
                 }
             }
             Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
@@ -7498,11 +7510,11 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
 #[must_use]
 pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
     let mut seen: Vec<u32> = Vec::new();
-    let mut work = vec![from.clone()];
+    let mut work = vec![from];
     while let Some(t) = work.pop() {
         let t = match t {
             Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
-                work.push(*b);
+                work.push(b);
                 continue;
             }
             other => other,
@@ -7512,8 +7524,8 @@ pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
             return true;
         }
         match t.base() {
-            Type::Vector(e, _) => work.push((**e).clone()),
-            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Vector(e, _) => work.push(e),
+            Type::Tuple(ms) => work.extend(ms),
             Type::Reference(d, _)
             | Type::Enum(d, true, _)
             | Type::Sorted(d, _, _)
@@ -7525,12 +7537,8 @@ pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
                     continue;
                 }
                 seen.push(*d);
-                let mut defs = vec![*d];
-                defs.extend(data.children_of(*d));
-                for r in defs {
-                    for a in 0..data.attributes(r) {
-                        work.push(data.attr_type(r, a));
-                    }
+                for r in std::iter::once(*d).chain(data.children_of(*d)) {
+                    work.extend(data.def(r).attributes.iter().map(|a| &a.typedef));
                 }
             }
             Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
@@ -8152,11 +8160,14 @@ impl Data {
             caller_index: std::sync::OnceLock::new(),
             op_sets: OpSetCache::default(),
             name_only: NameOnlyCache::default(),
+            enum_defs: Vec::new(),
+            iface_default_defs: Vec::new(),
             range_memo: PassAny::default(),
             nn_memo: PassAny::default(),
             fn_dups_memo: PassAny::default(),
             defs_memo: ScopedCell::default(),
             span_memo: ScopedCell::default(),
+            droppable_memo: ScopedCell::default(),
             param_writes: ScopedCell::default(),
             written_params: ScopedCell::default(),
             catching_up: PassCell::default(),
@@ -8324,6 +8335,21 @@ impl Data {
         }
     }
 
+    /// Take `d_nr` into the enums, or the interface default bodies, where it is one.
+    pub(crate) fn note_kind(&mut self, d_nr: u32) {
+        let def = &self.definitions[d_nr as usize];
+        let list = if def.def_type == DefType::Enum {
+            &mut self.enum_defs
+        } else if def.name.starts_with(Self::IFACE_DEFAULT_PREFIX) {
+            &mut self.iface_default_defs
+        } else {
+            return;
+        };
+        if let Err(at) = list.binary_search(&d_nr) {
+            list.insert(at, d_nr);
+        }
+    }
+
     /// Rebuild the derived lookup indices from
     /// `definitions` alone, for the startup-cache load path.
     ///
@@ -8357,6 +8383,11 @@ impl Data {
         // is the one place that happens, and dropping the cache here costs one rebuild.
         self.op_sets = OpSetCache::default();
         self.name_only = NameOnlyCache::default();
+        self.enum_defs.clear();
+        self.iface_default_defs.clear();
+        for d_nr in 0..self.definitions.len() as u32 {
+            self.note_kind(d_nr);
+        }
         self.def_names.clear();
         // loft#788 — derived from the imports exactly as `def_names` is, so it
         // is rebuilt by the same replay. Keeping stale entries would refuse a
@@ -8401,6 +8432,12 @@ impl Data {
         for (name, src, d) in self.importer_types.clone() {
             self.def_names.insert_if_absent(&name, src, d);
         }
+    }
+
+    /// The kept lists of enums and of interface default bodies.
+    #[cfg(test)]
+    pub(crate) fn kept_kinds(&self) -> (Vec<u32>, Vec<u32>) {
+        (self.enum_defs.clone(), self.iface_default_defs.clone())
     }
 
     /// Cache-verify oracle: compare the DERIVED indices (rebuilt by
@@ -8920,6 +8957,7 @@ impl Data {
             synthetic: None,
         };
         self.definitions.push(new_def);
+        self.note_kind(rec);
         rec
     }
 
@@ -8957,6 +8995,7 @@ impl Data {
         self.definitions.push(def);
         self.twins
             .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
+        self.note_kind(rec);
         rec
     }
 
@@ -10777,6 +10816,12 @@ impl Data {
             {
                 self.constant_default(&args[0]).map(|(v, neg)| (v, !neg))
             }
+            // `= 'z'`: a character literal is its code, converted.
+            Value::Call(d_nr, args)
+                if args.len() == 1 && self.def(*d_nr).name == "OpConvCharacterFromInt" =>
+            {
+                self.constant_default(&args[0])
+            }
             // A default lowered into a function of its own, because the enum is declared further
             // down or the field narrows it (`u8? = 3`), is as constant as its body.
             Value::Call(d_nr, _) if self.def(*d_nr).label().starts_with("n___dflt_") => {
@@ -12101,7 +12146,7 @@ impl Data {
             self.source
         };
         let mut out = Vec::new();
-        for d_nr in 0..self.definitions.len() as u32 {
+        for &d_nr in &self.iface_default_defs {
             let def = &self.definitions[d_nr as usize];
             if def.def_type != DefType::Generic {
                 continue;
@@ -14079,6 +14124,7 @@ impl Data {
         }
         // At once: an instance's arguments may be the template's own variables in another
         // order (`Pair<V, K>` inside `Pair<K, V>`).
+        pairs.extend(self.element_bindings(lexer, bindings));
         pairs.extend(bindings.iter().cloned());
         tp.substitute_simultaneous(&pairs)
     }
@@ -14952,6 +14998,9 @@ impl Data {
     #[must_use]
     pub fn type_mentions(&self, tp: &Type, d: u32) -> bool {
         tp.contains_def(d)
+            || self
+                .element_holder_of(d)
+                .is_some_and(|holder| tp.contains_def(holder))
             || tp.any_node(&mut |t| {
                 matches!(t.base(), Type::Reference(r, _) | Type::Enum(r, _, _)
                     if self.is_open_instance(*r)
@@ -14976,6 +15025,7 @@ impl Data {
             false
         });
         for r in found {
+            let r = self.element_holder_var(r).unwrap_or(r);
             if self.is_type_var_placeholder(r) {
                 if !out.contains(&r) {
                     out.push(r);
@@ -15089,6 +15139,227 @@ impl Data {
         d.def_type == DefType::Struct
             && d.attributes.is_empty()
             && matches!(&d.returned, Type::Reference(r, _) if *r == d_nr)
+    }
+
+    /// Single home for resolving whether a `vector<S>` struct element uses the
+    /// synthetic `__nullable<S>` enum, returning its def.
+    /// Both the parse-time chokepoint (`e2_nullable_elem`) and the deferred forward-ref
+    /// resolver (`typedef::copy_unknown_fields`) call this so `vector<S>` resolves to the
+    /// same element type whether `S` is defined before or after its use.  Returns the
+    /// synthetic `__nullable<S>` enum def for an eligible element (a non-stdlib,
+    /// non-synthetic struct); `None` leaves the element dense.
+    /// Enforces the storage half of @FR-N-Dense: a `vector<S>` element is stored dense and non-null, and
+    /// only `vector<S?>` gets the tagged `__nullable<S>` that can hold absence (@FR-L-Null-Tag).
+    pub(crate) fn nullable_vector_elem(&mut self, lexer: &mut Lexer, struct_d: u32) -> Option<u32> {
+        // A generic instance is registered under source 0 whatever its template's source, so its
+        // origin is its TEMPLATE's: read as the stdlib's, `vector<Idx<Tag>?>` stayed dense and a
+        // stored null read back as a present record (`@FR-N-Shape`).  `LOFT_NO_INSTANCE_ELEM_ORIGIN=1`
+        // reads the instance's own source again.
+        let def = self.def(struct_d);
+        let origin = if def.instance_of != u32::MAX
+            && !crate::env_once!(std::env::var_os("LOFT_NO_INSTANCE_ELEM_ORIGIN").is_some())
+        {
+            self.def(def.instance_of).source
+        } else {
+            def.source
+        };
+        if !self.synth_nullable_target(struct_d) || origin == STD_SOURCE {
+            return None;
+        }
+        Some(self.nullable_enum_for(lexer, struct_d))
+    }
+
+    /// May a synthetic `__nullable<S>` be minted for definition `struct_d`?
+    ///
+    /// Call this before [`Self::nullable_enum_for`] from anywhere that decides a nullable
+    /// gets the ENUM representation rather than staying an `Optional`. It answers the part
+    /// of that question every caller shares; a caller with a narrower rule (the vector-element
+    /// path also excludes the stdlib) adds its own condition on top.
+    ///
+    /// A type VARIABLE is the case worth naming. A template's `T` is a `DefType::Struct` from
+    /// user source with no attributes, so it satisfies every other condition here and reads as
+    /// a perfectly ordinary struct — but it is a placeholder, and which representation `τ?`
+    /// wants is a function of `τ`. Minting for it produced `__nullable<T>` with a payload of
+    /// no fields, and a `-> (T?, integer)` was then refused with *"field 'payload' has no
+    /// position"* on both backends. Leaving it an `Optional` is what lets substitution answer
+    /// it per monomorph, which is what a bare `-> T?` already did.
+    pub(crate) fn synth_nullable_target(&self, struct_d: u32) -> bool {
+        struct_d != u32::MAX
+            && matches!(self.def_type(struct_d), DefType::Struct)
+            && self.def(struct_d).synthetic.is_none()
+            && !self.is_type_var_placeholder(struct_d)
+    }
+
+    /// The element type a written `vector<τ?>` has for `elem` = `τ`.
+    pub(crate) fn nullable_element(&mut self, lexer: &mut Lexer, elem: Type) -> Type {
+        if self.source == STD_SOURCE {
+            return elem;
+        }
+        // Forward-ref `S?`: S is not laid out yet (still `Unknown`), so synth
+        // `__nullable<S>` eagerly here — its `Some` payload is `Reference(S)`,
+        // which resolves once S is known.  This carries the `?` opt-in through
+        // the forward reference, so the deferred resolver (`copy_unknown_fields`)
+        // only ever sees a DENSE `vector<S>` as a bare `Unknown` and resolves it
+        // dense.  Without this, a forward-ref `vector<S?>` would lose its `?` and
+        // resolve dense (silent loss of nullability).  Stdlib elements stay dense
+        // (their `#rust` bodies use the dense ABI), matching `nullable_vector_elem`.
+        if let Type::Unknown(was) = &elem
+            && *was != 0
+            && self.def(*was).source != STD_SOURCE
+        {
+            let syn = self.nullable_enum_for(lexer, *was);
+            return Type::Enum(syn, true, Deps::none());
+        }
+        let Type::Reference(struct_d, elem_deps) = &elem else {
+            // @PLN25 — a SCALAR nullable element (`vector<integer?>`, `vector<float?>`,
+            // `vector<text?>`, …) has no `__nullable<S>` synth (that's for a struct /
+            // enum ref); it rides the `Optional(τ)` marker instead, which shares the
+            // base scalar's dense inline storage + typed-sentinel null (element_size /
+            // element_align / type_elm all peel `Optional`). Wrapping here makes the
+            // element type nullable, so the index store-check allows `v[i] = null` and
+            // the read `v[i]` types as `τ?`. GATED on `pln25_optional_enabled` (unlike
+            // the struct `__nullable<S>` synth, which is the default-on vectors-half):
+            // gate-OFF a scalar `vector<τ?>` stays `== vector<τ>` (byte-identical),
+            // which is behaviourally fine there since a bare scalar vector is still
+            // nullable pre-DN1; the `?`↔non-null distinction only bites under DN1.
+            if crate::keys::pln25_optional_enabled()
+                && matches!(
+                    elem,
+                    Type::Integer(_)
+                        | Type::Float
+                        | Type::Single
+                        | Type::Boolean
+                        | Type::Character
+                        | Type::Text(_)
+                )
+            {
+                return Type::optional(elem);
+            }
+            // An ENUM element rides the `Optional` marker for the
+            // same reason a scalar does: absence already has a bit pattern in the bytes the
+            // slot occupies, so it needs no `__nullable<…>` tag and no extra storage — only
+            // for the TYPE to keep saying it may be absent.  Both enum kinds qualify, and
+            // each has its own reserved value: a STRUCT-enum slot is a four-byte record
+            // pointer whose in-band absent value is `0`, and a VALUE enum is one byte whose
+            // variants are numbered from 1 precisely because `0` and `255` are spent
+            // (`OpConvBoolFromEnum` reads `@v1 != 255 && @v1 != 0`).  `@FR-L-Null` covers
+            // every type that reserves a null value, and both do.
+            //
+            // Without the marker the `?` is lost AT THE DECLARATION: the element types as a
+            // bare `Shape` / `Color`, so the store refuses `null` while naming
+            // `vector<Color>` — a type the author did not write — and a loop binding over it
+            // cannot be asked `e == null` at all, because the type no longer admits the
+            // question.
+            if crate::keys::pln25_optional_enabled() && matches!(elem, Type::Enum(_, _, _)) {
+                return Type::optional(elem);
+            }
+            return elem;
+        };
+        let struct_d = *struct_d;
+        let pointer_marker = elem_deps.is_pointer_marker();
+        // `@FR-G-Mono` — how a `T?` element is stored is a function of what `T` is bound to, so
+        // a template names it by a holder of its own that each instance binds beside `T`.
+        if self.is_type_var_placeholder(struct_d) {
+            return Type::Reference(self.element_holder(struct_d), Deps::none());
+        }
+        // `@C182`, `@FR-L-OutOfLine` — the element of a struct on a size cycle is a link word,
+        // `0` when absent (`Data::element_is_link_word`: the vector is an `array`),
+        // so it rides the `Optional` marker as an enum element does: absence has its own bit
+        // pattern and needs no `__nullable<τ>` tag.
+        if !pointer_marker && self.element_is_link_word(struct_d) {
+            return Type::optional(elem);
+        }
+        // The eligibility (non-stdlib, non-synthetic struct) and the synth-enum
+        // lookup live in ONE home — `Data::nullable_vector_elem` — shared with the
+        // deferred forward-ref resolver (`copy_unknown_fields`), so a `vector<S>`
+        // element resolves identically whether `S` was known here or only later.
+        // (A STDLIB struct stays DENSE even inside a consumer's collection — its
+        // `#rust` bodies write the dense ABI — which the helper's struct-source check
+        // enforces.)
+        match self.nullable_vector_elem(lexer, struct_d) {
+            Some(syn) => Type::Enum(syn, true, Deps::none()),
+            None => elem,
+        }
+    }
+
+    /// The holder an element of `vector<T?>` is written with ([`Self::element_holder_of`]),
+    /// minted where there is none.  Its name spells `T?`, so a message shows the type the
+    /// author wrote.  A holder answers itself (`@FR-N-Idem`).
+    fn element_holder(&mut self, tv: u32) -> u32 {
+        if self.element_holder_var(tv).is_some() {
+            return tv;
+        }
+        if let Some(holder) = self.element_holder_of(tv) {
+            return holder;
+        }
+        let name = self.def(tv).name().to_string();
+        let name = match name.split_once('#') {
+            Some((spelling, nr)) => format!("{spelling}?#{nr}"),
+            None => format!("{name}?#0"),
+        };
+        let pos = self.def(tv).position;
+        let holder = self.add_def(&name, &pos, DefType::Struct);
+        self.set_returned(holder, Type::Reference(holder, Deps::none()));
+        self.set_parent(holder, tv);
+        holder
+    }
+
+    /// `@FR-G-Mono`, `@FR-L-Null-Tag` — what the `T?` elements of a template are stored as where
+    /// its variables are bound to `bindings`: the element a written `vector<τ?>` has.
+    pub(crate) fn element_bindings(
+        &mut self,
+        lexer: &mut Lexer,
+        bindings: &[(u32, Type)],
+    ) -> Vec<(u32, Type)> {
+        let held: Vec<(u32, Type)> = bindings
+            .iter()
+            .filter_map(|(tv, bound)| Some((self.element_holder_of(*tv)?, bound.clone())))
+            .filter(|(holder, _)| !bindings.iter().any(|(tv, _)| tv == holder))
+            .collect();
+        held.into_iter()
+            .map(|(holder, bound)| (holder, self.element_binding(lexer, bound)))
+            .collect()
+    }
+
+    /// The element of `vector<T?>` where `T` is `bound` ([`Self::element_bindings`]).
+    pub(crate) fn element_binding(&mut self, lexer: &mut Lexer, bound: Type) -> Type {
+        if self.is_nullable_wrapper(&bound) {
+            return bound;
+        }
+        let element = self.nullable_element(lexer, bound.base().clone());
+        // A written `vector<…>?` carries its `?` from its own spelling.  A tuple's says
+        // what no declaration can (`Parser::undeclarable_part`).
+        let untagged = match element.base() {
+            Type::Vector(..) | Type::Tuple(_) => true,
+            Type::Reference(d, _) => self.is_tuple_def(*d),
+            _ => false,
+        };
+        if untagged {
+            Type::optional(element)
+        } else {
+            element
+        }
+    }
+
+    /// The holder of `T?` as a vector ELEMENT: the type variable an element of `vector<T?>` is
+    /// written with inside a template (`Data::element_holder`), a child of `T`'s own.  How a
+    /// `τ?` element is stored is a function of `τ` (`@FR-L-Null-Tag`: a record's is tagged), so it
+    /// binds beside `T` (`Data::element_bindings`), as an associated type does.
+    #[must_use]
+    pub fn element_holder_of(&self, tv: u32) -> Option<u32> {
+        self.children_of(tv)
+            .find(|c| self.is_type_var_placeholder(*c))
+    }
+
+    /// The type variable `d` is the element holder of ([`Self::element_holder_of`]).
+    #[must_use]
+    pub fn element_holder_var(&self, d: u32) -> Option<u32> {
+        if d as usize >= self.definitions.len() || !self.is_type_var_placeholder(d) {
+            return None;
+        }
+        let parent = self.def(d).parent;
+        ((parent as usize) < self.definitions.len() && self.is_type_var_placeholder(parent))
+            .then_some(parent)
     }
 
     /// The name to LINK for a `#native "sym"` binding — `sym` itself unless the
@@ -15739,7 +16010,38 @@ impl Data {
     /// [`Self::owns_droppable`], for a container that has no def of its own (a `vector<S>`).
     #[must_use]
     pub fn type_owns_droppable_anywhere(&self, t: &Type) -> bool {
-        self.type_owns_droppable(t, &mut HashSet::new())
+        let mut inner = t;
+        while let Type::Vector(b, _) | Type::Optional(b) | Type::RefVar(b) | Type::Rewritten(b) =
+            inner
+        {
+            inner = b;
+        }
+        let (Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _)) = inner.base()
+        else {
+            return self.type_owns_droppable(inner, &mut HashSet::new());
+        };
+        let known = self
+            .droppable_memo
+            .with(|m: Option<&mut HashMap<u32, bool>>| m.as_ref()?.get(d).copied());
+        if let Some(owns) = known {
+            return owns;
+        }
+        let owns = self.owns_droppable_walk(*d, &mut HashSet::new());
+        self.droppable_memo
+            .with(|m: Option<&mut HashMap<u32, bool>>| m.map(|m| m.insert(*d, owns)));
+        owns
+    }
+
+    /// Keep what [`Self::type_owns_droppable_anywhere`] answers for a record until the span
+    /// drops: a fact of types alone, for a stretch in which no type changes.
+    pub(crate) fn open_droppable_memo(&self) -> ScopedSpan {
+        self.droppable_memo.open(HashMap::<u32, bool>::default())
     }
 
     /// Does a value of this TYPE hold a generator handle somewhere inside it — the part of
@@ -18031,7 +18333,7 @@ impl Data {
     #[must_use]
     pub fn enums_with_variant(&self, name: &str) -> Vec<u32> {
         let mut out = Vec::new();
-        for i in 0..self.definitions.len() as u32 {
+        for &i in &self.enum_defs {
             if self.def_type(i) == DefType::Enum && self.variant_of(i, name) != u32::MAX {
                 out.push(i);
             }
@@ -18046,7 +18348,7 @@ impl Data {
     /// `u32::MAX` when no enum in `source` has the variant.
     #[must_use]
     pub fn variant_in_source(&self, source: u16, name: &str) -> u32 {
-        for i in 0..self.definitions.len() as u32 {
+        for &i in &self.enum_defs {
             if self.def(i).source == source && self.def_type(i) == DefType::Enum {
                 let v = self.variant_of(i, name);
                 if v != u32::MAX {
