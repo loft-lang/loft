@@ -6,6 +6,7 @@
 // (`@FR-R-FormatAppend`) only where `t` cannot be absent: a write of a value does not ask.
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 1 -> 0, native-c exit 1 -> 0: `7`, not null.
 struct D { opt: text?, req: text }
 fn par(t: &text?, k: integer) { t += "{k}"; }
 fn own(t: text?, k: integer) -> text? { t += "{k}"; t }
