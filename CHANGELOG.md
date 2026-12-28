@@ -1137,6 +1137,14 @@ record of `m` twice, in a plain function and in a generic one, for a record, a l
 index.  Where another variant kept a list at the same place and a number behind it, the write changed that
 number, or the program crashed (loft#3405).
 
+**A nullable list returned out of a local record keeps its own values.**  A function answering
+`vector<T>?` that ended early in `return r.ys;`, with `r` a record of its own and `ys: vector<T>?`,
+handed out a view into the record it had just released; the next record the caller made could take
+its place, and the list then showed that record's values, with nothing said.  The same held for
+`return mk().ys;`, for a member of a list's element, and through a link.  Read through a loop over an
+argument, the answer was the argument's own list, and a `+=` on it changed both.  It is a copy now
+(loft#3262).
+
 **Two packages with an enum and a method of the same names each answer their own values.**  With
 `use shapes_a::*; use shapes_b::*;`, each with a `Shape` and an `area` per variant, `b.area(5)` on a value of
 the second package never ended.  It answered in 2026.12.0 (loft#3424).
