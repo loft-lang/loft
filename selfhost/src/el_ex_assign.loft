@@ -2103,13 +2103,8 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // (`set_closure_var_of`: a local assigned while a capturing lambda's record is pending holds
   // that record — what a void call through it writes its by-value captures back from.)
   if op == "=" {
-    match e.p.nodes[target] {
-      SName { name: cwn, member: cwm } => if cwm == "" {
-        el_held_defaults::note_captured_fn_write(e, cwn);
-      },
-      _ => {}
-    }
-    fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
+    written_capture = match e.p.nodes[target] { SName { name: cwn, member: cwm } => cwm == "" && el_held_defaults::note_captured_fn_write(e, cwn), _ => false };
+    fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" && !written_capture { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
     if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
       r.code = el_fn_sources::name_arm_closures(e, vars, fsv, r.code);
       el_fn_sources::name_displaced_closure(e, vars, fsv, r.code);

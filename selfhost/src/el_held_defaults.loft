@@ -94,11 +94,16 @@ fn held_here(e: el::El, vars: el_vars::Vars, v: integer, name: text) -> vector<i
   held_functions(e, vars, v, name)
 }
 
-// `name = …` where `name` is a fn local the lambda being read captured.
-pub fn note_captured_fn_write(e: el::El, name: text) {
-  if !e.first_pass && capture_named(e, name) >= 0 {
+// `name = …`: is `name` a fn local the lambda being read captured?  Then the place written is a
+// field of its record, and no local's sources change.
+pub fn note_captured_fn_write(e: el::El, name: text) -> boolean {
+  if capture_named(e, name) < 0 {
+    return false;
+  }
+  if !e.first_pass {
     e.written_fn_captures += [el::CaptureWrite { frame: e.context, name: name }];
   }
+  true
 }
 
 // Does function `d` have a default for each of its parameters `from..till`?

@@ -45,7 +45,7 @@ impl Parser {
     /// every one after them.  A part the type leaves open constrains nothing.
     pub(super) fn fits_by_defaults(&self, d_nr: u32) -> Option<usize> {
         let hint = self.lambda_hint();
-        let Type::Function(want, ret, _, consts) = &hint else {
+        let Type::Function(want, ret, _, consts) = hint.base() else {
             return None;
         };
         if consts.is_from_sibling() {
