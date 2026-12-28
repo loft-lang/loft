@@ -6253,12 +6253,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         {
             assign_tp = Type::Enum(*d, true, dep.clone());
         }
-        // @PLN25 storage-vs-access-nullability — INFERRED literals stay DENSE. With no
-        // declared element type, an inferred `v = [S{…}]` builds a dense `vector<S>`;
-        // nullability is never inferred from a literal's shape (the old struct-literal
-        // PEEK is retired). A nullable element comes only from a DECLARED `vector<?S>`
-        // (the `?` opt-in), where the checking-mode element type + `(C-Var)` `S ⤳ ?S`
-        // wraps each element. Keeps type formation substitution-stable (parametricity).
+        // `@FR-N-List` — an element nothing declares takes its type from the items, all of them:
+        // `[S { … }]` is a `vector<S>`, and one item that may be absent makes it a `vector<S?>`
+        // (`parse_item`).
         // `declared` is true when the element type comes from a typed
         // target (typed local / struct field), false when it is inferred from
         // an untyped literal.  A declared element type must NOT be silently
@@ -6600,7 +6597,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         self.settle_vector_literal(&aliases);
-        if open.is_some() && in_t.is_unknown() && res.contains(&Value::Null) {
+        if in_t.is_unknown()
+            && !res.is_empty()
+            && (open.is_some() || res.iter().all(|r| *r == Value::Null))
+            && res.contains(&Value::Null)
+        {
             *in_t = Type::Null;
         }
         None
@@ -8756,8 +8757,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if let Type::Rewritten(tp) = t {
             t = *tp.clone();
         }
-        // A `null` says nothing of `T`: it is stored once another item has.
-        if settles && t == Type::Null {
+        // A `null` says nothing of the element but that it may be absent: it is stored once
+        // another item has said the rest (`@FR-N-List`).
+        if t == Type::Null && in_t.is_unknown() {
             res.push(Value::Null);
             return None;
         }
@@ -8782,16 +8784,33 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             };
             if settles && !crate::data::Data::type_has_unresolved(in_t) {
                 *in_t = self.open_literal_item(open, in_t);
-                let tagged = self.data.is_nullable_wrapper(in_t);
-                for earlier in res.iter_mut() {
-                    if tagged {
-                        *earlier = Value::Insert(Vec::new());
-                    } else {
-                        self.convert(earlier, &Type::Null, in_t);
-                    }
-                }
             }
             *in_t = self.inferred_element(in_t.clone());
+            if res.contains(&Value::Null) && !crate::data::Data::type_has_unresolved(in_t) {
+                if !crate::data::has_null(in_t) {
+                    self.refuse_uncommon_item(&Type::Null, in_t);
+                } else if !self.holds_null(in_t) {
+                    let wide = self.element_or_null(in_t);
+                    p = self.item_or_null(elm, in_t, &wide, p);
+                    *in_t = wide;
+                    t = in_t.clone();
+                }
+                for earlier in res.iter_mut() {
+                    *earlier = self.item_or_null(elm, &Type::Null, in_t, Value::Null);
+                }
+            }
+        } else if !declared
+            && crate::data::has_null(in_t)
+            && !self.holds_null(in_t)
+            && (t == Type::Null || self.holds_null(&t))
+            && !crate::data::Data::type_has_unresolved(in_t)
+        {
+            let wide = self.element_or_null(in_t);
+            for earlier in res.iter_mut() {
+                let item = std::mem::replace(earlier, Value::Null);
+                *earlier = self.item_or_null(elm, in_t, &wide, item);
+            }
+            *in_t = wide;
         }
         if t.is_unknown() {
             t = in_t.clone();
@@ -8984,17 +9003,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     );
                 }
             } else if let wide = self.open_literal_item(open, &t)
+                && let wide = if self.holds_null(in_t) {
+                    Type::optional(wide)
+                } else {
+                    wide
+                }
                 && self.widen_literal_items(elm, in_t, &wide, res)
             {
                 *in_t = wide;
             } else {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "No common type {} for vector {}",
-                    t.source_name(&self.data),
-                    in_t.source_name(&self.data)
-                );
+                self.refuse_uncommon_item(&t, in_t);
             }
         }
         if let Type::Enum(td_nr, true, _) = t
@@ -9041,6 +9059,69 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// shape, so the element slot holds a plain fn-ref only; a struct FIELD holds a
     /// capturing closure, which is the route the message names
     /// (@C116).
+    /// An item typed `item` and the literal's `element` have no type in common.
+    fn refuse_uncommon_item(&mut self, item: &Type, element: &Type) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "No common type {} for vector {}",
+            item.source_name(&self.data),
+            element.source_name(&self.data)
+        );
+    }
+
+    /// Has an element of type `tp` a place for absence: `τ?`, or the tagged slot of an `S?`?
+    fn holds_null(&self, tp: &Type) -> bool {
+        matches!(tp, Type::Optional(_)) || self.data.is_nullable_wrapper(tp)
+    }
+
+    /// `@FR-N-List` — the element type of a literal of `dense` items one of which may be absent.
+    fn element_or_null(&mut self, dense: &Type) -> Type {
+        self.inferred_element(Type::optional(dense.clone()))
+    }
+
+    /// `@FR-N-List` — `item`, read as a literal's `have` element, as an item of its `wide` one,
+    /// which may be absent.  Only a record changes form (`@FR-L-Null-Tag`): one built in its slot
+    /// is built in a work-ref, and the slot takes the tag and the record.
+    fn item_or_null(&mut self, elm: u16, have: &Type, wide: &Type, mut item: Value) -> Value {
+        if matches!(item.unspan(), Value::Return(_)) {
+            return item;
+        }
+        let Type::Enum(syn, true, _) = wide.base().clone() else {
+            self.convert(&mut item, have, wide);
+            return item;
+        };
+        if !self.data.is_nullable_wrapper(wide) {
+            self.convert(&mut item, have, wide);
+            return item;
+        }
+        if *have == Type::Null {
+            return Value::Insert(Vec::new());
+        }
+        if self.first_pass {
+            return item;
+        }
+        let Value::Insert(built) = item.unspan() else {
+            return Value::Insert(self.emit_nullable_slot_write(syn, &Value::Var(elm), item, true));
+        };
+        let record = have.without_deps();
+        let known = have
+            .heap_def_nr()
+            .map_or(u16::MAX, |d| self.data.def(d).known_type());
+        let w = self.vars.work_refs(&record, &mut self.lexer);
+        let mut steps = vec![
+            v_set(w, Value::Null),
+            self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(known))]),
+        ];
+        for step in built {
+            let mut step = step.clone();
+            super::closures::replace_var(&mut step, elm, &Value::Var(w));
+            steps.push(step);
+        }
+        steps.push(self.nullable_slot_write_from(syn, &Value::Var(elm), w, true));
+        Value::Insert(steps)
+    }
+
     /// INFERRED element type: does `in_t` WIDEN to this item's `t` (`[1, 2.5]` →
     /// vector<float>)?  Asked on a scratch, because the EARLIER items are what the widening
     /// converts — the item itself is already of type `t`, and converting IT wrote 2.5's bits
@@ -10538,12 +10619,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         else {
             return false;
         };
-        matches!(
-            self.database.types.get(*elem as usize).map(|t| &t.parts),
+        match self.database.types.get(*elem as usize).map(|t| &t.parts) {
             // A non-null byte is the one narrow kind with a fused push (`OpPushByte`); a
             // nullable byte keeps `OpSetByteNullable` and the general path.
-            Some(Parts::Base | Parts::Enum(_) | Parts::Int(_, _) | Parts::Byte(_, false))
-        )
+            Some(Parts::Base | Parts::Int(_, _) | Parts::Byte(_, false)) => true,
+            // `@FR-H-Stride`, `@FR-L-Enum` — an enum with fields is a record: a variant without any writes
+            // its tag alone, and that write is no element of one byte.
+            Some(Parts::Enum(values)) => values.iter().all(|(variant, _)| *variant == u16::MAX),
+            _ => false,
+        }
     }
 
     /// Return the database `known_type` of a `main_vector<T>` wrapper struct,

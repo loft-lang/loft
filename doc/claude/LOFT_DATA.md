@@ -206,6 +206,11 @@ Full rule + the reasoning:
 **Empty vectors** require a type annotation so the compiler knows the element type.
 Use `v: vector<T> = []` instead of the older `[for _ in 0..0 { default }]` pattern.
 
+**All items of a list decide its type.** `[1, 2.5]` is a `vector<float>`, and one item that may be
+absent makes the list a `vector<T?>`, whichever place it has: `[S { n: 1 }, null]` and
+`[find(k), S { n: 1 }]` are both a `vector<S?>`. A type you write counts first: `v: vector<S> = [s, null]`
+stays a `vector<S>`, and the `null` is warned about.
+
 To remove elements while iterating, use `v#remove` inside a filtered loop (see [For loops](LOFT_CONTROL.md#for-loops)).
 
 ---

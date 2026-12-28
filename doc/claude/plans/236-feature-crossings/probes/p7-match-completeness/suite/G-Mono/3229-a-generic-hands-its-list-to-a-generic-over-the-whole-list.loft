@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A GENERIC HANDS ITS LIST TO A GENERIC OVER THE WHOLE LIST (`@FR-G-Mono`, loft#3229).
+// `w<T>(v: vector<T>)` calls `id<T>(x: T)` with `v`, so the inner `T` is the outer `vector<T>`.
+// The binding is put in once: put in twice the call asked for a `vector<vector<…>>`.  Over a list
+// that may hold null the element keeps its one `?` (`@FR-N-Idem`).
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: ba163d5d2 — interpret exit 3 -> 0, native-c exit 3 -> 0.
+// CHANNEL: the values.
+// HOLDS: the list of numbers, on both builds; loft in loft refused `w(v)`, "expected
+//   vector<vector<T>>".
+
+struct R { n: integer }
+
+fn id<T>(x: T) -> T { x }
+fn w<T>(v: vector<T>) -> vector<T> { id(v) }
+fn twice<T>(v: vector<T>) -> vector<T> { w(id(v)) }
+fn at<T>(v: vector<T>, i: integer) -> T? { id(w(v)[i]) }
+
+fn main() {
+  v = [4, 5];
+  assert(len(w(v)) == 2 && w(v)[1] == 5, "a list of numbers");
+  assert(len(twice(v)) == 2 && twice(v)[0] == 4, "two generics deep");
+  n: vector<R?> = [R { n: 1 }, null, R { n: 3 }];
+  a = w(n);
+  assert(len(a) == 3 && a[1] == null && a[2].n == 3, "a list that holds a null: {a}");
+  b = twice(n);
+  assert(len(b) == 3 && b[0].n == 1 && b[1] == null, "two generics deep: {b}");
+  assert(at(n, 0).n == 1 && at(n, 1) == null && at(n, 7) == null, "one element");
+}

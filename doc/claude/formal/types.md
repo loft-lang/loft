@@ -328,6 +328,12 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
   (N-Join)     an INFERRED `a = e₁ … a = eₙ` (no annotation) has type `⨆ᵢ τᵢ`, made OPTIONAL
                iff some `τᵢ` is optional.  `?` rides the SAME join as integer width `(I-Join)`
                — `integer ⊔ integer? = integer?`.
+  (N-List)     Γ ⊢ [e₁ … eₙ] ⇒ vector<σ>, nothing written for the element:  σ = ⨆ᵢ τᵢ over ALL
+               items, made OPTIONAL iff some `eᵢ` is `null` or some `τᵢ` is optional, whichever
+               place it has.  REQUIRES has_null(σ) (N-Opt): a list of tuples or functions
+               refuses an absent item.  A written element type counts first: (T-Chk-Vec), and
+               (N-Store) reports the item.  A list inside a list is an item: the first one's
+               element type holds for the later ones.
 
   @PLN102 (SHIPPED, default-on since 2026-07-11 — see § Null-flow, the general laws below):
    · (N-Prop)   null PROPAGATES through arithmetic (a:τ? op b ⇒ τ?), across every type.

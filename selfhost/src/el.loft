@@ -732,6 +732,8 @@ pub struct El {
   // Set and restored by `el_ex_assign::expression`.
   pub at: integer,
   pub null_widened: vector<integer>,
+  // The list literals whose items the first pass could not all type (`@FR-N-List`): context and node.
+  pub open_lists: vector<integer>,
   // The definitions declared `value struct`: a comparison of two is spelled field by field.
   pub value_structs: vector<integer>,
   pub match_subject_roots: vector<integer> = [],
@@ -1142,6 +1144,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     writes_ahead: [],
     at: -1,
     null_widened: [],
+    open_lists: [],
     value_structs: [],
     lexeme_fields: [],
     tret_instances: [],

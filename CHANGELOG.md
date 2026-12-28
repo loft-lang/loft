@@ -23,6 +23,12 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**All items of a list decide its type.**  `[S { n: 1 }, null]` was a `vector<S>` because of its first item:
+the `null` was stored as a record full of zeros, with a warning.  It is a `vector<S?>` now, as
+`[find(k), S { n: 1 }]` is, and the `null` reads back as absent.  The same holds for every kind of item
+and for a call that may answer nothing.  Where the list goes on to a place that takes no absent item,
+write the type (`v: vector<S> = [ … ]`) or leave the absent items out (loft#3357).
+
 **A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
 the last closure that reads the value, and which one that is differs from run to run.  The closures read
 a value that was already released, and for a list of such values the hooks ran twice, or never.  It is an
@@ -918,6 +924,9 @@ release refuses it and says so, rather than reading it wrong.
 do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A variant without fields keeps its room in a list.**  `[Ci { r: 1 }, Do {}]` stored `Do {}` as one byte
+where an element is a whole record, so it read back as nothing; `Do` without braces was right (loft#3377).
 
 **A null in a text sum stays null in a compiled program.**  `"a" + t + "{n}"` with `t` null answered `7`
 on `--native`: the number was written over the null (#3368).

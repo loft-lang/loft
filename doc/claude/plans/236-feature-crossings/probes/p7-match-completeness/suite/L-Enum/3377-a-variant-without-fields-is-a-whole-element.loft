@@ -1,0 +1,40 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A VARIANT WITHOUT FIELDS IS A WHOLE ELEMENT (`@FR-L-Enum`, `@FR-H-Stride`, loft#3377).  In a list
+// of an enum with fields, `Do {}` takes the room of a record as every other variant does, wherever
+// it stands and however it is added.  It was stored as one byte, so it and what follows read wrong.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0.
+// CHANNEL: the values.
+// HOLDS: first, last and between; in a literal, a declared list, a field, an append, a loop's list
+//   and a generic; with and without braces.  A plain enum is still one byte an element.
+
+enum Sh { Ci { r: integer }, Do }
+enum Hue { Red, Green }
+struct B { v: vector<Sh> }
+
+fn add<T>(v: vector<T>, x: T) -> vector<T> { v += [x]; v }
+
+fn main() {
+  a = [Ci { r: 1 }, Do {}, Ci { r: 3 }, Do {}];
+  assert(a[1] is Do && a[3] is Do, "after the first item: {a}");
+  assert("{a}" == "[Ci {{r:1}},Do {{}},Ci {{r:3}},Do {{}}]", "the items beside it: {a}");
+  b = [Do {}, Do {}, Do];
+  assert(len(b) == 3 && b[0] is Do && b[1] is Do && b[2] is Do, "nothing but such variants: {b}");
+  v: vector<Sh> = [Ci { r: 2 }, Do {}];
+  v += [Do {}];
+  v += [Ci { r: 5 }];
+  assert("{v}" == "[Ci {{r:2}},Do {{}},Do {{}},Ci {{r:5}}]", "added one by one: {v}");
+  f = B { v: [Ci { r: 1 }, Do {}] };
+  f.v += [Do {}, Ci { r: 4 }];
+  assert("{f.v}" == "[Ci {{r:1}},Do {{}},Do {{}},Ci {{r:4}}]", "in a field: {f}");
+  l = [for i in 0..3 { Do {} }];
+  assert(len(l) == 3 && l[2] is Do, "made by a loop: {l}");
+  g = add([Ci { r: 1 }], Do {});
+  assert(len(g) == 2 && g[1] is Do, "added in a generic: {g}");
+  h = [Hue.Red, Hue.Green];
+  h += [Hue.Red];
+  assert(h[0] == Red && h[1] == Green && h[2] == Red, "a plain enum: {h}");
+}

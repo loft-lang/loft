@@ -2337,17 +2337,13 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
         ts: vector<ir::TypeT> = [];
         nhs = if len(all_hs) > 0 { all_hs } else { [h] };
         nbs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
-        ntbinds = [for nh in nhs { el_types::TypeBinding { holder: nh, bound: nbs[nh#index] ?? ir::TyVoid } }];
         k = 0;
         for a in cd.attributes {
           if a.hidden {
             continue;
           }
           pt0 = a.typedef[0] ?? ir::TyVoid;
-          for nh in nhs {
-            pt0 = el_ex_substitute::substitute(pt0, nh, nbs[nh#index] ?? ir::TyVoid);
-          }
-          pt = el_types::close_open(e, pt0, ntbinds);
+          pt = el_ex_substitute::bind_holders(e, pt0, nhs, nbs);
           if k == 0 {
             first = match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: v } => f.variables[v]!.type_def[0] ?? ir::TyVoid, _ => pt };
             ts += [first];

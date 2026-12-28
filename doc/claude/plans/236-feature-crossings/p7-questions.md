@@ -28,7 +28,7 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 | ID | Question | Today | Recommended |
 |---|---|---|---|
 | P7-Q10 | A list whose items are `S?`, also from a comprehension or a `map` | `vector<S?>` | keep |
-| P7-Q11 | A list whose first item is `S` and a later one `S?` | `vector<S>`, with a warning at the later item | keep: the first item sets the type everywhere |
+| P7-Q11 | A list whose first item is `S` and a later one `S?` | `vector<S?>` with no warning, whatever the order; a written `vector<S>` still warns | decided: all items decide the type (`(N-List)`, loft#3357) |
 | P7-Q12 | A block that ends in a local of type `S?` | answers `S?` | keep |
 | P7-Q13 | A default after a value that is always there: `f()! ?? d`, `S { … } ?? d`, `[1, 2] ?? d` | warned, `redundant-coalesce`; a default behind a plain call stays silent, since it can still run | decided: warn (`(N-Coal)`) |
 | P7-Q14 | `fn f() -> text { c: text? = null; c }`: a `text?` local answered where `text` is declared | warned, as `return c;` and an `integer?` are; a parameter after `t += "x"` too | decided: warn (`(N-Store)`) |
