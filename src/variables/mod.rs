@@ -678,6 +678,9 @@ pub(crate) struct CaptureBuilds {
     /// Those of them that borrow because a name of the frame holds them beside a call's closure
     /// (`scopes::mixed_names`).
     pub(crate) named_beside_a_call: crate::fxhash::FxHashSet<u32>,
+    /// `(record, capture)`: a record that stays in the frame over a local that another record,
+    /// which may leave, captured too (`scopes::capture_adoption::stays_beside_a_leaver`).
+    pub(crate) stays_beside_a_leaver: crate::fxhash::FxHashSet<(u32, u16)>,
     /// loft#2889, `@FR-L-CapOwn` — the closure record LOCALS this frame builds in a fn field of
     /// a struct it hands to a call and that leaves the frame (its answer, or an argument): per
     /// record local, the field's place (`OpGetField(host, …)`) and the field's record type.

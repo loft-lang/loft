@@ -136,7 +136,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  other.  A closure record that LEAVES its defining frame takes the release over:
                  its cascade frees what it adopted, so the frame must not.  A record left BEHIND
                  never frees at all — the fn-ref type carries its frame dep so the scope sweep
-                 skips it — so there the frame's release is the store's only one.  In a loop
+                 skips it — so there the frame's release is the store's only one, and where a record
+                 that may leave, on some path and under any name, captured the same value, the
+                 one left behind only borrows it (loft#3254).  In a loop
                  the pass is the frame of what it binds: a record that ends with its pass
                  lets go of every capture bound outside it, and a `return` inside the loop is
                  the frame's end on that path, where the leaving record takes its captures.  A closure
@@ -328,6 +330,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  (binding.md B-Ref-Write).  The cure is the source by its own name (`s = 7`,
                  `o.a = 7`), a link made inside the closure, or a plain copy to count in.  A
                  link to a record or a collection is SHARED (L-CapHeap) and writes through.
+                 A link to a FUNCTION, a `&fn(…)` parameter included, is captured as the
+                 function it holds, and giving it another one from the closure is refused
+                 alike (loft#3273).  The cure is a closure that answers the function, written
+                 outside (`link = choose();`), or a named function that takes the link.
   (L-CapRebind)  a WHOLE-VALUE rebind of a captured heap local is not a mutation-through: a
                  record built before it keeps the store it was built with and answers the
                  build-time value; the local names a store of its own from the rebind on.  So
