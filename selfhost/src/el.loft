@@ -1103,6 +1103,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     diagnostics::set_lint_scope_for(dg, file);
   }
   _ = lex_syntax_diag::emit_lex_errors(p, file, dg);
+  lex_syntax_diag::emit_idle_defaults(p, file, dg);
   El {
     b: ir::Bundle { data: ir::Data { definitions: [], source: 0 }, types: [], cwd: false },
     p: p,

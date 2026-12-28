@@ -692,7 +692,7 @@ pub fn substitute_all_code(e: el::El, ns: vector<ir::Node>, h: integer, bound: i
 pub fn substitute_block(e: el::El, b: ir::Block?, h: integer, bound: ir::TypeT) -> ir::Block {
   bl = b!;
   bl.operators = substitute_all_code(e, bl.operators, h, bound);
-  bl.result = [el_types::close_open(e, substitute(bl.result[0] ?? ir::TyVoid, h, bound), [el_types::TypeBinding { holder: h, bound: bound }])];
+  bl.result = [bind_holders(e, bl.result[0] ?? ir::TyVoid, [h], [bound])];
   bl
 }
 

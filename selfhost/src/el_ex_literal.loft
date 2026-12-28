@@ -122,7 +122,8 @@ pub fn vector_of(e: el::El, t: ir::TypeT) {
 }
 
 // `FUSED_PUSH_KINDS`: the one-op append a scalar element's build folds into; "" for a text,
-// which keeps its record build.
+// which keeps its record build, and for an enum with fields, a record even where a variant has
+// none (`@FR-L-Enum`, `@FR-H-Stride`).
 pub fn push_op(t: ir::TypeT) -> text {
   match t {
     TyInteger { spec } => if el_types::narrow_width(spec) == 1 { "OpPushByte" } else if el_types::narrow_width(spec) == 2 { "" } else if el_types::int4(spec) { "OpPushInt4" } else if spec.forced_size != 0 { "" } else { "OpPushInt" },
@@ -1544,6 +1545,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         el::diag_error(e, el_tok2, "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{in_written}> (would lose precision); cast each element explicitly with 'as {in_written}'");
       }
       cx = x.code;
+    }
+    // (`null` in a declared list: `convert_store` has warned (`@FR-N-Store`), and the slot takes
+    // the record that is not there, or the empty inner list.)
+    if !e.first_pass && el_ir::is_null(cx) && x.tp is TyNull && !(in_t is TyOptional) {
+      if el_types::base(in_t) is TyVector {
+        conv += [x];
+        continue;
+      }
+      if struct_ref(e, in_t) >= 0 || el_convert::struct_enum(in_t) {
+        cx = el::cl(e, "OpNullRefSentinel", []);
+      }
     }
     if !e.first_pass && el_ir::is_null(cx) && cursor_vector_mismatch(e, x, in_t) {
       cx = x.code;

@@ -1912,7 +1912,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
       if def_nr == 0 && len(ra) == 2 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483642 } {
         asked = asked_type(ra[1]!);
         if asked != null {
-          tp = el_types::close_open(e, el_ex_substitute::substitute(asked!, h, bound), tbinds);
+          tp = el_ex_substitute::bind_holders(e, asked!, [h], [bound]);
           if el_types::names_type_var(e, tp) {
             return el_ir::respan(n, ir::NdCall { def_nr: 0, args: [ra[0]!, pending_type(tp)] });
           }
@@ -1922,7 +1922,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).name == "n_reflect_type" && len(ra) == 3 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483644 } {
         asked2 = asked_type(ra[2]!);
         if asked2 != null {
-          tp2 = el_types::close_open(e, el_ex_substitute::substitute(asked2!, h, bound), tbinds);
+          tp2 = el_ex_substitute::bind_holders(e, asked2!, [h], [bound]);
           if el_types::names_type_var(e, tp2) {
             return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, pending_type(tp2)] });
           }
@@ -1934,7 +1934,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
         stride3 = match el_ir::unspan(ra[3]!) { NdInt { n: sv3 } => sv3, _ => 0 };
         asked3 = asked_type(ra[4]!);
         if asked3 != null {
-          tp3 = el_types::close_open(e, el_ex_substitute::substitute(asked3!, h, bound), tbinds);
+          tp3 = el_ex_substitute::bind_holders(e, asked3!, [h], [bound]);
           if el_types::names_type_var(e, tp3) {
             return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ra[2]!, ra[3]!, pending_type(tp3)] });
           }

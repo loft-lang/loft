@@ -152,6 +152,10 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
 
 // `element_write_destination`'s `is_element_read`: an element read, or a call of a `-> &T`
 // place return (`returned_ref`).
+fn op_named(e: el::El, n: ir::Node, name: text) -> boolean {
+  match el_ir::unspan(n) { NdCall { def_nr } => el::def(e, def_nr).name == name, _ => false }
+}
+
 fn element_read(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr: id } => id >= 0 && id < len(e.b.data.definitions) && (el::def(e, id).name == "OpGetVector" || el::def(e, id).name == "OpGetVectorNullable" || el::def(e, id).name == "OpVectorRef" || el::def(e, id).returned_ref),
@@ -177,9 +181,15 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       primitive = !(cb0 is TyReference) && !(cb0 is TyVector) && !(cb0 is TyTuple) && el_types::struct_enum_def(cb0) < 0;
       if (primitive || tagged) && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
         // (The substitution read the element as the bound value: the write names the element.)
-        dst = match el_ir::unspan(a2[1]!) {
+        picked = match el_ir::unspan(a2[1]!) {
           NdBlock { block: dsb } => if (dsb[0].name == "tvelemread" || dsb[0].name == "tvtupleread") && len(dsb[0].operators) == 1 { el_ir::unspan(dsb[0].operators[0]!) } else { el_ir::unspan(a2[1]!) },
           _ => el_ir::unspan(a2[1]!)
+        };
+        // (An element that may be absent reads as a pick, its payload or nothing: the write is of
+        // the slot the pick reads, `@FR-L-Null-Tag`.)
+        dst = match picked {
+          NdIf { cond: _, t: pt, f: pf } => if op_named(e, pf, "OpNullRefSentinel") { el_ir::unspan(pt) } else { picked },
+          _ => picked
         };
         elem = match dst {
           NdCall { def_nr: _, args: da } => {

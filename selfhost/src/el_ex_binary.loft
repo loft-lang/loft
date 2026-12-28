@@ -465,14 +465,15 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
 
 // Why the subject `l` of a `??`, read as `code`, can never be absent (`@FR-N-Coal`): `e!`,
 // `e ?? return` and `e ?? panic(…)` have stopped or left on an absent `e` (the "ncr" block), and a
-// struct or a list that is written out always exists.  "" for any other form: a plain call, an
-// index or a name may be absent, and its default can still run.
+// struct that is written out always exists (a list's default is reported where the tree leaves it
+// out, `emit_idle_defaults`).  "" for any other form: a plain call, an index or a name may be
+// absent, and its default can still run.
 fn always_there(e: el::El, l: integer, code: ir::Node) -> text {
   if match el_ir::unspan(code) { NdBlock { block } => block[0].name == "ncr", _ => false } {
     return "an absent value has already stopped or left before it";
   }
   match e.p.nodes[el_ex_base::unparen(e, l)] {
-    SStructLit | SVecLit | SComprehension => "a value that is written out is always there",
+    SStructLit => "a value that is written out is always there",
     _ => ""
   }
 }
