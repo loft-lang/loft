@@ -1998,9 +1998,6 @@ pub fn returned_last(e: el::El, vars: el_vars::Vars, x: integer) -> boolean {
   ls >= 0 && match e.p.nodes[ls] { SJump { kind, e: le } => kind == "return" && le != null && le! == x, _ => false }
 }
 
-// A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
-// first and answering it; the result borrows the buffer.  Any other tail is left as it is.
-#long "inherited"
 // The exits of a lambda answering a vector, on the second pass, where its buffer `rb` exists
 // (`ref_return` at the body's tail, `@FR-F-Ret`).  Every earlier `return` of a local copies it into
 // the buffer (`mid_deliver`).  A last statement `return e` is the tail `e`: a literal is left for
@@ -2099,6 +2096,9 @@ fn cleared_on_entry(e: el::El, bl: ir::Block, rb: integer, result: ir::TypeT) ->
   ir::NdBlock { block: [out] }
 }
 
+// A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
+// first and answering it; the result borrows the buffer.  Any other tail is left as it is.
+#long "inherited"
 pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
   bl = match code { NdBlock { block } => block[0], _ => return code };
   if len(bl.operators) == 0 {
