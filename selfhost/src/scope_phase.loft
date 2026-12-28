@@ -99,7 +99,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     written_out_t: [],
     built_depth: 0,
     assigned: assigned_in(orig_code),
-    own_ops: own::ops_of(b),
+    own_ops: own::shared_ops(b, d_nr),
     fn_defs: [],
     owned_refs: [],
     construction_backing: [],
@@ -185,6 +185,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     stale_defs: stale,
     orig_code: orig_code,
     def_code: def_code,
+    fn_captures: [],
+    fn_captures_read: false,
     arm_released_records: [],
     capture_build_backing: scope_capture_builds::no_capture_builds(),
     closure_keep: scope_closure_keep::closure_keep_set(b, orig_vars, orig_code),
@@ -1703,8 +1705,10 @@ pub fn multi_assigned_in(n: ir::Node) -> vector<integer> {
   [for c in counts if c >= 2 { c#index }]
 }
 
-fn count_sets(n: ir::Node, counts: vector<integer>) {
-  match scope_fn::unspan(n) {
+// A set behind a span counts at the span and at itself.
+fn count_set(n: ir::Node, counts: vector<integer>) {
+  match n {
+    NdSpan { inner } => count_set(inner, counts),
     NdSet { var } => {
       #decreases var - len(counts)
       while len(counts) <= var {
@@ -1714,6 +1718,10 @@ fn count_sets(n: ir::Node, counts: vector<integer>) {
     },
     _ => {}
   }
+}
+
+fn count_sets(n: ir::Node, counts: vector<integer>) {
+  count_set(n, counts);
   match n {
     NdSpan { inner } => { count_sets(inner, counts); },
     NdCall { args } => for kid in args { count_sets(kid, counts); },

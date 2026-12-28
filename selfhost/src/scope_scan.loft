@@ -430,6 +430,10 @@ pub struct Scopes {
   // parsed body at the first scan, the previous scan's result at every rescan (`check`
   // installs each scan's body before the next).
   pub def_code: ir::Node,
+  // The captures of fn-refs `def_code` writes, three numbers each (`scope_get_free_vars`): read
+  // once, at the first exit that asks.
+  pub fn_captures: vector<integer>,
+  pub fn_captures_read: boolean,
   // `arm_released_records` — the closure records the return being swept releases inside its
   // omitting arms (`free_record_in_omitting_arms`), cleared after the sweep.
   pub arm_released_records: vector<integer>,

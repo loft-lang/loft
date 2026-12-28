@@ -109,7 +109,9 @@ pub struct VWCache {
   pub rr_done: vector<boolean>, pub rr_mask: vector<integer>, pub holds: hash<HoldsEntry[key]>,
   pub pd_memo: hash<ParamDeadEntry[key]>, pub ss_done: vector<boolean>,
   pub ss_start: vector<integer>, pub ss_end: vector<integer>, pub ss_p: vector<integer>, pub ss_q: vector<integer>,
-  pub ev: scope_copy_events::Facts
+  pub ev: scope_copy_events::Facts,
+  // The children of every definition, read at the first question that needs them.
+  pub kids: scope_fn::Kids
 }
 
 struct VW {
@@ -611,7 +613,7 @@ pub fn new_walker(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>) -> VWCach
     rr_done: [for _ in 0..nd { false }], rr_mask: [for _ in 0..nd { 0 }],
     holds: [], pd_memo: [],
     ss_done: [for _ in 0..nd { false }], ss_start: [for _ in 0..nd { 0 }], ss_end: [for _ in 0..nd { 0 }],
-    ss_p: [], ss_q: [], ev: scope_copy_events::no_facts()
+    ss_p: [], ss_q: [], ev: scope_copy_events::no_facts(), kids: scope_fn::no_kids()
   }
 }
 
@@ -619,16 +621,23 @@ pub fn clear_pd_memo(c: VWCache) {
   c.pd_memo = [];
 }
 
+fn ensure_kids(c: VWCache, b: ir::Bundle) {
+  if len(c.kids.start) == 0 {
+    c.kids = scope_fn::kids_of(b);
+  }
+}
+
 fn ensure_ss_memo(c: VWCache, b: ir::Bundle, eff_d: integer, f: ir::Function) {
   if eff_d < 0 || eff_d >= len(c.ss_done) || c.ss_done[eff_d]! {
     return;
   }
   c.ss_done[eff_d] = true;
+  ensure_kids(c, b);
   c.ss_start[eff_d] = len(c.ss_p);
   n = scope_fn::count(f);
   for v in 0..n {
     if scope_fn::is_argument(f, v) {
-      for q in scope_copy_events::sharing_args(b, eff_d, f, v) {
+      for q in scope_copy_events::sharing_args(b, eff_d, f, v, c.kids) {
         c.ss_p += [v];
         c.ss_q += [q];
       }
@@ -643,6 +652,7 @@ fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Nod
   alias_p: vector<integer> = [];
   alias_q: vector<integer> = [];
   alias_moved: vector<boolean> = [];
+  ensure_kids(cache, b);
   if eff_d >= 0 && eff_d < len(cache.ss_done) {
     ensure_ss_memo(cache, b, eff_d, f);
     for idx in cache.ss_start[eff_d]!..cache.ss_end[eff_d]! {
@@ -651,16 +661,16 @@ fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Nod
       moved = collection_element(scope_fn::tp(f, v));
       alias_p += [v];
       alias_q += [q];
-      alias_moved += [moved == null || scope_fn::type_may_hold(b, scope_fn::tp(f, q), [moved!])];
+      alias_moved += [moved == null || scope_fn::type_may_hold_in(b, scope_fn::tp(f, q), [moved!], cache.kids)];
     }
   } else {
     for v in 0..n {
       if scope_fn::is_argument(f, v) {
         moved = collection_element(scope_fn::tp(f, v));
-        for q in scope_copy_events::sharing_args(b, eff_d, f, v) {
+        for q in scope_copy_events::sharing_args(b, eff_d, f, v, cache.kids) {
           alias_p += [v];
           alias_q += [q];
-          alias_moved += [moved == null || scope_fn::type_may_hold(b, scope_fn::tp(f, q), [moved!])];
+          alias_moved += [moved == null || scope_fn::type_may_hold_in(b, scope_fn::tp(f, q), [moved!], cache.kids)];
         }
       }
     }
@@ -713,7 +723,6 @@ fn run_step_backs(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) {
   croots: vector<integer> = [];
   collect_stmt_call_roots(w, cache, b, stmt, croots);
   env = scope_write_back::WBEnv {
-    f: w.f,
     nframes: len_open(w),
     loop_level: w.loop_level,
     open_v: [for e in w.open { e.view }],
@@ -721,7 +730,7 @@ fn run_step_backs(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) {
     view_depth: w.view_depth,
     call_roots: croots
   };
-  record_condemned_backs(w, scope_write_back::step_backs(w.wb, b, env, stmt));
+  record_condemned_backs(w, scope_write_back::step_backs(w.wb, b, w.f, env, stmt));
 }
 
 fn in_range(w: VW, v: integer) -> boolean {
@@ -730,7 +739,7 @@ fn in_range(w: VW, v: integer) -> boolean {
 
 fn snap(w: VW) -> Snap {
   Snap {
-    open: [for e in w.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }],
+    open: w.open,
     view_depth: w.view_depth,
     view_key: w.view_key,
     idx_has: w.idx_has,
@@ -740,14 +749,15 @@ fn snap(w: VW) -> Snap {
     shaken_by: w.shaken_by,
     maybe_own: w.maybe_own,
     plain_binds: w.plain_binds,
-    read_from: [for x in w.read_from { ReadFrom { v: x.v, c: x.c } }],
+    read_from: w.read_from,
     written: w.written,
     ended: scope_capture_keep::copy_ended(w.keeps.ended)
   }
 }
 
 fn restore(w: VW, s: Snap) {
-  w.open = [for e in s.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
+  w.open.clear();
+  w.open += s.open;
   w.view_depth.clear();
   w.view_depth += s.view_depth;
   w.view_key.clear();
@@ -766,7 +776,8 @@ fn restore(w: VW, s: Snap) {
   w.maybe_own += s.maybe_own;
   w.plain_binds.clear();
   w.plain_binds += s.plain_binds;
-  w.read_from = [for x in s.read_from { ReadFrom { v: x.v, c: x.c } }];
+  w.read_from.clear();
+  w.read_from += s.read_from;
   w.written.clear();
   w.written += s.written;
   w.keeps.ended = scope_capture_keep::copy_ended(s.ended);
@@ -1238,11 +1249,10 @@ fn walk_if_ids(w: VW, cache: VWCache, b: ir::Bundle, cond: ir::Node, t: ir::Node
   e_binds = walk_if_arm(w, cache, b, e, 1, uid, fill, before, binds_before, ends, returns);
   kept_arm = if returns[0]! && !returns[1]! { 1 } else if returns[1]! && !returns[0]! { 0 } else { -1 };
   scope_link_reaim::merge_arms(w.reaim, t_binds, e_binds, kept_arm);
-  if kept_arm == 1 {
-    restore(w, ends[1]!);
-  } else if kept_arm == 0 {
+  // The walk stands at the end of the second arm already.
+  if kept_arm == 0 {
     restore(w, ends[0]!);
-  } else {
+  } else if kept_arm < 0 {
     restore(w, merge(ends[0]!, ends[1]!));
   }
 }

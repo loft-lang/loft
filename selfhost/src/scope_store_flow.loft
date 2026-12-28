@@ -131,7 +131,8 @@ fn calls(n: ir::Node, d_nr: integer) -> boolean {
 }
 
 fn statement(n: ir::Node, fl: Flow) {
-  match scope_fn::unspan(n) {
+  match n {
+    NdSpan { inner } => statement(inner, fl),
     NdBlock { block } => {
       for op in block[0]!.operators {
         statement(op, fl);
@@ -181,7 +182,10 @@ fn statement(n: ir::Node, fl: Flow) {
 // names, and they hand each other theirs.
 fn value(n: ir::Node, fl: Flow) -> vector<integer> {
   out: vector<integer> = [];
-  match scope_fn::unspan(n) {
+  match n {
+    NdSpan { inner } => {
+      out = value(inner, fl);
+    },
     NdBlock { block } => {
       out = list_value(block[0]!.operators, fl);
     },

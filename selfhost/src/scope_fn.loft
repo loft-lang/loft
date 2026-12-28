@@ -35,8 +35,7 @@ pub fn base(t: ir::TypeT) -> ir::TypeT {
 }
 
 pub fn name(f: ir::Function, v: integer) -> text {
-  x = f.variables[v];
-  if x == null { "??" } else { x.name }
+  if f.variables[v] == null { "??" } else { f.variables[v]!.name }
 }
 
 // The name as the author wrote it, without the
@@ -1090,7 +1089,7 @@ pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -
 
 // The children of every definition (`Data::children_of`: an enum's variants), those of `d` at
 // `list[start[d]..start[d + 1]]`, for a caller that asks `type_may_hold` often.
-pub struct Kids { start: vector<integer>, list: vector<integer> }
+pub struct Kids { pub start: vector<integer>, list: vector<integer> }
 
 pub fn no_kids() -> Kids {
   Kids { start: [], list: [] }
@@ -1216,7 +1215,7 @@ pub fn hands_to_code(b: ir::Bundle, d: integer) -> boolean {
 // of them, `g(buf, buf)`, or a container to one and its holder to another).  Two parameters
 // whose types overlap — one is, or can hold, the shape of the other — may.  A hidden parameter
 // is left out: a return buffer is a fresh destination (`@FR-F-Ret`).
-pub fn store_sharing_params(b: ir::Bundle, d_nr: integer, p: integer) -> vector<integer> {
+pub fn store_sharing_params(b: ir::Bundle, d_nr: integer, p: integer, kids: Kids) -> vector<integer> {
   out: vector<integer> = [];
   if d_nr < 0 || d_nr >= len(b.data.definitions) || p < 0 {
     return out;
@@ -1234,7 +1233,7 @@ pub fn store_sharing_params(b: ir::Bundle, d_nr: integer, p: integer) -> vector<
       continue;
     }
     atp = a.typedef[0] ?? ir::TyVoid;
-    if heap_param(atp) && (type_may_hold(b, own_tp, [atp]) || type_may_hold(b, atp, [own_tp])) {
+    if heap_param(atp) && (type_may_hold_in(b, own_tp, [atp], kids) || type_may_hold_in(b, atp, [own_tp], kids)) {
       out += [a#index];
     }
   }

@@ -1558,8 +1558,20 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   if env_variable("LOFT_NO_CAPTURED_RECORD_STAND_DOWN") != null || len(ls) == 0 {
     return;
   }
-  every_set: vector<FnRefCapSet> = [];
-  collect_fnref_sets(s, s.def_code, every_set);
+  if !s.fn_captures_read {
+    s.fn_captures_read = true;
+    all_sets: vector<FnRefCapSet> = [];
+    collect_fnref_sets(s, s.def_code, all_sets);
+    for fs in all_sets {
+      s.fn_captures += [fs.big, fs.off, fs.h];
+    }
+  }
+  if len(s.fn_captures) == 0 {
+    return;
+  }
+  every_set: vector<FnRefCapSet> = [for k in 0..len(s.fn_captures) / 3 {
+    FnRefCapSet { big: s.fn_captures[k * 3]!, off: s.fn_captures[k * 3 + 1]!, h: s.fn_captures[k * 3 + 2]! }
+  }];
   // A capture its record borrows is the frame's to release, so no name stands down for it
   // (`branch_shared_captures`).
   sets = [for fs in every_set if !borrowed_capture(s, f, fs) { fs }];

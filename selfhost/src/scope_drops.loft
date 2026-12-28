@@ -728,6 +728,16 @@ fn vector_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   }
 }
 
+// Is `t` a vector, or one that may be absent, that borrows `buffer`?  (Asked per local, so it reads
+// the type where it stands.)
+fn lists_out_of(t: ir::TypeT, buffer: integer) -> boolean {
+  match t {
+    TyOptional { inner } => match inner { TyVector { dep } => scope_fn::has(dep, buffer), _ => false },
+    TyVector { dep } => scope_fn::has(dep, buffer),
+    _ => false
+  }
+}
+
 // The one vector local whose type borrows return buffer
 // `buffer` (`__ref…`), -1 unless there is exactly one: the owner `@FR-H-Move` places a fresh
 // call result in.
@@ -737,7 +747,7 @@ pub fn delivered_binding(f: ir::Function, buffer: integer) -> integer {
   }
   found = -1;
   for x in 0..scope_fn::count(f) {
-    if x == buffer || !(scope_fn::base(scope_fn::tp(f, x)) is TyVector) || !scope_fn::has(scope_fn::deps(f, x), buffer) {
+    if x == buffer || !lists_out_of(f.variables[x]!.type_def[0] ?? ir::TyVoid, buffer) {
       continue;
     }
     if found >= 0 {
