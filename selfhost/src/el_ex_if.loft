@@ -515,7 +515,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // `@FR-C-Never`: a then arm that never finishes answers nothing, so it takes the else's type
   // (`true_type = false_type`, its block re-typed).
   // Both arms never finishing is no exception: the null still goes behind the then arm's.
-  if t.tp is TyNever {
+  if t.tp is TyNever && !el_types::is_unknown(chain_expected) && !(chain_expected is TyVoid) && !ends_in_halt(e, t.code) {
+    // An `else if` arm that leaves is read against the type the arms before it named, and takes
+    // that type as it stands: nothing goes behind its `return`.
+    t = ex(block_typed(t.code, chain_expected), chain_expected);
+  } else if t.tp is TyNever {
     // The halt — or the construct of its own that never finishes, a `match` whose every arm
     // leaves (`then_never`) — stays, and the sibling's null goes behind it.
     hv = if f.tp is TyNever || f.tp is TyNull { ir::NdNull } else { halt_null(e, f.tp) ?? ir::NdNull };
