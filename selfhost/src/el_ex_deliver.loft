@@ -1883,7 +1883,6 @@ pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result
   match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
     NdReturn { inner } => if local_view_tail(e, vars, el_ir::unspan(inner)) || closure_view(e, el_ir::unspan(inner)) {
       bl.operators[-1] = inner;
-      code = ir::NdBlock { block: [bl] };
     },
     _ => {}
   }
@@ -1891,7 +1890,7 @@ pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result
   row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
   last = len(bl.operators) - 1;
   if buf < 0 || row < 0 || last < 1 || el_ex_copy::local_vector_returns(vars, bl.operators[0..last]) == 0 {
-    return code;
+    return ir::NdBlock { block: [bl] };
   }
   for at in 0..last {
     bl.operators[at] = el_ex_base::mid_deliver(e, vars, bl.operators[at]!, buf, row);

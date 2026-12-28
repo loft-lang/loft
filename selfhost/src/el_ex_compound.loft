@@ -327,7 +327,7 @@ fn root_name(f: ir::Function, v: integer) -> text {
 }
 
 // Does `n` write variable `x` — a `Set` of it, or a `&` argument naming it (`OpCreateStack`)?
-fn writes_var(e: el::El, n: ir::Node, x: integer) -> boolean {
+pub fn writes_var(e: el::El, n: ir::Node, x: integer) -> boolean {
   match el_ir::unspan(n) {
     NdSet { var } => {
       if var == x {

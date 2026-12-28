@@ -1909,7 +1909,7 @@ fn value_changes_index(e: el::El, vars: el_vars::Vars, val: ir::Node, index: ir:
       if el_ex_into::any_user_call(e, [val]) || writes_through(e, val, x) {
         return true;
       }
-    } else if writes_var(e, val, x) || vars.captured.contains(x) && calls_a_value(val) {
+    } else if el_ex_compound::writes_var(e, val, x) || vars.captured.contains(x) && calls_a_value(val) {
       return true;
     }
   }
