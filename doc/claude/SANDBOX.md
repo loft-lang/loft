@@ -149,6 +149,11 @@ script.  The stdlib functions that reach the host each carry a gate the profile 
 | `thread#update` | `for … par(…)` loops and `parallel { … }` blocks |
 | `host#read` / `host#append` | `host_input` / `host_output` |
 
+A load of a whole store (`store_load` and its forms by web address) runs the computed defaults and the
+`upgrade` routines of the types it holds, so the function that loads needs their grants too: with
+`at: integer = now()` in a loaded type that is `time#read`.  A default that only computes needs
+none.
+
 `index/stdlib_ungated.txt` is the reviewed list of the ungated rest; a stdlib function added
 without a gate fails `the_ungated_stdlib_surface_is_the_reviewed_list` until it is gated or
 confirmed safe.  `allow_libs` is for a host's OWN libraries.

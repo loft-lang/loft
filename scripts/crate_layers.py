@@ -79,7 +79,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "shared_call", "ship_tier", "siphash", "slice_text", "slot_alias", "source_name", "source_scan",
         "spatial", "stack_census", "stack_verify", "stdlib_ops", "stdlib_sources", "store",
         "store_budget", "store_census", "store_guard", "store_trace", "take_local", "text_calls",
-        "text_null", "text_run", "timeout", "tls", "trace", "trie_db", "triggers", "tuple_links",
+        "text_null", "text_run", "timeout", "tls", "trace", "trie_db", "triggers", "tuple_links", "upgrade_names",
         "twins", "type_schema", "variables", "vec_copy", "vector", "verify_self", "vp_census",
         "walks", "wasm", "wasm_assets", "web_browser", "web_bytes", "wrapper_inline",
         "ws_handshake",

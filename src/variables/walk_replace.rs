@@ -31,6 +31,9 @@ pub(crate) enum PlaceStep {
 pub(crate) struct ReplacePlace {
     pub root: u16,
     pub steps: Vec<PlaceStep>,
+    /// The written place of `l = &x`, which gives the name `l` a link and writes nothing at `x`
+    /// (`@FR-B-Ref-Repoint`): resolving the links keeps it the name.
+    pub binds_link: bool,
 }
 
 impl ReplacePlace {
@@ -55,6 +58,7 @@ impl ReplacePlace {
         Self {
             root: self.root,
             steps,
+            binds_link: false,
         }
     }
 }

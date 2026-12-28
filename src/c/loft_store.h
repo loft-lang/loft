@@ -1451,9 +1451,11 @@ static void loft_st_release_foreign(loft_cx *cx, loft_store_t *s) {
 }
 #endif
 
-/* `Store::note_referenced` (`@FR-H-Removed`). */
+/* `Store::note_referenced` (`@FR-H-Removed`).  A worker notes nothing in a store of its starter
+ * (`pinned`): it removes no record there, and its copy of the store names the starter's own set,
+ * which every other worker reads too (`@FR-C-Shared`). */
 LOFT_HOT_INLINE void loft_st_note_referenced(loft_cx *cx, loft_store_t *s, uint32_t rec) {
-    if (rec >= LOFT_ST_PRIMARY && rec < s->size && !loft_bits_contains(cx, &s->referenced, rec))
+    if (rec >= LOFT_ST_PRIMARY && rec < s->size && !s->pinned && !loft_bits_contains(cx, &s->referenced, rec))
         loft_bits_insert(cx, &s->referenced, rec);
 }
 

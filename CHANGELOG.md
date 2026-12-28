@@ -42,6 +42,14 @@ value.  `f + [7]` over floats gives a float wherever the sum stands (loft#3296).
 **A text or a record beside an `i32` in the arms of an `if` or a `match` is an error.**  It was one
 beside an `integer`; beside a number of a named width its address was the answer (loft#3290).
 
+**A call that walks a list and replaces what holds it is refused, whichever way the callee writes.**  `walk(b.d.xs, b)`
+was refused only where `walk` wrote `b.d = …` itself.  It is now refused too where `walk` writes through a link
+(`l = &b.d; l = D { … };`, `l.xs = […]`), hands the place on (`put(b.d)` or `put(l)` with `fn put(p: &D)`), or
+writes through an unwrap (`b.ds[0]!.xs = […]`): those calls answered null, or never ended.  Hand over a copy of the
+list: `copy = [for y in b.d.xs { y }]; walk(copy, b)`.  Adding to the list, writing a field or an element, and
+binding a link are allowed as before.  In one function, a loop over `b.d.xs` whose body writes in one of these ways
+now finishes the list it started with (#3323).
+
 **An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
 value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
 ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep
@@ -102,6 +110,15 @@ refused as a written `d: (integer, text)?` is: the interpreter read a `null` the
 members nullable, or give the tuple a struct.  A `vector<T>` at a `hash`, `sorted`, `index`, `spatial` or
 `trie` is refused as a written `vector<hash<…>>` is: its elements read back wrong.  Hold the collection in
 a struct and make a vector of that (#3201, #3202).
+
+**A sandboxed function is judged by every function of the program's own file that it calls**, whatever
+types the file declares.  One that no `[sandbox]` list names is refused by its name, also where a
+calculated default or the release of a list (`operator drop`) calls it.  Designate it too.
+
+**A load in a sandbox needs the grants of the defaults and `upgrade` routines it runs.**  A sandboxed
+function that calls `store_load` is judged as if it called them itself: where a type in the store has
+`at: integer = now()`, its profile needs `time#read` beside `fs#read`.  A default that is constant or only
+computes needs nothing more.  The refusal names the grant.
 
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
@@ -1014,6 +1031,10 @@ one arm and builds it from a template in a later one no longer stops with "a sto
 `operator drop` made in an arm was let go without its `drop` (#3213), a closure in an arm that kept an
 element of an outer list left a copy behind (#3214), and two arms that each had a text of the same name
 could end the program on the interpreter (#3215).
+
+**Two arms of a `parallel { }` block may each give one name a closure in a loop.**  Since the daily
+builds of 28 December such a program ended with "a store was freed twice" (#3336).  And arms that kept many elements
+of one outer collection in closures ended a compiled program with a crash (#3337).
 
 **Two arms of a `parallel { }` block may walk one `hash` at the same time.**  A compiled program crashed
 when two of them did (#3230).

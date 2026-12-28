@@ -68,6 +68,32 @@ fn test_a_budget_counts_the_bytes_of_an_element() {
   assert(s.code == 0, "just within: {s.out}");
 }
 
+// `@FR-Cap-Deny`: a function of the program that is not designated is refused by its name, with and
+// without a list of the program's own struct beside it; a gated call is refused in both.
+fn test_an_undesignated_function_is_refused_beside_a_list_of_a_struct() {
+  item = "struct Item {{ x: integer, y: integer = 3 }}\n";
+  for types in ["", item, "{item}struct Bag {{ items: vector<Item> }}\n"] {
+    s = checked("\"fn:f\"", "", "{types}fn stamp(n: integer) -> integer {{ n + now() }}\nfn f() -> integer {{ stamp(1) }}\n");
+    assert(s.code != 0 && s.out.contains("sandboxed `f` reaches `stamp`, a helper in its OWN library"), "{types}: {s.out}");
+    s = checked("\"fn:f\"", "", "{types}fn f() -> integer {{ now() }}\n");
+    assert(s.code != 0 && s.out.contains("sandboxed `f` reaches `now`, which needs capability `time#read`"), "{types}: {s.out}");
+  }
+}
+
+// `@FR-Cap-Safe`: a load needs the grants of the defaults it runs, and one that computes needs none.
+fn test_a_load_needs_the_grants_of_the_defaults_it_runs() {
+  load = "struct Q {{ ts: vector<T> }}\nstruct N {{ k: integer }}\nstruct R {{ q: Q, n: N }}\nfn f(r: R) -> boolean {{ store_load(r, \"w.store\") }}\nfn g(n: N) -> boolean {{ store_load(n, \"w.store\") }}\n";
+  clock = "struct T {{ a: integer, at: integer = now() }}\n";
+  for f in ["f", "g"] {
+    s = checked_with("\"fs#read\"", "\"fn:{f}\"", "", "{clock}{load}");
+    assert(s.code != 0 && s.out.contains("sandboxed `{f}` reaches `now`, which needs capability `time#read`"), "{f}: {s.out}");
+    s = checked_with("\"fs#read\", \"time#read\"", "\"fn:{f}\"", "", "{clock}{load}");
+    assert(s.code == 0, "{f}, granted: {s.out}");
+  }
+  s = checked_with("\"fs#read\"", "\"fn:f\"", "", "struct Z {{ z: integer = now() }}\nstruct T {{ a: integer, at: integer = $.a * 2 }}\n{load}");
+  assert(s.code == 0, "a default that computes: {s.out}");
+}
+
 fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
   s = checked("\"fn:f\"", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
   assert(s.code == 1 && s.out.contains("Rejected: 1 admission violation(s):") && !s.out.contains("RAN"), s.out);
