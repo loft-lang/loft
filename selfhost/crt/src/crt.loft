@@ -3548,3 +3548,40 @@ pub fn text_tl_reset() {
 pub fn text_tl_summary() {
   c_text_tl_summary();
 }
+
+fn c_op_census_arm(on: integer);
+#c "loft_crt_op_census_arm" "void(int64_t)"
+
+fn c_op_moved_total() -> integer;
+#c "loft_crt_op_moved_total" "int64_t()"
+
+fn c_op_moved_take(out: vector<integer>);
+#c "loft_crt_op_moved_take" "void(int64_t*, int64_t)"
+
+fn c_net_profile_report();
+#c "loft_crt_net_profile_report" "void()"
+
+fn c_net_profile_record(site: text, slen: integer, dur_us: integer, outcome: integer, budget_us: integer, bytes: integer);
+#c "loft_crt_net_profile_record" "void(const char*, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+pub fn op_census_arm(on: boolean) {
+  c_op_census_arm(if on { 1 } else { 0 });
+}
+
+pub fn op_moved_total() -> integer {
+  c_op_moved_total()
+}
+
+pub fn op_moved_take() -> vector<integer> {
+  out = [0, 0, 0];
+  c_op_moved_take(out);
+  out
+}
+
+pub fn net_profile_report() {
+  c_net_profile_report();
+}
+
+pub fn net_profile_record(site: text, dur_us: integer, outcome: integer, budget_us: integer, bytes: integer) {
+  c_net_profile_record(site, site.size(), dur_us, outcome, budget_us, bytes);
+}

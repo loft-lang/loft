@@ -575,7 +575,22 @@ impl Run<'_> {
                 Some(out)
             }
             Value::Return(val) => {
-                let (mut s, value) = self.eval(val, st)?;
+                let (mut s, mut value) = self.eval(val, st)?;
+                let answered = match val.unspan() {
+                    Value::Var(x) => self.fn_members_answered(&s, *x),
+                    _ => Vec::new(),
+                };
+                if !answered.is_empty() {
+                    value = Val::null();
+                    for (_, is_fn, member) in &answered {
+                        if *is_fn {
+                            value.pts.extend(member.pts.iter().copied());
+                            value.corr.extend(member.corr.iter().copied());
+                        }
+                        self.tuple_handed
+                            .extend(Self::stores_of(&member.pts).iter().map(|k| k.site));
+                    }
+                }
                 let named = match val.unspan() {
                     Value::Var(x) => Some(*x),
                     _ => None,
@@ -589,8 +604,21 @@ impl Run<'_> {
                     Value::Var(x) => Some(*x),
                     _ => None,
                 };
-                self.returned_after_drop(&s, &value, x);
+                if answered.is_empty() {
+                    self.returned_after_drop(&s, &value, x);
+                }
+                for (k, is_fn, member) in &answered {
+                    if *is_fn {
+                        let named = self.answer_source.get(k).copied().unwrap_or(*k);
+                        self.returned_after_drop(&s, member, Some(named));
+                    }
+                }
                 self.leaving(&s, &value, x);
+                for (k, _, member) in &answered {
+                    Self::hand_on_var(&mut s, Some(*k), member);
+                    // The local the member was written from leaves with it.
+                    Self::hand_on_var(&mut s, self.answer_source.get(k).copied(), member);
+                }
                 Self::hand_on_var(&mut s, x, &value);
                 self.exit(&mut s, "a return");
                 None
@@ -1265,9 +1293,13 @@ impl Run<'_> {
             self.seq(prefix, st)?.0
         };
         let (mut s, vals) = self.tuple_elems(xs, st)?;
+        let answer = self.var_label(x).starts_with("__ret_");
         for (i, value) in vals.iter().enumerate() {
             let k = member_key(x, i as u16).expect("checked by the caller");
             self.bind(&mut s, k, value);
+            if answer && let Value::Var(w) = xs[i].unspan() {
+                self.answer_source.insert(k, *w);
+            }
         }
         self.shapes_tuple_members(&mut s, x, xs);
         self.shapes_args_done(&mut s, xs);
@@ -2622,6 +2654,26 @@ impl Run<'_> {
         t < vars.count()
             && matches!(vars.tp(t).base(), crate::data::Type::Tuple(elems)
                 if elems.get(i as usize).is_some_and(|e| matches!(e.base(), crate::data::Type::Function(..))))
+    }
+
+    /// `@FR-L-CapOwn` — each member of tuple local `t` where a return answers the tuple: its
+    /// key, whether it is a function, and what it names: the closure records go to the caller, each
+    /// with what it captured, as those of a tuple literal answered in place do
+    /// (`{ __ret_1 = (fn…, 1); <releases>; return __ret_1 }`).  Empty for any other local, and
+    /// for a tuple no member of which is a function.
+    fn fn_members_answered(&self, st: &State, t: u16) -> Vec<(u16, bool, Val)> {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TUPLE_FN_FRESH").is_some()) {
+            return Vec::new();
+        }
+        let members: Vec<(u16, bool, Val)> = Self::members(st, t)
+            .into_iter()
+            .map(|(k, _)| (k, self.member_is_fn(t, k & 15), Self::read(st, k)))
+            .collect();
+        if members.iter().any(|(_, is_fn, _)| *is_fn) {
+            members
+        } else {
+            Vec::new()
+        }
     }
 
     /// Is the tuple member expression `x` a fn-ref: a fn local, a lambda's build, or a call

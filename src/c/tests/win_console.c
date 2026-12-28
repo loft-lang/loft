@@ -333,6 +333,18 @@ static void test_mock_win32_console_session(void) {
     CHECK(mock_win.ctrl_handler(CTRL_CLOSE_EVENT) == FALSE, "other events not swallowed");
     loft_win_watch_interrupt(0);
     CHECK(mock_win.ctrl_handler == 0, "handler removed on disarm");
+
+    /* 5. Profile console Ctrl-C / Ctrl-Break one-shot flush handler (`SA_RESETHAND` twin). */
+    volatile int asked = 0;
+    loft_win_profile_signals(&asked);
+    CHECK(mock_win.ctrl_handler != 0 && asked == 0, "profile handler armed");
+    CHECK(mock_win.ctrl_handler(CTRL_C_EVENT) == TRUE && asked == 130, "CTRL_C_EVENT -> 130");
+    CHECK(mock_win.ctrl_handler == 0, "profile handler auto-unregistered after first event");
+    asked = 0;
+    loft_win_profile_signals(&asked);
+    CHECK(mock_win.ctrl_handler != 0, "profile handler re-armed");
+    CHECK(mock_win.ctrl_handler(CTRL_BREAK_EVENT) == TRUE && asked == 143 && mock_win.ctrl_handler == 0,
+          "CTRL_BREAK_EVENT -> 143 and auto-unregistered");
 }
 #else
 static void test_live_win32_smoke(void) {

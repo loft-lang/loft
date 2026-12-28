@@ -18,7 +18,7 @@ use lil_session;
 use lil_test_run;
 
 fn beside_home(name: text) -> text {
-  home = env_variable("HOME") ?? env_variable("USERPROFILE") ?? "";
+  home = (env_variable("HOME") ?? env_variable("USERPROFILE") ?? "").replace("\\", "/");
   if home == "" { "" } else { "{home}/{name}" }
 }
 
