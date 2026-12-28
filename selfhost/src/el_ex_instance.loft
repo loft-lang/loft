@@ -149,7 +149,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   }
   record = match bound { TyReference { n } => (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE) && el_types::type_var(e, bound) < 0 && !el::def(e, n).name.starts_with("__"), _ => false };
   // A nullable binding is carried for a plain scalar (`integer?`), text, record, or enum.
-  nullable_ok = match bound { TyOptional { inner } => el_ex_generic::scalar_type(inner) || inner is TyText || struct_ref(e, inner) >= 0 || el_types::struct_enum_def(inner) >= 0 || match inner { TyEnum { n: _, is_ref: _ } => true, _ => false }, _ => false };
+  nullable_ok = match bound { TyOptional { inner } => el_ex_generic::scalar_type(inner) || inner is TyText || struct_ref(e, inner) >= 0 || el_types::struct_enum_def(inner) >= 0 || match inner { TyEnum { n: _, is_ref: _ } => true, TyVector { inner: _ } => true, TyTuple { elems: _ } => true, _ => false }, _ => false };
   // A plain enum is a byte, a scalar like any other; a struct enum is the record its variants
   // share, bound as a record is.
   plain_enum = match bound { TyEnum { n: _, is_ref } => !is_ref, _ => false };
@@ -839,6 +839,22 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     c = v;
     c.type_def = [t];
     f.variables += [c];
+  }
+  // A value no variable holds has a row too: what a call answers (`"{two(x)}"`), and the inner
+  // lists of a nested one (`"{vv[0]}"`).
+  if rows_known {
+    unnamed: vector<ir::TypeT> = [];
+    unnamed_types(e, tmpl.code[0] ?? ir::NdNull, h, unnamed);
+    for uv in tv.variables {
+      vector_parts(e, uv.type_def[0] ?? ir::TyVoid, h, unnamed);
+    }
+    for ut in unnamed {
+      ur = el_schema::content_type(e, ut);
+      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_types::close_open(e, el_ex_generic::substitute_var(ut, h, bound), vbinds)));
+      if ur >= 0 && uf >= 0 && ur != el::NO_TYPE && uf != el::NO_TYPE && ur != uf && !wrap_rows.contains(ur) {
+        wrap_rows += [ur, uf];
+      }
+    }
   }
   if has_fn_var && closing && !e.first_pass {
     _ = el_schema::int_store(e, 0, false);
@@ -1595,6 +1611,44 @@ fn monomorph_default(e: el::El, vars: el_vars::Vars, b: ir::TypeT) -> ir::Node {
     },
     TyTuple { elems } => ir::NdTuple { items: [for m in elems { monomorph_default(e, vars, m) }] },
     _ => el_ex_object::to_default(e, b)
+  }
+}
+
+// The vector types over `h` in `t`, itself included, without the borrows no row says.
+fn vector_parts(e: el::El, t: ir::TypeT, h: integer, out: &vector<ir::TypeT>) {
+  match t {
+    TyVector { inner } => {
+      whole = el_types::without_deps(t);
+      if el_ex_substitute::type_mentions(whole, h) && len([for o in out if el_types::is_equal(e, o, whole) { 1 }]) == 0 {
+        out += [whole];
+      }
+      vector_parts(e, inner, h, out);
+    },
+    TyOptional { inner } => { vector_parts(e, inner, h, out); },
+    TyRefVar { inner } => { vector_parts(e, inner, h, out); },
+    TyTuple { elems } => {
+      for m in elems {
+        vector_parts(e, m, h, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// `vector_parts` of what every call and block in `n` answers.
+fn unnamed_types(e: el::El, n: ir::Node, h: integer, out: &vector<ir::TypeT>) {
+  match n {
+    NdCall { def_nr } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        vector_parts(e, el::def(e, def_nr).returned[0] ?? ir::TyVoid, h, out);
+      }
+    },
+    NdBlock { block } => { vector_parts(e, block[0]!.result[0] ?? ir::TyVoid, h, out); },
+    NdLoop { block } => { vector_parts(e, block[0]!.result[0] ?? ir::TyVoid, h, out); },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    unnamed_types(e, c, h, out);
   }
 }
 

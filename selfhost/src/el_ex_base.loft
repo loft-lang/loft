@@ -1655,7 +1655,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if (bl.name == "tuple_unbox" || bl.name == "tuple_tmp") && len(bl.operators) > 0 {
         return match el_ir::unspan(bl.operators[0]!) { NdSet { inner } => place_root(e, inner), _ => -1 };
       }
-      if bl.name == "tvtupleread" && len(bl.operators) == 1 {
+      if (bl.name == "tvtupleread" || bl.name == "tvelemread") && len(bl.operators) == 1 {
         return place_root(e, bl.operators[0]!);
       }
       -1

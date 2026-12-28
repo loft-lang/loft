@@ -177,7 +177,10 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       primitive = !(cb0 is TyReference) && !(cb0 is TyVector) && !(cb0 is TyTuple) && el_types::struct_enum_def(cb0) < 0;
       if (primitive || tagged) && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
         // (The substitution read the element as the bound value: the write names the element.)
-        dst = el_ir::unspan(a2[1]!);
+        dst = match el_ir::unspan(a2[1]!) {
+          NdBlock { block: dsb } => if (dsb[0].name == "tvelemread" || dsb[0].name == "tvtupleread") && len(dsb[0].operators) == 1 { el_ir::unspan(dsb[0].operators[0]!) } else { el_ir::unspan(a2[1]!) },
+          _ => el_ir::unspan(a2[1]!)
+        };
         elem = match dst {
           NdCall { def_nr: _, args: da } => {
             if element_read(e, dst) { dst } else if len(da) > 0 && element_read(e, da[0]!) { el_ir::unspan(da[0]!) } else { ir::NdNull }
