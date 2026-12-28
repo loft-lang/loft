@@ -2106,6 +2106,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
 // calls, the first is renamed (`Rename`) and the others stay work refs of their own: the buffer
 // is bound by then, and the tail reads it (`SkipJoinArm`).
 pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: ir::Node) -> integer {
+  // (An arm that leaves the function on every path hands the join nothing, `@FR-C-Never`: it
+  // stands aside as a `null` arm does.)
+  if diverges(n) {
+    return -2;
+  }
   match n {
     NdSpan { pos: _, inner } => arms_rename_candidate(e, vars, code, inner),
     NdIf { cond: _, t, f } => {

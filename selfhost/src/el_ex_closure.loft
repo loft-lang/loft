@@ -634,7 +634,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if e.first_pass {
             el_cell::box_in(e, e.context, c);
           }
-          caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
+          // (A function local the lambda writes is held by what it was assigned as well,
+          // `@FR-F-Default-Held`: a call that leaves an argument out is told so.)
+          caps += [el::Capture { name: c, tp: el_types::without_deps(ct), made: if el_types::base(ct) is TyFunction { el_held_defaults::held_functions(e, vars, cv, c) } else { [] } }];
           continue;
         }
         heap = record_type(e, ct) || el_convert::struct_enum(el_types::base(ct)) || el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct));
