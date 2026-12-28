@@ -1829,9 +1829,11 @@ fn copied_in_row(e: el::El, result: ir::TypeT) {
   }
 }
 
+// Does a bind of `name` under `n` leave it viewing a part of something else: its first one read
+// off a projection, or any later one read off a part of a part?
 fn syn_bound_from_projection(e: el::El, n: integer, name: text) -> boolean {
   av = el_retpromo::first_bind(e, n, name);
-  av >= 0 && syn_is_projection(e, av)
+  (av >= 0 && syn_is_projection(e, av)) || el_retpromo::bound_deeper(e, n, name)
 }
 
 fn count_syn_assigns(e: el::El, n: integer, name: text) -> integer {

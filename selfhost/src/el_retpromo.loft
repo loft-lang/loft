@@ -1585,7 +1585,7 @@ fn syn_defined_by_projection(e: el::El, vars: el_vars::Vars, n: integer, name: t
 // Is the local `name` bound anywhere under `n` to a part of a part (`w = make().a.xs`,
 // `w = make().rows[0]!.xs`)?  Its holder is itself read in place, so the bind stays a view of it
 // wherever it stands.
-fn bound_deeper(e: el::El, n: integer, name: text) -> boolean {
+pub fn bound_deeper(e: el::El, n: integer, name: text) -> boolean {
   if n < 0 || e.p.nodes[n] is SLambda {
     return false;
   }
