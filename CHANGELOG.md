@@ -1015,6 +1015,10 @@ stopped the compiler. Each is an error now that names the type (loft#3187).
 server had answered or not, so a store loaded by its URL was refused as having no layout sidecar beside
 it. Rebuild a page that loads one (loft#3191).
 
+**A `--html` page runs in a browser without WebGL.** A program that opened no window stopped at its first frame there
+(`Cannot read properties of null`), and one that asked for a window stopped at the question. The frame is yielded, and
+the window is answered `false`. Rebuild the page to get this (loft#3191).
+
 **A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
 the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
 Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not

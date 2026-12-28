@@ -449,7 +449,7 @@ function buildLoftImports(canvas, output, getMem, asyncCtrl) {
       },
       gg_js_size(which) { return which === 0 ? canvas.width : canvas.height; },
       gg_present() {
-        gl.flush();
+        if (gl) gl.flush();
         if (asyncCtrl && asyncCtrl.ac) asyncCtrl.ac.suspend();
       },
       gg_js_event(outPtr, textPtr, cap) {
@@ -754,6 +754,7 @@ function buildLoftImports(canvas, output, getMem, asyncCtrl) {
     }),
     loft_gl: coerceArgs({
       loft_gl_create_window(w, h, tp, tl) {
+        if (!gl) return 0; // no WebGL: no window, as on a desktop without a display
         dpr = window.devicePixelRatio || 1;
         canvas.width = toDevice(w); canvas.height = toDevice(h);
         // ⚠ THE CSS SIZE IS MANDATORY, not cosmetic.  Without it the canvas lays
@@ -769,7 +770,9 @@ function buildLoftImports(canvas, output, getMem, asyncCtrl) {
       },
       loft_gl_poll_events() { return shouldClose ? 0 : 1; },
       loft_gl_swap_buffers() {
-        gl.flush();
+        // A program may yield frames without a window, and a browser may have no WebGL
+        // (loft#3191): the frame is yielded either way.
+        if (gl) gl.flush();
         // Trigger asyncify suspension so the browser can render this frame.
         if (asyncCtrl && asyncCtrl.ac) asyncCtrl.ac.suspend();
       },
