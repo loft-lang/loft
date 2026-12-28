@@ -3402,7 +3402,7 @@ fn peel_tail_call(n0: ir::Node) -> ir::Node {
 
 // The hidden buffer of a tail call (through blocks and returns) answering a dense vector, one of
 // whose visible record, vector or struct-enum arguments is no plain variable; else -1.
-fn temp_subject_any(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+pub fn temp_subject_any(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   hr = hidden_ref_args(e, vars, peel_tail_call(n));
   if len(hr) == 0 {
     return -1;
@@ -3508,6 +3508,12 @@ fn call_tail_handed(e: el::El, vars: el_vars::Vars, tail: ir::Node, rb: integer,
   }
   own_ref = match tail { NdCall { args } => el_ex_base::hidden_ref_arg(vars, args), _ => -1 };
   views = match tail { NdCall { def_nr } => own::returns_borrowed_view(el::def(e, def_nr)), _ => true };
+  // (Handed a temporary it may answer a view of, the call keeps its buffer: the result names `rb`
+  // from the first pass on, and the answer is copied in.)
+  if e.first_pass && temp_subject_any(e, vars, tail) >= 0 {
+    el_ex_base::name_buffer_ahead(e);
+    return tail;
+  }
   if e.first_pass {
     if own_ref >= 0 && !views && !vars.vars[own_ref]!.argument && !el_expressions::buffer_bound(e) {
       // (`rename_onto` takes `Bind` where the callee's body is unread: the result names the buffer.)
@@ -3516,6 +3522,10 @@ fn call_tail_handed(e: el::El, vars: el_vars::Vars, tail: ir::Node, rb: integer,
       e.owed_buffer += [e.context];
     }
     return tail;
+  }
+  lent = el_ex_deliver_exit::lent_call_delivery(e, vars, tail, rb, el::def(e, e.context).returned[0] ?? ir::TyVoid);
+  if lent != null {
+    return lent;
   }
   if own_ref < 0 || vars.vars[own_ref]!.argument || views || el_ir::reads_var(tail, rb) {
     return null;

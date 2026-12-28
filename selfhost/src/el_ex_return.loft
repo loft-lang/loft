@@ -289,12 +289,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       if e.first_pass {
         // (`RetPromotion::Bind`: the result borrows the buffer from here on, so no later exit
         // renames it.)
-        pba = attr_nr(el::def(e, e.context), "__retbuf");
-        if pba >= 0 {
-          borrow_attrs(e, [pba]);
-        } else if !e.owed_buffer.contains(e.context) {
-          e.owed_buffer += [e.context];
-        }
+        el_ex_base::name_buffer_ahead(e);
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       obuf = vector_buffer(e, vars);
@@ -308,6 +303,10 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           e.b.data.definitions[e.context].returned = [el_types::with_deps(oret, el_types::deps(oret) + [oba])];
         }
         ocall = el_ir::unspan(v.code);
+        olent = if result is TyOptional { el_ex_deliver_exit::lent_call_delivery(e, vars, ocall, obuf, result) } else { null };
+        if olent != null {
+          return ex(ir::NdReturn { inner: olent! }, ir::TyNever);
+        }
         oref = match ocall { NdCall { args: oca } => match el_ir::unspan(oca[-1] ?? ir::NdNull) { NdVar { n: orv } => orv, _ => -1 }, _ => -1 };
         if oref >= 0 && (oref == obuf || !el_ir::reads_var(ocall, obuf)) {
           if oref != obuf {

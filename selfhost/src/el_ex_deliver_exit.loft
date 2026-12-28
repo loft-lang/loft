@@ -1071,3 +1071,28 @@ pub fn param_proj_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Nod
   }
   r
 }
+
+// A call answering a vector, handed a temporary at a parameter it may answer a view of
+// (`led(numbers(n))`), from a `vector<T>?` function (`tail_call_filling`, `@FR-F-Ret`): the call keeps
+// the buffer of its own, and its answer is bound to a `__vtail` and copied into `rb` where present,
+// that buffer freed there.  Null for any other call.
+pub fn lent_call_delivery(e: el::El, vars: el_vars::Vars, call: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  lent = el_ex_deliver::temp_subject_any(e, vars, call);
+  lelem = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
+  lrow = el_ex_vector::append_row(e, lelem);
+  if lent < 0 || lent == rb || rb < 0 || lrow < 0 {
+    return null;
+  }
+  el_trace::retpromo(e, vars, lent, "Bind");
+  ltmp = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: lelem, dep: [lent] });
+  el_vars::set_defined(vars, ltmp);
+  lv = ir::NdVar { n: ltmp };
+  lb = ir::NdVar { n: rb };
+  copied = ir::NdInsert { items: [
+    el::cl(e, "OpClearVector", [lb]),
+    el::cl(e, "OpAppendVector", [lb, lv, ir::NdInt { n: lrow }]),
+    el::cl(e, "OpFreeRef", [ir::NdVar { n: lent }]),
+    lb
+  ] };
+  ir::NdInsert { items: [el_ir::v_set(ltmp, call), el_ir::v_if(el::cl(e, "OpVectorIsNull", [lv]), el::cl(e, "OpNullRefSentinel", []), copied)] }
+}
