@@ -523,6 +523,9 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     }
     x = rx!;
   }
+  // (A struct enum's `E?` slot likewise, before the default is read: a holder it names is minted
+  // first.)
+  x.code = el_ex_into::enum_slot_read(e, x.code, x.tp, vars);
   if e.p.nodes[r] is SJump {
     // (A struct-enum local read first into a bind's destination borrows nothing either, as a
     // plain struct's above.)
@@ -919,6 +922,15 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   root = place_root(e, ux);
   slot = ir::NdNull;
   dbref_slot = false;
+  // (A subject `coalesce` has read through its slot is held as it is, a view of what it borrows.)
+  was_read = match ux {
+    NdIf { t: rt0, f: rf } => calls(e, el_ir::unspan(rt0), "OpNullRefSentinel") && ((el_ir::unspan(rf) is NdVar) || calls(e, el_ir::unspan(rf), "OpGetField")),
+    NdBlock { block: rb0 } => rb0[0]!.name == "enum_slot_read_named",
+    _ => false
+  };
+  if was_read && root < 0 {
+    root = el_types::deps(x.tp)[0] ?? -1;
+  }
   off = ir::NdInt { n: 0 };
   kt = ir::NdInt { n: if en >= 0 { el::def(e, en).known_type } else { 0 } };
   match ux {
@@ -938,7 +950,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     },
     _ => {}
   }
-  if root >= 0 && !(slot is NdNull) {
+  if root >= 0 && (was_read || !(slot is NdNull)) {
     pt = el_types::with_deps(el_types::without_deps(lhs), [root]);
     ph = el_vars::create_unique(vars, "_ncc", pt);
     view_holder(vars, ph);
@@ -955,7 +967,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // The tag test and the read both name the slot, so a slot whose index runs code
     // (`v[step(c)] ?? d`) is computed once into a view of the root first (`@FR-E-Once`, P5-D6).
     spre: vector<ir::Node> = [];
-    if !dbref_slot && (x.tp is TyOptional || computed_index_below(e, slot)) && !el_ex_name::repeatable_place(e, el_ir::unspan(slot)) {
+    if !was_read && !dbref_slot && (x.tp is TyOptional || computed_index_below(e, slot)) && !el_ex_name::repeatable_place(e, el_ir::unspan(slot)) {
       sw = el_vars::work_ref(vars, pt);
       el_vars::set_skip_free(vars, sw, "enum_slot_once");
       el_vars::mark_inline(vars, sw, "enum_slot_once");
@@ -966,7 +978,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // (An element reached through a computed index anywhere on the way — `ds[k].returned[0]` —
     // is in flight, `τ?`, whatever the read's own type kept.)
     // (The element's own index is the nullable twin's: `v[i]?` reads `OpGetVectorNullable`.)
-    read = if dbref_slot {
+    read = if dbref_slot || was_read {
       ux
     } else if x.tp is TyOptional || computed_index_below(e, slot) {
       el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [slot, off]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), plain)

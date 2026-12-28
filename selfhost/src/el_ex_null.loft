@@ -1563,7 +1563,9 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       sdv = el_default::default_variant(e, sen);
       first = if sdv < 0 { -1 } else { el::variant_of(e, sen, el::def(e, sen).attributes[sdv]!.name) };
       if first >= 0 {
-        return el_ex_binary::enum_coalesce(e, vars, x, el_ex_name::unit_variant(e, vars, sen, first));
+        // (The slot is read before its default, which numbers after a holder the read names.)
+        sx = ex(el_ex_into::enum_slot_read(e, x.code, x.tp, vars), x.tp);
+        return el_ex_binary::enum_coalesce(e, vars, sx, el_ex_name::unit_variant(e, vars, sen, first));
       }
     }
     if b is TyTuple {
