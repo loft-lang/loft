@@ -47,6 +47,14 @@ pub fn open_identity(e: el::El, t: ir::TypeT) -> text {
       }
       "__tuple<{join(parts, ",")}>"
     },
+    TyOptional { inner } => {
+      sp = open_identity(e, inner);
+      if sp == "" { "" } else { "{sp}?" }
+    },
+    TyVector { inner } => {
+      sp = if el_types::is_unknown(inner) { "" } else { open_identity(e, inner) };
+      if sp == "" { "" } else { "vector<{sp}>" }
+    },
     _ => identity(e, t)
   }
 }

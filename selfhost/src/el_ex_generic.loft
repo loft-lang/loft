@@ -67,8 +67,10 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
       fb = el_ex_generic::Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
       el_types::open_instance_bindings(e, d, fb.vars, fb.types);
       tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
-      for bt in fb.types {
-        gt = el_ex_substitute::substitute(gt, fb.vars[bt#index] ?? -1, bt);
+      if !bound_over_holders(e, fb.vars, fb.types) {
+        for bt in fb.types {
+          gt = el_ex_substitute::substitute(gt, fb.vars[bt#index] ?? -1, bt);
+        }
       }
       gt = el_types::close_open(e, gt, tbinds);
     }
@@ -197,6 +199,21 @@ fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
   e.refused = e.refused[..refused];
   pe = el_types::variant_parent(e, t);
   if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else if t is TyNull || t is TyVoid || t is TyNever { ir::TyUnknown { n: 0 } } else { t }
+}
+
+// Does a bound type name one of the variables it is bound beside?  Two templates that spell a
+// variable alike share its placeholder, so a call inside one binds `T` to `vector<T>`: such
+// bindings are applied in ONE pass (`close_open`), or the `T` a binding brought in is replaced
+// again.
+pub fn bound_over_holders(e: el::El, hs: vector<integer>, bounds: vector<ir::TypeT>) -> boolean {
+  for b in bounds {
+    for h in hs {
+      if el_types::type_mentions(e, b, h) {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 pub fn over_foreign_type_var(e: el::El, t: ir::TypeT) -> boolean {
@@ -1051,10 +1068,13 @@ pub fn collapse_parametric_tuple_member_copies(e: el::El, f: &ir::Function, code
 
 pub fn substitute_many(e: el::El, tp: ir::TypeT, hs: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
   cur = tp;
+  apart = !bound_over_holders(e, hs, bounds);
   vbinds: vector<el_types::TypeBinding> = [];
   for h in hs {
     b = bounds[h#index] ?? ir::TyVoid;
-    cur = substitute_var(cur, h, b);
+    if apart {
+      cur = substitute_var(cur, h, b);
+    }
     vbinds += [el_types::TypeBinding { holder: h, bound: b }];
   }
   el_types::close_open(e, cur, vbinds)
