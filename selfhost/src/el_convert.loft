@@ -984,6 +984,43 @@ pub fn narrow_tuple_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: i
   }
 }
 
+// `narrow_tuple_members` asked of a tuple the conversion has already typed as its slot: a `null`
+// member is that member's own null by then (`OpConvIntFromNull`), a value like any other to
+// `guard_declared_range`, which finds no constant in it.  The store of a local and of a vector's
+// element ask it so; an argument, a return and a field are converted once.
+pub fn guard_null_members(e: el::El, code: ir::Node, slots: vector<ir::TypeT>) -> ir::Node {
+  if e.first_pass {
+    return code;
+  }
+  match code {
+    NdSpan { pos: sp, inner: si } => ir::NdSpan { pos: sp, inner: guard_null_members(e, si, slots) },
+    NdTuple { items } => {
+      if len(items) != len(slots) {
+        return code;
+      }
+      out: vector<ir::Node> = [];
+      for m in items {
+        slot = slots[m#index]!;
+        out += [match el_types::base(slot) {
+          TyTuple { elems: sub } => guard_null_members(e, m, sub),
+          _ => if slot is TyOptional && calls_op(e, m, "OpConvIntFromNull") { guard_range(e, m, slot, slot, true) } else { m }
+        }];
+      }
+      ir::NdTuple { items: out }
+    },
+    NdIf { cond: ic, t: it, f: iff } => ir::NdIf { cond: ic, t: guard_null_members(e, it, slots), f: guard_null_members(e, iff, slots) },
+    NdBlock { block: bl } => {
+      if bl[0].name == "ncc" || len(bl[0].operators) == 0 {
+        return code;
+      }
+      b0 = bl[0];
+      b0.operators[len(b0.operators) - 1] = guard_null_members(e, b0.operators[len(b0.operators) - 1]!, slots);
+      ir::NdBlock { block: [b0] }
+    },
+    _ => code
+  }
+}
+
 // `Parser::narrow_tuple_members` (`@FR-N-Reserve`, `@FR-I-Narrow`): a tuple literal stored into a
 // declared tuple is stored member by member, and each NULLABLE narrow member is a slot of its
 // own — the checked narrowing where the member narrows, else the slot's declared-range guard
@@ -1006,7 +1043,7 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
         value = values[m#index]!;
         nm = m;
         if slot is TyOptional {
-          cn = implicit_checked_narrow(e, vars, m, value, slot);
+          cn = if null_source(e, m) { null } else { implicit_checked_narrow(e, vars, m, value, slot) };
           if cn != null {
             nm = cn!;
           } else if !(el_types::base(value) is TyNull) && !null_source(e, m) {

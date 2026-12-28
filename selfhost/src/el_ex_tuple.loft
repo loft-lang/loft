@@ -3071,7 +3071,7 @@ fn first_member_offset(e: el::El, elems: vector<ir::TypeT>) -> integer {
   }
 }
 
-pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple_reads: vector<ir::Node>, rhs: integer) -> Ex {
+pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple_reads: vector<ir::Node>, rhs: integer, element: boolean = false) -> Ex {
   tx = el_ex_assign::expression(e, vars, rhs);
   r0 = peel_leaf_tuple_lhs(e, tuple_reads[0]!);
   first = match r0 { NdCall { args: fa } => fa, _ => [] };
@@ -3094,7 +3094,8 @@ pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple
       e.nstore_what = prev_w;
       e.at = prev_at;
       if td_conv != null {
-        tx = ex(td_conv!, el_ex_closure::tuple_declared_type(tx, want));
+        // (An element's store asks its declared slot again; a field's does not.)
+        tx = ex(if element { el_convert::guard_null_members(e, td_conv!, want) } else { td_conv! }, el_ex_closure::tuple_declared_type(tx, want));
       }
     }
   }

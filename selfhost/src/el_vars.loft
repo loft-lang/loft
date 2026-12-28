@@ -102,7 +102,7 @@ pub struct LoopCounter {
 pub struct BoundAt {
   pub nr: integer,
   pub block: integer,
-  // The loop the binding was made in (its loop variable on this pass), -1 outside every loop.
+  // The loop the binding was made in (its ordinal on this pass), -1 outside every loop.
   pub in_loop: integer,
   // (The loop it was first bound in: `Variable::created_in_loop` for the per-loop split.)
   pub first_loop: integer = -1,
@@ -125,8 +125,7 @@ pub struct CapSlot {
 // when it began (an open entry), or `lv` its loop variable once it closed.
 pub struct LoopOrd {
   pub ord: integer,
-  pub depth: integer,
-  pub lv: integer
+  pub depth: integer
 }
 
 pub struct LoopSpelling {
@@ -363,8 +362,11 @@ pub struct Vars {
   pub loop_made: vector<integer>,
   // `Function::start_loop`'s count on this pass: the loops begun so far.
   pub loops_started: integer = 0,
-  // The ordinals of the loops begun and not closed, and of each closed `for` by its variable.
+  // The ordinals of the loops begun and not closed.
   pub ord_stack: vector<LoopOrd>,
+  // The ordinals of the loops whose body is being read, outermost first: every `for` and `while`
+  // (`Function::current_loop` through `loop_ord_of`).
+  pub loop_ords: vector<integer> = [],
   // The open loops, each by an id no other loop of this body has (`open_loops`): one per
   // `active_loops` entry, given when something inside it first asks, and one per open `while`.
   pub reach_ids: vector<integer> = [],
@@ -372,9 +374,8 @@ pub struct Vars {
   pub reach_seq: integer = 0,
   // The ended binding the bind being read may split from per loop (loft#1145), or -1.
   pub loop_split_old: integer = -1,
-  // …and the loop that binding was made in (its loop variable), read before this bind records it.
+  // …and the ordinal of the loop that binding was made in, read before this bind records it.
   pub loop_split_was: integer = -1,
-  pub lv_ords: vector<LoopOrd>,
   // `ended_spelling`: per open loop, the spelling to give back to its ended binding.
   pub loop_spellings: vector<LoopSpelling>,
   // The subject node of a tuple member an assignment writes (`v[i].1 += 5`): its element is
@@ -554,6 +555,9 @@ pub struct Vars {
   pub exit_value: integer = -1,
   // The place a comprehension pushes into where it fills a FIELD (one node), else empty.
   pub comp_place: vector<ir::Node> = [],
+  // The comprehension read next is built in a buffer of its own because it reads the place it is
+  // assigned to (`comprehension_needs_own_buffer`).
+  pub comp_own: boolean = false,
   // A keyed write's collection root while its value is read (-1 outside one), and the field
   // values staged ahead of the value's record because they read that collection.
   // A record literal being written into a place (one node), and what it stages ahead of its
@@ -611,6 +615,9 @@ pub struct Vars {
   // (`set_amp_link`'s place) — the field's syntax, by local.
   // The empty `[]` tail of a vector body with early returns, built into a store of its own.
   pub empty_tail: integer = -1,
+  // `literal_exits_into_buffer` built the arms of the branch tail into the return buffer, their
+  // reads still to be staged (`stage_exits`).
+  pub tail_arms_built: boolean = false,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the
@@ -1964,6 +1971,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.site = -1;
   v.mint_site = -1;
   v.active_loops = [];
+  v.loop_ords = [];
   v.reach_ids = [];
   v.while_ids = [];
   v.reach_seq = 0;
@@ -2746,6 +2754,7 @@ pub fn is_unknown(t: ir::TypeT) -> boolean {
 // A loop over `lv` opens (`Function::start_loop`).
 pub fn push_loop(v: Vars, lv: integer) {
   v.active_loops += [lv];
+  v.loop_ords += [begun_ord(v)];
   v.loop_writes += [set_writes_aside(v)];
 }
 
@@ -2763,6 +2772,7 @@ pub fn loop_len_bound(v: Vars, lv: integer) -> text {
 pub fn pop_loop(v: Vars) -> integer {
   lv = v.active_loops[-1] ?? -1;
   v.active_loops = v.active_loops[..-1];
+  v.loop_ords = v.loop_ords[..-1];
   v.loop_len_bounds = [for lb in v.loop_len_bounds if lb.lv != lv { lb }];
   if len(v.loop_writes) > 0 {
     put_writes_back(v, v.loop_writes[-1]!);
@@ -2771,8 +2781,6 @@ pub fn pop_loop(v: Vars) -> integer {
   if len(v.reach_ids) > len(v.active_loops) {
     v.reach_ids = v.reach_ids[..len(v.active_loops)];
   }
-  // (The closed loop's ordinal is kept by its variable: a later split registers the binding it
-  // splits from under it.)
   od = len(v.active_loops);
   oi = -1;
   for os in v.ord_stack {
@@ -2781,7 +2789,6 @@ pub fn pop_loop(v: Vars) -> integer {
     }
   }
   if oi >= 0 {
-    v.lv_ords += [LoopOrd { ord: v.ord_stack[oi]!.ord, depth: od, lv: lv }];
     v.ord_stack = v.ord_stack[..oi];
   }
   for ls in v.loop_spellings {
@@ -2900,7 +2907,7 @@ pub fn loop_count(v: Vars, lv: integer) -> integer {
 // `Parser::record_binding`: `nr` is bound here, in the innermost open block.
 pub fn record_binding(v: Vars, nr: integer) {
   b = if len(v.block_path) > 0 { v.block_path[-1]! } else { 0 };
-  l = current_loop(v);
+  l = current_loop_ord(v);
   for x in v.bound_in {
     if x.nr == nr {
       v.bound_in[x#index].block = b;
@@ -2935,24 +2942,18 @@ pub fn first_binding_loop(v: Vars, nr: integer) -> integer {
   -1
 }
 
-// The per-pass ordinal of the innermost open `for` loop, or -1.
+// The per-pass ordinal of the innermost open loop, a `for` or a `while`, or -1.
 pub fn current_loop_ord(v: Vars) -> integer {
+  v.loop_ords[-1] ?? -1
+}
+
+// The ordinal the loop over the innermost loop variable began with, or -1.
+fn begun_ord(v: Vars) -> integer {
   d = len(v.active_loops) - 1;
   r = -1;
   for os in v.ord_stack {
     if os.depth == d {
       r = os.ord;
-    }
-  }
-  r
-}
-
-// The ordinal of the closed loop over `lv`, or -1.
-pub fn loop_ord_of(v: Vars, lv: integer) -> integer {
-  r = -1;
-  for lo in v.lv_ords {
-    if lo.lv == lv {
-      r = lo.ord;
     }
   }
   r

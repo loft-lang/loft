@@ -1423,7 +1423,7 @@ pub fn widened(e: el::El, vars: el_vars::Vars, op: text, x: Ex, v: integer) -> E
     td_c = el_ex_closure::tuple_declared(e, vars, x, want_te);
     e.nstore_what = prev_tw;
     if td_c != null {
-      return ex(td_c!, el_ex_closure::tuple_declared_type(x, want_te));
+      return ex(el_convert::guard_null_members(e, td_c!, want_te), el_ex_closure::tuple_declared_type(x, want_te));
     }
   }
   wc = el_convert::variable_widening(e, vars, x.code, x.tp, cur_vt);

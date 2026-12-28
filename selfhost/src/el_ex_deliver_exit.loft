@@ -862,6 +862,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
     bt = branch_literals_into_buffer(e, vars, out, rb, result);
     if bt != null {
       out = bt!;
+      vars.tail_arms_built = true;
     }
   }
   out
@@ -972,19 +973,29 @@ pub fn fresh_opt_vec_expr(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integ
 // (`rebind_safe_literal`, `__stg_p2_N`, numbered by the variable count) follow the tail's, exit by
 // exit in source order.  `record_return` redirected each exit unstaged; this stages them.
 pub fn stage_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
+  out = stage_returns(e, vars, n, rb);
+  // (The arms of a branch tail built beside them come last, as `build_exit_arms` reaches them.)
+  if vars.tail_arms_built {
+    vars.tail_arms_built = false;
+    out = stage_exit(e, vars, out, rb);
+  }
+  out
+}
+
+fn stage_returns(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
   match n {
     NdReturn { inner } => ir::NdReturn { inner: stage_exit(e, vars, inner, rb) },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: stage_exits(e, vars, inner, rb) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: stage_exits(e, vars, t, rb), f: stage_exits(e, vars, f, rb) },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { stage_exits(e, vars, x, rb) }] },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: stage_returns(e, vars, inner, rb) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: stage_returns(e, vars, t, rb), f: stage_returns(e, vars, f, rb) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { stage_returns(e, vars, x, rb) }] },
     NdBlock { block } => {
       b = block[0];
-      b.operators = [for x in b.operators { stage_exits(e, vars, x, rb) }];
+      b.operators = [for x in b.operators { stage_returns(e, vars, x, rb) }];
       ir::NdBlock { block: [b] }
     },
     NdLoop { block } => {
       b = block[0];
-      b.operators = [for x in b.operators { stage_exits(e, vars, x, rb) }];
+      b.operators = [for x in b.operators { stage_returns(e, vars, x, rb) }];
       ir::NdLoop { block: [b] }
     },
     _ => n

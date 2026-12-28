@@ -2395,6 +2395,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, body ?? cond);
   c0 = el_ex_assign::expression(e, vars, cond);
   _ = start_loop(e, vars);
+  ordinal = vars.loops_started - 1;
   cc = condition(e, c0, at: el_ex_null::node_start(e, cond));
   if cc == null {
     el::refuse(e, "a `while` condition that is not a boolean: {type_kind(c0.tp)}");
@@ -2413,7 +2414,10 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   // `parse_while`: the body runs only where the condition holds, so a non-null proof in it
   // narrows its variable there as an `if`'s does (`@FR-N-Chain`); a write drops it.
   facts = el_ex_proof::assume_condition(e, vars, c.code, true);
+  // (A loop of its own to a body local bound again in another loop, as a `for` is.)
+  vars.loop_ords += [ordinal];
   b = el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid);
+  vars.loop_ords = vars.loop_ords[..-1];
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;

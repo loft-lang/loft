@@ -1668,6 +1668,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         e.p.nodes += [SStmt { at: wat, e: len(e.p.nodes) - 1, semi: false, orelse: null }];
         e.p.nodes += [SBlock { at: wat, stmts: [len(e.p.nodes) - 1], end: wat }];
         e.p.nodes += [SComprehension { at: wat, binds: ["__rs"], source: n, filter: null, body: len(e.p.nodes) - 1 }];
+        vars.comp_own = true;
         return el_ex_loop::comprehension_value(e, vars, len(e.p.nodes) - 1);
       }
       el::refuse(e, "an expression form: {syn_kind(e, n)}");
@@ -2955,13 +2956,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         kn = if known >= 0 { el_vars::name_of(vars, known) } else { "" };
         kspell = if kn.contains("#") { kn[0..kn.find("#") ?? len(kn)] } else { kn };
         if known >= 0 && (kn == name || kspell == name) && was_ended {
-          now = el_vars::current_loop(vars);
+          now = el_vars::current_loop_ord(vars);
           was = el_vars::binding_loop(vars, known);
           if el_vars::was_loop_var(vars, known) || !(now >= 0 && was >= 0 && now != was) {
             if kn == name || kspell == name {
               ended_bind = known;
             }
-          } else if el_vars::current_loop_ord(vars) >= 0 {
+          } else {
             // (Another loop's ended body local: the per-loop split's candidate, loft#1145.)
             ended_bind = known;
             vars.loop_split_old = known;
@@ -4501,7 +4502,7 @@ fn loop_rebind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT) -> in
   bound = el_vars::name_of(vars, old);
   name = if bound.contains("#b") { bound[0..bound.find("#b") ?? len(bound)] } else { bound };
   ord = el_vars::current_loop_ord(vars);
-  old_ord = el_vars::loop_ord_of(vars, vars.loop_split_was);
+  old_ord = vars.loop_split_was;
   if old_ord >= 0 && len([for ob in e.body_binds if ob.ctx == e.context && ob.ord == old_ord && ob.name == name { 1 }]) == 0 {
     e.body_binds += [el::BodyBind { ctx: e.context, ord: old_ord, name: name, nr: old }];
   }
@@ -4536,7 +4537,7 @@ pub fn ended_binding(vars: el_vars::Vars, name: text) -> integer {
   if known < 0 || el_vars::name_of(vars, known) != name || !el_vars::binding_ended(vars, known) {
     return -1;
   }
-  now = el_vars::current_loop(vars);
+  now = el_vars::current_loop_ord(vars);
   was = el_vars::binding_loop(vars, known);
   if el_vars::was_loop_var(vars, known) || !(now >= 0 && was >= 0 && now != was) { known } else { -1 }
 }

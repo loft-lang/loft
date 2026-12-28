@@ -247,15 +247,22 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
   ex(el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: v }, ir::NdInt { n: sed_kt + bit }]), ir::TyVoid)
 }
 
-pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_vec: boolean, vec_link: boolean, rhs: integer) -> Ex? {
-  reads_vec_place = el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v));
-  if !reads_vec_place {
-    for vlp in vars.vec_link_pairs {
-      if vlp.a == v && el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, vlp.b)) {
-        reads_vec_place = true;
-      }
+// Does the value `rhs` name the vector `v`, or one a `&` link shares its place with
+// (`value_may_read_vector_place`, `vector_link_partner_vars`)?
+pub fn reads_linked_place(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer) -> boolean {
+  if el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) {
+    return true;
+  }
+  for vlp in vars.vec_link_pairs {
+    if vlp.a == v && el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, vlp.b)) {
+      return true;
     }
   }
+  false
+}
+
+pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_vec: boolean, vec_link: boolean, rhs: integer) -> Ex? {
+  reads_vec_place = reads_linked_place(e, vars, v, rhs);
   // (The first pass builds a literal that reads the place through it as well: its own buffer is
   // the second pass's.)
   if e.p.nodes[rhs] is SVecLit && (!reads_vec_place || (e.first_pass && is_refvar_vec)) && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {

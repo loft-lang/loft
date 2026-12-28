@@ -1568,6 +1568,7 @@ pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir
     el_schema::make_vector_def(e, elem, nm, el::pos_at(e, cat - 1), true);
   }
   out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: elem, dep: [] });
+  vars.comp_own = true;
   built = comprehension_into(e, vars, out, n, declared: elem);
   if e.first_pass || kd < 0 {
     return ex(ir::NdNull, ir::TyVoid);
@@ -1728,6 +1729,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // A field's comprehension pushes into the field's place: no store of its own, no local.
   place = vars.comp_place;
   vars.comp_place = [];
+  own_buffer = vars.comp_own;
+  vars.comp_own = false;
   dest = if len(place) > 0 { place[0]! } else { ir::NdVar { n: v } };
   // (A literal source is its value block, walked as a local's vector is.)
   if len(binds) == 0 || body == null {
@@ -2363,7 +2366,14 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     tbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     tlim_c = if tend_v >= 0 { ir::NdVar { n: tend_v } } else { el::cl(e, "OpSizeText", [ir::NdVar { n: ttv }]) };
     steps += [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: ttv }])]), tbrk, ir::NdNull), el_ir::v_if(el::cl(e, "OpLeInt", [tlim_c, ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
-  } else if !ranged && !sliced {
+  } else if sliced {
+    // `@FR-I-Done` — a slice's walk ends on its source's length too.  (A build into a buffer of its
+    // own knows its source by the vector alone, `vector_end`, and ends by the slice's step.)
+    if !own_buffer {
+      brk_s = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
+      steps += [el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [ss!.subj]), ir::NdVar { n: idx }]), brk_s, ir::NdNull)];
+    }
+  } else if !ranged {
     steps += [vector_past_end(e, vec, idx)];
     if rev {
       steps += [el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdVar { n: idx }, ir::NdInt { n: 0 }]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];

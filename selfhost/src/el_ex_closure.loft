@@ -2838,8 +2838,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       src
     } else if ht is TyNull {
       if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
-      nv0 = el_convert::null_of(e, el_types::without_deps(el_types::base(w)));
-      if nv0 != null && !e.first_pass && w is TyOptional { el_convert::guard_range(e, nv0!, w, ir::TyNull, true) } else { nv0 }
+      el_convert::null_of(e, el_types::without_deps(el_types::base(w)))
     } else { stored(e, vars, ex(src, ht), w) };
     e.nstore_what = prev_tw;
     if c == null {
