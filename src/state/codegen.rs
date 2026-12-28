@@ -142,7 +142,7 @@ fn ref_tuple_field_offset(elems: &[Type], idx: usize) -> u16 {
 /// `@FR-B-Ref-Intro` — is `v` a `&fn(…)` link?  Its slot holds a reference to the function value,
 /// so a read of either half (the function's number at 0, the closure record at 8) goes through it.
 fn fn_link(stack: &Stack, v: u16) -> bool {
-    matches!(stack.function.tp(v), Type::RefVar(inner) if matches!(inner.base(), Type::Function(..)))
+    matches!(stack.function.tp(v).base(), Type::RefVar(inner) if matches!(inner.base(), Type::Function(..)))
 }
 
 impl State {
