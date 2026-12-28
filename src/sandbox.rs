@@ -17,7 +17,7 @@
 //! @FR-Cap-Write consult.  @FR-Cap-Trusted is enforced by [`reachable_set`], where a
 //! trusted symbol is a leaf: its body is the host's contract and is not walked.
 
-use crate::data::{Data, DefType, Position, Type, Value};
+use crate::data::{Data, DefType, Definition, Position, Type, Value};
 use std::collections::{HashMap, HashSet};
 
 /// A named admission profile: which capability **groups** a sandboxed script may
@@ -534,8 +534,7 @@ pub fn reachable_set(
         }
         reachable.insert(d);
         let mut refs = HashSet::new();
-        referenced_defs(data, d, &mut refs);
-        add_recorded_fn_refs(fn_refs, d, &mut refs);
+        referenced_defs(data, fn_refs, d, &mut refs);
         for r in refs {
             reachable.insert(r);
             // Descend ONLY into sandboxed defs; trusted symbols are leaves.
@@ -571,7 +570,58 @@ fn add_recorded_fn_refs(fn_refs: &HashMap<u32, HashSet<u32>>, f: u32, out: &mut 
 /// contract (§4 / L-host: trusted APIs do not hand untrusted code arbitrary
 /// fn-refs) covers the trusted-boundary case; the sandboxed-internal vectors are
 /// the follow-up.
-fn referenced_defs(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>) {
+///
+/// `@FR-Cap-Safe` — a call may be of a function the compiler wrote ([`compiler_wrote`]): what that
+/// reaches, the function here reaches.
+fn referenced_defs(
+    data: &Data,
+    fn_refs: &HashMap<u32, HashSet<u32>>,
+    fn_dnr: u32,
+    out: &mut HashSet<u32>,
+) {
+    let mut followed = HashSet::from([fn_dnr]);
+    let mut work = vec![fn_dnr];
+    while let Some(f) = work.pop() {
+        let mut named = HashSet::new();
+        referenced_by_body(data, f, &mut named);
+        add_recorded_fn_refs(fn_refs, f, &mut named);
+        for &d in &named {
+            if compiler_wrote(data, d) && !is_drain(data.def(d)) && followed.insert(d) {
+                work.push(d);
+            }
+        }
+        out.extend(named);
+    }
+}
+
+/// Is `d` a function the compiler wrote for the program and no program names: the function a
+/// default is computed in, the release or copy of a value with a hook inside it, the drain of a
+/// load?  Admission judges what its body reaches, as part of the function that calls it.  A
+/// lambda is the program's own text and is judged as its own function.
+fn compiler_wrote(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    let name = def.name();
+    def.def_type == DefType::Function
+        && ((def.made && !def.label().starts_with("n___lambda_"))
+            || name.starts_with("__frames_")
+            || [
+                "_OpDropAll",
+                "_OpDropAllExcept",
+                "_OpCopyAll",
+                "_OpCopyTail",
+            ]
+            .iter()
+            .any(|s| name.ends_with(s)))
+}
+
+/// Is `def` one of the two functions the compiler puts around a load?  They name what every load
+/// of the program may run.
+fn is_drain(def: &Definition) -> bool {
+    ["n___upgrade_drain", "n___upgrade_register"].contains(&def.label())
+}
+
+/// What the body of `fn_dnr` names itself.
+fn referenced_by_body(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>) {
     let def = data.def(fn_dnr);
     let func = &def.variables;
     def.code.walk(&mut |v| match v {
@@ -733,23 +783,27 @@ pub fn admit_capabilities(
     entries.sort_unstable();
     // `@FR-Cap-Safe`, `@FR-G-Mono` — an instance of a stdlib template is that template's body
     // at the program's types: it is declared where the template is, and carries its gate.
+    // Only a written template says so: a type the program made (`vector<W>`) also counts as the
+    // standard library's, and it stands in the program's own file.
     let std_files: HashSet<&str> = data
         .definitions
         .iter()
-        .filter(|d| d.source == crate::data::STD_SOURCE)
+        .filter(|d| {
+            d.source == crate::data::STD_SOURCE && d.def_type == DefType::Generic && !d.made
+        })
         .map(|d| d.position.file.as_str())
         .filter(|f| !f.is_empty())
         .collect();
     for from in entries {
         let profile = config.profiles.get(&sandboxed[&from]);
         let mut refs = HashSet::new();
-        referenced_defs(data, from, &mut refs);
-        add_recorded_fn_refs(fn_refs, from, &mut refs);
+        referenced_defs(data, fn_refs, from, &mut refs);
         let mut refs: Vec<u32> = refs.into_iter().collect();
         refs.sort_unstable();
         for symbol in refs {
-            // Another sandboxed def: admitted under its own profile, not a leaf.
-            if sandboxed.contains_key(&symbol) {
+            // Another sandboxed def: admitted under its own profile, not a leaf.  One the compiler
+            // wrote: what it reaches is among `refs`.
+            if sandboxed.contains_key(&symbol) || compiler_wrote(data, symbol) {
                 continue;
             }
             // LIBRARY-FIRST: a wholesale-allowed library admits every symbol in
@@ -889,10 +943,16 @@ fn display_name(data: &Data, def_nr: u32) -> String {
 /// `from`'s body, for pointing the diagnostic at the exact construct.  Tracks the
 /// nearest enclosing `Span` as it descends.  `None` (caller falls back to the
 /// function's own position) when the reference is a bare `Int` fn-ref with no
-/// span — rare, and the function position is still actionable.
+/// span — rare, and the function position is still actionable.  A `symbol` that only a
+/// function the compiler wrote reaches ([`referenced_defs`]) is at the first call of one.
 #[must_use]
 pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Position> {
-    fn scan(v: &Value, target: u32, cur: Option<&Position>, found: &mut Option<Position>) {
+    fn scan(
+        v: &Value,
+        target: &dyn Fn(u32) -> bool,
+        cur: Option<&Position>,
+        found: &mut Option<Position>,
+    ) {
         if found.is_some() {
             return;
         }
@@ -901,11 +961,11 @@ pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Positio
             return;
         }
         match v {
-            Value::Call(d, _) if *d == target => {
+            Value::Call(d, _) if target(*d) => {
                 *found = cur.copied();
                 return;
             }
-            Value::FnRef(d, _, _) if *d >= 0 && *d as u32 == target => {
+            Value::FnRef(d, _, _) if *d >= 0 && target(*d as u32) => {
                 *found = cur.copied();
                 return;
             }
@@ -914,7 +974,10 @@ pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Positio
         v.for_each_child(&mut |c| scan(c, target, cur, found));
     }
     let mut found = None;
-    scan(&data.def(from).code, symbol, None, &mut found);
+    let code = &data.def(from).code;
+    scan(code, &|d| d == symbol, None, &mut found);
+    let runs_more = |d| compiler_wrote(data, d) && !is_drain(data.def(d));
+    scan(code, &runs_more, None, &mut found);
     found
 }
 
@@ -1157,8 +1220,7 @@ fn sandboxed_calls(
     from: u32,
 ) -> Vec<u32> {
     let mut refs = HashSet::new();
-    referenced_defs(data, from, &mut refs);
-    add_recorded_fn_refs(fn_refs, from, &mut refs); // L4 — indirect calls are edges too
+    referenced_defs(data, fn_refs, from, &mut refs);
     let mut calls: Vec<u32> = refs
         .into_iter()
         .filter(|r| sandboxed.contains_key(r))
@@ -1424,8 +1486,7 @@ pub fn admit_totality(
     entries.sort_unstable();
     for def in entries {
         let mut refs = HashSet::new();
-        referenced_defs(data, def, &mut refs);
-        add_recorded_fn_refs(fn_refs, def, &mut refs); // L4 — fn-ref'd abort ops too
+        referenced_defs(data, fn_refs, def, &mut refs);
         let mut refs: Vec<u32> = refs.into_iter().collect();
         refs.sort_unstable();
         for op in refs {
@@ -1537,8 +1598,7 @@ pub fn capability_totality_violations(
                 continue;
             }
             let mut refs = HashSet::new();
-            referenced_defs(data, d, &mut refs);
-            add_recorded_fn_refs(fn_refs, d, &mut refs);
+            referenced_defs(data, fn_refs, d, &mut refs);
             work.extend(refs);
         }
         // Any reached explicit-abort op (3.3) ⇒ the capability is NOT total.

@@ -2016,6 +2016,68 @@ fn an_ungated_stdlib_function_is_admitted_with_no_library_allowed() {
     );
 }
 
+/// `@FR-Cap-Safe`, `@FR-Cap-Deny` — a function of the program that is not designated is refused, also
+/// where the program has a list, a hash or a tuple of its own types, or makes an instance of a
+/// stdlib template; that instance itself is admitted (`@FR-G-Mono`).
+#[test]
+fn an_undesignated_function_is_refused_whatever_types_the_program_makes() {
+    for types in [
+        "",
+        "struct R { ws: vector<W> }\n",
+        "struct R { ws: hash<W[x]> }\n",
+        "struct R { ws: sorted<W[x]> }\n",
+        "fn pair(w: W) -> (W, integer) { (w, 1) }\n",
+        "fn all(ws: vector<W>) -> vector<integer> { [for w in ws { w.x }] }\n",
+        "fn all(ws: vector<W>) -> vector<integer> { ws.map(|w| { w.x }) }\n",
+        "interface Named { fn named(self: Self) -> integer }\nfn named(self: W) -> integer { self.x }\n\
+         fn of<T: Named>(t: T) -> integer { t.named() }\nfn use_of(w: W) -> integer { of(w) }\n",
+        "fn one<T>(ts: vector<T>) -> integer { len(ts) }\nfn use_one(ws: vector<W>) -> integer { one(ws) }\n",
+        "struct Old { x: integer }\nstruct R { ws: vector<W> }\n\
+         fn upgrade(from: Release, old: Old, item: W) { item.x = old.x + from.major; }\n\
+         fn host(r: R) -> boolean { store_load(r, \"w.store\") }\n",
+    ] {
+        let src = format!(
+            "struct W {{ x: integer, y: integer = $.x + 1 }}\n{types}\
+             fn stamp(n: integer) -> integer {{ n + now() }}\n\
+             fn reads() -> integer {{ stamp(1) }}\n\
+             fn maps() -> vector<integer> {{ [1, 2].map(|x| {{ x + 1 }}) }}\n"
+        );
+        let v = parse_admit(&["fn:reads", "fn:maps"], &[], &src);
+        let stamp = v.data.def_nr("n_stamp");
+        let v = v.sandbox_admit();
+        assert!(
+            matches!(&v[..], [CapViolation::UntaggedSymbol { symbol, .. }] if *symbol == stamp),
+            "{types}: got {v:?}"
+        );
+    }
+}
+
+/// `@FR-Cap-Safe`, `@FR-Cap-Deny` — the function a default is computed in is judged by what it
+/// reaches, also beside a list of a struct.
+#[test]
+fn a_function_the_compiler_wrote_is_judged_by_what_it_reaches() {
+    const LIST: &str = "struct Z { z: integer }\nstruct Zs { zs: vector<Z> }\n";
+    let field = |d: &str| {
+        format!(
+            "fn stamp(n: integer) -> integer {{ n + now() }}\n\
+             struct W {{ x: integer, at: integer = {d} }}\n\
+             fn reads() -> integer {{ w = W {{ x: 1 }}; w.at }}\n"
+        )
+    };
+    for list in ["", LIST] {
+        let admit = |src: &str| {
+            let p = parse_admit(&["fn:reads"], &[], &format!("{list}{src}"));
+            let v = p.sandbox_admit();
+            v.iter()
+                .map(|x| p.data.def(x.symbol()).name().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(admit(&field("len(\"{$.x}ab\")")), Vec::<String>::new());
+        assert_eq!(admit(&field("len(\"{now()}ab\")")), ["n_now"]);
+        assert_eq!(admit(&field("len(\"{stamp(1)}ab\")")), ["n_stamp"]);
+    }
+}
+
 /// The reviewed list of UNGATED stdlib functions — each one is admitted in every sandbox, so
 /// each must compute only on its arguments.  A function added to `default/` without a gate
 /// fails here until it is either gated (it reaches the host: a file, the environment, the

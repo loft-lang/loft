@@ -67,6 +67,18 @@ fn test_a_budget_counts_the_bytes_of_an_element() {
   assert(s.code == 0, "just within: {s.out}");
 }
 
+// `@FR-Cap-Deny`: a function of the program that is not designated is refused by its name, with and
+// without a list of the program's own struct beside it; a gated call is refused in both.
+fn test_an_undesignated_function_is_refused_beside_a_list_of_a_struct() {
+  item = "struct Item {{ x: integer, y: integer = 3 }}\n";
+  for types in ["", item, "{item}struct Bag {{ items: vector<Item> }}\n"] {
+    s = checked("\"fn:f\"", "", "{types}fn stamp(n: integer) -> integer {{ n + now() }}\nfn f() -> integer {{ stamp(1) }}\n");
+    assert(s.code != 0 && s.out.contains("sandboxed `f` reaches `stamp`, a helper in its OWN library"), "{types}: {s.out}");
+    s = checked("\"fn:f\"", "", "{types}fn f() -> integer {{ now() }}\n");
+    assert(s.code != 0 && s.out.contains("sandboxed `f` reaches `now`, which needs capability `time#read`"), "{types}: {s.out}");
+  }
+}
+
 fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
   s = checked("\"fn:f\"", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
   assert(s.code == 1 && s.out.contains("Rejected: 1 admission violation(s):") && !s.out.contains("RAN"), s.out);

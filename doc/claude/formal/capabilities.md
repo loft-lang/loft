@@ -93,7 +93,10 @@ profile may call it (`Cap-Safe`): every stdlib function that reaches the host ca
 `index/stdlib_ungated.txt` is the reviewed list of the rest, held by a guard.  An INSTANCE of a
 generic function is that function at the program's types (`G-Mono`): it is of its template's
 library and behind its template's gate, so an instance of an ungated stdlib generic (`map`
-over a cursor) is `Cap-Safe` and an instance of a gated one is judged by `Cap-Call`.  To **call** any
+over a cursor) is `Cap-Safe` and an instance of a gated one is judged by `Cap-Call`.  A function the
+compiler writes for a program (the one a default is computed in, the release of a list whose elements
+have a hook) has no gate and no name a policy could list, so what its body reaches is judged as
+part of the function that calls it.  To **call** any
 other host function you need its gate granted, or its whole library allowed (`Cap-Call`); once you may call it, you may pass any **argument** — except a parameter the
 host **locked** to its default, which needs the lock (`Cap-Set`). **Reading** a host field is
 free unless the host marked it private (`Cap-Read`); **updating or appending** to one needs

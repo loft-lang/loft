@@ -1,0 +1,67 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Which functions the compiler wrote a sandboxed one is judged with (`sandbox::referenced_defs`,
+// `@FR-Cap-Safe`).
+// Part of the sandbox policy and its enforcement (`@I82`).
+
+use ir;
+use el;
+use el_ir;
+
+// `is_drain`: one of the two functions put around a load, which name what every load may run.
+fn is_drain(d: ir::Definition) -> boolean {
+  nm = ir::def_label(d);
+  nm == "n___upgrade_drain" || nm == "n___upgrade_register"
+}
+
+// `sandbox::compiler_wrote`: a function no program names, judged as part of the one that calls it.
+// A lambda is the program's own text and is judged as its own function.
+pub fn compiler_wrote(d: ir::Definition) -> boolean {
+  d.def_type == el::DT_FUNCTION
+    && ((d.made && !ir::def_label(d).starts_with("n___lambda_")) || d.name.starts_with("__frames_")
+        || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")
+        || d.name.ends_with("_OpCopyAll") || d.name.ends_with("_OpCopyTail"))
+}
+
+// `referenced_defs`: the functions judged with `nr`, those the compiler wrote that its body calls,
+// and theirs in turn.
+pub fn judged_with(b: ir::Bundle, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  collect_judged(b, nr, out);
+  out
+}
+
+#recursive "a function enters `out` before its body is read, so each is read once"
+fn collect_judged(b: ir::Bundle, nr: integer, out: &vector<integer>) {
+  found: vector<integer> = [];
+  if len(b.data.definitions[nr]!.code) > 0 {
+    collect_calls(b, b.data.definitions[nr]!.code[0]!, found);
+  }
+  for f in found {
+    if f != nr && !out.contains(f) {
+      out += [f];
+      collect_judged(b, f, out);
+    }
+  }
+}
+
+fn collect_calls(b: ir::Bundle, n: ir::Node, found: &vector<integer>) {
+  match n {
+    NdCall { def_nr } => if runs_more(b.data.definitions[def_nr]!) {
+      found += [def_nr];
+    },
+    NdFnRef { def_nr } => if def_nr >= 0 && compiler_wrote(b.data.definitions[def_nr]!) {
+      found += [def_nr];
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_calls(b, c, found);
+  }
+}
+
+// Does a call of `d` run more than `d` names: a function the compiler wrote?
+pub fn runs_more(d: ir::Definition) -> boolean {
+  compiler_wrote(d) && !is_drain(d)
+}

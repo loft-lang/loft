@@ -18,6 +18,7 @@ use el_types;
 use el_dispatch;
 use diagnostics;
 use sandbox_total;
+use upgrade_names;
 
 // Before each refusal, where refusals stand among other errors.
 pub const ADMISSION = "Sandbox admission: ";
@@ -945,13 +946,15 @@ fn grants(has_prof: boolean, prof: SandboxProfile, with_libs: boolean) -> text {
   if with_libs { "allowed libraries: [{prof.allow_libs.join(", ")}]; {caps}" } else { caps }
 }
 
-// Is `file` one the standard library's definitions are declared in?
+// Is `file` one a template of the standard library is declared in?  Only a written template says
+// so: a type the program made (`vector<W>`) also counts as the standard library's, and it stands
+// in the program's own file.
 fn declared_in_std(b: ir::Bundle, file: text) -> boolean {
   if file == "" {
     return false;
   }
   for d in b.data.definitions {
-    if d.source == el::STD_SOURCE && d.position.file == file {
+    if d.source == el::STD_SOURCE && d.def_type == el::DT_GENERIC && !d.made && d.position.file == file {
       return true;
     }
   }
@@ -975,7 +978,8 @@ fn check_reached_symbol(
   sym = b.data.definitions[sym_nr]!;
   // (`@FR-F-Std`, C23-R2: only the stdlib's own `parallel_…` builtin is the `par` construct the
   // syntax walk below gates; a program's `parallel_peek` is an ordinary helper, walked as any.)
-  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || (sym.name.starts_with("n_parallel_") && sym.source == el::STD_SOURCE) {
+  // A function the compiler wrote is judged by what its body reaches, which is in the same list.
+  if sym.name.starts_with("Op") || ir::def_label(sym).starts_with("n___") || upgrade_names::compiler_wrote(sym) || (sym.name.starts_with("n_parallel_") && sym.source == el::STD_SOURCE) {
     return;
   }
   sym_name = display_def_name(sym.name);
@@ -1090,6 +1094,13 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
       has_par = false;
       if len(cur_def.code) > 0 {
         collect_called_defs(cur_def.code[0]!, called, has_par);
+      }
+      for made in upgrade_names::judged_with(b, cur_d) {
+        for r in sandbox_total::named_in(b, made) {
+          if !called.contains(r) {
+            called += [r];
+          }
+        }
       }
       for sym_nr in called {
         if desig_nrs.contains(sym_nr) {
