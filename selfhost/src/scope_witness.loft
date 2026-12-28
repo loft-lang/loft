@@ -950,7 +950,9 @@ fn choice_delivering_temps(b: ir::Bundle, value: ir::Node, f: ir::Function, out:
   false
 }
 
-fn choice_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, calls: vector<integer>, out: vector<integer>) -> boolean {
+// The temps `n` delivers its store through, one per leaf, into `out`, and its leaves that are calls
+// into `calls`; false when a leaf is anything else.
+pub fn choice_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, calls: vector<integer>, out: vector<integer>) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdIf { t, f: e } => { return choice_walk(b, t, f, calls, out) && choice_walk(b, e, f, calls, out); },

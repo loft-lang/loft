@@ -301,9 +301,9 @@ pub struct Scopes {
   // (`phase::construction_temps_in`): a rebind that releases the displaced store disarms
   // whichever names it.
   pub construction_temps: vector<VarList>,
-  // loft#3346 — per local, the buffers of the literals any of its assignments takes
-  // (`phase::bound_buffers_in`): a rebind ahead of such a literal releases what it displaces only
-  // where none of them holds the store (`@FR-H-FreeTwice`, `@FR-O-Complete`).
+  // loft#3346 — per local bound more than once in its first binding, the buffers of the literals
+  // those binds take (`phase::literal_moves_in`): a rebind ahead of such a literal releases what
+  // it displaces only where none of them holds the store (`@FR-H-FreeTwice`, `@FR-O-Complete`).
   pub bound_buffers: vector<VarList> = [],
   // loft#2594 — the record locals a literal's store moves into (`phase::literal_moves_in`), and
   // the move the last bind made (`moved_local` -1: none).
