@@ -2310,10 +2310,11 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
   }
 }
 
+// An `if` arm that answers `null`: a bare `null`, the template's deferred null of `T`, or a block
+// ending in either.  (`return null` answers the sentinel already, and is none: every read then mints.)
 fn is_absent_tuple_arm(e: el::El, arm: ir::Node) -> boolean {
   match el_ir::unspan(arm) {
     NdNull => true,
-    NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
     NdBlock { block } => block[0].name == "tvnull" || (len(block[0].operators) > 0 && is_absent_tuple_arm(e, block[0].operators[-1]!)),
     _ => false
   }
@@ -2494,7 +2495,7 @@ pub fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boo
     NdVar { n } => tail && n >= 0 && n < len(vars.vars) && (el_types::base(el_vars::tp(vars, n)) is TyTuple),
     NdTupleGet { var: gv, idx: gi } => tail && gv >= 0 && gv < len(vars.vars) && match el_types::base(el_vars::tp(vars, gv)) { TyTuple { elems: ge } => el_types::base(ge[gi] ?? ir::TyVoid) is TyTuple, _ => false },
     NdCallRef { var, args: _ } => tail && var >= 0 && var < len(vars.vars) && match el_types::base(el_vars::tp(vars, var)) { TyFunction { result } => el_types::base(result) is TyTuple, _ => false },
-    NdCall { def_nr, args } => tail && def_nr >= 0 && def_nr < len(e.b.data.definitions) && ((el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyTuple) || ((el::def(e, def_nr).name == "OpGetVector" || el::def(e, def_nr).name == "OpGetVectorNullable") && len(args) == 3 && match el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(args[0]!))) { TyVector { inner: yvi } => el_types::base(yvi) is TyTuple, _ => false })),
+    NdCall { def_nr } => tail && def_nr >= 0 && def_nr < len(e.b.data.definitions) && el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyTuple,
     NdIf { cond: _, t, f } => {
       ir0 = yields_stack_tuple(e, t, vars, tail) || yields_stack_tuple(e, f, vars, tail);
       ir0
