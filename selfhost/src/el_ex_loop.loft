@@ -1118,7 +1118,8 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
     el_yield_fn::refuse_yielded_closure_holder(e, vars, fv, step);
     return ex(ir::NdYield { inner: el_yield_fn::yield_owned_closure(e, vars, fv) }, ir::TyVoid);
   }
-  if step is TyReference || el_types::struct_enum_def(step) >= 0 || step is TyVector || step is TyTuple {
+  handed = el_types::base(step);
+  if handed is TyReference || el_types::struct_enum_def(handed) >= 0 || handed is TyVector || handed is TyTuple {
     owned = yield_owned_item(e, vars, v!, x.tp, step);
     if owned == null {
       return ex(ir::NdNull, ir::TyVoid);
@@ -1131,6 +1132,9 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
 // (`exists` — an instance settling a copy its template made: whether the value is fresh was decided
 // there, where its type still named the place it was read from.)
 pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT, exists: boolean = false) -> ir::Node? {
+  if step is TyOptional {
+    return yield_owned_item(e, vars, v, tp, el_types::base(step), exists);
+  }
   if step is TyReference || el_types::struct_enum_def(step) >= 0 {
     return yield_owned_record(e, vars, v, tp, step, exists);
   }
@@ -1153,8 +1157,15 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
     o = el_vars::create_unique(vars, "yieldcopy", el_types::without_deps(step));
     el_vars::set_defined(vars, o);
     ops = el_ex_literal::literal_store(e, vars, o, rows!);
-    ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
-    return el_ir::v_block(ops, ir::TyVector { inner: elm, dep: [o] }, "yield_copy");
+    ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }])];
+    own_vec = ir::TyVector { inner: elm, dep: [o] };
+    // (An absent vector stays absent: appended, it would become the empty one.  The copy ends in
+    // its local on either path, where the temps a yield hands over are read.)
+    if tp is TyOptional {
+      return el_ir::v_block([el_ir::v_set(o, el::cl(e, "OpNullRefSentinel", [])), el_ir::v_if(el::cl(e, "OpVectorIsNull", [v]), ir::NdNull, el_ir::v_block(ops, ir::TyVoid, "yield_copy_fill")), ir::NdVar { n: o }], ir::TyOptional { inner: own_vec }, "yield_copy");
+    }
+    ops += [ir::NdVar { n: o }];
+    return el_ir::v_block(ops, own_vec, "yield_copy");
   }
   if step is TyTuple {
     elems = match el_types::base(step) { TyTuple { elems: te } => te, _ => [] };
@@ -2204,7 +2215,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // finished — each pass of the walk its own element.
   // (A tuple element walked whole, `[for x in vi { x }]`, is its `__tuple<…>` record: copied as
   // a record is, inside a `tuple_elem_set` block.)
-  made_d = match in_t {
+  // (An enum with fields, or a text, that may be absent keeps its own null: written as it is.)
+  text_el = el_types::base(in_t) is TyText;
+  own_null = in_t is TyOptional && (text_el || el_types::struct_enum_def(el_types::base(in_t)) >= 0);
+  made_d = match if own_null { el_types::base(in_t) } else { in_t } {
     TyReference { n: mdn, dep: _ } => if el::def(e, mdn).def_type == el::DT_STRUCT && (!el::def(e, mdn).name.starts_with("__") || el::def(e, mdn).name.starts_with("__tuple<")) { mdn } else { -1 },
     TyEnum { n: men, is_ref: mer, dep: _ } => if mer && !is_nullable_wrapper(e, in_t) { men } else { -1 },
     _ => -1
@@ -2213,7 +2227,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // a `vector<τ>?` one too, the shape asked of its base, `@FR-N-Shape`.)
   made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
   made_narrow = push == "" && el_types::base(in_t) is TyInteger;
-  made = apart || (in_t is TyText || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
+  made = apart || (text_el || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || own_null || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
   // (So is a TUPLE element: the body into `_comp_N`, each member written at its offset in the
   // element's `__tuple<…>` record, `tuple_elem_set`.)
   tup_elems = match in_t { TyTuple { elems: tues } => tues, _ => [] };
@@ -2245,7 +2259,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el::refuse(e, "a comprehension of this element type: {type_kind(in_t)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  elem_tp = if in_t is TyText || made_vec { b.tp } else { rec_t };
+  elem_tp = if text_el || made_vec { b.tp } else { rec_t };
   has_decl = !el_types::is_unknown(declared) && !(declared is TyVoid);
   if v >= 0 && !append && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && has_decl { el_types::without_deps(in_t) } else { elem_tp }, dep: [] }) {
     el_convert::refuse_retype(e, vars);
@@ -2306,7 +2320,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // (A fill runs no loop and mints no `_comp_N`; nor does a constant empty range, which
   // `try_const_unroll_comprehension` builds as the empty vector before the loop is made.)
-  comp_slot_tp = if apart { el_types::with_deps(el_types::element_value_type(e, in_t), el_types::deps(b.tp)) } else if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if in_t is TyText || made_vec { b.tp } else { rec_t };
+  comp_slot_tp = if apart { el_types::with_deps(el_types::element_value_type(e, in_t), el_types::deps(b.tp)) } else if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if text_el || made_vec { b.tp } else { rec_t };
   comp = if fill_count >= 0 || (ranged && rw != null && rw!.empty) { -1 } else { el_vars::create_unique(vars, "comp", comp_slot_tp) };
   r = rows!;
   had_store = v >= 0 && !append && len(el_types::deps(el_vars::tp(vars, v))) > 0;
@@ -2396,7 +2410,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), tfs_c!, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
     ek = ir::NdInt { n: r.vec_known };
-    wr = if in_t is TyText {
+    wr = if text_el {
       el::cl(e, "OpSetText", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdVar { n: comp }])
     } else if made_narrow {
       el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp })

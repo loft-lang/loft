@@ -1803,7 +1803,7 @@ pub fn element_holder_of(e: el::El, tv: integer) -> integer {
 // `Data::element_holder`: that holder, made where there is none, at the variable's own place.  Its
 // name spells `T?`, so a message shows the type the author wrote.  A holder answers itself
 // (`@FR-N-Idem`).
-fn element_holder(e: el::El, tv: integer) -> integer {
+pub fn element_holder(e: el::El, tv: integer) -> integer {
   if element_holder_var(e, tv) >= 0 {
     return tv;
   }
