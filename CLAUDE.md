@@ -243,7 +243,8 @@ src/main.rs            CLI; loads default/ then user file
    stable. If a protected branch blocks a commit, surface it and ask.
    ⚠ **A PR is cut from `integration-ready`** (owner), once that holds the regression cures and the
    number of cures the owner named; extra fixes may go on top before the push, and are named.  Never
-   from a branch gathered beside it.
+   from a branch gathered beside it.  A small PR is the exception: an egregious regression or an acute
+   security problem.
    ⚠ **A merge never waits:** once a PR is open, arm `gh pr merge --auto --squash`.  A
    `loft-libs-*` change is a branch + PR + auto-merge with no ask (their `main` needs a PR);
    publish only from the merged `main`.

@@ -149,7 +149,9 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   joins the next pass before other work, and goes out with the next PR, which waits for it (§ Opening
   a PR is the owner's call).  Nothing already on `integration` is taken out.  A cure is based on
   `origin/integration` and pushed to a ref of its own (`refs/keep/<name>`), so nothing newer rides
-  along.  A high-priority security finding gets its PR directly, by the same steps.
+  along.  **A small PR of its own is the exception** (owner): for a regression that is egregious, or an
+  acute security problem.  There are always some regressions, and a PR for each would keep the normal
+  flow stopped.
 - **An important fix does not wait for the checks**: `scripts/integration.py push --urgent 'why'` stops
   the checks and the round on `integration-ready` first, so the pass has their machines.  A commit
   whose checks were stopped is not checked, neither green nor red.
@@ -230,7 +232,7 @@ must hold before opening is below.
 then it cuts the PR branch and adds the fixes that are needed on top:
 - **First the branch has what the PR is for**: the cures of the open regressions, and the number of
   combined cures the owner named.  They get there by the ordinary passes.  No smaller PR goes out
-  meanwhile, and no commit gathered by hand takes its place: nobody can see how that one stands.
+  meanwhile, but for the exception in § Stay close to `main`, and no commit gathered by hand takes its place: nobody can see how that one stands.
 - **Then the PR is cut from that commit, and its state is told**: green, red with the cause, and NOT
   TESTED by name (`scripts/ready_state.py`).  A red one may be accepted; the state informs, the owner
   decides.
