@@ -1991,16 +1991,16 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
   ir::NdBlock { block: [bl] }
 }
 
-// A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
-// first and answering it; the result borrows the buffer.  Any other tail is left as it is.
-#long "inherited"
 // Is `x` what the last statement of this body returns (`return [7, 8];` at a lambda's end)?  Such a
 // `return` is the body's tail, not an earlier exit.
 pub fn returned_last(e: el::El, vars: el_vars::Vars, x: integer) -> boolean {
   ls = last_stmt_syntax(e, vars.body);
-  ls >= 0 && match e.p.nodes[ls] { SReturn { e: le } => le != null && le! == x, _ => false }
+  ls >= 0 && match e.p.nodes[ls] { SJump { kind, e: le } => kind == "return" && le != null && le! == x, _ => false }
 }
 
+// A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
+// first and answering it; the result borrows the buffer.  Any other tail is left as it is.
+#long "inherited"
 // The exits of a lambda answering a vector, on the second pass, where its buffer `rb` exists
 // (`ref_return` at the body's tail, `@FR-F-Ret`).  Every earlier `return` of a local copies it into
 // the buffer (`mid_deliver`).  A last statement `return e` is the tail `e`: a literal is left for
@@ -2009,7 +2009,7 @@ pub fn returned_last(e: el::El, vars: el_vars::Vars, x: integer) -> boolean {
 //   - it lives in the buffer `__ref_N` a call filled: that buffer is `rb` itself;
 //   - it lives in a literal's `__vdb_N`: copied in, an absent one staying absent.
 // `done` says the tail is delivered.
-pub struct LambdaExits { code: ir::Node, done: boolean }
+pub struct LambdaExits { pub code: ir::Node, pub done: boolean }
 
 pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> LambdaExits {
   as_is = LambdaExits { code: code, done: false };
@@ -2046,7 +2046,7 @@ pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     // (A literal already copied in where it was returned, `[clear, append, return rb]`.)
     NdInsert { items: li } => {
       lx = last_stmt_syntax(e, vars.body);
-      if published && len(li) > 0 && el_ir::unspan(li[-1]!) is NdReturn && lx >= 0 && match e.p.nodes[lx] { SReturn { e: le } => le != null && e.p.nodes[le!] is SVecLit, _ => false } {
+      if published && len(li) > 0 && el_ir::unspan(li[-1]!) is NdReturn && lx >= 0 && match e.p.nodes[lx] { SJump { kind, e: le } => kind == "return" && le != null && e.p.nodes[le!] is SVecLit, _ => false } {
         return LambdaExits { code: cleared_on_entry(e, bl, rb, result), done: true };
       }
     },
