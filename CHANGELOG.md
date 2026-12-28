@@ -28,6 +28,12 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 now.  Let the closure answer the function and write it outside, `g = h();`, or keep the function in a field of a
 struct.  A parameter cannot be written outside either: give the answer a new name, `g2 = h();` (#3279).
 
+**A closure that another closure captured is no arm of a choice.**  With `outer = fn() { s1() + 100 };`, the line
+`s2 = if p { nine } else { s1 };` is refused, and so are a `match` and `if p { s2 = s1; }`.  Handed out of the
+function, that closure read released memory.  A choice that stayed in the function was right, and is refused with the
+rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
+`return` (#3274).
+
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
 named before it, as a number or a text already did.  To use the changed index, make the value first:

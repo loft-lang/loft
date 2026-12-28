@@ -242,6 +242,13 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  `twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`.  That closure
                  captures both, each under the name that owns it, so (L-CapOne) has a name for
                  every store.
+                 The mirror (loft#3274): a name whose closure another closure captured, ahead of
+                 the choice or behind it, is no arm of a choice.  REFUSED is that name, a second
+                 name of its closure, or a call handed it that answers a function, as an arm of an
+                 `if` or a `match`, and its closure given to a name that a condition gives another
+                 one.  The cure is the choice inside a closure, or a `return` for each.  A
+                 parameter's closure is its caller's and one without captures is nobody's: both
+                 may be chosen.
   (L-CapOne)     among records that adopt ONE store and can COEXIST, exactly one owns it — the
                  one that leaves the frame, or the first where none does — and the rest borrow.
                  Records that cannot coexist, each built in a different arm of one branch, EACH
