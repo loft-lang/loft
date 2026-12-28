@@ -1910,6 +1910,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         _ => {}
       }
     }
+    el_trace::returned(e, "before the borrows settle");
     el_ex_return::settle_vector_borrows(e, vars);
     // (`Parser::block_result`: a body's block is typed as the result stood when the pass began,
     // whatever its tail delivers.)
@@ -1920,6 +1921,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       code = el_def_place_return::finalize_place_return(e, vars, code, rt);
     }
     e.b.data.definitions[e.context].code = [code];
+    el_trace::returned(e, "body");
     // The return-promotion verdicts Rust's `ref_return` takes on this body, for the route gate.
     el_retpromo::report(e, vars, code, body!, el_retpromo::body_end(e, body!), inferred: infers && e.first_pass);
     if e.first_pass {

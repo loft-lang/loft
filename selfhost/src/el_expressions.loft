@@ -1265,6 +1265,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // `fn(…) -> τ` says nothing of the closure the caller passed, whose capture the answer may
     // be, so the answer is copied before it escapes — loft#1185.)
     || (match code { NdBlock { block: frb } => len(frb[0].operators) > 0 && match el_ir::unspan(el_ir::last(frb[0].operators)) { NdCallRef { var: frv } => frv >= 0 && frv < len(vars.vars) && vars.vars[frv].argument, _ => false }, _ => false } && el_ex_copy::record_result(result) && el_types::struct_enum_def(result) < 0));
+  el_trace::returned(e, "tail");
   // (A body that ends in a `return` statement delivered its value there, `record_return`.)
   expr_tail = el_ex_deliver::tail_syntax(e, vars.body) >= 0 && !(e.p.nodes[el_ex_deliver::tail_syntax(e, vars.body)] is SJump);
   // (`state_route_delivery`: the selector's `MaterializeView` verdict at the tail, as Rust prints
@@ -1299,6 +1300,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       mat_tail = true;
     }
   }
+  el_trace::returned(e, "view");
   // The same `MaterializeView` for a LAMBDA (loft#2882): on the first pass it has no buffer, and
   // the copy's work ref grows into its hidden parameter (`lambda_view_grow`); on the second that
   // parameter is the buffer the tail is copied into, as a function's `__retbuf` is.  A tail its
@@ -1369,6 +1371,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   if rb >= 0 && e.first_pass && !mat_tail && el_ex_return::merge_view_call(e, vars, code) == null {
     el_ex_text_return::rename_ret_buffer(e, vars, code, rb);
   }
+  el_trace::returned(e, "renames");
   // A tail local the first pass did not rename (two records made through it there) is renamed
   // now — the signature takes its name; the body keeps its own build.
   renamed_now = false;
@@ -2023,6 +2026,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       _ => {}
     }
   }
+  el_trace::returned(e, "delivered");
   // The body of a record-returning function is typed as the declared result as the pass found
   // it — the deps the first pass gave it, in attribute numbering.  So is a template's answering
   // its variable, which takes none of the record delivery (`generic_promote_ok`).
@@ -2093,6 +2097,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     code = el_ex_if::block_typed(code, el_types::with_deps(el_types::without_deps(result), [el_ex_return::return_buffer(e, vars)]));
   }
   fin = finish_body(e, vars, code);
+  el_trace::returned(e, "finished");
   e.ret_site_unsettled = false;
   // A `-> E?` body (a struct enum) borrows the visible parameters an early `return` merged,
   // whatever its tail builds (`return code; … NB { m: k }` is typed `ref(N)["code"]?`).
