@@ -1,0 +1,234 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51, @PLN254 Part 13.11a — VM register & session moment ring for differential reverse-stepping,
+// paired with `selfhost/crt/shim/crt_reverse.h` (`loft_diff256.h`).  Kept free of compiler-front-end
+// imports (`el_*`, `scope_*`) so fast VM-level proof tests run in seconds on every CI pass.
+
+use crt;
+use ir;
+use state;
+use natives;
+use fill_run;
+
+// The execution-mutable VM registers saved alongside a C-runtime differential moment (`c_id`).
+pub struct VmMoment {
+  pub c_id: integer,
+  pub code_pos: integer,
+  pub stk: integer,
+  pub stack_pos: integer,
+  pub stack_cap: integer,
+  pub frames: vector<state::CallFrame>,
+  pub fault: text,
+  pub overflowed: integer,
+  pub stopped: boolean,
+  pub unknown: integer,
+  pub reported: vector<text>,
+  pub native: integer,
+  pub call_target: integer,
+  pub fn_work: vector<state::FnBuf>,
+  pub dest_calls: vector<state::FnBuf>,
+  pub fnref_dest: vector<integer>,
+  pub cos: vector<state::CoFrame>,
+  pub co_active: vector<integer>,
+  pub co_generation: integer,
+  pub par_depths: vector<integer>,
+  pub arm_offsets: vector<integer>,
+  pub arm_depth: integer,
+  pub stop_drops: vector<integer>,
+  pub ov_piece: text,
+  pub ov_hits: vector<integer>,
+  pub ov_target_kind: integer,
+  pub ov_target_off: integer,
+  pub lazy_s: vector<integer>,
+  pub lazy_r: vector<integer>,
+  pub lazy_p: vector<integer>,
+  pub lazy_n: vector<integer>,
+  pub lazy_why: vector<text>,
+  pub bind_s: vector<integer>,
+  pub bind_r: vector<integer>,
+  pub bind_p: vector<integer>,
+  pub bind_src: vector<text>,
+  pub pjobs: vector<natives::ParJob>,
+  pub pbufs: vector<natives::ParBuf>,
+  pub running: boolean,
+  pub tag: integer,
+}
+
+pub fn mark_state_stores(s: state::State) {
+  crt::rev_mark_store(s.stk, true);
+  for c in s.consts {
+    if c.store_nr != state::NULL_STORE {
+      crt::rev_mark_store(c.store_nr, true);
+    }
+  }
+}
+
+pub fn begin_moment(s: state::State, ctx: fill_run::StepCtx, running: boolean, depth: integer, tag: integer) -> VmMoment? {
+  if depth <= 0 || !running {
+    return null;
+  }
+  cid = crt::rev_begin_moment(depth);
+  if cid <= 0 {
+    return null;
+  }
+  VmMoment {
+    c_id: cid,
+    code_pos: s.code_pos,
+    stk: s.stk,
+    stack_pos: s.stack_pos,
+    stack_cap: s.stack_cap,
+    frames: [for k in 0..s.depth { s.frame_at(k) }],
+    fault: s.fault,
+    overflowed: s.overflowed,
+    stopped: s.stopped,
+    unknown: s.unknown,
+    reported: [for r in s.reported { r }],
+    native: s.native,
+    call_target: s.call_target,
+    fn_work: [for w in s.fn_work { w }],
+    dest_calls: [for w in s.dest_calls { w }],
+    fnref_dest: [for x in s.fnref_dest { x }],
+    cos: [for c in s.cos { c }],
+    co_active: [for x in s.co_active { x }],
+    co_generation: s.co_generation,
+    par_depths: [for x in s.par_depths { x }],
+    arm_offsets: [for x in s.arm_offsets { x }],
+    arm_depth: s.arm_depth,
+    stop_drops: [for x in s.stop_drops { x }],
+    ov_piece: s.ov_piece,
+    ov_hits: [for x in s.ov_hits { x }],
+    ov_target_kind: s.ov_target_kind,
+    ov_target_off: s.ov_target_off,
+    lazy_s: [for x in s.lazy_s { x }],
+    lazy_r: [for x in s.lazy_r { x }],
+    lazy_p: [for x in s.lazy_p { x }],
+    lazy_n: [for x in s.lazy_n { x }],
+    lazy_why: [for x in s.lazy_why { x }],
+    bind_s: [for x in s.bind_s { x }],
+    bind_r: [for x in s.bind_r { x }],
+    bind_p: [for x in s.bind_p { x }],
+    bind_src: [for x in s.bind_src { x }],
+    pjobs: [for j in ctx.pjobs { j }],
+    pbufs: [for b in ctx.pbufs { b }],
+    running: running,
+    tag: tag,
+  }
+}
+
+// Commit `pending` into `moments` and evict any older entries C dropped for `max_steps` or `max_bytes`.
+// Answers the oldest `c_id` retained (`> 0`), or `-1` when nothing was retained.
+pub fn commit_moment(moments: &vector<VmMoment>, pending: VmMoment?) -> integer {
+  if pending == null {
+    return -1;
+  }
+  oldest = crt::rev_commit_moment();
+  if oldest <= 0 {
+    moments = [];
+    return -1;
+  }
+  moments += [pending!];
+  #decreases len(moments)
+  while len(moments) > 0 && moments[0]!.c_id < oldest {
+    moments.remove(0);
+  }
+  oldest
+}
+
+pub fn abort_moment(pending: VmMoment?) {
+  if pending != null {
+    crt::rev_abort_moment();
+  }
+}
+
+pub fn clear_moments(moments: &vector<VmMoment>) {
+  moments = [];
+  crt::rev_clear();
+}
+
+// Pop and restore the most recent moment into `s` and `ctx`.  Answers the restored moment's `tag`
+// (`>= 0`), or `-1` when the ring is empty.
+pub fn restore_last(moments: &vector<VmMoment>, s: state::State, ctx: fill_run::StepCtx, running: &boolean) -> integer {
+  n = len(moments);
+  if !running || n == 0 {
+    return -1;
+  }
+  vm = moments[n - 1]!;
+  cid = crt::rev_step_back(vm.stk, vm.stack_pos);
+  if cid <= 0 {
+    moments = [];
+    return -1;
+  }
+  moments.remove(n - 1);
+  s.code_pos = vm.code_pos;
+  s.stk = vm.stk;
+  s.stack_pos = vm.stack_pos;
+  s.stack_cap = vm.stack_cap;
+  s.depth = len(vm.frames);
+  for k in 0..len(vm.frames) {
+    fr = vm.frames[k]!;
+    at = k * state::FRAME_BYTES;
+    crt::poke_i64(s.fbase, at, fr.d_nr);
+    crt::poke_i64(s.fbase, at + 8, fr.call_pos);
+    crt::poke_i64(s.fbase, at + 16, fr.args_base);
+    crt::poke_i64(s.fbase, at + 24, fr.args_size);
+  }
+  s.fault = vm.fault;
+  s.overflowed = vm.overflowed;
+  s.stopped = vm.stopped;
+  s.unknown = vm.unknown;
+  s.reported = vm.reported;
+  s.native = vm.native;
+  s.call_target = vm.call_target;
+  s.fn_work = vm.fn_work;
+  s.dest_calls = vm.dest_calls;
+  s.fnref_dest = vm.fnref_dest;
+  s.cos = vm.cos;
+  s.co_active = vm.co_active;
+  s.co_generation = vm.co_generation;
+  s.par_depths = vm.par_depths;
+  s.arm_offsets = vm.arm_offsets;
+  s.arm_depth = vm.arm_depth;
+  s.stop_drops = vm.stop_drops;
+  s.ov_piece = vm.ov_piece;
+  s.ov_hits = vm.ov_hits;
+  s.ov_target_kind = vm.ov_target_kind;
+  s.ov_target_off = vm.ov_target_off;
+  s.lazy_s = vm.lazy_s;
+  s.lazy_r = vm.lazy_r;
+  s.lazy_p = vm.lazy_p;
+  s.lazy_n = vm.lazy_n;
+  s.lazy_why = vm.lazy_why;
+  s.bind_s = vm.bind_s;
+  s.bind_r = vm.bind_r;
+  s.bind_p = vm.bind_p;
+  s.bind_src = vm.bind_src;
+  ctx.pjobs = vm.pjobs;
+  ctx.pbufs = vm.pbufs;
+  running = vm.running;
+  if crt::rev_reloc_count() > 0 {
+    for r in 1..len(s.cos) {
+      if s.cos[r]!.live {
+        crt::rev_patch_owned(s.cos[r].owned);
+        g = s.cos[r]!.gen;
+        if g >= 0 {
+          for slot in s.gens[g]!.text_locals {
+            crt::rev_patch_bytes(s.cos[r].bytes, slot, 24);
+          }
+          for off in s.gens[g]!.text_args {
+            crt::rev_patch_bytes(s.cos[r].bytes, off, 16);
+          }
+        }
+        if s.cos[r]!.stash_state == 1 {
+          crt::rev_patch_bytes(s.cos[r].stash, 0, 0);
+        }
+      }
+    }
+  }
+  vm.tag
+}
+
+pub fn subject_snapshot(s: state::State) -> vector<u8> {
+  crt::rev_subject_snapshot(s.stk, s.stack_pos)
+}

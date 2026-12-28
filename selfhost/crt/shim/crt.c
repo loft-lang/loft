@@ -62,7 +62,28 @@ static uint64_t loft_crt_heap_told = 0;
         if (loft_crt_heap_most > loft_crt_heap_told + loft_crt_heap_told / 16) loft_crt_heap_due = 1; \
     } } while (0)
 static void loft_crt_note_pc(uint32_t nr, uint32_t pc);
-#define LOFT_STORE_MADE(nr) loft_crt_note_pc((nr), loft_crt_cur_pc)
+static int loft_crt_subject_on = 0;
+static uint8_t *loft_crt_subject_store = 0;
+static uint32_t loft_crt_subject_cap = 0;
+static uint8_t *loft_crt_rev_reserved = 0;
+static uint32_t loft_crt_rev_res_cap = 0;
+static void loft_crt_note_subject(uint32_t nr, int is_subject) {
+    if (nr >= loft_crt_subject_cap) {
+        uint32_t cap = loft_crt_subject_cap ? loft_crt_subject_cap * 2 : 64;
+        while (cap <= nr) cap *= 2;
+        uint8_t *grown = (uint8_t *) realloc(loft_crt_subject_store, cap);
+        if (!grown) return;
+        memset(grown + loft_crt_subject_cap, 0, cap - loft_crt_subject_cap);
+        loft_crt_subject_store = grown;
+        loft_crt_subject_cap = cap;
+    }
+    loft_crt_subject_store[nr] = (uint8_t) (is_subject != 0);
+}
+static inline int loft_crt_rev_skip_slot(uint32_t nr) {
+    return !loft_crt_subject_on && nr < loft_crt_rev_res_cap && loft_crt_rev_reserved[nr] != 0;
+}
+#define LOFT_STORE_SKIP(nr) loft_crt_rev_skip_slot(nr)
+#define LOFT_STORE_MADE(nr) (loft_crt_note_pc((nr), loft_crt_cur_pc), loft_crt_note_subject((nr), loft_crt_subject_on))
 #include "loft_store.h"
 static int loft_crt_strict_on = -1;
 static int loft_crt_poison_on = -1;
@@ -1074,6 +1095,9 @@ void loft_crt_release_halted_text_slot(int64_t store, int64_t at) {
     }
 }
 
+static void loft_crt_own_str_add(char *p, size_t len, int64_t store, int64_t at, uint8_t is_arg_slot);
+static void loft_crt_own_str_remove(const char *p);
+
 /* An argument's slot: a view of a copy of `val`, or the null text's view (no pointer). */
 void loft_crt_set_slot_arg(int64_t store, int64_t at, const char *val, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
@@ -1086,6 +1110,8 @@ void loft_crt_set_slot_arg(int64_t store, int64_t at, const char *val, int64_t b
     if (!copy) { fputs("loft: out of memory\n", stderr); abort(); }
     memcpy(copy, v.p, v.len);
     copy[v.len] = 0;
+    if (loft_crt_subject_on || (store >= 0 && (uint32_t) store < loft_crt_subject_cap && loft_crt_subject_store[store]))
+        loft_crt_own_str_add(copy, v.len, store, at, 1);
     loft_str *a = (loft_str *) loft_crt_slot_at(cx, store, at);
     a->p = copy;
     a->len = v.len;
@@ -1095,6 +1121,7 @@ void loft_crt_set_slot_arg(int64_t store, int64_t at, const char *val, int64_t b
 void loft_crt_slot_arg_free(int64_t store, int64_t at) {
     loft_cx *cx = &loft_main_cx;
     loft_str *a = (loft_str *) loft_crt_slot_at(cx, store, at);
+    loft_crt_own_str_remove(a->p);
     free((char *) a->p);
     a->p = 0;
     a->len = 0;
@@ -1834,9 +1861,12 @@ int64_t loft_crt_stack_str_own(int64_t store, int64_t at) {
     loft_cx *cx = &loft_main_cx;
     loft_str *v = (loft_str *) loft_crt_slot_at(cx, store, at);
     if (v->len == 0 || loft_str_is_null(cx, *v)) return 0;
-    char *copy = (char *) malloc(v->len);
+    char *copy = (char *) malloc(v->len + 1);
     if (!copy) return 0;
     memcpy(copy, v->p, v->len);
+    copy[v->len] = 0;
+    if (loft_crt_subject_on || (store >= 0 && (uint32_t) store < loft_crt_subject_cap && loft_crt_subject_store[store]))
+        loft_crt_own_str_add(copy, v->len, store, -1, 0);
     v->p = copy;
     return (int64_t) (intptr_t) copy;
 }
@@ -1844,6 +1874,8 @@ int64_t loft_crt_stack_str_own(int64_t store, int64_t at) {
 /* The copy `loft_crt_stack_str_own` made, released when its frame ends. */
 void loft_crt_owned_free(int64_t copy) {
     loft_cx *cx = &loft_main_cx;
+    (void) cx;
+    loft_crt_own_str_remove((const char *) (intptr_t) copy);
     free((void *) (intptr_t) copy);
 }
 
@@ -5718,114 +5750,7 @@ void loft_crt_tell_past(const char *t, int64_t n) {
     }
 }
 
-/* A place to step back to is this whole process, standing still: the run goes on in a copy of it, and to
- * step back is to end that copy.  So everything the program holds is as it was, whatever it is.  Each
- * waits on a pipe that the ones after it hold open: a message on it wakes it, and its end ends it. */
-#if !defined(_WIN32) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
-typedef struct { pid_t pid; int to; } loft_crt_past;
-static loft_crt_past *loft_crt_pasts = 0;
-static int64_t loft_crt_npasts = 0;
-/* The first is the process that was started and stays; are places after it gone? */
-static int loft_crt_past_cut = 0;
-static char *loft_crt_woken_with = 0;
-static int64_t loft_crt_woken_len = 0;
-#endif
-
-/* Keep this moment, at most `most` of them: 1 as the run goes on, 2 when it was stepped back to
- * (`loft_crt_woken`), 0 when it cannot be kept. */
-int64_t loft_crt_keep_moment(int64_t most) {
-#if defined(_WIN32) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    (void) most;
-    return 0;
-#else
-    /* (What a program changes in a file it maps would stay changed.) */
-    for (uint32_t i = 0; i < loft_main_cx.nstores; i++) {
-        if (loft_main_cx.stores[i].live && loft_main_cx.stores[i].mapped) return 0;
-    }
-    loft_crt_past *grown = (loft_crt_past *) realloc(loft_crt_pasts, (size_t) (loft_crt_npasts + 1) * sizeof *grown);
-    int ends[2];
-    if (!grown) return 0;
-    loft_crt_pasts = grown;
-    if (pipe(ends) != 0) return 0;
-    fcntl(ends[0], F_SETFD, FD_CLOEXEC);
-    fcntl(ends[1], F_SETFD, FD_CLOEXEC);
-    fflush(0);
-    pid_t here = getpid(), pid = fork();
-    if (pid < 0) {
-        close(ends[0]);
-        close(ends[1]);
-        return 0;
-    }
-    if (pid == 0) {
-        close(ends[0]);
-        loft_crt_pasts[loft_crt_npasts].pid = here;
-        loft_crt_pasts[loft_crt_npasts++].to = ends[1];
-        if (loft_crt_npasts > (most < 2 ? 2 : most)) {
-            kill(loft_crt_pasts[1].pid, SIGKILL);
-            close(loft_crt_pasts[1].to);
-            loft_crt_npasts--;
-            memmove(loft_crt_pasts + 1, loft_crt_pasts + 2, (size_t) (loft_crt_npasts - 1) * sizeof *loft_crt_pasts);
-            loft_crt_past_cut = 1;
-        }
-        return 1;
-    }
-    close(ends[1]);
-    free(loft_crt_woken_with);
-    loft_crt_woken_with = 0;
-    loft_crt_woken_len = 0;
-    int64_t cap = 0;
-    for (;;) {
-        if (cap - loft_crt_woken_len < 4096) {
-            char *more = (char *) realloc(loft_crt_woken_with, (size_t) (cap = cap * 2 + 8192));
-            if (!more) _exit(1);
-            loft_crt_woken_with = more;
-        }
-        ssize_t n = read(ends[0], loft_crt_woken_with + loft_crt_woken_len, (size_t) (cap - loft_crt_woken_len));
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        loft_crt_woken_len += n;
-    }
-    if (loft_crt_woken_len == 0) _exit(0);
-    close(ends[0]);
-    while (waitpid(pid, 0, 0) < 0 && errno == EINTR) { }
-    return 2;
-#endif
-}
-
-/* Step back to the last moment kept, which is told `t` (never empty); comes back, with 0, only where there
- * is none. */
-int64_t loft_crt_step_back(const char *t, int64_t n) {
-#if defined(_WIN32) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    (void) t;
-    (void) n;
-#else
-    if (loft_crt_npasts > (loft_crt_past_cut ? 1 : 0)) {
-        int to = loft_crt_pasts[loft_crt_npasts - 1].to;
-        fflush(0);
-        while (n > 0) {
-            ssize_t done = write(to, t, (size_t) n);
-            if (done < 0 && errno == EINTR) continue;
-            if (done <= 0) return 0;
-            t += done;
-            n -= done;
-        }
-        _exit(0);
-    }
-#endif
-    return 0;
-}
-
-/* What the one that stepped back told, and how long it is. */
-int64_t loft_crt_woken(char *out, int64_t cap) {
-#if defined(_WIN32) || defined(__wasi__) || defined(__EMSCRIPTEN__)
-    (void) out;
-    (void) cap;
-    return 0;
-#else
-    if (cap >= loft_crt_woken_len && loft_crt_woken_len > 0) memcpy(out, loft_crt_woken_with, (size_t) loft_crt_woken_len);
-    return loft_crt_woken_len;
-#endif
-}
+#include "crt_reverse.h"
 
 /* The columns of the terminal this program is typed at, 80 for one that does not say; 0 for no terminal. */
 int64_t loft_crt_input_columns(void) {
@@ -5954,7 +5879,7 @@ int64_t loft_crt_accept(int64_t fd) {
 }
 
 /* `n` bytes of a connection, waited for; how many there were before its end.  No more is taken than is
- * asked for: what is read ahead would be read again after a step back (`loft_crt_step_back`). */
+ * asked for. */
 int64_t loft_crt_receive(int64_t fd, char *out, int64_t n) {
     loft_cx *cx = &loft_main_cx;
     int64_t got = 0;

@@ -1739,3 +1739,184 @@ fn a_null_local_seeds_with_its_type() {
         "a discharged null evaluates over the seeded frame"
     );
 }
+
+/// @PLN254 Part 13.11a — proof program for 256-byte differential reverse-stepping on the Rust
+/// half (matching `selfhost/tests/debug_reverse_test.loft`): makes, grows, shrinks
+/// (`store_reclaim`), and releases stores, mutates stack and record texts across reallocation,
+/// and suspends/resumes/exhausts a coroutine.  Steps forward to the final assertion line,
+/// capturing a whole-memory snapshot and frame rendering at every stop, then steps all the way
+/// back to the start comparing every stop byte-for-byte, and finally re-steps forward to clean
+/// completion.
+#[test]
+fn proof_program_forward_and_back_matches_whole_memory_copies() {
+    let mut p = repl();
+    let defs = [
+        "struct Box { id: integer, label: text }\n\
+         struct Bag { items: vector<integer>, tag: text }\n\
+         fn gen(prefix: text, count: integer) -> iterator<text> {\n\
+           i = 0;\n\
+           while i < count {\n\
+             cur = \"{prefix}:{i}\";\n\
+             yield cur;\n\
+             i += 1;\n\
+           }\n\
+         }\n\
+         fn make_temp(k: integer) -> integer {\n\
+           tmp = Box { id: k * 10, label: \"temp-{k}\" };\n\
+           tmp.id + tmp.label.size()\n\
+         }\n\
+         fn proof() -> integer {\n\
+           msg = \"start\";\n\
+           bag = Bag { items: [1, 2, 3], tag: \"initial\" };\n\
+           for n in 0..320 { bag.items += [n * 3]; }\n\
+           grown = len(bag.items);\n\
+           b1 = Box { id: 1, label: \"alpha\" };\n\
+           msg += \"-{b1.label}-long-enough-to-reallocate-buffer\";\n\
+           b1 = Box { id: 2, label: \"beta\" };\n\
+           tval = make_temp(7);\n\
+           it = gen(\"item\", 2);\n\
+           first = it#next ?? \"\";\n\
+           bag.items = [10, 20];\n\
+           shrunk = store_reclaim(bag);\n\
+           second = it#next ?? \"\";\n\
+           done = it#next ?? \"end\";\n\
+           total = grown + b1.id + tval + shrunk + len(bag.items) + msg.size() + first.size() + second.size() + done.size();\n\
+           assert(shrunk > 0 && total > 350, \"{shrunk} {total}\");\n\
+           total\n\
+         }",
+    ];
+    let mut state = run_to_pause(&mut p, &defs, "proof()", "proof", 16);
+    assert_eq!(
+        state.reverse_total_bytes(),
+        0,
+        "reverse off holds zero shadow/delta bytes"
+    );
+    state.set_reverse(true);
+    state.set_reverse_depth(400);
+
+    let frame_str = |s: &State| format!("{:?}", s.paused_frame());
+    let mut lines = vec![state.paused_line()];
+    let mut frames = vec![frame_str(&state)];
+    let mut copies = vec![state.debug_memory_snapshot(&p.data)];
+
+    let mut steps = 0usize;
+    while state.paused_line() != Some(31) && steps < 350 {
+        assert!(
+            state.debug_step(StepMode::Into, &p.data),
+            "forward step {steps} must pause before proof returns"
+        );
+        lines.push(state.paused_line());
+        frames.push(frame_str(&state));
+        copies.push(state.debug_memory_snapshot(&p.data));
+        steps += 1;
+    }
+    assert_eq!(state.paused_line(), Some(31), "reached line 31");
+    assert!(steps > 15, "stepped through coroutine and store ops: {steps}");
+
+    for back_idx in 0..steps {
+        let want_k = steps - 1 - back_idx;
+        assert!(state.step_back(&p.data), "step_back to stop {want_k}");
+        assert_eq!(
+            state.paused_line(),
+            lines[want_k],
+            "line mismatch at stop {want_k}"
+        );
+        assert_eq!(
+            frame_str(&state),
+            frames[want_k],
+            "frame mismatch at stop {want_k}"
+        );
+        assert_eq!(
+            state.debug_memory_snapshot(&p.data),
+            copies[want_k],
+            "whole-memory snapshot mismatch at stop {want_k} (line={:?}, frame={})",
+            lines[want_k],
+            frames[want_k]
+        );
+    }
+    assert!(
+        !state.step_back(&p.data),
+        "floor step_back returns false cleanly"
+    );
+    assert_eq!(
+        state.debug_memory_snapshot(&p.data),
+        copies[0],
+        "floor stop 0 intact"
+    );
+
+    // Re-step forward from the restored start all the way to line 31 and then program finish.
+    for fwd in 1..=steps {
+        assert!(state.debug_step(StepMode::Into, &p.data), "re-forward {fwd}");
+        assert_eq!(state.paused_line(), lines[fwd], "re-forward {fwd} line");
+        assert_eq!(frame_str(&state), frames[fwd], "re-forward {fwd} frame");
+    }
+    // Clear reverse and verify all shadow & delta memory drops to 0.
+    state.set_reverse(false);
+    assert_eq!(
+        state.reverse_total_bytes(),
+        0,
+        "disarming reverse frees all shadows and deltas"
+    );
+    assert!(
+        !state.debug_step(StepMode::Continue, &p.data),
+        "re-forward finishes cleanly without fault"
+    );
+    assert!(
+        state.database.runtime_error.is_none(),
+        "no runtime error on re-forward finish"
+    );
+}
+
+/// @PLN254 Part 13.11a — byte bound (`set_reverse_bytes` / `LOFT_REVERSE_BYTES`) evicts the
+/// oldest retained steps first while keeping the newest steps reversible, and a step over an
+/// unchanged large vector records only the changed 256-byte blocks.
+#[test]
+fn reverse_byte_bound_evicts_oldest_first_and_diffs_only_changed_blocks() {
+    let mut p = repl();
+    let defs = [
+        "fn run_vec() -> integer {\n\
+           v: vector<integer> = [];\n\
+           for k in 0..4096 { v += [k]; }\n\
+           s = 0;\n\
+           v[0] = 101;\n\
+           s += v[0];\n\
+           v[2000] = 202;\n\
+           s += v[2000];\n\
+           v[4000] = 303;\n\
+           s += v[4000];\n\
+           s\n\
+         }",
+    ];
+    // Pause at line 5 (`v[0] = 101;`), after the 32 KB vector `v` has already been built.
+    let mut state = run_to_pause(&mut p, &defs, "run_vec()", "run_vec", 5);
+    state.set_reverse(true);
+    state.set_reverse_depth(200);
+
+    // Step 6 lines across the 32 KB vector: each step touches at most one 256-byte block of `v`
+    // plus one 256-byte block of `stack_cur`, so 6 steps must take far less than 1 copy of `v`.
+    for i in 0..6 {
+        assert!(state.debug_step(StepMode::Over, &p.data), "step {i}");
+    }
+    assert_eq!(state.reverse_ring_len(), 6);
+    assert!(
+        state.reverse_ring_bytes() < 16 * 1024,
+        "6 differential steps over a 32 KB vector took {} ring bytes (expected < 16 KB)",
+        state.reverse_ring_bytes()
+    );
+
+    // Tighten the byte bound to half the current ring bytes: oldest steps evict first,
+    // leaving at least one newest step reversible.
+    let half = (state.reverse_ring_bytes() / 2).max(1);
+    state.set_reverse_bytes(half);
+    let kept = state.reverse_ring_len();
+    assert!(
+        (1..6).contains(&kept),
+        "byte bound {half} kept {kept} of 6 steps"
+    );
+    assert!(state.reverse_ring_bytes() <= half);
+    let mut backed = 0usize;
+    while state.step_back(&p.data) {
+        backed += 1;
+    }
+    assert_eq!(backed, kept, "stepped back exact retained window");
+}

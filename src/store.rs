@@ -169,6 +169,12 @@ impl Drop for U32List {
     }
 }
 
+impl PartialEq for U32List {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
 // SAFETY: the list owns its block outright, as a `Vec<u32>` would.
 unsafe impl Send for U32List {}
 unsafe impl Sync for U32List {}
@@ -449,6 +455,12 @@ impl Drop for Claims {
     }
 }
 
+impl PartialEq for Claims {
+    fn eq(&self, other: &Self) -> bool {
+        self.live == other.live && self.nwords == other.nwords && self.words() == other.words()
+    }
+}
+
 // SAFETY: the set owns its block outright, as a `Vec<u64>` would.
 unsafe impl Send for Claims {}
 unsafe impl Sync for Claims {}
@@ -624,6 +636,71 @@ impl Claims {
 
     fn is_empty(&self) -> bool {
         self.live == 0
+    }
+}
+
+/// Execution-mutable allocator metadata of one [`Store`] slot, captured by the 256-byte
+/// differential reverse-stepping engine (`database::reverse`) only when metadata or size
+/// changed during a step.
+#[derive(Clone, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct StoreRevMeta {
+    pub size: u32,
+    pub live: bool,
+    pub known_type: u16,
+    pub pinned: bool,
+    pub read_only: u8,
+    pub user_locked: bool,
+    pub lock_origin: std::borrow::Cow<'static, str>,
+    pub alloc_serial: u64,
+    claims: Claims,
+    referenced: Claims,
+    removed: Claims,
+    lazy_free: Claims,
+    parked_set: Claims,
+    pub released_root: bool,
+    parked_heads: [u32; PARK_MAX_WORDS as usize + 1],
+    parked_count: u32,
+    claimed_end: u32,
+    free_root: u32,
+    wild: u32,
+    dead_words: u32,
+    needs_coalesce: bool,
+    lazy: bool,
+    pub defined: bool,
+    no_park: bool,
+    placed: U32List,
+    pub frame_holds: u32,
+    pub orphaned: bool,
+    pub legacy_nul: bool,
+    hgen: u64,
+    pub stack_buffer: bool,
+    pub runtime_own: bool,
+    wilderness: bool,
+    carve: bool,
+    move_on_grow: bool,
+    pub generation: u32,
+    pub tag: u32,
+    pub store_nr: u16,
+    pub created_at: u32,
+    pub freed_at: u32,
+    pub last_op_at: u32,
+    pub parse_errors: Vec<String>,
+    pub parse_type: u16,
+}
+
+impl StoreRevMeta {
+    #[must_use]
+    pub(crate) fn byte_cost(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + (self.claims.nwords
+                + self.referenced.nwords
+                + self.removed.nwords
+                + self.lazy_free.nwords
+                + self.parked_set.nwords) as usize
+                * 8
+            + self.placed.n as usize * 4
+            + self.parse_errors.iter().map(String::len).sum::<usize>()
     }
 }
 
@@ -3891,6 +3968,208 @@ impl Store {
         let mut s = Store::new(4);
         s.live = false;
         s
+    }
+
+    /// Whether this store holds durable or external bytes that cannot be reversed in memory.
+    #[must_use]
+    pub(crate) fn is_reverse_unsupported(&self) -> bool {
+        self.is_file_backed()
+            || (self.live
+                && (self.foreign.is_some() || self.read_only == Self::RO_FOREIGN || self.borrowed))
+    }
+
+    /// Whether this store is immutable for the whole run (`CONST_STORE`), needing no shadow.
+    #[must_use]
+    pub(crate) fn is_reverse_immutable(&self) -> bool {
+        self.live && self.read_only == Self::RO_CONST
+    }
+
+    /// Raw bytes `0 .. size * 8` of an owned in-memory store for 256-byte differential compare.
+    #[must_use]
+    pub(crate) fn rev_raw_slice(&self) -> &[u8] {
+        // SAFETY: owned in-memory stores allocate `size * 8` bytes at `ptr`.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.size as usize * 8) }
+    }
+
+    /// Mutable raw bytes `0 .. size * 8` of an owned in-memory store for 256-byte revert.
+    pub(crate) fn rev_raw_slice_mut(&mut self) -> &mut [u8] {
+        // SAFETY: owned in-memory stores allocate `size * 8` bytes at `ptr`.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size as usize * 8) }
+    }
+
+    /// Capture execution-mutable allocator metadata of this store slot.
+    #[must_use]
+    pub(crate) fn rev_meta(&self) -> StoreRevMeta {
+        StoreRevMeta {
+            size: self.size,
+            live: self.live,
+            known_type: self.known_type,
+            pinned: self.pinned,
+            read_only: self.read_only,
+            user_locked: self.user_locked,
+            lock_origin: self.lock_origin.clone(),
+            alloc_serial: self.alloc_serial,
+            claims: self.claims.clone(),
+            referenced: self.referenced.clone(),
+            removed: self.removed.clone(),
+            lazy_free: self.lazy_free.clone(),
+            parked_set: self.parked_set.clone(),
+            released_root: self.released_root,
+            parked_heads: self.parked_heads,
+            parked_count: self.parked_count,
+            claimed_end: self.claimed_end,
+            free_root: self.free_root,
+            wild: self.wild,
+            dead_words: self.dead_words,
+            needs_coalesce: self.needs_coalesce,
+            lazy: self.lazy,
+            defined: self.defined,
+            no_park: self.no_park,
+            placed: self.placed.clone(),
+            frame_holds: self.frame_holds,
+            orphaned: self.orphaned,
+            legacy_nul: self.legacy_nul,
+            hgen: self.hgen,
+            stack_buffer: self.stack_buffer,
+            runtime_own: self.runtime_own,
+            wilderness: self.wilderness,
+            carve: self.carve,
+            move_on_grow: self.move_on_grow,
+            generation: self.generation,
+            tag: self.tag,
+            store_nr: self.store_nr,
+            created_at: self.created_at,
+            freed_at: self.freed_at,
+            last_op_at: self.last_op_at,
+            parse_errors: self.parse_errors.clone(),
+            parse_type: self.parse_type,
+        }
+    }
+
+    /// Compare execution-mutable allocator metadata in place without allocating.
+    #[must_use]
+    pub(crate) fn rev_meta_eq(&self, m: &StoreRevMeta) -> bool {
+        self.size == m.size
+            && self.live == m.live
+            && self.known_type == m.known_type
+            && self.pinned == m.pinned
+            && self.read_only == m.read_only
+            && self.user_locked == m.user_locked
+            && self.alloc_serial == m.alloc_serial
+            && self.released_root == m.released_root
+            && self.parked_count == m.parked_count
+            && self.claimed_end == m.claimed_end
+            && self.free_root == m.free_root
+            && self.wild == m.wild
+            && self.dead_words == m.dead_words
+            && self.needs_coalesce == m.needs_coalesce
+            && self.lazy == m.lazy
+            && self.defined == m.defined
+            && self.no_park == m.no_park
+            && self.frame_holds == m.frame_holds
+            && self.orphaned == m.orphaned
+            && self.legacy_nul == m.legacy_nul
+            && self.hgen == m.hgen
+            && self.stack_buffer == m.stack_buffer
+            && self.runtime_own == m.runtime_own
+            && self.wilderness == m.wilderness
+            && self.carve == m.carve
+            && self.move_on_grow == m.move_on_grow
+            && self.generation == m.generation
+            && self.tag == m.tag
+            && self.store_nr == m.store_nr
+            && self.created_at == m.created_at
+            && self.freed_at == m.freed_at
+            && self.last_op_at == m.last_op_at
+            && self.parse_type == m.parse_type
+            && self.parked_heads == m.parked_heads
+            && self.lock_origin == m.lock_origin
+            && self.parse_errors == m.parse_errors
+            && self.claims == m.claims
+            && self.referenced == m.referenced
+            && self.removed == m.removed
+            && self.lazy_free == m.lazy_free
+            && self.parked_set == m.parked_set
+            && self.placed == m.placed
+    }
+
+    /// Restore allocator metadata and resize the underlying store buffer in place, keeping
+    /// [`crate::store_budget`] accounting exact.
+    pub(crate) fn rev_apply_meta(&mut self, m: &StoreRevMeta) {
+        self.set_known_type(m.known_type);
+        self.set_created_at(m.created_at);
+        if m.size != self.size {
+            let old_bytes = self.size as usize * 8;
+            let new_bytes = m.size as usize * 8;
+            let old_layout = Layout::from_size_align(old_bytes, 8).expect("rev old layout");
+            let new_layout = Layout::from_size_align(new_bytes, 8).expect("rev new layout");
+            if new_bytes > old_bytes {
+                crate::store_budget::grow(self.known_type, old_bytes, new_bytes, self.created_at);
+                let old = self.ptr;
+                let grown = unsafe { A.realloc(old, old_layout, new_bytes) };
+                self.ptr = if grown.is_null() {
+                    std::alloc::handle_alloc_error(new_layout)
+                } else {
+                    grown
+                };
+                if m.defined {
+                    unsafe { self.ptr.add(old_bytes).write_bytes(0, new_bytes - old_bytes) };
+                }
+            } else {
+                let old = self.ptr;
+                let shrunk = unsafe { A.realloc(old, old_layout, new_bytes) };
+                self.ptr = if shrunk.is_null() {
+                    std::alloc::handle_alloc_error(new_layout)
+                } else {
+                    shrunk
+                };
+                crate::store_budget::shrink(self.known_type, old_bytes, new_bytes, self.created_at);
+            }
+            self.size = m.size;
+            if self.shadow_armed() {
+                self.init_shadow.resize(new_bytes, 0);
+            }
+        }
+        self.live = m.live;
+        self.pinned = m.pinned;
+        self.read_only = m.read_only;
+        self.user_locked = m.user_locked;
+        self.lock_origin.clone_from(&m.lock_origin);
+        self.alloc_serial = m.alloc_serial;
+        self.claims.clone_from(&m.claims);
+        self.referenced.clone_from(&m.referenced);
+        self.removed.clone_from(&m.removed);
+        self.lazy_free.clone_from(&m.lazy_free);
+        self.parked_set.clone_from(&m.parked_set);
+        self.released_root = m.released_root;
+        self.parked_heads = m.parked_heads;
+        self.parked_count = m.parked_count;
+        self.claimed_end = m.claimed_end;
+        self.free_root = m.free_root;
+        self.wild = m.wild;
+        self.dead_words = m.dead_words;
+        self.needs_coalesce = m.needs_coalesce;
+        self.lazy = m.lazy;
+        self.defined = m.defined;
+        self.no_park = m.no_park;
+        self.placed.clone_from(&m.placed);
+        self.frame_holds = m.frame_holds;
+        self.orphaned = m.orphaned;
+        self.legacy_nul = m.legacy_nul;
+        self.hgen = m.hgen;
+        self.stack_buffer = m.stack_buffer;
+        self.runtime_own = m.runtime_own;
+        self.wilderness = m.wilderness;
+        self.carve = m.carve;
+        self.move_on_grow = m.move_on_grow;
+        self.generation = m.generation;
+        self.tag = m.tag;
+        self.store_nr = m.store_nr;
+        self.freed_at = m.freed_at;
+        self.last_op_at = m.last_op_at;
+        self.parse_errors.clone_from(&m.parse_errors);
+        self.parse_type = m.parse_type;
+        self.recording = None;
     }
 
     // ---- LLRB free-space tree ------------------------------------------------
