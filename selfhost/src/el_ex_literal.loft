@@ -2191,20 +2191,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // `build_vector_list`'s record arm for a struct enum: the element made through the vector, the
   // item's record copied into it (a call that gives its store away frees it after), finished.
   // A tagged element (`vector<S?>`): made through the vector, its item's steps written into it.
+  // (Its elements are link words: what an item reads of the vector is read ahead of them.)
+  lw_lead: vector<ir::Node> = [];
   if lwd >= 0 && len(xs) > 0 {
-    lkt = el::def(e, lwd).known_type;
-    for it in items {
-      ls += [el::cl(e, "OpPushInt4", [w, ir::NdInt { n: 0 }])];
-      if !(e.p.nodes[it] is SNull) {
-        lw_last = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [w]), ir::NdInt { n: 1 }]);
-        lw_slot = el::cl(e, "OpGetVector", [w, ir::NdInt { n: 4 }, lw_last]);
-        lw_field = el::cl(e, "OpGetField", [lw_slot, ir::NdInt { n: 0 }, ir::NdInt { n: lkt }]);
-        lw_set = el_ex_into::out_of_line_set(e, vars, lw_field, lkt, lwd, it, elm: elm);
-        if lw_set != null {
-          ls += [lw_set!];
-        }
-      }
+    lws = link_word_items(e, vars, w, lwd, items, elm);
+    if lws == null {
+      return refused_build();
     }
+    lw_lead = lws!.lead;
+    ls += lws!.ops;
     xs = [];
   }
   if tsyn >= 0 && len(xs) > 0 {
@@ -2352,6 +2347,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       el_vars::depend(vars, elm, el_types::deps(el_vars::tp(vars, v))[0] ?? v);
     }
   }
+  if len(lw_lead) > 0 {
+    ls = lw_lead + ls;
+  }
   codes: vector<ir::Node> = [];
   for x in xs {
     codes += [x.code];
@@ -2387,6 +2385,98 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   Built { x: ex(ir::NdInsert { items: ls }, ir::TyVoid), items: codes, elem: in_t }
 }
 
+
+// The items of a list whose elements are link words (`vector<Tree?>` of a record that holds its own
+// kind): `lead` stands ahead of the first change to the vector, `ops` fill it.
+pub struct LinkItems {
+  pub lead: vector<ir::Node>,
+  pub ops: vector<ir::Node>
+}
+
+// Stands for the slot an item is written into while the item's own reads are looked at.
+LINK_SLOT = -1000001;
+
+// Does a function called under `n` get a record that holds the place `place`?
+fn hands_holder(e: el::El, n: ir::Node, place: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => if !starts_with(el::def(e, def_nr).name, "Op") && len([for a in args if place_prefix(e, el_ir::unspan(a), place) { 1 }]) > 0 { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if hands_holder(e, c, place) {
+      return true;
+    }
+  }
+  false
+}
+
+// `build_vector_list`'s link-word arm: each item pushes an absent slot (`OpPushInt4` of 0) and a
+// value is written into it as into a `τ?` field (`out_of_line_set`, `elm` the record a literal
+// fills).  The items are read before the vector changes (`@FR-E-Asgn-Compound`, `@FR-I-Comp`,
+// `snapshot_read_destination`): where each item that reads the vector is itself a read or a call,
+// every one of them into a `__ref_p2_N`; otherwise they read a copy taken first.  The answer is
+// null where an item is refused.
+pub fn link_word_items(e: el::El, vars: el_vars::Vars, place: ir::Node, lwd: integer, items: vector<integer>, elm: integer) -> LinkItems? {
+  lkt = el::def(e, lwd).known_type;
+  last = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [place]), ir::NdInt { n: 1 }]);
+  slot = el::cl(e, "OpGetField", [el::cl(e, "OpGetVector", [place, ir::NdInt { n: 4 }, last]), ir::NdInt { n: 0 }, ir::NdInt { n: lkt }]);
+  sets: vector<ir::Node> = [];
+  for it in items {
+    if e.p.nodes[it] is SNull {
+      sets += [ir::NdNull];
+      continue;
+    }
+    set = el_ex_into::out_of_line_set(e, vars, slot, lkt, lwd, it, elm: elm);
+    if set == null {
+      return null;
+    }
+    sets += [el_ex_place::replace_place_node(e, set!, slot, LINK_SLOT)];
+  }
+  lead: vector<ir::Node> = [];
+  reading = [for s in sets if el_ex_place::contains_place_node(e, s, place) || hands_holder(e, s, place) { s }];
+  if len(reading) > 0 {
+    if len([for s in reading if link_value(e, s) is NdNull { 1 }]) == 0 {
+      for i in 0..len(sets) {
+        given = if sets[i] is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { link_value(e, sets[i]) };
+        if !(given is NdNull) {
+          tmp = el_vars::work_ref_p2(vars, ir::TyOptional { inner: ir::TyReference { n: lwd, dep: [] } });
+          lead += [el_ir::v_set(tmp, given)];
+          sets[i] = el::cl(e, "OpSetChildRec", [ir::NdVar { n: LINK_SLOT }, ir::NdVar { n: tmp }, ir::NdInt { n: lkt }]);
+        }
+      }
+    } else {
+      elem: ir::TypeT = ir::TyOptional { inner: ir::TyReference { n: lwd, dep: [] } };
+      rows = vector_rows(e, elem, 0, true);
+      row = el_ex_vector::append_row(e, elem);
+      if rows == null || row < 0 {
+        el::refuse(e, "a vector literal that reads the vector it is written to");
+        return null;
+      }
+      src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: elem, dep: [] });
+      el_vars::set_defined(vars, src);
+      lead = literal_store(e, vars, src, rows!) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: src }, place, ir::NdInt { n: row }])];
+      sets = [for s in sets { el_ex_place::replace_place_node(e, s, place, src) }];
+    }
+  }
+  ops: vector<ir::Node> = [];
+  for s in sets {
+    ops += [el::cl(e, "OpPushInt4", [place, ir::NdInt { n: 0 }])];
+    if !(s is NdNull) {
+      ops += [el_ir::replace_var(s, LINK_SLOT, slot)];
+    }
+  }
+  LinkItems { lead: lead, ops: ops }
+}
+
+// The value of a link-word item that is one read or call (`OpSetChildRec(slot, <call>, …)`), null for
+// a literal built in the slot's record.
+fn link_value(e: el::El, set: ir::Node) -> ir::Node {
+  match set {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpSetChildRec" && len(args) == 3 && el_ir::unspan(args[1]!) is NdCall { args[1]! } else { ir::NdNull },
+    _ => ir::NdNull
+  }
+}
 
 // `snapshot_read_destination` for a literal that replaces the local `v` it reads: the ops that copy
 // `v` into a `_build_src_N`, to stand ahead of the store it is built in, with the ops of `ls` at

@@ -3378,6 +3378,7 @@ pub fn link_word_push_item(e: el::El, vars: el_vars::Vars, vec_expr: ir::Node, l
     return [];
   }
   lkt = el::def(e, lwd).known_type;
+  el_vars::set_var_type(vars, elm, ir::TyReference { n: lwd, dep: el_types::deps(el_vars::tp(vars, elm)) });
   out: vector<ir::Node> = [el::cl(e, "OpPushInt4", [vec_expr, ir::NdInt { n: 0 }])];
   if !(e.p.nodes[it] is SNull) {
     lw_last = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [vec_expr]), ir::NdInt { n: 1 }]);

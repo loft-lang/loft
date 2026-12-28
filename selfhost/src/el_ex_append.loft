@@ -481,17 +481,23 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
+  lwd = el_ex_into::link_word_elem_def(e, inner);
   for it in items {
     if e.p.nodes[it] is SRepeat {
       el::refuse(e, "a repeated vector item");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    lwd = el_ex_into::link_word_elem_def(e, inner);
     if lwd >= 0 {
-      lws = el_ex_into::link_word_push_item(e, vars, place, lwd, it, elm);
+      if e.first_pass {
+        _ = el_ex_into::link_word_push_item(e, vars, place, lwd, it, elm);
+        continue;
+      }
+      // (The whole list at once: what any item reads of the field is read ahead of the first.)
+      lws = el_ex_literal::link_word_items(e, vars, place, lwd, items, elm);
       if lws == null { return ex(ir::NdNull, ir::TyVoid); }
-      ls += lws!;
-      continue;
+      snap_lead += lws!.lead;
+      ls += lws!.ops;
+      break;
     }
     // An item of a `vector<S?>` field (`parse_item`'s tagged arms, as `vector_build` has them).
     if is_nullable_wrapper(e, inner) {
@@ -2151,7 +2157,7 @@ pub fn field_vec_lit_assign(e: el::El, vars: el_vars::Vars, p: Ex, rhs: integer)
   finner = match el_types::base(p.tp) { TyVector { inner: pvi } => pvi, _ => ir::TyVoid };
   fpush = el_ex_literal::push_op(finner) != "";
   fitems: vector<integer> = match e.p.nodes[rhs] { SVecLit { items: fits } => fits, _ => [] };
-  if !(froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && (fpush || all_call_items(e, fitems) || !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) || (!e.first_pass && (other_name_reads(e, vars, fplace, froot, finner, fitems) || stages_items(e, vars, froot, fplace, finner, fitems))))) {
+  if !(froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && (fpush || all_call_items(e, fitems) || el_ex_into::link_word_elem_def(e, finner) >= 0 || !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) || (!e.first_pass && (other_name_reads(e, vars, fplace, froot, finner, fitems) || stages_items(e, vars, froot, fplace, finner, fitems))))) {
     return null;
   }
   fa2 = field_append(e, vars, p, rhs, replaces: true);
