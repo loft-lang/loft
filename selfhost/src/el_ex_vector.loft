@@ -740,7 +740,7 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   step_v = if e.first_pass {
     -1
   } else {
-    el_ex_walk::split_loop_item_view(e, vars, lv, st.elem, ir::TyVector { inner: st.elem, dep: [] }, false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc))
+    el_ex_walk::split_loop_item_view(e, vars, lv, st.elem, el_ex_walk::range_type(st.elem), false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc))
   };
   el_walk_replace::finish(e, vars, walk_active, el_walk_replace::direct(st.idx, st.subj, ir::TyVector { inner: st.elem, dep: [] }, lv, step_v));
   cnt = el_vars::pop_loop(vars);

@@ -381,6 +381,13 @@ pub fn retarget_set(for_next: ir::Node, step_var: integer) -> ir::Node {
   }
 }
 
+// The type of what a slice or a key range walks, `v[a..b]` or `c.by[q]`: an iterator over `elem`, not
+// the collection it reads — so any call that may reach a collection may disturb it
+// (`disturbance_in`, `@FR-I-Item`).
+pub fn range_type(elem: ir::TypeT) -> ir::TypeT {
+  ir::TyIterator { step: elem, inner: ir::TyNull }
+}
+
 // `Parser::split_loop_item_view` (`@FR-I-Item`).
 pub fn split_loop_item_view(
   e: el::El,
