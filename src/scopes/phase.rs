@@ -1424,6 +1424,8 @@ fn literal_owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> boo
         Value::If(_, t, f) => {
             literal_owning_bind(t, v, vars, data) && literal_owning_bind(f, v, vars, data)
         }
+        // A `??` whose holders the bind took (loft#3291).
+        Value::Block(_) if super::binds_a_moved_join(vars, rhs) => true,
         Value::Block(b)
             if b.name != "ncc"
                 && matches!(
@@ -1462,8 +1464,8 @@ fn bound_by_every_arm(n: &Value) -> Option<u16> {
 /// to null behind it: the local is an ordinary owner, each rebind frees what it displaces, and
 /// no pairing with the buffer (its exit compare, its displacement veto, its self-read lift) is
 /// made.  A local with another kind of bind — a projection (`k = h.u`, a view, `@FR-B-View`),
-/// a `??` chain, a branch with such an arm — keeps the pairing, as does a local bound once, which
-/// keeps the buffer's store reuse across passes.  Decided before the scan because the scan's own type
+/// a `??` that lends, a branch with such an arm — keeps the pairing, as does a local bound once,
+/// which keeps the buffer's store reuse across passes.  Decided before the scan because the scan's own type
 /// of the local says whether it owns only after its last bind is read.
 ///
 /// Only a local that can qualify — not an argument, not compiler-made, of a record or

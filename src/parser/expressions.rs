@@ -12018,10 +12018,18 @@ use a separate collection or add after the loop"
                 return;
             }
         }
-        let Some(temps) = self.owned_join_temps(rhs) else {
+        let tp = self.vars.tp(v).clone();
+        let Some(temps) = self.owned_join_temps(rhs).or_else(|| {
+            // An `if` with such a join in an arm: the local owns what every arm hands it, unless
+            // one of them lends (loft#3291).
+            let mut out = Vec::new();
+            (self.arm_join_temps(rhs, &mut out)
+                && !out.is_empty()
+                && tp.depend().iter().all(|d| out.contains(d)))
+            .then_some(out)
+        }) else {
             return;
         };
-        let tp = self.vars.tp(v).clone();
         // A local an earlier bind left VIEWING a store it does not own (`x = alt(p) ?? p;
         // x = alt(p) ?? P { … }`) is mixed: the moved store is its owner witness's to release
         // (`@FR-O-Witness`), and its earlier views stay in its deps, so the return promotion
@@ -12109,6 +12117,28 @@ use a separate collection or add after the loop"
             out.extend(self.owned_join_temps(dflt)?);
         }
         Some(out)
+    }
+
+    /// Collects in `out` the temps of every owned-join `??` an arm of the `if` `n` ends in
+    /// (`owned_join_temps`); `false` when one of those joins borrows.
+    fn arm_join_temps(&self, n: &Value, out: &mut Vec<u16>) -> bool {
+        match n.unspan() {
+            Value::If(_, t, f) => self.arm_join_temps(t, out) && self.arm_join_temps(f, out),
+            Value::Block(bl) if bl.name == "ncc" => match self.owned_join_temps(n) {
+                Some(temps) => {
+                    out.extend(temps);
+                    true
+                }
+                None => false,
+            },
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_none_or(|tail| self.arm_join_temps(tail, out)),
+            Value::Insert(ops) => ops.last().is_none_or(|tail| self.arm_join_temps(tail, out)),
+            // Any other tail holds no join of its own; what it lends is in the local's type.
+            _ => true,
+        }
     }
 
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {

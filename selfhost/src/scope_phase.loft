@@ -1546,6 +1546,10 @@ fn literal_owning_bind(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function
     // arm's literal is moved out of its buffer as one bound directly is.
     NdIf { t: yes, f: no } => literal_owning_bind(b, yes, v, f) && literal_owning_bind(b, no, v, f),
     NdBlock { block } => {
+      // (A `??` whose holders the bind took, loft#3291.)
+      if binds::binds_a_moved_join(f, u) {
+        return true;
+      }
       ops = block[0]!.operators;
       if block[0]!.name != "ncc" && len(ops) > 0 {
         tail = scope_fn::unspan(ops[len(ops) - 1]!);

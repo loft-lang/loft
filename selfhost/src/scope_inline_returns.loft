@@ -850,7 +850,17 @@ pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
 // a bind took (`is_join_moved`): the subject temp and the temps its defaults are held in.
 pub fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
-  moved_join_walk(value, f, out);
+  arms: vector<integer> = [];
+  moved_join_walk(value, f, out, arms);
+  // The local that took a join owns what the arms beside it answer too: a call's owner there is
+  // reset with the join's temps (loft#3291).
+  if len(out) > 0 {
+    for h in arms {
+      if !out.contains(h) {
+        out += [h];
+      }
+    }
+  }
   out
 }
 
@@ -874,17 +884,23 @@ fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
   }
 }
 
-fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
+fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>, arms: vector<integer>) {
   match scope_fn::unspan(val) {
     NdIf { t, f: e } => {
-      moved_join_walk(t, f, out);
-      moved_join_walk(e, f, out);
+      moved_join_walk(t, f, out, arms);
+      moved_join_walk(e, f, out, arms);
     },
     NdInsert { items } => if len(items) > 0 {
-      moved_join_walk(items[len(items) - 1]!, f, out);
+      moved_join_walk(items[len(items) - 1]!, f, out, arms);
     },
     NdBlock { block } => {
       bl = block[0]!;
+      if bl.name == "join-arm-owner" && len(bl.operators) > 0 {
+        match scope_fn::unspan(bl.operators[-1]!) {
+          NdVar { n: h } => if !scope_fn::is_skip_free(f, h) { arms += [h]; },
+          _ => {}
+        }
+      }
       if bl.name == "ncc" && len(bl.operators) > 0 {
         jt = binds::coalesce_holder(bl.operators);
         if jt >= 0 && scope_fn::is_join_moved(f, jt) {
@@ -903,7 +919,7 @@ fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
         }
       }
       if len(bl.operators) > 0 {
-        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out);
+        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out, arms);
       }
     },
     _ => {}
