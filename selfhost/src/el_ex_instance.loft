@@ -988,7 +988,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     tvv = el_vars::load(f);
     before_wt = len(tvv.work_texts);
     before_vr = len(tvv.vars);
+    amp_before = amp_holders([code]);
     code = lower_tv_blocks(e, tvv, code, bound, stale_row, h: h, ctx_d: d, ahs: all_hs, abounds: all_bounds);
+    code = without_unwrapped_holders(code, amp_before);
     new_refs: vector<integer> = [];
     for rvi in before_vr..len(tvv.vars) {
       rv_nm = tvv.vars[rvi]!.name;
@@ -1753,6 +1755,45 @@ fn retarget_vector_formats(e: el::El, f: ir::Function, code: ir::Node) -> ir::No
   fixes: vector<integer> = [];
   collect_vec_fmt_fixes(e, f, code, fixes);
   if len(fixes) == 0 { code } else { apply_vec_fmt_fixes(e, code, fixes) }
+}
+
+// The work refs the `materialized_amp_field` copies in `ns` fill: what a write through a `&T`
+// holds its value in while `T` may still be a record.
+fn amp_holders(ns: vector<ir::Node>) -> vector<integer> {
+  r: vector<integer> = [];
+  for n in ns {
+    u = el_ir::unspan(n);
+    match u {
+      NdBlock { block } => {
+        if block[0].name == "materialized_amp_field" && len(block[0].operators) == 4 {
+          match el_ir::unspan(block[0].operators[3]!) { NdVar { n: w } => { r += [w]; }, _ => {} }
+        }
+      },
+      _ => {}
+    }
+    r += amp_holders(el_ir::children(u));
+  }
+  r
+}
+
+// `settle_parametric_amp_links`' `dropped`: `code` without the null a holder in `before` is set to
+// at the body's head, where the bound type is no record and its copy was taken away.
+fn without_unwrapped_holders(code: ir::Node, before: vector<integer>) -> ir::Node {
+  if len(before) == 0 {
+    return code;
+  }
+  after = amp_holders([code]);
+  match code {
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for op in bl.operators if !(match el_ir::unspan(op) {
+        NdSet { var: w, inner } => (el_ir::unspan(inner) is NdNull) && before.contains(w) && !after.contains(w),
+        _ => false
+      }) { op }];
+      ir::NdBlock { block: [bl] }
+    },
+    _ => code
+  }
 }
 
 #long "inherited"
