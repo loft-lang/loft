@@ -6322,6 +6322,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // So does a literal at the head of a `+` chain into a field when a later operand gives
         // something to a call (`b.ints = [7] + rd(b)`): that operand is read after this build,
         // and the callee reads the field through what it is given (`@FR-E-Asgn`, loft#2996).
+        // An element whose own field values make the calls that may change the list is staged:
+        // the values are taken, in source order, before the first element is made.
+        let named_elsewhere = !self.first_pass
+            && self.written_by_another_name(vec, val, is_var, is_field, &in_t, &res);
+        self.stage_before_elements = named_elsewhere && !self.assign_replaces && {
+            let root = if is_field {
+                self.literal_dest_root(val)
+            } else {
+                Some(vec)
+            };
+            self.staging_takes_every_call(elm, root, &res)
+        };
         if !self.first_pass
             && !keyed_dest
             && ((is_field && self.chain_gives_to_a_call())
@@ -6346,8 +6358,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     val,
                     is_field,
                     &res.iter().collect::<Vec<_>>(),
-                ))
+                )
+                || (named_elsewhere && !self.stage_before_elements))
         {
+            self.stage_before_elements = false;
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
             let out = self.create_unique("vec", &out_tp);
             self.vars.defined(out);
@@ -6376,7 +6390,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         // A literal that READS its destination reads what the destination held when the
         // statement began (`I-Comp`, @FR-O-Detach) — take the snapshot before the build.
-        let snapshot = {
+        // (Values taken before the first element read it as it stands: no copy of it is kept.)
+        let snapshot = if self.stage_before_elements {
+            None
+        } else {
             let mut parts: Vec<&mut Value> = res.iter_mut().collect();
             self.snapshot_read_destination(vec, val, is_var, is_field, &in_t, &mut parts, true)
         };
@@ -7536,6 +7553,100 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 _ => false,
             })
         })
+    }
+
+    /// `@FR-E-Asgn-Compound` — may a call in `parts` change the collection `dest` through a name
+    /// this function does not see: the caller's closure behind a function value, or another
+    /// argument that holds the same collection?  An element made in its place before such a call
+    /// is written where the collection no longer is.  Only a destination the caller can reach (an
+    /// argument, a capture, a view) has another name, and only an element that is a record of its
+    /// own is made first: a number or a text is evaluated before it is pushed.
+    fn written_by_another_name(
+        &self,
+        vec: u16,
+        dest: &Value,
+        is_var: bool,
+        is_field: bool,
+        in_t: &Type,
+        parts: &[Value],
+    ) -> bool {
+        if crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_)) {
+            return false;
+        }
+        let root = if is_field {
+            self.literal_dest_root(dest)
+        } else {
+            (is_var && vec != u16::MAX).then_some(vec)
+        };
+        let Some(root) = root.filter(|r| self.closure_may_reach(*r, true)) else {
+            return false;
+        };
+        let goals = [
+            Type::Vector(Box::new(in_t.clone()), Deps::none()),
+            in_t.clone(),
+        ];
+        // What reaches the same collection: a function value, whose captures no type shows, or a
+        // value whose type can hold it.  A local that owns its value holds one of its own.
+        let may_name_it = |a: &Value, tp: &Type| {
+            matches!(tp.base(), Type::Function(..))
+                || (a
+                    .base_var()
+                    .is_none_or(|v| v == root || self.closure_may_reach(v, true))
+                    && crate::data::type_may_hold(&self.data, tp, &goals))
+        };
+        parts.iter().any(|part| {
+            part.any_node(&mut |n| match n {
+                Value::CallRef(..) => true,
+                Value::Call(d, args) => {
+                    let def = self.data.def(*d);
+                    let params = def.attributes();
+                    !def.name().starts_with("Op")
+                        && def.purity != crate::data::Purity::Pure
+                        && args
+                            .iter()
+                            .zip(params)
+                            .any(|(a, p)| !p.value_const && !p.hidden && may_name_it(a, &p.typedef))
+                }
+                _ => false,
+            })
+        })
+    }
+
+    /// Does staging the scalar and text values of `parts` (`stage_append_fields`) take every
+    /// program call they make, and every read of the destination's `root`, ahead of the first
+    /// element?  Not where a record or a list value makes one, or a part is built outside the
+    /// element: those lists are built apart.
+    fn staging_takes_every_call(&self, elm: u16, root: Option<u16>, parts: &[Value]) -> bool {
+        let waits = |v: &Value| {
+            v.any_node(&mut |n| match n {
+                Value::CallRef(..) => true,
+                Value::Var(x) => root == Some(*x),
+                Value::Call(d, _) => !self.data.def(*d).name().starts_with("Op"),
+                _ => false,
+            })
+        };
+        crate::keys::append_staging_enabled()
+            && parts.iter().all(|part| {
+                let Value::Insert(steps) = part else {
+                    return false;
+                };
+                steps.iter().all(|step| {
+                    let Value::Call(d, args) = step.unspan() else {
+                        return !waits(step);
+                    };
+                    let params = self.data.def(*d).attributes();
+                    self.data.def(*d).name().starts_with("Op")
+                        && args.iter().enumerate().all(|(i, a)| {
+                            !waits(a)
+                                || !a.reads_var(elm)
+                                    && params.get(i).is_some_and(|p| {
+                                        !p.constant
+                                            && (crate::data::is_scalar(&p.typedef)
+                                                || matches!(p.typedef.base(), Type::Text(_)))
+                                    })
+                        })
+                })
+            })
     }
 
     /// The snapshot a collection build takes of a destination it READS, so its reads resolve
@@ -9750,18 +9861,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // literal of several elements, one of which reads the destination, stages EVERY
         // element's values ahead of the FIRST mint, in source order — the second element's
         // read must see what the destination held before the first was filed.
-        let stage_all = !self.first_pass
-            && crate::keys::append_staging_enabled()
-            && res.len() > 1
-            && res.iter().all(|p| matches!(p, Value::Insert(_)))
-            && self.keyed_destination(vec, val)
-            && match container.unspan() {
-                Value::Var(v) => Some(*v),
-                other => {
-                    crate::use_analysis::projection_container_place(&self.data, other).map(|p| p.0)
+        // So does an append whose values call what may change the list by another name.
+        let stage_all = std::mem::take(&mut self.stage_before_elements)
+            || !self.first_pass
+                && crate::keys::append_staging_enabled()
+                && res.len() > 1
+                && res.iter().all(|p| matches!(p, Value::Insert(_)))
+                && self.keyed_destination(vec, val)
+                && match container.unspan() {
+                    Value::Var(v) => Some(*v),
+                    other => crate::use_analysis::projection_container_place(&self.data, other)
+                        .map(|p| p.0),
                 }
-            }
-            .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
+                .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
         let mut stage_at: Option<usize> = None;
         // The destination's reads end where the staged values of the elements that read it
         // end; the `=` clear goes there (P17-D10).

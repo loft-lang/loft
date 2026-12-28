@@ -924,6 +924,9 @@ pub struct Parser {
     /// their head), moves it to the front and puts the `=` clear after it (P17-D10).  `None`
     /// when no element reads the destination.
     pub(crate) keyed_stage_end: Option<(u16, u16)>,
+    /// The literal being built takes its elements' values ahead of the first element
+    /// (`written_by_another_name`): set by `parse_vector`, taken by `new_record`.
+    pub(crate) stage_before_elements: bool,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -2886,6 +2889,7 @@ impl Parser {
             assign_replaces: false,
             build_snapshot_len: 0,
             keyed_stage_end: None,
+            stage_before_elements: false,
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,
