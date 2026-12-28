@@ -1277,7 +1277,10 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           return ir::NdBlock { block: [ob] };
         }
         if nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
-          vm_del = el_ex_deliver_exit::deliver_opt_vector_match(e, vars, ptl, rb, nrow);
+          // (A `??` is delivered as every branch of vector arms is, `materialize_vector_arms_into`;
+          // the default call's work ref retires with its buffer.)
+          ncc_arms = match ptl { NdBlock { block: pnb } => pnb[0].name == "ncc" && len(pnb[0].operators) > 0 && known_opt_arms(e, vars, pnb[0].operators[-1]!), _ => false };
+          vm_del: ir::Node? = if ncc_arms { opt_arms_into(e, vars, ptl, rb, nrow, []) } else { el_ex_deliver_exit::deliver_opt_vector_match(e, vars, ptl, rb, nrow) };
           if vm_del != null {
             vm_ret0 = el::def(e, d).returned[0];
             if ba >= 0 && !el_types::deps(vm_ret0).contains(ba) {
@@ -2320,6 +2323,69 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
   }
 }
 
+// `vector_arms_into` for a result that may be absent: under a `vector<T>?` result an arm answering
+// a nullable local answers null where the local holds null (`split_nullable_vector_arms`,
+// `@FR-N-Shape`) — copied in as it stood, its absence became an empty vector.
+pub fn opt_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, rec: integer, consumed: vector<integer>) -> ir::Node {
+  if (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional {
+    vector_arms_into(e, vars, split_nullable_arms(e, vars, n, rb), rb, rec, consumed)
+  } else {
+    vector_arms_into(e, vars, n, rb, rec, consumed)
+  }
+}
+
+// Does every arm of `n` end in a value `vector_arms_into` delivers: a vector local or parameter,
+// a call handed a buffer of its own, a projection, a literal built in place, or `null`?
+fn known_opt_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => known_opt_arms(e, vars, inner),
+    NdIf { cond: _, t, f } => known_opt_arms(e, vars, t) && known_opt_arms(e, vars, f),
+    NdBlock { block } => len(block[0].operators) > 0 && (if block[0].name == "Vector" { literal_backing_store(block[0]) >= 0 } else { known_opt_arms(e, vars, block[0].operators[-1]!) }),
+    NdInsert { items } => len(items) > 0 && known_opt_arms(e, vars, items[-1]!),
+    NdVar { n: v } => v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyVector,
+    NdCall { def_nr } => len(hidden_ref_args(e, vars, n)) > 0 || projection_op(el::def(e, def_nr).name) || el::def(e, def_nr).name == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+// Every arm of `n` that ends in a nullable vector local other than the buffer `rb`, split on that
+// local's null test.  An arm already split is left as it is.
+fn split_nullable_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: split_nullable_arms(e, vars, inner, rb) },
+    NdReturn { inner } => ir::NdReturn { inner: split_nullable_arms(e, vars, inner, rb) },
+    NdIf { cond, t, f } => {
+      tested = match el_ir::unspan(cond) { NdCall { def_nr: cd } => el::def(e, cd).name == "OpVectorIsNull", _ => false };
+      absent = match el_ir::unspan(t) { NdCall { def_nr: td, args: ta } => len(ta) == 0 && el::def(e, td).name == "OpNullRefSentinel", _ => false };
+      if tested && absent {
+        n
+      } else {
+        ir::NdIf { cond: cond, t: split_nullable_arms(e, vars, t, rb), f: split_nullable_arms(e, vars, f, rb) }
+      }
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 {
+        bl.operators[-1] = split_nullable_arms(e, vars, bl.operators[-1]!, rb);
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => {
+      its = items;
+      if len(its) > 0 {
+        its[-1] = split_nullable_arms(e, vars, its[-1]!, rb);
+      }
+      ir::NdInsert { items: its }
+    },
+    NdVar { n: v } => if v != rb && v >= 0 && nullable_vector(el_vars::tp(vars, v)) {
+      el_ir::v_if(el::cl(e, "OpVectorIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), n)
+    } else {
+      n
+    },
+    _ => n
+  }
+}
+
 // `OpFreeRef(local)` placed before the arm's value.
 pub fn push_arm_free(e: el::El, arm: ir::Node, local: integer) -> ir::Node {
   free = el::cl(e, "OpFreeRef", [ir::NdVar { n: local }]);
@@ -2467,6 +2533,19 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       rename_onto(e, vars, rb, cref);
       return code;
     }
+  }
+  // (A `vector<T>?` result's `??` is delivered arm by arm too: the subject's temporary, then the
+  // buffer of the default's call, is `Bind`, and the result names the buffer on this pass.)
+  ncc_call = nts >= 0 && match e.p.nodes[nts] { SBin { op: nco, l: ncl } => nco == "??" && e.p.nodes[ncl] is SCall, _ => false };
+  if e.first_pass && result is TyOptional && ba >= 0 && (ncc_call || match tail { NdBlock { block: ocb } => ocb[0].name == "ncc" && len(ocb[0].operators) >= 2, _ => false }) {
+    for ol in branch_leaves(e, vars, tail, []) {
+      el_trace::retpromo(e, vars, ol, "Bind");
+    }
+    oret = el::def(e, d).returned[0] ?? ir::TyVoid;
+    if !el_types::deps(oret).contains(ba) {
+      e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
+    }
+    return code;
   }
   if e.first_pass && !(result is TyOptional) && ba >= 0 && ncc_syn {
     nret1 = el::def(e, d).returned[0] ?? ir::TyVoid;
@@ -3701,7 +3780,7 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
   }
   match n {
     NdIf { cond, t, f } => if is_vec_null_guard(e, cond, t) {
-      vector_arms_into(e, vars, n, rb, rec, consumed)
+      opt_arms_into(e, vars, n, rb, rec, consumed)
     } else {
       ct: vector<integer> = [];
       cf: vector<integer> = [];
@@ -3748,7 +3827,7 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
       }
       match el_ir::unspan(items[-1]!) {
         NdIf { cond: ic, t: it0 } => if is_vec_null_guard(e, ic, it0) {
-          return vector_arms_into(e, vars, n, rb, rec, consumed);
+          return opt_arms_into(e, vars, n, rb, rec, consumed);
         },
         _ => {}
       }
