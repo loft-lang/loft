@@ -385,7 +385,16 @@ pub(super) fn outer_collection_backing(
         };
         b
     };
-    (is_backing_name(function, b) && !exited.contains(&b) && !function.is_argument(b)).then_some(b)
+    // A `__ref_N` that holds a RECORD is no backing: `v` views a field of it (`made().l`), and the
+    // record's own release, which runs the hook of everything in it, is the one it has
+    // (`@FR-H-Drop`).  Run here as well it ran twice.
+    let holds_only_v = function.label(b).starts_with("__vdb_")
+        || matches!(function.tp(b).base(), Type::Vector(_, _));
+    (holds_only_v
+        && is_backing_name(function, b)
+        && !exited.contains(&b)
+        && !function.is_argument(b))
+    .then_some(b)
 }
 
 /// Is `b` a hidden backing a vector local's elements live in — its `__vdb_N`, or the `__ref_N`

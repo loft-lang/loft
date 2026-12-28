@@ -469,6 +469,32 @@ fn slice_source(e: el::El, vars: el_vars::Vars, site: integer, t: ir::TypeT) -> 
   v
 }
 
+// port: fn projection_roots — the locals a projection chain can be rooted at, through the block of a
+// `!` or a `??` and both arms of a choice; a chain over any other operand names none.
+fn projection_holders(e: el::El, n: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => if !out.contains(v) { out += [v]; },
+    NdCall { def_nr, args } => if len(args) > 0 && projection_op(el::def(e, def_nr).name) { projection_holders(e, args[0]!, out); },
+    NdBlock { block } => if len(block[0]!.operators) > 0 { projection_holders(e, block[0]!.operators[-1]!, out); },
+    NdInsert { items } => if len(items) > 0 { projection_holders(e, items[-1]!, out); },
+    NdIf { t, f } => { projection_holders(e, t, out); projection_holders(e, f, out); },
+    _ => {}
+  }
+}
+
+// The type of the local that names `n`, of type `t`.  A field read out of what a container, a `!` or
+// a `??` holds (`maybe(1)!.l`) is in that record's store, so the local borrows the holder, or it would
+// free the store beside it (`Parser::viewing_its_holder`, `@FR-B-View`, `@FR-H-FreeTwice`).
+pub fn viewing_its_holder(e: el::El, n: ir::Node, t: ir::TypeT) -> ir::TypeT {
+  projection = match el_ir::unspan(n) { NdCall { def_nr } => projection_op(el::def(e, def_nr).name), _ => false };
+  if !projection || len(el_types::deps(t)) > 0 {
+    return t;
+  }
+  holders: vector<integer> = [];
+  projection_holders(e, n, holders);
+  if len(holders) == 0 { t } else { el_types::with_deps(t, holders) }
+}
+
 // A read out of a call's answer (`held(c, h).v`) with the call bound to its container, or null.
 fn held_projection(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node? {
   match el_ir::unspan(n) {
@@ -522,7 +548,8 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     } else {
       source = held_projection(e, vars, x.code) ?? x.code;
     }
-    held = slice_source(e, vars, site, el_types::base(x.tp));
+    source_t = viewing_its_holder(e, source, el_types::base(x.tp));
+    held = slice_source(e, vars, site, source_t);
     held_at = [el_ir::v_set(held, source)];
     sv = held;
   } else if sv < 0 && !place && !(x.tp is TyOptional) && el_ex_assign::minting_call(e, x.code) {
@@ -686,14 +713,11 @@ pub fn slice_start(e: el::El, vars: el_vars::Vars, x: Ex, id: text) -> SliceStar
   idx = el_ex_for::loop_index(e, vars, id);
   // A record element walked is a view of the vector's local, and so is a vector element: freed
   // as its own each step, a walk of two or more frees the subject's store twice.
-  // (A captured vector's elements are views too, of the closure's record it is read out of:
-  // `@FR-L-CapHeap`.)
+  // (So are those of a field, of the record it is read out of, `b.xs[0..2]`; and a captured
+  // vector's, of the closure's record: `@FR-L-CapHeap`.)
   root = match el_ir::unspan(subj) {
     NdVar { n: sv } => sv,
-    _ => {
-      cr = amp_place_root(e, subj);
-      if cr >= 0 && cr == e.closure_var { cr } else { -1 }
-    }
+    _ => amp_place_root(e, subj)
   };
   if root >= 0 {
     // (…as is a struct enum's and a local's text.)

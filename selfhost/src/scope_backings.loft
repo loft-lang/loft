@@ -551,7 +551,11 @@ pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<inte
     }
     bv = d[0];
   }
-  if is_backing_name(f, bv) && !scope_fn::has(exited, bv) && !scope_fn::is_argument(f, bv) { bv } else { -1 }
+  // A `__ref_N` that holds a RECORD is no backing: `v` views a field of it (`made().l`), and the
+  // record's own release, which runs the hook of everything in it, is the one it has
+  // (`@FR-H-Drop`).  Run here as well it ran twice.
+  holds_only_v = starts_with(scope_fn::fn_label(f, bv), "__vdb_") || scope_fn::base(scope_fn::tp(f, bv)) is TyVector;
+  if holds_only_v && is_backing_name(f, bv) && !scope_fn::has(exited, bv) && !scope_fn::is_argument(f, bv) { bv } else { -1 }
 }
 
 // The backing a vector bind fills: `OpGetField(<backing>, …)`, the shape the parser lowers a
