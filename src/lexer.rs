@@ -1337,7 +1337,10 @@ impl Lexer {
                                     &format!("Escape '\\{nc}' is not allowed inside a {{...}} format expression — \
                                      use {{{{ to get a literal '{{' that won't start an expression"),
                                 );
-                                self.put_none();
+                                // The escape is stepped over, so that the text goes on behind it:
+                                // left standing, everything after it was an error too.
+                                self.next_char();
+                                return Scanned::Comment;
                             }
                         } else {
                             self.err(Level::Error, "Unexpected end of input after '\\'");

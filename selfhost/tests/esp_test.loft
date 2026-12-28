@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN204 — a program as an ESP-IDF app (`lil_esp.loft`; the Rust's `esp_app.rs`), and the 64-bit gate of a
+// 32-bit one (@PLN217).
+//
+// CHANNEL: the loft beside this program, run with `--native-esp` over a stand-in ESP-IDF made here: an
+// `idf.py` that leaves a map and an app, and an `objdump` that prints a disassembly.  Read are the files of
+// the project, the report, the exit code and what is said.
+use process;
+
+fn shell() -> boolean {
+  c: process::Command = "bash --version";
+  c.run().ok
+}
+
+fn here(name: text) -> text {
+  dir = "{temp_dir() ?? "."}/loft_esp_test_{ticks()}_{name}";
+  assert(mkdir_all(dir).ok(), dir);
+  dir
+}
+
+fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
+
+fn script(path: text, said: text) {
+  put(path, "#!/bin/bash\n{said}");
+  c: process::Command = "chmod +x {process::path(path)}";
+  assert(c.run().ok, path);
+}
+
+fn away(dir: text) {
+  c: process::Command = "rm {process::flag("-rf")} {process::path(dir)}";
+  assert(c.run().ok, dir);
+}
+
+fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in: {whole}"); }
+
+const PROGRAM = "fn main() {{\n  println(file(\"level.txt\").content() ?? \"none\");\n}}\n";
+
+// The linker's map of an app of three functions and two archives.
+const MAP = "Memory Configuration\n .text.n_early  0x0000000040000000       0x99 x.a(y.o)\n\nLinker script and memory map\n\n .text.n_main   0x000000004200a000       0x40 esp-idf/main/libmain.a(loft_app.c.obj)\n .text.loft_format_float\n                0x000000004200a040       0x80 esp-idf/main/libmain.a(loft_app.c.obj)\n .iram1.xTaskTick\n                0x000000004200a0c0       0x40 esp-idf/freertos/libfreertos.a(tasks.c.obj)\n .rodata.str1.4\n                0x000000004200b000       0x10 esp-idf/main/libmain.a(loft_assets.c.obj)\n .bss.heap      0x000000004ff00000      0x100 esp-idf/heap/libheap.a(heap.c.obj)\n .debug_info    0x0000000000000000     0x9999 esp-idf/heap/libheap.a(heap.c.obj)\n .text.gone     0x0000000000000000        0x4 esp-idf/heap/libheap.a(heap.c.obj)\n";
+
+const DISASM = "4200a000 <n_main>:\n4200a000:\tjal\tra,4201f3a8 <__muldi3>\n\n4200a040 <loft_format_float>:\n4200a040:\tjalr\t244(ra) # 4fc00868 <__adddf3>\n\n4200a0c0 <xTaskTick>:\n4200a0c0:\tjal\tra,4201f100 <__udivdi3>\n";
+
+// A program with a file it opens, and an ESP-IDF that builds nothing.
+fn project(name: text) -> text {
+  dir = here(name);
+  assert(mkdir_all("{dir}/app").ok() && mkdir_all("{dir}/idf/bin").ok(), dir);
+  put("{dir}/app/game.loft", PROGRAM);
+  put("{dir}/app/level.txt", "ab\"");
+  put("{dir}/app/other.txt", "nobody opens it");
+  put("{dir}/idf/export.sh", "echo a banner\nPATH=\"$IDF_PATH/bin:$PATH\"\n");
+  put("{dir}/idf/map", MAP);
+  put("{dir}/idf/disasm", DISASM);
+  script("{dir}/idf/bin/idf.py", "[ \"$1\" = -C ] && [ \"$3\" = -B ] && [ \"$5\" = build ] || exit 9\nif [ -f \"$IDF_PATH/broken\" ]; then echo 'main/loft_app.c: no such luck' >&2; exit 2; fi\nmkdir -p \"$4\"\ncp \"$IDF_PATH/map\" \"$4/application.map\"\necho app > \"$4/application.bin\"\necho elf > \"$4/application.elf\"\n");
+  script("{dir}/idf/bin/riscv32-esp-elf-objdump", "[ -f \"$3\" ] && cat \"$IDF_PATH/disasm\"\n");
+  dir
+}
+
+// A device is 32 bits wide unless the build says otherwise.  Through a shell, which starts words with `-`.
+fn build(dir: text, idf: text, options: text) -> process::Run {
+  c: process::Command = "bash {process::flag("-c")} {process::args(["IDF_PATH=\"$1\" HOME=\"$2\" exec \"$3\" --no-warnings {options} --native-esp \"$2/out\" \"$2/app/game.loft\"", "sh", idf, dir, "{program_directory()}/loft"])}";
+  c.run(timeout: 280000)
+}
+
+fn read(path: text) -> text { file(path).content() ?? "no file {path}" }
+
+fn test_the_project_the_app_and_the_report() {
+  if !shell() {
+    return;
+  }
+  dir = project("whole");
+  r = build(dir, "{dir}/idf", "--width 64");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+  has(r.stdout, "out/build/application.bin (4 bytes, 3 of them assets)");
+  has(read("{dir}/out/CMakeLists.txt"), "set(MINIMAL_BUILD ON)\ninclude($ENV{{IDF_PATH}}/tools/cmake/project.cmake)\nproject(application)\n");
+  has(read("{dir}/out/partitions.csv"), "app,      app,  factory, 0x20000,  8128K,\n");
+  has(read("{dir}/out/sdkconfig.defaults"), "CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC=y\n");
+  has(read("{dir}/out/main/idf_component.yml"), "  idf: \">=6.0.3\"\n  badgeteam/badge-bsp: \"=2.0.5\"\n");
+  has(read("{dir}/out/main/CMakeLists.txt"), "    SRCS \"loft_app.c\" \"loft_assets.c\"\n    INCLUDE_DIRS \".\"\n");
+  has(read("{dir}/out/main/CMakeLists.txt"), " PRIVATE -w)\n");
+  has(read("{dir}/out/main/loft_assets.c"), "static const unsigned char loft_asset_0[3] = {{\n97,98,34,\n}};\nconst struct loft_asset loft_assets[] = {{\n    {{ \"level.txt\", loft_asset_0, 3 }},\n}};\nconst size_t loft_asset_count = 1;\n");
+  has(read("{dir}/out/main/loft_width.h"), "loft_int");
+  c = read("{dir}/out/main/loft_app.c");
+  assert(c.starts_with("/* The board's parts this app starts: found in the C it holds (loft-esp-report.txt). */\n#define LOFT_ESP_DISPLAY 1\n#define LOFT_ESP_POWER 1\n#define LOFT_ESP_RTC 1\n#define LOFT_ESP_LED 1\n#define LOFT_ESP_STORAGE 1\n"), c[0..400]);
+  entry = c.find("\nvoid app_main(void) {{") ?? 0;
+  has(c[0..entry], "extern const size_t loft_asset_count;");
+  tail = c[entry..c.size()];
+  has(tail, "    loft_esp_note(cx, \"app\", -1);\n    loft_esp_nvs(cx);\n    loft_esp_board(cx);\n    loft_esp_assets(cx);\n    loft_bind_tables();\n    loft_start(cx, 0, 0);\n");
+  has(tail, "    loft_esp_note(cx, \"main\", -1);\n    loft_esp_release(cx);\n    {{ n_main(cx); }}\n    loft_leak_report(cx);\n    loft_esp_end(cx, loft_fatal_status(cx));\n}}\n");
+  assert(!c.contains("int main("), "an app has no main");
+  told = read("{dir}/out/loft-esp-report.txt");
+  assert(told == "# What `loft --native-esp` put into this app, and why.\n\n## Board parts started\ndisplay      always\npower        always\nrtc          always\nled          always\nstorage      always\n\n## Board parts left off: nothing in the app's C calls them\ninput audio orientation sensor catt sao\n\n## Files packed (3 bytes)\n        3 level.txt  (named in the program)\n\n## Image by origin (bytes stored; from the linker's map)\n      128 loft runtime (loft_app.c)\n       64 the program (loft_app.c)\n       64 libfreertos.a\n       16 loft_assets.c\n        0 the other 0 origins\n      272 in all\n\n## RAM taken at start, zeroed (.bss)\n      256 libheap.a\n\n## Largest functions\n      128 loft_format_float  (loft runtime (loft_app.c))\n       64 xTaskTick  (libfreertos.a)\n       64 n_main  (the program (loft_app.c))\n", told);
+  away(dir);
+}
+
+fn test_files_that_are_asked_for() {
+  if !shell() {
+    return;
+  }
+  dir = project("asked");
+  r = build(dir, "{dir}/idf", "--width 64 --assets other.txt");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+  has(read("{dir}/out/loft-esp-report.txt"), "## Files packed (15 bytes)\n       15 other.txt  (named by --assets)\n");
+  away(dir);
+}
+
+fn test_a_32_bit_app_does_64_bit_work_only_where_it_is_allowed() {
+  if !shell() {
+    return;
+  }
+  dir = project("width");
+  r = build(dir, "{dir}/idf", "");
+  assert(r.code == 1, "{r.code}: {r.stdout}{r.stderr}");
+  has(r.stderr, "loft: --native-esp: this 32-bit app does 64-bit arithmetic in ");
+  has(r.stderr, "  n_main (the program (loft_app.c)) calls __muldi3\n");
+  assert(!r.stderr.contains("xTaskTick"), "ESP-IDF's own code is not judged: {r.stderr}");
+  put("{dir}/app/esp-width64.allow", "n_main  a hash\nloft_format_float  shortest\nn_gone  once\n");
+  r = build(dir, "{dir}/idf", "");
+  assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
+  has(read("{dir}/out/main/CMakeLists.txt"), " PRIVATE -w -DLOFT_WIDTH32)\n");
+  told = read("{dir}/out/loft-esp-report.txt");
+  has(told, "\n64-bit arithmetic in this 32-bit app\n  n_main (the program (loft_app.c)) calls __muldi3 — allowed: a hash\n");
+  has(told, "to remove from {dir}/app/esp-width64.allow: n_gone\n");
+  away(dir);
+}
+
+fn test_what_stops_a_build() {
+  if !shell() {
+    return;
+  }
+  dir = project("stops");
+  r = build(dir, "{dir}/nowhere", "");
+  assert(r.code == 1, "{r.code}: {r.stdout}{r.stderr}");
+  has(r.stderr, "loft: --native-esp needs ESP-IDF; install ESP-IDF v6.0.3 for the esp32p4");
+  has(read("{dir}/out/main/loft_app.c"), "app_main");
+  put("{dir}/idf/broken", "");
+  r = build(dir, "{dir}/idf", "--width 64");
+  assert(r.code == 1, "{r.code}: {r.stdout}{r.stderr}");
+  has(r.stderr, "loft: --native-esp: the ESP-IDF build failed (the project is {dir}/out):\n");
+  has(r.stderr, "main/loft_app.c: no such luck");
+  away(dir);
+}

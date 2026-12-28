@@ -809,6 +809,17 @@ pub fn c_call_native(self: state::State, idx: integer) {
   if !self.can_pop(8 * n) {
     return;
   }
+  if ret == "n" {
+    self.lio[0] = 0;
+    got = crt::component_call(self.stk, self.stack_pos, sym, parts[4] ?? "", args, answer, idx, self.lio);
+    if (self.lio[0] ?? -1) < 0 {
+      self.stop("native function {sym}: {crt::component_why(parts[4] ?? "")}");
+      return;
+    }
+    self.stack_pos -= 8 * n;
+    self.put_answer(answer, got);
+    return;
+  }
   bits = if answer == "t" { 66 } else if ret == "v" { 0 } else if ret == "f64" { 65 } else if ret == "f32" { 33 } else { ret[1..ret.size()] as integer ?? 64 };
   self.lio[0] = 0;
   v = crt::c_call(self.stk, self.stack_pos, sym, args, bits, ret.starts_with("s"), idx, self.lio);
@@ -817,6 +828,11 @@ pub fn c_call_native(self: state::State, idx: integer) {
     return;
   }
   self.stack_pos -= 8 * n;
+  self.put_answer(answer, v);
+}
+
+// A C call's answer at its slot's width; a text (`t`) is written where it goes already.
+fn put_answer(self: state::State, answer: text, v: integer) {
   if answer == "i" || answer == "f" {
     self.put_stack_i64(v);
   } else if answer == "b" {

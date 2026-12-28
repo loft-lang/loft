@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `a + b` over two vectors copies the elements as they are (@FR-Col-Concat), so both hold one type.  Two
+// kinds are refused by name; a literal operand is read as elements of the first, wherever the sum stands.
+//
+// @falsified-at: 56e12845d — every refusal below compiled and the bytes of one kind were read as the other;
+//   `{f + [7]}` ended in 0.000…35 and `{n + []}` was null.
+
+struct Q { x: integer }
+struct R { x: integer }
+enum Shape { Dot, Box { w: integer } }
+
+// @EXPECT_ERROR: cannot concatenate `vector<float>` with `vector<integer>`
+fn floats_and_integers(f: vector<float>, n: vector<integer>) -> text { "{f + n}" }
+
+// @EXPECT_ERROR: cannot concatenate `vector<integer>` with `vector<text>`
+fn integers_and_texts(n: vector<integer>, t: vector<text>) -> vector<integer> { n + t }
+
+// @EXPECT_ERROR: cannot concatenate `vector<Q>` with `vector<R>`
+fn two_records(q: vector<Q>, r: vector<R>) -> integer { s = q + r; len(s) }
+
+// @EXPECT_ERROR: cannot store text elements in a vector<integer>
+fn a_literal_of_texts(n: vector<integer>) -> text { "{n + ["a"]}" }
+
+fn test_one_kind() {
+  n = [1, 2];
+  absent: vector<integer?> = [3, null];
+  assert("{n + []} {n + absent}" == "[1,2] [1,2,3,null]", "integers");
+  boxed = [Box { w: 2 }];
+  shapes: vector<Shape> = [Box { w: 1 }];
+  assert("{shapes + boxed}" == "{[Box { w: 1 }, Box { w: 2 }]}", "a variant is its enum");
+}
+
+fn test_a_literal_is_of_the_first() {
+  f: vector<float> = [1, 2.5];
+  s: vector<single> = [1, 2.5f];
+  k = 7;
+  assert("{f + [7]} {f + [k]} {s + [7, 8]}" == "[1,2.5,7] [1,2.5,7] [1,2.5,7,8]", "in a text");
+  g = f + [7];
+  assert(g[2] == 7.0 && (f + [8])[2] == 8.0, "bound and read");
+}

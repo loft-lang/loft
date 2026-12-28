@@ -42,7 +42,7 @@ fn told(locals: vector<ir::Variable>, ops: vector<ir::Node>, at: vector<integer>
   known = scope::ops_of(ir::Bundle { data: ir::Data { definitions: [], source: 1 } });
   iv = scope::intervals(code, f, known);
   if len(at) == 0 {
-    scope::assign_slots(f, iv, [], scope::local_start(f));
+    scope::assign_slots(f, iv, [], scope::local_start(f), false);
   }
   for p in at { f.variables[p#index].stack_pos = p; }
   slot_check::fault(f, iv, [])
@@ -110,7 +110,7 @@ fn test_the_placement_of_every_kernel() {
       if d.def_type != 1 || len(d.code) == 0 || d.code[0]! is NdNull { continue; }
       iv = scope::intervals(d.code[0]!, d.variables, ops);
       shared = scope::range_aliases(d.code[0]!, d.variables, ops);
-      scope::assign_slots(d.variables, iv, shared, scope::local_start(d.variables));
+      scope::assign_slots(d.variables, iv, shared, scope::local_start(d.variables), false);
       why = slot_check::fault(d.variables, iv, shared);
       assert(why == "", "{name}, {d.name}: {why}");
       n += 1;

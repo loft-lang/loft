@@ -32,6 +32,7 @@ use scope_view_walk;
 use scope_view_places;
 use scope_closure_keep;
 use scope_pass_handover;
+use scope_mixed_names;
 use binds;
 
 pub fn capture_attr_is_cascade_relevant(b: ir::Bundle, record: integer, a: integer) -> boolean {
@@ -362,6 +363,10 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
   builds.stays_beside_a_leaver = ops.stays_beside;
+  // The body has its releases by now; which record borrows was settled before them.
+  for r in ops.borrowing_records {
+    scope_scan::set_add(builds.handed_host, r);
+  }
   s.capture_build_backing = builds;
   sets = capture_store_adopters(b, f, builds);
   for np in sets.never {
@@ -2110,6 +2115,9 @@ pub fn handed_host_records(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, c
       _ => {}
     }
   }
+  for w in scope_mixed_names::frame_builds(b, f, code) {
+    scope_scan::set_add(out, record_type(f, w));
+  }
   out
 }
 
@@ -2173,7 +2181,13 @@ struct Moment { local: integer, record: integer, at: integer, path: vector<integ
 // Where the frame gives its locals their values, read
 // off the block structure: what a closure record in a struct may borrow (`@FR-L-CapOwn`,
 // "whichever of the two outlives the other").
-struct Lifetimes { at: integer, moments: vector<Moment> }
+pub struct Lifetimes { at: integer, moments: vector<Moment> }
+
+pub fn lifetimes_of(o: scope_scan::Ops, b: ir::Bundle, code: ir::Node) -> Lifetimes {
+  lives = Lifetimes { at: 0, moments: [] };
+  read_lifetimes(o, b, code, scope_fn::def_nr(b, "OpDatabase"), scope_fn::def_nr(b, "OpSetDbRef"), [], lives);
+  lives
+}
 
 fn read_lifetimes(o: scope_scan::Ops, b: ir::Bundle, n: ir::Node, database: integer, set_ref: integer, path: vector<integer>, l: Lifetimes) {
   u = scope_fn::unspan(n);
@@ -2321,7 +2335,7 @@ fn captured_slots(n: ir::Node, set_ref: integer, host: integer, record: integer,
 // Does every local `record` captured keep its value while one of `holders` lives?  The blocks that
 // made it enclose the holders', and nothing gives it another value from the capture on, or anywhere
 // in a loop inside the holders' block that captures it again.
-fn outlive(l: Lifetimes, record: integer, holders: vector<integer>) -> boolean {
+pub fn outlive(l: Lifetimes, record: integer, holders: vector<integer>) -> boolean {
   life: vector<integer> = [];
   known = false;
   for h in holders {
@@ -2459,8 +2473,7 @@ pub fn handed_host_builds(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, co
   // A copy a `return` makes leaves with the frame's answer: it is no place the struct stays in.
   kept_in = reached + copies;
   drop_returned_copies(code, scope_fn::def_nr(b, "OpCopyRecord"), false, kept_in);
-  lives = Lifetimes { at: 0, moments: [] };
-  read_lifetimes(o, b, code, scope_fn::def_nr(b, "OpDatabase"), scope_fn::def_nr(b, "OpSetDbRef"), [], lives);
+  lives = lifetimes_of(o, b, code);
   // The records a struct literal builds, the struct's old value going as a whole.
   whole: vector<integer> = [];
   literal_records(code, whole);

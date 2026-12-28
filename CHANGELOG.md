@@ -28,6 +28,14 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 named before it, as a number or a text already did.  To use the changed index, make the value first:
 `r = made(); v[i] = r;`.
 
+**Two vectors of different kinds can no longer be added.**  `a + b` copies the elements of `b` as
+they are, so a `vector<integer>` and a `vector<float>` gave numbers that meant nothing, and nothing
+said so.  It is an error now.  Append one by one (`for x in b { a += [x]; }`), which converts each
+value.  `f + [7]` over floats gives a float wherever the sum stands (loft#3296).
+
+**A text or a record beside an `i32` in the arms of an `if` or a `match` is an error.**  It was one
+beside an `integer`; beside a number of a named width its address was the answer (loft#3290).
+
 **An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
 value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
 ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep
@@ -920,6 +928,23 @@ value of a local such as `x: R?` in memory (#3269).
 
 **An early return of a field of a call releases each value once.**  `b = if c { made(i) } else { o };
 return built(i, b).x;` stopped with "a store was freed twice" (#3264).
+
+**One name may hold a function's own closure on one path and a call's closure on another.**  After `f = fn() { k };
+if c { f = made(2); }` the function's own closure was released twice where `c` is false.  Where the function returns
+`f`, or a loop calls it, the program read released memory.  The value `f` captured now ends where it did before, on both
+paths (#2929).
+
+**A compiled program on Windows gets its arguments, variables and directory names as they were given.**  A
+character outside the machine's code page arrived as `?`, so a program could not open a file named on its command
+line, nor one beside itself when its own directory had such a name.  The interpreter was right already.
+
+**A program changed while it runs takes more of your edits.**  With `LOFT_LIVE_RELOAD=1` a function
+that got a local variable, a list or a lambda ended the running program in a panic, and so did an
+overload added for a variant.  A fault in a changed function now names its line in your file, and
+`LOFT_LIVE_RELOAD=0` watches nothing, as it said (loft#3284, loft#3285, loft#3306).
+
+**A constant with an escape inside an unescaped `{` is refused.**  `const P = "{\n}";` kept the compiler
+busy for ever without a word; it now gets the error the same text gets in a function (loft#3218).
 
 **A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
 mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was

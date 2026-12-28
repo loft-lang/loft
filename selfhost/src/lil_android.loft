@@ -1,0 +1,440 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I68 @PLN106 — `--native-android`: a loft program as an Android app.  The NDK's clang builds the program's C,
+// the entry `android/loft_android_main.c` and the NDK's app glue into one activity library; the SDK's and
+// the JDK's tools pack that and the files the program opens as an `.apk`, and sign it.  An output that ends
+// in `.so` is the library alone, which needs the NDK only.
+use process;
+use crt;
+use cgen_tls;
+use lil_app_files;
+use lil_c_driver;
+use lil_integrity;
+use lil_kept_file;
+use lil_manifest;
+use lil_shim;
+use lil_test_run;
+
+const NDK_MIN = "r26";
+const LIBRARY = "loft_android_app";
+
+// The list the entry unpacks the files by: it cannot list the package's own `assets/`.
+const ASSET_LIST = "loft-assets.txt";
+
+// Who signs.  A debug build signs with a key of its own, whose password everyone knows, so an app that ships
+// never does: it signs with the key its `loft.toml` names, or is left unsigned.
+pub const DEBUG = 0;
+pub const RELEASE = 1;
+pub const UNSIGNED = 2;
+
+pub struct Signing {
+  pub kind: integer,
+  // The `loft.toml` that names the key and its directory, which its paths are from.
+  dir: text,
+  keystore: text,
+  alias: text,
+  // As apksigner takes them: `env:NAME`, `file:PATH` or `stdin`.
+  ks_pass: text,
+  key_pass: text,
+}
+
+struct Ndk { root: text, api: text, triple: text }
+
+struct Sdk { tools: text, jar_file: text, api: integer, java: text }
+
+pub struct App {
+  pub program: text,
+  pub c: text,
+  pub assets: vector<text>,
+  pub ship: boolean,
+  pub rt_dir: text,
+  pub out: text,
+}
+
+// ── The key ──
+
+fn password(field: text, value: text, manifest: text, wrong: &text) {
+  if value.starts_with("pass:") {
+    wrong = "`[android] {field}` in {manifest} holds the password itself (`pass:`), and a password in a manifest goes wherever the manifest goes; name where apksigner reads it instead: `env:NAME`, `file:PATH` or `stdin`";
+  } else if value != "stdin" && !((value.starts_with("env:") && value.size() > 4) || (value.starts_with("file:") && value.size() > 5)) {
+    wrong = "`[android] {field}` in {manifest} is `{value}`; apksigner reads a password from `env:NAME`, `file:PATH` or `stdin`";
+  }
+}
+
+// How an app of the project in `root` ("" for none) is signed.  The table is checked for every build, so
+// that a password in it is refused before anything ships.
+pub fn signing(ship: boolean, root: text, wrong: &text) -> Signing {
+  out = Signing { kind: if ship { UNSIGNED } else { DEBUG }, dir: root, keystore: "", alias: "", ks_pass: "", key_pass: "" };
+  if root == "" {
+    return out;
+  }
+  manifest = "{root}/loft.toml";
+  held = lil_manifest::table(file(manifest).content() ?? "", "android");
+  for f in held {
+    if f.name == "ks_pass" || f.name == "key_pass" {
+      password(f.name, f.value, manifest, wrong);
+      if wrong != "" { return out; }
+    }
+    if f.name == "keystore" { out.keystore = f.value; }
+    if f.name == "key_alias" { out.alias = f.value; }
+    if f.name == "ks_pass" { out.ks_pass = f.value; }
+    if f.name == "key_pass" { out.key_pass = f.value; }
+  }
+  if out.keystore == "" {
+    if out.alias != "" || out.ks_pass != "" || out.key_pass != "" {
+      wrong = "`[android]` in {manifest} names no `keystore`; add `keystore = \"<file>.jks\"`, relative to that loft.toml";
+    }
+    return out;
+  }
+  if out.alias == "" || out.ks_pass == "" {
+    key = if out.alias == "" { "key_alias" } else { "ks_pass" };
+    wrong = "`[android]` in {manifest} names a keystore but no `{key}`; add `{key} = \"{if out.alias == "" { "release" } else { "env:ANDROID_KS_PASS" }}\"`";
+    return out;
+  }
+  if !ship {
+    return out;
+  }
+  if !out.keystore.starts_with("/") && !out.keystore.contains(":") { out.keystore = "{root}/{out.keystore}"; }
+  if !is_file(out.keystore) {
+    wrong = "the keystore {out.keystore} that `[android] keystore` in {manifest} names is not there";
+    return out;
+  }
+  out.kind = RELEASE;
+  out
+}
+
+// ── The tools ──
+
+fn exe(name: text) -> text { if crt::windows() { "{name}.exe" } else { name } }
+
+fn prebuilt(n: const Ndk) -> text {
+  tag = if crt::windows() { "windows-x86_64" } else if lil_shim::host() == "Darwin" { "darwin-x86_64" } else { "linux-x86_64" };
+  "{n.root}/toolchains/llvm/prebuilt/{tag}"
+}
+
+fn clang(n: const Ndk) -> text { "{prebuilt(n)}/bin/{n.triple}{n.api}-clang" }
+
+fn ndk(wrong: &text) -> Ndk {
+  root = env_variable("ANDROID_NDK_HOME") ?? env_variable("ANDROID_NDK_ROOT") ?? "";
+  api = env_variable("LOFT_ANDROID_API") ?? "";
+  n = Ndk { root: root, api: "{api as integer ?? 24}", triple: env_variable("LOFT_ANDROID_TARGET") ?? "aarch64-linux-android" };
+  if root == "" {
+    wrong = "--native-android needs the Android NDK — set ANDROID_NDK_HOME (or ANDROID_NDK_ROOT) to an NDK {NDK_MIN} or later (the `clang` linker + sysroot live there).";
+  } else if !is_dir(root) {
+    wrong = "ANDROID_NDK_HOME points at '{root}', which is not a directory.";
+  } else if !exists(clang(n)) {
+    wrong = "NDK linker not found at '{clang(n)}'.  Check the NDK is complete and that LOFT_ANDROID_API={n.api} / LOFT_ANDROID_TARGET={n.triple} match a wrapper in {prebuilt(n)}/bin.";
+  }
+  n
+}
+
+fn abi(triple: text) -> text {
+  if triple.starts_with("armv7") || triple.starts_with("thumbv7") {
+    "armeabi-v7a"
+  } else if triple.starts_with("x86_64") {
+    "x86_64"
+  } else if triple.starts_with("i686") || triple.starts_with("x86") {
+    "x86"
+  } else {
+    "arm64-v8a"
+  }
+}
+
+// A dotted version as one number, -1 for what is none.
+fn version_rank(name: text) -> integer {
+  rank = 0;
+  said = false;
+  parts = name.split('.');
+  for i in 0..4 {
+    n = (parts[i] ?? "") as integer ?? -1;
+    if n >= 0 { said = true; }
+    rank = rank * 100000 + max(n, 0);
+  }
+  if said { rank } else { -1 }
+}
+
+fn sdk(wrong: &text) -> Sdk {
+  out = Sdk { tools: "", jar_file: "", api: 0, java: "" };
+  root = env_variable("ANDROID_HOME") ?? env_variable("ANDROID_SDK_ROOT") ?? "";
+  if root == "" {
+    wrong = "building an .apk needs the Android SDK — set ANDROID_HOME (or ANDROID_SDK_ROOT), or emit a `.so` output for just the library.";
+    return out;
+  }
+  best = -1;
+  for v in list_dir("{root}/build-tools") ?? [] {
+    rank = version_rank(v);
+    if rank > best && exists("{root}/build-tools/{v}/{exe("aapt2")}") {
+      best = rank;
+      out.tools = "{root}/build-tools/{v}";
+    }
+  }
+  if out.tools == "" {
+    wrong = "no usable build-tools under {root} (install e.g. `build-tools;34.0.0`).";
+    return out;
+  }
+  for v in list_dir("{root}/platforms") ?? [] {
+    if v.starts_with("android-") {
+      n = v[8..v.size()] as integer ?? 0;
+      if n > out.api && exists("{root}/platforms/{v}/android.jar") {
+        out.api = n;
+        out.jar_file = "{root}/platforms/{v}/android.jar";
+      }
+    }
+  }
+  if out.jar_file == "" {
+    wrong = "no platform android.jar under {root} (install e.g. `platforms;android-34`).";
+    return out;
+  }
+  java = env_variable("JAVA_HOME") ?? "";
+  if java != "" && is_file("{java}/bin/{exe("keytool")}") {
+    out.java = java;
+    return out;
+  }
+  for d in (env_variable("PATH") ?? "").split(if crt::windows() { ';' } else { ':' }) {
+    if d != "" && is_file("{d}/{exe("keytool")}") {
+      out.java = d.dir();
+      return out;
+    }
+  }
+  wrong = "building an .apk needs a JDK (apksigner + keytool) — set JAVA_HOME or put `keytool` on PATH.";
+  out
+}
+
+// One of the SDK's or the JDK's tools; what it says of a failure is told, its last lines.
+fn tool(prog: text, args: vector<text>, name: text, wrong: &text) {
+  if wrong != "" {
+    return;
+  }
+  r = lil_shim::command(prog, args).run();
+  if !r.ok {
+    ls = r.stderr.trim_end().split('\n');
+    from = max(len(ls) - 15, 0);
+    wrong = "{name} failed:\n{[for l in ls[from..len(ls)] { l }].join("\n")}";
+  }
+}
+
+// ── The library ──
+
+fn device_cc(n: const Ndk, args: vector<text>, what: text, work: text, wrong: &text) {
+  if wrong != "" {
+    return;
+  }
+  r = lil_shim::command(clang(n), args).run();
+  if !r.ok {
+    wrong = if r.code == 127 || r.code < 0 {
+      "--native-android: cannot run `{clang(n)}`: {r.stderr.trim_end()}"
+    } else {
+      "--native-android: {what} failed (LOFT_KEEP_NATIVE_C=1 keeps {work}).\n{r.stderr.trim_end()}"
+    };
+  }
+}
+
+// The activity library of `app`, built in `work`: the unit with its `main` renamed, the entry that calls it,
+// the NDK's glue with a thread as deep as the desktop's, the libraries' C and, for a program that fetches,
+// the TLS client's.
+fn library(app: const App, n: const Ndk, work: text, wrong: &text) -> text {
+  glue_dir = "{n.root}/sources/android/native_app_glue";
+  glue = "{glue_dir}/android_native_app_glue.c";
+  if !exists(glue) {
+    wrong = "--native-android: the NDK has no `{glue}`; an NDK {NDK_MIN} or later carries it";
+    return "";
+  }
+  sources: vector<text> = [];
+  shims: vector<text> = [];
+  for l in lil_c_driver::linked(app.c) {
+    if l.ends_with(".c") {
+      sources += [l];
+      shims += [l];
+    } else if l.basename().starts_with("libloft_tls") {
+      sources += [for s in cgen_tls::compiled_sources() { "{l.dir()}/{s}" }];
+    } else {
+      wrong = "--native-android: this program links `{l}`, a library built for this machine; the Android build compiles only a `[c] shim`'s sources for the device so far";
+      return "";
+    }
+  }
+  unit = "{work}/unit.c";
+  if !file(unit).write(app.c).ok() {
+    wrong = "cannot write {unit}";
+    return "";
+  }
+  fixed: vector<text> = ["-I", glue_dir, "-fPIC", "-O2", "-w"];
+  objects: vector<text> = ["{work}/unit.o", "{work}/entry.o", "{work}/glue.o"];
+  device_cc(n, ["-c", glue] + fixed + ["-Dpthread_create=loft_android_glue_thread", "-o", "{work}/glue.o"], "compiling the NDK's app glue", work, wrong);
+  copy = if app.ship { "-DLOFT_ANDROID_NO_STDOUT_COPY" } else { "-DLOFT_ANDROID_STDOUT_COPY" };
+  device_cc(n, ["-c", "{app.rt_dir}/android/loft_android_main.c", "-std=c11"] + fixed + [copy, "-o", "{work}/entry.o"], "compiling the Android entry", work, wrong);
+  flags = lil_c_driver::cc_flags(if app.ship { lil_c_driver::TIER_RELEASE } else { lil_c_driver::TIER_CHECK }) + ["-fPIC", "-DLOFT_ANDROID", "-I", app.rt_dir];
+  if len(shims) > 0 && lil_shim::stage("{work}/inc", shims, shims, app.rt_dir) { flags += ["-I", "{work}/inc"]; }
+  device_cc(n, flags + ["-Dmain=loft_program_main", "-c", unit, "-o", "{work}/unit.o"], "compiling the program's C", work, wrong);
+  for s in sources {
+    o = "{work}/shim_{s#index}.o";
+    // A library that draws reaches the activity through the glue.
+    device_cc(n, flags + ["-I", glue_dir, "-I", s.dir(), "-c", s, "-o", o], "compiling the shim `{s}`", work, wrong);
+    objects += [o];
+  }
+  built = "{work}/lib{LIBRARY}.so";
+  device_cc(n, ["-shared", "-o", built] + objects + ["-u", "ANativeActivity_onCreate", "-landroid", "-llog", "-lm", "-ldl", "-pthread"], "linking the activity library", work, wrong);
+  built
+}
+
+// ── The package ──
+
+// The app's name in its package: letters and digits, a letter first.
+fn ident(out: text) -> text {
+  s = "";
+  for c in lil_c_driver::file_stem(out) {
+    s += if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { "{c}" } else if c >= 'A' && c <= 'Z' { "{c}".to_lowercase() } else { "_" };
+  }
+  #decreases s.size()
+  while s.starts_with("_") { s = s[1..s.size()]; }
+  #decreases s.size()
+  while s.ends_with("_") { s = s[0..s.size() - 1]; }
+  if s == "" { "app" } else if s.byte_at(0) < 97 { "a{s}" } else { s }
+}
+
+// The app takes every change of the device itself: without `configChanges` a turned screen starts the
+// program again from its first line.  A build that does not ship can be read by the debugger's shell.
+fn manifest(name: text, ship: boolean, internet: boolean) -> text {
+  net = if internet { "\n    <uses-permission android:name=\"android.permission.INTERNET\"/>" } else { "" };
+  debug = if ship { "" } else { " android:debuggable=\"true\"" };
+  "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.loft.{name}\">{net}\n    <application android:label=\"{name}\" android:hasCode=\"false\" android:extractNativeLibs=\"true\"{debug}>\n        <activity android:name=\"android.app.NativeActivity\" android:exported=\"true\" android:label=\"{name}\"\n            android:configChanges=\"orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|colorMode|mcc|mnc\">\n            <meta-data android:name=\"android.app.lib_name\" android:value=\"{LIBRARY}\"/>\n            <intent-filter>\n                <action android:name=\"android.intent.action.MAIN\"/>\n                <category android:name=\"android.intent.category.LAUNCHER\"/>\n            </intent-filter>\n        </activity>\n    </application>\n</manifest>\n"
+}
+
+// The files the app carries, by their path below the program, and the report of why.
+fn carried(app: const App, kept: text, wrong: &text) -> vector<lil_app_files::Carried> {
+  dir = if app.program.dir() == "" { "." } else { app.program.dir() };
+  found = if len(app.assets) > 0 { lil_app_files::asked_for(dir, app.assets, wrong) } else { lil_app_files::named_by(dir, app.c) };
+  if wrong != "" {
+    return found;
+  }
+  report = "# The files `loft --native-android` packed into this app, and why.\n\n";
+  for f in found { report += "{file(f.path).size:9} {f.rel}  ({f.why})\n"; }
+  _ = file("{kept}/{lil_c_driver::file_stem(app.out)}-report.txt").write(report);
+  for f in found {
+    if f.rel == ASSET_LIST {
+      wrong = "--assets: `{f.rel}` is the name the app's own file list takes";
+    } else if f.rel.starts_with("/") || f.rel.split('/').contains("..") || f.rel.contains("\n") {
+      wrong = "--assets: `{f.rel}` cannot be packed: an app's file keeps its path below the program";
+    }
+  }
+  found
+}
+
+fn copied(from: text, to: text, wrong: &text) {
+  if wrong == "" && !(mkdir_all(to.dir()).ok() && lil_kept_file::copy(from, to)) { wrong = "cannot write {to}"; }
+}
+
+// The files below `root`, and the list of them the entry reads: a stamp that changes with any of them, for
+// the entry unpacks them again then, and a path a line.
+fn stage_files(files: const vector<lil_app_files::Carried>, root: text, wrong: &text) {
+  list = "";
+  keys: vector<text> = [];
+  for f in files {
+    copied(f.path, "{root}/{f.rel}", wrong);
+    list += "{f.rel}\n";
+    keys += [f.rel, lil_integrity::sha256_hex(read_bytes(f.path) ?? [])];
+  }
+  if wrong == "" && !file("{root}/{ASSET_LIST}").write("{lil_c_driver::fnv_hex(keys)}\n{list}").ok() { wrong = "cannot write {ASSET_LIST}"; }
+}
+
+// The key every debug build beside one program signs with, made once: an update of an installed app must be
+// signed as the app was.  It is made under a name of its own and moved, so that of two builds one makes it.
+fn debug_key(s: const Sdk, kept: text, wrong: &text) -> text {
+  key = "{kept}/loft-debug.keystore";
+  if exists(key) || wrong != "" {
+    return key;
+  }
+  fresh = "{key}.{now()}_{ticks()}";
+  tool("{s.java}/bin/{exe("keytool")}", ["-genkeypair", "-keystore", fresh, "-alias", "androiddebugkey", "-storepass", "android", "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000", "-dname", "CN=Loft Debug,O=Loft,C=US"], "keytool (debug keystore)", wrong);
+  if wrong == "" && !exists(key) { _ = move(fresh, key); }
+  if exists(fresh) { _ = delete(fresh); }
+  key
+}
+
+fn signed(app: const App, n: const Ndk, s: const Sdk, by: const Signing, kept: text, aligned: text, wrong: &text) {
+  signer = "{s.tools}/apksigner{if crt::windows() { ".bat" } else { "" }}";
+  if by.kind == UNSIGNED {
+    copied(aligned, app.out, wrong);
+    if wrong == "" {
+      eprintln("loft: {app.out} is aligned but not signed: a --ship build signs only with the key its loft.toml names, and none is named.  Sign it with\n  {signer} sign --ks <release.jks> --ks-key-alias <alias> --ks-pass env:<VAR> --min-sdk-version {n.api} {app.out}\nor name the key beside the program, and --ship signs with it:\n  [android]\n  keystore = \"release.jks\"\n  key_alias = \"release\"\n  ks_pass = \"env:ANDROID_KS_PASS\"");
+    }
+    return;
+  }
+  if by.kind == DEBUG {
+    key = debug_key(s, kept, wrong);
+    tool(signer, ["sign", "--ks", key, "--ks-pass", "pass:android", "--key-pass", "pass:android", "--min-sdk-version", n.api, "--out", app.out, aligned], "apksigner sign", wrong);
+    return;
+  }
+  words: vector<text> = [signer, "sign", "--ks", lil_test_run::canonical_path(by.keystore), "--ks-key-alias", by.alias, "--ks-pass", by.ks_pass];
+  if by.key_pass != "" { words += ["--key-pass", by.key_pass]; }
+  // A `file:` password is beside the manifest, and `stdin` is this command's own.
+  words += ["--min-sdk-version", n.api, "--out", lil_test_run::canonical_path(app.out), lil_test_run::canonical_path(aligned)];
+  crt::enter_source_dir(by.dir, true);
+  code = crt::foreground(words, 0);
+  crt::leave_source_dir();
+  if code != 0 {
+    wrong = "apksigner sign with {by.keystore} failed (code {code})";
+  }
+}
+
+fn package(app: const App, n: const Ndk, by: const Signing, built: text, files: const vector<lil_app_files::Carried>, kept: text, work: text, wrong: &text) {
+  s = sdk(wrong);
+  if wrong != "" {
+    return;
+  }
+  staged = "{work}/staging";
+  copied(built, "{staged}/lib/{abi(n.triple)}/lib{LIBRARY}.so", wrong);
+  internet = app.c.contains("#define LOFT_NET 1") || app.c.contains("#define LOFT_ENGINE 1");
+  xml = "{work}/AndroidManifest.xml";
+  if wrong == "" && !file(xml).write(manifest(ident(app.out), app.ship, internet)).ok() { wrong = "cannot write {xml}"; }
+  base = "{work}/base.apk";
+  tool("{s.tools}/{exe("aapt2")}", ["link", "-o", base, "-I", s.jar_file, "--manifest", xml, "--min-sdk-version", n.api, "--target-sdk-version", "{s.api}", "--version-code", "1", "--version-name", "1.0"], "aapt2 link", wrong);
+  add: vector<text> = ["--update", "--no-manifest", "--file", base, "-C", staged, "lib"];
+  if len(files) > 0 {
+    stage_files(files, "{staged}/assets", wrong);
+    add += ["-C", staged, "assets"];
+  }
+  tool("{s.java}/bin/{exe("jar")}", add, "jar (add native libs and assets)", wrong);
+  aligned = "{work}/aligned.apk";
+  tool("{s.tools}/{exe("zipalign")}", ["-f", "-p", "4", base, aligned], "zipalign", wrong);
+  if wrong == "" { signed(app, n, s, by, kept, aligned, wrong); }
+}
+
+// A directory this build made, and all in it.
+fn forget(dir: text) {
+  for n in list_dir(dir) ?? [] {
+    if is_dir("{dir}/{n}") { forget("{dir}/{n}"); } else { _ = delete("{dir}/{n}"); }
+  }
+  _ = rmdir(dir);
+}
+
+// Is there an NDK, and may `app` be signed as its project says?  Asked before anything is built.
+pub fn ready(ship: boolean, root: text, wrong: &text) -> Signing {
+  _ = ndk(wrong);
+  if wrong != "" { Signing { kind: UNSIGNED, dir: "", keystore: "", alias: "", ks_pass: "", key_pass: "" } } else { signing(ship, root, wrong) }
+}
+
+// Build `app` as its output's name says; `wrong` gets why not.
+pub fn build(app: const App, by: const Signing, wrong: &text) {
+  dir = if app.program.dir() == "" { "." } else { app.program.dir() };
+  // The debug key stays here, beside the program; the rest is this build's own.
+  kept = "{dir}/.loft/android";
+  work = "{kept}/build-{now()}_{ticks()}";
+  if !mkdir_all(work).ok() {
+    wrong = "cannot create {work}";
+    return;
+  }
+  n = ndk(wrong);
+  files = carried(app, kept, wrong);
+  built = if wrong == "" { library(app, n, work, wrong) } else { "" };
+  if app.out.dir() != "" { _ = mkdir_all(app.out.dir()); }
+  if wrong == "" {
+    if app.out.to_lowercase().ends_with(".apk") {
+      package(app, n, by, built, files, kept, work, wrong);
+    } else {
+      copied(built, app.out, wrong);
+    }
+  }
+  if (env_variable("LOFT_KEEP_NATIVE_C") ?? "") == "" { forget(work); }
+}

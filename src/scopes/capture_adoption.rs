@@ -54,10 +54,12 @@ pub(super) fn mark_borrowed_captures(
         }
         let function = &data.def(d_nr).variables;
         let mut builds = capture_build_backings(data, function, data.def(d_nr).code());
+        // The body has its releases by now; which record borrows was settled before them.
         if let Some(read) = function.capture_builds() {
             builds
                 .stays_beside_a_leaver
                 .clone_from(&read.stays_beside_a_leaver);
+            builds.handed_host.extend(&read.named_beside_a_call);
         }
         let (mut adopters, mut never_adopted) = capture_store_adopters(data, function, &builds);
         owned_by_takeover.extend(
@@ -2697,6 +2699,11 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
         .iter()
         .filter(|b| !b.leaves)
         .filter_map(|b| record_of(b.record_local).filter(|&r| b.handed || stays(r)))
+        .chain(
+            super::mixed_names::frame_builds(data, function, code)
+                .into_iter()
+                .map(|(_, tp)| tp),
+        )
         .collect()
 }
 
@@ -2732,7 +2739,7 @@ pub(crate) struct HandedBuild {
 /// Where the frame gives its locals their values, read off the block structure: what a closure
 /// record in a struct may borrow (`@FR-L-CapOwn`, "whichever of the two outlives the other").
 #[derive(Default)]
-struct Lifetimes {
+pub(super) struct Lifetimes {
     at: u32,
     /// The blocks around the walk, outermost first, each with whether it is a loop's.
     path: Vec<(u32, bool)>,
@@ -2743,7 +2750,7 @@ struct Lifetimes {
 }
 
 impl Lifetimes {
-    fn read(&mut self, n: &Value, data: &Data, ops: (u32, u32)) {
+    pub(super) fn read(&mut self, n: &Value, data: &Data, ops: (u32, u32)) {
         let n = n.unspan();
         self.at += 1;
         let (database, set_ref) = ops;
@@ -2806,7 +2813,7 @@ impl Lifetimes {
     /// Does every local `record` captured keep its value while one of `holders` lives?  The
     /// blocks that made it enclose the holders', and nothing gives it another value from the
     /// capture on — or anywhere in a loop inside the holders' block that captures it again.
-    fn outlive(&self, record: u16, holders: &[u16]) -> bool {
+    pub(super) fn outlive(&self, record: u16, holders: &[u16]) -> bool {
         let mut life: Option<Vec<(u32, bool)>> = None;
         for (_, made) in holders.iter().filter_map(|h| self.fills.get(h)?.first()) {
             let same = life.as_ref().map_or(made.len(), |l| {

@@ -238,7 +238,8 @@ fn bootstrap_core(
     if let Some((src, stdlib)) = reload
         && std::env::var("LOFT_LIVE_RELOAD").is_ok_and(|v| v != "0")
     {
-        state.reload = crate::live_reload::install(src, stdlib, &p.lib_dirs, &p.data);
+        state.reload =
+            crate::live_reload::install(src, stdlib, &p.lib_dirs, &p.data, &state.database);
     }
     #[cfg(target_arch = "wasm32")]
     let _ = reload;

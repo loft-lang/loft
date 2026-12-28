@@ -26,7 +26,7 @@ fn test_prose_has_headings_lists_and_code() {
 }
 
 fn test_code_is_marked_by_what_its_words_are() {
-  shown(doc_page::code(["fn at(x: u8) -> Point {{ len(x) + 0xFFl }} // \"no\"", "  s = \"a // b\"; go (1_0.5f, 'c')"]),
+  shown(doc_page::code(["fn at(x: u8) -> Point {{ len(x) + 0xFFl }} // \"no\"", "  s = \"a // b\"; go (1_0.5f, 'c')"], doc_page::Links {}),
     "<span class=\"kw\">fn</span> <span class=\"fn-call\">at</span>(x: <span class=\"ty\">u8</span>) -&gt; <span class=\"en\">Point</span> {{ <span class=\"bi\">len</span>(x) + <span class=\"nm\">0xFFl</span> }} <span class=\"cm\">// \"no\"</span>\n  s = <span class=\"st\">\"a // b\"</span>; <span class=\"fn-call\">go</span> (<span class=\"nm\">1_0.5f</span>, <span class=\"ch\">'c'</span>)");
 }
 
@@ -46,10 +46,10 @@ fn test_a_guide_shows_no_bookkeeping() {
   head = "// Copyright (c) 2026 Someone\n// @NAME: Sample\n// @TITLE: A sample\n\n";
   plain = "// The first words.\n//\n// ## A heading\nfn main() {{\n  // Inside.\n  assert(1 + 1 == 2);\n}}\n";
   want = "<p>The first words.</p>\n<h2 id=\"a-heading\">A heading</h2>\n<pre><code><span class=\"kw\">fn</span> <span class=\"fn-call\">main</span>() {{</code></pre>\n<p>Inside.</p>\n<pre><code>  <span class=\"bi\">assert</span>(<span class=\"nm\">1</span> + <span class=\"nm\">1</span> == <span class=\"nm\">2</span>);\n}}</code></pre>\n";
-  shown(doc_page::guide("{head}{plain}"), want);
-  shown(doc_page::guide("{head}// @FR-N-Div: by zero is null.\n{plain.replace("  assert(", "  // @FR-N-Arith: a sum.\n  assert(")}"), want);
+  shown(doc_page::guide("{head}{plain}", doc_page::Links {}), want);
+  shown(doc_page::guide("{head}// @FR-N-Div: by zero is null.\n{plain.replace("  assert(", "  // @FR-N-Arith: a sum.\n  assert(")}", doc_page::Links {}), want);
   // An example's tag goes with the comment it stands in; what stands on either side stays.
-  tagged = doc_page::guide("// Before.\n\n// @FTR-037 — keeps its order, and\n// answers by key\nfn main() {{\n  // After.\n}}\n");
+  tagged = doc_page::guide("// Before.\n\n// @FTR-037 — keeps its order, and\n// answers by key\nfn main() {{\n  // After.\n}}\n", doc_page::Links {});
   assert(!tagged.contains("FTR-037") && !tagged.contains("answers by key") && tagged.contains("<p>Before.</p>") && tagged.contains("<p>After.</p>"), tagged);
 }
 

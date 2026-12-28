@@ -98,3 +98,29 @@ fn test_one_build_makes_what_two_want() {
   c: process::Command = "rm -rf {process::path(d)}";
   _ = c.run();
 }
+
+// Four of three that may stay: the one used again, the newest and the one just made do; a file of another
+// name is nobody's to remove, a program that is called `native-c` among them.
+// @falsified-at: a9391e63d — nothing was ever removed.
+#test
+fn test_the_least_used_go() {
+  if !has_modes() { return; }
+  d = room();
+  names = [for k in ["a", "b", "c", "d"] { "native-c-{k}000000000000000" }];
+  others = ["native-c-prog", "native-c-gggggggggggggggg", "native-c", "unit-aaaaaaaaaaaaaaaa.o", "native-c-eeeeeeeeeeeeeeee.txt"];
+  for n in names + others { _ = file("{d}/{n}").write(n); }
+  _ = file("{d}/{names[1]!}.dschema").write("beside");
+  for n in names {
+    old: process::Command = "touch -d 2020-01-0{n#index + 1} {process::path("{d}/{n}")}";
+    assert(old.run().ok, "a time of its own");
+  }
+  mode("{d}/{names[0]!}", "700");
+  assert(lil_kept_file::take("{d}/{names[0]!}", "{d}/to"), "the oldest is used again");
+  lil_kept_file::bound(d, "native-c-", "", 3, [names[2]!]);
+  got = list_dir(d) ?? [];
+  assert(got.contains(names[0]!) && !got.contains(names[1]!) && got.contains(names[2]!) && got.contains(names[3]!), "{got}");
+  assert(!got.contains("{names[1]!}.dschema"), "with what lay beside it");
+  for n in others { assert(got.contains(n), n); }
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}

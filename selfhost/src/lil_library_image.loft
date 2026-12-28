@@ -6,7 +6,34 @@
 // the sources it was made from and for the program that made it: another of either is another name, so
 // an edited `default/` is never answered from the image of the one before it.
 
+use ir;
+use diagnostics;
+use frontend;
 use lil_registry_cache;
+use scope_check;
+
+// The standard library of directory `dir` as an image holds it: its functions final, as a program that
+// uses them finds them; null with why.
+pub fn made(dir: text, why: &text) -> ir::Bundle? {
+  e = frontend::standard_library(dir);
+  if len(e.refused) > 0 {
+    why = "standard library refused: {e.refused[0] ?? ""}";
+    return null;
+  }
+  for d in e.diags.entries {
+    if d.level >= diagnostics::DG_ERROR {
+      why = "standard library refused: {diagnostics::to_compact(d)}";
+      return null;
+    }
+  }
+  b = e.b;
+  wrong = scope_check::check(b, 0);
+  if len(wrong) > 0 {
+    why = "standard library unscoped: {wrong[0] ?? ""}";
+    return null;
+  }
+  b
+}
 
 // Every `*.loft` of `sources` by name and content, and the program by size and time.
 pub fn key(sources: text, program: text) -> text {
@@ -28,6 +55,16 @@ pub fn key(sources: text, program: text) -> text {
     h2 = ((h2 * 65599) + 255) & 1073741823;
   }
   "{h1:08x}{h2:08x}"
+}
+
+// Is image `at` one of the sources in `sources` as they are now: no source was written after it.  An image
+// with no sources beside it stands for itself.
+pub fn of_sources(at: text, sources: text) -> boolean {
+  made_at = mtime(at);
+  for n in list_dir(sources) ?? [] {
+    if n.ends_with(".loft") && mtime("{sources}/{n}") > made_at { return false; }
+  }
+  true
 }
 
 pub fn path(cache: text, sources: text, program: text, width32: boolean) -> text {

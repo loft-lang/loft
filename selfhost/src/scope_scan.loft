@@ -80,6 +80,10 @@ pub struct Ops {
   pub stays_beside: vector<integer> = [],
   pub cw_done: vector<boolean> = [],
   pub cw_mask: vector<integer> = [],
+  // The closure record types that borrow because a name of the frame holds them beside a call's
+  // closure (`scope_mixed_names`), of each frame scanned so far: the verdicts read after the pass
+  // see its releases in the body.
+  pub borrowing_records: vector<integer> = [],
   pub ev: scope_copy_events::Facts
 }
 
