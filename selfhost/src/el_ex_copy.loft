@@ -172,7 +172,8 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
       binds = [el_ir::v_set(vr, x)];
       src = ir::NdVar { n: vr };
     } else if bare_opt_call {
-      hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
+      // (A read path of length zero, rooted at the call: named as the root is.)
+      hv = el_vars::create_unique(vars, "_ret_root", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
       el_vars::set_defined(vars, hv);
       binds = [el_ir::v_set(hv, x)];
       src = ir::NdVar { n: hv };

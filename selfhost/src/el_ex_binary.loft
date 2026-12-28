@@ -891,7 +891,10 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // The arm is typed as the join (`materialise_owned_call(rhs, result_type)`): a held subject's
   // borrows — a call subject's own buffer is no borrow of the join.
   arm_tp = if owned { el_types::without_deps(res_base) } else { res_base };
-  dflt = if dbuf >= 0 { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
+  // (A callee handing back a view of an argument made no store: its answer needs no owner,
+  // `materialise_owned_call`.)
+  lends = match el_ir::unspan(d.code) { NdCall { def_nr: ldc } => returns_argument_view(el::def(e, ldc)), _ => false };
+  dflt = if dbuf >= 0 && !lends { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
   // A record converts to no boolean of its own: its presence is its reference's `rec != 0`
   // (`OpConvBoolFromRef`, value-block-borrow-cleanup cluster IV).
   test = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [subject]), subject, dflt);
@@ -1027,7 +1030,11 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     el::refuse(e, "a `??` on a struct enum this port has no null test for");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  pdc = if owned { d.code } else { el_ex_if::own_join_arm(e, vars, d.code, rt) };
+  // (A held call's record that views nothing leaves the join no borrow, and a call default no
+  // owner to be given; one that views an argument makes the join that view.)
+  shr = match el_ir::unspan(x.code) { NdCall { args: sha } => hidden_ref_arg(vars, sha), _ => -1 };
+  slent = len([for sdv in el_types::deps(lhs) if sdv != shr { 1 }]);
+  pdc = if owned && slent == 0 { d.code } else { el_ex_if::own_join_arm(e, vars, d.code, if owned { lhs } else { rt }) };
   if owned {
     el_vars::set_owned_join(vars, held, default_is_owned(e, vars, pdc));
   }

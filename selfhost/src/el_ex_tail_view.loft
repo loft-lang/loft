@@ -354,7 +354,7 @@ pub fn enum_view_local_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, resu
 pub fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: ir::TypeT, result: ir::TypeT) -> boolean {
   ts = el_ex_deliver::tail_syntax(e, vars.body);
   coalesce = ts >= 0 && match e.p.nodes[ts] { SBin { op } => op == "??", _ => false };
-  if !coalesce || !(el_types::base(result) is TyReference) || result is TyOptional {
+  if !coalesce || heap_def(result) < 0 {
     return false;
   }
   block = match el_ir::unspan(raw_tail(code)) { NdBlock { block: nb } => nb[0].name == "ncc", _ => false };
