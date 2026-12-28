@@ -116,8 +116,11 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   that was right on the last release and answers otherwise now (`scripts/release_compare.py`): whoever
   merges reads that list, and hands on a finding as one program with both answers.  It names what a PR would be
   red on; it makes way for a PR's own run and then does not run.
-- **`scripts/ready_overview.py` says of a commit** what it fixes, what that brought up, how its round
-  went, and in its last line whether a PR can be cut from it.
+- **`scripts/ready_state.py` says how it stands**, for every agent: the pass on `integration`, the
+  checks and the round, the open PRs and `main`; each red job with its first error lines, and NOT
+  TESTED by name for what was stopped, skipped, never started or left out.  It decides nothing.
+  `scripts/ready_overview.py` prints that first, and ends with whether a PR can be cut from the
+  commit; `--issues` adds what the commit fixes and what that brought up.
 - **Read those checks before you merge it** (owner):
   `gh api repos/loft-lang/loft/commits/integration-ready/check-runs` lists them; where one that
   concerns your work is red, stay on your own tip until it is green again.

@@ -231,6 +231,10 @@ scripts/profile.sh	--help
 scripts/profile_corpus.sh	--help
 scripts/pub_migrate.py	--help
 scripts/ready_overview.py	--help
+scripts/ready_state.py	--help
+scripts/ready_state_test.py	--help
+scripts/changed_cells.py	--help
+scripts/changed_cells_test.py	--help
 scripts/ready_round.py	--help
 scripts/ready_round_test.py	--help
 scripts/reason_census.py	--missing
