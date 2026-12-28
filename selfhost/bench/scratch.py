@@ -1678,7 +1678,8 @@ def _ensure_port_crt_archive(root, crt_c_path, runtime_dir, env):
             obj = os.path.join(work, "crt.o")
             rc_cc = subprocess.run(
                 [cc_prog, "-std=c11", "-O2", "-w", "-fPIC", "-DLOFT_BIND_LIBS",
-                 f"-I{work}", f"-I{runtime_dir}", "-c", crt_c_path, "-o", obj],
+                 f"-I{work}", f"-I{runtime_dir}",
+                 f"-I{os.path.join(runtime_dir, '..', '..', 'loft-ffi', 'include')}", "-c", crt_c_path, "-o", obj],
                 env=env, capture_output=True, text=True, timeout=180,
             )
             if rc_cc.returncode != 0 or not os.path.isfile(obj):
