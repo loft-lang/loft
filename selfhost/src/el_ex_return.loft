@@ -50,6 +50,15 @@ use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_deliver_exit;
 
+// Is `t` a tuple of functions and scalars (`(fn() -> integer, integer)`)?  It is answered on the
+// stack, as a tuple of scalars is.
+fn function_tuple(t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyTuple { elems } => len(elems) > 0 && len([for m in elems if !el_ex_call::scalar(el_types::base(m)) && !(m is TyFunction) && !function_tuple(m) { 1 }]) == 0,
+    _ => false
+  }
+}
+
 // `break` and `continue` leave or restart the innermost loop (`Break(0)`, `Continue(0)`), typed
 // as never finishing; `return` leaves the function with its value — nothing (`return null`) from
 // a void function, a scalar of the declared return type as it is.  A `break` with a value, and a
@@ -74,6 +83,11 @@ fn convert_scalar_tuple_return(e: el::El, vars: el_vars::Vars, code: ir::Node, s
             return null;
           }
           conv += [sub!];
+          continue;
+        }
+        // A closure, or a function by its name, is the member as it stands.
+        if wm is TyFunction && el_types::base(hm) is TyFunction {
+          conv += [it];
           continue;
         }
         mc = if hm is TyNull {
@@ -827,7 +841,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       },
       _ => {}
     }
-    scalar_tuple = el_ex_bind::scalar_tuple(result) || (e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC && (el_types::base(result) is TyTuple));
+    scalar_tuple = el_ex_bind::scalar_tuple(result) || function_tuple(result) || (e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC && (el_types::base(result) is TyTuple));
     if scalar_tuple && e.first_pass {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }

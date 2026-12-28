@@ -204,7 +204,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
         continue;
       }
       release = scope_arm_release::arm_release(s, b, f, adopters, released, in_scope, e.v, record_capture_slots(s.def_code, e.v, s.ops.set_dbref));
-      expr = scope_capture_adoption::free_record_in_omitting_arms(expr, e.v, f, tp, release);
+      expr = scope_capture_adoption::free_record_in_omitting_arms(b, expr, e.v, f, tp, release);
       scope_scan::set_add(s.arm_released_records, e.v);
     }
     // `move_join_hooks_into_arms`, `return_copies_whole_local`, `return_copies_view_holders`,
@@ -706,7 +706,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     // A tail call — bodiless native (loft#957), behind a lifted argument's preamble
     // or a generic instance's hoisted declarations (loft#2383) — or any fn-ref return (a lambda's def-number, loft#1470) is hoisted ahead of
     // the frees rather than run as a dropped statement before a fabricated `null`.
-    } else if frees_follow && !(tp is TyVoid) && (call_tail || scope_fn::base(tp) is TyFunction) && !(scope_fn::base(tp) is TyIterator) {
+    } else if frees_follow && !(tp is TyVoid) && (call_tail || answers_a_function(tp)) && !(scope_fn::base(tp) is TyIterator) {
       s.ret_temp_counter += 1;
       tmp = scope_fn::add_temp_var(f, "__ret_tail_{s.ret_temp_counter}", tp);
       wrapped = wrap_ret_var(s, b, tmp, f);
@@ -1427,6 +1427,21 @@ fn sink(s: scope_scan::Scopes, n: ir::Node, tmp: integer) -> ir::Node {
   }
 }
 
+// Is the answer a function value, bare or a member of a tuple?  What its closure captured is
+// released by whoever holds it, so the answer is computed ahead of the frame's releases
+// (`@FR-L-CapOwn`, loft#3260).  A tuple with a text member takes the tuple-of-text path.
+pub fn answers_a_function(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyFunction => true,
+    TyTuple { elems } => {
+      functions = [for e in elems if answers_a_function(e) { 1 }];
+      texts = [for e in elems if scope_fn::is_text(e) { 1 }];
+      len(functions) > 0 && len(texts) == 0 && env_variable("LOFT_NO_TUPLE_FN_HOIST") == null
+    },
+    _ => false
+  }
+}
+
 pub fn is_value_return_type(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyTuple { elems } => {
@@ -1880,7 +1895,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
     };
     is_text_result = scope_fn::is_text(result);
     is_heap_ref_result = match scope_fn::base(result) { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => scope_fn::is_keyed(result) };
-    is_fnref_result = scope_fn::base(result) is TyFunction;
+    is_fnref_result = answers_a_function(result);
     hoist_tmp = -1;
     // The text of a `??` temp goes through the caller's buffer though nothing else is freed here
     // (loft#3144).

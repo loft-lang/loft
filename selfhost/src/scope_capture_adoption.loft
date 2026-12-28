@@ -1214,7 +1214,7 @@ fn runs_cascade(op: ir::Node, v: integer, c: integer) -> boolean {
 // Does this ARM VALUE hand out closure
 // record `r`?  Only three shapes answer no: a bare def-number (a non-capturing lambda), a `FnRef`
 // naming a different record, and a fn-ref local whose own type deps do not mention `r`.
-pub fn arm_value_delivers_record(leaf: ir::Node, r: integer, f: ir::Function, code: ir::Node) -> boolean {
+pub fn arm_value_delivers_record(b: ir::Bundle, leaf: ir::Node, r: integer, f: ir::Function, code: ir::Node) -> boolean {
   match scope_fn::unspan(leaf) {
     NdInt => false,
     NdLong => false,
@@ -1222,11 +1222,29 @@ pub fn arm_value_delivers_record(leaf: ir::Node, r: integer, f: ir::Function, co
     NdVar { n: v } => if v < scope_fn::count(f) {
       match scope_fn::base(scope_fn::tp(f, v)) {
         TyFunction { dep } => scope_fn::has(dep, r) || (env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") == null && scope_fn::has(scope_arm_release::possible_records(f, code, v), r)),
-        _ => true
+        // A member of a tuple that is no function hands out no closure.
+        _ => !scope_free_vars::is_value_return_type(scope_fn::tp(f, v))
       }
     } else {
       true
     },
+    // A tuple hands out what its members do (loft#3260).
+    NdTuple { items } => {
+      if env_variable("LOFT_NO_TUPLE_ARM_DELIVERY") != null {
+        return true;
+      }
+      for m in items {
+        if arm_value_delivers_record(b, m, r, f, code) {
+          return true;
+        }
+      }
+      false
+    },
+    NdFloat => false,
+    NdSingle => false,
+    NdBoolean => false,
+    NdEnum => false,
+    NdCall { def_nr } => !scope_free_vars::is_value_return_type(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid),
     _ => true
   }
 }
@@ -1235,26 +1253,26 @@ pub fn arm_value_delivers_record(leaf: ir::Node, r: integer, f: ir::Function, co
 // each arm of `op` that does NOT hand it out (`@FR-L-CapOwn`, loft#1476): the arm is the path.
 // A block or an insert takes the release as statements before its value; a leaf is widened
 // (`widen_bare_fn_ref`) and wrapped.
-pub fn free_record_in_omitting_arms(op: ir::Node, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> ir::Node {
+pub fn free_record_in_omitting_arms(b: ir::Bundle, op: ir::Node, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> ir::Node {
   match op {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
-    NdReturn { inner } => ir::NdReturn { inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
-    NdDrop { inner } => ir::NdDrop { inner: free_record_in_omitting_arms(inner, r, f, tp, release) },
-    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: free_record_in_omitting_arms(t, r, f, tp, release), f: free_record_in_omitting_arms(e, r, f, tp, release) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
+    NdReturn { inner } => ir::NdReturn { inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
+    NdDrop { inner } => ir::NdDrop { inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
+    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: free_record_in_omitting_arms(b, t, r, f, tp, release), f: free_record_in_omitting_arms(b, e, r, f, tp, release) },
     NdBlock { block } => {
       if len(block[0]!.operators) == 0 {
         return op;
       }
-      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, omitting_ops(block[0]!.operators, r, f, tp, release))] }
+      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, omitting_ops(b, block[0]!.operators, r, f, tp, release))] }
     },
     NdInsert { items } => {
       if len(items) == 0 {
         return op;
       }
-      ir::NdInsert { items: omitting_ops(items, r, f, tp, release) }
+      ir::NdInsert { items: omitting_ops(b, items, r, f, tp, release) }
     },
     _ => {
-      out = scope_arm_release::arm_ops(release, op, f);
+      out = scope_arm_release::arm_ops(b, release, op, f);
       if len(out) == 0 {
         return op;
       }
@@ -1268,14 +1286,14 @@ pub fn free_record_in_omitting_arms(op: ir::Node, r: integer, f: ir::Function, t
 
 // The statements of a block or an insert with the release placed before the last one, or the
 // last one rewritten where it hands the record out.
-fn omitting_ops(ops: vector<ir::Node>, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> vector<ir::Node> {
+fn omitting_ops(b: ir::Bundle, ops: vector<ir::Node>, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> vector<ir::Node> {
   k = len(ops);
   last = ops[k - 1]!;
   out: vector<ir::Node> = [for o in ops[0..k - 1] { o }];
-  if arm_value_delivers_record(last, r, f, release.code) && scope_arm_release::chosen_closure(last, f, release.code) < 0 {
-    out += [free_record_in_omitting_arms(last, r, f, tp, release)];
+  if arm_value_delivers_record(b, last, r, f, release.code) && scope_arm_release::chosen_closure(last, f, release.code) < 0 {
+    out += [free_record_in_omitting_arms(b, last, r, f, tp, release)];
   } else {
-    out += scope_arm_release::arm_ops(release, last, f);
+    out += scope_arm_release::arm_ops(b, release, last, f);
     out += [last];
   }
   out
