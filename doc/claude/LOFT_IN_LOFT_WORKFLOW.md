@@ -254,15 +254,18 @@ gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship
 The second table has the steps, so a high ratio is looked for there first.  A program that only
 compiles (`c`) shows the compiler; one that runs long (`run`) shows `lil_vm`.
 
-The run keeps the tools it timed, function names included, so `perf` can name what is slow in one:
+The run keeps the tools it timed for 14 days, function names included, so `perf` can name what is
+slow in one.  To install the newest of them here:
 
 ```bash
-gh run download <run id> -R loft-lang/loft -p 'ship-tool-*' -D /tmp/ship-tools
-chmod +x /tmp/ship-tools/*/lil_vm/lil_vm    # beside it, about.json: its commit and inputs
+python3 scripts/lil_tools_fetch.py --ship          # --list: only say what GitHub keeps
+perf record target/ship-tools/lil_vm/lil_vm --pure closed prog.loft
+python3 scripts/ship_compare.py --loft target/release/loft --tools target/ship-tools
 ```
 
-They answer as the tools of the checks do, and are another build of them: never put one where a
-check looks for its own.
+Each line tells the commit a tool was built from and how many source files differ here.  They stand
+apart in `target/ship-tools`, where no check looks: the checks go on with their own tools, compiled
+file by file.
 
 Here it needs room for whole builds, which take many minutes and gigabytes each:
 
