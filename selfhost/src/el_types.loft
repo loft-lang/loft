@@ -47,6 +47,17 @@ pub fn names_callers_value(pt: ir::TypeT) -> boolean {
   peeled is TyReference || peeled is TyVector || peeled is TySorted || peeled is TyIndex || peeled is TyRadix || peeled is TyTrie || peeled is TyHash || (match peeled { TyEnum { is_ref } => is_ref, _ => false })
 }
 
+// `Type::link_nullable`: is `t` a `τ?`, or a link to one?  (`peel_link` answers the shape and reads
+// through the `?`.)
+pub fn link_nullable(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner: _ } => true,
+    TyRefVar { inner } => link_nullable(inner),
+    TyRewritten { inner } => link_nullable(inner),
+    _ => false
+  }
+}
+
 // `Type::peel_link`: the type behind `?`, `&`, and built-in-place wrappers.
 pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = t;
@@ -649,46 +660,11 @@ pub fn nullable_record_of(e: el::El, t: ir::TypeT) -> integer {
   -1
 }
 
-// `Parser::e2_nullable_elem` (`@FR-L-Null-Tag`): the element slot an `S?` of a program's plain
-// struct takes in a vector — the tagged `__nullable<S>`, or the link word a struct on a size
-// cycle is stored as.  Any other type is its own slot.
-pub fn nullable_elem(e: el::El, t: ir::TypeT) -> ir::TypeT {
-  if e.source == el::STD_SOURCE {
-    return t;
-  }
-  sd = nullable_record_of(e, t);
-  if sd < 0 {
-    sd = match t {
-      TyOptional { inner: uin } => match uin {
-        TyUnknown { n: un } => if un > 0 && el::def(e, un).source != el::STD_SOURCE { un } else { -1 },
-        _ => -1
-      },
-      _ => -1
-    };
-  }
-  if sd < 0 {
-    return t;
-  }
-  // `@FR-N-Shape`: a generic instance is registered under source 0 whatever its template's
-  // source, so check the template's source when `instance_of` is set.
-  sd_def = el::def(e, sd);
-  sd_origin = if sd_def.instance_of != el::NONE && sd_def.instance_of >= 0 && env_variable("LOFT_NO_INSTANCE_ELEM_ORIGIN") == null { el::def(e, sd_def.instance_of).source } else { sd_def.source };
-  if sd_origin == el::STD_SOURCE {
-    return t;
-  }
-  if element_is_link_word(e, sd) {
-    return ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } };
-  }
-  ir::TyEnum { n: nullable_enum_for(e, sd), is_ref: true, dep: [] }
-}
-
 // `Parser::inferred_element`: the element type a vector takes from an item of type `t` where
 // nothing declares it — an `S?` item gives the slot a written `vector<S?>` has.
 pub fn inferred_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
-  if nullable_record_of(e, t) < 0 {
-    return t;
-  }
-  nullable_elem(e, without_deps(t))
+  slot = nullable_record_element(e, t);
+  if slot is TyVoid { t } else { slot }
 }
 
 // `Data::nullable_enum_for`: the synthetic `__nullable<S>` — a struct enum of a unit `Null`
@@ -1027,7 +1003,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         // `e2_nullable_elem` (@FR-L-Null-Tag): a `vector<S?>` of a program's plain struct stores
         // the tagged `__nullable<S>`, minted here with the lexer past the closing `>`; a
         // `vector<S>` element stays dense and non-null (`@FR-N-Dense`).
-        el_t = nullable_elem(e, inner!);
+        el_t = nullable_element(e, inner!);
         refuse_closure_carrying_collection(e, el_t, at);
         // `parse_type`'s postfix `?`: the optional former over the collection.
         v = ir::TyVector { inner: el_t, dep: [] };
@@ -1867,6 +1843,163 @@ pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
     && match el::def(e, d).returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
 }
 
+// `Data::element_holder_var`: the type variable `d` is the element holder of — the holder names an
+// element of a template's `vector<T?>` — or -1.  How a `τ?` element is stored is a function of `τ`
+// (`@FR-L-Null-Tag`: a record's is tagged), so the holder binds beside `T` (`element_binding`), as
+// an associated type does.
+pub fn element_holder_var(e: el::El, d: integer) -> integer {
+  if !is_type_var_placeholder(e, d) {
+    return -1;
+  }
+  p = el::def(e, d).parent;
+  if is_type_var_placeholder(e, p) { p } else { -1 }
+}
+
+// `Data::element_holder_of`: the element holder of type variable `tv`, or -1.
+pub fn element_holder_of(e: el::El, tv: integer) -> integer {
+  for d in e.b.data.definitions {
+    if d.parent == tv && is_type_var_placeholder(e, d#index) {
+      return d#index;
+    }
+  }
+  -1
+}
+
+// `Data::element_holder`: that holder, made where there is none, at the variable's own place.  Its
+// name spells `T?`, so a message shows the type the author wrote.  A holder answers itself
+// (`@FR-N-Idem`).
+pub fn element_holder(e: el::El, tv: integer) -> integer {
+  if element_holder_var(e, tv) >= 0 {
+    return tv;
+  }
+  have = element_holder_of(e, tv);
+  if have >= 0 {
+    return have;
+  }
+  name = el::def(e, tv).name;
+  cut = name.find("#");
+  spelled = if cut != null { "{name[..cut!]}?{name[cut!..]}" } else { "{name}?#0" };
+  holder = el::add_def(e, spelled, ir::Position { ..el::def(e, tv).position }, el::DT_STRUCT);
+  el::set_returned(e, holder, ir::TyReference { n: holder, dep: [] });
+  e.b.data.definitions[holder].parent = tv;
+  holder
+}
+
+// `Parser::element_type`: the type a value read out of an element of type `t` has — `T?` for the
+// element of a template's `vector<T?>`, `t` itself for every other.
+pub fn element_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match base(t) {
+    TyReference { n, dep } => {
+      tv = element_holder_var(e, n);
+      if tv >= 0 {
+        return ir::TyOptional { inner: ir::TyReference { n: tv, dep: dep } };
+      }
+    },
+    _ => {}
+  }
+  t
+}
+
+// Is `t` the element of a template's `vector<T?>`, whose value `element_type` spells apart?
+pub fn stores_nullable(e: el::El, t: ir::TypeT) -> boolean {
+  match base(t) {
+    TyReference { n } => element_holder_var(e, n) >= 0,
+    _ => false
+  }
+}
+
+// `Data::nullable_element`: the element a written `vector<τ?>` has for `t` = `τ?` (`@FR-L-Null-Tag`,
+// `@FR-G-Mono`).  A record of the program is stored tagged, one on a size cycle as its link word, a
+// template's `T?` under the holder each instance binds; every other keeps its own null.
+pub fn nullable_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  if e.source == el::STD_SOURCE {
+    return t;
+  }
+  tv = if t is TyOptional { type_var(e, base(t)) } else { -1 };
+  if tv >= 0 {
+    return ir::TyReference { n: element_holder(e, tv), dep: [] };
+  }
+  sd = nullable_record_of(e, t);
+  if sd < 0 {
+    sd = match t {
+      TyOptional { inner: uin } => match uin {
+        TyUnknown { n: un } => if un > 0 && el::def(e, un).source != el::STD_SOURCE { un } else { -1 },
+        _ => -1
+      },
+      _ => -1
+    };
+  }
+  if sd < 0 {
+    return t;
+  }
+  // `@FR-N-Shape`: a generic instance is registered under source 0 whatever its template's
+  // source, so check the template's source when `instance_of` is set.
+  sd_def = el::def(e, sd);
+  sd_origin = if sd_def.instance_of != el::NONE && sd_def.instance_of >= 0 && env_variable("LOFT_NO_INSTANCE_ELEM_ORIGIN") == null { el::def(e, sd_def.instance_of).source } else { sd_def.source };
+  if sd_origin == el::STD_SOURCE {
+    return t;
+  }
+  if element_is_link_word(e, sd) {
+    return ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } };
+  }
+  ir::TyEnum { n: nullable_enum_for(e, sd), is_ref: true, dep: [] }
+}
+
+// `Parser::nullable_record_element`: the element a written `vector<S?>` stores a record value of type
+// `t` = `S?` in, where that is a form of its own (`@FR-L-Null-Tag`); `TyVoid` for every other value.
+pub fn nullable_record_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => match inner {
+      TyReference { n, dep } => {
+        if dep.contains(MARKER) || n < 0 || el::def(e, n).name.starts_with("__tuple<") {
+          return ir::TyVoid;
+        }
+        stored = nullable_element(e, ir::TyOptional { inner: ir::TyReference { n: n, dep: [] } });
+        return if stored is TyOptional { ir::TyVoid } else { stored };
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  ir::TyVoid
+}
+
+// `Parser::element_value_type`: the type of the VALUE an element of type `t` holds: `S?` for one
+// stored tagged, `T?` for a template's (`element_type`), `t` itself for every other.
+pub fn element_value_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  payload = match t { TyEnum { n } => if n >= 0 && starts_with(el::def(e, n).name, "__nullable<") { key_bearing_def(e, n) } else { -1 }, _ => -1 };
+  if payload >= 0 { ir::TyOptional { inner: ir::TyReference { n: payload, dep: [] } } } else { element_type(e, t) }
+}
+
+// `Data::element_bindings` for one variable: what the elements of its `vector<T?>` are stored as
+// where it is bound to `bound` — the element a written `vector<τ?>` has.  A vector or a tuple keeps
+// the `?`: a tuple's says what no declaration can (`check_instance_shapes`).
+pub fn element_binding(e: el::El, bound: ir::TypeT) -> ir::TypeT {
+  b = without_deps(base(bound));
+  wrapped = match b {
+    TyEnum { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
+    TyReference { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
+    _ => false
+  };
+  if wrapped {
+    return bound;
+  }
+  plain = match b {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText { dep: _ } => true,
+    TyEnum { n: _ } => true,
+    TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyTuple { elems: _ } => true,
+    _ => false
+  };
+  if !plain { b } else { nullable_element(e, ir::TyOptional { inner: b }) }
+}
+
 // An instance of a generic struct, or a tuple record, whose arguments still name a type variable.
 pub fn is_open_instance(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
@@ -2430,6 +2563,14 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
           return b.bound;
         }
       }
+      ev = element_holder_var(e, n);
+      if ev >= 0 {
+        for b in bindings {
+          if b.holder == ev {
+            return element_binding(e, b.bound);
+          }
+        }
+      }
       if is_open_instance(e, n) && el::def(e, n).instance_of >= 0 {
         orig_a = el::def(e, n).instance_args;
         closed_a = [for a in orig_a { close_open(e, a, bindings) }];
@@ -2522,6 +2663,9 @@ pub fn type_mentions(e: el::El, t: ir::TypeT, h: integer) -> boolean {
     return true;
   }
   for r in named_defs(e, t) {
+    if element_holder_var(e, r) == h {
+      return true;
+    }
     if r >= 0 && r < len(e.b.data.definitions) && r != h && is_open_instance(e, r) {
       for a in el::def(e, r).instance_args {
         if type_mentions(e, a, h) {

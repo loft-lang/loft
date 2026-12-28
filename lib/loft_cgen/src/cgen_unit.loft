@@ -322,8 +322,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   // `@FR-F-Render-Child`: a render or a typed read of a type that nests continues on a fresh
   // thread stack (`loft_deep_call`), the third way loft code runs on a second thread.
   no_threads = if split || x.threads || engine || deep_walks(x) { "" } else { "#define LOFT_NO_THREADS 1\n" };
-  for tp in 0..len(x.shows) {
-    if (x.shows[tp] ?? false) && tp < len(b.types) && b.types[tp]!.name == "JsonValue" {
+  for tp in 0..len(b.types) {
+    if ((x.shows[tp] ?? false) || (x.tables.parse[tp] ?? false)) && b.types[tp]!.name == "JsonValue" {
       json_tree = true;
     }
   }

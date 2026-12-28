@@ -733,6 +733,7 @@ fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
   if own_root != "" && own_root == package_root(loaded) {
     return;
   }
+  // tests/fixtures/libs/graphics: report a module file name captured or declared twice across packages.
   key = "module-name-shadowed\t{id}";
   if e.ambiguity_reported.contains(key) {
     return;

@@ -5235,6 +5235,8 @@ struct MaybeUser {
 
 Call 'Type.parse(text)' to create a struct from JSON text. A text argument is wrapped through 'json\_parse' internally, so the one-step form is the whole story for a document you expect to be well-formed.
 
+A JSON number goes into a whole-number field when it is a whole number that the type can hold: '2', '2.0' and '2e0' are all 2, and '2.5' does not fit. A result of binary arithmetic such as '28.999999999999996' counts as the 29 it stands for.
+
 A field the JSON does not mention — and a field written 'null' — gets the DECLARED type's absent value. For a plain field that is its zero, because a plain field cannot hold null; write the field 'integer?' / 'float?' if you need to tell "absent" from "zero" apart:
 
 ```
@@ -9416,10 +9418,10 @@ pub fn delete(path: text) -> FileResult fs#update
 Use to remove a file after processing or as a cleanup step. Returns FileResult.Ok on success, FileResult.NotFound when the file did not exist, and FileResult.Other for a refused path.  A path outside the project is deleted like any other; withhold the `fs` capability in a `\[sandbox\]` profile to prevent that.
 
 ```rust
-pub fn move(from: text, to: text) -> FileResult fs#update
+pub fn move(from: text, to: text, over: boolean = false) -> FileResult fs#update
 ```
 
-Use to rename or relocate a file.  The destination must not already exist (FileResult.Other if it does), and a missing source is FileResult.NotFound. Neither path is confined to the project directory.
+Use to rename or relocate a file.  An existing destination is refused with FileResult.Other; `over: true` puts the file in its place in one step instead, so a reader finds the old contents or the new ones and never a missing file.  A directory is not replaced and replaces nothing.  A missing source is FileResult.NotFound, and a move that fails leaves the destination as it was. Neither path is confined to the project directory.
 
 ```rust
 pub fn mkdir(path: text) -> FileResult fs#update
@@ -9596,6 +9598,7 @@ pub fn store_reclaim(r: reference) -> integer fs#update
 Give back the free space at the END of a store-rooted collection's store, and return the BYTES handed back to the allocator (0 when there was nothing to give). Records are never moved, so every reference into the collection stays valid.
 You say when, because only the program knows whether a drop is permanent: a collection that shrinks and grows again would just pay to re-grow. Read `store\_memory()` first, and read it as a RANKING rather than a quantity: its `tail%` says which store is worth reclaiming, and it is NOT the size of the return. A reclaimed store lands at `tail 11%` — a growth reserve the allocator keeps — so what comes back is `tail% - 11%` of the resulting capacity, never the whole tail. Measured across eight shapes with tails from 13% to 60%: at a 13% tail the report suggests ~36 KB and the call hands back 5832 bytes. Treat a reading near 11% as nothing to get back, not a little. Its `inner%` is the space BETWEEN records, which this does not touch — though the number RISES after a reclaim, because the capacity it is a percentage of has shrunk.
 WHERE the drop was matters as much as how big it was. `mergeable` counts adjacent free neighbours that never coalesced, so it measures how CONTIGUOUS the drop was, and that is exactly the part this call can fix: the same 2000 records dropped contiguously merge 2004 free blocks down to 7 and hand back 25400 bytes, while dropped alternately they leave 1997 blocks standing forever — the live records between them are what keeps them apart — and hand back 16312.
+A `hash` that lost most of its rows still has the table it needed for them. The next row added makes that table again at the size of what is left, so call this after that add.
 You do NOT need this before writing an image: `store\_persist\_copy` writes the collection rebuilt, sized by what it holds. Call it MID-RUN, when a live set has dropped for good and the memory is wanted back before the end. // …a region of the world is unloaded for good… store\_reclaim(world)          // the store follows what the world holds NOW Returns 0, changing nothing, for a store that is read-only or shares another store's memory.
 
 == Lazy stores

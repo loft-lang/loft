@@ -6,6 +6,7 @@
 // names it captures (`writes_a_name`, `captured_names`, `reads_view_of`).
 // A part of `el_ex_assign`.
 use el_fn_sources;
+use el_held_defaults;
 use el_ex_base::*;
 use ir;
 use type_hooks;
@@ -576,6 +577,16 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         shared_coll_cap = el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct));
         if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && !shared_coll_cap {
+          // `@FR-L-CapLink` — a name of a function, or a link to one, is captured as the function it
+          // holds, so the write is refused in the frame that binds it; a lambda between the two only
+          // relays it (loft#3273, loft#3279).
+          if el_types::base(ct) is TyFunction && (cv >= 0 || oc != null) {
+            if cv >= 0 && e.first_pass {
+              refuse_function_write(e, vars, at, c, cv);
+            }
+            caps += [el::Capture { name: c, tp: if e.first_pass { ir::TyUnknown { n: 0 } } else { el_types::without_deps(ct) } }];
+            continue;
+          }
           if cv < 0 {
             // A capture the enclosing lambda relays (`oc`), written here: the cell its owner frame
             // boxed it in is shared, as the enclosing lambda's record holds it (`@FR-L-CapWrite`,
@@ -629,7 +640,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if e.first_pass {
             el_cell::box_in(e, e.context, c);
           }
-          caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
+          // (A function local the lambda writes is held by what it was assigned as well,
+          // `@FR-F-Default-Held`: a call that leaves an argument out is told so.)
+          caps += [el::Capture { name: c, tp: el_types::without_deps(ct), made: if el_types::base(ct) is TyFunction { el_held_defaults::held_functions(e, vars, cv, c) } else { [] } }];
           continue;
         }
         heap = record_type(e, ct) || el_convert::struct_enum(el_types::base(ct)) || el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct));
@@ -643,7 +656,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         if !heap && !scalar_cap && !fn_cap && !tuple_cap {
           return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: of this type {type_kind(ct)}", ret: if short { null } else { ret });
         }
-        caps += [el::Capture { name: c, tp: el_types::without_deps(ct), held_d: chd }];
+        caps += [el::Capture { name: c, tp: el_types::without_deps(ct), held_d: chd, made: if fn_cap { el_held_defaults::held_functions(e, vars, cv, c) } else { [] } }];
       }
       shares = false;
       for c in caps {
@@ -738,6 +751,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.context = ctx;
       e.type_vars = tvs;
       d = if key == "" { -1 } else { el::made_nr(e, key) };
+      el_held_defaults::hand_out(e, vars, d, ctx);
       if e.telling && !e.first_pass { e.told_lambdas += [el::ReadLambda { at: at, def_nr: d }]; }
       if e.first_pass && d >= 0 && in_generic {
         e.b.data.definitions[d].def_type = el::DT_GENERIC;
@@ -786,6 +800,13 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             refuse_link_write(e, at, mc);
             continue;
           }
+          if mcv >= 0 && el_types::base(mct) is TyFunction {
+            // (Calling the function reads it, which this list counts as well.)
+            if rust_mutated_captures(e, d, caps, body!, called: false).contains(mc) {
+              refuse_function_write(e, vars, at, mc, mcv);
+            }
+            continue;
+          }
           if !written.contains(mc) && mcv >= 0 && !vars.vars[mcv].argument && mscalar && el_cell::cell_name(e, mct) != "" {
             written += [mc];
             el_cell::box_in(e, e.context, mc);
@@ -820,6 +841,16 @@ fn refuse_link_write(e: el::El, at: integer, name: text) {
   el::diag_error(e, at, "Cannot write through the link '{name}' from a closure — a closure captures a scalar BY VALUE, so the write would not reach what '{name}' links to. In the closure, write that variable, field or element by its own name");
 }
 
+// `Parser::reject_written_link_captures`, for a function: `v` is a link to one, or its name.
+fn refuse_function_write(e: el::El, vars: el_vars::Vars, at: integer, name: text, v: integer) {
+  if !(el_vars::tp(vars, v) is TyRefVar) {
+    cure = if vars.vars[v].argument { "give it a name of its own outside (`{name}2 = choose();`)" } else { "write it outside (`{name} = choose();`)" };
+    el::diag_error(e, at, "Cannot give '{name}' another function from a closure — a closure captures a function BY VALUE, so '{name}' would keep the one it holds. Let the closure answer the function and {cure}, or keep the function in a field of a struct");
+    return;
+  }
+  el::diag_error(e, at, "Cannot give the link '{name}' another function from a closure — a closure captures a function BY VALUE, so the write would not reach what '{name}' links to. Let the closure answer the function and write it outside (`{name} = choose();`), or write it in a named function that takes the link");
+}
+
 // `synthesize_closure_record` (pass 1) and `emit_lambda_code_in` (pass 2): the closure record
 // `__closure_<fn>_<N>` — one field per capture, made where the lambda's body ends — and, as the
 // expression, a fresh `___clos_N` record of it filled from the captured locals
@@ -829,13 +860,13 @@ fn refuse_link_write(e: el::El, at: integer, name: text) {
 // list, which the closure record is built from (Rust 11522b59e, @PLN91 R2: never the lambda's
 // whole variable table) — and the marked ones are those the body writes
 // (`walk_for_mutations`).  Before the body is elaborated, the captures it writes by name
-// (`writes_a_name`).
-fn rust_mutated_captures(e: el::El, d: integer, caps: vector<el::Capture>, body: integer) -> vector<text> {
+// (`writes_a_name`), and, with `called`, a captured function it calls.
+fn rust_mutated_captures(e: el::El, d: integer, caps: vector<el::Capture>, body: integer, called: boolean = true) -> vector<text> {
   def = el::def(e, d);
   code = def.code[0] ?? ir::NdNull;
   // (The captures the body writes — Rust's placeholders, which this port does not make — asked
   // by name, then the variables the walk finds written.)
-  out: vector<text> = [for mc in caps if writes_rooted(e, body, mc.name, keyed_only: keyed_kind(el_types::base(mc.tp)) && !(el_types::base(mc.tp) is TyVector)) || (el_types::base(mc.tp) is TyFunction && calls_name(e, body, mc.name)) || writes_a_link(e, body, mc.name) { mc.name }];
+  out: vector<text> = [for mc in caps if writes_rooted(e, body, mc.name, keyed_only: keyed_kind(el_types::base(mc.tp)) && !(el_types::base(mc.tp) is TyVector)) || (called && el_types::base(mc.tp) is TyFunction && calls_name(e, body, mc.name)) || writes_a_link(e, body, mc.name) { mc.name }];
   if el_ir::is_null(code) {
     return out;
   }
@@ -1553,7 +1584,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   }
   // (On pass 1 only a capture registered untyped, `Unknown(0)`, or a shared
   // collection capture rebound whole; any other written capture was boxed.)
-  if e.first_pass && len([for c in e.captures if c.name == name && (c.tp == ir::TyUnknown { n: 0 } || (op == "=" && (el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp))))) { 1 }]) == 0 {
+  if e.first_pass && len([for c in e.captures if c.name == name && (c.tp == ir::TyUnknown { n: 0 } || c.tp is TyFunction || (op == "=" && (el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp))))) { 1 }]) == 0 {
     return null;
   }
   if e.first_pass {
@@ -1668,6 +1699,24 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
       }
       return ex(ir::NdInsert { items: vfill + clears_v + [el::cl(e, whole_op, [place, ir::NdVar { n: vtmp }, rt_n])] }, ir::TyVoid);
     }
+  }
+  // A function value's slot takes the function's number (`fn_ref_slot_set`); one that captures has
+  // no place there, as in a list.
+  if ft is TyFunction && op == "=" {
+    fx = el_ex_assign::expression(e, vars, rhs);
+    if el_ex_object::fn_ref_source_captures(e, vars, fx.code) {
+      el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    // (`convert` answers for plain scalars alone: a function value fits its slot or it does not.)
+    if !(fx.tp is TyFunction) || !el_types::is_equal(e, el_types::without_deps(fx.tp), el_types::without_deps(ft)) || (!e.first_pass && !el_types::fn_stands_for(fx.tp, ft)) {
+      refuse_known(e, fx.tp, "a value of another type written to a captured local: {type_kind(fx.tp)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    ftmp = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
+    el_vars::in_use(vars, e.closure_var, true);
+    fset = el::cl(e, "OpSetInt4", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }, ir::NdFnRefDnr { n: ftmp }]);
+    return ex(el_ir::v_block([el_ir::v_set(ftmp, fx.code), fset], ir::TyVoid, "fn_ref_slot_set"), ir::TyVoid);
   }
   if !el_convert::plain_scalar(el_types::base(ft)) {
     return null;
@@ -2114,6 +2163,7 @@ pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
     ta = el::attribute(a.name, pt);
     ta.hidden = a.hidden;
     ta.name_made = a.name_made;
+    ta.value = a.value;
     e.b.data.definitions[t].attributes += [ta];
     v = el_vars::add_variable(tvars, a.name, pt, el_vars::kind_of(a.name_made));
     el_vars::become_argument(tvars, v);

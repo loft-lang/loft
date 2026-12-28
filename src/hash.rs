@@ -242,6 +242,26 @@ fn inline_full(used: u32, count: u32) -> bool {
     used >= inline_capacity(count)
 }
 
+/// Is an inline table of `count` buckets, `live` entries and `tombs` tombstones made again
+/// before its next insert?  When its entry area is full, or when it is far too large for what
+/// is left in it: more than eight tombstones per live entry, and at least one per eight
+/// buckets.  The rebuild reads every bucket, so the second bound keeps its cost within the
+/// removals that led to it.  A table that was reserved and is still filling has no tombstones,
+/// and keeps its size.
+#[inline]
+fn inline_due(live: u32, tombs: u32, count: u32) -> bool {
+    inline_full(live + tombs, count) || (tombs > 64 && tombs / 8 > live && tombs >= count / 8)
+}
+
+/// The buckets a due inline table is made again with: four per live entry, rounded up to a
+/// power of two.  A table full of live entries doubles, one that lost most of its entries
+/// shrinks, and one whose entries come and go keeps its size.
+fn inline_target(live: u32) -> u32 {
+    live.saturating_mul(4)
+        .clamp(INLINE_MIN, 1 << 31)
+        .next_power_of_two()
+}
+
 /// `(S-Inline)` — where entry number `seq` (a live bucket's first word, from 1) of an inline
 /// table whose entries start at `e0` lies: the one place an entry's position is derived.
 #[inline(always)]
@@ -893,7 +913,7 @@ pub fn ensure_table(hash: &DbRef, stride: u32, stores: &mut [Store]) -> u32 {
     let sb = new_slot_bytes();
     // `(Col-Inline)` — a table that owns its entries keeps them in its record.
     let claim = if stride != 0 && hash_inline() {
-        inline_create(keys::mut_store(hash, stores), 16, stride, hash.rec)
+        inline_create(keys::mut_store(hash, stores), INLINE_MIN, stride, hash.rec)
     } else {
         arena_table(keys::mut_store(hash, stores), sb, stride)
     };
@@ -1143,9 +1163,9 @@ pub fn entry_one_int(
         if store.is_locked() {
             return None;
         }
-        let used =
-            store.get_u32_raw(claim, INLINE_LEN_FLD) + store.get_u32_raw(claim, arena::FREE_FLD);
-        let entry = if inline_full(used, count) {
+        let live = store.get_u32_raw(claim, INLINE_LEN_FLD);
+        let tombs = store.get_u32_raw(claim, arena::FREE_FLD);
+        let entry = if inline_due(live, tombs, count) {
             let (claim, at) = inline_slot_for(hash, claim, tag, stores, keys, &mut Vec::new());
             inline_file(
                 keys::mut_store(hash, stores),
@@ -1642,7 +1662,13 @@ fn install_table(hash: &DbRef, old_claim: u32, new_claim: u32, stores: &mut [Sto
             store.get_u32_raw(old_claim, STRIDE_FLD),
             store.get_u32_raw(new_claim, STRIDE_FLD),
         );
-        trace_layout("grown", hash, Some(was), now);
+        let shrank = store.record_words(new_claim) < store.record_words(old_claim);
+        trace_layout(
+            if shrank { "shrunk" } else { "grown" },
+            hash,
+            Some(was),
+            now,
+        );
         keys::mut_store(hash, stores).delete(old_claim);
     }
 }
@@ -2586,9 +2612,8 @@ pub fn validate(hash_ref: &DbRef, stores: &[Store], keys: &[Key]) {
 
 // ---- `(Col-Inline)` — the operations of a table that keeps its entries in its record ----
 
-/// The factor an inline table grows by when it is due: twice its buckets, as an arena table
-/// grows (`grow_if_full`).
-const GROWTH: u32 = 2;
+/// The buckets a new inline table has, and the fewest one is made again with.
+const INLINE_MIN: u32 = 16;
 
 /// Zero everything of table `claim` past its header words: the slots (an empty slot is a zero
 /// first word) and the entry area after them.  Loft reads an entry only once it is written,
@@ -2765,6 +2790,29 @@ fn inline_rebuild(
     new_claim
 }
 
+/// Claim the record of table `made`, which just shrank, again: made while the old table still
+/// stood, it lies behind it, and the end of the store would stay taken for a table of a few
+/// entries.  With both records given back it can lie where the old one lay, so `store_reclaim`
+/// can return what follows.  Answers the table's record.
+fn inline_settle(hash: &DbRef, made: u32, stores: &mut [Store]) -> u32 {
+    let store = keys::mut_store(hash, stores);
+    let words = store.record_words(made);
+    let at = |base: *mut u8, rec: u32| unsafe { base.add(rec as usize * 8 + 4) };
+    // Field 0 is the record's size, which its next claim writes.
+    let bytes = words as usize * 8 - 4;
+    let table =
+        unsafe { std::slice::from_raw_parts(at(store.base_ptr(), made).cast_const(), bytes) }
+            .to_vec();
+    store.delete(made);
+    let claim = store.claim(words);
+    zero_table(store, claim);
+    unsafe {
+        std::ptr::copy_nonoverlapping(table.as_ptr(), at(store.base_ptr(), claim), bytes);
+    }
+    store.set_u32_raw(hash.rec, hash.pos, claim);
+    claim
+}
+
 /// The empty table [`inline_rebuild`] files into: `want` buckets or more of the width `narrow`
 /// says, for `stride`-byte entries, carrying table `claim`'s owner, seed and live count, no
 /// tombstones.
@@ -2876,8 +2924,8 @@ fn inline_retag(
         .collect()
 }
 
-/// The empty bucket an insert of `tag` takes in inline table `claim`, the table grown first
-/// when it is due: `(table, bucket)`.  The walk for a hit came before; this one ends at the
+/// The empty bucket an insert of `tag` takes in inline table `claim`, the table made
+/// again first when it is due: `(table, bucket)`.  The walk for a hit came before; this one ends at the
 /// first EMPTY slot (a tombstone is not reused).
 fn inline_slot_for(
     hash: &DbRef,
@@ -2889,9 +2937,16 @@ fn inline_slot_for(
 ) -> (u32, u32) {
     let store = keys::store(hash, stores);
     let h = hdr(store, claim);
-    let used = store.get_u32_raw(claim, INLINE_LEN_FLD) + store.get_u32_raw(claim, arena::FREE_FLD);
-    let claim = if inline_full(used, h.count) {
-        inline_rebuild(hash, claim, h.count * GROWTH, stores, keys, scratches)
+    let live = store.get_u32_raw(claim, INLINE_LEN_FLD);
+    let tombs = store.get_u32_raw(claim, arena::FREE_FLD);
+    let claim = if inline_due(live, tombs, h.count) {
+        let made = inline_rebuild(hash, claim, inline_target(live), stores, keys, scratches);
+        // A running walk's snapshot names entries by record and place: it stays where it is.
+        if inline_target(live) < h.count && made != claim && scratches.is_empty() {
+            inline_settle(hash, made, stores)
+        } else {
+            made
+        }
     } else {
         claim
     };
@@ -2999,6 +3054,13 @@ fn inline_add(
     }
     let seed = read_seed(keys::store(hash, stores), claim);
     let tag = tag_of(keys::hash(rec, stores, keys, seed));
+    let stride = hdr(keys::store(hash, stores), claim).stride;
+    // An entry of this very table goes with the record a rebuild gives back: its bytes are held.
+    let held = own_entry.then(|| {
+        let at = rec.rec as usize * 8 + rec.pos as usize;
+        let from = unsafe { keys::store(rec, stores).base_ptr().add(at) }.cast_const();
+        unsafe { std::slice::from_raw_parts(from, stride as usize) }.to_vec()
+    });
     let (claim, at) = inline_slot_for(hash, claim, tag, stores, keys, scratches);
     let placed = inline_file(
         keys::mut_store(hash, stores),
@@ -3008,8 +3070,11 @@ fn inline_add(
         tag,
         false,
     );
-    let stride = hdr(keys::store(hash, stores), claim).stride;
-    if rec.store_nr == hash.store_nr {
+    if let Some(bytes) = &held {
+        let to = placed.rec as usize * 8 + placed.pos as usize;
+        let base = keys::store(hash, stores).base_ptr();
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), base.add(to), bytes.len()) };
+    } else if rec.store_nr == hash.store_nr {
         let store = keys::mut_store(hash, stores);
         let base = store.base_ptr();
         unsafe {
@@ -3573,7 +3638,7 @@ fn inline_insert_int(
     let e0 = ent0(count, h.sb);
     let len = raw_u32(base, INLINE_LEN_FLD);
     if raw_u32(base, BUCKET0 + at * h.sb) != 0
-        || inline_full(len + raw_u32(base, arena::FREE_FLD), count)
+        || inline_due(len, raw_u32(base, arena::FREE_FLD), count)
     {
         return 0;
     }
@@ -3745,9 +3810,9 @@ pub fn inline_slack(store: &Store, claim: u32) -> u32 {
     }
     let h = hdr(store, claim);
     let live = store.get_u32_raw(claim, INLINE_LEN_FLD);
-    let mut need = 16;
+    let mut need = INLINE_MIN;
     while inline_full(live, need) {
-        need *= GROWTH;
+        need *= 2;
     }
     store
         .record_words(claim)

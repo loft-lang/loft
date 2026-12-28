@@ -1640,7 +1640,7 @@ impl Parser {
         };
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
-        self.own_joined_call_arms(code, &result_type);
+        self.own_joined_call_arms(code, &mut result_type);
         result_type
     }
 
@@ -1703,7 +1703,7 @@ impl Parser {
         {
             Type::Unknown(0)
         } else {
-            Self::arm_expectation(result_type)
+            self.arm_expectation(result_type)
         }
     }
 
@@ -2607,6 +2607,8 @@ impl Parser {
         if id == name {
             id = self.vars.loop_binding(name);
         }
+        // An element of a template's `vector<T?>` is read as the `T?` it holds.
+        let tp = &self.element_type(tp.clone());
         let v =
             self.vars
                 .loop_variable(crate::variables::VarName::written(&id), tp, &mut self.lexer);

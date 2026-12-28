@@ -50,6 +50,7 @@ port	selfhost/src/scope_place_result.loft
 port	selfhost/src/scope_pure_reuse.loft
 port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_scan.loft
+port	selfhost/src/scope_staying_closures.loft
 port	selfhost/src/scope_tuple_members.loft
 port	selfhost/src/el_convert.loft
 port	selfhost/src/el_ex_record_answers.loft
@@ -90,12 +91,9 @@ registered	DESIGN_DECISIONS.md	the port suggests a newcomer's type name where it
 registered	loft#789	The packages a compilation resolved are asked only by the hint that a published package exports an unknown function, which stands at src/parser/packages.rs.
 registered	tests/issues.rs	The staleness guards of the Rust interpreter's generated `fill.rs` tables; the port numbers its operators from the image and has no generated table.
 registered	@FR-R-OpPriority	the port lays the operators out in slot order where it creates the runner's tables (`slots`)	selfhost/src/create.loft
-registered	tests/scripts/850	the port owes it: an arity refusal names a method without its receiver (`Too many parameters for go`, where the wording is `Thing.go`); probed, the refusal itself is the same — loft-in-loft parity, @PLN91
-registered	tests/lib/dupmethod_a	the port owes it: an arity refusal names a method without its receiver (`Too many parameters for go`, where the wording is `Thing.go`); probed, the refusal itself is the same — loft-in-loft parity, @PLN91
 registered	loft#2086	The port refuses a method whose name its receiver already carries (`el_definitions::add_fn`: "a method whose name its receiver already carries"), so it has no second report and no parse to continue past it.
 registered	loft#1769	The port keeps the refusal where the Rust names an unimported library that passes the name on (`el_diag`: the rungs this port does not take, `unimported_provider`, keep the refusal).
 registered	loft#1519	Cited by the Rust unit tests of a vector wrapper's naming (`vector_wrapper_is_per_element_def_not_per_spelling`); the port has no unit tests.
 registered	loft#956	Cited by a Rust unit test of a keyed collection's diagnostic spelling; the port has no unit tests.
 registered	loft#1411	the port sizes an element through a `&` in the closure file's `type_elm`, which peels the `&`	selfhost/src/el_ex_closure.loft
-registered	@FR-E-Truthy-1	the port owes it: a missing warning (the never-null lints — `redundant-coalesce`, `redundant-null-negation`, `constant-condition` and the two beside them — that ask whether a non-null slot can read null); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@PLN253	the per-file build has no port yet: a cycle member built alone is part of it (@PLN249 B11)

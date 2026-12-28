@@ -26,6 +26,7 @@ use lower;
 use run;
 use lil_test;
 use lil_test_run;
+use lil_test_armed;
 use lil_profile;
 use lil_c_driver;
 use lil_fmt;
@@ -1039,7 +1040,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     eff_timeout = if timeout_secs > 0 { timeout_secs } else { 300 };
     tier = if production { lil_c_driver::TIER_PRODUCTION } else if native_debug { lil_c_driver::TIER_DEBUG } else { lil_c_driver::TIER_CHECK };
     leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "" || (env_variable("LOFT_NATIVE_LEAK_CHECK") ?? "") != "";
-    host_rc = if native_mode {
+    host_rc = if lil_test_armed::needs_armed_runner([tests_dir]) {
+      lil_test_armed::run_cli_tests(std!, [tests_dir], rt_dir, tier, native_mode, lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, eff_timeout)
+    } else if native_mode {
       lil_c_driver::run_native_tests(std!, [tests_dir], rt_dir, tier, lib_dirs, project_dir, no_warnings, deny_warnings, eff_timeout)
     } else {
       lil_test_run::run_pure_batch_from_std(std!, [tests_dir], lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, true)
@@ -1185,7 +1188,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if check_only && !native_requested {
     placed_chk = per_file::empty_placed_state();
     rc_chk = 0;
-    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, (env_variable("LOFT_CHECK_WORLD") ?? "") != "", rc_chk);
+    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, (env_variable("LOFT_CHECK_WORLD") ?? "") != "", rc_chk, true);
     if b_chk == null {
       return rc_chk;
     }
@@ -1199,7 +1202,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if has_emit_c || has_native_emit {
     placed_em = per_file::empty_placed_state();
     rc_em = 0;
-    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_em, open_world, rc_em);
+    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_em, open_world, rc_em, true);
     if b_em == null {
       return rc_em;
     }
@@ -1260,7 +1263,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if !used_per_file {
     placed_nat = per_file::empty_placed_state();
     rc_nat = 0;
-    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat);
+    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat, check_only);
     if b_nat == null {
       return rc_nat;
     }

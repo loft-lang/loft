@@ -552,9 +552,46 @@ impl Scopes<'_> {
     pub(super) fn ncc_arms_are_all_owned(bl: &Block, data: &Data) -> bool {
         let mut arms: Vec<(&Value, bool)> = Vec::new();
         Self::ncc_flat_arms(bl, &mut arms)
+            && arms.iter().all(|(a, _)| {
+                crate::use_analysis::view_root_slots(data, a).is_none()
+                    && !Self::may_answer_an_argument(a, data)
+            })
+    }
+
+    /// A call that may hand back its argument's store (`f(a) ?? same(d)`): naming no variable
+    /// itself, it read as an owned arm, and the lift released `d` under it (`@FR-H-FreeTwice`).
+    /// `LOFT_NO_NCC_ARGUMENT_ARM=1` reads it as owned.
+    fn may_answer_an_argument(arm: &Value, data: &Data) -> bool {
+        !crate::env_once!(std::env::var_os("LOFT_NO_NCC_ARGUMENT_ARM").is_some())
+            && matches!(arm.unspan(), Value::Call(d, _)
+                if data.loft_defined(*d) && data.def(*d).returns_borrowed_view())
+    }
+
+    /// [`Self::may_answer_an_argument`] of a call through a function value: its function is known
+    /// here, or its type says which arguments the answer can share.
+    fn value_arm_may_answer_an_argument(&self, arm: &Value, data: &Data) -> bool {
+        if !matches!(arm.unspan(), Value::CallRef(..))
+            || crate::env_once!(std::env::var_os("LOFT_NO_NCC_ARGUMENT_ARM").is_some())
+        {
+            return false;
+        }
+        match crate::use_analysis::callee_of(data, self.d_nr, arm) {
+            Some(d) => data.def(d).returns_borrowed_view(),
+            None => {
+                crate::use_analysis::value_call_signature(data, self.d_nr, arm).is_some()
+                    && crate::use_analysis::protectable_ref_args(data, self.d_nr, arm)
+                        != (Vec::new(), true)
+            }
+        }
+    }
+
+    /// Does an arm of this `ncc` block answer through [`Self::value_arm_may_answer_an_argument`]?
+    fn ncc_value_arm_shares(&self, bl: &Block, data: &Data) -> bool {
+        let mut arms: Vec<(&Value, bool)> = Vec::new();
+        Self::ncc_flat_arms(bl, &mut arms)
             && arms
                 .iter()
-                .all(|(a, _)| crate::use_analysis::view_root_slots(data, a).is_none())
+                .any(|(a, _)| self.value_arm_may_answer_an_argument(a, data))
     }
 
     /// Every arm a chain of `??` can answer with, the nested `ncc` blocks flattened: each block's
@@ -578,10 +615,27 @@ impl Scopes<'_> {
         for a in arms {
             match (a.unspan(), subject) {
                 (Value::Var(v), Some((sv, val))) if *v == sv => out.push((val, true)),
+                (Value::Block(inner), _)
+                    if let Some(val) = crate::use_analysis::discharged_value(inner) =>
+                {
+                    out.push((val, false));
+                }
                 (Value::Block(inner), _) if inner.name == "ncc" && !ncc_chain_flat_off() => {
                     if !Self::ncc_flat_arms(inner, out) {
                         out.push((a, false));
                     }
+                }
+                // A call whose argument is made beside it (`f() ?? same(g())`,
+                // `{ __lift_1 = g(); same(__lift_1) }`, braced or not) is the call, and an
+                // answer already held in a lift is that lift: read whole, the arm was no call
+                // that may answer its argument, and its store was released twice.
+                (Value::Insert(ops), _) => out.push((ops.last().unwrap_or(a), false)),
+                (Value::Block(inner), _)
+                    if inner.name == "block"
+                        && let Some(l) = inner.operators.last()
+                        && matches!(l.unspan(), Value::Call(..) | Value::CallRef(..)) =>
+                {
+                    out.push((l, false));
                 }
                 _ => out.push((a, false)),
             }
@@ -683,6 +737,8 @@ impl Scopes<'_> {
                         std::env::var_os("LOFT_NO_NCC_ARM_OWNER_BASE").is_some()
                     ) && let Some(Value::Var(w)) = jb.operators.last().map(Value::unspan)
                         && (jb.name == "join-arm-owner"
+                            // …and so is one the `!` that checks it holds (`f()!`, loft#3252).
+                            || (jb.name == "ncr" && jb.result.depend() == [*w])
                             || (*w < function.count()
                                 && (crate::variables::owns_literal_backing_store(
                                     function.label(*w),
@@ -690,6 +746,22 @@ impl Scopes<'_> {
                 {
                     if !bases.contains(w) {
                         bases.push(*w);
+                    }
+                }
+                // A default that may answer its argument's store: each argument is a base.
+                other
+                    if Self::may_answer_an_argument(other, data)
+                        || self.value_arm_may_answer_an_argument(other, data) =>
+                {
+                    let (args, complete) =
+                        crate::use_analysis::protectable_ref_args(data, self.d_nr, other);
+                    if !complete {
+                        return None;
+                    }
+                    for w in args {
+                        if !bases.contains(&w) {
+                            bases.push(w);
+                        }
                     }
                 }
                 other => {
@@ -727,6 +799,8 @@ impl Scopes<'_> {
         arms.iter()
             .filter_map(|a| match a.unspan() {
                 Value::Var(v) => Some(*v),
+                // `f()!` handed on holds nothing itself (loft#3252): the lift owns its answer.
+                Value::Block(b) if crate::use_analysis::discharged_value(b).is_some() => None,
                 Value::Block(b) => match b.operators.last().map(Value::unspan) {
                     Some(Value::Var(v)) => Some(*v),
                     _ => None,
@@ -960,6 +1034,7 @@ impl Scopes<'_> {
             && bl.result.depend().is_empty()
             && !subject_is_call_ref
             && Self::ncc_arms_are_all_owned(bl, data)
+            && !self.ncc_value_arm_shares(bl, data)
         {
             return Some(bl.result.without_deps());
         }

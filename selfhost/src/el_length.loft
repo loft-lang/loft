@@ -232,7 +232,7 @@ pub fn warn_char_slice_byte_bound(e: el::El, vars: el_vars::Vars, at: integer, g
   }
   for b in given[1..] {
     if holds_byte_offset(e, vars, b) {
-      el::diag_warn(e, "char-slice-byte-bound", at, "`char_slice` counts characters, but this bound is a byte offset (`find`, `rfind`, `size`, `#index` and `#after` answer one) — it lands too far on multi-byte text");
+      el::warn_past(e, "char-slice-byte-bound", at, "`char_slice` counts characters, but this bound is a byte offset (`find`, `rfind`, `size`, `#index` and `#after` answer one) — it lands too far on multi-byte text");
       return;
     }
   }

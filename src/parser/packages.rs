@@ -1292,6 +1292,23 @@ impl Parser {
         }
     }
 
+    /// How a `use` of this parse asks the registry.  A parse that only looks is governed by the
+    /// project's lock as a run is, and records nothing in it.
+    #[cfg(feature = "registry")]
+    fn use_options(
+        &self,
+        scope: &crate::resolution_scope::ResolutionScope,
+        in_registry_cache: bool,
+    ) -> crate::install::InstallOptions {
+        let mut opts = crate::install::options_for_use(
+            scope,
+            in_registry_cache,
+            std::env::var_os("LOFT_OFFLINE").is_some(),
+        );
+        opts.skip_lockfile |= self.looks_only;
+        opts
+    }
+
     /// Auto-install `id` from the registry on `use` when prior local and lockfile probes
     /// leave it unresolved and `id` is a known package in the registry catalog.
     ///
@@ -1341,11 +1358,7 @@ impl Parser {
         let in_registry_cache = Self::script_in_registry_cache(cur_script);
         // Governing lock, writable lock target, and mandatory signature verification come
         // from one shared helper (`options_for_use`).
-        let mut opts = crate::install::options_for_use(
-            scope,
-            in_registry_cache,
-            std::env::var_os("LOFT_OFFLINE").is_some(),
-        );
+        let mut opts = self.use_options(scope, in_registry_cache);
         // Honour every declaration in force: the governing lock's exact version, the root
         // project's `[dependencies]` range (including transitive imports), and the range
         // declared by the package whose file contains `use id` (loft#1849).
@@ -1381,8 +1394,13 @@ impl Parser {
             Some(exact) => (Some(exact), None),
             None => (pin, line),
         };
-        match crate::install::auto_install_if_in_catalog(id, pin.as_deref(), &opts, line.as_deref())
-        {
+        match crate::install::auto_install_for_run(
+            id,
+            pin.as_deref(),
+            &opts,
+            line.as_deref(),
+            &mut self.auto_install_run,
+        ) {
             Ok(Some(report)) => {
                 // Resolve `f` straight from the install report's version — no
                 // lockfile round-trip (#634): a cache-internal install writes no
@@ -2370,5 +2388,25 @@ impl Parser {
                     .push((dep_name.clone(), resolved_parent, from));
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "registry"))]
+mod look_only_tests {
+    use crate::parser::Parser;
+    use crate::resolution_scope::ResolutionScope;
+    use std::path::PathBuf;
+
+    /// A look at a project reads its lock and leaves it; a run of it records there (loft#3228).
+    #[test]
+    fn a_look_is_governed_by_the_lock_it_does_not_write() {
+        let scope = ResolutionScope::Package(PathBuf::from("/proj"));
+        let lock = Some(PathBuf::from("/proj/loft.lock"));
+        let mut p = Parser::new();
+        let run = p.use_options(&scope, false);
+        assert_eq!((run.lock_path, run.skip_lockfile), (lock.clone(), false));
+        p.looks_only = true;
+        let seen = p.use_options(&scope, false);
+        assert_eq!((seen.lock_path, seen.skip_lockfile), (lock, true));
     }
 }

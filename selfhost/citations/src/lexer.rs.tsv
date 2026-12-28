@@ -26,6 +26,6 @@ registered	loft#1648	The Rust parser reads each source once per pass; the port l
 registered	loft#2584	Rust's pass 1 counts the calls a right side makes because pass 2 decides the place before reading it; the port elaborates a whole syntax tree.
 registered	loft#1923	The port keeps a subscripted literal out of its destination in the elaboration of an assignment.	selfhost/src/el_ex_assign.loft
 registered	@PLN102	The port files a coded diagnostic in its diagnostics collector.	lib/loft_syntax/src/diagnostics.loft
-registered	@PLN131	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1003	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@PLN131	The port attaches the unescaped-brace edit fix to format-unescaped-brace in its syntax diagnostics pass.	lib/loft_syntax/src/lex_syntax_diag.loft
+registered	loft#1003	The port attaches the unescaped-brace edit fix to format-unescaped-brace in its syntax diagnostics pass.	lib/loft_syntax/src/lex_syntax_diag.loft
 registered	@PLN251	A token's part in a mention set (`Lexer::mention_of`) is read off the syntax tree by the header sweep's `note_mentions`, which sits in the definitions file.	selfhost/src/el_definitions.loft

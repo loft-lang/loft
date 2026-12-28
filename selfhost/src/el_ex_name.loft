@@ -35,6 +35,7 @@ use el_ex_null;
 use el_ex_return;
 use el_ex_match;
 use el_ex_literal;
+use el_fitted_functions;
 use el_head_cells;
 use el_ex_vector;
 use el_cell;
@@ -1188,6 +1189,16 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   }
   if fd >= 0 && el::def(e, fd).def_type == el::DT_FUNCTION {
     el_head_cells::refuse_breaking_fn_value(e, fd, e.at);
+    fit_hint = el_fitted_functions::function_hint(e, vars);
+    named = el_fitted_functions::fits_by_defaults(e, fd, fit_hint);
+    if named >= 0 {
+      if e.first_pass {
+        // The small function is made on pass 2, once every signature is known; the name has its
+        // type from here on.
+        return ex(named_fn_value(e, fd), el_types::without_deps(fit_hint));
+      }
+      fd = el_fitted_functions::fitted_function(e, fd, named);
+    }
     // (`Parser::fn_value_def`: a vector answer that may borrow a parameter is called through its
     // value body, whose answer is the caller's — its type names no parameter, `fn_value_return`.)
     vb = el_ex_closure::value_body(e, fd, after_name(e, vars));
@@ -1349,6 +1360,13 @@ fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -
   }
   if len(fits) == 1 {
     return fits[0]!;
+  }
+  // `@FR-F-Default-Fit` — else the one that has the type by its defaults.
+  if len(fits) == 0 {
+    by_defaults = [for m in members if el_fitted_functions::fits_by_defaults(e, m, hint) >= 0 { m }];
+    if len(by_defaults) == 1 {
+      return by_defaults[0]!;
+    }
   }
   if !e.first_pass {
     sigs: vector<text> = [];
@@ -1577,7 +1595,12 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     return el_cell::read(e, ir::NdVar { n: v }, bc);
   }
   if el_ex_vector::store_text_link(vars, v) {
-    return ex(el_ex_vector::store_link_read(e, v), ir::TyText { dep: [v] });
+    // What the place holds may be absent (`@FR-N-Shape`), unless a guard proved it.
+    link_t: ir::TypeT = ir::TyText { dep: [v] };
+    if el_vars::may_be_absent(vars, v) && !vars.present.contains(v) {
+      link_t = ir::TyOptional { inner: ir::TyText { dep: [v] } };
+    }
+    return ex(el_ex_vector::store_link_read(e, v), link_t);
   }
   match t {
     TyRefVar { inner } => {
@@ -1610,7 +1633,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
       return ex(ir::NdVar { n: v }, if t is TyOptional { ir::TyOptional { inner: bare } } else { bare });
     }
   }
-  ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) })
+  // An element of a template's `vector<T?>` a callback was handed reads as its `T?`.
+  element_value(e, ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) }))
 }
 
 // `Parser::emit_variant_value` for unit variant `vd` of struct enum `en`: on the second pass a
@@ -2122,6 +2146,7 @@ pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer
   if tagged == null { read } else { tagged!.code }
 }
 
+// (`@FR-H-TextReplace`: a text field written here releases the text it replaces.)
 pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
   if len(bl.operators) < 4 {
     return ir::NdBlock { block: [bl] };

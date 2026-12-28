@@ -849,23 +849,31 @@ fn drop_live_buffer(b: ir::Bundle, code: ir::Node, guarded: integer, cnt: Count)
 
 // ── `always_null` and minted-pair decisions (`@PLN239 P1 S5 + P4 S1`) ──
 
-struct NullCheck {
-  vars: integer,
-  allowed: integer,
-  calls: integer,
-  other: boolean
+// What one walk of a body says of each slot: may it be written a value that is not null (`fresh`;
+// `any`: a call through a function value may write every slot), and for `always_null` how often it
+// is read, how many of those reads are the ones allowed, how many calls take it as their buffer,
+// and whether anything else is done with it.
+struct SlotFacts {
+  read: boolean,
+  any: boolean,
+  fresh: vector<boolean>,
+  vars: vector<integer>,
+  allowed: vector<integer>,
+  calls: vector<integer>,
+  other: vector<boolean>
 }
 
-// The mentions of `buf`, read as a whitelist: its null inits, the buffer argument of one named
-// call and its frees.  Anything else — a call through a function value, whose buffer the C writer
-// parks (`@FR-R-FnRefBuffer`), among them — marks it `other` and keeps the guard.
-fn walk_always_null(b: ir::Bundle, n: ir::Node, buf: integer, st: NullCheck) {
-  if st.other {
-    return;
+// Reads `n` into `st`.  The mentions `always_null` allows are a whitelist: a null init, the buffer
+// argument of one named call and a free.  Anything else — a call through a function value, whose
+// buffer the C writer parks (`@FR-R-FnRefBuffer`), among them — marks the slot `other` and keeps
+// the guard.
+fn slot_facts(b: ir::Bundle, n: ir::Node, st: SlotFacts) {
+  if !(n is NdSpan) && binds::note_fresh_writes(b, n, st.fresh) {
+    st.any = true;
   }
   match n {
-    NdVar { n: v } => if v == buf { st.vars += 1; },
-    NdSet { var: sv, inner: x } => if sv == buf {
+    NdVar { n: v } => bump(st.vars, v),
+    NdSet { var: sv, inner: x } => {
       xu = scope_fn::unspan(x);
       is_n = xu is NdNull;
       if !is_n {
@@ -877,63 +885,70 @@ fn walk_always_null(b: ir::Bundle, n: ir::Node, buf: integer, st: NullCheck) {
         }
       }
       if !is_n {
-        st.other = true;
+        used(st, sv);
       }
     },
     NdCallRef { var: cv, args: cargs } => {
-      if cv == buf {
-        st.other = true;
-      }
+      used(st, cv);
       for a in cargs {
-        if is_var(a, buf) {
-          st.other = true;
-        }
+        used(st, ir_pass_tree::var_of(a) ?? -1);
       }
     },
-    NdIter { var: iv } => if iv == buf { st.other = true; },
-    NdTupleGet { var: gv } => if gv == buf { st.other = true; },
-    NdTuplePut { var: pv } => if pv == buf { st.other = true; },
-    NdFnRef { var: fv } => if fv == buf { st.other = true; },
-    NdFnRefDnr { n: dv } => if dv == buf { st.other = true; },
+    NdIter { var: iv } => used(st, iv),
+    NdTupleGet { var: gv } => used(st, gv),
+    NdTuplePut { var: pv } => used(st, pv),
+    NdFnRef { var: fv } => used(st, fv),
+    NdFnRefDnr { n: dv } => used(st, dv),
     NdCall { def_nr: d, args } => {
       nm = ir_pass_tree::def_name(b, d);
       if nm == "OpFreeRefIfDistinct" || nm == "OpFreeRef" {
         for a in args {
-          if is_var(a, buf) {
-            st.allowed += 1;
-          }
+          bump(st.allowed, ir_pass_tree::var_of(a) ?? -1);
         }
-      } else if !nm.starts_with("Op") && len(args) > 0 && is_var(args[len(args) - 1]!, buf) {
-        st.calls += 1;
-        st.allowed += 1;
+      } else if !nm.starts_with("Op") && len(args) > 0 {
+        last = ir_pass_tree::var_of(args[len(args) - 1]!) ?? -1;
+        bump(st.calls, last);
+        bump(st.allowed, last);
       }
     },
     _ => {}
   }
   match n {
-    NdSpan { inner: sub } => { walk_always_null(b, sub, buf, st); },
-    NdCall { args: kids } => for kid in kids { walk_always_null(b, kid, buf, st); },
-    NdCallRef { args: kids } => for kid in kids { walk_always_null(b, kid, buf, st); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_always_null(b, kid, buf, st); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_always_null(b, kid, buf, st); },
-    NdInsert { items: kids } => for kid in kids { walk_always_null(b, kid, buf, st); },
-    NdTuple { items: kids } => for kid in kids { walk_always_null(b, kid, buf, st); },
-    NdParallel { arms: kids } => for kid in kids { walk_always_null(b, kid, buf, st); },
-    NdSet { inner: sub } => { walk_always_null(b, sub, buf, st); },
-    NdReturn { inner: sub } => { walk_always_null(b, sub, buf, st); },
-    NdDrop { inner: sub } => { walk_always_null(b, sub, buf, st); },
-    NdYield { inner: sub } => { walk_always_null(b, sub, buf, st); },
-    NdTuplePut { inner: sub } => { walk_always_null(b, sub, buf, st); },
-    NdIf { cond: when, t: yes, f: no } => { walk_always_null(b, when, buf, st); walk_always_null(b, yes, buf, st); walk_always_null(b, no, buf, st); },
-    NdIter { create: made, next: walked, init: start } => { walk_always_null(b, made, buf, st); walk_always_null(b, walked, buf, st); walk_always_null(b, start, buf, st); },
+    NdSpan { inner: sub } => { slot_facts(b, sub, st); },
+    NdCall { args: kids } => for kid in kids { slot_facts(b, kid, st); },
+    NdCallRef { args: kids } => for kid in kids { slot_facts(b, kid, st); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { slot_facts(b, kid, st); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { slot_facts(b, kid, st); },
+    NdInsert { items: kids } => for kid in kids { slot_facts(b, kid, st); },
+    NdTuple { items: kids } => for kid in kids { slot_facts(b, kid, st); },
+    NdParallel { arms: kids } => for kid in kids { slot_facts(b, kid, st); },
+    NdSet { inner: sub } => { slot_facts(b, sub, st); },
+    NdReturn { inner: sub } => { slot_facts(b, sub, st); },
+    NdDrop { inner: sub } => { slot_facts(b, sub, st); },
+    NdYield { inner: sub } => { slot_facts(b, sub, st); },
+    NdTuplePut { inner: sub } => { slot_facts(b, sub, st); },
+    NdIf { cond: when, t: yes, f: no } => { slot_facts(b, when, st); slot_facts(b, yes, st); slot_facts(b, no, st); },
+    NdIter { create: made, next: walked, init: start } => { slot_facts(b, made, st); slot_facts(b, walked, st); slot_facts(b, start, st); },
     _ => {}
   }
 }
 
-fn always_null(b: ir::Bundle, code: ir::Node, buf: integer) -> boolean {
-  st = NullCheck { vars: 0, allowed: 0, calls: 0, other: false };
-  walk_always_null(b, code, buf, st);
-  !st.other && st.calls == 1 && st.vars == st.allowed
+fn bump(counts: vector<integer>, v: integer) {
+  if v >= 0 && v < len(counts) {
+    counts[v] = counts[v]! + 1;
+  }
+}
+
+fn used(st: SlotFacts, v: integer) {
+  if v >= 0 && v < len(st.other) {
+    st.other[v] = true;
+  }
+}
+
+// Is `buf` null wherever it is read: every mention of it is one the walk allows, and one call takes
+// it as its buffer?
+fn always_null(facts: SlotFacts, buf: integer) -> boolean {
+  !facts.other[buf]! && facts.calls[buf]! == 1 && facts.vars[buf]! == facts.allowed[buf]!
 }
 
 // Does a vector buffer's null init MINT its store?  It does unless the lazy pass marked it
@@ -1049,7 +1064,7 @@ fn apply_decisions(n: ir::Node, decided: vector<GuardDecision>, guarded: integer
 
 // A caller's hidden buffer null at every guard `@FR-O-Buffer` places: the guard freeing it
 // frees null, which is nothing (`@FR-H-FreeNull`), and the other is the plain free of the answer.
-fn is_null_buffer_cand(b: ir::Bundle, f: ir::Function, code: ir::Node, buf: integer) -> boolean {
+fn is_null_buffer_cand(f: ir::Function, facts: SlotFacts, buf: integer) -> boolean {
   if buf < 0 || buf >= len(f.variables) {
     return false;
   }
@@ -1059,7 +1074,38 @@ fn is_null_buffer_cand(b: ir::Bundle, f: ir::Function, code: ir::Node, buf: inte
     && !vr.captured
     && !vr.lazy_buffer
     && !vector_null_mints(f, buf)
-    && always_null(b, code, buf)
+    && always_null(facts, buf)
+}
+
+// Is `op` called anywhere in `n`?
+fn calls_op(n: ir::Node, op: integer) -> boolean {
+  match n {
+    NdSpan { inner } => calls_op(inner, op),
+    NdCall { def_nr, args } => def_nr == op || any_calls_op(args, op),
+    NdCallRef { args } => any_calls_op(args, op),
+    NdBlock { block } => any_calls_op(block[0]!.operators, op),
+    NdLoop { block } => any_calls_op(block[0]!.operators, op),
+    NdInsert { items } => any_calls_op(items, op),
+    NdTuple { items } => any_calls_op(items, op),
+    NdParallel { arms } => any_calls_op(arms, op),
+    NdSet { inner } => calls_op(inner, op),
+    NdReturn { inner } => calls_op(inner, op),
+    NdDrop { inner } => calls_op(inner, op),
+    NdYield { inner } => calls_op(inner, op),
+    NdTuplePut { inner } => calls_op(inner, op),
+    NdIf { cond, t, f } => calls_op(cond, op) || calls_op(t, op) || calls_op(f, op),
+    NdIter { create, next, init } => calls_op(create, op) || calls_op(next, op) || calls_op(init, op),
+    _ => false
+  }
+}
+
+fn any_calls_op(kids: vector<ir::Node>, op: integer) -> boolean {
+  for k in kids {
+    if calls_op(k, op) {
+      return true;
+    }
+  }
+  false
 }
 
 pub fn rewrite_program(b: ir::Bundle) -> integer {
@@ -1080,7 +1126,8 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     d_nr = d#index;
     code = d.code[0]!;
-    if answers {
+    // Without a guard in the body there is none to drop.
+    if answers && calls_op(code, guarded) {
       cnt = Count { n: 0, distinct: distinct };
       code = drop_never_free(b, code, guarded, cnt);
       if !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
@@ -1094,6 +1141,8 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     ys: vector<integer> = [];
     collect_guard_pairs(code, guarded, xs, ys);
     decided: vector<GuardDecision> = [];
+    // Asked per pair, so every slot's answer is read in one walk, at the first pair.
+    facts = SlotFacts { read: false, any: false, fresh: [], vars: [], allowed: [], calls: [], other: [] };
     for k in 0..len(xs) {
       x = xs[k]!;
       y = ys[k]!;
@@ -1102,8 +1151,17 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
       }
       vx = f.variables[x]!;
       vy = f.variables[y]!;
-      buf_x = is_null_buffer_cand(b, f, code, x);
-      buf_y = is_null_buffer_cand(b, f, code, y);
+      if !facts.read {
+        facts.read = true;
+        facts.fresh = [for _ in f.variables { false }];
+        facts.vars = [for _ in f.variables { 0 }];
+        facts.allowed = [for _ in f.variables { 0 }];
+        facts.calls = [for _ in f.variables { 0 }];
+        facts.other = [for _ in f.variables { false }];
+        slot_facts(b, code, facts);
+      }
+      buf_x = is_null_buffer_cand(f, facts, x);
+      buf_y = is_null_buffer_cand(f, facts, y);
       minted = answers
         && !vx.argument
         && !vx.captured
@@ -1111,8 +1169,9 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
         && !vx.skip_free
         && !vy.captured
         && !(scope_fn::base(vy.type_def[0] ?? ir::TyVoid) is TyRefVar)
-        && !writes_slot(b, code, x, true)
-        && !writes_slot(b, code, y, true);
+        && !facts.any
+        && !facts.fresh[x]!
+        && !facts.fresh[y]!;
       if buf_x {
         decided += [GuardDecision { x: x, y: y, res: -1 }];
       } else if (buf_y && !vx.skip_free) || minted {

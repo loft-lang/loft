@@ -287,7 +287,7 @@ impl Program {
                 continue;
             }
             for (a_nr, a) in def.attributes().iter().enumerate() {
-                let name = parser::Parser::upgrade_fill_name(&self.data, d_nr, a_nr);
+                let name = crate::upgrade_names::fill_name(&self.data, d_nr, a_nr);
                 if self.data.def_nr(&format!("n_{name}")) != u32::MAX {
                     fills.insert((kt, a.name.clone()), name);
                 }

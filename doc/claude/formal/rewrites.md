@@ -826,7 +826,8 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  `size(h)` reports the representation, so it answers the reserved
                  table (@C150).
                  THE TEXT CLAUSE: a loop the gate declines only for its TEXT SETS —
-                 a text field or element assigned (`OpSetText`, `OpSetTextReplace`),
+                 a text field or element assigned (`OpSetText`, `OpSetTextReplace`,
+                 `OpSetTextAppend`),
                  its target and value still judged as any operand — holds its
                  headers all the same: a text set claims the new text's record and
                  frees the old one, which changes no vector's record or length.  It
@@ -3419,7 +3420,9 @@ in `Output::output_set`, the guard in the `Loop` arm of `Output::output_code_inn
                  the literal prefix, every literal and every hole appended to it, and
                  the work text appended to x — is the same appends made to x directly,
                  in order, PROVIDED no hole reads x (`x += "{x}!"` reads the text as it
-                 stood before the statement, which only the work text gives it) and
+                 stood before the statement, which only the work text gives it), x is
+                 not one that may be absent (a `text?`: an absent text stays absent, and
+                 only the append of the whole value asks) and
                  every part is a write of the format family on the work text (an
                  append of a text or a character, a formatted number, text or record).
                  A `for` hole, a part naming the work text anywhere but as its

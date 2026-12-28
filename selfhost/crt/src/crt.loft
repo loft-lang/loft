@@ -146,6 +146,9 @@ fn c_free_var_distinct(io: vector<integer>, w_store: integer, w_rec: integer, w_
 fn c_refill_text(store: integer, rec: integer, pos: integer, fld: integer, val: text, bytes: integer);
 #c "loft_crt_refill_text" "void(int64_t, int64_t, int64_t, int64_t, const char*, int64_t)"
 
+fn c_append_field_text(store: integer, rec: integer, pos: integer, fld: integer, val: text, bytes: integer, release: integer);
+#c "loft_crt_append_field_text" "void(int64_t, int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
+
 fn c_bind_copy(io: vector<integer>, tp: integer, s_store: integer, s_rec: integer, s_pos: integer);
 #c "loft_crt_bind_copy" "void(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
@@ -772,7 +775,7 @@ fn c_ptype_vname(tp: integer, k: integer, name: text, nlen: integer);
 #c "loft_crt_ptype_vname" "void(int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_fields(tp: integer, n: integer);
 #c "loft_crt_ptype_fields" "void(int64_t, int64_t)"
-fn c_pfield_set(tp: integer, i: integer, name: text, nlen: integer, content: integer, pos: integer, nullable: integer, skip: integer, type_tag: integer, dkind: integer, di: integer, dnum: vector<float>, ds: text, dslen: integer, target: integer, range: vector<integer>);
+fn c_pfield_set(tp: integer, i: integer, name: text, nlen: integer, content: integer, pos: integer, nulls: integer, skip: integer, type_tag: integer, dkind: integer, di: integer, dnum: vector<float>, ds: text, dslen: integer, target: integer, range: vector<integer>);
 #c "loft_crt_pfield_set" "void(int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const double*, int64_t, const char*, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, gheld: integer, gnull: integer);
 #c "loft_crt_pfield_group" "void(int64_t, int64_t, const int64_t*, int64_t, int64_t, int64_t, int64_t)"
@@ -1540,8 +1543,8 @@ pub fn ptype_fields(tp: integer, n: integer) {
   c_ptype_fields(tp, n);
 }
 
-pub fn pfield_set(tp: integer, i: integer, name: text, content: integer, pos: integer, nullable: boolean, skip: boolean, type_tag: boolean, dkind: integer, di: integer, dnum: float, ds: text, target: integer, range: vector<integer>) {
-  c_pfield_set(tp, i, name, name.size(), content, pos, if nullable { 1 } else { 0 }, if skip { 1 } else { 0 }, if type_tag { 1 } else { 0 }, dkind, di, [dnum], ds, ds.size(), target, range);
+pub fn pfield_set(tp: integer, i: integer, name: text, content: integer, pos: integer, nulls: integer, skip: boolean, type_tag: boolean, dkind: integer, di: integer, dnum: float, ds: text, target: integer, range: vector<integer>) {
+  c_pfield_set(tp, i, name, name.size(), content, pos, nulls, if skip { 1 } else { 0 }, if type_tag { 1 } else { 0 }, dkind, di, [dnum], ds, ds.size(), target, range);
 }
 
 pub fn pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, gheld: boolean, gnull: boolean) {
@@ -1864,6 +1867,12 @@ pub fn set_text(store: integer, rec: integer, pos: integer, fld: integer, val: t
 // `OpSetTextReplace`: the text field refilled in place where its claim has room.
 pub fn refill_text(store: integer, rec: integer, pos: integer, fld: integer, val: text?) {
   c_refill_text(store, rec, pos, fld, val ?? "", bytes_of(val));
+}
+
+// `OpSetTextAppend`: `val` written behind the text the field holds; `release` gives back a block
+// that is outgrown.
+pub fn append_field_text(store: integer, rec: integer, pos: integer, fld: integer, val: text?, release: boolean) {
+  c_append_field_text(store, rec, pos, fld, val ?? "", bytes_of(val), if release { 1 } else { 0 });
 }
 
 fn c_get_w(which: integer, store: integer, rec: integer, pos: integer, fld: integer, min: integer) -> integer;

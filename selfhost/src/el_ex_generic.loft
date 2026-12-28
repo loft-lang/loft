@@ -67,8 +67,10 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
       fb = el_ex_generic::Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
       el_types::open_instance_bindings(e, d, fb.vars, fb.types);
       tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
-      for bt in fb.types {
-        gt = el_ex_substitute::substitute(gt, fb.vars[bt#index] ?? -1, bt);
+      if !bound_over_holders(e, fb.vars, fb.types) {
+        for bt in fb.types {
+          gt = el_ex_substitute::substitute(gt, fb.vars[bt#index] ?? -1, bt);
+        }
       }
       gt = el_types::close_open(e, gt, tbinds);
     }
@@ -130,7 +132,91 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
-fn over_foreign_type_var(e: el::El, t: ir::TypeT) -> boolean {
+// `Parser::open_literal_element`: the element a parameter `vector<T?>` of a template declares, at
+// any depth of vectors; `TyVoid` for a parameter over anything else.
+fn open_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match el_types::base(t) {
+    TyVector { inner } => if el_types::stores_nullable(e, inner) || !(open_element(e, inner) is TyVoid) { inner } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
+// `Parser::open_literal_item`: the element a literal handed to such a parameter is built at.  Its
+// first item that is no `null` says what `T` is, the parameter that an item may be absent.
+// Unknown where no item says it.
+fn settled_element(e: el::El, vars: el_vars::Vars, node: integer, want: ir::TypeT) -> ir::TypeT {
+  items: vector<integer> = match e.p.nodes[node] { SVecLit { items: its } => its, _ => [] };
+  found: ir::TypeT = ir::TyUnknown { n: 0 };
+  for it0 in items {
+    it = match e.p.nodes[it0] { SRepeat { e: re } => re ?? it0, _ => it0 };
+    if !el_types::is_unknown(found) {
+      // (An integer beside a float is that float: `[1, 2.5]`.)
+      if found is TyInteger && e.p.nodes[it] is SFloat {
+        return el_types::element_binding(e, ir::TyFloat);
+      }
+      continue;
+    }
+    if e.p.nodes[it] is SNull {
+      continue;
+    }
+    if want is TyVector && e.p.nodes[it] is SVecLit {
+      inner = settled_element(e, vars, it, match want { TyVector { inner: wi } => wi, _ => ir::TyVoid });
+      if !el_types::is_unknown(inner) {
+        return ir::TyVector { inner: inner, dep: [] };
+      }
+      continue;
+    }
+    found = literal_item_type(e, vars, it);
+    if want is TyVector && !el_types::is_unknown(found) {
+      return found;
+    }
+  }
+  if el_types::is_unknown(found) { found } else { el_types::element_binding(e, found) }
+}
+
+// The type a literal's item reads as.  An item whose syntax does not name it is read on a copy of
+// the variables, which is dropped with whatever the read reported: the build reads it again.
+fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
+  if e.p.nodes[it] is SInt {
+    return ir::TyInteger { spec: i32_spec() };
+  }
+  sd = struct_literal_def(e, it);
+  if sd >= 0 {
+    return ir::TyReference { n: sd, dep: [] };
+  }
+  vd = el_ex_literal::variant_literal_def(e, it);
+  if vd >= 0 {
+    return ir::TyEnum { n: el::def(e, vd).parent, is_ref: true, dep: [] };
+  }
+  if e.p.nodes[it] is SLambda {
+    return ir::TyUnknown { n: 0 };
+  }
+  trial = vars;
+  errors = len(e.diags.entries);
+  refused = len(e.refused);
+  t = el_types::without_deps(el_types::unrewritten(el_ex_assign::expression(e, trial, it).tp));
+  e.diags.entries = e.diags.entries[..errors];
+  e.refused = e.refused[..refused];
+  pe = el_types::variant_parent(e, t);
+  if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else if t is TyNull || t is TyVoid || t is TyNever { ir::TyUnknown { n: 0 } } else { t }
+}
+
+// Does a bound type name one of the variables it is bound beside?  Two templates that spell a
+// variable alike share its placeholder, so a call inside one binds `T` to `vector<T>`: such
+// bindings are applied in ONE pass (`close_open`), or the `T` a binding brought in is replaced
+// again.
+pub fn bound_over_holders(e: el::El, hs: vector<integer>, bounds: vector<ir::TypeT>) -> boolean {
+  for b in bounds {
+    for h in hs {
+      if el_types::type_mentions(e, b, h) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+pub fn over_foreign_type_var(e: el::El, t: ir::TypeT) -> boolean {
   tvs: vector<integer> = [];
   el_dispatch::collect_type_vars(e, t, tvs);
   for tv in tvs {
@@ -178,6 +264,22 @@ fn param_enum(e: el::El, d: integer, i: integer, sofar: vector<ir::TypeT>) -> in
 
 fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::TypeT, d: integer = -1, i: integer = -1, sofar: vector<ir::TypeT> = []) -> Ex {
   if el_types::is_unknown(elem) {
+    // `@FR-T-Chk-Vec`, `@FR-G-Mono` — a literal handed to a template's `vector<T?>`.
+    if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SVecLit { items } => len(items) > 0, _ => false } {
+      open_pt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
+      open_e = open_element(e, open_pt);
+      if !(open_e is TyVoid) {
+        built_e = if over_foreign_type_var(e, open_pt) { settled_element(e, vars, node, open_e) } else { open_e };
+        // (`@C119`: a tuple has no absence to store.  It is built present under the type the parameter
+        // asks, which `check_instance_shapes` refuses at the call.)
+        if built_e is TyOptional && el_types::base(built_e) is TyTuple {
+          return ex(el_ex_literal::vector_value(e, vars, node, elem: el_types::base(built_e)).x.code, ir::TyVector { inner: built_e, dep: [] });
+        }
+        if !el_types::is_unknown(built_e) {
+          return el_ex_literal::vector_value(e, vars, node, elem: built_e).x;
+        }
+      }
+    }
     // A `[…]` handed to a TEMPLATE's parameter over a type variable has no element type to be
     // built at: its element temp keeps the bare reference (`parent_tp` with no content).
     over_var = d >= 0 && el::def(e, d).def_type == el::DT_GENERIC && i >= 0 && i < len(el::def(e, d).attributes) && over_type_var(e, el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid);
@@ -214,7 +316,7 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
     // (A format string handed to a parameter an interpolation targets is read against that
     // parameter, its expectation set for this argument alone — @PLN124; a generic literal or
     // template-qualified variant takes its expected instance from `hlc`, loft#2731.)
-    if k_lit || tup_hinted || !(hlc is TyVoid) || el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
+    if k_lit || tup_hinted || !(hlc is TyVoid) || el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch) && el_types::base(hpt) is TyFunction && !el_definitions::mentions_type_var(e, hpt)) {
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
       vars.expect_node = node;
@@ -354,6 +456,14 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
     if a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a) {
       return;
     }
+    // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
+    ev = el_types::element_holder_var(e, tv);
+    if ev >= 0 {
+      pay = if is_nullable_wrapper(e, a) { el_ex_into::nullable_payload(e, el_types::struct_enum_def(a)) } else { -1 };
+      held = match el_types::base(a) { TyReference { n: ahn } => el_types::element_holder_var(e, ahn), _ => -1 };
+      bind_type_vars(e, ir::TyReference { n: ev, dep: [] }, if pay >= 0 { ir::TyReference { n: pay, dep: [] } } else if held >= 0 { ir::TyReference { n: held, dep: [] } } else { el_types::base(a) }, b, value);
+      return;
+    }
     picked = if p is TyOptional { el_types::base(a) } else { a };
     // `resolve_type_var`: the argument's borrows are the caller's, not part of the shape —
     // every bound type strips deps via `without_deps` (and unboxes `__tuple<…>` to `TyTuple`: a
@@ -378,6 +488,16 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
           return;
         }
         if at is TyOptional && !(cur is TyOptional) && el_types::is_equal(e, el_types::base(cur), el_types::base(at)) {
+          b.types[v#index] = at;
+          return;
+        }
+        // A variant's literal beside a value of its enum: both are the enum.
+        at_enum = el_types::variant_parent(e, at);
+        if at_enum >= 0 && at_enum == el_types::struct_enum_def(cur) {
+          return;
+        }
+        cur_enum = el_types::variant_parent(e, cur);
+        if cur_enum >= 0 && cur_enum == el_types::struct_enum_def(at) {
           b.types[v#index] = at;
           return;
         }
@@ -681,7 +801,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         return "";
       }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
-      lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvtupleelem" || bl.name == "tvtuplebox" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
+      lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvelemread" || bl.name == "tvtupleelem" || bl.name == "tvtuplebox" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
@@ -783,7 +903,7 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, h: inte
       wsp = el_types::tuple_spelling_e(e, wte, ", ");
       if wsp == "" { "" } else { "({wsp})" }
     },
-    _ => el_types::elem_name(e, welem)
+    _ => el_ex_base::registration_name(e, welem)
   };
   if wnm != "" && el_schema::wants_vector_def(e, wnm, t: welem) {
     el_schema::make_vector_def(e, welem, wnm, wpos, true, narrow_early: false);
@@ -953,10 +1073,13 @@ pub fn collapse_parametric_tuple_member_copies(e: el::El, f: &ir::Function, code
 
 pub fn substitute_many(e: el::El, tp: ir::TypeT, hs: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
   cur = tp;
+  apart = !bound_over_holders(e, hs, bounds);
   vbinds: vector<el_types::TypeBinding> = [];
   for h in hs {
     b = bounds[h#index] ?? ir::TyVoid;
-    cur = substitute_var(cur, h, b);
+    if apart {
+      cur = substitute_var(cur, h, b);
+    }
     vbinds += [el_types::TypeBinding { holder: h, bound: b }];
   }
   el_types::close_open(e, cur, vbinds)
@@ -1340,7 +1463,34 @@ fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolea
 // (`views_kept_store`)?
 pub fn is_view_return_leaf(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
   u = el_ir::unspan(v);
-  el_ex_record_answers::views_kept_store(e, vars, u) || (!(u is NdVar) && (binds::projection_container_var(e.b, u) ?? -1) >= 0)
+  el_ex_record_answers::views_kept_store(e, vars, u) || views_argument(vars, u) || (!(u is NdVar) && (binds::projection_container_var(e.b, u) ?? -1) >= 0)
+}
+
+// `@FR-F-Ret`, `@FR-B-View` — is `u` a local that views a store of the caller's: the element of a
+// loop over a parameter (`for e in v { return e; }`)?  A `T?` parameter is read whole.
+fn views_argument(vars: el_vars::Vars, u: ir::Node) -> boolean {
+  x = match u { NdVar { n } => n, _ => -1 };
+  if x < 0 || x >= len(vars.vars) || vars.vars[x]!.argument {
+    return false;
+  }
+  seen: vector<integer> = [x];
+  at = 0;
+  #decreases len(vars.vars) - at
+  while at < len(seen) {
+    y = seen[at]!;
+    at += 1;
+    for d in el_types::deps(el_vars::tp(vars, y)) {
+      if d < 0 || d >= len(vars.vars) || seen.contains(d) {
+        continue;
+      }
+      if !vars.vars[d]!.argument {
+        seen += [d];
+      } else if !starts_with(el_vars::label(vars, d), "__") {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 pub fn has_view_return_leaf(e: el::El, vars: el_vars::Vars, node: ir::Node, tail: boolean) -> boolean {

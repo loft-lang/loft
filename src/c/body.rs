@@ -2119,7 +2119,11 @@ impl FnWriter<'_> {
     /// unit that runs tests (`LOFT_HOLD`, loft#2198): its text locals, the texts its tuple
     /// locals own, its text temporaries and the texts its tuple temporaries hold.
     fn held_texts(&self) -> Vec<String> {
-        let mut texts: Vec<String> = (0..self.shapes.len())
+        // In the order C declares them, so no variable number shows through.
+        let order = self.cx.c_order(self.d, self.shapes.len());
+        let mut texts: Vec<String> = order
+            .iter()
+            .copied()
             .filter(|&v| {
                 !self.params[v]
                     && !self.links[v]
@@ -2130,7 +2134,7 @@ impl FnWriter<'_> {
             .map(|v| self.var(v as u16))
             .collect();
         // The texts a tuple local owns.
-        for v in (0..self.shapes.len()).filter(|&v| !self.params[v] && !self.links[v]) {
+        for &v in order.iter().filter(|&&v| !self.params[v] && !self.links[v]) {
             if let CType::Tuple(id) = self.shapes[v] {
                 self.tuple_text_leaves(&self.var(v as u16), id, &mut texts);
             }
@@ -2142,9 +2146,12 @@ impl FnWriter<'_> {
                 .map(|(t, _)| t.clone()),
         );
         // A tested borrow's own text, which its copying path fills.
-        let mut owns: Vec<u16> = self.tested.keys().copied().collect();
-        owns.sort_unstable();
-        texts.extend(owns.into_iter().map(|v| format!("loft_own{v}")));
+        texts.extend(
+            order
+                .iter()
+                .filter(|&&v| self.tested.contains_key(&(v as u16)))
+                .map(|v| format!("loft_own{v}")),
+        );
         // And the texts a tuple temporary holds.
         let tuple_temps: Vec<(String, u32)> = self
             .temps
@@ -5268,8 +5275,9 @@ impl FnWriter<'_> {
     /// `OpAppend…` with `w` as its target) that names neither `w` elsewhere nor the
     /// destination, is the same writes made to `dest` directly — what appending the work text
     /// afterwards leaves.  The parser applies the rule to `x += "…"`; this takes the shapes it
-    /// leaves, `big = big + "{ch}"` among them.  `None` for any other value.
-    /// `LOFT_NO_FORMAT_INTO=1` keeps the work text.
+    /// leaves, `big = big + "{ch}"` among them.  `None` for any other value.  A formatted value
+    /// leaves an absent text absent only when it is appended whole, so a destination that may
+    /// be absent (a `text?`) keeps the work text too.  `LOFT_NO_FORMAT_INTO=1` keeps every one.
     fn format_into_dest(
         &mut self,
         dest: &Value,
@@ -5298,6 +5306,19 @@ impl FnWriter<'_> {
             || writes.is_empty()
             || self.shapes.get(w as usize) != Some(&CType::Text)
         {
+            return Ok(None);
+        }
+        let may_be_absent = match dest.unspan() {
+            Value::Var(x) => self.vars.may_be_absent(*x),
+            Value::TupleGet(x, i) => match self.vars.tp(*x).base() {
+                crate::data::Type::Tuple(members) => members
+                    .get(*i as usize)
+                    .is_none_or(crate::data::Type::link_nullable),
+                _ => true,
+            },
+            _ => false,
+        };
+        if may_be_absent {
             return Ok(None);
         }
         let data = self.cx.data;
@@ -6909,6 +6930,8 @@ impl FnWriter<'_> {
             {
                 self.stmt(x, ind)
             }
+            // A dropped `null` has nothing to run and no type to ask for (`@FR-F-Drop`).
+            Value::Drop(x) if matches!(x.unspan(), Value::Null) => Ok(()),
             Value::Drop(_) | Value::Call(..) | Value::CallRef(..) => {
                 let x = if let Value::Drop(x) = v { &**x } else { v };
                 let e = self.expr(x, ind)?;
@@ -12507,7 +12530,7 @@ impl FnWriter<'_> {
         }
     }
 
-    /// The enum and text fields of a record.
+    /// The enum and float fields of a record.
     fn field_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
         match (name, args) {
             ("OpGetEnum", [r, fld]) => {
@@ -12526,6 +12549,49 @@ impl FnWriter<'_> {
                     &[as_ref(r)?, fld.to_string(), as_enum(val)?],
                 ))
             }
+            ("OpGetFloat" | "OpGetSingle", [r, fld]) => {
+                let fld = Self::literal(fld, "field")?;
+                let r = self.expr(r, ind)?;
+                let (f, k) = if name == "OpGetFloat" {
+                    ("loft_get_float", K::Float)
+                } else {
+                    ("loft_get_single", K::Single)
+                };
+                Ok(E::new(format!("{f}(cx, {}, {fld})", as_ref(r)?), k))
+            }
+            ("OpSetFloat" | "OpSetSingle", [r, fld, val]) => {
+                let fld = Self::literal(fld, "field")?;
+                let (r, val) = self.two(name, &[r, val], ind)?;
+                let (f, v) = if name == "OpSetFloat" {
+                    ("loft_set_float_at", as_float(val)?)
+                } else {
+                    ("loft_set_single_at", as_single(val)?)
+                };
+                Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), v]))
+            }
+            ("OpPushBoolean", [v, val]) => {
+                let (v, val) = self.two(name, &[v, val], ind)?;
+                Ok(E::new(
+                    format!("loft_vec_push_byte(cx, {}, {})", as_ref(v)?, as_bool(val)?),
+                    K::Void,
+                ))
+            }
+            ("OpPushFloat" | "OpPushSingle", [v, val]) => {
+                let (v, val) = self.two(name, &[v, val], ind)?;
+                let (f, x) = if name == "OpPushFloat" {
+                    ("loft_vec_push_float", as_float(val)?)
+                } else {
+                    ("loft_vec_push_single", as_single(val)?)
+                };
+                Ok(E::new(format!("{f}(cx, {}, {x})", as_ref(v)?), K::Void))
+            }
+            _ => self.text_field_operator(name, args, ind),
+        }
+    }
+
+    /// The text fields of a record: read, replaced and appended to.
+    fn text_field_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
+        match (name, args) {
             ("OpGetText", [r, fld]) => {
                 let fld = Self::literal(fld, "field")?;
                 let view = std::mem::take(&mut self.field_view);
@@ -12564,41 +12630,19 @@ impl FnWriter<'_> {
                 };
                 Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), as_view(val)?]))
             }
-            ("OpGetFloat" | "OpGetSingle", [r, fld]) => {
+            ("OpSetTextAppend", [r, fld, val, release]) => {
                 let fld = Self::literal(fld, "field")?;
-                let r = self.expr(r, ind)?;
-                let (f, k) = if name == "OpGetFloat" {
-                    ("loft_get_float", K::Float)
-                } else {
-                    ("loft_get_single", K::Single)
-                };
-                Ok(E::new(format!("{f}(cx, {}, {fld})", as_ref(r)?), k))
-            }
-            ("OpSetFloat" | "OpSetSingle", [r, fld, val]) => {
-                let fld = Self::literal(fld, "field")?;
+                let release = matches!(release.unspan(), Value::Boolean(true));
                 let (r, val) = self.two(name, &[r, val], ind)?;
-                let (f, v) = if name == "OpSetFloat" {
-                    ("loft_set_float_at", as_float(val)?)
-                } else {
-                    ("loft_set_single_at", as_single(val)?)
-                };
-                Ok(self.set_at(f, &[as_ref(r)?, fld.to_string(), v]))
-            }
-            ("OpPushBoolean", [v, val]) => {
-                let (v, val) = self.two(name, &[v, val], ind)?;
-                Ok(E::new(
-                    format!("loft_vec_push_byte(cx, {}, {})", as_ref(v)?, as_bool(val)?),
-                    K::Void,
+                Ok(self.set_at(
+                    "loft_append_text_at",
+                    &[
+                        as_ref(r)?,
+                        fld.to_string(),
+                        as_view(val)?,
+                        release.to_string(),
+                    ],
                 ))
-            }
-            ("OpPushFloat" | "OpPushSingle", [v, val]) => {
-                let (v, val) = self.two(name, &[v, val], ind)?;
-                let (f, x) = if name == "OpPushFloat" {
-                    ("loft_vec_push_float", as_float(val)?)
-                } else {
-                    ("loft_vec_push_single", as_single(val)?)
-                };
-                Ok(E::new(format!("{f}(cx, {}, {x})", as_ref(v)?), K::Void))
             }
             _ => self.narrow_operator(name, args, ind),
         }

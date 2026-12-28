@@ -27,12 +27,14 @@ use scope_buffers;
 use scope_drops;
 use scope_handoff;
 use scope_capture_builds;
+use scope_staying_closures;
 use scope_closure_keep;
 use scope_view_walk;
 use scope_const_fn;
 use scope_store_flow;
 use ir_pass_tree;
 use scope_steps;
+use scope_mixed_names;
 
 pub struct Phase {
   pub code: ir::Node,
@@ -99,7 +101,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     written_out_t: [],
     built_depth: 0,
     assigned: assigned_in(orig_code),
-    own_ops: own::ops_of(b),
+    own_ops: own::shared_ops(b, d_nr),
     fn_defs: [],
     owned_refs: [],
     construction_backing: [],
@@ -120,6 +122,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     lift_let_go: [],
     view_temps: view_temps_in(orig_code, orig_vars, ops),
     construction_temps: construction_temps_in(orig_code, orig_vars),
+    bound_buffers: bound_buffers_in(b, orig_code, orig_vars, ops.database),
     literal_moves: [],
     moved_local: -1,
     moved_av: -1,
@@ -185,6 +188,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     stale_defs: stale,
     orig_code: orig_code,
     def_code: def_code,
+    fn_captures: [],
+    fn_captures_read: false,
     arm_released_records: [],
     capture_build_backing: scope_capture_builds::no_capture_builds(),
     closure_keep: scope_closure_keep::closure_keep_set(b, orig_vars, orig_code),
@@ -213,7 +218,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   s.literal_moves = lm.moves;
   s.linked_moves = lm.linked;
   callref_join_bases_in(s, b, orig_code, s.callref_join_bases);
-  s.views_to_materialise = scope_view_walk::collect_views_on(vw, b, d_nr, orig_code, orig_vars);
+  s.views_to_materialise = scope_view_walk::collect_views_and_written_on(vw, b, d_nr, orig_code, orig_vars, s.views_written);
   // `LOFT_TRACE_DISTURB=1` — each view the walk copies, and the container a disturbance reached
   // it through (the `[materialise]` line the Rust walk prints, without its source positions).
   if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
@@ -232,6 +237,14 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
     }
   }
   s.capture_build_backing = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, function, orig_code, s.views_to_materialise);
+  s.capture_build_backing.stays_beside_a_leaver = scope_staying_closures::stays_beside_a_leaver(s, b, function, s.capture_build_backing, orig_code);
+  ops.stays_beside += s.capture_build_backing.stays_beside_a_leaver;
+  for w in scope_mixed_names::frame_builds(b, function, orig_code) {
+    match scope_fn::base(scope_fn::tp(function, w)) {
+      TyReference { n: r } => scope_scan::set_add(ops.borrowing_records, r),
+      _ => {}
+    }
+  }
   if env_variable("LOFT_TRACE_CAPTURE_BUILDS") != null && scope_capture_builds::builds_closures(function) {
     t = scope_capture_builds::trace(b.data.definitions[d_nr]!.name, s.capture_build_backing);
     eprintln("{t}");
@@ -1537,7 +1550,10 @@ fn literal_owning_bind(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function
   u = scope_fn::unspan(rhs);
   match u {
     NdNull => true,
-    NdVar { n: x } => x == v,
+    // loft#3344, `@FR-B-Copy` — a plain bind of another whole record the program named copies it,
+    // so the local has a store of its own after it too (`y = other ?? S { … }` is such a bind on
+    // one path and the literal on the other).
+    NdVar { n: x } => x == v || (x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x) && scope_fn::is_record(scope_fn::tp(f, x))),
     NdCall { def_nr } => {
       d = b.data.definitions[def_nr];
       d != null && (d!.name == "OpNullRefSentinel" || (d!.name.starts_with("n_") && len(d!.code) > 0 && !(d!.code[0]! is NdNull)))
@@ -1601,6 +1617,49 @@ fn view_temps_walk(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, out: vect
     NdTuplePut { inner: sub } => { view_temps_walk(sub, f, ops, out); },
     NdIf { cond: when, t: yes, f: no } => { view_temps_walk(when, f, ops, out); view_temps_walk(yes, f, ops, out); view_temps_walk(no, f, ops, out); },
     NdIter { create: made, next: walked, init: start } => { view_temps_walk(made, f, ops, out); view_temps_walk(walked, f, ops, out); view_temps_walk(start, f, ops, out); },
+    _ => {}
+  }
+}
+
+// Per local, the buffers of the literals any of its assignments takes — see `Scopes.bound_buffers`.
+fn bound_buffers_in(b: ir::Bundle, code: ir::Node, f: ir::Function, database: integer) -> vector<scope_scan::VarList> {
+  out: vector<scope_scan::VarList> = [];
+  bound_buffers_walk(b, code, f, database, out);
+  out
+}
+
+fn bound_buffers_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, database: integer, out: vector<scope_scan::VarList>) {
+  match n { NdSpan { inner } => { bound_buffers_walk(b, inner, f, database, out); return; }, _ => {} }
+  match n {
+    NdSet { var: v, inner } => {
+      buffers: vector<integer> = [];
+      scope_capture_builds::adopted_work_refs(b, inner, f, database, buffers);
+      if len(buffers) > 0 {
+        moved = scope_inline_returns::moved_join_holders(inner, f);
+        for t in buffers {
+          if t != v && !scope_fn::has(moved, t) {
+            scope_scan::list_add(out, v, t);
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdCall { args: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdCallRef { args: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { bound_buffers_walk(b, kid, f, database, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { bound_buffers_walk(b, kid, f, database, out); },
+    NdInsert { items: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdTuple { items: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdParallel { arms: kids } => for kid in kids { bound_buffers_walk(b, kid, f, database, out); },
+    NdSet { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdReturn { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdDrop { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdYield { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdTuplePut { inner: sub } => { bound_buffers_walk(b, sub, f, database, out); },
+    NdIf { cond: when, t: yes, f: no } => { bound_buffers_walk(b, when, f, database, out); bound_buffers_walk(b, yes, f, database, out); bound_buffers_walk(b, no, f, database, out); },
+    NdIter { create: made, next: walked, init: start } => { bound_buffers_walk(b, made, f, database, out); bound_buffers_walk(b, walked, f, database, out); bound_buffers_walk(b, start, f, database, out); },
     _ => {}
   }
 }
@@ -1703,8 +1762,10 @@ pub fn multi_assigned_in(n: ir::Node) -> vector<integer> {
   [for c in counts if c >= 2 { c#index }]
 }
 
-fn count_sets(n: ir::Node, counts: vector<integer>) {
-  match scope_fn::unspan(n) {
+// A set behind a span counts at the span and at itself.
+fn count_set(n: ir::Node, counts: vector<integer>) {
+  match n {
+    NdSpan { inner } => count_set(inner, counts),
     NdSet { var } => {
       #decreases var - len(counts)
       while len(counts) <= var {
@@ -1714,6 +1775,10 @@ fn count_sets(n: ir::Node, counts: vector<integer>) {
     },
     _ => {}
   }
+}
+
+fn count_sets(n: ir::Node, counts: vector<integer>) {
+  count_set(n, counts);
   match n {
     NdSpan { inner } => { count_sets(inner, counts); },
     NdCall { args } => for kid in args { count_sets(kid, counts); },

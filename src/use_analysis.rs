@@ -2997,6 +2997,14 @@ impl<'a> Ownership<'a> {
         if returns_one_of_several_args(self.data, callee_d) {
             return Own::Join { base: u16::MAX };
         }
+        // An argument that holds no store lends none: the join's other side, what the callee
+        // makes, is then the whole of the answer.
+        if matches!(callee_own, Own::Join { .. })
+            && let Some(arg) = lent_arg(self.data, callee_d, callee_base, caller_args)
+            && view_root_slots(self.data, arg).is_some_and(|roots| roots.is_empty())
+        {
+            return Own::Owned;
+        }
         let base = self.caller_arg_base(callee_d, callee_base, caller_args, func, defs);
         match callee_own {
             Own::Join { .. } => Own::Join { base },
@@ -3365,19 +3373,7 @@ pub(crate) fn structural_arg_base<'a>(
     callee_base: u16,
     caller_args: &'a [Value],
 ) -> Result<u16, &'a Value> {
-    let attrs = data.def(callee_d).attributes();
-    if callee_base == u16::MAX || (callee_base as usize) >= attrs.len() {
-        return Ok(u16::MAX);
-    }
-    if attrs[callee_base as usize].hidden && !is_synth_buffer(attrs[callee_base as usize].label()) {
-        return Ok(u16::MAX);
-    }
-    // The caller's args align with the callee's VISIBLE params, in order.
-    let arg_index = attrs[..callee_base as usize]
-        .iter()
-        .filter(|a| !a.hidden)
-        .count();
-    let Some(arg) = caller_args.get(arg_index) else {
+    let Some(arg) = lent_arg(data, callee_d, callee_base, caller_args) else {
         return Ok(u16::MAX);
     };
     match view_root_slots(data, arg).as_deref() {
@@ -3385,6 +3381,27 @@ pub(crate) fn structural_arg_base<'a>(
         Some(_) => Ok(u16::MAX),
         None => Err(arg),
     }
+}
+
+/// The argument a call gives the callee's parameter `callee_base`; `None` where the caller
+/// passes none a witness could name.
+fn lent_arg<'a>(
+    data: &Data,
+    callee_d: u32,
+    callee_base: u16,
+    caller_args: &'a [Value],
+) -> Option<&'a Value> {
+    let attrs = data.def(callee_d).attributes();
+    let base = attrs.get(usize::from(callee_base))?;
+    if base.hidden && !is_synth_buffer(base.label()) {
+        return None;
+    }
+    // The caller's args align with the callee's VISIBLE params, in order.
+    let arg_index = attrs[..usize::from(callee_base)]
+        .iter()
+        .filter(|a| !a.hidden)
+        .count();
+    caller_args.get(arg_index)
 }
 
 /// `own` as a header carries it (`headers::Header::returns`): a kind and a base, a parameter
@@ -3824,6 +3841,26 @@ pub fn view_root_slots(data: &Data, arg: &Value) -> Option<Vec<u16>> {
     view_roots(data, arg, false)
 }
 
+/// The value `f()!` checks and answers, `{ w = f(); if absent(w) { … }; w }`, where its
+/// block hands it on instead of owning it (`Parser::hand_over_discharged`, loft#3252): as an
+/// arm it is `f()`.  `None` for a block that answers a variable or a store it keeps.
+#[must_use]
+pub fn discharged_value(bl: &crate::data::Block) -> Option<&Value> {
+    let Some(Value::Var(tail)) = bl.operators.last().map(Value::unspan) else {
+        return None;
+    };
+    if bl.name != "ncr" || bl.result.depend().contains(tail) {
+        return None;
+    }
+    // (An argument of the call lifted out of it stands before the assignment.)
+    bl.operators.iter().find_map(|op| match op.unspan() {
+        Value::Set(w, val) if w == tail && !matches!(val.unspan(), Value::Null) => {
+            Some(val.as_ref())
+        }
+        _ => None,
+    })
+}
+
 /// [`view_root_slots`] for a CALL ARGUMENT, read after the call: a join arm's owning call
 /// (`{#join-arm-owner __ref_N = f(…, __ref_N); __ref_N }`, an `if` arm in argument position) has
 /// put its value in that frame buffer's store by then, so the buffer names it.  Read as a mint it
@@ -4065,14 +4102,16 @@ pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
 
 /// `@FR-B-Copy`, `@FR-O-Complete` — is `value` a projection out of a CALL's answer, held in a
 /// temporary of the frame's (`def(e, 0).list[0]`, the block `Parser::bind_inline_container`
-/// makes)?  A local with this bind alone views the temporary; one that owns, because another
-/// bind of it is a copy, takes a copy here too, or it and the temporary release one store.
+/// makes; `(if c { mk(1) } else { mk(2) }).r`, `Parser::hold_projected`'s)?  A local with this
+/// bind alone views the temporary; one that owns, because another bind of it is a copy, takes
+/// a copy here too, or it and the temporary release one store.
 ///
 /// Fallback (`false`): the call itself, and every other root.  `LOFT_NO_CALL_PART_COPY=1`
 /// answers `false`.
 #[must_use]
 pub fn projects_from_call(data: &Data, value: &Value) -> bool {
-    matches!(projected_source(data, value, false), Some(Value::Block(bl)) if bl.name == "inline_container")
+    matches!(projected_source(data, value, false), Some(Value::Block(bl))
+        if matches!(bl.name, "inline_container" | "inline ref" | "inline ref copy"))
         && !crate::env_once!(std::env::var_os("LOFT_NO_CALL_PART_COPY").is_some())
 }
 
@@ -6940,18 +6979,19 @@ pub(crate) fn span_put_holds(data: &Data, key: (u32, u32, u32), holds: bool) {
     });
 }
 
-pub(crate) type OwnershipMemoScope = crate::data::ScopedSpan;
+pub(crate) type OwnershipMemoScope = (crate::data::ScopedSpan, crate::data::ScopedSpan);
 
 /// Open a span in which no body of `data` changes: see [`SpanMemo`].  Restores whatever span
 /// it replaced when dropped, so a nested one leaves the outer one intact.
 pub(crate) fn ownership_memo_scope(data: &Data) -> OwnershipMemoScope {
-    data.span_memo.open(SpanMemo {
+    let facts = data.span_memo.open(SpanMemo {
         round_defs: HashMap::default(),
         ret: HashMap::default(),
         reassigned: HashMap::default(),
         dead: HashMap::default(),
         holds: HashMap::default(),
-    })
+    });
+    (facts, data.open_droppable_memo())
 }
 
 fn span_return_class(data: &Data, d_nr: u32) -> Option<Own> {

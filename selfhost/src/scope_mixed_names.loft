@@ -1,0 +1,152 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn`, `@FR-H-FreeTwice` — one name for a closure of the frame's own and for one that a
+// call answers: `f = fn() { k }; if c { f = made(2) }`.
+//
+// A call's closure is its caller's, so `f` releases what it holds.  Released through its record local
+// as well, the frame's own closure went twice where the call was not reached, and was read after its
+// release where `f` was called later in a loop.  Here the record is `f`'s from the build on, and its
+// local lets go of it: one name holds each closure, on every path.
+//
+// What such a record captured stays the frame's.  `f` never leaves, so the record is left behind, and
+// "a record left BEHIND never frees at all": it borrows, as a record in a struct that stays does
+// (`scope_capture_adoption::handed_host_records`).
+//
+// The text decides all of it, and what it cannot decide keeps the lowering it had.
+// `LOFT_NO_MIXED_NAME_BORROW=1` withholds the answer.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use scope_capture_builds;
+use scope_capture_adoption;
+use scope_closure_keep;
+use scope_displaced_closure;
+
+// What the body does with one fn local: the record locals of the closures built for it, whether it
+// is given a call's closure, and whether it is given or used in a way that is none of these.
+struct Name {
+  f: integer,
+  built: vector<integer>,
+  answered: boolean,
+  other: boolean
+}
+
+// The record local of each closure that is built for a name which stays in the frame and is given a
+// call's closure elsewhere, where all it captured keeps its value while that name lives.
+pub fn frame_builds(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  records = len([for v in 0..scope_fn::count(f) if scope_capture_builds::is_record_local(f, v) { v }]);
+  if records == 0 || env_variable("LOFT_NO_MIXED_NAME_BORROW") != null {
+    return out;
+  }
+  names: vector<Name> = [for v in 0..scope_fn::count(f) if names_a_closure(f, v) { Name { f: v } }];
+  if len(names) == 0 {
+    return out;
+  }
+  read_names(b, f, code, names);
+  mixed = [for n in names if n.answered && !n.other && len(n.built) == 1 && releases_its_closure(f, n.f) { n }];
+  if len(mixed) == 0 {
+    return out;
+  }
+  lives = scope_capture_adoption::lifetimes_of(scope_scan::ops_of(b), b, code);
+  for n in mixed {
+    if scope_capture_adoption::outlive(lives, n.built[0]!, [n.f]) {
+      out += [n.built[0]!];
+    }
+  }
+  out
+}
+
+// Is `v` a local of the program's that holds a function and that no closure captured?
+fn names_a_closure(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < scope_fn::count(f)
+    && (scope_fn::base(scope_fn::tp(f, v)) is TyFunction)
+    && !scope_fn::is_argument(f, v)
+    && !scope_fn::is_captured(f, v)
+    && !scope_fn::is_compiler_generated(f, v)
+}
+
+// Does fn local `v` release what it holds?  Its type names the record local instead where that one
+// does (`f = made(1); f = fn() { k }`).
+pub fn releases_its_closure(f: ir::Function, v: integer) -> boolean {
+  len([for r in scope_fn::depend(scope_fn::tp(f, v)) if r < scope_fn::count(f) && scope_capture_builds::is_record_local(f, r) { r }]) == 0
+}
+
+fn note_other(names: vector<Name>, v: integer) {
+  for n in names {
+    if n.f == v {
+      names[n#index].other = true;
+    }
+  }
+}
+
+// Every use of a fn local in `n`.  A call of it and a call that only calls it leave it alone.  Any
+// other read may give its closure a second name or hand it out, and counts as `other`.
+fn read_names(b: ir::Bundle, f: ir::Function, n: ir::Node, names: vector<Name>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => for name in names {
+      if name.f == var {
+        note_value(b, f, u, inner, names, name#index);
+      }
+    },
+    NdVar { n: v } => note_other(names, v),
+    NdFnRef { var } => note_other(names, var),
+    NdFnRefDnr { n: v } => note_other(names, v),
+    NdCallRef { var, args } => {
+      for a in args {
+        // A closure's own record is handed to its body beside the arguments.
+        if !is_record_of(b, a, var) {
+          read_names(b, f, a, names);
+        }
+      }
+      return;
+    },
+    NdCall { def_nr, args } => {
+      for a in args {
+        lent = (scope_fn::unspan(a) is NdVar) && scope_closure_keep::only_calls_argument(b, def_nr, a#index);
+        if !lent {
+          read_names(b, f, a, names);
+        }
+      }
+      return;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    read_names(b, f, c, names);
+  }
+}
+
+// What the statement `stmt` gives name `at`, its value `rhs`.
+fn note_value(b: ir::Bundle, f: ir::Function, stmt: ir::Node, rhs: ir::Node, names: vector<Name>, at: integer) {
+  build = scope_closure_keep::closure_build(stmt);
+  if len(build) > 0 {
+    made = scope_closure_keep::built_by(build, scope_fn::def_nr(b, "OpDatabase"));
+    if len(made) > 0 {
+      names[at].built += [made[0]!];
+    } else {
+      names[at].other = true;
+    }
+  } else if scope_displaced_closure::answers_own_closure(b, rhs, f) {
+    names[at].answered = true;
+  } else {
+    match scope_fn::unspan(rhs) {
+      NdNull => {},
+      NdInt => {},
+      _ => { names[at].other = true; }
+    }
+  }
+}
+
+fn is_record_of(b: ir::Bundle, a: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(a) {
+    NdCall { def_nr, args } => b.data.definitions[def_nr]!.name == "OpFnRefClosure" && len(args) > 0
+      && match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false },
+    _ => false
+  }
+}

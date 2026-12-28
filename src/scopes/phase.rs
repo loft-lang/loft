@@ -237,6 +237,7 @@ pub(super) fn run_scan_phase(
         dep_reserved: HashSet::default(),
         view_temps: view_temps_in(orig_code, orig_vars, data),
         construction_temps: construction_temps_in(orig_code, orig_vars),
+        bound_buffers: bound_buffers_in(orig_code, orig_vars, data),
         pending_fkeep: None,
         first_set: u16::MAX,
         whole_value_hoists: whole_value_hoists_in(orig_code, orig_vars, data),
@@ -320,6 +321,14 @@ pub(super) fn run_scan_phase(
     // capture builds (this pass, `witness`, `capture_adoption`, `leak_check`) finds it.
     function.materialised_views = scopes.views_to_materialise.keys().copied().collect();
     scopes.capture_build_backing = capture_build_backings(data, &function, orig_code);
+    scopes.capture_build_backing.stays_beside_a_leaver =
+        super::capture_adoption::stays_beside_a_leaver(
+            data,
+            &function,
+            &scopes.capture_build_backing,
+            d_nr,
+            orig_code,
+        );
     for a in function.arguments() {
         scopes.var_scope.insert(a, 0);
     }
@@ -1407,12 +1416,38 @@ pub(crate) fn construction_temps_in(node: &Value, vars: &Function) -> HashMap<u1
     out
 }
 
+/// Per local, the buffers of the literals any of its assignments takes — see
+/// `Scopes::bound_buffers`.
+fn bound_buffers_in(node: &Value, vars: &Function, data: &Data) -> HashMap<u16, Vec<u16>> {
+    let mut out: HashMap<u16, Vec<u16>> = HashMap::default();
+    node.walk(&mut |n: &Value| {
+        if let Value::Set(v, rhs) = n.unspan() {
+            let mut buffers = Vec::new();
+            super::capture_builds::adopted_work_refs(rhs, vars, data, &mut buffers);
+            if buffers.is_empty() {
+                return;
+            }
+            let moved = super::scan_set::moved_join_holders(rhs, vars);
+            for b in buffers {
+                let e = out.entry(*v).or_default();
+                if b != *v && !moved.contains(&b) && !e.contains(&b) {
+                    e.push(b);
+                }
+            }
+        }
+    });
+    out
+}
+
 /// Is `rhs` an owning bind of the local `v` (`literal_moves_in`): does `v` have a store of its own
 /// after it, on every path?
 fn literal_owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> bool {
     match rhs.unspan() {
         Value::Null => true,
-        Value::Var(x) => *x == v,
+        // loft#3344, `@FR-B-Copy` — a plain bind of another whole record the program named copies
+        // it, so the local has a store of its own after it too (`y = other ?? S { … }` is such a
+        // bind on one path and the literal on the other).
+        Value::Var(x) => *x == v || copied_whole(*x, vars),
         Value::Call(d, _) => {
             let def = data.def(*d);
             def.name == "OpNullRefSentinel"
@@ -1442,6 +1477,16 @@ fn literal_owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> boo
         }
         _ => false,
     }
+}
+
+/// Is `x` a record or struct-enum the program named, which a plain bind copies whole?
+fn copied_whole(x: u16, vars: &Function) -> bool {
+    x < vars.count()
+        && !vars.is_compiler_generated(x)
+        && matches!(
+            vars.tp(x).base(),
+            Type::Reference(_, _) | Type::Enum(_, true, _)
+        )
 }
 
 /// The local that every arm of `n` binds with its last statement, else `None`.

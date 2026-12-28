@@ -72,6 +72,22 @@ fn main() {
   assert(move("test_loft_fr.txt", "test_loft_fr2.txt").ok(), "move succeeds");
   assert(!move("nonexistent_fr_src.txt", "dst.txt").ok(), "move missing source");
 
+  // --- move(over: true) replaces a file in one step; what fails leaves the destination ---
+  _ = file("test_loft_fr3.txt").write("new");
+  assert(move("test_loft_fr3.txt", "test_loft_fr2.txt") == FileResult.Other, "without over a file is kept");
+  assert(move("test_loft_fr3.txt", "test_loft_fr2.txt", over: false) == FileResult.Other, "over: false is the same");
+  assert(file("test_loft_fr2.txt").content() == "move test", "the destination is as it was");
+  assert(move("test_loft_fr3.txt", "test_loft_fr2.txt", over: true) == FileResult.Ok, "over replaces it");
+  assert(file("test_loft_fr2.txt").content() == "new" && !exists("test_loft_fr3.txt"), "and the source is gone");
+  assert(move("test_loft_fr2.txt", "test_loft_fr2.txt", over: true) == FileResult.Ok, "a file over itself");
+  assert(file("test_loft_fr2.txt").content() == "new", "stays");
+  assert(move("nonexistent_fr_src.txt", "test_loft_fr2.txt", over: true) == FileResult.NotFound, "no source");
+  _ = mkdir("test_loft_fr_dir");
+  assert(move("test_loft_fr2.txt", "test_loft_fr_dir", over: true) == FileResult.Other, "a directory is not replaced");
+  assert(move("test_loft_fr_dir", "test_loft_fr2.txt", over: true) == FileResult.Other, "and replaces nothing");
+  assert(is_dir("test_loft_fr_dir") && file("test_loft_fr2.txt").content() == "new", "both are as they were");
+  assert(rmdir("test_loft_fr_dir").ok(), "cleanup");
+
   // --- ok() convenience method ---
   assert(FileResult.Ok.ok() == true, "Ok.ok() is true");
   assert(FileResult.NotFound.ok() == false, "NotFound.ok() is false");

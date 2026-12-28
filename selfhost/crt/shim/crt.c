@@ -667,6 +667,7 @@ int64_t loft_crt_heap_peak(int64_t *out, int64_t n) {
 }
 
 /* What a signal asked of the profiler: 1 a report, 128 + the signal a report and the end. */
+#include <signal.h>
 static volatile sig_atomic_t loft_crt_asked = 0;
 
 #ifndef _WIN32
@@ -2321,6 +2322,17 @@ void loft_crt_refill_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, 
     LOFT_CRT_END(cx);
 }
 
+/* OpSetTextAppend: `val` written behind the text the field holds. */
+void loft_crt_append_field_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, const char *val,
+                                int64_t bytes, int64_t release) {
+    loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_text_field_ok(cx, store, rec, pos, (uint32_t) fld)) { LOFT_CRT_END(cx); return; }
+    loft_str v = loft_crt_str(cx, val, bytes);
+    loft_append_text(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, v, release != 0);
+    LOFT_CRT_END(cx);
+}
+
 /* The other field widths, by the operator's `which` (the loft side's `crt::W_*`), each calling
  * that operator's own runtime routine as the C generator emits it: 0 OpGetInt4/OpSetInt4,
  * 1 OpGetByte/OpSetByte, 2 the Nullable byte, 3 OpGetShort/OpSetShort, 4 the Raw short,
@@ -3294,9 +3306,10 @@ void loft_crt_ptype_fields(int64_t tp, int64_t n) {
     r->fields = f;
 }
 
-/* Field `i` of record row `tp`, as the C backend's `parse_field` writes it. */
+/* Field `i` of record row `tp`, as the C backend's `parse_field` writes it; `nulls` holds whether
+ * it may be null, and above that bit its `elem_null`. */
 void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, int64_t content, int64_t pos,
-                         int64_t nullable, int64_t skip, int64_t type_tag, int64_t dkind, int64_t di, const double *dnum,
+                         int64_t nulls, int64_t skip, int64_t type_tag, int64_t dkind, int64_t di, const double *dnum,
                          int64_t ndnum, const char *ds, int64_t dslen, int64_t target, const int64_t *range, int64_t nrange) {
     loft_cx *cx = &loft_main_cx;
     if (tp < 0 || (uint32_t) tp >= loft_crt_nptypes || !loft_crt_ptypes[tp].fields) return;
@@ -3304,7 +3317,8 @@ void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, 
     f->name = loft_crt_cstr(cx, name, nlen);
     f->content = (uint16_t) content;
     f->pos = (uint16_t) pos;
-    f->nullable = (uint8_t) nullable;
+    f->nullable = (uint8_t) (nulls & 1);
+    f->elem_null = (uint8_t) (nulls >> 1);
     f->skip = (uint8_t) skip;
     f->type_tag = (uint8_t) type_tag;
     f->dkind = (uint8_t) dkind;

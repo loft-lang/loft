@@ -3937,12 +3937,14 @@ fn unit_defines(
                 || n.starts_with("t_9JsonValue_")
                 || n == "n_struct_from_jsonvalue"
         })
-        || cx.show_types.borrow().iter().any(|&t| {
-            stores
-                .types
-                .get(t as usize)
-                .is_some_and(|t| t.name == "JsonValue")
-        });
+        || (cx.show_types.borrow().iter())
+            .chain(cx.parse_types.borrow().iter())
+            .any(|&t| {
+                stores
+                    .types
+                    .get(t as usize)
+                    .is_some_and(|t| t.name == "JsonValue")
+            });
     let parses = split
         || !cx.parse_types.borrow().is_empty()
         || reached

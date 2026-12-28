@@ -871,7 +871,10 @@ impl Parser {
                             u32::MAX,
                         );
                     }
-                    let mut tp = *vtp.clone();
+                    if let Some((read, _)) = self.element_value(ref_expr.clone(), vtp) {
+                        ref_expr = read;
+                    }
+                    let mut tp = self.element_type(*vtp.clone());
                     if matches!(tp, Type::Tuple(_)) {
                         // keep block type aligned with for_type's RefVar(Tuple)
                         // — the next-expression yields a 12-byte DbRef.
@@ -907,7 +910,7 @@ impl Parser {
                         let tuple_d = self.data.tuple_def(&mut self.lexer, &elems_clone);
                         Type::Reference(tuple_d, crate::data::Deps::none())
                     } else {
-                        *vtp.clone()
+                        self.element_type(*vtp.clone())
                     };
                     let next =
                         v_block(vec![v_set(iter_var, step), ref_expr], block_tp, "iter next");
@@ -1636,7 +1639,11 @@ impl Parser {
     /// A call that gives its store away leaves the name OWNING it, so the frame frees it once
     /// the copy is made; any other source stays a borrow.  Marked a borrow, the call's record
     /// was never freed (one store per write, both backends; `LOFT_NO_MAYBE_SOURCE_OWNS=1`).
-    fn name_maybe_absent_source(&mut self, val: &Value, src_tp: &Type) -> (Option<Value>, Value) {
+    pub(super) fn name_maybe_absent_source(
+        &mut self,
+        val: &Value,
+        src_tp: &Type,
+    ) -> (Option<Value>, Value) {
         if Self::is_repeatable_place(&self.data, val) {
             return (None, val.clone());
         }
@@ -7733,12 +7740,29 @@ use #count instead"
                 && matches!(self.vars.tp(v).base(), Type::Reference(d, _)
                     if self.data.def(*d).name().starts_with("__cell_"))
         };
-        let Some(&(_, r)) = names
+        if let Some(&(_, r)) = names
             .iter()
             .find(|(n, _)| written.contains(n) || (runs_a_closure && is_cell(*n)))
-        else {
-            return;
-        };
+        {
+            let refusal = self.par_input_write(r, vec_expr);
+            diagnostic!(self.lexer, Level::Error, "{refusal}");
+        } else if runs_a_closure && !names.is_empty() {
+            let read = names
+                .iter()
+                .map(|&(n, r)| (n, self.par_input_write(r, vec_expr)))
+                .collect();
+            self.par_body_checks.push(super::par_input::ParBodyCheck {
+                def_nr: self.context,
+                body: body.clone(),
+                read,
+                at: *self.lexer.pos(),
+            });
+        }
+    }
+
+    /// The refusal of a `par` body that writes `r`, which its workers read off the source
+    /// `vec_expr` or a context argument.
+    fn par_input_write(&self, r: u16, vec_expr: &Value) -> String {
         let name = crate::variables::author_spelling(self.vars.written_name(r)).clone();
         let mut source = crate::fxhash::FxHashSet::default();
         super::closures::collect_vars_in(vec_expr, &mut source);
@@ -7751,13 +7775,11 @@ use #count instead"
         } else {
             "hand the workers the copy"
         };
-        diagnostic!(
-            self.lexer,
-            Level::Error,
+        format!(
             "the body of this `par` loop writes `{name}`, which its workers read: every worker \
              runs before the body, so none would see the write — copy it before the loop \
              (`{name}_start = {name}`) and {cure}"
-        );
+        )
     }
 
     // parallel_for IR builder; threads unrelated IR params alongside &mut self — no sensible grouping
@@ -9317,6 +9339,19 @@ use #count instead"
         self.lexer.has_identifier();
         *expr = stage;
         Some(stage_tp)
+    }
+
+    /// What the next stage of a chain is handed, when `src` is the vector the last `map` or
+    /// `filter` collected ([`Self::collected_cursor`]): the item its cursor yields.  A
+    /// `vector<S?>` stores that item tagged (`@FR-L-Null-Tag`), a form the cursor never made.
+    pub(crate) fn collected_item(&self, src: &Value) -> Option<Type> {
+        let (made, _, tp) = self.collected_chain.as_ref()?;
+        match tp.base() {
+            Type::Iterator(item, ..) if made == src.unspan() && !item.is_unknown() => {
+                Some((**item).clone())
+            }
+            _ => None,
+        }
     }
 
     /// The cursor of the stage `src` is, when `src` is the vector the last `map` or `filter`

@@ -401,14 +401,16 @@ pub fn mentions(n: ir::Node, v: integer) -> boolean {
 }
 
 pub fn is_var(n: ir::Node, v: integer) -> boolean {
-  match scope_fn::unspan(n) {
+  match n {
+    NdSpan { inner } => is_var(inner, v),
     NdVar { n: x } => x == v,
     _ => false
   }
 }
 
 pub fn var_of(n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
+  match n {
+    NdSpan { inner } => var_of(inner),
     NdVar { n: x } => x,
     _ => -1
   }

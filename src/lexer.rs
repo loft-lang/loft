@@ -502,6 +502,68 @@ impl Iterator for LineCursor {
     }
 }
 
+/// A source kept in memory for a parse that reads it more than once, or out of its order
+/// ([`Lexer::resume_at`]): its text and, from the first read on, where each line stands, so a
+/// read from line `n` costs the lines it reads and not the whole file.
+struct Kept {
+    text: std::sync::Arc<str>,
+    /// Split as `BufRead::lines` splits a file (a `\r\n` ends a line, a last newline adds none);
+    /// else at each `\n` alone, as a source given as a string is.
+    as_file: bool,
+    lines: std::sync::OnceLock<std::sync::Arc<[KeptLine]>>,
+}
+
+/// A line of a [`Kept`] source: its bytes in the text, and the offset the lexer counts for it,
+/// one byte for every line end before it.
+#[derive(Clone, Copy)]
+struct KeptLine {
+    from: usize,
+    till: usize,
+    offset: usize,
+}
+
+impl Kept {
+    fn new(text: &str, as_file: bool) -> Self {
+        Kept {
+            text: text.into(),
+            as_file,
+            lines: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn lines(&self) -> &std::sync::Arc<[KeptLine]> {
+        fn placed<'t>(text: &str, split: impl Iterator<Item = &'t str>) -> Vec<KeptLine> {
+            let mut offset = 0;
+            split
+                .map(|l| {
+                    let from = l.as_ptr() as usize - text.as_ptr() as usize;
+                    let line = KeptLine {
+                        from,
+                        till: from + l.len(),
+                        offset,
+                    };
+                    offset += l.len() + 1;
+                    line
+                })
+                .collect()
+        }
+        self.lines.get_or_init(|| {
+            let text = &*self.text;
+            if self.as_file {
+                placed(text, text.lines()).into()
+            } else {
+                placed(text, text.split('\n')).into()
+            }
+        })
+    }
+
+    /// The lines from the `skip`th on, each copied when it is read.
+    fn read_from(&self, skip: usize) -> Box<dyn Iterator<Item = IoResult<String>>> {
+        let (text, lines) = (self.text.clone(), self.lines().clone());
+        Box::new((skip..lines.len()).map(move |n| Ok(text[lines[n].from..lines[n].till].into())))
+    }
+}
+
 /// A lexer that can remember a state via a link and then optionally return to that state.
 ///
 /// It defaults to reading all found data into Text elements but has a list of TOKENS and
@@ -516,9 +578,9 @@ pub struct Lexer {
     /// later RESUMES the current file by name works for virtual sources
     /// (REPL snippets, probes, live-reload's "<live-reload>") — names like
     /// `<probe>` are not openable paths on any platform.
-    virtual_files: std::collections::HashMap<String, String>,
+    virtual_files: std::collections::HashMap<String, Kept>,
     /// The files a page handed the module (`add_page_files`), read where a host reads its disk.
-    page_files: std::collections::HashMap<String, String>,
+    page_files: std::collections::HashMap<String, Kept>,
     /// The bytes each file on disk had when this parse first read it (loft#1648).
     ///
     /// A parse reads every source TWICE — pass 1 and pass 2 each `switch` to it — and the
@@ -530,7 +592,7 @@ pub struct Lexer {
     /// bytes and every later `switch` to that path in the SAME parse answers them.  Cleared by
     /// [`Self::begin_parse`] at the start of each parse, so the next one sees the disk as it
     /// is then.
-    parse_snapshot: std::collections::HashMap<String, String>,
+    parse_snapshot: std::collections::HashMap<String, Kept>,
     iter: LineCursor,
     peek: LexResult,
     /// Byte offset, in the text this lexer reads, of the line the cursor is in and of the
@@ -2904,57 +2966,37 @@ impl Lexer {
 
     pub fn parse_string(&mut self, string: &str, filename: &str) {
         self.virtual_files
-            .insert(filename.to_string(), string.to_string());
-        let mut v = Vec::new();
-        for l in string.split('\n') {
-            v.push(Ok(String::from(l)));
-        }
-        self.lines = Box::new(v.into_iter());
-        self.restart(filename);
+            .insert(filename.to_string(), Kept::new(string, false));
+        self.switch(filename);
     }
 
     /// Serve `files` from memory: the files a page hands the module (`wasm_entry`), which has
     /// no file system of its own.
     pub fn add_page_files(&mut self, files: &[(String, String)]) {
         for (name, content) in files {
-            self.page_files.insert(name.clone(), content.clone());
+            self.page_files
+                .insert(name.clone(), Kept::new(content, true));
         }
     }
 
     /// The text of a file a page handed the module ([`Self::add_page_files`]).
     #[must_use]
     pub fn page_file(&self, filename: &str) -> Option<&str> {
-        self.page_files.get(filename).map(String::as_str)
+        self.page_files.get(filename).map(|k| &*k.text)
     }
 
     /// The text of an in-memory source registered by [`Self::parse_string`], or `None` for a
     /// file that lives on disk.
     #[must_use]
     pub fn virtual_source(&self, filename: &str) -> Option<&str> {
-        self.virtual_files.get(filename).map(String::as_str)
+        self.virtual_files.get(filename).map(|k| &*k.text)
     }
 
     pub fn switch(&mut self, filename: &str) {
-        // An in-memory source registered by `parse_string` re-serves from
-        // memory — its name is not an openable path.
-        if let Some(content) = self.virtual_files.get(filename) {
-            let v: Vec<IoResult<String>> =
-                content.split('\n').map(|l| Ok(String::from(l))).collect();
-            self.lines = Box::new(v.into_iter());
-            self.restart(filename);
-            return;
-        }
-        // A file the page handed the module (wasm has no file system for library files).
-        if let Some(content) = self.page_files.get(filename) {
-            let v: Vec<IoResult<String>> = content.lines().map(|l| Ok(l.to_string())).collect();
-            self.lines = Box::new(v.into_iter());
-            self.restart(filename);
-            return;
-        }
-        if let Some(content) = self.parse_snapshot.get(filename) {
-            // `str::lines`, the same splitting `BufRead::lines` gave the disk read.
-            let v: Vec<IoResult<String>> = content.lines().map(|l| Ok(String::from(l))).collect();
-            self.lines = Box::new(v.into_iter());
+        // A source this parse has read already, one registered by `parse_string` (its name is
+        // not an openable path), or one the page handed the module.
+        if let Some(kept) = self.kept(filename) {
+            self.lines = kept.read_from(0);
             self.restart(filename);
             return;
         }
@@ -2982,10 +3024,18 @@ impl Lexer {
                 return;
             }
         };
-        let v: Vec<IoResult<String>> = content.lines().map(|l| Ok(String::from(l))).collect();
-        self.parse_snapshot.insert(filename.to_string(), content);
-        self.lines = Box::new(v.into_iter());
+        let kept = Kept::new(&content, true);
+        self.lines = kept.read_from(0);
+        self.parse_snapshot.insert(filename.to_string(), kept);
         self.restart(filename);
+    }
+
+    /// The kept source `switch` and [`Self::resume_at`] read for `filename`.
+    fn kept(&self, filename: &str) -> Option<&Kept> {
+        self.virtual_files
+            .get(filename)
+            .or_else(|| self.page_files.get(filename))
+            .or_else(|| self.parse_snapshot.get(filename))
     }
 
     /// The text this parse read for `filename` — an in-memory source, or the snapshot the
@@ -2997,7 +3047,7 @@ impl Lexer {
         self.virtual_files
             .get(filename)
             .or_else(|| self.parse_snapshot.get(filename))
-            .map(String::as_str)
+            .map(|k| &*k.text)
     }
 
     /// The text of the source line `pos` stands on, as this parse read it — the line the scan
@@ -3015,22 +3065,17 @@ impl Lexer {
         if self.links.get() != 0 {
             return false;
         }
-        let name = at.file.as_str();
-        let lines: Vec<String> = if let Some(text) = self.virtual_files.get(name) {
-            text.split('\n').map(String::from).collect()
-        } else if let Some(text) = self
-            .page_files
-            .get(name)
-            .or_else(|| self.parse_snapshot.get(name))
-        {
-            text.lines().map(String::from).collect()
-        } else {
+        let Some(kept) = self.kept(at.file.as_str()) else {
             return false;
         };
+        let lines = kept.lines();
         let skip = (at.line as usize).saturating_sub(1).min(lines.len());
-        let offset: usize = lines[..skip].iter().map(|l| l.len() + 1).sum();
-        let rest: Vec<IoResult<String>> = lines.into_iter().skip(skip).map(Ok).collect();
-        self.lines = Box::new(rest.into_iter());
+        let offset = lines.get(skip).map_or_else(
+            || lines.last().map_or(0, |l| l.offset + (l.till - l.from) + 1),
+            |l| l.offset,
+        );
+        let rest = kept.read_from(skip);
+        self.lines = rest;
         self.position = Position {
             file: at.file,
             line: skip as u32,
@@ -3073,11 +3118,7 @@ impl Lexer {
             return Some(&self.iter.line);
         }
         let name = pos.file.as_str();
-        let text = self
-            .virtual_files
-            .get(name)
-            .or_else(|| self.page_files.get(name))
-            .or_else(|| self.parse_snapshot.get(name))?;
+        let text = &self.kept(name)?.text;
         text.split('\n').nth((pos.line as usize).checked_sub(1)?)
     }
 
@@ -3093,7 +3134,7 @@ impl Lexer {
     pub fn read_files(&self) -> std::collections::HashMap<String, (u64, u64)> {
         self.parse_snapshot
             .iter()
-            .map(|(name, text)| (name.clone(), content_stamp(text.as_bytes())))
+            .map(|(name, kept)| (name.clone(), content_stamp(kept.text.as_bytes())))
             .collect()
     }
 
@@ -4093,6 +4134,42 @@ mod test {
         lexer.switch(&path_s);
         test_id(&lexer, "second_pass_text");
         let _ = crate::file_access::remove_file(&path);
+    }
+
+    /// A kept source answers the lines its split gives, from every line on, each at the offset
+    /// that counts one byte for every line end before it: tabs, `\r\n`, a lone `\r`, a multi-line
+    /// string, empty lines, and a last line with and without its newline.
+    #[test]
+    fn a_kept_source_reads_the_lines_of_its_split() {
+        let texts = [
+            "",
+            "\n",
+            "a",
+            "a\n",
+            "a\n\n\n",
+            "\ta\u{20ac}\r\n\r\n\tb\r\n",
+            "a\r\nb\nc\r",
+            "s = `\n    one\n\ttwo\n  `;\nt",
+        ];
+        for text in texts {
+            for as_file in [true, false] {
+                let split: Vec<&str> = if as_file {
+                    text.lines().collect()
+                } else {
+                    text.split('\n').collect()
+                };
+                let kept = Kept::new(text, as_file);
+                for skip in 0..=split.len() {
+                    let read: Vec<String> =
+                        kept.read_from(skip).map(|l| l.expect("a line")).collect();
+                    assert_eq!(read, split[skip..], "{text:?} from line {skip}");
+                    if let Some(line) = kept.lines().get(skip) {
+                        let before: usize = split[..skip].iter().map(|l| l.len() + 1).sum();
+                        assert_eq!(line.offset, before, "{text:?} line {skip}");
+                    }
+                }
+            }
+        }
     }
 
     /// `@PLN251` O1 — a read resumed at an item gives the tokens, positions included, the

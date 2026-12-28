@@ -744,7 +744,9 @@ Decided 2026-12-27 (owner, loft#3075).
 (`price = if member { off } else { add }`), nor one that holds a closure written in the function on
 one run and one a call answered on another.  The refusal names the capture, the line that gives the
 name its closure, and the cure: a name for each closure, and the choice inside the closure that
-calls them (`twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`).
+calls them (`twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`).  Nor is a closure that
+another closure captured an arm of a choice (`s2 = if p { nine } else { s1 }`): the cure is the choice inside a
+closure, or a `return` for each.
 **Why.** Who releases the closure such a name holds is a fact of the run, so the compiler guessed:
 in a function that returns in two places the closure was released twice, left in memory, or read
 after its release.  With a name for each, the owner is read off the text, and so is what the closure
@@ -752,10 +754,12 @@ calls.
 **What it costs.** Programs that return in one place were right and are refused with the rest.  The
 libraries, the games and the compiler's own sources hold none.
 **Revisit when.** A closure is a value with a copy of its own (@PLN239 P5).
-Decided 2026-12-27 (owner, loft#3224).
-**Holds at:** `@C217` — `src/scopes/kept_closure.rs` (`Body::unowned`); `(L-CapName)` in
-[formal/closures.md](formal/closures.md); switch `LOFT_NO_MIXED_CLOSURE_REFUSAL=1`; guard
-`loft-suite/rules/closures/L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`.
+Decided 2026-12-27 (owner, loft#3224); the arm of a choice 2026-12-28 (owner, loft#3274).
+**Holds at:** `@C217` — `src/scopes/kept_closure.rs` (`Body::unowned`, `Body::chosen_after_capture`);
+`(L-CapName)` in [formal/closures.md](formal/closures.md); switches `LOFT_NO_MIXED_CLOSURE_REFUSAL=1`,
+`LOFT_NO_CHOSEN_CAPTURE_REFUSAL=1`; guards
+`loft-suite/rules/closures/L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`,
+`loft-suite/rules/closures/L-CapName/3274-a-captured-closure-is-no-arm-of-a-choice-refused.loft`.
 **Catalogue:** `formal/closures.md` `(L-CapName)` · narrows `(L-CapOne)`.
 
 ## C213 — A loop has no `else` arm; a search that can miss is a function answering `T?`

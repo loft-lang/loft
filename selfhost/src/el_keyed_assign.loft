@@ -61,6 +61,20 @@ use el_standard;
 use el_loop_walk;
 use el_ex_assign::*;
 
+// Is `n` a chain of field reads off what a loft function answers?
+fn out_of_an_answer(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetField" {
+        len(args) > 0 && out_of_an_answer(e, args[0]!)
+      } else {
+        el_ex_assign::minting_call(e, n)
+      }
+    },
+    _ => false
+  }
+}
+
 fn cap_rebind_held_nodes(e: el::El, vars: el_vars::Vars, v: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for cs in vars.cap_slots {
@@ -184,12 +198,42 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
     el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), [place_root(e, el_ir::unspan(x.code))]));
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
+  // Read out of a call's answer (`x = make(c).by`) it is a view too: the scope pass gives the answer
+  // an owner, and copies the view where that owner is bound again (`@FR-H-Materialise`).
+  if el::def(e, cd).name == "OpGetField" && out_of_an_answer(e, x.code) {
+    el_vars::drop_use(vars, v);
+    el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
+    return ex(el_ir::v_set(v, x.code), ir::TyVoid);
+  }
   if (el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0) || reads_a_capture_whole(e, x.code) {
     el_vars::drop_use(vars, v);
     // (The local holds its own copy: it borrows nothing of the source.)
     el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
     kt = el_schema::keyed_type(e, el_types::base(kcur));
     return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt }])] }, ir::TyVoid);
+  }
+  // (`@FR-B-Copy`: a member of a call's answer, bound once, views the lifted answer, as a vector member does.
+  // A name bound again was copied above: `name_rebound_record`.)
+  // (Held by a block — a discharge `may(k)!.h`, a choice `(a ?? b).h`, a member of a member — the answer has a
+  // name there, and the local borrows from what the block's type names.)
+  answered = false;
+  holders: vector<integer> = [];
+  match el_ir::unspan(x.code) {
+    NdCall { args: ga } => if len(ga) > 0 {
+      match el_ir::unspan(ga[0]) {
+        NdCall { def_nr: gd } => { answered = !starts_with(el::def(e, gd).name, "Op") && !el::def(e, gd).returned_ref; },
+        NdBlock { block: gb } => { holders = el_types::deps(gb[0].result[0] ?? ir::TyVoid); },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  if el::def(e, cd).name == "OpGetField" && (answered || len(holders) > 0) {
+    if len(holders) > 0 {
+      el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), holders));
+    }
+    el_vars::drop_use(vars, v);
+    return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
   el::refuse(e, "a keyed local bound from something other than a local");
   return ex(ir::NdNull, ir::TyVoid);

@@ -675,6 +675,12 @@ pub(crate) struct CaptureBuilds {
     /// the field again and release the record it replaces, so that record ends before the frame
     /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
     pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
+    /// `(record, capture)`: a record that stays in the frame over a local that another record,
+    /// which may leave, captured too (`scopes::capture_adoption::stays_beside_a_leaver`).
+    pub(crate) stays_beside_a_leaver: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// Those of them that borrow because a name of the frame holds them beside a call's closure
+    /// (`scopes::mixed_names`).
+    pub(crate) named_beside_a_call: crate::fxhash::FxHashSet<u32>,
     /// loft#2889, `@FR-L-CapOwn` — the closure record LOCALS this frame builds in a fn field of
     /// a struct it hands to a call and that leaves the frame (its answer, or an argument): per
     /// record local, the field's place (`OpGetField(host, …)`) and the field's record type.
@@ -763,6 +769,10 @@ pub struct FnSources {
     pub plain: bool,
     /// A value with a closure and no name of its own: a capturing lambda, a call's answer.
     pub unnamed: bool,
+    /// The functions named or built.
+    pub made: Vec<u32>,
+    /// A value whose function the text does not say: a call's answer, an element, a field.
+    pub opaque: bool,
 }
 
 /// One place of `Function::place_literals`: the byte offset the place starts at (`ANY_FIELD`
@@ -1284,7 +1294,6 @@ impl Function {
         self.capture_builds = Some(builds);
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn capture_builds(&self) -> Option<&CaptureBuilds> {
         self.capture_builds.as_ref()
     }
@@ -4535,6 +4544,18 @@ impl Function {
         }
     }
 
+    /// The mark read back from an image, where the buffer's type is already the promoted one.
+    pub(crate) fn restore_nullable_text_buffer(&mut self, var_nr: u16) {
+        self.nullable_text_buffers.insert(var_nr);
+    }
+
+    /// Can `var_nr` hold an absent value: a `τ?`, a link to one, or the return buffer a `text?`
+    /// local is held in, whose own type is a plain `text` (`Function::mark_nullable_text_buffer`)?
+    #[must_use]
+    pub fn may_be_absent(&self, var_nr: u16) -> bool {
+        self.tp(var_nr).link_nullable() || self.is_nullable_text_buffer(var_nr)
+    }
+
     /// Record that `??` temp `tmp` may instead deliver the stores `owners` hold — its DEFAULT
     /// arm's (loft#1721, see the field).
     pub fn add_join_owners(&mut self, tmp: u16, owners: &[u16]) {
@@ -5325,6 +5346,18 @@ impl Function {
                 "Variable '{}' cannot change type from {} to {}; it is declared `{declared}` — cast the value with `as {declared}`",
                 self.name(var_nr),
                 declared,
+                data.written_type_name(type_def)
+            );
+            return;
+        }
+        let cure = data.fewer_parameters_cure(type_def, var_tp);
+        if !cure.is_empty() {
+            diagnostic!(
+                lexer,
+                Level::Error,
+                "Variable '{}' cannot change type from {} to {}{cure}",
+                self.name(var_nr),
+                data.written_type_name(var_tp),
                 data.written_type_name(type_def)
             );
             return;
@@ -6609,6 +6642,18 @@ impl Function {
         v
     }
 
+    /// [`Function::work_text`] for a text built from what a PLACE of type `place` holds: absent
+    /// where the place may be, and typed so.  A write that is allowed only into a present text
+    /// (`@FR-R-FormatAppend`) reads the type, so a buffer typed plain hid the absent text.
+    #[track_caller]
+    pub fn work_text_of(&mut self, place: &Type, lexer: &mut Lexer) -> u16 {
+        let v = self.work_text(lexer);
+        if place.link_nullable() {
+            self.set_type(v, Type::Optional(Box::new(Type::Text(Deps::none()))));
+        }
+        v
+    }
+
     /// The pass-2-only twin of [`Function::work_text`] — same buffer, own sequence.
     ///
     /// Use it at any mint site that cannot fire on pass 1 (typically one gated
@@ -7705,6 +7750,24 @@ impl Function {
         self.is_compiler_generated(v) && self.label(v).starts_with("__place_")
     }
 
+    /// `@FR-B-Ref-Write` — is `v` bound to a PLACE, which a write through `v` must reach: a `&`
+    /// link the author wrote, the temp that carries a place to a `&` parameter, or a hoisted
+    /// write place?  What it is bound to is then never read out of a copy.
+    #[must_use]
+    pub fn names_a_place(&self, v: u16) -> bool {
+        self.is_place_temp(v)
+            || self.is_amp_link(v)
+            || self.is_amp_container_link(v)
+            || self.is_place_argument_link(v)
+            || (!self.is_argument(v) && matches!(self.tp(v).base(), Type::RefVar(_)))
+    }
+
+    /// The temp the parser holds a body's tail value in while the body's releases run.
+    #[must_use]
+    pub fn is_return_tail(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && self.label(v).starts_with("__ret_tail_")
+    }
+
     /// `@FR-T-Record` — does tuple variable `v`'s frame slot OWN its `text` members — each the
     /// tuple's own `String`, as a text local is?  A tuple the AUTHOR named and that is not a
     /// parameter does (`data::TUPLE_LOCAL_TEXT_OWNED`).  A by-value parameter borrows its
@@ -7979,9 +8042,20 @@ impl Function {
                 entry.named.push(n);
             }
         }
+        for d in given.made {
+            if !entry.made.contains(&d) {
+                entry.made.push(d);
+            }
+        }
         entry.binds += 1;
+        entry.opaque |= given.opaque;
         entry.plain |= given.plain;
         entry.unnamed |= given.unnamed;
+    }
+
+    /// Fn local `fn_ref` is handed on by `&`: it may hold any function.
+    pub fn note_linked_fn(&mut self, fn_ref: u16) {
+        self.fn_sources.entry(fn_ref).or_default().opaque = true;
     }
 
     /// What the assignments of `fn_ref` so far may have given it.

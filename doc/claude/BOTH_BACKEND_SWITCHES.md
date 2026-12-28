@@ -115,6 +115,11 @@ record tail's copy into the return buffer whenever the function's whole last STA
 the buffer local — with it off (`Parser::delivered_leaf_reads`), only a delivered leaf that
 reads it declines, so a tail after an early `return` of that local is copied into the buffer.
 The bisect step for a nullable-record function that answers an empty record from its tail.
+**`LOFT_NO_TEXT_APPEND=1`** (`@FR-H-TextAppend`, the scope pass, BOTH backends) spells every
+`o.s += t` as a read of the whole field, the appends and a write back, instead of writing `t`
+behind the text the field holds (`OpSetTextAppend`).  The first bisect step for a wrong text
+after such an append; with it a text built by n appends copies O(n²) bytes.
+
 **`LOFT_NO_EXIT_RECORD=1`** (`(R-ExitVector)`'s record clause, the scope pass right after it,
 BOTH backends) keeps a local RECORD returned inside the exit literal (`lb = ListBox { … };
 Panel { list: lb, … }`) in a store of its own, deep-copied into the return buffer's field —
@@ -391,8 +396,9 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   through it, or a write made through it, never meets the other: `c = d[i]!.code[0] ?? x;
   d[i].code[0] = y; c` reads `y`.
 - **`LOFT_NO_CALL_PART_COPY=1`** (`@FR-B-Copy`, scope pass and the copy's lowering, BOTH backends)
-  leaves a bind of a part of a call's answer (`x = at(v, 0).o`) a view where another bind made `x`
-  an owner: `x` and the temporary of the answer release one store.
+  leaves a bind of a part of a call's or a choice's answer (`x = at(v, 0).o`,
+  `x = (if c { mk(1) } else { mk(2) }).o`) a view where another bind made `x` an owner: `x` and the
+  temporary of the answer release one store.
 - **`LOFT_NO_DISCHARGED_STEP=1`** (`@FR-B-Copy`, parse time, BOTH backends) reads the local a path
   starts at as the whole value of the bind when a `?` or `!` follows it: `e = x?.sub[0]`, with `e`
   of the type of `x`, copies nothing and both names release one store.
@@ -520,7 +526,7 @@ The default of a `??` is read through its tag as its value is;
 **`LOFT_NO_COALESCE_DEFAULT_TAG=1`** reads the record alone, so an absent one is a record of zeroes.
 A nullable element of a generic instance (`vector<Idx<Tag>?>`) is tagged as a plain struct's
 is: the element rewrite reads an instance's origin off its template (`@FR-N-Shape`,
-`typedef::nullable_vector_elem`); **`LOFT_NO_INSTANCE_ELEM_ORIGIN=1`** reads the instance's own
+`Data::nullable_vector_elem`); **`LOFT_NO_INSTANCE_ELEM_ORIGIN=1`** reads the instance's own
 source, the stdlib's, so the element stays dense and a stored `null` reads back present.
 Guards `loft-suite/rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft`.
 A local that outlives a loop pass, rebound in it from a `??` that reads it

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: record copies, casts and `match` (`parse_match`).
+// Expression elaboration, part: record copies, casts and `match` (`parse_match`, `@C161`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -268,7 +268,7 @@ fn check_arm_separators(e: el::El, arms: vector<integer>) {
       "the arms of a `match` are separated by a comma — write `,` after this arm"
     };
     if said != "" {
-      el::diag_past(e, diagnostics::DG_ERROR, "", next, said);
+      el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, body), said);
     }
   }
 }
@@ -957,7 +957,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         tj_cand = if tuple_open_join || tuple_diff_join { el_ex_if::join_tuple_arms(e, result, b.tp) } else { null };
         if tuple_open_join && tj_cand == null {
           if !e.first_pass {
-            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on a match arm");
+            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on a match arm{el_convert::present_list_cure(e, b.tp, result)}");
           }
         } else if tj_cand != null {
           result = tj_cand!;
@@ -1017,7 +1017,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // argument, `call_dependencies`.)
         if el_types::base(result) is TyVector && el_types::base(b.tp) is TyVector {
           vjoined = el_types::deps(result);
-          for vx in outside_deps(e, b.code, el_types::deps(b.tp)) {
+          // `@FR-H-FreeTwice` — beside an arm that answers a list of its own (a generic's call), a
+          // literal's list keeps its marker: its buffer releases it, so the join is a view and the
+          // first arm takes a home (`own_vector_join`).
+          varm = if len(vjoined) == 0 { el_types::deps(b.tp) } else { outside_deps(e, b.code, el_types::deps(b.tp)) };
+          for vx in varm {
             // (The first pass joins the arms' borrows of program locals and parameters only — a
             // call's own hidden buffer, `__ref_N`, keeps the first arm's.)
             if !vjoined.contains(vx) && (!e.first_pass || vx >= 0 && vx < len(vars.vars) && !starts_with(el_vars::label(vars, vx), "_")) {
@@ -1743,6 +1747,9 @@ fn slot_beside_record(e: el::El, result: ir::TypeT, b: Ex) -> ir::TypeT? {
 // `own_joined_call_arms` (loft#1019) for a `match`: where the merged record or keyed
 // collection borrows, an arm whose value is a call answering a fresh one is given a home in this frame (`own_join_arm`).
 pub fn own_match_arms(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  if el_types::base(x.tp) is TyVector {
+    return el_ex_if::own_vector_join(e, vars, x);
+  }
   if e.first_pass || !(el_types::is_heap_record(el_types::base(x.tp)) || keyed_kind(el_types::base(x.tp))) || len(el_types::deps(x.tp)) == 0 {
     return x;
   }
@@ -3556,7 +3563,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
   cur = vars.cursor;
   sed = el_types::struct_enum_def(elm);
   es = if sed >= 0 { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
-  named_t = if sed >= 0 { el_types::with_deps(elm, [src]) } else { elm };
+  named_t = el_types::element_type(e, if sed >= 0 { el_types::with_deps(elm, [src]) } else { elm });
   ln = el::cl(e, "OpLengthVector", [ir::NdVar { n: sv }]);
   base = cur[3]!;
   cond: ir::Node? = null;

@@ -23,6 +23,7 @@ registered	@FR-H-RootExtent	Runtime code (the store's heap: its claims, frees, c
 registered	@FR-H-ScanIndex	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-SwapIn	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-TailGrow	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-TextAppend	The port runs the append on the shared C runtime; which append writes the addition alone is decided in its scope pass.	selfhost/src/scope_text_append.loft
 registered	@FR-H-TextReplace	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-Wilderness	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-WriteLocked	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.

@@ -35,8 +35,7 @@ pub fn base(t: ir::TypeT) -> ir::TypeT {
 }
 
 pub fn name(f: ir::Function, v: integer) -> text {
-  x = f.variables[v];
-  if x == null { "??" } else { x.name }
+  if f.variables[v] == null { "??" } else { f.variables[v]!.name }
 }
 
 // The name as the author wrote it, without the
@@ -341,6 +340,19 @@ pub fn fn_label(f: ir::Function, v: integer) -> text {
 // `@FR-E-Asgn-Compound` binds once and writes through: never a value a bind may copy.
 pub fn is_place_temp(f: ir::Function, v: integer) -> boolean {
   is_compiler_generated(f, v) && fn_label(f, v).starts_with("__place_")
+}
+
+// `@FR-B-Ref-Write` — is `v` bound to a PLACE, which a write through `v` must reach: a `&` link
+// the author wrote, the temp that carries a place to a `&` parameter, or a hoisted write place?
+// What it is bound to is then never read out of a copy.
+pub fn names_a_place(f: ir::Function, v: integer) -> boolean {
+  x = f.variables[v] ?? return false;
+  is_place_temp(f, v) || x.amp_link || x.amp_container_link || x.place_argument_link || is_place_link(f, v)
+}
+
+// The temp the elaborator holds a body's tail value in while the body's releases run.
+pub fn is_return_tail(f: ir::Function, v: integer) -> boolean {
+  is_compiler_generated(f, v) && fn_label(f, v).starts_with("__ret_tail_")
 }
 
 // `None` as -1.
@@ -683,6 +695,7 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.made = v.made;
   n.join_moved = v.join_moved;
   n.amp_container_link = v.amp_container_link;
+  n.nullable_buffer = v.nullable_buffer;
   n.owner_witness = v.owner_witness;
   n.rebind_orig = v.rebind_orig;
   n.scope = v.scope;
@@ -1090,7 +1103,7 @@ pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -
 
 // The children of every definition (`Data::children_of`: an enum's variants), those of `d` at
 // `list[start[d]..start[d + 1]]`, for a caller that asks `type_may_hold` often.
-pub struct Kids { start: vector<integer>, list: vector<integer> }
+pub struct Kids { pub start: vector<integer>, list: vector<integer> }
 
 pub fn no_kids() -> Kids {
   Kids { start: [], list: [] }
@@ -1216,7 +1229,7 @@ pub fn hands_to_code(b: ir::Bundle, d: integer) -> boolean {
 // of them, `g(buf, buf)`, or a container to one and its holder to another).  Two parameters
 // whose types overlap — one is, or can hold, the shape of the other — may.  A hidden parameter
 // is left out: a return buffer is a fresh destination (`@FR-F-Ret`).
-pub fn store_sharing_params(b: ir::Bundle, d_nr: integer, p: integer) -> vector<integer> {
+pub fn store_sharing_params(b: ir::Bundle, d_nr: integer, p: integer, kids: Kids) -> vector<integer> {
   out: vector<integer> = [];
   if d_nr < 0 || d_nr >= len(b.data.definitions) || p < 0 {
     return out;
@@ -1234,7 +1247,7 @@ pub fn store_sharing_params(b: ir::Bundle, d_nr: integer, p: integer) -> vector<
       continue;
     }
     atp = a.typedef[0] ?? ir::TyVoid;
-    if heap_param(atp) && (type_may_hold(b, own_tp, [atp]) || type_may_hold(b, atp, [own_tp])) {
+    if heap_param(atp) && (type_may_hold_in(b, own_tp, [atp], kids) || type_may_hold_in(b, atp, [own_tp], kids)) {
       out += [a#index];
     }
   }

@@ -61,8 +61,8 @@ pair `⟨code, env⟩`: the lambda body plus a captured environment (the outer v
              the body of a sibling `fn` included, reaches it, and a name that already names a
              variable there is refused.  A generic `fn name<T>` and an `operator` stay
              definitions of the file scope (@C63).
-  (L-FnAbsent)  a fn-ref read where nothing is — an element of a `vector<fn(…)>` out of range —
-             is the ABSENT function.  A function type has no null (types.md `(N-Opt)`), so the
+  (L-FnAbsent)  a fn-ref read where nothing is — an element of a `vector<fn(…)>` out of range,
+             or a function field that the text of a parse left out — is the ABSENT function.  A function type has no null (types.md `(N-Opt)`), so the
              absence is not a value a program can test: `f != null` and `f ?? g` are both
              refused, alike.  Calling the absent function is a fault in the sense of @C80: the
              call answers its return type's null (nothing for `void`) and the program goes on.
@@ -136,7 +136,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  other.  A closure record that LEAVES its defining frame takes the release over:
                  its cascade frees what it adopted, so the frame must not.  A record left BEHIND
                  never frees at all — the fn-ref type carries its frame dep so the scope sweep
-                 skips it — so there the frame's release is the store's only one.  In a loop
+                 skips it — so there the frame's release is the store's only one, and where a record
+                 that may leave, on some path and under any name, captured the same value, the
+                 one left behind only borrows it (loft#3254).  In a loop
                  the pass is the frame of what it binds: a record that ends with its pass
                  lets go of every capture bound outside it, and a `return` inside the loop is
                  the frame's end on that path, where the leaving record takes its captures.  A closure
@@ -163,7 +165,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  whole value in a variable and reads the part through it (loft#3139).  A captured
                  view whose bind names one of several stores (`c = w[i] ?? d`, an `if`, a `match`, a
                  part of one, `c = b.t?.v`) is a copy from its bind on, by (B-Copy): the record owns
-                 it on every path, and the container stays its owner's (loft#3198).  The record's
+                 it on every path, and the container stays its owner's (loft#3198).  So is a
+                 plain bind of a place in a parameter's value (loft#3016) and of a tuple's
+                 member (loft#3074).  The record's
                  reach is its CASCADE: a capture attribute the cascade does not follow is not
                  covered by any adoption, whatever the free-suppression believes.
                  A record built in a fn field of a struct that stays in the frame is left
@@ -246,6 +250,13 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  `twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`.  That closure
                  captures both, each under the name that owns it, so (L-CapOne) has a name for
                  every store.
+                 The mirror (loft#3274): a name whose closure another closure captured, ahead of
+                 the choice or behind it, is no arm of a choice.  REFUSED is that name, a second
+                 name of its closure, or a call handed it that answers a function, as an arm of an
+                 `if` or a `match`, and its closure given to a name that a condition gives another
+                 one.  The cure is the choice inside a closure, or a `return` for each.  A
+                 parameter's closure is its caller's and one without captures is nobody's: both
+                 may be chosen.
   (L-CapOne)     among records that adopt ONE store and can COEXIST, exactly one owns it — the
                  one that leaves the frame, or the first where none does — and the rest borrow.
                  Records that cannot coexist, each built in a different arm of one branch, EACH
@@ -334,6 +345,13 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  (binding.md B-Ref-Write).  The cure is the source by its own name (`s = 7`,
                  `o.a = 7`), a link made inside the closure, or a plain copy to count in.  A
                  link to a record or a collection is SHARED (L-CapHeap) and writes through.
+                 A link to a FUNCTION, a `&fn(…)` parameter included, is captured as the
+                 function it holds, and giving it another one from the closure is refused
+                 alike (loft#3273).  The cure is a closure that answers the function, written
+                 outside (`link = choose();`), or a named function that takes the link.
+                 The NAME of a function, a parameter included, is captured and refused alike
+                 (loft#3279): write `g = h();` outside, a new name where `g` is a parameter, or
+                 keep the function in a field of a struct.
   (L-CapRebind)  a WHOLE-VALUE rebind of a captured heap local is not a mutation-through: a
                  record built before it keeps the store it was built with and answers the
                  build-time value; the local names a store of its own from the rebind on.  So
@@ -485,10 +503,13 @@ with the closure's environment in scope.
   local holding a factory's closure is handed over as a copy, `src/closure_copy.rs`); a lambda that answers a closure it captured (freed twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a parameter given to a
   closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); a name a choice
   may leave the closure it held, where nothing captures it (`f = if c { f } else { made(2) }`: leaked).
-  In a loop (loft#3002), a value that one closure writes, where a second closure over it is built in the
+  A name given a closure written in the frame and a call's closure in statements (`f = fn() { r.a }; if c { f =
+  made(2); }`) has one owner, the name.  Open there: `f` is returned and the frame reads `r` after the `if` (read
+  after free), or `r` is given another value after the build (freed twice).
+  In a loop (loft#3002), a value that one closure writes, where a second closure over it is built in the <!-- doc-lint: ok -->
   opposite arm of a branch, or the struct is moved after the loop: a store leaks for each pass.  Two fn-ref
-  locals kept from a loop read a released value (loft#3364), and a closure kept from a loop that writes a
-  struct from outside it and captures a value of the pass frees the first one twice (loft#3365).
+  locals kept from a loop read a released value (loft#3364), and a closure kept from a loop that writes a <!-- doc-lint: ok -->
+  struct from outside it and captures a value of the pass frees the first one twice (loft#3365). <!-- doc-lint: ok -->
   A local that a branch gives either a call's closure or a lambda over a
   local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
   x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the

@@ -1,0 +1,338 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3001: every value of `p += [e, …]` is made before `p` grows (`@FR-E-Asgn-Compound`, @C215):
+// where making one adds to the same list through a name this function cannot see, a closure
+// or a second parameter, both additions are there, whole, in the order they were made.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 101 -> 0 (a store read out of its bounds), native-c
+//   exit 1 -> 0: `[11,21,0,41,0]`, not `[11,92,92,21,31]`.
+struct Item { n: integer, t: text }
+struct Hi { n: integer, t: text }
+struct Si { n: integer, t: text }
+struct Oi { n: integer, t: text }
+struct In { i: Item, v: vector<integer> }
+enum Sh { Ci { r: integer }, Sq { s: integer, t: text } }
+struct Box { recs: vector<Item>, ts: vector<text>, ns: vector<integer>, ins: vector<In>, shs: vector<Sh>, vs: vector<vector<integer>>, h: hash<Hi[n]>, s: sorted<Si[n]>, os: vector<Oi?> }
+fn bx() -> Box { Box { recs: [Item { n: 1, t: "a" }], ts: ["a"], ns: [1], ins: [], shs: [], vs: [[1]], h: [], s: [], os: [] } }
+fn check(what: text, got: text, want: text) { assert(got == want, "{what}: {got}, not {want}"); }
+fn addr(b: Box, f: fn() -> integer) { b.recs += [Item { n: f(), t: "x" }, Item { n: f(), t: "y" }]; }
+fn addt(b: Box, f: fn() -> text) { b.ts += [f(), f()]; }
+fn addn(b: Box, f: fn() -> integer) { b.ns += [f(), f()]; }
+fn addi(b: Box, f: fn() -> integer) { b.ins += [In { i: Item { n: f(), t: "q" }, v: [f(), 7] }]; }
+fn adds(b: Box, f: fn() -> integer) { b.shs += [Sq { s: f(), t: "w" }, Ci { r: f() }]; }
+fn addv(b: Box, f: fn() -> integer) { b.vs += [[f(), f()]]; }
+fn addh(b: Box, f: fn() -> integer) { b.h += [Hi { n: f(), t: "x" }]; }
+fn addso(b: Box, f: fn() -> integer) { b.s += [Si { n: f(), t: "x" }]; }
+fn addo(b: Box, f: fn() -> integer) { b.os += [Oi { n: f(), t: "x" }]; }
+fn addl(v: &vector<Item>, f: fn() -> integer) { v += [Item { n: f(), t: "x" }]; }
+fn addfor(b: Box, f: fn() -> integer) { b.recs += [for i in 0..2 { Item { n: f() + i, t: "c" } }]; }
+fn addif(b: Box, f: fn() -> integer, c: boolean) { b.recs += [if c { Item { n: f(), t: "x" } } else { Item { n: 0, t: "z" } }]; }
+fn addup(b: Box, f: fn() -> integer) { b.recs += [Item { n: f(), ..b.recs[0]! }]; }
+fn grow(c: Box) -> integer { c.recs += [Item { n: 9, t: "in" }]; len(c.recs) }
+fn growl(c: &vector<Item>) -> integer { c += [Item { n: 9, t: "in" }]; len(c) }
+fn add2(b: Box, c: Box) { b.recs += [Item { n: grow(c), t: "x" }]; }
+fn add3(b: Box, c: &vector<Item>) { b.recs += [Item { n: growl(c), t: "x" }]; }
+fn addmk(b: Box, f: fn() -> Item) { b.recs += [f(), f()]; }
+fn addtx(b: Box, f: fn() -> text) { b.recs += [Item { n: 3, t: f() }]; }
+fn addho(o: Ho, f: fn() -> integer) { o.b.recs += [Item { n: f(), t: "x" }]; }
+fn addel(o: vector<Box>, f: fn() -> integer) { o[0]!.recs += [Item { n: f(), t: "x" }]; }
+fn addloc(b: Box, f: fn() -> integer) { w = &b.recs; w += [Item { n: f(), t: "x" }]; }
+fn addint(b: Box, f: fn() -> integer) { b.recs += [Item { n: 5 + f() * 2, t: "x{f()}" }]; }
+fn addown(f: fn() -> integer) -> vector<Item> { v: vector<Item> = []; for i in 0..3 { v += [Item { n: f(), t: "x" }]; } v }
+struct Ho { b: Box }
+fn mixa(b: Box, f: fn() -> integer) { b.recs += [b.recs[0]!, Item { n: f(), t: "x" }]; }
+fn mixb(b: Box, f: fn() -> integer) { b.recs += [Item { n: f(), t: "x" }, b.recs[0]!]; }
+fn mixc(b: Box, f: fn() -> integer) { x = Item { n: 4, t: "l" }; b.recs += [x, Item { n: f(), t: "x" }]; }
+fn rep(b: Box, f: fn() -> integer) { b.recs = [Item { n: f(), t: "x" }]; }
+fn reph(b: Box, f: fn() -> integer) { b.h = [Hi { n: f(), t: "x" }]; }
+fn kbd(b: Box, f: fn() -> integer) { b.h += [Hi { n: f(), t: "x" }, Hi { n: 50 + f(), t: "y" }]; }
+fn vf(b: Box, f: fn() -> integer) { b.ins += [In { i: Item { n: f(), t: "q" }, v: [for i in 0..2 { f() }] }]; }
+fn vk(b: Box, f: fn() -> integer) { b.ins += [In { i: mki(f), v: [] }]; }
+fn mki(f: fn() -> integer) -> Item { Item { n: f(), t: "m" } }
+fn before(b: Box, f: fn() -> integer) { b.recs += [Item { n: len(b.recs), t: "x{f()}" }]; }
+fn after(b: Box, f: fn() -> integer) { b.recs += [Item { n: f(), t: "x{len(b.recs)}" }]; }
+fn addself(b: Box, f: fn() -> integer) { b.ins += [In { i: b.ins[-1]!.i, v: [f()] }]; }
+fn addself2(b: Box, f: fn() -> integer) { b.recs += [Item { n: f(), t: b.recs[-1]!.t }]; }
+
+fn c_records() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  addr(b, g);
+  check("records", "{[for r in b.recs { r.n * 10 + len(r.t) }]}", "[11,92,92,21,31]");
+}
+
+fn c_texts() {
+  b = bx();
+  k = fn() -> text { b.ts += ["in"]; "l{len(b.ts)}" };
+  addt(b, k);
+  check("texts", "{b.ts:j}", "[\"a\",\"in\",\"in\",\"l2\",\"l3\"]");
+}
+
+fn c_numbers() {
+  b = bx();
+  g = fn() -> integer { b.ns += [9]; len(b.ns) };
+  addn(b, g);
+  check("numbers", "{b.ns}", "[1,9,9,2,3]");
+}
+
+fn c_nested() {
+  b = bx();
+  g = fn() -> integer { b.ins += [In { i: Item { n: 9, t: "in" }, v: [9] }]; len(b.ins) };
+  addi(b, g);
+  check("nested", "{[for r in b.ins { "{r.i.n}{r.i.t}{r.v}" }]:j}", "[\"9in[9]\",\"9in[9]\",\"1q[2,7]\"]");
+}
+
+fn c_enums() {
+  b = bx();
+  g = fn() -> integer { b.shs += [Sq { s: 9, t: "in" }]; len(b.shs) };
+  adds(b, g);
+  check("enums", "{len(b.shs)}{b.shs[2]!}{b.shs[3]!}", "4Sq {{s:1,t:\"w\"}}Ci {{r:2}}");
+}
+
+fn c_lists() {
+  b = bx();
+  g = fn() -> integer { b.vs += [[9]]; len(b.vs) };
+  addv(b, g);
+  check("lists", "{b.vs}", "[[1],[9],[9],[2,3]]");
+}
+
+fn c_hash() {
+  b = bx();
+  g = fn() -> integer { b.h += [Hi { n: 90 + len(b.h), t: "in" }]; len(b.h) };
+  addh(b, g);
+  check("hash", "{[for r in b.h { r.n }]}", "[1,90]");
+}
+
+fn c_sorted() {
+  b = bx();
+  g = fn() -> integer { b.s += [Si { n: 90 + len(b.s), t: "in" }]; len(b.s) };
+  addso(b, g);
+  check("sorted", "{[for r in b.s { r.n }]}", "[1,90]");
+}
+
+fn c_nullable() {
+  b = bx();
+  g = fn() -> integer { b.os += [null]; len(b.os) };
+  addo(b, g);
+  check("nullable", "{len(b.os)}{b.os[0] == null}{b.os[1]?.n ?? 0}", "2true1");
+}
+
+fn c_a_list_parameter() {
+  w = [Item { n: 1, t: "a" }];
+  g = fn() -> integer { w += [Item { n: 9, t: "in" }]; len(w) };
+  addl(w, g);
+  check("a list parameter", "{[for r in w { r.n }]}", "[1,9,2]");
+}
+
+fn c_comprehension() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  addfor(b, g);
+  check("comprehension", "{[for r in b.recs { r.n }]}", "[1,9,9,2,4]");
+}
+
+fn c_a_choice() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  addif(b, g, true);
+  check("a choice", "{[for r in b.recs { r.n }]}", "[1,9,2]");
+}
+
+fn c_an_update() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  addup(b, g);
+  check("an update", "{[for r in b.recs { r.n * 10 + len(r.t) }]}", "[11,92,21]");
+}
+
+fn c_much_growth() {
+  b = bx();
+  g = fn() -> integer { for i in 0..50 { b.recs += [Item { n: 9, t: "in" }]; } len(b.recs) };
+  addr(b, g);
+  check("much growth", "{b.recs[51]!.n} {b.recs[102]!.n} {len(b.recs)}", "9 101 103");
+}
+
+fn c_two_names() {
+  b = bx();
+  add2(b, b);
+  check("two names", "{[for r in b.recs { r.n }]}", "[1,9,2]");
+}
+
+fn c_a_name_and_its_list() {
+  b = bx();
+  add3(b, b.recs);
+  check("a name and its list", "{[for r in b.recs { r.n }]}", "[1,9,2]");
+}
+
+fn c_items_made() {
+  b = bx();
+  g = fn() -> Item { b.recs += [Item { n: 9, t: "in" }]; Item { n: len(b.recs), t: "m" } };
+  addmk(b, g);
+  check("items made", "{[for r in b.recs { r.n }]}", "[1,9,9,2,3]");
+}
+
+fn c_a_text_field() {
+  b = bx();
+  k = fn() -> text { b.recs += [Item { n: 9, t: "in" }]; "l{len(b.recs)}" };
+  addtx(b, k);
+  check("a text field", "{[for r in b.recs { r.t }]:j}", "[\"a\",\"in\",\"l2\"]");
+}
+
+fn c_deeper() {
+  o = Ho { b: bx() };
+  g = fn() -> integer { o.b.recs += [Item { n: 9, t: "in" }]; len(o.b.recs) };
+  addho(o, g);
+  check("deeper", "{[for r in o.b.recs { r.n }]}", "[1,9,2]");
+}
+
+fn c_in_an_element() {
+  o = [bx()];
+  g = fn() -> integer { o[0]!.recs += [Item { n: 9, t: "in" }]; len(o[0]!.recs) };
+  addel(o, g);
+  check("in an element", "{[for r in o[0]!.recs { r.n }]}", "[1,9,2]");
+}
+
+fn c_a_link() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  addloc(b, g);
+  check("a link", "{[for r in b.recs { r.n }]}", "[1,9,2]");
+}
+
+fn c_two_fields() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  addint(b, g);
+  check("two fields", "{[for r in b.recs { "{r.n}{r.t}" }]:j}", "[\"1a\",\"9in\",\"9in\",\"9x3\"]");
+}
+
+fn c_own_list() {
+  k = 0;
+  g = fn() -> integer { k += 1; k };
+  check("own list", "{[for r in addown(g) { r.n }]}", "[1,2,3]");
+}
+
+fn c_a_read_then_a_call() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  mixa(b, g);
+  check("a read, then a call", "{[for r in b.recs { r.n }]}", "[1,9,1,2]");
+}
+
+fn c_a_call_then_a_read() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  mixb(b, g);
+  check("a call, then a read", "{[for r in b.recs { r.n }]}", "[1,9,2,1]");
+}
+
+fn c_a_local_then_a_call() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  mixc(b, g);
+  check("a local, then a call", "{[for r in b.recs { r.n }]}", "[1,9,4,2]");
+}
+
+fn c_a_list_replaced() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  rep(b, g);
+  check("a list replaced", "{[for r in b.recs { r.n }]}", "[2]");
+}
+
+fn c_a_hash_replaced() {
+  b = bx();
+  g = fn() -> integer { b.h += [Hi { n: 90 + len(b.h), t: "in" }]; len(b.h) };
+  reph(b, g);
+  check("a hash replaced", "{[for r in b.h { r.n }]}", "[1]");
+}
+
+fn c_two_in_a_hash() {
+  b = bx();
+  g = fn() -> integer { b.h += [Hi { n: 90 + len(b.h), t: "in" }]; len(b.h) };
+  kbd(b, g);
+  check("two in a hash", "{[for r in b.h { r.n }]}", "[1,52,90,91]");
+}
+
+fn c_a_built_list_in_it() {
+  b = bx();
+  g = fn() -> integer { b.ins += [In { i: Item { n: 9, t: "in" }, v: [9] }]; len(b.ins) };
+  vf(b, g);
+  check("a built list in it", "{[for r in b.ins { "{r.i.n}{r.v}" }]:j}", "[\"9[9]\",\"9[9]\",\"9[9]\",\"1[2,3]\"]");
+}
+
+fn c_a_made_record_in_it() {
+  b = bx();
+  g = fn() -> integer { b.ins += [In { i: Item { n: 9, t: "in" }, v: [9] }]; len(b.ins) };
+  vk(b, g);
+  check("a made record in it", "{[for r in b.ins { "{r.i.n}{r.v}" }]:j}", "[\"9[9]\",\"1[]\"]");
+}
+
+fn c_a_read_before_the_call() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  before(b, g);
+  check("a read before the call", "{[for r in b.recs { "{r.n}{r.t}" }]:j}", "[\"1a\",\"9in\",\"1x2\"]");
+}
+
+fn c_a_read_after_the_call() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  after(b, g);
+  check("a read after the call", "{[for r in b.recs { "{r.n}{r.t}" }]:j}", "[\"1a\",\"9in\",\"2x2\"]");
+}
+
+fn c_a_record_of_its_own_list() {
+  b = bx();
+  b.ins += [In { i: Item { n: 4, t: "o" }, v: [1] }];
+  g = fn() -> integer { b.ins += [In { i: Item { n: 9, t: "in" }, v: [9] }]; len(b.ins) };
+  addself(b, g);
+  check("a record of its own list", "{len(b.ins)}{b.ins[1]!.i.n}{b.ins[1]!.v}{b.ins[2]!.i.n}{b.ins[2]!.v}", "39[9]4[2]");
+}
+
+fn c_a_text_of_its_own_list() {
+  b = bx();
+  g = fn() -> integer { b.recs += [Item { n: 9, t: "in" }]; len(b.recs) };
+  addself2(b, g);
+  check("a text of its own list", "{[for r in b.recs { "{r.n}{r.t}" }]:j}", "[\"1a\",\"9in\",\"2in\"]");
+}
+
+fn main() {
+  c_records();
+  c_texts();
+  c_numbers();
+  c_nested();
+  c_enums();
+  c_lists();
+  c_hash();
+  c_sorted();
+  c_nullable();
+  c_a_list_parameter();
+  c_comprehension();
+  c_a_choice();
+  c_an_update();
+  c_much_growth();
+  c_two_names();
+  c_a_name_and_its_list();
+  c_items_made();
+  c_a_text_field();
+  c_deeper();
+  c_in_an_element();
+  c_a_link();
+  c_two_fields();
+  c_own_list();
+  c_a_read_then_a_call();
+  c_a_call_then_a_read();
+  c_a_local_then_a_call();
+  c_a_list_replaced();
+  c_a_hash_replaced();
+  c_two_in_a_hash();
+  c_a_built_list_in_it();
+  c_a_made_record_in_it();
+  c_a_read_before_the_call();
+  c_a_read_after_the_call();
+  c_a_record_of_its_own_list();
+  c_a_text_of_its_own_list();
+}

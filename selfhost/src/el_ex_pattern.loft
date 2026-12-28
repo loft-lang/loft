@@ -195,7 +195,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   binds: vector<ir::Node> = [];
   head_conds: vector<ir::Node> = [];
   tail_conds: vector<ir::Node> = [];
-  named_t = el_types::with_deps(elm, [src]);
+  named_t = el_types::element_type(e, el_types::with_deps(elm, [src]));
   // The fixed head and tail elements: a name bound, a variant tested and bound.
   slots: vector<integer> = [for x in elems[0..gi] { x }];
   slots += tail;
@@ -740,7 +740,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   head_len = gi;
   head_conds: vector<ir::Node> = [];
   binds: vector<ir::Node> = [];
-  named_t = el_types::with_deps(elm, [src]);
+  named_t = el_types::element_type(e, el_types::with_deps(elm, [src]));
   // In a cursor match the run is a prefix read from the entry position: its head, its start
   // (`_rep_base_N`) and what the arm advances the cursor past are all relative to it.
   cur = vars.cursor;
@@ -1131,10 +1131,19 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   proj_rec = proj != null && (struct_ref(e, proj!.ft) >= 0 || el_convert::struct_enum(proj!.ft));
   proj_vec = proj != null && proj!.ft is TyVector;
   if proj == null {
-    // (A plain struct's element is the slot itself, read through no field; a type variable's
-    // stays bare at its stride marker for monomorph to wrap.)
-    gn = el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]);
-    read = el_ir::v_block([if psd >= 0 && tvs == null { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
+    // (A linked struct element dereferences its record pointer; a plain struct's is the slot
+    // itself; a type variable's stays bare at its stride marker for monomorph to wrap.)
+    elm_d = el_ex_name::elm_def(e, elm);
+    if elm_d < 0 {
+      elm_d = el::source_nr(e, 0, "reference");
+    }
+    elm_k = if elm_d >= 0 { el::def(e, elm_d).known_type } else { el_schema::NO_TYPE };
+    if elm_k != el_schema::NO_TYPE && elm_k < len(e.b.types) && e.b.types[elm_k]!.linked {
+      read = el_ir::v_block([el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: sv }, at])], elm, "Vector Index");
+    } else {
+      gn = el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]);
+      read = el_ir::v_block([if tvs != null || psd >= 0 { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
+    }
   } else {
     fr = field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
     pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));
@@ -1460,7 +1469,9 @@ fn binding_cure(e: el::El, pat: integer, name: text) -> text {
 // `range_pattern` block there (`parse_match_pattern`).
 // `@FR-M-Absent` — is the value a `null` pattern stands for absent?  `x == null`'s own answer
 // for a value of type `tp`, so the two cannot disagree at any position.
-pub fn null_pattern_test(e: el::El, vars: el_vars::Vars, value: ir::Node, tp: ir::TypeT) -> ir::Node {
+pub fn null_pattern_test(e: el::El, vars: el_vars::Vars, value: ir::Node, tp0: ir::TypeT) -> ir::Node {
+  // (An element of a template's `vector<T?>` was read as the `T?` it holds.)
+  tp = el_types::element_type(e, tp0);
   if el_types::is_unknown(el_types::base(tp)) {
     return ir::NdBoolean { b: false };
   }
@@ -1940,7 +1951,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
     // (Under a keyed expectation the block arm's literal is built as the collection, `arm_expect`.)
     bkn = vars.expect_node;
     bkt = vars.expect;
-    if keyed_kind(el_types::base(vars.arm_expect)) || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 {
+    if keyed_kind(el_types::base(vars.arm_expect)) || el_types::base(vars.arm_expect) is TyFunction || el_ex_format::interpolation_target(e, vars.arm_expect) >= 0 {
       el_ex_if::arm_expect(e, vars, body, vars.arm_expect);
     }
     b = el_ex_assign::parse_block(e, vars, body, "match_arm", expected);
@@ -2052,7 +2063,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   c = el_convert::convert_admitting(e, vars, x.code, x.tp, expected);
   if c == null {
     if !e.first_pass {
-      el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got {el_convert::source_type_name(e, x.tp)} on a match arm{el_convert::enum_number_cure(e, x.tp, expected)}");
+      el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got {el_convert::source_type_name(e, x.tp)} on a match arm{el_convert::enum_number_cure(e, x.tp, expected)}{el_convert::present_list_cure(e, x.tp, expected)}");
     }
     return ex(x.code, expected);
   }

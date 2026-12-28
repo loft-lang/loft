@@ -24,8 +24,6 @@ loft_int_of_text_at     reads an integer from text as an i64, which a text may h
 loft_jp_scan_number     a JSON number is read as a double, and an integer in it as an i64
 loft_jv_i64             a JSON integer is an i64
 loft_jv_as_number       a JSON number is a double
-loft_jsv_long           a JSON integer is an i64
-loft_jsv_struct         a record's i64 and f64 fields are written from JSON as they are declared
 loft_pw_walk            a record's i64 and f64 fields are written to JSON as they are declared
 loft_bt_kv_part         compares an index's f64 key
 loft_hk1_radix          sorts a keyed collection's 64-bit digests a byte at a time

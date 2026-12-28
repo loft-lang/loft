@@ -6,6 +6,7 @@
 // `el_ex_closure` (a lambda and the closure record it captures into), `el_ex_tuple` (tuple
 // literals, member reads and copies), `el_ex_name` (a name, a type or a size as a value) and
 // `el_ex_bind` (what a bind to a local lowers to beside the `Set`).
+use el_fitted_functions;
 use el_fn_sources;
 use el_ex_base::*;
 use ir;
@@ -980,7 +981,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       e.nstore_what = prev_what1;
       if tc == null {
         if !e.first_pass {
-          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
+          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
         }
         t = result;
       } else {
@@ -1004,7 +1005,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `@FR-Op-EnumNum` (`validate_convert` at a body's tail): a plain enum is no integer — a
   // `Kind` tail of `-> integer` is refused with the cure, and the body typed as its result.
   if !e.first_pass && context == "return from block" && len(l) > 0 && !(t is TyOptional) && el_convert::plain_enum(el_types::base(t)) && el_types::base(result) is TyInteger {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
     t = result;
   }
   if context == "return from block" && len(l) > 0 && !keep_ref_ret && el_ex_tuple::returned_tuple_misfit(e, vars, t, result, context, stmts[-1] ?? n) {
@@ -1014,13 +1015,13 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     t = result;
   }
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_types::base(t) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(t), el_types::base(result)) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block");
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::present_list_cure(e, t, result)}");
     t = result;
   }
   // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
   // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) && !el_convert::asks_flag(t, result) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
     if result_not_null(e) {
@@ -1071,7 +1072,11 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           t = if (t is TyOptional) || (result is TyOptional) { ir::TyOptional { inner: res_base } } else { res_base };
         } else {
           ctx_lbl = if context == "match_arm" { "a match arm" } else { context };
-          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {ctx_lbl}{el_convert::enum_number_cure(e, t, result)}");
+          at_tok = el_ex_null::node_start(e, stmts[-1] ?? n);
+          // loft#1094: tell two same-named definitions apart on an arm or block mismatch.
+          if !el_ex_call::report_same_named_pair(e, result, t, ctx_lbl, at_tok) {
+            el::diag_error(e, at_tok, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {ctx_lbl}{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
+          }
           t = result;
         }
       }
@@ -1565,7 +1570,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // (A tuple element only: a record tail keeps its element temp bare, as Rust's does —
       // try f39279d66.)
       if el_types::is_unknown(tail_elem) && el_ex_deliver::tail_syntax(e, vars.body) == n {
-        tail_elem = match el_types::base(kres) { TyVector { inner } => if (el_types::base(inner) is TyTuple) || (el_types::base(inner) is TyVector) { inner } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
+        tail_elem = match el_types::base(kres) { TyVector { inner } => if (el_types::base(inner) is TyTuple) || (el_types::base(inner) is TyVector) || el_types::stores_nullable(e, inner) { inner } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
       }
       // `parse_vector`'s `vector_def`: an empty `[]` whose element the position expects registers
       // that element's `vector<…>` and `main_vector<…>` where it stands, on the first pass, as a
@@ -2138,16 +2143,18 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   }
   // (`set_closure_var_of`: a local assigned while a capturing lambda's record is pending holds
   // that record — what a void call through it writes its by-value captures back from.)
-  if op == "=" {
-    fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
-    if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
+  fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
+  if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
+    el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
+    if op == "=" {
       r.code = el_fn_sources::name_arm_closures(e, vars, fsv, r.code);
       el_fn_sources::name_displaced_closure(e, vars, fsv, r.code);
       el_fn_sources::note_bind(e, vars, fsv, r.code);
     }
-  }
-  if op == "=" && vars.closure_made {
-    el_fn_sources::note_closure(vars, match e.p.nodes[target] { SName { name: cbn, member: cbm } => if cbm == "" { el_vars::var(vars, cbn) } else { -1 }, _ => -1 });
+  } else if op == "=" && vars.closure_made {
+    el_fn_sources::note_closure(vars, fsv);
+  } else {
+    vars.closure_made = false;
   }
   if op == "=" && vars.last_closure_w >= 0 {
     av = match e.p.nodes[target] { SName { name: an, member: am } => if am == "" { el_vars::var(vars, an) } else { -1 }, _ => -1 };
@@ -2461,7 +2468,32 @@ fn discharged_field_is_collection(e: el::El, vars: el_vars::Vars, din: integer) 
   }
 }
 
+// `@FR-E-Asgn-Discharge`: `place! op= e` says the value is there — `place!` is read first, as Rust
+// parses it, and its halt runs ahead of the assignment to the place itself.  A plain `=` through a
+// variable's `!` reads nothing.  Null where the target `target` is no such place.
+fn assignment_through_present(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer) -> Ex? {
+  match e.p.nodes[target] {
+    SPostfix { at: bat, op: bop, e: bin } => if bop == "!" && bin != null && (op != "=" || e.p.nodes[bin!] is SName) {
+      if op == "=" { return assignment_inner(e, vars, at, fixed, op, bin!, rhs); }
+      present = el_ex_null::postfix(e, vars, bat, "!", bin!);
+      outer_present = vars.present_place;
+      vars.present_place = bin!;
+      done = assignment_inner(e, vars, at, fixed, op, bin!, rhs);
+      vars.present_place = outer_present;
+      return if e.first_pass { done } else { ex(el_ex_null::halts_before(e, vars, present, done.code), done.tp) };
+    },
+    _ => {}
+  }
+  null
+}
+
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
+  if rhs != null && var_override < 0 {
+    through = assignment_through_present(e, vars, at, fixed, op, target_in, rhs!);
+    if through != null {
+      return through!;
+    }
+  }
   target = target_in;
   via_link = -1;
   v = -1;
@@ -2493,7 +2525,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   el_ex_place_write::guard_const_write(e, vars, at, target, op, rhs);
   // loft#1840 — the program's own append into a collection or a text, recorded on the local
-  // the place is rooted at (`lhs_root_var`) for the `lost-write` lint (`mark_user_appended`).
+  // the place is rooted at (`lhs_root_var`) for the `lost-write` lint (`mark_user_appended`, loft#1837).
   if op == "+=" {
     pl = append_place(e, vars, target);
     // (`data::is_collection`: a `&` link is looked through to a vector only — `is_keyed` reads
@@ -2574,11 +2606,18 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             target = din!;
           } else {
             _ = el_vars::create_unique(vars, "_ncc", count_type(e));
-            dw = el_ex_place::place_assignment(e, vars, op, din!, rhs!);
+            vars.compound_place = ir::NdNull;
+            // (A field of a record reached through a call is bound once, as the plain write below
+            // binds it.)
+            dsub = match e.p.nodes[din!] {
+              SMember { e: dme, call: dmc } => if !e.first_pass && !dmc && dme != null && (el_ex_bind::runs_a_call(e, dme!) || el_ex_bind::unwraps(e, dme!)) { dme! } else { -1 },
+              _ => -1
+            };
+            dw = if dsub >= 0 { el_ex_bind::place_through_discharge(e, vars, op, din!, dsub, rhs!) } else { el_ex_place::place_assignment(e, vars, op, din!, rhs!) };
             if op == "=" || e.first_pass {
               return dw;
             }
-            dseeded = el_ex_bind::discharge_seeded(e, dw.code);
+            dseeded = el_ex_bind::discharge_seeded(e, vars, dw.code);
             if dseeded == null {
               el::refuse(e, "a compound assignment through a `?` discharge of this element");
               return ex(ir::NdNull, ir::TyVoid);
@@ -2822,14 +2861,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         // appended — then stored (each `+=` takes its own `__work_N`).
         // (Minted on the second pass alone: the first pass's work texts are numbered without it,
         // and a text tail's buffer promoted there keeps its name.)
-        if op == "+=" && el_types::base(mt) is TyText && (el_types::base(tx.tp) is TyText || e.first_pass) {
+        if op == "+=" && el_types::base(mt) is TyText {
           if e.first_pass {
             return ex(ir::NdNull, ir::TyVoid);
           }
-          tw = el_vars::work_text(vars);
+          tw = el_vars::work_text_of(vars, mt is TyOptional);
           el_vars::in_use(vars, tvar, true);
           tat = ir::NdVar { n: tw };
-          return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [tat]), el::cl(e, "OpAppendText", [tat, ir::NdTupleGet { var: tvar, idx: tix }]), el::cl(e, "OpAppendText", [tat, tx.code]), ir::NdTuplePut { var: tvar, idx: tix, inner: tat }] }, ir::TyVoid);
+          return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [tat]), el::cl(e, "OpAppendText", [tat, ir::NdTupleGet { var: tvar, idx: tix }])] + el_ex_vector::text_append_ops(e, vars, tw, tx) + [ir::NdTuplePut { var: tvar, idx: tix, inner: tat }] }, ir::TyVoid);
         }
         if op == "=" {
           el_ex_tuple::widen_written_member(e, vars, tvar, tix, tx.tp);
@@ -2940,7 +2979,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   match e.p.nodes[target] {
     SVarAttr { var, attr, arg, tp } => {
       fv = el_vars::var(vars, var);
+      if fv >= 0 {
+        el_vars::in_use(vars, fv, true);
+      }
       if attr == "offset" && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
+        if rhs != null {
+          _ = el_ex_assign::expression(e, vars, rhs!);
+        }
         return ex(ir::NdNull, ir::TyVoid);
       }
       if (op == "=" && attr == "format" || op.ends_with("=") && rhs != null && (attr == "after" || attr == "size")) && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
@@ -3690,6 +3735,20 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   if e.p.nodes[rhs!] is SStructLit {
     el_head_cells::note_assign_struct_lit_pass1(e, vars, v, written, declaring, rhs!);
+    // An ended loop or scalar binding starts from nothing (`build_into = u16::MAX`), so its
+    // literal is built apart before the binding splits.
+    if ended_bind >= 0 && ended_bind == v && (is_scalar(el_types::base(el_vars::tp(vars, v))) || el_vars::was_loop_var(vars, v)) {
+      o0 = expression(e, vars, rhs!);
+      ut = el_types::without_deps(el_types::unrewritten(o0.tp));
+      nv = split_ended_bind(e, vars, v, ut, el_ex_for::statement_end(e, at), true);
+      if !el_vars::change_var_type(e, vars, nv, ut) {
+        el_convert::refuse_retype(e, vars);
+      }
+      if nv >= 0 {
+        el_vars::set_defined(vars, nv);
+      }
+      return ex(if e.first_pass || el_ir::is_null(o0.code) { ir::NdNull } else { el_ir::v_set(nv, o0.code) }, ir::TyVoid);
+    }
     // Built in place in the local (`parse_object`): the statement is the build itself, with
     // no `Set` around it.
     vars.bind_declares = declaring;
@@ -3762,7 +3821,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   outer_expect_node = vars.expect_node;
   outer_expect = ex(ir::NdNull, vars.expect);
   vars.expect_node = rhs!;
-  vars.expect = el_vars::tp(vars, v);
+  vars.expect = el_fitted_functions::assignment_expects(vars, v);
   outer_bind = vars.bind_rhs;
   vars.bind_rhs = op == "=";
   outer_target = vars.assign_target;
@@ -4253,7 +4312,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         if !is_ref {
           if !e.first_pass {
             dt = el_vars::tp(vars, v);
-            el::diag_error(e, -1, "expected {el_convert::source_type_name(e, el_types::base(dt))}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{vars.vars[v].name}`, declared `{el_convert::source_type_name(e, el_types::base(dt))}`{el_convert::enum_number_cure(e, x.tp, dt)}");
+            el::diag_error(e, -1, "expected {el_convert::source_type_name(e, el_types::base(dt))}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{vars.vars[v].name}`, declared `{el_convert::source_type_name(e, el_types::base(dt))}`{el_convert::enum_number_cure(e, x.tp, dt)}{el_convert::present_list_cure(e, el_types::base(x.tp), el_types::base(dt))}");
           }
           x.tp = ir::TyInteger { spec: wide_spec() };
         }
@@ -4421,7 +4480,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
   }
   // `bind_text_link_kind`: a local bound to a text link records its kind — the store kind for
-  // a text field or element, the variable kind for a text local's slot.
+  // (A link to a nullable text, `&text?`, is a text link too, however its type is spelled: loft#3311.)
   // (A link to a nullable text local, `&text?`, is a text link of the variable kind too.)
   if x.tp is TyRefVar && match x.tp { TyRefVar { inner } => el_types::base(inner) is TyText, _ => false } {
     // A copy of a store-kind link (`OpVarRef(t)`) is the store kind too.

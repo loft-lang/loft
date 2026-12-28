@@ -163,6 +163,7 @@ One walk over the control-flow graph `src/ownership_cfg.rs` already builds:
 | **wrong end** | a free of a foreign store, or of a view |
 | **out of scope** | a use of a variable lies outside the variable's scope (`@FR-B-Scope`) |
 | **unwritten free** | a release some path from the function's entry reaches before any write of the variable (`@FR-H-Free`) |
+| **unwritten read** | a read of a local that holds a store, in front of every write of it on every path (`@FR-H-Read`) |
 | **reset read** | a reassignment resets its local before the call that reads it, so the call is handed null and the store the local held has no owner (`@FR-O-Detach`) |
 
 The last kind is not read off a record.  `src/scope_check.rs` walks the closed program's block
@@ -768,6 +769,8 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
 - `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.  `LOFT_NO_PASS_HANDOVER` — a pass fills, or frees, what a kept or returned closure took.
 - `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
+- `LOFT_NO_LET_GO_ENTRY_INIT` — a let-go at the end of a statement reads a lift that no path has written (an unwritten read).
+- `LOFT_NO_MIXED_NAME_BORROW` — a name given a closure built in the frame on one path and a call's on another releases the built one, and its record local releases it again (all of it with `LOFT_NO_KEEP_MOVE`).
 - `LOFT_NO_CAPTOR_LEAVER` — the frame releases a capture that a returned closure holds through another.
 - `LOFT_NO_LOOP_CAPTURE_COPY` — a closure kept from a loop and the frame both release a value from outside the pass.  `LOFT_NO_CAPTURED_LOCAL_COPY` — a captured local's record releases the vector its element came from.  `LOFT_NO_CAPTURED_BIND_COPY` — a captured local's record releases the argument a call answered a place of.  `LOFT_NO_BUILT_RECORD_LEAVES` — an exit releases the closure it returns.
 - `LOFT_NO_CAPTURED_COPY_BACKING` — a captured copy of a container's vector lies in a buffer the record and the frame both free.
@@ -905,6 +908,14 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 - **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
   fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`, `LOFT_RECORDS_NO_DISPLACED_FN`) nor the closure records a tuple answer carries
   (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
+- **Many independent choices in one function are slow to check.**  Each `if` or `match` whose
+  arms leave the frame's temps in different states doubles the heap graphs that follow it, and
+  past a few the set stays at its cap (`CAP`, 256) for the whole walk.  Eight choices between
+  templates inside a loop took 225 s on a dev build, each alone half a second, and
+  `catches_records.py` read the time limit as CRASH.  Counting the merges of `widen` by hash
+  instead of building them gave 175 s: the walk over 256 graphs is the cost, not the merge.
+  Owed: fewer graphs, by letting a temp's state go where nothing reads it any more.  Until then a
+  suite cell gives each kind of place a test function of its own.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-

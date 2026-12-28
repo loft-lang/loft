@@ -200,3 +200,15 @@ another closure captured, or one that holds a closure over a closure, be given a
 **`LOFT_NO_MIXED_CLOSURE_REFUSAL=1`** (`@FR-L-CapName`, BOTH backends) lets a closure capture a name that
 may hold closures of different owners (`kept_closure::Body::unowned`).  Guard
 `L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`.
+
+**`LOFT_NO_MIXED_NAME_BORROW=1`** (`@FR-L-CapOwn`, `@FR-H-FreeTwice`, BOTH backends) leaves the record of
+`f = fn() { k }; if c { f = made(2) }` with its record local, beside `f`, which releases what it holds
+(`scopes::mixed_names`).  Without the switch the record is `f`'s from the build on and borrows what it captured, where
+`f` stays in the frame.  A name that is returned moves its record by `closure_keep::binds_all_move`, which
+`LOFT_NO_KEEP_MOVE=1` withholds: set both to see the defect everywhere.  Guards
+`L-CapOwn/2929x-one-name-for-a-closure-of-the-function-and-one-a-call-made.loft`,
+`H-Drop/2929-the-hook-of-what-a-closure-left-behind-captured-runs-where-the-value-ends.loft`.
+
+**`LOFT_NO_CHOSEN_CAPTURE_REFUSAL=1`** (`@FR-L-CapName`, BOTH backends) lets a choice hand out a closure that
+another closure captured (`kept_closure::Body::chosen_after_capture`).  Guard
+`L-CapName/3274-a-captured-closure-is-no-arm-of-a-choice-refused.loft`.

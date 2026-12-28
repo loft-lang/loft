@@ -1062,6 +1062,9 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
       }
     }
   }
+  // The intervals placed so far, by the eight-byte cell of the frame they lie in: only one that
+  // shares a cell with an offset can overlap it.
+  cells: vector<Cell> = [];
   for x in sorted {
     idx = x#index;
     pos = round_up(start, x.align);
@@ -1069,33 +1072,36 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
     #ends "each round that searches again moves pos to the end of a slot it overlaps, so pos only grows until it clears every placed slot"
     while searching {
       searching = false;
-      for p in sorted[..idx] {
-        p_end = p.slot + p.size;
-        if !(pos < p_end && p.slot < pos + x.size) {
-          continue;
-        }
-        exact = pos == p.slot && x.size == p.size;
-        life = apart || (x.ls <= p.le && p.ls <= x.le);
-        incompatible = p.kind != x.kind || p.size != x.size;
-        straddle = false;
-        for s in ranges_s {
-          e = ranges_e[s#index]!;
-          iv_in = x.ls >= s && x.le < e;
-          iv_out = x.le < s || x.ls >= e;
-          p_in = p.ls >= s && p.le < e;
-          p_out = p.le < s || p.ls >= e;
-          if !((iv_in && p_in) || (iv_out && p_out)) {
-            straddle = true;
-          }
-        }
-        if !exact || life || incompatible || straddle {
-          pos = round_up(p_end, x.align);
-          searching = true;
+      // The first interval placed that forbids the offset, over every cell it takes.
+      first = -1;
+      for c in pos / 8..last_cell(pos, x.size) + 1 {
+        if c >= len(cells) {
           break;
         }
+        for at in cells[c]!.placed {
+          if first >= 0 && at >= first {
+            break;
+          }
+          if forbids(x, sorted[at]!, pos, ranges_s, ranges_e, apart) {
+            first = at;
+            break;
+          }
+        }
+      }
+      if first >= 0 {
+        pos = round_up(sorted[first]!.slot + sorted[first]!.size, x.align);
+        searching = true;
       }
     }
     sorted[idx].slot = pos;
+    top = last_cell(pos, x.size);
+    #decreases top - len(cells)
+    while len(cells) <= top {
+      cells += [Cell { placed: [] }];
+    }
+    for c in pos / 8..top + 1 {
+      cells[c].placed += [idx];
+    }
   }
   for v in f.variables {
     if !v.argument {
@@ -1112,6 +1118,37 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
       }
     }
   }
+}
+
+// The intervals placed in one cell of the frame, in the order they were placed.
+struct Cell { placed: vector<integer> }
+
+// The last cell an interval of `size` bytes at `pos` lies in; one of no bytes lies in its own.
+fn last_cell(pos: integer, size: integer) -> integer {
+  if size == 0 { pos / 8 } else { (pos + size - 1) / 8 }
+}
+
+// May `x` not stand at `pos` for the placed `p`?  They overlap there, and `p`'s slot is not one `x`
+// can take over: another place or size or kind, alive at the same time, or one of the two inside a
+// loop the other reaches out of.
+fn forbids(x: Iv, p: Iv, pos: integer, ranges_s: vector<integer>, ranges_e: vector<integer>, apart: boolean) -> boolean {
+  if !(pos < p.slot + p.size && p.slot < pos + x.size) {
+    return false;
+  }
+  if pos != p.slot || x.size != p.size || apart || (x.ls <= p.le && p.ls <= x.le) || p.kind != x.kind {
+    return true;
+  }
+  for s in ranges_s {
+    e = ranges_e[s#index]!;
+    iv_in = x.ls >= s && x.le < e;
+    iv_out = x.le < s || x.ls >= e;
+    p_in = p.ls >= s && p.le < e;
+    p_out = p.le < s || p.ls >= e;
+    if !((iv_in && p_in) || (iv_out && p_out)) {
+      return true;
+    }
+  }
+  false
 }
 
 // `n` up to the next multiple of `a`.
