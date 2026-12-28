@@ -1224,7 +1224,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       receivers: vector<text> = [];
       for md in e.b.data.definitions {
         if md.source == source && md.pub_visible && md.name.starts_with("t_") && md.name.ends_with("_{name}") && len(md.attributes) > 0 {
-          rtn = el_convert::source_type_name(e, el_types::base(el_types::peel_link(md.attributes[0]!.typedef[0] ?? ir::TyVoid)));
+          rtn = receiver_of(md.name);
+          // (Its spelling in the key, as the program writes it: `integer` whatever its width.)
           if rtn != "" && !receivers.contains(rtn) {
             receivers += [rtn];
           }
@@ -2435,4 +2436,13 @@ fn after_name(e: el::El, vars: el_vars::Vars) -> ir::Position {
     k += 2;
   }
   el::pos_at(e, k + 1)
+}
+
+// The receiver's spelling in a method's key (`t_7integer_abs`: `integer`).
+fn receiver_of(key: text) -> text {
+  i = 2;
+  #decreases key.size() - i
+  while i < key.size() && (key[i] ?? 'x').is_numeric() { i += 1; }
+  n = key[2..i] as integer? ?? 0;
+  key[i..i + n]
 }

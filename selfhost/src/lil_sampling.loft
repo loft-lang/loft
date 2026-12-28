@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// When the profiler takes its next sample (@I76, `lil_profile.loft`; the Rust's `profiler.rs`): at
+// intervals that vary, so that a program which repeats itself is not always met at the same place.
+
+pub const SEED = 0x4f6cdd1d;
+
+// The seed after `x`.
+pub fn next_seed(x: integer) -> integer {
+  a = x ^ ((x << 13) & 0xffffffff);
+  b = a ^ (a >> 17);
+  b ^ ((b << 5) & 0xffffffff)
+}
+
+// The interval `seed` stands for: anywhere in `[mean / 2, 3 * mean / 2)`.
+pub fn interval(seed: integer, mean: integer) -> integer {
+  span = max(mean, 2);
+  max(span / 2 + (seed % span ?? 0), 1)
+}

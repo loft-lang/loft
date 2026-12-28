@@ -9956,7 +9956,8 @@ impl FnWriter<'_> {
             n
         } else if twin.is_plain() {
             name
-        } else if super::native_c(route).is_some() || args.len() > 63 {
+        } else if super::native_c(route).is_some() || (places != 0 && args.len() > 63) {
+            // (Only the places are a mask with a bit for each argument; any other twin takes any number.)
             return Err(format!("a store place handed to a & parameter of {callee}"));
         } else {
             cx.request_twin(twin.clone());

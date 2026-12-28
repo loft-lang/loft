@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — the key command: a key made, a document signed with it, and the signature asked after.  The
+// signature itself is held to RFC 8032 in `integrity_test.loft`.
+//
+// CHANNEL: the exit code and the files.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_syntax/src --lib lib/process/src
+use crt;
+use lil_integrity;
+use lil_keygen;
+use lil_registry_cache;
+use process;
+
+fn test_a_key_signs_and_its_signature_holds() {
+  // (Windows has no file mode that keeps others out: no key is made there.)
+  if crt::windows() { return; }
+  d = "{temp_dir() ?? "."}/loft-keygen-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  assert(lil_keygen::generate("{d}/", ["--hlep"]) == 2 && len(list_dir(d) ?? []) == 0, "a mistyped option makes nothing");
+  assert(lil_keygen::generate("{d}/", []) == 0, "made");
+  private = "{d}/registry-signing-key.bin";
+  public = file("{d}/registry-signing-key.pub").content() ?? "";
+  c: process::Command = "ls -l {process::path(private)}";
+  mode = c.run().stdout;
+  assert(mode.starts_with("-rw-------"), "only its owner reads it: {mode}");
+  secret = [for b in lil_registry_cache::read_or_empty(private) { b as integer }];
+  assert(len(secret) == 32 && len([for b in secret if b == secret[0]! { 1 }]) < 32, "32 bytes of chance");
+  assert(lil_keygen::key_of(public) == lil_integrity::public_key(secret), public);
+  assert(lil_keygen::generate("{d}/", []) == 1 && [for b in lil_registry_cache::read_or_empty(private) { b as integer }] == secret, "never over one that is there");
+
+  doc = "{d}/index.json";
+  _ = file(doc).write("{{}}\n");
+  assert(lil_keygen::run(["sign", "--in", doc, "--key", private, "--out", "{doc}.sig"]) == 0, "signed");
+  asked = ["verify", "--in", doc, "--sig", "{doc}.sig", "--pub"];
+  assert(lil_keygen::run(asked + [public]) == 0, "it holds");
+  assert(lil_keygen::run(["verify", "--in", doc, "--sig", "{doc}.sig", "--pub-file", "{d}/registry-signing-key.pub"]) == 0, "by the file of the key");
+  assert(lil_keygen::run(asked + [public.replace(public[..2], "00")]) == 1, "by another key it does not");
+  assert(lil_keygen::run(asked + ["12"]) == 1, "nor by what is no key");
+  assert(lil_keygen::run(["sign", "--in", doc, "--key", private, "--out", d]) == 1, "not into a directory");
+  assert(lil_keygen::run(["message", "--purpose", "index", "--in", doc, "--out", "{d}/msg"]) == 0, "the message");
+  assert(text_from_bytes(lil_registry_cache::read_or_empty("{d}/msg")) == "loft-registry-index-v1\0{{}}\n", "the purpose, a zero, the document");
+  _ = file(doc).write("[]\n");
+  assert(lil_keygen::run(asked + [public]) == 1, "another document is not what was signed");
+}
+
+fn test_what_is_asked_wrongly_is_said() {
+  assert(lil_keygen::run(["message", "--purpose", "all"]) == 2, "no such purpose");
+  assert(lil_keygen::run(["message", "--in", "a", "--from", "b"]) == 2, "no such option");
+  assert(lil_keygen::run(["sign", "--in", "a"]) == 1, "no key");
+  assert(lil_keygen::run(["forge"]) == 1, "no such command");
+  assert(lil_keygen::run(["generate", "--help"]) == 0 && !exists("registry-signing-key.bin"), "help makes no key");
+}

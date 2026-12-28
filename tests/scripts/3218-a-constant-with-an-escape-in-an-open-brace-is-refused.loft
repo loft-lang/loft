@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3218: an escape inside an unescaped `{` of a file-scope constant is refused as it is in a function.
+// The error left an item that ended where it began, and the pass over the bodies stepped over it for ever.
+//
+// CHANNEL: the error, and that the compiler ends.
+// @falsified-at: 441279c2a — the Rust compiler never ended; the port refused it.
+// @EXPECT_ERROR: Escape '\n' is not allowed inside a {...} format expression
+const N = 7;
+const P = "a{\n N}";
+
+fn main() {
+  println(P);
+}

@@ -1,0 +1,290 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — the site's own pages: the front page, the navigation every page carries, the panel that runs a
+// guide in the browser, and the whole reference on one sheet.
+use doc_page;
+use site_std;
+
+// `file` its name without an extension, `name` what the navigation calls it, `title` its card.
+pub struct Guide { pub file: text, pub name: text, pub title: text, pub source: text }
+
+fn directive(source: text, mark: text) -> text {
+  out = "";
+  for l in doc_page::lines_of(source) { if l.starts_with(mark) { out = l[size(mark)..]; } }
+  out
+}
+
+// The guides of `dir`, the front page's `00-…` among them, by name.
+pub fn guides(dir: text) -> vector<Guide> {
+  names = [for n in list_dir(dir) ?? [] if n.ends_with(".loft") { n }];
+  names.sort();
+  out: vector<Guide> = [];
+  for n in names {
+    source = file("{dir}/{n}").content() ?? "";
+    out += [Guide { file: n[..size(n) - 5], name: directive(source, "// @NAME: "), title: directive(source, "// @TITLE: "), source: source }];
+  }
+  out
+}
+
+pub fn is_front(g: const Guide) -> boolean { g.file.starts_with("00-") }
+
+// ---- Navigation ----------------------------------------------------------------------------------
+
+fn step(page: text, name: text, here: text) -> text {
+  if page == here { "<span class=\"cur\">{name}</span>" } else { "<a href=\"{page}.html\">{name}</a>" }
+}
+
+// The links on the page `here`.
+pub fn navigation(all: const vector<Guide>, sections: const vector<site_std::Section>, here: text) -> text {
+  out = ["<a href=\"index.html\">Home</a>"];
+  for p in [("install", "Install"), ("roadmap", "Roadmap"), ("report", "Report a problem"), ("libraries", "Libraries")] { out += [step(p.0, p.1, here)]; }
+  // (Another site: the link works from a page opened from disk too.)
+  out += ["<a href=\"https://loft-lang.org/blog/\">Blog</a>", "<span class=\"nav-sep\">Language:</span>"];
+  for p in [("00-vs-rust", "vs Rust"), ("00-vs-python", "vs Python"), ("00-performance", "Performance")] { out += [step(p.0, p.1, here)]; }
+  for g in all { if !is_front(g) { out += [step(g.file, g.name, here)]; } }
+  if len(sections) > 0 { out += ["<span class=\"nav-sep\">Library:</span>"]; }
+  for s in sections { out += [step("stdlib-{s.id}", s.name, here)]; }
+  "<div class=\"nav-links\">{out.join(" · ")}</div><div class=\"search-wrap\"><input type=\"search\" id=\"search\" placeholder=\"Search functions, types…\" autocomplete=\"off\"><div id=\"search-results\" class=\"search-results\" hidden></div></div>"
+}
+
+// ---- The front page ------------------------------------------------------------------------------
+
+// The opening words of the front guide, up to its first heading.
+fn intro(source: text) -> text {
+  out = "";
+  para = "";
+  in_list = false;
+  heading = true;
+  for l in doc_page::lines_of(source) + [""] {
+    t = l.trim();
+    if t.starts_with("// @") || (heading && doc_page::is_heading_of_file(t)) { continue; }
+    heading = false;
+    said = if t.starts_with("//") { t[2..].trim() } else { "" };
+    if said.starts_with("## ") || said.starts_with("### ") { break; }
+    item = said.starts_with("- ");
+    if in_list && !item {
+      out += "</ul>\n";
+      in_list = false;
+    }
+    if para != "" && (said == "" || item) {
+      out += "<p>{para}</p>\n";
+      para = "";
+    }
+    if item {
+      out += "{if in_list { "" } else { "<ul>" }}<li>{said[2..]}</li>\n";
+      in_list = true;
+    } else if said != "" {
+      para += if para == "" { said } else { " {said}" };
+    }
+  }
+  if in_list { out += "</ul>\n"; }
+  if para != "" { out += "<p>{para}</p>\n"; }
+  out
+}
+
+fn card(page: text, name: text, about: text) -> text {
+  said = if about == "" { "" } else { "<p>{about}</p>" };
+  "      <a class=\"card\" href=\"{page}.html\"><h2>{name}</h2>{said}</a>\n"
+}
+
+pub fn front(all: const vector<Guide>, sections: const vector<site_std::Section>, version: text) -> text {
+  lang = "";
+  opening = "";
+  tagline = "";
+  for g in all {
+    if !is_front(g) {
+      lang += card(g.file, g.name, g.title);
+    } else if opening == "" {
+      opening = intro(g.source);
+      tagline = g.title;
+    }
+  }
+  lib = "";
+  for s in sections { lib += card("stdlib-{s.id}", s.name, site_std::about(s.id)); }
+  front_text(version, tagline, opening, lang, lib)
+}
+
+// ---- A guide's page ------------------------------------------------------------------------------
+
+// The program as the panel receives it: a line that cites a rule is an empty comment, so every line
+// keeps its number.
+fn runnable(source: text) -> text {
+  out: vector<text> = [];
+  for l in source.split('\n') {
+    out += [if doc_page::is_rule_citation(l) { "{l[..size(l) - size(l.trim_start())]}//" } else { l }];
+  }
+  out.join("\n")
+}
+
+pub fn guide_body(g: const Guide, links: const doc_page::Links) -> text {
+  "{doc_page::guide(g.source, links)}{panel_text(doc_page::escaped(runnable(g.source)))}"
+}
+
+// ---- One sheet -----------------------------------------------------------------------------------
+
+fn contents(all: const vector<Guide>, sections: const vector<site_std::Section>) -> text {
+  out = "<nav class=\"print-toc\">\n<h2>Contents</h2>\n<ul>\n";
+  out += "<li><a href=\"00-vs-rust.html\">vs Rust — Key Differences</a> <span class=\"toc-note\">(online only)</span></li>\n";
+  out += "<li><a href=\"00-vs-python.html\">vs Python — Key Differences</a> <span class=\"toc-note\">(online only)</span></li>\n";
+  out += "<li><a href=\"#00-performance\">Performance</a> — <span class=\"toc-desc\">Benchmark results across interpreter, native, wasm, and Rust</span></li>\n";
+  for g in all {
+    if !is_front(g) { out += "<li><a href=\"#{g.file}\">{doc_page::attribute(g.name)}</a> — <span class=\"toc-desc\">{doc_page::attribute(g.title)}</span></li>\n"; }
+  }
+  out += "<li class=\"toc-section\"><a href=\"#stdlib\">Standard Library</a></li>\n";
+  for s in sections { out += "<li class=\"toc-indent\"><a href=\"#stdlib-{s.id}\">{doc_page::attribute(s.name)}</a></li>\n"; }
+  "{out}</ul>\n</nav>\n"
+}
+
+fn sheet_section(id: text, name: text, body: text) -> text {
+  "<section class=\"print-section\" id=\"{id}\">\n<h1>{name}</h1>\n{body}</section>\n"
+}
+
+// `measured` is the hand-written page on speed.
+pub fn sheet(all: const vector<Guide>, sections: const vector<site_std::Section>, links: const doc_page::Links, measured: text, version: text) -> text {
+  out = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n";
+  out += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Loft Language — Complete Reference</title>\n";
+  out += "<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body class=\"print-page\">\n<header class=\"print-header\">\n";
+  out += "<h1>Loft Language Reference</h1>\n<p class=\"tagline\">Complete language and standard library documentation</p>\n<p class=\"version\">v{version}</p>\n";
+  out += "<p><a href=\"index.html\">&#8592; Back to online documentation</a> &nbsp;|&nbsp; <a href=\"00-vs-rust.html\">vs Rust comparison</a></p>\n</header>\n";
+  out += contents(all, sections);
+  for g in all { if !is_front(g) { out += sheet_section(g.file, doc_page::attribute(g.name), doc_page::guide(g.source, links)); } }
+  from = measured.find("<article>") ?? -1;
+  to = measured.find("</article>") ?? -1;
+  out += sheet_section("00-performance", "Performance", if from >= 0 && to > from { measured[from + 9..to] } else { "" });
+  body = "";
+  for s in sections {
+    body += "<h2 id=\"stdlib-{s.id}\">{doc_page::attribute(s.name)}</h2>\n";
+    for i in s.items {
+      if i.sig != "" {
+        body += site_std::item_html(i.sig, i.doc, links);
+      } else {
+        for p in site_std::plain(i.doc) { body += "<p class=\"section-desc\">{doc_page::attribute(p)}</p>\n"; }
+      }
+    }
+  }
+  "{out}{sheet_section("stdlib", "Standard Library", body)}</body>\n</html>\n"
+}
+
+// ---- Fixed text
+const ABOUT = "Loft is a statically typed language for small browser-playable games: write it, share a link, anyone plays. Four execution modes, records with indexes in the language, and a complete arcade game in one readable file.";
+fn front_text(version: text, tagline: text, intro: text, lang: text, lib: text) -> text {
+  out = "";
+  out += "<!DOCTYPE html>\n";
+  out += "<html lang=\"en\">\n";
+  out += "<head>\n";
+  out += "<meta charset=\"utf-8\">\n";
+  out += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
+  out += "<title>Loft — a programming language for small browser games</title>\n";
+  out += "  <meta name=\"description\" content=\"{ABOUT}\">\n";
+  out += "<link rel=\"canonical\" href=\"https://loft-lang.org/loft/\">\n";
+  out += "<meta property=\"og:title\" content=\"Loft — a programming language for small browser games\">\n";
+  out += "<meta property=\"og:description\" content=\"{ABOUT}\">\n";
+  out += "<meta property=\"og:type\" content=\"website\">\n";
+  out += "<meta property=\"og:url\" content=\"https://loft-lang.org/loft/\">\n";
+  out += "<meta property=\"og:image\" content=\"https://loft-lang.org/loft/images/hero-brick-buster.png\">\n";
+  out += "<meta property=\"og:site_name\" content=\"Loft\">\n";
+  out += "<meta name=\"twitter:card\" content=\"summary_large_image\">\n";
+  out += "<meta name=\"twitter:title\" content=\"Loft — a programming language for small browser games\">\n";
+  out += "<meta name=\"twitter:description\" content=\"{ABOUT}\">\n";
+  out += "<meta name=\"twitter:image\" content=\"https://loft-lang.org/loft/images/hero-brick-buster.png\">\n";
+  out += "  <script type=\"application/ld+json\">\n";
+  out += "{{\"@context\":\"https://schema.org\",\"@graph\":[{{\"@type\":\"WebSite\",\"name\":\"Loft\",\"url\":\"https://loft-lang.org/loft/\",\"description\":\"{ABOUT}\"}},{{\"@type\":\"SoftwareApplication\",\"name\":\"Loft\",\"applicationCategory\":\"DeveloperApplication\",\"operatingSystem\":\"Linux, macOS, Windows, WebAssembly\",\"url\":\"https://loft-lang.org/loft/\",\"downloadUrl\":\"https://loft-lang.org/loft/install.html\",\"softwareVersion\":\"{version}\",\"image\":\"https://loft-lang.org/loft/images/hero-brick-buster.png\",\"description\":\"{ABOUT}\",\"offers\":{{\"@type\":\"Offer\",\"price\":\"0\",\"priceCurrency\":\"USD\"}},\"author\":{{\"@type\":\"Organization\",\"name\":\"loft-lang\",\"url\":\"https://github.com/loft-lang\"}}}}]}}\n";
+  out += "</script>\n";
+  out += "<link rel=\"stylesheet\" href=\"style.css\">\n";
+  out += "</head>\n";
+  out += "<body>\n";
+  out += "<header class=\"index-header\">\n";
+  out += "<div class=\"index-hero\">\n";
+  out += "<h1>Loft</h1>\n";
+  out += "<p class=\"tagline\">Build small games and interactive things — share a link, anyone plays.</p>\n";
+  out += "<p class=\"subtagline\">{tagline}</p>\n";
+  out += "<p class=\"version\">v{version}</p>\n";
+  out += "<div class=\"hero-ctas\">\n";
+  out += "<a class=\"hero-btn hero-btn-primary\" href=\"playground.html\">Try it in the browser</a>\n";
+  out += "<a class=\"hero-btn\" href=\"gallery.html\">See the gallery</a>\n";
+  out += "<a class=\"hero-btn\" href=\"install.html\">Install</a>\n";
+  out += "</div>\n";
+  out += "</div>\n";
+  out += "<div class=\"search-wrap index-search\">\n";
+  out += "<input id=\"search\" type=\"search\" placeholder=\"Search docs…\" autocomplete=\"off\">\n";
+  out += "<div class=\"search-results\" id=\"search-results\" hidden></div>\n";
+  out += "</div>\n";
+  out += "</header>\n";
+  out += "<section class=\"showcase\">\n";
+  out += "<a class=\"showcase-tile showcase-hero\" href=\"brick-buster.html\">\n";
+  out += "<img src=\"images/hero-brick-buster.png\" alt=\"Brick Buster — a complete loft game\" loading=\"lazy\">\n";
+  out += "<div class=\"showcase-caption\">\n";
+  out += "<span class=\"showcase-tag\">Built with loft</span>\n";
+  out += "<h2>Brick Buster</h2>\n";
+  out += "<p>A complete arcade game — hand-designed levels, cel-shaded sprites, heart lives, round ball with a velocity-directional squash, rising balloon bombs, fireball after-images, chiptune music. Written in loft, runs in your browser.</p>\n";
+  out += "</div>\n";
+  out += "</a>\n";
+  out += "<div class=\"showcase-side\">\n";
+  out += "<a class=\"showcase-tile showcase-sub\" href=\"playground.html\">\n";
+  out += "<div class=\"showcase-caption\">\n";
+  out += "<span class=\"showcase-tag\">No install</span>\n";
+  out += "<h3>Live playground</h3>\n";
+  out += "<p>Type a few lines of loft code. Press run. See output. That is the whole tutorial.</p>\n";
+  out += "</div>\n";
+  out += "</a>\n";
+  out += "<a class=\"showcase-tile showcase-sub\" href=\"gallery.html\">\n";
+  out += "<div class=\"showcase-caption\">\n";
+  out += "<span class=\"showcase-tag\">WebGL</span>\n";
+  out += "<h3>Graphics gallery</h3>\n";
+  out += "<p>Demos written in loft, running live in the browser — including Brick Buster, a complete arcade game.</p>\n";
+  out += "</div>\n";
+  out += "</a>\n";
+  out += "</div>\n";
+  out += "</section>\n";
+  out += "<section class=\"intro\">\n";
+  out += intro;
+  out += "</section>\n";
+  out += "<section class=\"topics\">\n";
+  out += "<h2 class=\"topics-heading\">Getting Started</h2>\n";
+  out += "<div class=\"grid\">\n";
+  out += "      <a class=\"card card-featured\" href=\"install.html\"><h2>Install</h2><p>Get loft running and write your first Loft program in minutes.</p></a>\n";
+  out += "      <a class=\"card\" href=\"roadmap.html\"><h2>Roadmap</h2><p>Planned features for version 1.0 and beyond, with syntax previews.</p></a>\n";
+  out += "      <a class=\"card card-featured\" href=\"libraries.html\"><h2>Libraries</h2><p>Every package in the registry — graphics and 3D, an HTTP server and client, cryptography, text engines, geometry. Each written in loft.</p></a>\n";
+  out += "</div>\n";
+  out += "</section>\n";
+  out += "<section class=\"topics\">\n";
+  out += "<h2 class=\"topics-heading\">Language</h2>\n";
+  out += "<div class=\"grid\">\n";
+  out += "      <a class=\"card card-featured\" href=\"00-vs-rust.html\"><h2>vs Rust</h2><p>Key differences for developers coming from Rust.</p></a>\n";
+  out += "<a class=\"card card-featured\" href=\"00-vs-python.html\"><h2>vs Python</h2><p>Key differences for developers coming from Python.</p></a>\n";
+  out += "<a class=\"card card-featured\" href=\"00-performance.html\"><h2>Performance</h2><p>Benchmark results across interpreter, native, wasm, and Rust.</p></a>\n";
+  out += lang;
+  out += "</div>\n";
+  out += "</section>\n";
+  out += "<section class=\"topics\">\n";
+  out += "<h2 class=\"topics-heading\">Standard Library</h2>\n";
+  out += "<div class=\"grid\">\n";
+  out += lib;
+  out += "</div>\n";
+  out += "</section>\n";
+  out += "<script src=\"search-index.js\"></script>\n";
+  out += "<script src=\"search.js\"></script>\n";
+  out += "</body>\n";
+  out += "</html>\n";
+  out
+}
+
+fn panel_text(source: text) -> text {
+  out = "";
+  out += "<section id=\"loft-panel\" class=\"loft-panel\" hidden>\n";
+  out += "<h2>Run it yourself</h2>\n";
+  out += "<p class=\"lp-note\">This page is a loft program. It runs here, in your browser — press Run, then ask it something.</p>\n";
+  out += "<div class=\"lp-bar\"><button id=\"lp-run\" disabled>▶ Run</button><button id=\"lp-step\" disabled>Step</button><button id=\"lp-resume\" disabled>Resume</button><span id=\"lp-status\" class=\"lp-status\">loading…</span></div>\n";
+  out += "<pre id=\"lp-output\" class=\"lp-output\"></pre>\n";
+  out += "<div id=\"lp-frame\" class=\"lp-frame\" hidden></div>\n";
+  out += "<div id=\"lp-callables\" class=\"lp-callables\" hidden></div>\n";
+  out += "<div class=\"lp-prompt\"><span class=\"lp-caret\">&gt;</span><input id=\"lp-input\" type=\"text\" autocomplete=\"off\" spellcheck=\"false\" disabled placeholder=\"an expression — it is evaluated where the program stopped\"></div>\n";
+  out += "<div id=\"lp-log\" class=\"lp-log\"></div>\n";
+  out += "<details class=\"lp-lines\"><summary>Stop on a line</summary><ol id=\"lp-src\" class=\"lp-src\"></ol></details>\n";
+  out += "</section>\n";
+  out += "<pre id=\"lp-source\" hidden>{source}</pre>\n";
+  out += "<style>.loft-panel{{margin:2em 0;padding:1em;border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa}}.loft-panel h2{{margin-top:0}}.lp-note{{color:#57606a;font-size:0.9em;margin:0 0 0.8em}}.lp-bar{{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:0.8em}}.loft-panel button{{background:#2563eb;color:#fff;border:0;border-radius:4px;padding:5px 14px;font-size:0.9em;font-weight:600;cursor:pointer}}.loft-panel button:disabled{{opacity:0.4;cursor:default}}.lp-status{{font-size:0.85em;color:#57606a}}.lp-status.lp-ok{{color:#1a7f37}}.lp-status.lp-err{{color:#cf222e}}.lp-status.lp-info{{color:#57606a}}.lp-output{{background:#fff;border:1px solid #d0d7de;border-radius:4px;padding:8px;min-height:2.2em;max-height:16em;overflow:auto;white-space:pre-wrap;margin:0 0 0.8em}}.lp-frame{{background:#fff;border:1px solid #d0d7de;border-radius:4px;padding:8px;margin-bottom:0.8em}}.lp-frame-head{{font-size:0.85em;color:#57606a;margin-bottom:6px}}.lp-locals{{display:flex;gap:6px;flex-wrap:wrap}}.lp-local,.lp-callable{{background:#eaeef2;border-radius:3px;padding:2px 6px;font-size:0.85em;cursor:pointer}}.lp-local:hover,.lp-callable:hover{{background:#d0d7de}}.lp-callables{{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:0.8em}}.lp-prompt{{display:flex;gap:6px;align-items:center}}.lp-caret{{color:#2563eb;font-weight:700}}.lp-prompt input{{flex:1;padding:6px 8px;border:1px solid #d0d7de;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.9em}}.lp-log{{margin-top:0.6em;display:flex;flex-direction:column;gap:4px;max-height:14em;overflow:auto}}.lp-row{{display:flex;gap:8px;align-items:baseline;font-size:0.9em}}.lp-q{{color:#2563eb;flex:0 0 auto}}.lp-a{{color:#1f2328;word-break:break-word}}.lp-row.lp-warn .lp-a{{color:#9a6700}}.lp-lines{{margin-top:1em}}.lp-lines summary{{cursor:pointer;font-size:0.9em;color:#57606a}}.lp-src{{margin:0.6em 0 0;padding-left:3.5em;background:#fff;border:1px solid #d0d7de;border-radius:4px;max-height:20em;overflow:auto}}.lp-line{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.82em;white-space:pre;cursor:pointer;padding:0 4px}}.lp-line:hover{{background:#eaeef2}}.lp-line.lp-break{{background:#ffebe9;outline:1px solid #cf222e}}@media print{{.loft-panel{{display:none}}}}</style>\n";
+  out += "<script type=\"module\" src=\"loft-panel.js\"></script>\n";
+  out
+}

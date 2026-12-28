@@ -56,6 +56,15 @@ pub fn program_of(b: ir::Bundle, entry: text) -> Program {
   Program { b: b, project: project, version: m.version, floor: m.data_floor, bridge: m.data_bridge }
 }
 
+// What the program whose file is `entry` writes beside a store and asks of one it loads: its release,
+// the oldest it still reads and the last that read older ones (`manifest::release_of`).
+pub fn tell_release(b: ir::Bundle, entry: text) {
+  p = program_of(b, entry);
+  b.version = p.version;
+  b.oldest = p.floor;
+  b.bridge = p.bridge;
+}
+
 // The directory of the project a file is of, its own without one.
 pub fn project_of(entry: text) -> text {
   up = entry.dir();
@@ -329,7 +338,7 @@ fn struct_of(b: const ir::Bundle, a: const ir::Attribute) -> integer {
 fn routines_of(b: const ir::Bundle) -> vector<lil_layout_change::Routine> {
   out: vector<lil_layout_change::Routine> = [];
   for d in b.data.definitions {
-    if d.def_type != DEF_FUNCTION || (d.name != "n_upgrade" && !d.name.starts_with("t_7Release_upgrade")) || len(d.attributes) != 3 { continue; }
+    if d.def_type != DEF_FUNCTION || (d.name != "n_upgrade" && !(d.name.starts_with("f_") && d.name.ends_with("_upgrade"))) || len(d.attributes) != 3 { continue; }
     s = [for a in d.attributes { struct_of(b, a) }];
     if s[0]! < 0 || s[1]! < 0 || s[2]! < 0 || b.data.definitions[s[0]!]!.name != "Release" { continue; }
     out += [lil_layout_change::Routine { item: b.data.definitions[s[2]!]!.name, old: b.data.definitions[s[1]!]!.name }];

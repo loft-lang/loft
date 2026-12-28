@@ -1,0 +1,233 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F49 — the lines typed at a prompt.  At a terminal each is written in an editor of one line, with the
+// earlier ones above it and Tab to complete a word; from a pipe or a file they are read as they come.
+// The prompt goes to the error stream: what a program prints is all that is on the other.
+use crt;
+
+pub const LINE = 0;
+pub const END = 1;
+// Ctrl-C: the line typed so far is given up.
+pub const DROPPED = 2;
+// Tab: the caller finds what the word can be and answers with `offer`.
+pub const COMPLETE = 3;
+
+pub struct Reader {
+  // 0 for input that is not typed at a terminal.
+  columns: integer,
+  pub line: text,
+  // The cursor, as a byte of the line.
+  pub at: integer,
+  pub past: vector<text>,
+  // Which of the past is shown, `len(past)` for the line being typed, which `own` keeps.
+  shown: integer,
+  own: text,
+  fresh: boolean,
+}
+
+const PAST_KEPT = 1000;
+
+pub fn reader() -> Reader {
+  Reader { columns: crt::input_columns(), line: "", at: 0, past: [], shown: 0, own: "", fresh: true }
+}
+
+pub fn typed_at(r: const Reader) -> boolean { r.columns > 0 }
+
+fn piped(r: Reader, prompt: text) -> integer {
+  eprint(prompt);
+  bytes: vector<u8> = [];
+  #ends "each round takes one byte of the input, which a line or its end stops"
+  while true {
+    b = crt::input_byte();
+    if b < 0 && len(bytes) == 0 { return END; }
+    if b < 0 || b == 10 { break; }
+    bytes += [(b & 255) as u8];
+  }
+  r.line = text_from_bytes(bytes);
+  if r.line.ends_with("\r") { r.line = r.line[0..r.line.size() - 1]; }
+  LINE
+}
+
+// ── The editor ──
+
+// Where the character before or after byte `at` of `t` is.
+fn before(t: text, at: integer) -> integer {
+  i = at - 1;
+  #decreases i
+  while i > 0 && t.byte_at(i) >= 128 && t.byte_at(i) < 192 { i -= 1; }
+  max(i, 0)
+}
+
+fn after(t: text, at: integer) -> integer {
+  i = at + 1;
+  #decreases t.size() - i
+  while i < t.size() && t.byte_at(i) >= 128 && t.byte_at(i) < 192 { i += 1; }
+  min(i, t.size())
+}
+
+fn insert(r: Reader, t: text) {
+  r.line = "{r.line[0..r.at]}{t}{r.line[r.at..r.line.size()]}";
+  r.at += t.size();
+}
+
+fn cut(r: Reader, from: integer, to: integer) {
+  r.line = "{r.line[0..from]}{r.line[to..r.line.size()]}";
+  r.at = from;
+}
+
+// The past line `by` further back or forth.
+fn turn_to(r: Reader, by: integer) {
+  to = r.shown + by;
+  if to < 0 || to > len(r.past) { return; }
+  if r.shown == len(r.past) { r.own = r.line; }
+  r.shown = to;
+  r.line = if to == len(r.past) { r.own } else { r.past[to]! };
+  r.at = r.line.size();
+}
+
+// What a key does to the line; `key` is its byte, or `ESC` and the letter that names an arrow and its like.
+pub const UP = 1000;
+pub const DOWN = 1001;
+pub const RIGHT = 1002;
+pub const LEFT = 1003;
+pub const HOME = 1004;
+pub const LAST = 1005;
+pub const DELETE = 1006;
+pub const NOTHING = 1007;
+
+// `LINE`, `END`, `DROPPED` or `COMPLETE` when the key asks for one of them, -1 when the line goes on.
+pub fn press(r: Reader, key: integer) -> integer {
+  if key == 13 || key == 10 { return LINE; }
+  if key == 3 { return DROPPED; }
+  if key == 9 { return COMPLETE; }
+  if key == 4 && r.line == "" { return END; }
+  if key == UP || key == 16 {
+    turn_to(r, -1);
+  } else if key == DOWN || key == 14 {
+    turn_to(r, 1);
+  } else if key == LEFT || key == 2 {
+    r.at = before(r.line, r.at);
+  } else if key == RIGHT || key == 6 {
+    r.at = after(r.line, r.at);
+  } else if key == HOME || key == 1 {
+    r.at = 0;
+  } else if key == LAST || key == 5 {
+    r.at = r.line.size();
+  } else if (key == DELETE || key == 4) && r.at < r.line.size() {
+    cut(r, r.at, after(r.line, r.at));
+  } else if (key == 127 || key == 8) && r.at > 0 {
+    cut(r, before(r.line, r.at), r.at);
+  } else if key == 11 {
+    cut(r, r.at, r.line.size());
+  } else if key == 21 {
+    cut(r, 0, r.at);
+  } else if key == 23 {
+    from = r.at;
+    #decreases from
+    while from > 0 && r.line.byte_at(from - 1) == 32 { from -= 1; }
+    #decreases from
+    while from > 0 && r.line.byte_at(from - 1) != 32 { from -= 1; }
+    cut(r, from, r.at);
+  }
+  -1
+}
+
+// The key pressed: one that writes puts its character in the line itself and is `NOTHING`.
+fn key(r: Reader) -> integer {
+  b = crt::input_byte();
+  if b < 0 { return 4; }
+  if b == 27 {
+    if crt::input_byte() < 0 { return NOTHING; }
+    n = crt::input_byte();
+    if n == 65 { return UP; }
+    if n == 66 { return DOWN; }
+    if n == 67 { return RIGHT; }
+    if n == 68 { return LEFT; }
+    if n == 72 { return HOME; }
+    if n == 70 { return LAST; }
+    code = n;
+    #ends "the bytes of one key's name, which a `~` or a letter ends"
+    while n >= 48 && n <= 59 { n = crt::input_byte(); }
+    return if code == 51 { DELETE } else if code == 49 || code == 55 { HOME } else if code == 52 || code == 56 { LAST } else { NOTHING };
+  }
+  if b < 32 || b == 127 { return b; }
+  bytes: vector<u8> = [(b & 255) as u8];
+  more = if b >= 240 { 3 } else if b >= 224 { 2 } else if b >= 192 { 1 } else { 0 };
+  for _ in 0..more {
+    n = crt::input_byte();
+    if n >= 0 { bytes += [(n & 255) as u8]; }
+  }
+  insert(r, text_from_bytes(bytes));
+  NOTHING
+}
+
+// The line behind its prompt with the cursor in its place; of one longer than the terminal is wide, the
+// part around the cursor.
+fn draw(r: const Reader, prompt: text) {
+  room = max(r.columns - prompt.size() - 1, 8);
+  left = r.line[0..r.at];
+  skip = max(left.len() - room, 0);
+  show = "";
+  for c in r.line {
+    if c#count >= skip && c#count < skip + room { show += "{c}"; }
+  }
+  column = prompt.size() + left.len() - skip;
+  eprint("\r{prompt}{show}\x1b[K\r{if column > 0 { "\x1b[{column}C" } else { "" }}");
+}
+
+// A line below all of the past, `line` typed in it.
+pub fn start(r: Reader, line: text) {
+  r.line = line;
+  r.at = line.size();
+  r.own = "";
+  r.shown = len(r.past);
+}
+
+// Read on until a line is there, or something else is asked for.
+pub fn next(r: Reader, prompt: text) -> integer {
+  if r.fresh {
+    start(r, "");
+    r.fresh = false;
+  }
+  if r.columns == 0 || !crt::input_keys(true) {
+    r.fresh = true;
+    return piped(r, prompt);
+  }
+  what = -1;
+  #ends "each round takes one key; Enter, Ctrl-C, Ctrl-D, Tab and the end of the input stop it"
+  while what < 0 {
+    draw(r, prompt);
+    what = press(r, key(r));
+  }
+  if what != COMPLETE {
+    r.at = r.line.size();
+    draw(r, prompt);
+    eprint("\r\n");
+    _ = crt::input_keys(false);
+    r.fresh = true;
+    if what == LINE && r.line.trim() != "" && r.past[-1] != r.line {
+      r.past += [r.line];
+      if len(r.past) > PAST_KEPT { r.past.remove(0); }
+    }
+  }
+  what
+}
+
+// What the word from byte `from` up to the cursor can be: all they share is written, and where that adds
+// nothing they are listed.
+pub fn offer(r: Reader, from: integer, all: const vector<text>) {
+  if len(all) == 0 { return; }
+  same = all[0]!;
+  for a in all {
+    #decreases same.size()
+    while !a.starts_with(same) { same = same[0..before(same, same.size())]; }
+  }
+  if same.size() > r.at - from {
+    cut(r, from, r.at);
+    insert(r, same);
+  } else if len(all) > 1 {
+    eprint("\r\n{all.join("  ")}\r\n");
+  }
+}

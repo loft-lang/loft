@@ -1579,6 +1579,10 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       if nm == "" && inner is TyVector {
         nm = el_types::type_key_name(e, inner);
       }
+      // (A narrow integer inside has no key spelling of its own: `vector<vector<i32>?>`.)
+      if nm == "" && innermost(inner) is TyInteger {
+        nm = el_types::key_name(e, inner);
+      }
       if nm == "" {
         return -1;
       }
@@ -1643,6 +1647,11 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
     TyIndex { n, keys } => sorted_type(e, "index", n, keys, field),
     _ => -1
   }
+}
+
+// What vectors in vectors hold at last, nullable or not.
+fn innermost(t: ir::TypeT) -> ir::TypeT {
+  match el_types::base(t) { TyVector { inner } => innermost(inner), _ => el_types::base(t) }
 }
 
 fn key_names(names: vector<ir::NameRef>) -> vector<text> {

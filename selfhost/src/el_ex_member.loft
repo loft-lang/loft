@@ -1429,7 +1429,7 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
   }
   most = 1;
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyText) {
+    if d.def_type != el::DT_FUNCTION || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyText) || binds::called_by_name(d) {
       continue;
     }
     // `fnref_visible_params`: neither a hidden parameter nor the closure record.

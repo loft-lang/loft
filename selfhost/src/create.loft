@@ -15,6 +15,7 @@
 
 use ir;
 use el;
+use frontend;
 use crt;
 use state;
 use state_ops;
@@ -149,36 +150,6 @@ fn template(e: el::El, d: integer) -> text? {
     }
   }
   null
-}
-
-// The operators in slot order (`operator_slots`, `@FR-R-OpPriority`).
-pub fn slots(e: el::El) -> vector<integer> {
-  hot: vector<integer> = [];
-  normal: vector<integer> = [];
-  cold: vector<integer> = [];
-  for d in 0..len(e.b.data.definitions) {
-    def = e.b.data.definitions[d]!;
-    if el::is_operator(def) {
-      if def.op_hot {
-        hot += [d];
-      } else if def.op_cold {
-        cold += [d];
-      } else {
-        normal += [d];
-      }
-    }
-  }
-  out: vector<integer> = [];
-  for d in hot {
-    out += [d];
-  }
-  for d in normal {
-    out += [d];
-  }
-  for d in cold {
-    out += [d];
-  }
-  out
 }
 
 // One operator's function: the operands read, the arguments popped, the template, the answer
@@ -750,7 +721,7 @@ pub fn generate(e: el::El, state_src: text) -> text {
   out += "// @no-split: two thirds of this file is ONE function, `run` — the interpreter's hot loop with every\n";
   out += "// operator inlined against locals held in registers; a split puts calls back on that path.\n\n";
   out += "use state;\nuse state_ops;\nuse ops;\nuse crt;\n";
-  order = slots(e);
+  order = frontend::operator_slots(e);
   for d in order {
     def = e.b.data.definitions[d]!;
     if def.rust == "" {
@@ -798,7 +769,7 @@ pub fn generate(e: el::El, state_src: text) -> text {
 // — what the Rust table reads, so the two tables can be compared.
 pub fn reads(e: el::El) -> vector<text> {
   out: vector<text> = [];
-  for d in slots(e) {
+  for d in frontend::operator_slots(e) {
     def = e.b.data.definitions[d]!;
     line = def.name;
     for a in def.attributes {
@@ -822,7 +793,7 @@ pub fn reads(e: el::El) -> vector<text> {
 // The operators' names in slot order.
 pub fn slot_names(e: el::El) -> vector<text> {
   out: vector<text> = [];
-  for d in slots(e) {
+  for d in frontend::operator_slots(e) {
     out += [e.b.data.definitions[d]!.name];
   }
   out
@@ -846,7 +817,7 @@ pub fn generate_names(e: el::El) -> text {
 // a `State` method not ported (marked `(State)`).
 pub fn missing(e: el::El, state_src: text) -> vector<text> {
   out: vector<text> = [];
-  for d in slots(e) {
+  for d in frontend::operator_slots(e) {
     if !carried(e, d, state_src) {
       def = e.b.data.definitions[d]!;
       out += [if def.rust == "" { "{def.name} (State)" } else { def.name }];

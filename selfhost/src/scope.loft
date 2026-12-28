@@ -67,7 +67,7 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
     code = scope_wrapper::rewrite(b, code);
     b.data.definitions[d#index].code = [code];
     iv = intervals(code, d.variables, ops);
-    assign_slots(d.variables, iv, range_aliases(code, d.variables, ops), local_start(d.variables));
+    assign_slots(d.variables, iv, range_aliases(code, d.variables, ops), local_start(d.variables), b.open_world);
     b.data.definitions[d#index].code = [zero_var_size(code)];
   }
   refused
@@ -1006,8 +1006,10 @@ struct Iv { var_nr: integer, ls: integer, le: integer, size: integer, align: int
 // loop the other is wholly inside or outside of.  A range loop's variable takes its index's slot
 // and gets no interval of its own (@FR-R-LoopSlot).  The algorithm is SPEC.md § 2
 // (doc/claude/plans/finished/04-slot-assignment-redesign/).
+// `apart`: no two locals share a slot — in a program a debugger or a prompt holds, where every local
+// stays one a person may ask for or write.
 #long "inherited"
-pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer) {
+pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer, apart: boolean) {
   kept: vector<Alias> = [];
   for a in aliases {
     v = f.variables[a.ix]!;
@@ -1073,7 +1075,7 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
           continue;
         }
         exact = pos == p.slot && x.size == p.size;
-        life = x.ls <= p.le && p.ls <= x.le;
+        life = apart || (x.ls <= p.le && p.ls <= x.le);
         incompatible = p.kind != x.kind || p.size != x.size;
         straddle = false;
         for s in ranges_s {

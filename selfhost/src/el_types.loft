@@ -275,6 +275,51 @@ pub fn same_element_storage(a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
+// What an element of type `t` is for a concatenation, which copies its bytes: "" where that is not known
+// (a type variable, a name not resolved, null).  A variant is its enum's element; a `S?` is the tagged slot
+// it is stored in, which a dense `S` is not.
+fn element_kind(e: el::El, t: ir::TypeT) -> text {
+  match base(t) {
+    TyInteger { spec: _ } => "integer",
+    TyFloat => "float",
+    TySingle => "single",
+    TyBoolean => "boolean",
+    TyCharacter => "character",
+    TyText => "text",
+    TyVector { inner: _ } => "vector",
+    TyTuple { elems: _ } => "tuple",
+    TyFunction { args: _ } => "function",
+    TyEnum { n } => record_kind(e, n),
+    TyReference { n } => record_kind(e, n),
+    _ => ""
+  }
+}
+
+fn record_kind(e: el::El, n: integer) -> text {
+  if n < 0 || is_type_var_placeholder(e, n) { return ""; }
+  d = el::def(e, n);
+  if d.name.starts_with("__tuple<") { return "tuple"; }
+  if d.def_type == el::DT_ENUM_VALUE && d.parent >= 0 { return "record {d.parent}"; }
+  if d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM { "record {n}" } else { "" }
+}
+
+// Whether elements of `a` and of `b` are no elements of one vector, whatever they hold.
+pub fn other_element(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
+  ka = element_kind(e, a);
+  kb = element_kind(e, b);
+  ka != "" && kb != "" && ka != kb
+}
+
+// Whether the two differ in nothing but whether an element may be absent.
+pub fn same_but_absence(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
+  is_equal(e, without_deps(base(a)), without_deps(base(b)))
+}
+
+// How that is told, of vectors spelled `a` and `b`.
+pub fn other_concat(a: text, b: text) -> text {
+  "cannot concatenate `{a}` with `{b}` — a concatenation copies its elements as they are, and these are of two types.  Append element by element instead, which converts each value or refuses it: `for x in <source> {{ <dest> += [x]; }}`"
+}
+
 pub fn mixed_int_concat_how(a: ir::TypeT, b: ir::TypeT) -> text {
   match base(a) {
     TyInteger { spec: sa } => match base(b) {
@@ -957,10 +1002,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       }
       dl: vector<text> = if attach { deps } else { [] };
       // `width32_name` (`@FR-W-Name`): in a file under the 32-bit regime a plain `integer` is an
-      // `i32` and a plain `float` a `single`; `integer limit(…)` names its own range, and the
-      // standard library's own definitions keep their machine width — the runtime computes in
-      // 64 bits, and a 32-bit caller's answer is narrowed where the call returns (@PLN217).
-      if member == "" && !e.default && e.width32_files.contains(e.file) {
+      // `i32` and a plain `float` a `single`; `integer limit(…)` names its own range, and
+      // what the standard library binds to the runtime keeps its machine width (`machine_types`):
+      // the runtime computes in 64 bits, and a 32-bit caller's answer is narrowed where the call
+      // returns (@PLN217).
+      if member == "" && !e.machine_types && e.width32_files.contains(e.file) {
         if name == "integer" && limit == null {
           name = "i32";
         } else if name == "float" {
@@ -2018,7 +2064,7 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
   match t {
     TyTuple { elems } => {
       for m in elems {
-        if tuple_member(m) == "" && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) && !(m is TyVector) && !(m is TyHash) && !(m is TySorted) && !(m is TyIndex) && !(m is TyRadix) && !(m is TyTrie) {
+        if tuple_member(m) == "" && !(m is TyInteger) && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) && !(m is TyVector) && !(m is TyHash) && !(m is TySorted) && !(m is TyIndex) && !(m is TyRadix) && !(m is TyTrie) {
           return false;
         }
       }

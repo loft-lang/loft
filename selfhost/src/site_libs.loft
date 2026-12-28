@@ -1,0 +1,408 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — the library pages of the site, from the registry's index and the packages in the cache: the
+// list, and per package its card, its guide, its public surface and its source.
+use doc_page;
+use lil_release;
+use site_std;
+
+// A package as its pages show it: the release a `loft install` takes.
+pub struct Library {
+  pub name: text,
+  pub about: text,
+  pub homepage: text,
+  pub categories: vector<text>,
+  pub yanked: vector<text>,
+  // "" when no release can be taken; then only the list names it.
+  pub version: text,
+  pub floor: text,
+  pub api_floor: text,
+  pub data_floor: text,
+  pub published: text,
+  pub bytes: integer,
+  pub needs: vector<text>,
+  pub triggers: vector<text>,
+  pub items: vector<site_std::Item>,
+  // Where the registry's cache keeps it.
+  pub dir: text,
+}
+
+// A page to write, without what every page has.
+pub struct Page { pub file: text, pub title: text, pub about: text, pub body: text }
+
+fn esc(t: text) -> text { doc_page::attribute(t) }
+
+fn texts(list: const JsonValue) -> vector<text> {
+  if list.kind() != "JArray" { return []; }
+  [for i in 0..list.len() { list.item(i).as_text() ?? "" }]
+}
+
+fn said(v: const JsonValue, name: text) -> text { v.field(name).as_text() ?? "" }
+
+// Every package of `index` that is not withdrawn whole, by name.
+pub fn libraries(index: const JsonValue, cache: text, running: text) -> vector<Library> {
+  packages = index.field("packages");
+  names = packages.keys();
+  names.sort();
+  rules = lil_release::Rules { running: running, prereleases: false };
+  out: vector<Library> = [];
+  for n in names {
+    pkg = lil_release::package_of(index, n);
+    if pkg == null || len([for r in pkg!.releases if !r.yanked { 1 }]) == 0 { continue; }
+    e = packages.field(n);
+    l = Library { name: n, about: pkg!.description, homepage: said(e, "homepage"), categories: texts(e.field("categories")), yanked: texts(e.field("yanked")) };
+    best = lil_release::newest(pkg!, "*", rules);
+    if best >= 0 {
+      r = pkg!.releases[best]!;
+      v = e.field("versions").field(r.version);
+      l.version = r.version;
+      l.floor = r.floor;
+      l.api_floor = r.compatible_with;
+      l.data_floor = said(v, "data_compatible_with");
+      l.published = said(v, "published");
+      l.bytes = v.field("size").as_long() ?? 0;
+      l.needs = r.dep_names;
+      l.triggers = texts(v.field("triggers"));
+      l.dir = "{cache}/{n}-{r.version}";
+      api = v.field("api");
+      if api.kind() == "JArray" {
+        for i in 0..api.len() { l.items += [site_std::Item { sig: said(api.item(i), "sig"), doc: doc_page::lines_of(said(api.item(i), "doc")) }]; }
+      }
+    }
+    out += [l];
+  }
+  out
+}
+
+// ---- The list ------------------------------------------------------------------------------------
+
+fn category_title(c: text) -> text {
+  match c {
+    "asset-format" => "Asset formats",
+    "cli" => "Command line",
+    "crypto" => "Cryptography",
+    "game" => "Games",
+    "graphics" => "Graphics and 3D",
+    "math" => "Mathematics",
+    "net" => "Networking",
+    "random" => "Randomness",
+    "world" => "World building",
+    "animation" => "Animation",
+    "encoding" => "Encoding",
+    "geometry" => "Geometry",
+    "plugins" => "Plugins",
+    "text" => "Text",
+    "time" => "Time",
+    "other" => "Other",
+    _ => c
+  }
+}
+
+pub fn list(all: const vector<Library>) -> Page {
+  categories: vector<text> = [];
+  for l in all {
+    for c in l.categories { if !categories.contains(c) { categories += [c]; } }
+    if len(l.categories) == 0 && !categories.contains("other") { categories += ["other"]; }
+  }
+  categories.sort();
+  body = "<p>Every library in the loft registry. Each one is written in loft itself, so its source reads like your own code. Install one with <code>loft install &lt;name&gt;</code>, then <code>use &lt;name&gt;;</code> in your program.</p>\n";
+  body += "<p class=\"lib-count\">{len(all)} packages{if len(categories) > 1 { " in {len(categories)} categories" } else { "" }}</p>\n";
+  body += "<p>The same catalogue on the command line: <code>loft api --registry</code>. One library's public surface: <code>loft api &lt;name&gt;</code>.</p>\n";
+  for c in categories {
+    body += "<h2 id=\"{esc(c)}\">{esc(category_title(c))}</h2>\n<table class=\"lib-table\">\n<tr><th>Library</th><th>Version</th><th>What it gives you</th></tr>\n";
+    for l in all {
+      if !l.categories.contains(c) && !(c == "other" && len(l.categories) == 0) { continue; }
+      body += "<tr><td>{link(l.name)}</td><td>{if l.version == "" { "—" } else { esc(l.version) }}</td><td>{esc(l.about)}</td></tr>\n";
+    }
+    body += "</table>\n";
+  }
+  about = "Every library in the loft registry — graphics and 3D, an HTTP server and client, cryptography, text engines and geometry, each written in loft and installed with `loft install`.";
+  Page { file: "libraries", title: "Libraries", about: about, body: body }
+}
+
+fn link(name: text) -> text { "<a href=\"lib-{esc(name)}.html\"><code>{esc(name)}</code></a>" }
+
+// ---- The guide -----------------------------------------------------------------------------------
+
+// Every program below `dir`, by directory.
+fn programs(dir: text) -> vector<text> {
+  found: vector<text> = [];
+  collect(dir, found);
+  // (The separator sorts before every character of a name, so a directory's files stay together.)
+  keys = [for p in found { p.replace("/", "\u{1}") }];
+  keys.sort();
+  [for k in keys { k.replace("\u{1}", "/") }]
+}
+
+fn collect(dir: text, out: vector<text>) {
+  for n in list_dir(dir) ?? [] {
+    if is_dir("{dir}/{n}") {
+      collect("{dir}/{n}", out);
+    } else if n.ends_with(".loft") {
+      out += ["{dir}/{n}"];
+    }
+  }
+}
+
+pub fn guides_of(l: const Library) -> vector<text> { programs("{l.dir}/docs") }
+
+// Is the page of a package that is not in this cache here from a box that had it?
+fn kept(site: text, name: text, page: text) -> boolean { is_file("{site}/lib-{name}-{page}.html") }
+
+fn title_of(source: text) -> text {
+  for l in doc_page::lines_of(source) {
+    t = l.trim_start();
+    if t.starts_with("// @TITLE:") { return t[10..].trim(); }
+  }
+  ""
+}
+
+// Null for a package that ships none.
+pub fn guide(l: const Library, links: const doc_page::Links) -> Page? {
+  files = guides_of(l);
+  if len(files) == 0 { return null; }
+  n = esc(l.name);
+  body = "<p><a href=\"lib-{n}.html\">← {n}</a> · <a href=\"lib-{n}-api.html\">API reference</a> · <a href=\"lib-{n}-src.html\">source</a></p>\n";
+  for f in files {
+    source = file(f).content() ?? "";
+    title = title_of(source);
+    if len(files) > 1 && title != "" { body += "<h2>{esc(title)}</h2>\n"; }
+    body += doc_page::guide(source, links);
+  }
+  about = "Getting started with the loft library {l.name} — a runnable guide that is itself a loft program, so every example in it compiles.";
+  Page { file: "lib-{l.name}-guide", title: "{l.name} guide", about: about, body: body }
+}
+
+// ---- The card ------------------------------------------------------------------------------------
+
+fn row(name: text, value: text) -> text { "<tr><th>{name}</th><td>{value}</td></tr>\n" }
+
+// What a declared floor says, and no more: one equal to the version may be a break or a first release.
+fn promise(kind: text, floor: text, version: text) -> text {
+  if floor == "" { "{kind}: not declared" } else if floor == version { "{kind}: no earlier release is a drop-in" } else { "{kind}: drop-in for {esc(floor)} and later" }
+}
+
+fn links_to(names: const vector<text>, all: const vector<Library>, none: text) -> text {
+  if len(names) == 0 { return none; }
+  known = [for l in all { l.name }];
+  [for n in names { if known.contains(n) { link(n) } else { "<code>{esc(n)}</code>" } }].join(" · ")
+}
+
+fn size_of(bytes: integer) -> text {
+  if bytes >= 1048576 { "{(bytes as float) / 1048576.0:.1} MB" } else { "{(bytes + 1023) / 1024} kB" }
+}
+
+fn trigger(t: text) -> text {
+  at = t.find(":") ?? -1;
+  if at < 0 || at + 1 == size(t) { return "<code>{esc(if at < 0 { t } else { t[..at] })}</code>"; }
+  "<code>{esc(t[at + 1..])}.{esc(t[..at])}()</code>"
+}
+
+fn guide_cell(l: const Library, site: text) -> text {
+  n = esc(l.name);
+  here = is_dir(l.dir);
+  if len(guides_of(l)) > 0 || (!here && kept(site, l.name, "guide")) { return "<a href=\"lib-{n}-guide.html\">getting started with {n}</a>"; }
+  if here { "none yet — the API reference and the source below are what there is" } else { "not known — <code>{n}</code> is not in this build's registry cache" }
+}
+
+// `site` is where the pages go.
+pub fn card(l: const Library, all: const vector<Library>, site: text) -> Page {
+  n = esc(l.name);
+  body = if l.about == "" { "" } else { "<p class=\"lib-lede\">{esc(l.about)}</p>\n" };
+  body += "<pre><code>loft install {n}\n</code></pre>\n<pre><code>use {n};\n</code></pre>\n<table class=\"lib-table lib-card\">\n";
+  body += row("Guide", guide_cell(l, site));
+  body += row("Version", "{esc(l.version)} — published {esc(l.published.split('T')[0] ?? "")}");
+  if len(l.categories) > 0 {
+    body += row("Categories", [for c in l.categories { "<a href=\"libraries.html#{esc(c)}\">{esc(category_title(c))}</a>" }].join(" · "));
+  }
+  body += row("Requires", "loft <code>{esc(l.floor)}</code>");
+  body += row("Compatibility", "{promise("API", l.api_floor, l.version)} · {promise("stored data", l.data_floor, l.version)}");
+  body += row("Download", size_of(l.bytes));
+  body += row("Public API", if len(l.items) == 0 {
+    "<a href=\"lib-{n}-api.html\">not recorded for this version</a> — <code>loft api {n}</code> reads it from the package itself"
+  } else {
+    "<a href=\"lib-{n}-api.html\">{len(l.items)} items, with their documentation</a>"
+  });
+  body += row("Dependencies", links_to(l.needs, all, "none"));
+  body += row("Used by", links_to([for o in all if o.needs.contains(l.name) { o.name }], all, "no other registry package — you would be the first"));
+  if len(l.triggers) > 0 { body += row("Loads itself for", "{[for t in l.triggers { trigger(t) }].join(" · ")} — these resolve with no <code>use</code> line"); }
+  if len(l.yanked) > 0 { body += row("Yanked versions", "{[for y in l.yanked { "<code>{esc(y)}</code>" }].join(", ")} — do not pin these"); }
+  body += row("Source", "<a href=\"lib-{n}-src.html\">read it here</a> — the libraries are written in loft");
+  if l.homepage != "" { body += row("Repository", "<a href=\"{esc(l.homepage)}\">{esc(l.homepage)}</a>"); }
+  body += "</table>\n<p class=\"lib-legend\">A <em>drop-in</em> floor is the oldest release of this package the current one still replaces without a source change. <em>Not declared</em> means exactly that — the package has made no promise, which is the honest state for one published before the compatibility contract existed.</p>\n";
+  body += "<p><a href=\"libraries.html\">← All libraries</a></p>\n";
+  about = if l.about == "" { "The {l.name} library for loft — install it with `loft install {l.name}`." } else { l.about };
+  Page { file: "lib-{l.name}", title: l.name, about: about, body: body }
+}
+
+// ---- The public surface --------------------------------------------------------------------------
+
+fn home_line(l: const Library) -> text { if l.homepage == "" { "" } else { "<p><a href=\"{esc(l.homepage)}\">{esc(l.homepage)}</a></p>\n" } }
+
+pub fn surface(l: const Library, links: const doc_page::Links) -> Page {
+  n = esc(l.name);
+  body = "<p><a href=\"lib-{n}.html\">← {n}</a> · version {esc(l.version)}</p>\n";
+  if len(l.items) == 0 {
+    body += "<p>The registry does not record a public surface for <code>{n}</code> {esc(l.version)}. The field was added after this version was published, and it is filled from source at a package's next release — so this page fills itself in when <code>{n}</code> ships again.</p>\n";
+    body += "<p>Both of these work today:</p>\n<pre><code>loft api {n}\n</code></pre>\n<p>prints the surface with its documentation, read from the package itself; and the source is the other route.</p>\n{home_line(l)}";
+  } else {
+    body += "<p class=\"lib-legend\">{len(l.items)} public items, in source order. Generated from the registry index, which re-derives them from the package source at publish time — so a signature here is the one that version actually ships.</p>\n";
+    for i in l.items { body += site_std::item_html(i.sig, i.doc, links); }
+  }
+  about = "The public API of the loft library {l.name} — every function, struct and enum it exports, with its documentation.";
+  Page { file: "lib-{l.name}-api", title: "{l.name} API", about: about, body: body }
+}
+
+// ---- The source ----------------------------------------------------------------------------------
+
+struct Source { path: text, id: text, lines: vector<text> }
+
+struct Place { id: text, line: integer }
+
+// Where a word stands: a name in code, or the tag of a worked example.
+struct Word { name: text, places: vector<Place> }
+
+struct Words { all: hash<Word[name]> }
+
+fn note(words: Words, name: text, id: text, line: integer) {
+  if words.all[name] == null { words.all += [Word { name: name, places: [] }]; }
+  last = len(words.all[name]!.places) - 1;
+  if last >= 0 && words.all[name]!.places[last]!.id == id && words.all[name]!.places[last]!.line == line { return; }
+  words.all[name]!.places += [Place { id: id, line: line }];
+}
+
+fn sources(l: const Library) -> vector<Source> {
+  out: vector<Source> = [];
+  for part in ["src", "tests"] {
+    for p in programs("{l.dir}/{part}") {
+      path = p[size(l.dir) + 1..];
+      id = "";
+      for c in path { id += if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { "{c}" } else { "-" }; }
+      out += [Source { path: path, id: id, lines: doc_page::lines_of(file(p).content() ?? "") }];
+    }
+  }
+  out
+}
+
+fn is_comment(l: text) -> boolean { l.trim_start().starts_with("//") }
+
+// The first tag of a worked example in a comment, without its `@`.
+fn first_tag(t: text) -> text {
+  parts = t.split('@');
+  for i in 1..len(parts) { if doc_page::is_example_tag("@{parts[i]!}") { return parts[i]![..7]; } }
+  ""
+}
+
+// The names in the code of every file, each line once a name.
+fn names_in(files: const vector<Source>) -> Words {
+  out = Words {};
+  for f in files {
+    for l in f.lines {
+      if is_comment(l) { continue; }
+      word = "";
+      for c in "{l} " {
+        if c == '_' || c.is_alphanumeric() {
+          word += "{c}";
+        } else if word != "" {
+          note(out, word, f.id, l#index + 1);
+          word = "";
+        }
+      }
+    }
+  }
+  out
+}
+
+// Where each worked example is: the comment that carries its tag and does not point at one elsewhere.
+fn examples_in(files: const vector<Source>) -> Words {
+  out = Words {};
+  for f in files {
+    block = "";
+    from = 0;
+    for i in 0..len(f.lines) + 1 {
+      l = f.lines[i] ?? "";
+      if is_comment(l) {
+        if block == "" { from = i + 1; }
+        block += "{l}\n";
+        continue;
+      }
+      tag = if block.contains("Example:") { "" } else { first_tag(block) };
+      if tag != "" { note(out, tag, f.id, from); }
+      block = "";
+    }
+  }
+  out
+}
+
+// The example that the comment above line `at` points at.
+fn cited(lines: const vector<text>, at: integer) -> text {
+  block = "";
+  i = at;
+  #decreases i
+  while i > 0 && is_comment(lines[i - 1]!) {
+    block += "{lines[i - 1]!}\n";
+    i -= 1;
+  }
+  if block.contains("Example:") { first_tag(block) } else { "" }
+}
+
+fn public_kind(line: text) -> text {
+  for kind in ["fn", "struct", "enum", "const", "type"] { if line.starts_with("pub {kind} ") { return kind; } }
+  ""
+}
+
+fn at_line(p: const Place, shown: text) -> text { "<a href=\"#{p.id}-L{p.line}\">{shown}</a>" }
+
+fn item_table(files: const vector<Source>) -> text {
+  words = names_in(files);
+  examples = examples_in(files);
+  rows = "";
+  for f in files {
+    for l in f.lines {
+      t = l.trim_start();
+      kind = public_kind(t);
+      name = "";
+      for c in t[size(kind) + 5..] {
+        if kind == "" || (c != '_' && !c.is_alphanumeric()) { break; }
+        name += "{c}";
+      }
+      if name == "" { continue; }
+      here = Place { id: f.id, line: l#index + 1 };
+      tag = cited(f.lines, l#index);
+      // (A tag that another repository defines, an application's, is named all the same.)
+      example = if tag == "" { "—" } else if examples.all[tag] == null { tag } else { at_line(examples.all[tag]!.places[0]!, tag) };
+      sites = [for p in words.all[name]?.places ?? [] if p.id != here.id || p.line != here.line { at_line(p, "{p.line}") }];
+      shown = [for s in sites if s#index < 6 { s }].join(" ");
+      cell = if len(sites) == 0 { "none in this package" } else if len(sites) > 6 { "{shown} … ({len(sites)} total)" } else { shown };
+      rows += "<tr><td><code>{name}</code> <span class=\"search-kind\">{kind}</span></td><td>{at_line(here, "{here.line}")}</td><td>{example}</td><td>{cell}</td></tr>\n";
+    }
+  }
+  if rows == "" { return ""; }
+  head = "<h2 id=\"items\">Public items</h2>\n<p class=\"lib-legend\">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>\n";
+  "{head}<table class=\"lib-table\">\n<tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>\n{rows}</table>\n"
+}
+
+// Null when the package is not here and its page is: that one is kept.
+pub fn source(l: const Library, links: const doc_page::Links, site: text) -> Page? {
+  files = sources(l);
+  if len(files) == 0 && kept(site, l.name, "src") { return null; }
+  n = esc(l.name);
+  body = "<p><a href=\"lib-{n}.html\">← {n}</a> · <a href=\"lib-{n}-api.html\">API reference</a> · version {esc(l.version)}</p>\n";
+  if len(files) == 0 {
+    body += "<p>The source for <code>{n}</code> {esc(l.version)} is not on this build box, so this page could not be rendered from it. <code>loft install {n}</code> fetches the package, and the repository is the other route.</p>\n{home_line(l)}";
+  } else {
+    total = 0;
+    for f in files { total += len(f.lines); }
+    body += "<p class=\"lib-legend\">{len(files)} file(s), {total} lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>\n{item_table(files)}";
+    for f in files {
+      body += "<h2 id=\"{f.id}\">{esc(f.path)}</h2>\n<pre class=\"src\"><code>";
+      // (The number of a line is a counter of the style sheet.  An empty line at the end is not shown.)
+      last = len(f.lines) - 1;
+      for c in f.lines { if c != "" || c#index < last { body += "<span id=\"{f.id}-L{c#index + 1}\">{doc_page::code([c], links)}</span>\n"; } }
+      body += "</code></pre>\n";
+    }
+  }
+  about = "The loft source of the {l.name} library — every file it ships, highlighted, with each public item linked to its definition, its worked example and its call sites.";
+  Page { file: "lib-{l.name}-src", title: "{l.name} source", about: about, body: body }
+}

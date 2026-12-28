@@ -2697,7 +2697,27 @@ pub fn wrapper_row(e: el::El, r: VecRows) -> integer {
 pub struct VecRows {
   pub main_def: integer,
   pub main_known: integer,
-  pub vec_known: integer
+  pub vec_known: integer,
+  // The element where its rows are not those the store is laid out by: a narrow integer.
+  pub narrow: ir::TypeT = ir::TyVoid
+}
+
+// `t` where its elements have rows of their own, void where they are made by the store's.
+fn narrow_of(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyInteger { spec } => if el_types::int4(spec) || el_types::uint4(spec) || el_types::narrow_width(spec) > 0 { t } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
+// The vector row the elements are made and copied by: a narrow element's own (`vector<i32>`),
+// where the store is laid out as the plain `vector<integer>`; any other's is the store's.
+pub fn made_row(e: el::El, r: VecRows) -> integer {
+  if r.narrow is TyInteger {
+    ct = el_schema::content_type(e, r.narrow);
+    if ct >= 0 { return el_schema::vector_type(e, ct); }
+  }
+  r.vec_known
 }
 
 pub fn has_nullable_vec_elem(t: ir::TypeT) -> boolean {
@@ -2908,6 +2928,11 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
   if vk < 0 && ek != el_schema::NO_TYPE {
     vk = el_schema::vector_type(e, ek);
   }
+  // (The library made under the 32-bit regime names its integers `i32`, so what holds the runtime's own
+  // 64-bit ones may be the first `vector<integer>` there is.)
+  if vk < 0 && !e.first_pass && nm == "integer" {
+    vk = el_schema::vector_type(e, el_schema::content_type(e, t));
+  }
   if md < 0 || vk < 0 || el::def(e, md).known_type == el_schema::NO_TYPE {
     // Laid out by `fill_all` after the first pass.
     if !e.first_pass {
@@ -2915,7 +2940,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     }
     return null;
   }
-  VecRows { main_def: md, main_known: el::def(e, md).known_type, vec_known: vk }
+  VecRows { main_def: md, main_known: el::def(e, md).known_type, vec_known: vk, narrow: narrow_of(t) }
 }
 
 
@@ -3312,9 +3337,13 @@ pub fn i32_spec() -> ir::IntegerSpec {
 }
 
 // `Data::body_width32`: is definition `d`'s body under the 32-bit regime — written in a file
-// under it, outside the standard library?  (An instance keeps its template's position.)
+// under it?  The standard library's are marked where they are read, or in the image they came
+// from.  (An instance keeps its template's position, and its template's answer.)
 pub fn body_width32(e: el::El, d: integer) -> boolean {
   wd = el::def(e, d);
+  if wd.width32 || (wd.instance_of >= 0 && el::def(e, wd.instance_of).width32) {
+    return true;
+  }
   len(e.width32_files) > 0 && wd.source != el::STD_SOURCE && e.width32_files.contains(wd.position.file)
 }
 
@@ -3506,7 +3535,8 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   // `@FR-Op-Def` checks a definition on the second pass.  So such a use is judged on the second
   // pass, which knows every definition (`Parser::call_op_as`).  Either side counts, so one such
   // use hides no other error of the file.
-  if e.first_pass && len([for t in types if programs_own_type(e, t) >= 0 { 1 }]) > 0 {
+  // The standard library compares by conversions it declares further down.
+  if e.first_pass && (e.default || len([for t in types if programs_own_type(e, t) >= 0 { 1 }]) > 0) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // An operand poisoned by a reported error: the error named the cause, and this would name a

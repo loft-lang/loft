@@ -1,0 +1,675 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F56 — live code reload (patch a running program)
+// @I78 — Live-reload dispatch
+
+// Live reload in the interpreter (`LOFT_LIVE_RELOAD=1`, `src/live_reload.rs`): a function that is saved
+// again while its program runs takes the place of the old one at its next call.
+//
+// The program is compiled again from what it was started with, the new body added at the end of its file as
+// a function of its own, so nothing that was there moves and no type gets another number.  The code of what is
+// new is written behind the code that runs, and the old function's place in `starts` is given the new one:
+// an open run (`state::OPEN_CODE`) reads there where a call goes.  A frame that stands in the old body ends
+// in it.
+//
+// What cannot be taken over is said and leaves the program as it was: a body that does not compile, another
+// signature, a generator, a function that is gone.
+
+use el;
+use el_types;
+use ir;
+use crt;
+use state;
+use fill_run;
+use natives;
+use native_table;
+use binds;
+use frame;
+use lil_frame;
+use lil_literal;
+use bgen_image;
+
+const DT_FUNCTION = 1;
+const DT_CONSTANT = 8;
+const DT_DYNAMIC = 2;
+// How often the files are read, in microseconds, and a time that does not come.
+const LOOK_EVERY = 200000;
+const AFTER_ALL = 9000000000000000000;
+
+// A file of the program: what is in it, and the text the program is compiled from.
+struct Watched {
+  path: text,
+  seen: text,
+  made_of: text,
+}
+
+// A function or constant of the program by its name, and the number it runs under.
+struct Known {
+  key: text,
+  nr: integer,
+  // For a function an overload is chosen in (`__sel_`, `__dyn_`): its signature.
+  shape: text,
+}
+
+// What the program is compiled with: the standard library, its file, and where its libraries are.
+pub struct Made {
+  pub std: ir::Bundle,
+  pub path: text,
+  pub libs: vector<text>,
+  pub project: text,
+}
+
+pub struct Host {
+  made: Made,
+  // The program compiled again with other texts for its files, the first being its own; what is wrong with
+  // them goes in the last vector.
+  again: fn(Made, vector<el::Overlay>, &vector<text>) -> ir::Bundle?,
+  files: vector<Watched>,
+  known: hash<Known[key]>,
+  count: integer,
+  // How often a function was taken over, and how many were tried.
+  pub taken: integer,
+  tried: integer,
+  // Whether the files are read at all, and only when that is asked (`LOFT_LIVE_RELOAD=hold`).
+  reads: boolean,
+  held: boolean,
+  // Whether an Apply was asked and has yet to be done; the commands that wait until the program stands
+  // still; and who is told that it does.
+  apply: boolean,
+  later: vector<Command>,
+  told: integer,
+  buf: vector<u8>,
+}
+
+struct Command {
+  who: integer,
+  what: text,
+}
+
+// A function of a source, from its first line to the `}` that stands at the start of a line.
+struct Block {
+  head: text,
+  name: text,
+  body: text,
+  // The line it begins at, from 1.
+  line: integer,
+}
+
+// Whether the program is to run open: `LOFT_LIVE_RELOAD` is there and not `0`.
+pub fn asked() -> boolean {
+  v = env_variable("LOFT_LIVE_RELOAD");
+  v != null && v != "0"
+}
+
+// Whether the program answers the debug channel (`D!:`) of its engine host: `LOFT_DEBUG_CONTROL=1`.
+pub fn controlled() -> boolean { (env_variable("LOFT_DEBUG_CONTROL") ?? "") == "1" }
+
+fn say(what: text) { eprintln("live-reload: {what}"); }
+
+// ── What runs ──
+
+fn key_of(d: const ir::Definition) -> text {
+  if d.def_type == DT_CONSTANT { "{d.source}|{d.name}|{d.code:j}" } else { "{d.source}|{d.name}" }
+}
+
+fn numbered(d: const ir::Definition) -> boolean { d.def_type == DT_FUNCTION || d.def_type == DT_CONSTANT }
+
+fn chooses(name: text) -> boolean { name.contains("__sel_") || name.contains("__dyn_") }
+
+fn know(h: Host, d: const ir::Definition, nr: integer) {
+  h.known += [Known { key: key_of(d), nr: nr, shape: if chooses(d.name) { "{shape(d, false)}{shape(d, true)}" } else { "" } }];
+}
+
+// What a call of `d` pushes and gets: its parameters and result, or the buffers its caller hands it.
+fn shape(d: const ir::Definition, hidden: boolean) -> text {
+  out = "";
+  for a in d.attributes {
+    if a.hidden == hidden {
+      // (A buffer for a text is a buffer for a text, and what an argument borrowed is not its type.)
+      t = el_types::without_deps(a.typedef[0] ?? ir::TyVoid);
+      texted = binds::base(t) is TyRefVar && el_types::base(el_types::peel_link(t)) is TyText;
+      out += "{a.work_buffer && !texted} {t:j};";
+    }
+  }
+  // (A text answer is read before anything else runs, wherever it lies.)
+  if hidden { out } else if binds::base(d.returned[0] ?? ir::TyVoid) is TyText { "{out} {d.returned_ref} text {(d.returned[0] ?? ir::TyVoid) is TyOptional}" } else { "{out} {d.returned_ref} {d.returned:j}" }
+}
+
+// The host of program `b` as it starts, `made` from `src`.
+pub fn watch(b: ir::Bundle, made: Made, src: text, again: fn(Made, vector<el::Overlay>, &vector<text>) -> ir::Bundle?) -> Host {
+  path = made.path;
+  h = Host { made: made, again: again, files: [Watched { path: path, seen: src, made_of: ended(src) }], known: [], count: len(b.data.definitions), taken: 0, tried: 0, reads: asked(), held: (env_variable("LOFT_LIVE_RELOAD") ?? "") == "hold", apply: false, later: [], told: -1, buf: [for _ in 0..256 { 0 as u8 }] };
+  library = library_files(b);
+  for d in b.data.definitions {
+    if numbered(d) { know(h, d, d#index); }
+    if !h.reads { continue; }
+    f = d.position.file;
+    if f == "" || f.starts_with("<") || library.contains(f) || len([for w in h.files if w.path == f { 1 }]) > 0 { continue; }
+    held = file(f).content();
+    if held != null { h.files += [Watched { path: f, seen: held!, made_of: ended(held!) }]; }
+  }
+  more = len(h.files) - 1;
+  if h.reads { say("watching {path}{if more > 0 { " (+{more} module/library files)" } else { "" }}"); }
+  h
+}
+
+// The files of the standard library, which are not watched.
+fn library_files(b: ir::Bundle) -> vector<text> {
+  out: vector<text> = [];
+  for d in b.data.definitions { if d.source == el::STD_SOURCE && !out.contains(d.position.file) { out += [d.position.file]; } }
+  out
+}
+
+fn ended(src: text) -> text { if src.ends_with("\n") { src } else { src + "\n" } }
+
+// `main` of `img` run on `s` to its end as `fill_run::run_main` does, its files read every now and then and
+// the debug channel answered.
+pub fn run(h: Host, b: ir::Bundle, img: ir::RunImage, s: state::State) -> boolean {
+  s.elen = state::OPEN_CODE;
+  s.look_at = next_look(h);
+  crt::live_arm(controlled());
+  look_behind_the_sockets(s);
+  end = len(img.code);
+  s.code_pos = end;
+  s.fn_call(img.main, 0, img.starts[img.main] ?? 0);
+  ctx = fill_run::new_step_ctx(img);
+  #ends "the program reaches its end or stops; one that never does is ended by whoever runs it"
+  while s.code_pos != end && !s.stopped {
+    fill_run::run_on(img, s, end, ctx);
+    if s.code_pos == end || s.stopped { break; }
+    answer(h, b, s);
+    if s.stands_in >= 0 { stand(h, b, img, s, ctx); }
+    if h.apply || (h.reads && !h.held) { read(h, img, s, ctx); }
+    s.look_at = next_look(h);
+  }
+  crt::live_arm(false);
+  s.tell_strict();
+  s.fault == ""
+}
+
+// Serving the sockets hands the run back, so a command that came in is answered at once.
+fn look_behind_the_sockets(s: state::State) {
+  for i in 0..len(s.lights) {
+    if s.lights[i] == natives::N_KERNEL_PUMP || s.lights[i] == natives::N_KERNEL_CLIENT_PUMP { s.lights[i] = -1; }
+  }
+}
+
+// (`hold`, what an editor asks for: a saved edit waits for its Apply.)
+fn next_look(h: const Host) -> integer { if h.reads && !h.held { ticks() + LOOK_EVERY } else { AFTER_ALL } }
+
+// The files read and what changed taken over; whether anything was.
+fn read(h: Host, img: ir::RunImage, s: state::State, ctx: fill_run::StepCtx) -> boolean {
+  h.apply = false;
+  if !h.reads || !look(h, img, s) { return false; }
+  fill_run::extended(ctx, img);
+  true
+}
+
+// ── The debug channel (`src/live_dispatch.rs`, `@C170`) ──
+
+// The commands that came answered; those that ask about the program as it stands wait until it does.
+fn answer(h: Host, b: ir::Bundle, s: state::State) {
+  #ends "every round takes one command off those that wait"
+  while crt::live_waits() {
+    line = crt::live_next(h.buf);
+    if line == null { return; }
+    at = line!.find(" ") ?? 0;
+    who = line![0..at] as integer ?? -1;
+    what = line![at + 1..];
+    if what.starts_with("bp ") {
+      d = function_named(b, what[3..]);
+      if d >= 0 {
+        if !s.stops.contains(d) { s.stops += [d]; }
+        h.told = who;
+        eprintln("loft-debug: breakpoint at {what[3..]}");
+      }
+      crt::live_send(who, "D:{if d >= 0 { "ok" } else { "err" }} {what}");
+    } else if what.starts_with("flip ") {
+      // (Every function runs interpreted, so it is where the flip would bring it.)
+      crt::live_send(who, "D:flip {function_named(b, (what.split(' ')[1]) ?? "") >= 0}");
+    } else if what == "apply" {
+      h.apply = true;
+    } else {
+      h.later += [Command { who: who, what: what }];
+    }
+  }
+}
+
+fn function_named(b: ir::Bundle, name: text) -> integer { fill_run::def_named(b, "n_{name}") }
+
+// The program stands at the entry of a function until the channel lets it go on: its sockets are served, and
+// what its peers send it waits.
+fn stand(h: Host, b: ir::Bundle, img: ir::RunImage, s: state::State, ctx: fill_run::StepCtx) {
+  d = s.stands_in;
+  s.stands_in = -1;
+  name = b.data.definitions[d]!.name[2..];
+  args = arguments(b, s, d);
+  eprintln("loft-debug: paused in {name}");
+  crt::live_send(h.told, "D:hit {name} {[for x in args { "{x.name}={x.val}" }].join("|")}");
+  #ends "whoever stopped the program lets it go on, or ends it"
+  while true {
+    crt::live_pump();
+    answer(h, b, s);
+    todo = [for c in h.later { c }];
+    h.later.clear();
+    on = false;
+    for c in todo {
+      if on {
+        h.later += [c];
+      } else if c.what == "resume" {
+        on = true;
+        crt::live_send(c.who, "D:resumed");
+        eprintln("loft-debug: resumed");
+      } else if c.what == "reload" {
+        took = read(h, img, s, ctx);
+        crt::live_send(c.who, if took { "D:reload applied" } else { "D:reload unchanged" });
+      } else if c.what.starts_with("eval ") {
+        shown = "<unknown>";
+        for x in args { if x.name == c.what[5..] { shown = x.val; } }
+        crt::live_send(c.who, "D:eval {c.what[5..]}={shown}");
+      }
+    }
+    if h.apply { _ = read(h, img, s, ctx); }
+    if on { return; }
+  }
+}
+
+struct Shown {
+  name: text,
+  val: text,
+}
+
+// The arguments the function just entered was called with.
+fn arguments(b: ir::Bundle, s: state::State, d: integer) -> vector<Shown> {
+  out: vector<Shown> = [];
+  at = s.frame_at(s.depth - 1).args_base;
+  for v in b.data.definitions[d]!.variables.variables {
+    if !v.argument { continue; }
+    x = lil_frame::Local { name: v.name, var: v#index, at: at, view: true, linked: v.linked_narrow, argument: true, state: lil_frame::HELD, by: "" };
+    at += frame::stepped(frame::width(v.type_def[0] ?? ir::TyVoid, true));
+    if lil_frame::written(x) { out += [Shown { name: v.name, val: lil_frame::shown(b, s, d, x, lil_literal::glance()) }]; }
+  }
+  out
+}
+
+// ── What is saved ──
+
+fn blocks(src: text) -> vector<Block> {
+  out: vector<Block> = [];
+  lines = src.split('\n');
+  i = 0;
+  #decreases len(lines) - i
+  while i < len(lines) {
+    decl = lines[i]!;
+    if decl.starts_with("pub ") { decl = decl[4..]; }
+    from = i;
+    i += 1;
+    if !decl.starts_with("fn ") { continue; }
+    name = "";
+    for c in decl[3..] {
+      if !(c.is_alphanumeric() || c == '_') { break; }
+      name += "{c}";
+    }
+    #decreases len(lines) - i
+    while i < len(lines) && lines[i - 1]!.trim_end() != "}}" { i += 1; }
+    if name == "" || lines[i - 1]!.trim_end() != "}}" { continue; }
+    out += [Block { head: head_of(decl), name: name, body: [for l in from..i { lines[l]! }].join("\n"), line: from + 1 }];
+  }
+  out
+}
+
+// A declaration's first line without its `{` and with one space between its words.
+fn head_of(decl: text) -> text {
+  at = decl.trim_end();
+  if at.ends_with("{{") { at = at[0..at.size() - 1]; }
+  [for w in at.split(' ') if w.trim() != "" { w.trim() }].join(" ")
+}
+
+fn with_head(all: const vector<Block>, head: text) -> integer {
+  for b in all { if b.head == head { return b#index; } }
+  -1
+}
+
+// The files read again, and what changed in them taken over; whether anything was.
+fn look(h: Host, img: ir::RunImage, s: state::State) -> boolean {
+  any = false;
+  for i in 0..len(h.files) {
+    now = file(h.files[i]!.path).content();
+    if now == null || now! == h.files[i]!.seen { continue; }
+    old = blocks(h.files[i]!.seen);
+    new = blocks(now!);
+    h.files[i]!.seen = now!;
+    // A function that is gone, or has another head, is not taken over in part: the running program
+    // keeps every one of that name (`@FR-Disp-World`, which only grows).
+    kept: vector<text> = [];
+    for o in old {
+      if with_head(new, o.head) >= 0 { continue; }
+      if len([for n in new if n.name == o.name { 1 }]) > 0 {
+        say("'{o.name}' changed its signature; restart to apply");
+      } else {
+        say("'{o.head}' was removed; the running program keeps it — restart to apply");
+      }
+      kept += [o.name];
+    }
+    // (What is new first: a body that changed with it may call it.)
+    for n in new {
+      if !kept.contains(n.name) && with_head(old, n.head) < 0 && add(h, img, s, i, n) { any = true; }
+    }
+    for n in new {
+      at = with_head(old, n.head);
+      if !kept.contains(n.name) && at >= 0 && old[at]!.body != n.body && replace_body(h, img, s, i, n) { any = true; }
+    }
+  }
+  // (A compile leaves the runtime with the types of its own.)
+  s.table_loaded = false;
+  s.load_table();
+  any
+}
+
+// The program with `body` behind the text of file `i`; null when that does not compile, which is told
+// under `name`.
+fn tried(h: Host, i: integer, body: text, name: text) -> ir::Bundle? {
+  wrong: vector<text> = [];
+  texts = [for w in h.files { el::Overlay { path: w.path, text_of: if w#index == i { w.made_of + body + "\n" } else { w.made_of } } }];
+  again = h.again;
+  b = again(h.made, texts, wrong);
+  for w in wrong { say("{name}: {w}"); }
+  if len(wrong) > 0 { null } else { b }
+}
+
+fn lines_of(src: text) -> integer { len(src.split('\n')) }
+
+// The function written at line `line` of `path`, -1 for none.
+fn function_at(b: ir::Bundle, path: text, line: integer) -> integer {
+  for d in b.data.definitions {
+    if d.def_type == DT_FUNCTION && d.position.line == line && d.position.file == path && d.instance_of < 0 && !d.name.contains("__lambda_") { return d#index; }
+  }
+  -1
+}
+
+// The function whose name ends in `name`, written in `path`; -1 for none.
+fn function_called(b: ir::Bundle, path: text, name: text) -> integer {
+  for d in b.data.definitions {
+    if d.def_type == DT_FUNCTION && d.position.file == path && d.name.ends_with("_{name}") { return d#index; }
+  }
+  -1
+}
+
+// The function `temp` with the head of `n` that calls the one written as `<temp>__body`, on that one's last
+// line, taking as many rooms for its text as `was` takes; "" where that cannot be written.
+fn forwarder(was: const ir::Definition, n: Block, temp: text) -> text {
+  if !(binds::base(was.returned[0] ?? ir::TyVoid) is TyText) { return ""; }
+  rooms = len([for a in was.attributes if a.hidden { 1 }]);
+  if rooms < 1 || rooms > 2 { return ""; }
+  at = n.head.find("fn {n.name}") ?? -1;
+  // (A head over more lines than one is not all in `head`.)
+  if at < 0 || !n.head.contains("->") { return ""; }
+  given = [for a in was.attributes if !a.hidden { a.name }].join(", ");
+  more = if rooms == 2 { "if ticks() < 0 {{ return \"{{ticks()}}\"; }} " } else { "" };
+  "fn {temp}{n.head[at + 3 + n.name.size()..]} {{ {more}{temp}__body({given}) }}"
+}
+
+// Function `n` of file `i`, whose body is another one.
+fn replace_body(h: Host, img: ir::RunImage, s: state::State, i: integer, n: Block) -> boolean {
+  h.tried += 1;
+  name = n.name;
+  path = h.files[i]!.path;
+  temp = "__reload_v{h.tried}_{name}";
+  at = n.body.find("fn {name}") ?? 0;
+  body = n.body[0..at] + "fn {temp}" + n.body[at + 3 + name.size()..];
+  // (Where it was first written, or was added since.)
+  was = blocks(h.files[i]!.made_of);
+  known = with_head(was, n.head);
+  line = lines_of(h.files[i]!.made_of);
+  b = tried(h, i, body, name);
+  if b == null {
+    say("'{name}' kept its old body (fix the error and save again)");
+    return false;
+  }
+  old = if known < 0 { -1 } else { function_at(b!, path, was[known]!.line) };
+  new = function_at(b!, path, line);
+  // An answer in text is written in rooms the caller hands over, and how many follows from the body: where
+  // that changed, the calls go to a function with the rooms they know, which calls the new one.
+  if old >= 0 && new >= 0 && shape(b!.data.definitions[old]!, false) == shape(b!.data.definitions[new]!, false) && shape(b!.data.definitions[old]!, true) != shape(b!.data.definitions[new]!, true) {
+    between = forwarder(b!.data.definitions[old]!, n, temp);
+    if between != "" {
+      body = body.replace(temp, "{temp}__body") + between;
+      b = tried(h, i, body, name);
+      if b == null { return false; }
+      old = function_at(b!, path, was[known]!.line);
+      new = function_called(b!, path, temp);
+    }
+  }
+  if old < 0 || new < 0 {
+    say("'{name}' is not a known fn; skipped");
+    return false;
+  }
+  od = b!.data.definitions[old]!;
+  nd = b!.data.definitions[new]!;
+  if binds::base(od.returned[0] ?? ir::TyVoid) is TyIterator {
+    say("'{name}' is a generator; not swappable (restart to apply)");
+    return false;
+  }
+  if shape(od, false) != shape(nd, false) {
+    say("'{name}' changed its signature; restart to apply");
+    return false;
+  }
+  if shape(od, true) != shape(nd, true) {
+    say("'{name}' needs other room of its callers for its answer; restart to apply");
+    return false;
+  }
+  why = take(h, img, s, b!, old, new, "", Placed { path: path, from: line, by: n.line - line, temp: temp, name: name });
+  if why != "" {
+    say("'{name}' {why}; restart to apply");
+    return false;
+  }
+  h.files[i]!.made_of += body + "\n";
+  say("'{name}' v{h.tried} live");
+  true
+}
+
+// Function `n` of file `i`, whose head the file did not have.  One of a new name is called by nothing yet
+// and is there for what is saved next.  One more of a set of overloads is chosen from the next call on.
+fn add(h: Host, img: ir::RunImage, s: state::State, i: integer, n: Block) -> boolean {
+  path = h.files[i]!.path;
+  was = [for b in blocks(h.files[i]!.made_of) if b.name == n.name { b }];
+  line = lines_of(h.files[i]!.made_of);
+  b = tried(h, i, n.body, n.name);
+  if b == null {
+    say("'{n.head}' is refused; the running world is unchanged");
+    return false;
+  }
+  if len(was) > 0 {
+    // (The set in what runs: a second definition of a function that was alone is called by nothing that
+    // chooses.)
+    before = tried(h, i, "", n.name);
+    set = if before == null { -1 } else { set_at(before!, path, was) };
+    if set < 0 {
+      say("'{n.head}' would make '{n.name}' an overload set, which the running program did not start with; restart to apply");
+      return false;
+    }
+    if !by_stub(before!, set) {
+      say("adding '{n.head}' is refused — the set of '{n.name}' holds a function whose calls reach it directly with nothing to rebuild; restart to apply");
+      return false;
+    }
+  }
+  why = take(h, img, s, b!, -1, -1, if len(was) > 0 { n.name } else { "" }, Placed { path: path, from: line, by: n.line - line, temp: "", name: n.name });
+  if why != "" {
+    say("'{n.head}' {why}; restart to apply");
+    return false;
+  }
+  h.files[i]!.made_of += n.body + "\n";
+  if len(was) > 0 { say("'{n.head}' added"); }
+  true
+}
+
+// The set of overloads that the functions `was` of `path` are members of, -1 for none.
+fn set_at(b: ir::Bundle, path: text, was: const vector<Block>) -> integer {
+  d = function_at(b, path, was[0]!.line);
+  for s in b.data.definitions {
+    if s.def_type != DT_DYNAMIC { continue; }
+    for a in s.attributes {
+      match a.typedef[0] { TyRoutine { n } => { if n == d { return s#index; } }, _ => {} }
+    }
+  }
+  -1
+}
+
+// Whether every call of set `s` goes through a function that can be made again (`el_dispatch::stub_admissible`).
+fn by_stub(b: ir::Bundle, s: integer) -> boolean {
+  for a in b.data.definitions[s]!.attributes {
+    match a.typedef[0] {
+      TyRoutine { n } => {
+        d = b.data.definitions[n]!;
+        if d.def_type != DT_FUNCTION { return false; }
+        for p in d.attributes { if !p.hidden && (p.typedef[0] ?? ir::TyVoid) is TyRefVar { return false; } }
+      },
+      _ => {}
+    }
+  }
+  true
+}
+
+// ── Taking it over ──
+
+// Where the added text stands: from line `from` of `path`, `by` lines from where it is in the file, its function
+// under the name `temp`.
+struct Placed {
+  path: text,
+  from: integer,
+  by: integer,
+  temp: text,
+  name: text,
+}
+
+// What `b` has that the running program has not, written behind its code; and the calls of `old` going to
+// `new`, or those that choose an overload of `set` choosing as `b` does.  Why not, "" when it is done.
+fn take(h: Host, img: ir::RunImage, s: state::State, b: ir::Bundle, old: integer, new: integer, set: text, p: Placed) -> text {
+  if len(b.types) < len(img.types) { return "needs the types of the running program in another place"; }
+  for t in img.types {
+    if b.types[t#index]!.name != t.name || b.types[t#index]!.size != t.size { return "needs the types of the running program in another place"; }
+  }
+  numbers: vector<integer> = [];
+  fresh: vector<integer> = [];
+  again: vector<integer> = [];
+  // What a call decided by its types reached that is decided by variant now: the number it goes by, and the
+  // function that decides (a pair each).
+  instead: vector<integer> = [];
+  next = h.count;
+  for d in b.data.definitions {
+    nr = d#index;
+    if numbered(d) {
+      k = h.known[key_of(d)];
+      if k == null {
+        nr = next;
+        next += 1;
+        fresh += [d#index];
+        if set != "" && d.name.starts_with("n_{set}__dyn_") {
+          was = h.known["{d.source}|{d.name.replace("__dyn_", "__sel_")}"];
+          if was != null {
+            if was!.shape != "{shape(d, false)}{shape(d, true)}" { return "changes what a call of '{set}' gives"; }
+            instead += [was!.nr, d#index];
+          }
+        }
+      } else {
+        nr = k!.nr;
+        if set != "" && (d.name.starts_with("n_{set}__sel_") || d.name.starts_with("n_{set}__dyn_")) {
+          if k!.shape != "{shape(d, false)}{shape(d, true)}" { return "changes what a call of '{set}' gives"; }
+          again += [d#index];
+        }
+      }
+    }
+    numbers += [nr];
+  }
+  nats = [for n in img.natives { n }];
+  for n in native_table::of(b) { if !nats.contains(n) { nats += [n]; } }
+  starts: vector<u32> = [for d in 0..len(numbers) + 1 { (img.starts[numbers[d] ?? 0] ?? 0) as u32 }];
+  for d in fresh { starts[d] = 0; }
+  texts: vector<u8> = [];
+  for c in img.consts { if c.def < 0 { texts = [for x in c.bytes { x }]; } }
+  // (The run ends where its code did, so nothing may stand there.)
+  from = len(img.code) + 8;
+  st = bgen_image::stream_behind(b, nats, fresh + again, numbers, from, starts, texts);
+  if st.why != "" { return "is not carried by the bytecode writer in loft: {st.why}"; }
+  img2 = ir::empty_run_image();
+  bgen_image::install(b, img2, nats, st);
+  // A call through a function value leaves room for the widest answer of its shape: another width is
+  // another call.
+  for f in img2.fnrefs {
+    if fresh.contains(f.def) { continue; }
+    for g in img.fnrefs { if g.def == numbers[f.def] && g.drop != f.drop { return "changes the room of calls through function values"; } }
+  }
+
+  for _ in 0..8 { img.code += [0]; }
+  img.code += st.code;
+  #decreases next + 1 - len(img.starts)
+  while len(img.starts) < next + 1 { img.starts += [0]; }
+  #decreases next - len(img.names)
+  while len(img.names) < next { img.names += [""]; }
+  #decreases next - len(img.def_files)
+  while len(img.def_files) < next { img.def_files += [0]; }
+  for d in fresh {
+    nr = numbers[d]!;
+    img.starts[nr] = st.starts[d] ?? 0;
+    shown = img2.names[d] ?? "";
+    img.names[nr] = if p.temp == "" { shown } else { shown.replace("{p.temp}__body", p.name).replace(p.temp, p.name) };
+    img.def_files[nr] = file_nr(img, img2.files[(img2.def_files[d] ?? 0) as integer] ?? "") as u32;
+    know(h, b.data.definitions[d]!, nr);
+  }
+  for d in again { img.starts[numbers[d]!] = st.starts[d] ?? 0; }
+  for k in 0..len(instead) / 2 { img.starts[instead[2 * k]!] = st.starts[instead[2 * k + 1]!] ?? 0; }
+  if old >= 0 { img.starts[numbers[old]!] = st.starts[new] ?? 0; }
+  h.count = next;
+  add_lines(img, st, b, fresh, p);
+  img.natives = nats;
+  img.cnatives = img2.cnatives;
+  for n in len(img.shared)..len(nats) {
+    nr = img2.shared[n] ?? -1;
+    img.shared += [if nr < 0 { nr } else { numbers[nr] ?? -1 }];
+  }
+  img.types = img2.types;
+  img.sidecars = img2.sidecars;
+  for f in img2.fnrefs { if fresh.contains(f.def) { img.fnrefs += [ir::RunFnRef { def: numbers[f.def]!, cascade: if f.cascade < 0 { -1 } else { numbers[f.cascade]! }, ..f }]; } }
+  for g in img2.gens { if fresh.contains(g.def) { img.gens += [ir::RunGen { def: numbers[g.def]!, ..g }]; } }
+  for w in img2.workers {
+    nr = numbers[w.def]!;
+    if len([for x in img.workers if x.def == nr { 1 }]) == 0 { img.workers += [ir::RunWorker { def: nr, ..w }]; }
+  }
+  for k in 0..len(img2.store_insts) / 3 {
+    if fresh.contains(img2.store_insts[k * 3 + 2]!) {
+      img.store_insts += [numbers[img2.store_insts[k * 3]!]!, img2.store_insts[k * 3 + 1]!, numbers[img2.store_insts[k * 3 + 2]!]!];
+    }
+  }
+  had = len(img.consts);
+  for c in img2.consts {
+    if c.def < 0 || fresh.contains(c.def) { img.consts += [ir::RunConst { def: if c.def < 0 { -1 } else { numbers[c.def]! }, ..c }]; }
+  }
+  s.extended(img, had);
+  h.taken += 1;
+  ""
+}
+
+fn file_nr(img: ir::RunImage, f: text) -> integer {
+  for x in img.files { if x == f { return x#index; } }
+  img.files += [f];
+  len(img.files) - 1
+}
+
+// The lines of what was written, in the added text those of the file it is in.
+fn add_lines(img: ir::RunImage, st: bgen_image::Stream, b: ir::Bundle, fresh: vector<integer>, p: Placed) {
+  k = 0;
+  #decreases len(st.lines) - k
+  while k + 1 < len(st.lines) {
+    pos = (st.lines[k] ?? 0) as integer;
+    line = (st.lines[k + 1] ?? 0) as integer;
+    // The function it is of: the last that starts at or before it.
+    of = -1;
+    for d in fresh {
+      at = (st.starts[d] ?? 0) as integer;
+      if at > 0 && at <= pos && (of < 0 || at > (st.starts[of] ?? 0) as integer) { of = d; }
+    }
+    if of >= 0 && line >= p.from && b.data.definitions[of]!.position.file == p.path { line = max(line + p.by, 1); }
+    img.lines += [pos as u32, line as u32];
+    k += 2;
+  }
+}

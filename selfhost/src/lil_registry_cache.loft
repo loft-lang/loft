@@ -116,6 +116,8 @@ fn scratch_name(path: text) -> text {
 
 // Put `bytes` at `path` in one step: a reader meets the whole old file or the whole new one.
 pub fn replace_file(path: text, bytes: const vector<u8>) -> boolean {
+  // (A move onto a directory puts the file in it, and says it went well.)
+  if is_dir(path) { return false; }
   tmp = scratch_name(path);
   if !write_bytes(tmp, bytes) {
     return false;

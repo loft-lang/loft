@@ -892,6 +892,11 @@ LOFT_STATE int (*loft_fault_logger)(loft_cx *cx, int sev, const char *label, con
 #ifndef LOFT_LOGS_FAULTS
 #define LOFT_LOGS_FAULTS(cx) (!(cx)->in_test)
 #endif
+/* Is a fault that stops the program told here, on stderr?  An interpreter that tells the ones of the
+ * program it runs, with the place each has in it, answers no. */
+#ifndef LOFT_SAYS_FAULT
+#define LOFT_SAYS_FAULT(cx) 1
+#endif
 
 static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str file, int64_t line) {
     if (test == 1) return;
@@ -901,9 +906,11 @@ static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str fi
         return;
     loft_halt_claim(cx);
     fflush(stdout);
-    fputs("error: assertion failed: ", stderr);
-    loft_fput(cx, message, stderr);
-    fputc('\n', stderr);
+    if (LOFT_SAYS_FAULT(cx)) {
+        fputs("error: assertion failed: ", stderr);
+        loft_fput(cx, message, stderr);
+        fputc('\n', stderr);
+    }
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, "assertion failed: ", 18);
@@ -952,9 +959,7 @@ static int loft_locked_write_on(loft_cx *cx, uint8_t kind) {
     if (LOFT_LOGS_FAULTS(cx) && loft_locked_logger && loft_locked_logger(cx, msg)) return 1;
     loft_halt_claim(cx);
     fflush(stdout);
-    fputs("error: ", stderr);
-    fputs(msg, stderr);
-    fputc('\n', stderr);
+    if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", msg);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, msg, strlen(msg));
     if (cx->in_test) { LOFT_RELEASE_HELD(0); LOFT_LONGJMP(cx->test_jmp); }
@@ -979,9 +984,7 @@ static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line) {
         loft_fault_logger(cx, 3, "stack_overflow", "", loft_lit(cx, msg, (size_t) n), loft_lit(cx, file, strlen(file)), line);
     loft_halt_claim(cx);
     fflush(stdout);
-    fputs("error: ", stderr);
-    fwrite(msg, 1, (size_t) n, stderr);
-    fputc('\n', stderr);
+    if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %.*s\n", n, msg);
     if (!cx->in_test) {
         loft_fault_where(cx, loft_lit(cx, file, strlen(file)), line);
         /* What to write instead (`runtime_error::STACK_OVERFLOW_HELP`, the interpreter's line). */
@@ -1167,9 +1170,11 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
         return;
     loft_halt_claim(cx);
     fflush(stdout);
-    fputs("error: panic: ", stderr);
-    loft_fput(cx, message, stderr);
-    fputc('\n', stderr);
+    if (LOFT_SAYS_FAULT(cx)) {
+        fputs("error: panic: ", stderr);
+        loft_fput(cx, message, stderr);
+        fputc('\n', stderr);
+    }
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, "panic: ", 7);
@@ -1191,7 +1196,7 @@ static void loft_exit(loft_cx *cx, int64_t code) {
         char m[48];
         sprintf(m, "exit(%lld)", (long long) code);
         fflush(stdout);
-        fprintf(stderr, "error: %s\n", m);
+        if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", m);
         cx->fail_msg.len = 0;
         loft_push(cx, &cx->fail_msg, m, strlen(m));
         LOFT_RELEASE_HELD(0);
@@ -2003,6 +2008,9 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
 #ifdef LOFT_LEAK_SITES
     loft_note_site(cx, nr);
 #endif
+#ifdef LOFT_STORE_MADE
+    LOFT_STORE_MADE(nr);
+#endif
     if (!s->buf) {
         loft_heap_moved(cx, s, 0, 100);
         s->size = 100;
@@ -2454,7 +2462,7 @@ static void loft_drop_enter(loft_cx *cx, loft_ref r, uint16_t tp) {
              "#%u — a defect in the loft compiler (please report it)",
              (unsigned) r.rec, (unsigned) r.store_nr);
     fflush(stdout);
-    fprintf(stderr, "error: %s\n", m);
+    if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", m);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, m, strlen(m));
     if (cx->in_test) { LOFT_RELEASE_HELD(0); LOFT_LONGJMP(cx->test_jmp); }
@@ -2478,7 +2486,7 @@ static void loft_refree_fail(loft_cx *cx, uint32_t nr) {
         loft_fault_logger(cx, 3, "store_freed_twice", "", loft_lit(cx, m, strlen(m)), loft_lit(cx, "", 0), 0))
         return;
     fflush(stdout);
-    fprintf(stderr, "error: %s\n", m);
+    if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", m);
     cx->fail_msg.len = 0;
     loft_push(cx, &cx->fail_msg, m, strlen(m));
     if (cx->in_test) { LOFT_RELEASE_HELD(0); LOFT_LONGJMP(cx->test_jmp); }

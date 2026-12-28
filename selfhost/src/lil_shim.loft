@@ -9,6 +9,7 @@
 // another file and never the old one again.
 
 use ir;
+use component_rows;
 use lil_manifest;
 use crt;
 use process;
@@ -50,7 +51,7 @@ pub fn compiler() -> text {
 }
 
 // What compiler `cc` says it is: the same name is another compiler once it was upgraded.
-fn identity(cc: text) -> text {
+pub fn identity(cc: text) -> text {
   said = command(cc, [if is_msvc(cc) { "/?" } else { "--version" }]).run(timeout: 5000);
   "{said.stdout}{said.stderr}"
 }
@@ -181,6 +182,9 @@ fn of_dependency(name: text, all: vector<text>) -> text {
   ""
 }
 
+// Where the header of the loft-ffi ABI lies, beside the runtime's own.
+pub fn abi_dir(runtime_dir: text) -> text { "{runtime_dir}/../../loft-ffi/include" }
+
 // Every header `sources` reach through a quoted include, each file once: beside the file that names
 // it, else a dependency's, else one of the runtime's.  A name found nowhere is the compiler's to say.
 pub fn headers(sources: vector<text>, all: vector<text>, runtime_dir: text) -> vector<Included> {
@@ -203,6 +207,7 @@ pub fn headers(sources: vector<text>, all: vector<text>, runtime_dir: text) -> v
           from = name[..name.find("/") ?? 0];
         } else {
           found = "{runtime_dir}/{name}";
+          if !exists(found) { found = "{abi_dir(runtime_dir)}/{name}"; }
         }
       }
       if exists(found) && !seen.contains(found) {
@@ -305,7 +310,7 @@ pub fn host() -> text {
 }
 
 // The file name of a shared library on this host.
-fn library_file(stem: text) -> text {
+pub fn library_file(stem: text) -> text {
   if crt::windows() { "{stem}.dll" } else if mac() { "lib{stem}.dylib" } else { "lib{stem}.so" }
 }
 
@@ -349,7 +354,7 @@ pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_
   }
   _ = stage(at, sources, all, runtime_dir);
   // (@C158: the flags are fixed, a package declares none.)
-  args = ["-O2", "-fPIC", "-shared", "-I{at}", "-I{runtime_dir}"];
+  args = ["-O2", "-fPIC", "-shared", "-I{at}", "-I{runtime_dir}", "-I{abi_dir(runtime_dir)}"];
   if (env_variable("LOFT_WIDTH") ?? "") == "32" {
     args += ["-DLOFT_WIDTH32"];
   }
@@ -404,7 +409,8 @@ pub fn host_spellings(name: text) -> vector<text> {
   spellings(name, if name.contains(".so") { host() } else { "" })
 }
 
-// The directory of the runtime's C headers: the one said, else the one of the tree this loft runs from.
+// The directory of the runtime's C headers: the one said, else the one of the tree this loft runs from
+// or of the prefix it is installed in.
 pub fn runtime_dir() -> text {
   said = env_variable("LOFT_RUNTIME_DIR") ?? "";
   if said != "" {
@@ -416,8 +422,10 @@ pub fn runtime_dir() -> text {
       if at == "" || at == "/" {
         break;
       }
-      if exists("{at}/src/c/loft_rt.h") {
-        return "{at}/src/c";
+      for root in ["{at}/share/loft", at] {
+        if exists("{root}/src/c/loft_rt.h") {
+          return "{root}/src/c";
+        }
       }
       at = at.dir();
     }
@@ -454,6 +462,9 @@ pub fn load(b: ir::Bundle) -> text {
     all += lines(c.shim);
   }
   for c in b.c_libraries {
+    if component_rows::is_row(c) {
+      continue;
+    }
     syms = symbols(b, c.pkg_dir);
     if c.shim != "" {
       why = "";

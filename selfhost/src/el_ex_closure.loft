@@ -738,6 +738,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.context = ctx;
       e.type_vars = tvs;
       d = if key == "" { -1 } else { el::made_nr(e, key) };
+      if e.telling && !e.first_pass { e.told_lambdas += [el::ReadLambda { at: at, def_nr: d }]; }
       if e.first_pass && d >= 0 && in_generic {
         e.b.data.definitions[d].def_type = el::DT_GENERIC;
         e.b.data.definitions[d].bounds = el::def(e, ctx).bounds;

@@ -15,6 +15,7 @@ use loft_opt;
 use lex;
 use syntax;
 use el;
+use frontend;
 use el_definitions;
 use create;
 
@@ -54,7 +55,7 @@ fn main() {
     exit(2);
   }
   gone = create::missing(e, state_src);
-  total = len(create::slots(e));
+  total = len(frontend::operator_slots(e));
   println("{total - len(gone)} of {total} operators carried");
   if (args[3] ?? "") == "--slots" {
     for n in create::slot_names(e) {

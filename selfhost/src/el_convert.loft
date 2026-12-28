@@ -1361,7 +1361,7 @@ pub fn apart(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
   if hk >= 3 && hk <= 5 {
     hd = declared_of(e, hb);
     wd = declared_of(e, wb);
-    return hd >= 0 && wd >= 0 && hd != wd;
+    return hd >= 0 && wd >= 0 && (hd != wd || another_variant(e, hb, wb));
   }
   if hk == 6 {
     ht = tuple_members(e, hb);
@@ -1372,6 +1372,16 @@ pub fn apart(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
     return match hb { TyVector { inner: hi } => match wb { TyVector { inner: wi } => apart(e, hi, wi), _ => false }, _ => false };
   }
   hk >= 10 && !el_types::is_equal(e, el_types::without_deps(hb), el_types::without_deps(wb))
+}
+
+// A place declared as one variant of an enum holds that variant alone: a value of the whole enum, or of
+// another variant, is not one.
+pub fn another_variant(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
+  w = match want { TyReference { n } => n, _ => return false };
+  if el::def(e, w).def_type != el::DT_ENUM_VALUE {
+    return false;
+  }
+  match have { TyReference { n } => n != w, TyEnum { n: _ } => true, _ => false }
 }
 
 // Two scalars with no conversion from the one to the other, as members of a tuple: nothing asks them
@@ -1550,13 +1560,13 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
 // scalar or a heap slot holds the null and warns; a narrow integer width is refused.  The heap
 // half is `@FR-N-Opt`, written for every `τ`: a reference, a collection or an enum warns as a
 // scalar does, and never escalates.
-pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer) -> boolean {
+pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer, never_error: boolean = false) -> boolean {
   if !nstore_asked(e, should) {
     return false;
   }
   nm = source_type_name(e, should);
   narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
-  if narrow_int {
+  if narrow_int && !never_error {
     el::diag_error(e, at, "`null` cannot be stored into {what} of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
     return true;
   }

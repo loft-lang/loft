@@ -437,7 +437,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       iv = scope::intervals(code, f, iops);
       ivs_out[d_nr] = iv;
-      scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f));
+      scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f), b.open_world);
       zcode = scope::zero_var_size(code);
       b.data.definitions[d_nr].code = [zcode];
       scope_view_walk::clear_pd_memo(vw);
@@ -634,6 +634,6 @@ fn relayout_host_result(b: ir::Bundle, d_nr: integer, ivs_out: &vector<scope::In
   if d_nr < len(ivs_out) {
     ivs_out[d_nr] = hiv;
   }
-  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf));
+  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf), b.open_world);
   b.data.definitions[d_nr].code = [scope::zero_var_size(hcode)];
 }

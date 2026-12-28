@@ -443,6 +443,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       _ => {}
     }
   }
+  // (An untyped `[]` beside the null is of the vector the place takes, and is no null: `-> vector<text>?`
+  // over `if none { null } else { [] }`.)
+  if null_then && el_types::base(expected) is TyVector && el_ex_literal::syntax_tail_empty(e, other!) {
+    f = el_ex_literal::empty_arm(e, vars, f, expected, ir::TyVoid, syn: other!);
+  }
   if null_then && is_nullable_wrapper(e, f.tp) {
     tslot = f.tp;
     tpt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(tslot)), dep: el_types::deps(tslot) } };
@@ -720,7 +725,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if t.tp is TyVoid {
       return ex(el_ir::v_if(c.code, t.code, void_arm(f.code)), ir::TyVoid);
     }
-    if f.tp is TyVoid && !(t.tp is TyNull) {
+    if f.tp is TyVoid && !(t.tp is TyNull) && (vars.stmt_construct || !named_width(t.tp)) {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
     if (t.tp is TyOptional || f.tp is TyOptional) && el_ex_call::scalar(el_types::base(t.tp)) && el_types::is_equal(e, el_types::without_deps(el_types::base(t.tp)), el_types::without_deps(el_types::base(f.tp))) {
@@ -740,6 +745,18 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // `@FR-I-Join` (`integer_arm_union`): two integer arms join to the union of their ranges —
   // unless the else arm provably fits a NAMED-width then arm (`arm_fits_named_width`: a constant,
   // a mask), which then answers in that width.
+  if misfits_named_width(t.tp, f.tp) || (f.tp is TyVoid && !vars.stmt_construct && named_width(t.tp)) {
+    if !e.first_pass {
+      el::diag_error(e, el_ex_null::node_start(e, other!), "expected {el_convert::source_type_name(e, t.tp)}, got {el_convert::source_type_name(e, f.tp)} on else{el_convert::enum_number_cure(e, f.tp, t.tp)}");
+    }
+    return ex(ir::NdNull, t.tp);
+  }
+  // (A character is its number there, as beside a plain integer; one that fits every character stays.)
+  if named_width(t.tp) && f.tp is TyCharacter {
+    joined = character_join(t.tp);
+    number = if e.first_pass { f.code } else { widen_numeric_code(e, vars, f.code, f.tp, joined) };
+    return ex(el_ir::v_if(c.code, t.code, number), joined);
+  }
   if !(t.tp is TyOptional) && !(f.tp is TyOptional) {
     fits_named = match t.tp { TyInteger { spec: ts } => ts.forced_size > 0 && f.tp is TyInteger && !(t.tp == f.tp) && el_convert::value_fits(e, vars, f.code, t.tp), _ => false };
     if fits_named {
@@ -1333,6 +1350,38 @@ pub fn block_typed(n: ir::Node, t: ir::TypeT) -> ir::Node {
   }
 }
 
+// Whether `t` is an integer declared with a width of its own (`i32`, `u8`), which asks nothing of its sibling
+// (`arm_expectation`).
+pub fn named_width(t: ir::TypeT) -> boolean {
+  match t { TyInteger { spec } => spec.forced_size > 0, _ => false }
+}
+
+// What a character's number and `named`, an integer of a named width, are together: `named` where it
+// holds every character, else a plain integer.
+pub fn character_join(named: ir::TypeT) -> ir::TypeT {
+  match named {
+    TyInteger { spec } => if spec.min <= 0 && spec.max >= 1114111 { named } else { ir::TyInteger { spec: i32_spec() } },
+    _ => named
+  }
+}
+
+// An arm that is no number beside one of a named width.  The sibling was read against nothing, so
+// nothing else asks: `if c { a } else { "t" }` over `a: i32` read a text as a number (`@FR-I-Join`).
+pub fn misfits_named_width(sibling: ir::TypeT, arm: ir::TypeT) -> boolean {
+  if !named_width(sibling) { return false; }
+  match el_types::base(el_types::peel_link(arm)) {
+    TyInteger { spec: _ } => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyNull => false,
+    TyNever => false,
+    TyVoid => false,
+    TyUnknown { n: _ } => false,
+    _ => true
+  }
+}
+
 pub fn arm_expectation(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner: TyInteger { spec: _ } } => ir::TyOptional { inner: ir::TyInteger { spec: i32_spec() } },
@@ -1362,7 +1411,7 @@ pub fn widen_numeric_code(e: el::El, vars: el_vars::Vars, code: ir::Node, from_t
   }
   fb = el_types::base(from_tp);
   tb = el_types::base(target);
-  if !((fb is TyInteger && (tb is TyFloat || tb is TySingle)) || (fb is TySingle && tb is TyFloat)) {
+  if !((fb is TyInteger && (tb is TyFloat || tb is TySingle)) || (fb is TyCharacter && tb is TyInteger) || (fb is TySingle && tb is TyFloat)) {
     return code;
   }
   match code {

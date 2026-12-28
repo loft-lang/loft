@@ -1,0 +1,15 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN204 — the entry of a program that is an ESP-IDF app (`--native-esp`).
+
+// Its first line, before which the command puts the board's runtime (`loft_esp.h`): that is the
+// runtime's, which the writer's last pass over what the program names must not read.
+pub const ENTRY = "\nvoid app_main(void) {{";
+
+// The entry ESP-IDF starts, in the place of `main`: the board and the packed files first, and back to the
+// launcher when the program ends.
+pub fn entry(anchor: integer, call: text) -> text {
+  "{ENTRY}\n    loft_cx *cx = &loft_main_cx;\n    loft_esp_note(cx, \"app\", -1);\n    loft_esp_nvs(cx);\n    loft_esp_board(cx);\n    loft_esp_assets(cx);\n    loft_bind_tables();\n    loft_start(cx, 0, 0);\n    loft_set_anchor(cx, {anchor});\n    loft_esp_note(cx, \"main\", -1);\n    loft_esp_release(cx);\n    {call}\n    loft_leak_report(cx);\n    loft_esp_end(cx, loft_fatal_status(cx));\n}}\n"
+}

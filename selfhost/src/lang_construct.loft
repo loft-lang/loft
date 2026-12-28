@@ -1,0 +1,264 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — which construct of the language stands under the cursor, by the name its entry of the catalogue
+// has (`op:??`, `kw:match`, `index:hash`).  Every entry uses constructs that others are about, so a search
+// for `??` would find thirteen of them; the name finds the one.
+//
+// `[ ]` and a slice are named by what stands before them: `v[1]` and `h[1]` are two constructs.
+use lang_buffer::in_word;
+
+// Every name this file answers with.
+pub const ALL = [
+  "kw:if", "kw:else", "kw:store-else", "kw:for", "kw:match", "kw:is", "kw:break", "kw:continue", "kw:return",
+  "kw:yield", "kw:yield-from", "kw:use", "kw:pub", "kw:par", "kw:null", "kw:#fields", "op:??", "op:??-return",
+  "op:?", "op:!", "op:**", "op:==", "op:compare", "op:arith", "op:compound", "op:logic", "op:bitwise", "op:as",
+  "op:range", "param:&", "bind:&", "return:&", "lambda:short", "lambda:fn", "decl:fn", "decl:struct", "decl:enum",
+  "decl:interface", "decl:type-alias", "def:operator", "index:vector", "index:text", "index:hash", "index:index",
+  "index:sorted", "index:spatial", "index:program-type", "slice:vector", "slice:text", "type:boolean",
+  "type:character", "type:float", "type:single", "type:integer", "type:u8", "type:u16", "type:u32", "type:i8",
+  "type:i16", "type:i32", "type:vector", "type:hash", "type:index", "type:sorted", "type:spatial", "type:iterator",
+  "type:File", "kw:both", "type:fn", "type:nullable", "param:self", "param:const", "pattern:or", "pattern:guard",
+  "lit:interpolation", "fmt:spec", "attr:#superseded", "append:vector", "fn:arguments", "fn:assert", "fn:deliver",
+  "fn:expose", "fn:filter", "fn:json_parse", "fn:len", "fn:map", "fn:now", "fn:panic", "fn:reduce", "fn:rev",
+  "fn:size", "fn:sizeof", "fn:stack_trace", "fn:store_reclaim", "fn:ticks", "fn:to_json", "def:operator-compare",
+  "def:operator-conversion", "def:operator-divided_by", "def:operator-minus", "def:operator-negate",
+  "def:operator-next", "def:operator-plus", "def:operator-remainder", "def:operator-times", "def:operator-to_text"
+];
+
+const TYPES = [
+  "boolean", "character", "float", "single", "integer", "u8", "u16", "u32", "i8", "i16", "i32", "vector", "hash",
+  "index", "sorted", "spatial", "iterator", "File"
+];
+
+const WORDS = [
+  "both", "for", "match", "is", "break", "continue", "return", "use", "pub", "par", "null"
+];
+
+const FUNCTIONS = [
+  "arguments", "assert", "deliver", "expose", "filter", "json_parse", "len", "map", "now", "panic", "reduce", "rev",
+  "size", "sizeof", "stack_trace", "store_reclaim", "ticks", "to_json"
+];
+
+const FORMS = [
+  "compare", "conversion", "divided_by", "minus", "negate", "next", "plus", "remainder", "times", "to_text"
+];
+
+const SIGNS = "?=!<>+-*/%&|^.";
+
+struct Line { cs: vector<character>, whole: text }
+
+fn part(l: const Line, from: integer, upto: integer) -> text { l.whole.char_slice(from, upto) }
+
+fn quoted(l: const Line, at: integer) -> boolean {
+  inside = false;
+  i = 0;
+  #decreases at - i
+  while i < at {
+    if l.cs[i]! == '\\' { i += 1; } else if l.cs[i]! == '"' { inside = !inside; }
+    i += 1;
+  }
+  inside
+}
+
+// The last character before `at` that is no space; a space for none.
+fn before(l: const Line, at: integer) -> character {
+  i = at;
+  #decreases i
+  while i > 0 {
+    i -= 1;
+    if !l.cs[i]!.is_whitespace() { return l.cs[i]!; }
+  }
+  ' '
+}
+
+fn after(l: const Line, at: integer) -> character {
+  for i in at..len(l.cs) { if !l.cs[i]!.is_whitespace() { return l.cs[i]!; } }
+  ' '
+}
+
+fn next_word(l: const Line, at: integer) -> text {
+  from = at;
+  #decreases len(l.cs) - from
+  while from < len(l.cs) && !in_word(l.cs[from]!) { from += 1; }
+  part(l, from, word_end(l, from))
+}
+
+fn word_start(l: const Line, at: integer) -> integer {
+  i = at;
+  #decreases i
+  while i > 0 && in_word(l.cs[i - 1]!) { i -= 1; }
+  i
+}
+
+fn word_end(l: const Line, at: integer) -> integer {
+  i = at;
+  #decreases len(l.cs) - i
+  while i < len(l.cs) && in_word(l.cs[i]!) { i += 1; }
+  i
+}
+
+fn of_word(l: const Line, from: integer, upto: integer) -> text {
+  word = part(l, from, upto);
+  head = part(l, 0, from);
+  past = [for w in head.split(' ') if w.trim() != "" { w.trim() }];
+  leads = len([for w in past if w != "pub" { 1 }]) == 0;
+  next = after(l, upto);
+  if len(past) > 0 && past[len(past) - 1]! == "operator" && FORMS.contains(word) { return "def:operator-{word}"; }
+  if next == '(' && FUNCTIONS.contains(word) { return "fn:{word}"; }
+  if TYPES.contains(word) { return "type:{word}"; }
+  if WORDS.contains(word) { return "kw:{word}"; }
+  match word {
+    "if" => if l.whole.contains("=>") && !head.contains("=>") { "pattern:guard" } else { "kw:if" },
+    "self" => if next == ':' { "param:self" } else { "" },
+    "const" => "param:const",
+    "superseded" => "attr:#superseded",
+    // Behind a `:` or a `->` it is a type.
+    "fn" => if next == '(' && ":><,".contains("{before(l, from)}") { "type:fn" } else if leads { "decl:fn" } else { "lambda:fn" },
+    // Behind anything but a block it is what a store does when it fails.
+    "else" => if before(l, from) == '}' { "kw:else" } else { "kw:store-else" },
+    "yield" => if next_word(l, upto) == "from" { "kw:yield-from" } else { "kw:yield" },
+    "as" => "op:as",
+    "struct" => "decl:struct",
+    "enum" => "decl:enum",
+    "interface" => "decl:interface",
+    "type" => if leads { "decl:type-alias" } else { "" },
+    "operator" => "def:operator",
+    _ => ""
+  }
+}
+
+pub fn of_keyword(word: text) -> text { of_word(Line { cs: [for c in word { c }], whole: word }, 0, word.len()) }
+
+fn of_sign(l: const Line, from: integer, upto: integer) -> text {
+  head = part(l, 0, from).trim_end();
+  near = before(l, from);
+  match part(l, from, upto) {
+    "??" => if ["return", "break", "continue"].contains(next_word(l, upto)) { "op:??-return" } else { "op:??" },
+    "?" => "op:?",
+    "**" => "op:**",
+    "==" | "!=" => "op:==",
+    "<" | "<=" | ">" | ">=" => "op:compare",
+    "+" | "-" | "*" | "/" | "%" => "op:arith",
+    "+=" | "-=" | "*=" | "/=" | "%=" => "op:compound",
+    // Against its operand it says that a value is there; behind a space it negates what follows.
+    "!" => if from > 0 && (in_word(l.cs[from - 1]!) || l.cs[from - 1]! == ')' || l.cs[from - 1]! == ']') { "op:!" } else { "op:logic" },
+    "&&" | "||" => "op:logic",
+    "&" => if head.ends_with("->") || head.ends_with("-> const") {
+      "return:&"
+    } else if near == ':' {
+      "param:&"
+    } else if near == '=' {
+      "bind:&"
+    } else {
+      "op:bitwise"
+    },
+    "|" => if head == "" || "(,=".contains("{near}") { "lambda:short" } else { "op:bitwise" },
+    "^" | "<<" | ">>" => "op:bitwise",
+    ".." | "..=" => "op:range",
+    _ => ""
+  }
+}
+
+// The `[` around `at`, or the one a `]` there closes; -1 for none.
+fn opening(l: const Line, at: integer) -> integer {
+  i = if l.cs[at]! == ']' { at - 1 } else { at };
+  depth = 0;
+  #decreases i + 1
+  while i >= 0 {
+    if l.cs[i]! == ']' { depth += 1; }
+    if l.cs[i]! == '[' {
+      if depth == 0 { return i; }
+      depth -= 1;
+    }
+    i -= 1;
+  }
+  -1
+}
+
+fn sign_start(l: const Line, at: integer) -> integer {
+  i = at;
+  #decreases i
+  while i > 0 && SIGNS.contains("{l.cs[i - 1]!}") { i -= 1; }
+  i
+}
+
+fn sign_end(l: const Line, at: integer) -> integer {
+  i = at;
+  #decreases len(l.cs) - i
+  while i < len(l.cs) && SIGNS.contains("{l.cs[i]!}") { i += 1; }
+  i
+}
+
+// The construct at `col` of `line`, "" for none.  `kind_at` answers the name of the type of what stands at a
+// column, "" where it has none.
+pub fn at(line: text, col: integer, kind_at: fn(integer) -> text) -> text {
+  l = Line { cs: [for c in line { c }], whole: line };
+  i = col - 1;
+  if i < 0 || i >= len(l.cs) { return ""; }
+  c = l.cs[i]!;
+  if c == '#' || in_word(c) {
+    from = if c == '#' { i + 1 } else { word_start(l, i) };
+    upto = word_end(l, from);
+    if from > 0 && l.cs[from - 1]! == '#' {
+      return match part(l, from, upto) { "fields" => "kw:#fields", "superseded" => "attr:#superseded", _ => "" };
+    }
+    return if in_word(c) { of_word(l, from, upto) } else { "" };
+  }
+  open = if c == '[' || c == ']' || c == '.' { opening(l, i) } else { -1 };
+  if open >= 0 {
+    if open == 0 || !in_word(l.cs[open - 1]!) { return ""; }
+    t = kind_at(open);
+    close = open + 1;
+    #decreases len(l.cs) - close
+    while close < len(l.cs) && l.cs[close]! != ']' { close += 1; }
+    slice = part(l, open + 1, close).contains("..");
+    return match t {
+      "" => "",
+      "vector" | "text" => if slice { "slice:{t}" } else { "index:{t}" },
+      "hash" | "index" | "sorted" | "spatial" => "index:{t}",
+      _ => "index:program-type"
+    };
+  }
+  if quoted(l, i) {
+    head = part(l, 0, i);
+    return if c == '{' || c == '}' {
+      "lit:interpolation"
+    } else if c == ':' && (head.rfind("{{") ?? -1) > (head.rfind("}}") ?? -1) {
+      "fmt:spec"
+    } else {
+      ""
+    };
+  }
+  if SIGNS.contains("{c}") { signs(l, i, kind_at) } else { "" }
+}
+
+pub struct Signs { pub from: integer, pub upto: integer, pub name: text }
+
+// The operator at `col` of `line`, whole; "" for none.
+pub fn operator_at(line: text, col: integer) -> Signs {
+  l = Line { cs: [for c in line { c }], whole: line };
+  if col < 1 || col > len(l.cs) || !SIGNS.contains("{l.cs[col - 1]!}") { return Signs { from: 0, upto: 0, name: "" }; }
+  from = sign_start(l, col - 1);
+  upto = sign_end(l, col - 1);
+  Signs { from: from, upto: upto, name: part(l, from, upto) }
+}
+
+fn signs(l: const Line, i: integer, kind_at: fn(integer) -> text) -> text {
+  from = sign_start(l, i);
+  upto = sign_end(l, i);
+  name = part(l, from, upto);
+  behind_word = from > 0 && in_word(l.cs[from - 1]!);
+  // Between words, `<` and `>` hold the parameters of a type.
+  if (name == "<" || name == ">") && behind_word && upto < len(l.cs) && (in_word(l.cs[upto]!) || l.cs[upto]! == ']') { return ""; }
+  if name == "?" && behind_word && before(l, word_start(l, from)) == ':' { return "type:nullable"; }
+  if name == "|" && from > 0 && from < part(l, 0, len(l.cs)).split_text("=>")[0]!.len() && l.whole.contains("=>") { return "pattern:or"; }
+  if name == "+=" {
+    left = from - 1;
+    #decreases left + 1
+    while left >= 0 && l.cs[left]!.is_whitespace() { left -= 1; }
+    if left >= 0 && in_word(l.cs[left]!) && kind_at(left + 1) == "vector" { return "append:vector"; }
+  }
+  of_sign(l, from, upto)
+}

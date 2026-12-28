@@ -109,3 +109,25 @@ fn test_the_verdict_on_a_document() {
   assert(word(lil_integrity::verdict(lil_integrity::trusted_keys(), doc, raw)) == "NotSigned", "a signer the tool does not know");
   assert(len(lil_integrity::trusted_keys()) == 4, "the trust roots");
 }
+
+// ---- Making one
+
+#test
+fn test_a_signature_is_the_one_the_world_makes() {
+  secret: vector<integer> = [for _ in 0..32 { 0x42 }];
+  hex = fn(v: vector<integer>) -> text { [for b in v { "{b:02x}" }].join("") };
+  shown = hex(lil_integrity::public_key(secret));
+  assert(shown == KEY, shown);
+  shown = hex(lil_integrity::signature(secret, bytes(DOCUMENT)));
+  assert(shown == RAW, shown);
+  shown = hex(lil_integrity::signature(secret, lil_integrity::prefixed_message(lil_integrity::FOR_INDEX, bytes(DOCUMENT))));
+  assert(shown == PREFIXED, shown);
+  // RFC 8032, 7.1: the first test (no message) and the third (two bytes).
+  one = key("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+  assert(hex(lil_integrity::public_key(one)) == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "its key");
+  shown = hex(lil_integrity::signature(one, []));
+  assert(shown == "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", shown);
+  three = key("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7");
+  shown = hex(lil_integrity::signature(three, unhex("af82")));
+  assert(shown == "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a", shown);
+}
