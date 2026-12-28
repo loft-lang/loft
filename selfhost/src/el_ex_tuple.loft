@@ -1546,6 +1546,77 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp
   ir::NdInsert { items: [el_ir::v_set(snap, ir::NdTuple { items: members }), el_ir::v_set(v, renamed)] }
 }
 
+// `@FR-B-Copy`, `@FR-T-Cons` — a tuple read off a record as the tuple of its members' reads, each a
+// copy the tuple owns: a text in a work text, and where the value is `bound` a record or collection
+// in a store of its own; one read off a parameter keeps naming the parameter's.  A member that is
+// itself a tuple is asked member by member.  Null where a member is no such read.
+pub fn member_reads_copied(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>, elems: vector<ir::TypeT>, bound: boolean) -> Ex? {
+  out: vector<ir::Node> = [];
+  tps: vector<ir::TypeT> = [];
+  for it in items {
+    mt = elems[it#index]!;
+    mb = el_types::base(mt);
+    if mt is TyTuple {
+      its = match el_ir::unspan(it) { NdTuple { items: ii } => ii, _ => [] };
+      tes = match mt { TyTuple { elems: te } => te, _ => [] };
+      inner = if len(its) == len(tes) { member_reads_copied(e, vars, its, tes, bound) } else { null };
+      if inner == null {
+        return null;
+      }
+      out += [inner!.code];
+      tps += [inner!.tp];
+      continue;
+    }
+    // (An out-of-line member is read through `OpRefFromChildRec`, a projection too.)
+    reads = match el_ir::unspan(it) { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpRefFromChildRec", _ => false };
+    if !reads {
+      return null;
+    }
+    froot = place_root(e, it);
+    if mb is TyText {
+      if froot >= 0 && vars.vars[froot].argument {
+        out += [it];
+        tps += [ir::TyText { dep: [froot] }];
+      } else {
+        w = el_vars::work_text_p2(vars);
+        owned = ir::TyText { dep: [w] };
+        out += [el_ir::v_block([el_ir::v_set(w, it), ir::NdVar { n: w }], owned, "tuple_member_copy")];
+        tps += [owned];
+      }
+    } else if bound && (!(mt is TyOptional) || mb is TyReference) && (mb is TyVector || mb is TyReference || keyed_kind(mb)) {
+      if !(mb is TyReference) && froot >= 0 && vars.vars[froot].argument && !(el_vars::tp(vars, froot) is TyRefVar) {
+        out += [it];
+        tps += [el_types::with_deps(el_types::without_deps(mt), [froot])];
+      } else {
+        mc = tuple_member_copy(e, vars, ex(it, el_types::without_deps(mt)));
+        if mc == null {
+          return null;
+        }
+        out += [mc!.code];
+        tps += [mc!.tp];
+      }
+    } else {
+      out += [it];
+      tps += [mt];
+    }
+  }
+  ex(ir::NdTuple { items: out }, ir::TyTuple { elems: tps })
+}
+
+// `@FR-B-Copy` — the tuple a member read is read off: `t` for `t.0`, and for a member of a member
+// (`t.0.1`, `{ w = t.0; w.1 }`) the temp `w`, which lives in `t`; -1 for any other value (loft#3129).
+pub fn tuple_member_base(code: ir::Node) -> integer {
+  match el_ir::unspan(code) {
+    NdTupleGet { var: t } => t,
+    NdBlock { block } => if own::nested_member_read(block[0]!) {
+      match el_ir::unspan(block[0]!.operators[0]!) { NdSet { var: w } => w, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1,
+  }
+}
+
 // `tuple_member_owned_copy` for member `m` (of type `t`) read off the tuple local `base`: a
 // scalar, and the first pass, as it is; a text that borrows a place into a work text; a record
 // or vector through `tuple_member_copy`; a tuple with a heap leaf held once in a `_tuphold_N`

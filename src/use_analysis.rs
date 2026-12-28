@@ -4376,6 +4376,23 @@ fn projection_place_of(
     projection_walk(data, value, nullable_reads).map(|w| (w.0, w.1, w.2, w.3))
 }
 
+/// The temp, what it was read out of, and the tail of the block a member of a tuple's member is
+/// lowered to: `t.0.1` is `{ w = t.0; w.1 }`, where the read is itself a member of a tuple.  A
+/// tuple a call answers has no other name, so its members are no place of the program's.
+pub(crate) fn nested_member_read(value: &Value) -> Option<(u16, &Value, &Value)> {
+    let Value::Block(bl) = value.unspan() else {
+        return None;
+    };
+    let [first, tail] = bl.operators.as_slice() else {
+        return None;
+    };
+    let Value::Set(tmp, read) = first.unspan() else {
+        return None;
+    };
+    let member = matches!(read.unspan(), Value::TupleGet(..)) || nested_member_read(read).is_some();
+    (bl.name == "tuple_tmp" && member).then_some((*tmp, &**read, tail))
+}
+
 /// [`projection_place_of`] with a fifth answer: the offset of the field read NEAREST the root
 /// alone, not summed with the run it sits in (`g.h.c` answers `off_h`).
 ///
@@ -4438,6 +4455,13 @@ fn projection_walk_depth(
             && !crate::env_once!(std::env::var_os("LOFT_NO_SLOT_READ_PLACE").is_some())
         {
             slot_reads.push((*tmp, read));
+            cur = tail;
+            continue;
+        }
+        // `@FR-B-Copy` — a member of a member (`t.0.1`) reads the inner tuple into a temp first
+        // (`tuple_tmp`): the place is a part of the tuple the temp was read out of (loft#3129).
+        if let Some((tmp, read, tail)) = nested_member_read(cur) {
+            slot_reads.push((tmp, read));
             cur = tail;
             continue;
         }
@@ -4509,6 +4533,10 @@ fn projection_walk_depth(
         if let Value::TupleGet(t, _) = cur.unspan()
             && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_MEMBER_PLACE").is_some())
         {
+            if let Some((_, read)) = slot_reads.iter().find(|(tmp, _)| tmp == t) {
+                cur = read;
+                continue;
+            }
             return Some((
                 *t,
                 field,

@@ -10701,6 +10701,21 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             );
             return Some(owned);
         }
+        // A tuple read off a record (`h.p.0`) is the tuple of its members' reads, each a place of
+        // its own: every one is asked as a member is.  One already copied answers `None`.
+        if let Type::Tuple(elems) = tp
+            && let Value::Tuple(items) = val.unspan_mut()
+        {
+            let mut types = elems.clone();
+            let mut copied = false;
+            for (item, tp) in items.iter_mut().zip(types.iter_mut()) {
+                if let Some(owned) = self.tuple_member_owned_copy(item, tp) {
+                    *tp = owned;
+                    copied = true;
+                }
+            }
+            return copied.then_some(Type::Tuple(types));
+        }
         // `LOFT_NO_TUPLE_FN_LOCAL=1` (STORE_RECORDS.md § The checks) keeps the member's read.
         if matches!(tp.base(), Type::Function(..))
             && !crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_FN_LOCAL"))
@@ -11182,7 +11197,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let base = match &src {
                 Value::Var(v) => *v,
                 Value::TupleGet(b, _) => *b,
-                _ => return None,
+                // A member of a member (`t.0.1`) lives in the tuple its temp was read out of.
+                other => crate::use_analysis::nested_member_read(other)?.0,
             };
             let hold_tp = tp.depending(base);
             let h = self.create_unique("tuphold", &hold_tp);

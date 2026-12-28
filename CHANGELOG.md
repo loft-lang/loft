@@ -1147,6 +1147,11 @@ call answered (`s2 = if p { s1 } else { outer }; s2`) (#3254).
 **A closure over a record read out of a tuple.**  `t = (made(4), 1); k = t.0; g = fn() -> integer { k.n };`
 stopped with "a store was freed twice" (#3074).
 
+**A part of a tuple inside a tuple binds as a copy.**  After `t = ((L { n: 3 }, 2), 1); k = t.0.0;`
+a write `k.n = 9` changed `t` as well, and so did one through `m = t.0` or `(m, z) = t`; an unpacked call
+in a loop could stop with "a store was freed twice".  To write into the tuple, name the place:
+`t.0.0.n = 9;` (#3129).
+
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
 said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.

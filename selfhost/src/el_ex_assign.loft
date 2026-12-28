@@ -1294,46 +1294,11 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
   if len(items) == 0 || len(items) != len(elems) {
     return r;
   }
-  out: vector<ir::Node> = [];
-  tps: vector<ir::TypeT> = [];
-  for it in items {
-    // (An out-of-line member is read through `OpRefFromChildRec`, a projection too.)
-    reads = match el_ir::unspan(it) { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpRefFromChildRec", _ => false };
-    if !reads {
-      return r;
-    }
-    mt = elems[it#index]!;
-    mb = el_types::base(mt);
-    froot = place_root(e, it);
-    if mb is TyText {
-      if froot >= 0 && vars.vars[froot].argument {
-        out += [it];
-        tps += [ir::TyText { dep: [froot] }];
-      } else {
-        w = el_vars::work_text_p2(vars);
-        owned = ir::TyText { dep: [w] };
-        out += [el_ir::v_block([el_ir::v_set(w, it), ir::NdVar { n: w }], owned, "tuple_member_copy")];
-        tps += [owned];
-      }
-    } else if n == vars.expect_node && (!(mt is TyOptional) || mb is TyReference) && (mb is TyVector || mb is TyReference || keyed_kind(mb)) {
-      if !(mb is TyReference) && froot >= 0 && vars.vars[froot].argument && !(el_vars::tp(vars, froot) is TyRefVar) {
-        out += [it];
-        tps += [el_types::with_deps(el_types::without_deps(mt), [froot])];
-      } else {
-        mc = el_ex_tuple::tuple_member_copy(e, vars, ex(it, el_types::without_deps(mt)));
-        if mc == null {
-          return r;
-        }
-        out += [mc!.code];
-        tps += [mc!.tp];
-      }
-    } else {
-      out += [it];
-      tps += [mt];
-    }
+  copied = el_ex_tuple::member_reads_copied(e, vars, items, elems, n == vars.expect_node);
+  if copied == null {
+    return r;
   }
-  res_tp = ir::TyTuple { elems: tps };
-  ex(ir::NdTuple { items: out }, if r.tp is TyOptional { ir::TyOptional { inner: res_tp } } else { res_tp })
+  if r.tp is TyOptional { ex(copied!.code, ir::TyOptional { inner: copied!.tp }) } else { copied! }
 }
 
 // What a bound local holds of a length: a character count, a byte offset, or a vector's length
@@ -3975,6 +3940,16 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         return ex(ir::NdNull, ir::TyVoid);
       }
       x = wx!;
+    }
+    // A member that is itself a tuple (`m = t.0`) is bound as a tuple literal takes it: each heap
+    // member copied (loft#3129).
+    wbase = if (x.tp is TyTuple) && !amp_rhs { el_ex_tuple::tuple_member_base(x.code) } else { -1 };
+    if wbase >= 0 {
+      wm = el_ex_tuple::member_owned_copy(e, vars, wbase, x.code, x.tp);
+      if wm == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      x = wm!;
     }
   }
   // `@FR-B-Scope`, loft#1700: a bind after the name's block ended, at a type its old binding
