@@ -1074,7 +1074,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           _ = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [el_ex_base::held_part_root(e, potail)] });
         },
         // (And a part of a part of a call's answer, `dense(i).d.v`: held in a copy on the second.)
-        NdCall { def_nr: ocd, args: oca } if ocd >= 0 && el::def(e, ocd).name == "OpGetField" && len(oca) > 0 && calls(e, el_ir::unspan(oca[0]!), "OpGetField") && el_ex_return::arm_projects_call(e, oca[0]!) => {
+        NdCall { def_nr: _ } if part_of_a_calls_part(e, potail) => {
           el_ex_base::name_buffer_ahead(e);
         },
         // (And an element or a field of a local, `vv[0]`.)
@@ -4763,5 +4763,19 @@ pub fn respan(n: ir::Node, inner: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner: i } => ir::NdSpan { pos: pos, inner: respan(i, inner) },
     _ => inner
+  }
+}
+
+// Is `n` a part of a part of a call's answer, `dense(i).d.v`?
+fn part_of_a_calls_part(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || len(args) == 0 || el::def(e, def_nr).name != "OpGetField" {
+        return false;
+      }
+      held = args[0]!;
+      calls(e, el_ir::unspan(held), "OpGetField") && el_ex_return::arm_projects_call(e, held)
+    },
+    _ => false
   }
 }
