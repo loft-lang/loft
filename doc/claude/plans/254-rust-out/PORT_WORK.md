@@ -38,6 +38,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all, and stepping back stores only what changed |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
+| 10 | loft#3380 and loft#3381, one set: the port refuses a function that answers a list proved present with `!`, and takes `{ p }` after `is Leaf` for a branch | the port judges a program otherwise than Rust does |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -142,7 +143,7 @@ fail when its defect is planted:
 ## Part 4 — Programs the port accepts or answers wrong
 
 Done: the port refuses each of the six in the Rust's words and at its place (loft-lang/loft#3033 to
-loft-lang/loft#3037).  The cells are under `cells/rules/`: a lone brace, an escape or a number that
+loft-lang/loft#3037).  The cells are in the language suite: a lone brace, an escape or a number that
 is none, a tuple a value reaches, a sub-rule that calls itself, a `!` after a space.
 
 The reading found more of the same, cured with them:
@@ -237,7 +238,7 @@ unknown escape; and of the sandbox that a script must end (no unproved `while`, 
 call that aborts), that its memory fits the profile's budget, that a profile may not allow the
 library its own script stands in, the path selectors `?`, `**/x.loft` and `*.loft`, the fix each
 refusal names, that a text grown by formatting (`t += "{i}"`) grows as one appended to does, and
-`sandbox-check` with its report of the worst-case time and memory.  The cells are under `cells/rules/capabilities/`.
+`sandbox-check` with its report of the worst-case time and memory.  The cells are in the language suite under `rules/capabilities/`.
 The list of library functions without a gate is held by `selfhost/tests/load_test.loft`.
 A function of a package compiled in Rust needs no rule of its own: the port loads no such package, and one
 in C (`#c`) is refused without `native_ffi`.
@@ -410,6 +411,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | Order | What is missing | Seen |
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
+| 9 | Under `--native` a test that leaves a store behind is neither told nor, with `LOFT_LEAK_CHECK=1`, failed: the driver does not ask the compiled test and does not read what it writes on stderr.  The interpreter runner does both (`lil_test_leaks`) | read |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim
