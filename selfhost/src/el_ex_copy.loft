@@ -588,17 +588,15 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
 }
 
 // `Parser::literal_values_are_pure`: does every statement of the literal compute only pure reads
-// (`ir_same_read::pure`) — a variable, a set or a write whose operands are such reads, or the
-// buffer's guarded mint (an `if` with a `null` arm)?  Rust's `pure_or_declared` also admits a call
-// of a function declared pure; the port does not track that, so such a literal is not staged here
-// — the order it is written in is the order it runs in, which answers the same.
+// (`ir_same_read::pure_or_declared`) — a variable, a set or a write whose operands are such reads, or the
+// buffer's guarded mint (an `if` with a `null` arm)?
 fn literal_values_are_pure(e: el::El, ops: vector<ir::Node>) -> boolean {
   for op in ops {
     ok = match el_ir::unspan(op) {
       NdVar { n: _ } => true,
-      NdSet { var: _, inner } => ir_same_read::pure(e.b, inner),
-      NdReturn { inner } => ir_same_read::pure(e.b, inner),
-      NdCall { def_nr: _, args } => len([for a in args if !ir_same_read::pure(e.b, a) && !fresh_pure_vector(e, a) { 1 }]) == 0,
+      NdSet { var: _, inner } => ir_same_read::pure_or_declared(e.b, inner),
+      NdReturn { inner } => ir_same_read::pure_or_declared(e.b, inner),
+      NdCall { def_nr: _, args } => len([for a in args if !ir_same_read::pure_or_declared(e.b, a) && !fresh_pure_vector(e, a) { 1 }]) == 0,
       NdIf { cond: _, t, f } => el_ir::unspan(t) is NdNull || el_ir::unspan(f) is NdNull,
       _ => false
     };
@@ -620,10 +618,10 @@ fn fresh_pure_vector(e: el::El, n: ir::Node) -> boolean {
       }
       for op in bl.operators[..-1] {
         ok = match el_ir::unspan(op) {
-          NdSet { var: _, inner } => ir_same_read::pure(e.b, inner),
+          NdSet { var: _, inner } => ir_same_read::pure_or_declared(e.b, inner),
           NdCall { def_nr, args } => {
             name = el::def(e, def_nr).name;
-            (name == "OpDatabase" || name == "OpSetInt4" || name == "OpPreAllocVector" || starts_with(name, "OpPush")) && len([for a in args if !ir_same_read::pure(e.b, a) { 1 }]) == 0
+            (name == "OpDatabase" || name == "OpSetInt4" || name == "OpPreAllocVector" || starts_with(name, "OpPush")) && len([for a in args if !ir_same_read::pure_or_declared(e.b, a) { 1 }]) == 0
           },
           _ => false
         };

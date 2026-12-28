@@ -102,8 +102,17 @@ pub fn plain_read(b: ir::Bundle, v: ir::Node) -> boolean {
 // Can evaluating `v` change what a plain read answers?  Every call
 // must be a pure operator; any other node that is not a value is refused.
 pub fn pure(b: ir::Bundle, v: ir::Node) -> boolean {
+  pure_with(b, v, false)
+}
+
+// `same_read::pure_or_declared`: as `pure`, a call of a function declared `#pure` admitted too.
+pub fn pure_or_declared(b: ir::Bundle, v: ir::Node) -> boolean {
+  pure_with(b, v, true)
+}
+
+fn pure_with(b: ir::Bundle, v: ir::Node, declared: boolean) -> boolean {
   match v {
-    NdSpan { inner } => pure(b, inner),
+    NdSpan { inner } => pure_with(b, inner, declared),
     NdVar => true,
     NdTupleGet => true,
     NdInt => true,
@@ -113,11 +122,11 @@ pub fn pure(b: ir::Bundle, v: ir::Node) -> boolean {
     NdBoolean => true,
     NdNull => true,
     NdCall { def_nr, args } => {
-      if !named(b, def_nr, PURE) {
+      if !named(b, def_nr, PURE) && !(declared && b.data.definitions[def_nr]!.purity == 1) {
         return false;
       }
       for a in args {
-        if !pure(b, a) {
+        if !pure_with(b, a, declared) {
           return false;
         }
       }
@@ -125,9 +134,9 @@ pub fn pure(b: ir::Bundle, v: ir::Node) -> boolean {
     },
     NdBlock => {
       d = discharge(v);
-      d.t >= 0 && plain_read(b, d.read) && pure(b, d.dflt)
+      d.t >= 0 && plain_read(b, d.read) && pure_with(b, d.dflt, declared)
     },
-    NdIf { cond, t, f } => pure(b, cond) && pure(b, t) && pure(b, f),
+    NdIf { cond, t, f } => pure_with(b, cond, declared) && pure_with(b, t, declared) && pure_with(b, f, declared),
     _ => false
   }
 }
