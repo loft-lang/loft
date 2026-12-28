@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Can this commit of `integration-ready` carry a pull request, and how ready is loft in loft.
+"""How `integration-ready` stands, and can this commit of it carry a pull request.
 
     scripts/ready_overview.py [COMMIT]       COMMIT is origin/integration-ready unless given
+    scripts/ready_overview.py --issues       also the issues it fixes and those found by way of them
+    scripts/ready_overview.py --without-rust also how ready loft in loft is
 
-It asks GitHub and git, and changes nothing.  Its parts:
+It asks GitHub and git, and changes nothing.  First the STATE of `scripts/ready_state.py`: green, red
+with its first errors, and NOT TESTED by name.  Then, each where it is asked for:
 
   fixed         the issues whose fix (`Fixes #N`) the commit has and `main` has not.
   found         the open issues found by way of those (`Found-via: #N`, and so on from there)
@@ -30,6 +33,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+
+import ready_state
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "loft-lang/loft"
@@ -185,25 +190,9 @@ def readiness(kept):
         print("  " + "  ".join(c.ljust(w) for c, w in zip(r, wide + [0])).rstrip())
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("commit", nargs="?", default="origin/integration-ready")
-    ap.add_argument("--no-fetch", action="store_true", help="take origin as this checkout last saw it")
-    o = ap.parse_args()
-    if not o.no_fetch:
-        out("git", "fetch", "-q", "origin")
-    there = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{o.commit}^{{commit}}"], cwd=ROOT, capture_output=True, text=True)
-    if there.returncode:
-        sys.exit(f"{o.commit}: no such commit; integration-ready exists once a pass has moved it")
-    commit, main_ = there.stdout.strip(), "origin/main"
-    print(f"{commit[:10]}  {out('git', 'log', '-1', '--format=%s', commit).strip()}")
+def issues_of(commit, main_):
+    """Prints the issues fixed and found; returns those nobody has placed yet."""
     way = []
-
-    lacks = out("git", "log", "--format=%h %s", f"{commit}..{main_}").splitlines()
-    if lacks:
-        way.append(f"it lacks {len(lacks)} commit(s) of main")
-        print(f"\nmain has {len(lacks)} commit(s) it does not have, the newest {lacks[0]}")
-
     fixed = {int(n) for n in FIXES.findall(out("git", "log", "--format=%B", f"{main_}..{commit}"))}
     listed = out("gh", "api", "--paginate", "-q", ".[]", f"repos/{REPO}/issues?state=open&per_page=100")
     issues = {i["number"]: i for i in map(json.loads, listed.splitlines()) if "pull_request" not in i}
@@ -218,13 +207,41 @@ def main():
               + f": {issues[n]['title']}")
         if not sha:
             way.append(f"#{n}")
+    return way
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("commit", nargs="?", default="origin/integration-ready")
+    ap.add_argument("--issues", action="store_true", help="the issues the commit fixes, and those found by way of them")
+    ap.add_argument("--without-rust", action="store_true", help="what the last round measured of the loft-written compiler")
+    ap.add_argument("--no-fetch", action="store_true", help="take origin as this checkout last saw it")
+    o = ap.parse_args()
+    if not o.no_fetch:
+        out("git", "fetch", "-q", "origin")
+    there = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{o.commit}^{{commit}}"], cwd=ROOT, capture_output=True, text=True)
+    if there.returncode:
+        sys.exit(f"{o.commit}: no such commit; integration-ready exists once a pass has moved it")
+    commit, main_ = there.stdout.strip(), "origin/main"
+    ready_state.state()
+    print(f"\n{commit[:10]}  {out('git', 'log', '-1', '--format=%s', commit).strip()}")
+    way = []
+
+    lacks = out("git", "log", "--format=%h %s", f"{commit}..{main_}").splitlines()
+    if lacks:
+        way.append(f"it lacks {len(lacks)} commit(s) of main")
+        print(f"\nmain has {len(lacks)} commit(s) it does not have, the newest {lacks[0]}")
+
+    if o.issues:
+        way += issues_of(commit, main_)
 
     mine, ran = runs_of("ready-round.yml", commit)
     print("\nthe round: " + (f"{say(mine)}  {mine['html_url']}" if mine else "not started for this commit"))
     if not mine or mine["conclusion"] != "success":
         if ran and ran != mine:
             print(f"  the last one ran on the older {ran['head_sha'][:10]}: {say(ran)}  {ran['html_url']}")
-    readiness(kept_measures())
+    if o.without_rust:
+        readiness(kept_measures())
     print()
     if way:
         print(f"to look at first: {', '.join(way)}")

@@ -3,12 +3,15 @@ name: Checks on integration-ready (can a pull request be cut from it)
 # Every check of a push that `tools-build.yml` leaves out, over the commit `integration-ready`
 # stands on: the quick checks, clippy, documents, registers, censuses, hygiene, and the Rust tests
 # of what changed.  `tools-build.yml` starts it when it moves the branch; loft and the check tools
-# are the ones it offered.  Linux only: Windows and macOS are the pull request's and the night's.
+# are the ones it offered.  Linux, and one Windows machine that only reports; macOS is the night's.
 #
 # **Green: a pull request can be cut from this commit** (`scripts/ready_overview.py` says it).
 # Red: integration-ready stays where it is, and the fix goes into the next pass or onto `daily-pr`.
 # "What changed" is measured from the last commit on which this run was green, so what a red run
-# broke is tested again in the next.  The comparison of the emitted C only reports.
+# broke is tested again in the next.  Three jobs only report and make the run no redder: the
+# comparison of the emitted C, the tests on Windows, and the changed cells with the memory checks.
+# What a job leaves out it says as an annotation titled `NOT TESTED`; `scripts/ready_overview.py`
+# prints those, the red jobs with their first error, and the jobs that never ran.
 #
 # One at a time; of those that wait the newest runs, and it covers what the others would have.
 # `scripts/integration.py push --urgent WHY` stops them: a commit whose checks were stopped is not
@@ -83,6 +86,8 @@ jobs:
     outputs:
       legs: ${{ steps.plan.outputs.legs }}
       pins: ${{ steps.plan.outputs.pins }}
+      windows: ${{ steps.plan.outputs.windows }}
+      windows_left: ${{ steps.plan.outputs.windows_left }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -146,6 +151,95 @@ jobs:
           name: times-tests-${{ strategy.job-index }}
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
+
+  windows:
+    # @windows-leg: the tests of a change, before the pull request and the night run them all
+    name: Rust tests on Windows (reports only)
+    needs: what-to-test
+    if: needs.what-to-test.outputs.windows != ''
+    runs-on: windows-latest
+    # A hang guard: about 35 minutes is a machine's share (`WINDOWS_SECONDS` in scripts/pass_tests.py).
+    timeout-minutes: 75
+    # A report: what is red here is seen in this job and makes the run no redder.
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    env:   # as in ci.yml, which says why
+      LOFT_NATIVE_BACKEND: c
+      LOFT_TMPDIR: ${{ github.workspace }}/target/loft-native-cache
+      RUST_BACKTRACE: 1
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '10'
+      CARGO_HTTP_MULTIPLEXING: 'false'
+      WHAT: ${{ needs.what-to-test.outputs.windows }}
+      LEFT: ${{ needs.what-to-test.outputs.windows_left }}
+    steps:
+      - name: What of the change this machine leaves out
+        if: needs.what-to-test.outputs.windows_left != ''
+        run: echo "::notice title=NOT TESTED::$LEFT"
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/checkout-suite
+      - uses: ./.github/actions/windows-gcc
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Exclude build dirs from Defender
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}"
+          Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo"
+          Add-MpPreference -ExclusionPath "$env:USERPROFILE\.loft"
+      # Read-only, from the PR gate's `test` job on Windows: the path list must stay that job's.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+            target/loft-native-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build
+        # shellcheck disable=SC2086 # the flags are words
+        run: cargo build --bin loft && cargo test --no-run $WHAT
+      - name: Build the package libraries of the tests, and the components
+        run: |
+          ./target/debug/loft cache warm --from tests \
+            || echo "::warning::cache warm failed: the first test that needs a library builds it"
+          cargo run --quiet --bin loft-components -- --out target/components
+      - uses: taiki-e/install-action@nextest
+      - name: Test
+        run: scripts/ci_test_leg.sh pull_request "$WHAT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: times-tests-windows
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  changed-cells:
+    # @windows-exempt: AddressSanitizer of the Linux build; a cell answers alike on every platform
+    name: changed cells with the memory checks (reports only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A report, as the job above.
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}   # which commits were green
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Interpreted with freed memory overwritten, and compiled with AddressSanitizer
+        run: python3 scripts/changed_cells.py --loft "$PWD/target/release/loft"
 
   oracle:
     # @windows-exempt: the backends are compared with each other, on any one platform
@@ -275,6 +369,12 @@ jobs:
       - name: Which tests a change needs, and that no check of a push is left out
         if: always()
         run: python3 scripts/pass_tests_test.py
+      - name: How a commit stands, and that what never ran is named
+        if: always()
+        run: python3 scripts/ready_state_test.py
+      - name: Which language cells a commit changes
+        if: always()
+        run: python3 scripts/changed_cells_test.py
       - name: What counts as the same C, and to which cause a difference is put
         if: always()
         run: python3 scripts/emit_compare_test.py
@@ -504,7 +604,7 @@ jobs:
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what these checks cost
-    needs: [clippy, quick, what-to-test, tests, oracle, pins, registers, documents, census, hygiene, drawing, emitted-c, emitted-c-report]
+    needs: [clippy, quick, what-to-test, tests, windows, changed-cells, oracle, pins, registers, documents, census, hygiene, drawing, emitted-c, emitted-c-report]
     # Red checks are measured too.  This job reports: nothing depends on it, and it makes nothing red.
     # Stopped checks are not kept: their figures would read as those of a whole run.
     if: ${{ !cancelled() }}
