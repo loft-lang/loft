@@ -334,6 +334,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  function it holds, and giving it another one from the closure is refused
                  alike (loft#3273).  The cure is a closure that answers the function, written
                  outside (`link = choose();`), or a named function that takes the link.
+                 The NAME of a function, a parameter included, is captured and refused alike
+                 (loft#3279): write `g = h();` outside, a new name where `g` is a parameter, or
+                 keep the function in a field of a struct.
   (L-CapRebind)  a WHOLE-VALUE rebind of a captured heap local is not a mutation-through: a
                  record built before it keeps the store it was built with and answers the
                  build-time value; the local names a store of its own from the rebind on.  So

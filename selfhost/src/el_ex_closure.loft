@@ -576,13 +576,12 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         shared_coll_cap = el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct));
         if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && !shared_coll_cap {
-          // `@FR-L-CapLink` — a link to a function is captured as the function it holds, so the
-          // write is refused in the frame that binds it; a lambda between the two only relays it
-          // (loft#3273).
-          link_to_fn = el_types::base(ct) is TyFunction && if cv >= 0 { el_vars::tp(vars, cv) is TyRefVar } else { oc != null };
-          if link_to_fn {
+          // `@FR-L-CapLink` — a name of a function, or a link to one, is captured as the function it
+          // holds, so the write is refused in the frame that binds it; a lambda between the two only
+          // relays it (loft#3273, loft#3279).
+          if el_types::base(ct) is TyFunction && (cv >= 0 || oc != null) {
             if cv >= 0 && e.first_pass {
-              refuse_link_function(e, at, c);
+              refuse_function_write(e, vars, at, c, cv);
             }
             caps += [el::Capture { name: c, tp: if e.first_pass { ir::TyUnknown { n: 0 } } else { el_types::without_deps(ct) } }];
             continue;
@@ -796,10 +795,10 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             refuse_link_write(e, at, mc);
             continue;
           }
-          if mcv >= 0 && el_types::base(mct) is TyFunction && (el_vars::tp(vars, mcv) is TyRefVar) {
-            // (Calling the link reads it, which this list counts as well.)
+          if mcv >= 0 && el_types::base(mct) is TyFunction {
+            // (Calling the function reads it, which this list counts as well.)
             if rust_mutated_captures(e, d, caps, body!, called: false).contains(mc) {
-              refuse_link_function(e, at, mc);
+              refuse_function_write(e, vars, at, mc, mcv);
             }
             continue;
           }
@@ -837,8 +836,13 @@ fn refuse_link_write(e: el::El, at: integer, name: text) {
   el::diag_error(e, at, "Cannot write through the link '{name}' from a closure — a closure captures a scalar BY VALUE, so the write would not reach what '{name}' links to. In the closure, write that variable, field or element by its own name");
 }
 
-// `Parser::reject_written_link_captures`, for a link to a function.
-fn refuse_link_function(e: el::El, at: integer, name: text) {
+// `Parser::reject_written_link_captures`, for a function: `v` is a link to one, or its name.
+fn refuse_function_write(e: el::El, vars: el_vars::Vars, at: integer, name: text, v: integer) {
+  if !(el_vars::tp(vars, v) is TyRefVar) {
+    cure = if vars.vars[v].argument { "give it a name of its own outside (`{name}2 = choose();`)" } else { "write it outside (`{name} = choose();`)" };
+    el::diag_error(e, at, "Cannot give '{name}' another function from a closure — a closure captures a function BY VALUE, so '{name}' would keep the one it holds. Let the closure answer the function and {cure}, or keep the function in a field of a struct");
+    return;
+  }
   el::diag_error(e, at, "Cannot give the link '{name}' another function from a closure — a closure captures a function BY VALUE, so the write would not reach what '{name}' links to. Let the closure answer the function and write it outside (`{name} = choose();`), or write it in a named function that takes the link");
 }
 

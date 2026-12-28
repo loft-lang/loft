@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A closure does not give a captured function name another function.**  After `g = nine;`, the closure in
+`h = fn() { g = eight; };` changed only its own copy: `g()` still called `nine` and nothing said so.  It is refused
+now.  Let the closure answer the function and write it outside, `g = h();`, or keep the function in a field of a
+struct.  A parameter cannot be written outside either: give the answer a new name, `g2 = h();` (#3279).
+
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
 named before it, as a number or a text already did.  To use the changed index, make the value first:
