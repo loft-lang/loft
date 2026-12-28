@@ -453,7 +453,7 @@ impl Parser {
     /// Does running `n` itself — not its operands — change a place of the program: a call, or a
     /// write that is not into something this statement builds?
     fn changes_a_place(&self, n: &Value) -> bool {
-        match n {
+        match n.unspan() {
             Value::CallRef(..) => true,
             Value::Set(x, _) => matches!(self.vars.tp(*x).base(), Type::RefVar(_)),
             Value::Call(d, args) => {
