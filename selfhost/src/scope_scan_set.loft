@@ -1248,7 +1248,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   w = scope_scan::get(s.owner_witness, v);
   if w >= 0 {
     temps: vector<integer> = [];
-    kind = kind_past_moved_literals(s, scope_witness::witness_set_kind(s, b, value, v, ov, f, temps), v, ov, temps);
+    kind = kind_past_moved_literals(s, b, scope_witness::witness_set_kind(s, b, value, v, ov, f, temps), v, ov, temps, set_value, f);
     plain_release = scope_witness::release_witness(s, w, scope_drops::witness_hook(s, b, f, v, w));
     guarded_release = ir::NdIf { cond: distinct(s, w, v), t: plain_release, f: ir::NdNull };
     if kind == scope_witness::SET_MINT || kind == scope_witness::SET_MINT_READING {
@@ -1369,9 +1369,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
 // `@FR-O-Owner` — what a bind means to the owner witness of `v`, once the literals it moves into
 // `v` are left out of the `temps` that may hold the store.  Such a buffer is reset behind the bind,
 // so the witness takes the literal's store: read as still held by its buffer, the store had no
-// owner and leaked at the next rebind.  A bind whose every store sat in moved buffers is
-// `SET_OTHER` before them.
-fn kind_past_moved_literals(s: scope_scan::Scopes, kind: integer, v: integer, ov: integer, temps: vector<integer>) -> integer {
+// owner and leaked at the next rebind.  A bind whose every store sat in temps is `SET_OTHER`
+// before them: the temps of its `scanned` value that did not move (another arm's lifted call)
+// still release their own store.
+fn kind_past_moved_literals(s: scope_scan::Scopes, b: ir::Bundle, kind: integer, v: integer, ov: integer, temps: vector<integer>, scanned: ir::Node, f: ir::Function) -> integer {
   if !scope_fn::has(s.literal_moves, ov) && !scope_fn::has(s.literal_moves, v) {
     return kind;
   }
@@ -1393,7 +1394,13 @@ fn kind_past_moved_literals(s: scope_scan::Scopes, kind: integer, v: integer, ov
   if !moves {
     return kind;
   }
+  held: vector<integer> = [];
+  calls: vector<integer> = [];
+  if !scope_witness::choice_walk(b, scanned, f, calls, held) {
+    return kind;
+  }
   temps.clear();
+  temps += [for t in held if !(s.moved_local == ov && s.moved_av == t) && !pair_listed(s.moved_temps, ov, t) { t }];
   scope_witness::SET_MINT_UNLESS
 }
 
