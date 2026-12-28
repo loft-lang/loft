@@ -10770,9 +10770,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && self.vars.is_argument(*x),
             Value::Call(d, _) => {
-                (crate::use_analysis::names_a_place(&self.data, *d) && !self.reads_built_store(e))
-                    || (matches!(self.data.def(*d).def_type, DefType::Function)
-                        && crate::use_analysis::may_return_a_borrow(&self.data, *d))
+                !self.reads_built_store(e)
+                    && (crate::use_analysis::names_a_place(&self.data, *d)
+                        || (matches!(self.data.def(*d).def_type, DefType::Function)
+                            && crate::use_analysis::may_return_a_borrow(&self.data, *d)))
             }
             _ => false,
         })

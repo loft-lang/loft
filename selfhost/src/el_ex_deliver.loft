@@ -1047,7 +1047,8 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       match potail {
         // A NULLABLE vector local keeps its store (`Bind`): copied into the buffer where present.
         // (So does a dense local that views another local, `e = vv[0]; e`.)
-        NdVar { n: nn } => if !vars.vars[nn].argument && (nullable_vector(el_vars::tp(vars, nn)) || (el_vars::tp(vars, nn) is TyVector && el_ex_copy::views_a_local(vars, nn))) {
+        // (And one this pass bound to a value it could not lower, `@FR-O-Borrow-Final`.)
+        NdVar { n: nn } => if !vars.vars[nn].argument && (nullable_vector(el_vars::tp(vars, nn)) || el::unresolved_bind(e, nn) || (el_vars::tp(vars, nn) is TyVector && el_ex_copy::views_a_local(vars, nn))) {
           el_trace::retpromo(e, vars, nn, "Bind");
           if !el_types::deps(oret).contains(ba) {
             e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
@@ -1377,6 +1378,9 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // (A held discharge's member, `made(2)!.w`, is `Bind` on its work ref from the first pass on.)
   held_root = el_ex_base::held_record_root(e, ptail_blk);
   call_field = (!e.first_pass || held_root >= 0) && call_field_tail(e, tail);
+  // (`CopyBorrow` where the answer borrows a visible argument: no clear at the entry, for a tail
+  // that borrows nothing takes `Rename`, whose `ref_return` opens the body with one.)
+  borrow_copy = call_field && held_root < 0 && len([for bcd in el_types::deps(bl.result[0] ?? ir::TyVoid) if bcd >= 0 && bcd < len(vars.vars) && vars.vars[bcd]!.argument && !hidden_param(e, vars, bcd) { 1 }]) > 0;
   reduce_tail = !e.first_pass && match tail { NdBlock { block: rdb } => rdb[0].name == "reduce", _ => false };
   field_tail = field_tail || call_field || held_root >= 0;
   // (So is a vector member of a local tuple shadow, `__tp_p.0`, `@FR-F-ParamTuple`.)
@@ -1764,7 +1768,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     } else {
       [vclear, vappend, b]
     };
-    bl.operators[-1] = el_ir::v_block(vcopy_ops, own, "one_buffer_vec_copy");
+    bl.operators[-1] = el_ir::v_block(vcopy_ops, own, if borrow_copy { "borrow_tail_copy_104" } else { "one_buffer_vec_copy" });
     bl.result = [if tsubj >= 0 && !had_ba { el_types::without_deps(own) } else { own }];
     if call_field {
       // (The body keeps the borrows the first pass merged, `MergeAttr`: Rust's
@@ -1793,7 +1797,9 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     el::refuse(e, "a function returning a vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
   }
-  bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), bl.operators[0]] };
+  if !borrow_copy {
+    bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), bl.operators[0]] };
+  }
   ir::NdBlock { block: [bl] }
 }
 
@@ -1809,23 +1815,8 @@ fn syn_is_projection(e: el::El, n: integer) -> boolean {
 }
 
 fn syn_bound_from_projection(e: el::El, n: integer, name: text) -> boolean {
-  if n < 0 || e.p.nodes[n] is SLambda {
-    return false;
-  }
-  hit = match e.p.nodes[n] {
-    SLet { name: ln, e: lv } => ln == name && lv != null && syn_is_projection(e, lv!),
-    SAssign { op, target, e: av } => op == "=" && av != null && match e.p.nodes[target] { SName { name: tn, member } => tn == name && member == "", _ => false } && syn_is_projection(e, av!),
-    _ => false
-  };
-  if hit {
-    return true;
-  }
-  for c in el_length::children(e, n) {
-    if syn_bound_from_projection(e, c, name) {
-      return true;
-    }
-  }
-  false
+  av = el_retpromo::first_bind(e, n, name);
+  av >= 0 && syn_is_projection(e, av)
 }
 
 fn count_syn_assigns(e: el::El, n: integer, name: text) -> integer {

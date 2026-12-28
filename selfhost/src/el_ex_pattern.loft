@@ -1133,8 +1133,10 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   if proj == null {
     // (A plain struct's element is the slot itself, read through no field; a type variable's
     // stays bare at its stride marker for monomorph to wrap.)
-    gn = el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]);
-    read = el_ir::v_block([if psd >= 0 && tvs == null { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
+    // An element stored by its record's number is read through that number.
+    by_number = (psd >= 0 || sed >= 0) && !e.first_pass && el_ex_substitute::linked_record(e, elm);
+    gn = if by_number { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: sv }, at]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]) };
+    read = el_ir::v_block([if by_number || (psd >= 0 && tvs == null) { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
   } else {
     fr = field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
     pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));
@@ -1530,6 +1532,9 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
       match e.p.nodes[pn0] { PName { fields: fs } => { if len(fs) > 0 { split = true; } }, _ => {} }
     }
   }
+  // (`A, B => …` without a binding is one arm per pattern too, the patterns `|` joins before the
+  // first comma tested as one: `all_discs`, then `multi_branches`.)
+  comma = if split || len([for pw in listed if !(e.p.nodes[pw] is PName) { 1 }]) > 0 { -1 } else { first_after_comma(e, listed) };
   first_names: vector<text> = [];
   alt_names: vector<text> = [];
   for pn in listed {
@@ -1770,6 +1775,9 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
           alt_names += [anames.join("|")];
           r.alts += [VAlt { cond: c, binds: ab, fcond: fc }];
         } else {
+          if comma > 0 && pn#index >= comma - 1 {
+            r.alts += [VAlt { cond: if pn#index < comma { r.cond ?? c } else { c }, binds: [], fcond: null }];
+          }
           r.binds += ab;
           if fc != null {
             r.fcond = if r.fcond == null { fc } else { el_ir::v_if(r.fcond!, fc!, ir::NdBoolean { b: false }) };
@@ -1822,6 +1830,22 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
     }
   }
   r
+}
+
+// The index of the first of the arm's patterns `listed` that a comma stands before, -1 without one.
+fn first_after_comma(e: el::El, listed: vector<integer>) -> integer {
+  for pn in listed {
+    if pn#index > 0 {
+      at = e.p.nodes[pn].at - 1;
+      while at > 0 && (e.p.src[at] is LineEnd || e.p.src[at] is Space) {
+        at -= 1;
+      }
+      if at >= 0 && e.p.src[at] is Comma {
+        return pn#index;
+      }
+    }
+  }
+  -1
 }
 
 fn sorted_ints(xs: vector<integer>) -> vector<integer> {

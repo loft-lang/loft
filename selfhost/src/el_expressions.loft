@@ -535,7 +535,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     vars.expect = el_types::without_deps(result);
   }
   if !place_ret && ttail >= 0 && (e.p.nodes[ttail] is STupleLit || e.p.nodes[ttail] is SIf || e.p.nodes[ttail] is SMatch) {
-    th_tail = el_ex_tuple::tuple_hint_type(e, result);
+    th_tail = el_ex_tuple::tuple_literal_hint(e, result);
     if !(th_tail is TyVoid) {
       vars.expect_node = ttail;
       vars.expect = th_tail;
@@ -1428,6 +1428,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         view_answer = true;
       }
     }
+    if delivered == null && !was_null_tail {
+      delivered = el_ex_return::unsettled_tail(e, vars, code, result);
+      view_answer = view_answer || (delivered != null && !e.first_pass);
+    }
     if delivered != null {
       code = delivered!;
       // A literal an earlier `return` answers is built into the buffer here too
@@ -2126,7 +2130,9 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
       // A parameter (-3) stands aside for a plain local of another arm, which `ls` names beside
       // it (`if c { w } else { fresh }`); a local viewing only parameters (-4) stands aside where
       // an earlier arm already renamed the buffer (`SkipJoinArm`, `tail_reads_buffer`).
-      if a == -4 { if b == -4 || b == -3 || b == -2 { -4 } else { -1 } } else if b == -4 { if a >= 0 && !work_ref(vars, a) { a } else if a == -3 || a == -2 { -4 } else { -1 } } else if a == -3 && b == -3 { -3 } else if a == -3 { if b >= 0 && !work_ref(vars, b) { b } else if b == -2 { -3 } else { -1 } } else if b == -3 { if a >= 0 && !work_ref(vars, a) { a } else if a == -2 { -3 } else { -1 } } else if a == -2 { b } else if b == -2 || a == b || (a >= 0 && b >= 0 && work_ref(vars, a) && work_ref(vars, b)) { a } else if a >= 0 && !work_ref(vars, a) && b >= 0 && work_ref(vars, b) { a } else if b >= 0 && !work_ref(vars, b) && a >= 0 && work_ref(vars, a) { b } else { -1 }
+      // (Two plain locals: the first is the buffer, the other keeps its own store and is handed
+      // back, `SkipJoinArm`.)
+      if a == -4 { if b == -4 || b == -3 || b == -2 { -4 } else { -1 } } else if b == -4 { if a >= 0 && !work_ref(vars, a) { a } else if a == -3 || a == -2 { -4 } else { -1 } } else if a == -3 && b == -3 { -3 } else if a == -3 { if b >= 0 && !work_ref(vars, b) { b } else if b == -2 { -3 } else { -1 } } else if b == -3 { if a >= 0 && !work_ref(vars, a) { a } else if a == -2 { -3 } else { -1 } } else if a == -2 { b } else if b == -2 || a == b || (a >= 0 && b >= 0 && work_ref(vars, a) && work_ref(vars, b)) { a } else if a >= 0 && !work_ref(vars, a) && b >= 0 && work_ref(vars, b) { a } else if b >= 0 && !work_ref(vars, b) && a >= 0 && work_ref(vars, a) { b } else if a >= 0 && b >= 0 { a } else { -1 }
     },
     // (In a match over a RECORD result, a local an arm defines and builds from a struct literal is
     // that arm's own mint, no borrow of the join (`arm_join_type`): it offers no candidate, and
@@ -2167,13 +2173,13 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
 }
 
 // `RetPromotion::Bind` with `substitute`: the work ref of the first arm's call in a body `code`
-// whose tail branch leaves the return buffer `buf` alone — that call builds into the buffer, the
+// whose tail branch answers nothing read from the return buffer `buf` — that call builds into the buffer, the
 // later arms' keep their own work refs (`SkipJoinArm`).  -1 for any other body.  The work ref is
 // retired here; the caller renames it.
 fn first_arm_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, buf: integer) -> integer {
   tail = body_tail(code);
   shape = user_block_tail(tail);
-  if buf < 0 || !(shape is NdIf || el_ex_return::branch_value(shape)) || el_ir::reads_var(tail, buf) {
+  if buf < 0 || !(shape is NdIf || el_ex_return::branch_value(shape)) || el_retpromo::delivered_leaf_reads(e, tail, buf) {
     return -1;
   }
   w = arm_for_buffer(e, vars, el_ex_deliver::arm_call_refs(e, vars, tail), buf);
@@ -2618,6 +2624,25 @@ fn merge_join_params(e: el::El, vars: el_vars::Vars, code: ir::Node, own: vector
   e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, dep)];
   bl.result = [el_types::with_deps(el_types::without_deps(ret), own + lent)];
   ir::NdBlock { block: [bl] }
+}
+
+// A `__vdb_N` no statement names holds nothing: a list copied into a tuple member had it, and the
+// return that copies the member itself took the copy away again (`tuple_member_copy_source`).  It
+// takes no init and no release (`Parser::retire_unnamed_vdbs`).
+fn retire_unnamed_vdbs(vars: el_vars::Vars, ops: vector<ir::Node>) {
+  made = [for r in vars.work_refs if starts_with(el_vars::label(vars, r), "__vdb_") && !vars.vars[r].argument && !vars.inline_refs.contains(r) { r }];
+  if len(made) == 0 {
+    return;
+  }
+  o = el_ir::VarOrder { seen: [], vars: [] };
+  for op in ops {
+    el_ir::vars_in_order(o, op);
+  }
+  for r in made {
+    if !(o.seen[r] ?? false) {
+      el_vars::unregister_work_ref(vars, r);
+    }
+  }
 }
 
 pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -> ir::Node? {
@@ -3392,10 +3417,15 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       }
       if !e.first_pass && len(vars.head_vars) > 0 {
         hpre: vector<ir::Node> = [];
-        for hv in vars.head_vars {
-          hcell = vars.head_cells[hv#index]!;
-          hkt = el::def(e, hcell).known_type;
-          hpre += [el_ir::v_set(hv, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: hv }, ir::NdInt { n: hkt }])];
+        // (Each local's pair goes ahead of those before it: the last local numbered is made first.)
+        for hv in 0..len(vars.vars) {
+          for hvi in 0..len(vars.head_vars) {
+            if vars.head_vars[hvi]! == hv {
+              hkt = el::def(e, vars.head_cells[hvi]!).known_type;
+              hpre = [el_ir::v_set(hv, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: hv }, ir::NdInt { n: hkt }])] + hpre;
+              break;
+            }
+          }
         }
         bl.operators = hpre + bl.operators;
       }
@@ -3477,6 +3507,9 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       // (`@C168`: the preamble by descending number — each entry put first — with every
       // literal element temp `_elm_N` among them, ascending, directly after the highest entry:
       // they are not the preamble loop's own, Rust inserts them after it.)
+      if !e.first_pass {
+        retire_unnamed_vdbs(vars, bl.operators);
+      }
       elm_ws: vector<integer> = [];
       for wr in vars.work_refs {
         wt = el_vars::tp(vars, wr);

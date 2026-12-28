@@ -886,7 +886,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     // where `join_shape` holds; otherwise `derive_monomorph_return_deps` and
     // `copy_param_returns_of_fresh_instance` settle it per arm, loft#2206.)
     if why2 == "a branch answer with a bare parameter arm" && record {
-      if join_shape(e, f, code_of(tmpl)) {
+      // (An arm at a value struct answers the parameter's shadow, a copy already:
+      // `promote_value_params`.)
+      if join_shape(e, f, code_of(tmpl)) && !el_ex_substitute::is_value_param(e, el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid)) {
         join_bind = true;
       }
       why2 = "";

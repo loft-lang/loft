@@ -838,6 +838,30 @@ impl Parser {
         }
     }
 
+    /// A `__vdb_N` no statement names holds nothing: a list copied into a tuple member had it, and
+    /// the return that copies the member itself took the copy away again
+    /// (`tuple_member_copy_source`).  It takes no init and no release.
+    fn retire_unnamed_vdbs(&mut self, ls: &[Value]) {
+        let mut made: Vec<u16> = self.vars.work_references();
+        made.retain(|&r| {
+            self.vars.label(r).starts_with("__vdb_") && self.work_ref_takes_preamble(r)
+        });
+        if made.is_empty() {
+            return;
+        }
+        let mut named = crate::fxhash::FxHashSet::default();
+        for op in ls {
+            op.walk(&mut |n| {
+                named.extend(n.var_named_here());
+            });
+        }
+        for r in made {
+            if !named.contains(&r) {
+                self.vars.unregister_work_ref(r);
+            }
+        }
+    }
+
     /// The null inits of the work refs at the head of a body: the slot allocator wants a
     /// `first_def` for each (`work_ref_takes_preamble` says which).
     fn work_ref_preamble(&mut self, ls: &mut Vec<Value>) {
@@ -948,6 +972,9 @@ impl Parser {
             // file (its buffer is numbered on pass 2 when it is declared below).  Allowed: the
             // order of these hidden stores is nothing a program observes.  Guard:
             // `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`.
+            if !self.first_pass {
+                self.retire_unnamed_vdbs(ls);
+            }
             self.work_ref_preamble(ls);
             // Inline-ref temporaries (parse_part work-refs for chained ref calls):
             // Insert null-init for each temp immediately BEFORE the statement that

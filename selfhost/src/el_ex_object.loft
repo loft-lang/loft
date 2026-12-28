@@ -1242,6 +1242,17 @@ pub fn unkept_closure(e: el::El, vars: el_vars::Vars, val: ir::Node) -> boolean 
   true
 }
 
+// A function value written to a struct's FIELD (`emit_fn_ref_field_write`): one read out of another
+// field is that field's number, copied as it is; any other is `fn_number_write`'s, which on the
+// first pass is asked with no value but a local's.
+pub fn fn_field_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Node, val: ir::Node, ft: ir::TypeT) -> ir::Node? {
+  match el_ir::unspan(val) {
+    NdBlock { block: vb } => if vb[0].name == "fn_ref_field_read" && len(vb[0].operators) > 0 { return el::cl(e, "OpSetInt4", [r, pos, vb[0].operators[0]!]); },
+    _ => {}
+  }
+  fn_number_write(e, vars, r, pos, if e.first_pass && !(el_ir::unspan(val) is NdVar) { ir::NdInt { n: 0 } } else { val }, ft)
+}
+
 // `fn_number_write` (@PLN199 G0b-2): a named function stored at `pos` of `r` — bound to a
 // `__fn_ref_tmp` first, so the write is that variable's projection (`FnRefDnr`).  Null for a
 // value that is no bare function name (a local, a lambda, a call: not carried).  `h.f = inc`

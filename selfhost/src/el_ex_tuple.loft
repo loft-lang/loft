@@ -178,7 +178,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (A boxed return's tail writes each member into its record: no copy of its own.)
     // Rust still mints the copy's `__ref_p2_N` there and then writes the local itself.
     boxed_rec = in_boxed_tail && !(x.tp is TyOptional) && x.tp is TyReference && el_ir::unspan(x.code) is NdVar;
-    if boxed_rec && !e.first_pass {
+    // (A parameter stands as it is, `@FR-B-Ref-Alias`, unless its type takes a lease of its own.)
+    if boxed_rec && !e.first_pass && !(match el_ir::unspan(x.code) { NdVar { n: bpv } => vars.vars[bpv]!.argument, _ => false } && !leases_whole_type(e, x.tp)) {
       _ = el_vars::work_ref_p2(vars, el_types::with_deps(x.tp, []));
     }
     // (A member read off a PARAMETER is left alone, `@FR-B-Ref-Alias`: the tuple holds a view.)
@@ -357,8 +358,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tps += [(fl ?? wx).tp];
       continue;
     }
-    // Type::Text leg.
-    if (x.tp is TyText || nullable_text) && !in_boxed_tail {
+    // Type::Text leg.  (A tuple answered at the tail as one named by `return`.)
+    if x.tp is TyText || nullable_text {
       tc = text_member_owned_copy(e, vars, x);
       items += [tc.code];
       tps += [tc.tp];
@@ -2882,6 +2883,17 @@ fn untag_nested_tuple_read(e: el::El, vars: el_vars::Vars, node: ir::Node, elems
       ir::NdTuple { items: out }
     },
     _ => node
+  }
+}
+
+// The expected type a declared result or parameter `tp` gives a tuple literal: the members as the
+// record stores them, so a literal of `S` in a `S?` member is built as its tagged slot, as it is
+// for a declared local.  Void for a type that is no tuple.
+pub fn tuple_literal_hint(e: el::El, tp: ir::TypeT) -> ir::TypeT {
+  members = match tuple_hint_type(e, tp) { TyTuple { elems } => elems, _ => return ir::TyVoid };
+  match el_types::base(el_types::peel_link(tp)) {
+    TyReference { n } => ir::TyTuple { elems: [for m in members { at = el::def(e, n).attributes[m#index]!.typedef[0] ?? ir::TyVoid; if is_nullable_wrapper(e, at) { at } else { m } }] },
+    _ => ir::TyTuple { elems: members }
   }
 }
 

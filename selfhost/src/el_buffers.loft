@@ -296,8 +296,8 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
 fn promote_in(e: el::El, d: integer) -> integer {
   vars = with_claims(e, d);
   code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
-  // (`promote_work_buffers_in` parks `Value::Null` in `definitions[d].code` while walking `d`,
-  // so `loft_callee_admits` declines a direct self-call: recursion needs a buffer per frame.)
+  // (Parked while `d` is walked, as `promote_work_buffers_in` does; a direct self-call is admitted
+  // all the same, `has_loft_body`, and each frame of the recursion holds a buffer for the next.)
   e.b.data.definitions[d].code = [ir::NdNull];
   promoted = 0;
   // (The promoted locals become parameters in the order they are taken.)
@@ -702,7 +702,7 @@ fn one_op_wrapper(e: el::El, d: integer) -> integer {
 // answer's deps and a returned function value are the only ways out.
 fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
   def = el::def(e, d);
-  if def.def_type != el::DT_FUNCTION || def.rust != "" || !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {
+  if def.def_type != el::DT_FUNCTION || def.rust != "" || !has_loft_body(e, d) {
     return false;
   }
   a = def.attributes[i];
@@ -718,6 +718,12 @@ fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
   }
   seen: vector<integer> = [];
   !answer_can_hold(e, r, i, seen)
+}
+
+// `Data::has_loft_body`: does `d` have a loft body — here, read ahead by the header sweep, or in the
+// unit of the file a header placed it from?
+fn has_loft_body(e: el::El, d: integer) -> boolean {
+  !el_ir::is_null(el::def(e, d).code[0] ?? ir::NdNull) || e.placed.bodied_elsewhere.contains(d) || e.bodied_ahead.contains(d)
 }
 
 // Can an answer of type `t` hold parameter `i`'s store past the call?  At any depth: a type

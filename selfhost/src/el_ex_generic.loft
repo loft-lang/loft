@@ -209,7 +209,7 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
       vars.bare_literal = node;
     }
     hlc = el_ex_object::literal_context(e, hpt);
-    th_arg = el_ex_tuple::tuple_hint_type(e, hpt);
+    th_arg = el_ex_tuple::tuple_literal_hint(e, hpt);
     tup_hinted = !(th_arg is TyVoid) && (e.p.nodes[node] is STupleLit || e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch);
     // (A format string handed to a parameter an interpolation targets is read against that
     // parameter, its expectation set for this argument alone — @PLN124; a generic literal or

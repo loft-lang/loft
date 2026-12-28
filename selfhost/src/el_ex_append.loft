@@ -406,7 +406,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   by_other = !e.first_pass && other_name_reads(e, vars, place, rec, inner, items);
   // (Where the literal REPLACES the field, `=`, its items are staged ahead of the clear instead:
   // built inside the append they would read the emptied field.  @FR-E-Asgn)
-  writes_fld = !e.first_pass && !replaces && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && el_ex_bind::runs_a_call(e, it_wf) && !(e.p.nodes[it_wf] is SStructLit) { 1 }]) > 0;
+  writes_fld = !e.first_pass && !replaces && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && gives_to_a_writer(e, it_wf, el_vars::name_of(vars, rec)) && !(e.p.nodes[it_wf] is SStructLit) { 1 }]) > 0;
   // (…except an item that hands the field, or the record holding it, to a function VALUE: the
   // whole literal is built apart, ahead of the clear, as `literal_part_may_write_destination`
   // has it.)
@@ -419,13 +419,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       el::refuse(e, "a field append of this element type: {type_kind(inner)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if writes_fld && el_ex_literal::hands_place_to_writer(e, built.code, p.code) {
-      return ex(el::cl(e, "OpAppendVector", [p.code, built.code, ir::NdInt { n: arow }]), ir::TyVoid);
-    }
-    btmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
-    el_vars::set_skip_free(vars, btmp, "own_buf_field");
-    el_vars::mark_inline(vars, btmp, "own_buf_field");
-    return ex(ir::NdInsert { items: [el_ir::v_set(btmp, built.code), el::cl(e, "OpAppendVector", [p.code, ir::NdVar { n: btmp }, ir::NdInt { n: arow }])] }, ir::TyVoid);
+    return apart_append(e, vars, p.code, built.code, inner, arow, replaces);
   }
   elm = -1;
   elm_dep: vector<integer> = if rec >= 0 { [rec] } else { el_types::deps(p.tp) };
@@ -670,10 +664,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           built_fa = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
           arow_fa = el_ex_vector::append_row(e, inner);
           if arow_fa >= 0 {
-            btmp_fa = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
-            el_vars::set_skip_free(vars, btmp_fa, "own_buf_field");
-            el_vars::mark_inline(vars, btmp_fa, "own_buf_field");
-            return ex(ir::NdInsert { items: [el_ir::v_set(btmp_fa, built_fa.code), el::cl(e, "OpAppendVector", [p.code, ir::NdVar { n: btmp_fa }, ir::NdInt { n: arow_fa }])] }, ir::TyVoid);
+            return apart_append(e, vars, p.code, built_fa.code, inner, arow_fa, replaces);
           }
         }
         why = if !local { "through a place that is no local" } else if len(items) != 1 { "among several items" } else if !plain_values { "beside a value built in place" } else { "through a call that may write it" };
@@ -1053,16 +1044,79 @@ pub fn other_name_reads(e: el::El, vars: el_vars::Vars, place: ir::Node, rec: in
   if el_ex_place::alias_reads(e, vars, rec, inner, items) {
     return true;
   }
+  rname = el_vars::name_of(vars, rec);
+  if heap_def(inner) >= 0 && len([for hit in items if holds_an_element_of(e, vars, hit, rname, heap_def(inner)) { 1 }]) > 0 {
+    return true;
+  }
   if !has_element_step(e, place) {
     return false;
   }
-  rname = el_vars::name_of(vars, rec);
   for it in items {
     if indexes_root(e, it, rname) {
       return true;
     }
   }
   false
+}
+
+// Does `n` hold a discharge (`!`, `?`, `??`) of a record `rd` read out of a vector of the local
+// `rname`?  Its `__ncr_N` / `__ncc_N` is a view of that local whose type can hold the element.
+fn holds_an_element_of(e: el::El, vars: el_vars::Vars, n: integer, rname: text, rd: integer) -> boolean {
+  subject = match e.p.nodes[n] {
+    SPostfix { op, e: pe } => if (op == "!" || op == "?") && pe != null { pe! } else { -1 },
+    SBin { op, l } => if op == "??" { l } else { -1 },
+    _ => -1
+  };
+  if subject >= 0 {
+    match e.p.nodes[unparen(e, subject)] {
+      SIndex { e: base, range } => if !range && base != null && el_ex_into::syntax_names(e, base!, rname) {
+        elem = match el_types::base(chain_type(e, vars, base!)) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
+        if heap_def(elem) == rd {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  for c in el_length::children(e, n) {
+    if holds_an_element_of(e, vars, c, rname, rd) {
+      return true;
+    }
+  }
+  false
+}
+
+// The declared type a chain of members and indexes over a local names (`s.a`, `s.a[0].b`), void for
+// any other form.
+fn chain_type(e: el::El, vars: el_vars::Vars, n: integer) -> ir::TypeT {
+  match e.p.nodes[n] {
+    SName { name, member } => {
+      v = if member == "" { el_vars::var(vars, name) } else { -1 };
+      if v >= 0 { el_types::peel_link(el_vars::tp(vars, v)) } else { ir::TyVoid }
+    },
+    SMember { e: recv, name, call } => {
+      if call || recv == null {
+        return ir::TyVoid;
+      }
+      d = heap_def(el_types::base(chain_type(e, vars, recv!)));
+      if d < 0 {
+        return ir::TyVoid;
+      }
+      for a in el::def(e, d).attributes {
+        if a.name == name {
+          return a.typedef[0] ?? ir::TyVoid;
+        }
+      }
+      ir::TyVoid
+    },
+    SIndex { e: base, range } => {
+      if range || base == null {
+        return ir::TyVoid;
+      }
+      match el_types::base(chain_type(e, vars, base!)) { TyVector { inner } => inner, _ => ir::TyVoid }
+    },
+    _ => ir::TyVoid
+  }
 }
 
 fn has_element_step(e: el::El, n: ir::Node) -> boolean {
@@ -1514,7 +1568,7 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
       return ex(ir::NdNull, ir::TyVoid);
     }
     ops0: vector<ir::Node> = [];
-    if (vt is TyOptional) && !vars.vars[v].argument && !vars.amp_keyed.contains(v) {
+    if (vt is TyOptional) && !vars.vars[v].argument {
       ops0 += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kkt0 }]), ir::NdNull)];
     }
     ops0 += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: v }, ir::NdInt { n: kkt0 }, ir::NdInt { n: 65535 }]))] + kcopy! + [el::cl(e, "OpFinishRecord", [ir::NdVar { n: v }, ir::NdVar { n: elm }, ir::NdInt { n: kkt0 }, ir::NdInt { n: 65535 }])];
@@ -1558,7 +1612,7 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     }
     kkt = el_schema::keyed_type(e, el_types::without_deps(dest));
     ops: vector<ir::Node> = [];
-    if (vt is TyOptional) && !vars.vars[v].argument && !vars.amp_keyed.contains(v) {
+    if (vt is TyOptional) && !vars.vars[v].argument {
       ops += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kkt }]), ir::NdNull)];
     }
     ops += [el::cl(e, "OpFillKeyed", [ir::NdVar { n: v }, x.code, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])];
@@ -1869,6 +1923,20 @@ pub fn calls_value(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   false
 }
 
+// A literal built in a buffer of its own and put into the vector field `place`: an append adds the
+// finished buffer as it stands, an `=` holds a copy of it past the clear (`__p154_rhs_N`).
+fn apart_append(e: el::El, vars: el_vars::Vars, place: ir::Node, built: ir::Node, inner: ir::TypeT, row: integer, replaces: boolean) -> Ex {
+  if !replaces {
+    return ex(el::cl(e, "OpAppendVector", [place, built, ir::NdInt { n: row }]), ir::TyVoid);
+  }
+  held = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
+  ex(ir::NdInsert { items: [
+    el_ir::v_set(held, ir::NdNull),
+    el::cl(e, "OpAppendVector", [ir::NdVar { n: held }, built, ir::NdInt { n: row }]),
+    el::cl(e, "OpAppendVector", [place, ir::NdVar { n: held }, ir::NdInt { n: row }])
+  ] }, ir::TyVoid)
+}
+
 // Does a call through a function value under `n` take the place `place`, or a prefix of it, whose
 // root is the local `name`?  Any argument but a plain member chain that names the root counts.
 fn gives_place_to_a_value(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: ir::Node) -> boolean {
@@ -2031,6 +2099,10 @@ pub fn field_vec_lit_assign(e: el::El, vars: el_vars::Vars, p: Ex, rhs: integer)
   }
   #ends "lead advances at most once per fa_items element"
   while lead < len(fa_items) && match el_ir::unspan(fa_items[lead]!) { NdSet { var: sv } => starts_with(el_vars::label(vars, sv), "__p154_rhs_") || starts_with(el_vars::label(vars, sv), "__ref_"), _ => false } {
+    lead += 1;
+  }
+  // (The buffer's fill, `OpAppendVector(__p154_rhs_N, …)`, stands ahead of the clear with its bind.)
+  if lead > 0 && lead < len(fa_items) && match el_ir::unspan(fa_items[lead]!) { NdCall { args: lfa } => len(lfa) == 3 && match el_ir::unspan(lfa[0]!) { NdVar { n: lfv } => starts_with(el_vars::label(vars, lfv), "__p154_rhs_"), _ => false }, _ => false } {
     lead += 1;
   }
   fa_snap = fa_items[0..lead];

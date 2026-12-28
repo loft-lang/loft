@@ -51,6 +51,7 @@ use el_ex_closure;
 use el_ex_into;
 use el_ex_append;
 use el_ex_name;
+use el_retpromo;
 use el_ex_link;
 use el_ex_tuple;
 use el_walk_replace;
@@ -503,6 +504,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
             vars.place_setup = [el_ir::v_set(f3, el0)];
             p.code = ir::NdCall { def_nr: tgd, args: [ir::NdVar { n: f3 }, tga[1]!] };
           }
+        } else if starts_with(el::def(e, tgd).name, "OpGet") && len(tga) == 2 && el0 is NdCall && el_ex_link::is_place_return_call(e, vars, el0) {
+          // (A member of the tuple a `-> &(…)` call names, `pair(h).0 += 10`: the call runs once.)
+          ptd = heap_def(match el0 { NdCall { def_nr: pcd } => el::def(e, pcd).returned[0] ?? ir::TyVoid, _ => ir::TyVoid });
+          if ptd >= 0 {
+            f3c = el_vars::create_unique(vars, "_place", ir::TyReference { n: ptd, dep: el_retpromo::call_result_deps(e, el0) });
+            vars.place_setup = [el_ir::v_set(f3c, el0)];
+            p.code = ir::NdCall { def_nr: tgd, args: [ir::NdVar { n: f3c }, tga[1]!] };
+          }
         }
       },
       _ => {}
@@ -676,7 +685,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     if !elem_slot && el_ex_object::unkept_closure(e, vars, fx.code) {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    fw = el_ex_object::fn_number_write(e, vars, fargs[0]!, fargs[1]!, if e.first_pass && !(el_ir::unspan(fx.code) is NdVar) { ir::NdInt { n: 0 } } else { fx.code }, p.tp);
+    fw = if elem_slot { el_ex_object::fn_number_write(e, vars, fargs[0]!, fargs[1]!, if e.first_pass && !(el_ir::unspan(fx.code) is NdVar) { ir::NdInt { n: 0 } } else { fx.code }, p.tp) } else { el_ex_object::fn_field_write(e, vars, fargs[0]!, fargs[1]!, fx.code, p.tp) };
     if fw == null {
       if !e.first_pass && !elem_slot {
         is_branch_fn = e.p.nodes[rhs] is SIf || e.p.nodes[rhs] is SMatch || (e.p.nodes[rhs] is SBin && match e.p.nodes[rhs] { SBin { op: fbop } => fbop == "??", _ => false }) || el_ir::unspan(fx.code) is NdIf;
@@ -3028,7 +3037,12 @@ pub fn alias_reads(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::Type
       aliases += [b];
     }
   }
-  goals = [ir::TyVector { inner: inner, dep: [] }, inner];
+  // (A view of the destination holds the vector itself or one of its records: a text or a scalar
+  // read out of the same root names some other place.)
+  goals: vector<ir::TypeT> = [ir::TyVector { inner: inner, dep: [] }];
+  if !el_ex_call::scalar(el_types::base(inner)) && !(el_types::base(inner) is TyText) {
+    goals += [inner];
+  }
   held: vector<integer> = [];
   for a in aliases {
     if !vars.inline_refs.contains(a) && type_may_hold(e, el_vars::tp(vars, a), goals, []) {
@@ -3650,7 +3664,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       return ex(ir::NdNull, ir::TyVoid);
     }
     el_vars::drop_use(vars, v);
-    if opt_keyed_local && !vars.amp_keyed.contains(v) && !e.first_pass {
+    if opt_keyed_local && !e.first_pass {
       kdb = el_schema::keyed_type(e, el_types::without_deps(el_types::base(vt)));
       return ex(ir::NdInsert { items: [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kdb }]), ir::NdNull)] + ops! }, ir::TyVoid);
     }

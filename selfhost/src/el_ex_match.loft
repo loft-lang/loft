@@ -1053,6 +1053,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
               ag = if ug != null && al.fcond != null { el_ir::v_if(al.fcond!, ug!, ir::NdBoolean { b: false }) } else if ug != null { ug! } else { al.fcond! };
               gb = if ug != null || len(al.binds) > 0 { el_ir::v_block(al.binds + [ag], ir::TyBoolean, "match_guard") } else { ag };
               out += [MArm { cond: el_ir::v_if(al.cond, gb, ir::NdBoolean { b: false }), code: ac_al, tp: b.tp }];
+            } else if len(al.binds) == 0 {
+              out += [MArm { cond: al.cond, code: ac_al, tp: b.tp }];
             } else {
               ai = el_ir::v_block(al.binds + [b_al], arm_own_tp(e, b), "match_arm");
               if !e.first_pass && el_types::base(b.tp) is TyReference && !(b.tp is TyOptional) {

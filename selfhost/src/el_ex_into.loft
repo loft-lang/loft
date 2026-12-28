@@ -878,7 +878,11 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   }
   // A promoted return buffer (an argument) is built into: its mint guarded to reuse a buffer
   // the caller handed in live, and no reset.
-  if vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer {
+  // (A record a literal leaves partly unwritten — an inline tagged slot, zero where it is absent —
+  // is cleared whole each time, `record_is_fully_written_by_a_literal`.)
+  if vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer && !e.first_pass && !el_ex_link::fully_written_by_literal(e, el_ex_base::heap_def(el_vars::tp(vars, v))) {
+    ops = ops[1..];
+  } else if vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer {
     r = ir::NdVar { n: v };
     live = el_ir::v_if(el::cl(e, "OpRefIsNull", [r]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [r]));
     mint = ops[1] ?? ir::NdNull;
@@ -2057,7 +2061,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           // A function-valued field given a named function (`fn_number_write`).
           if e.first_pass {
             // (A function-value local mints no temporary: only a named function or a lambda does.)
-            _ = el_ex_object::fn_number_write(e, vars, r, ir::NdInt { n: 0 }, if el_ir::unspan(x.code) is NdVar { x.code } else { ir::NdInt { n: 0 } }, at);
+            _ = el_ex_object::fn_field_write(e, vars, r, ir::NdInt { n: 0 }, x.code, at);
             found += [fname];
             continue;
           }
@@ -2081,7 +2085,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           if el_ex_object::unkept_closure(e, vars, x.code) {
             return null;
           }
-          fw = el_ex_object::fn_number_write(e, vars, r, ir::NdInt { n: field_position(e, d, fname) }, x.code, at);
+          fw = el_ex_object::fn_field_write(e, vars, r, ir::NdInt { n: field_position(e, d, fname) }, x.code, at);
           if fw == null {
             if !e.first_pass {
               is_branch_lit = e.p.nodes[fe!] is SIf || e.p.nodes[fe!] is SMatch || (e.p.nodes[fe!] is SBin && match e.p.nodes[fe!] { SBin { op: fbop2 } => fbop2 == "??", _ => false }) || el_ir::unspan(x.code) is NdIf;
