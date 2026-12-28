@@ -270,18 +270,24 @@ fn bound_rhs(code: &Value, dst: u16) -> Option<&Value> {
 /// The SUBJECT a NULL DISCHARGE was applied to — `e` in `e?`, `e ?? d`, `e ?? return` — when
 /// `v` is one, and `None` when it is not.
 ///
-/// ONE home for the two shapes the discharge lowering produces, because two questions read it
+/// ONE home for the shapes the discharge lowering produces, because two questions read it
 /// and each used to carry its own matcher: which variable a place ROOTED in a discharge writes
 /// through ([`lhs_base_var`], so `const` still binds through `h.i?.x = …`), and which place a
 /// discharge that IS the target was reading ([`Parser::peel_place_discharge`], `@FR-E-Asgn-Discharge`).
 /// A non-trivial subject is bound to a `__ncc_N` / `ncr_N` temp by the block's own head
 /// statement; a bare VARIABLE subject can be read twice for free, so it lowers to a plain `if`
-/// with no temp and the subject stands in the then arm.
+/// with no temp and the subject stands in the then arm — or, where the other arm never answers
+/// (`n!`), to that arm's test ahead of the variable.
 fn null_discharge_subject<'a>(v: &'a Value, data: &crate::parser::Data) -> Option<&'a Value> {
     match v.unspan() {
         Value::Block(bl) if bl.name == "ncc" || bl.name == "ncr" => {
             match bl.operators.first().map(Value::unspan) {
                 Some(Value::Set(_, subject)) => Some(subject),
+                // `n!` on a bare variable: the halt where it is absent, then the variable.
+                Some(Value::If(..)) => bl
+                    .operators
+                    .last()
+                    .filter(|tail| matches!(tail.unspan(), Value::Var(_))),
                 _ => None,
             }
         }
@@ -902,6 +908,7 @@ impl Parser {
         // pass before the work_texts null-init loop below, so the synthesized
         // temps get null-inited + slot-allocated + freed like any work-text.
         if !self.first_pass {
+            self.check_held_defaults(&v);
             self.wrap_value_text_dest(&mut v);
         }
         self.fill_buffer_bound_to_forwarder(&mut v);
@@ -3668,7 +3675,8 @@ use a separate collection or add after the loop"
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Cannot assign {got} to {target} of type {want}"
+                "Cannot assign {got} to {target} of type {want}{}",
+                self.data.fewer_parameters_cure(s_type, f_type)
             );
         }
     }
@@ -6638,7 +6646,7 @@ use a separate collection or add after the loop"
         {
             Type::Vector(Box::new(f_type.peel_link().base().content()), Deps::none())
         } else {
-            f_type.clone()
+            self.assignment_expects(f_type, var_nr)
         };
         let prev_read_target = std::mem::replace(&mut self.expected, read_target);
         let rhs_pos = *self.lexer.peek_pos();
@@ -7077,6 +7085,18 @@ use a separate collection or add after the loop"
             let (copy, owned) = self.tuple_whole_bind_copy(*src, &elems);
             *code = copy;
             s_type = owned;
+        } else if op == "="
+            && !self.amp_pending
+            && matches!(to, Value::Var(_))
+            && (matches!(code.unspan(), Value::TupleGet(..))
+                || crate::use_analysis::nested_member_read(code).is_some())
+            && matches!(s_type.base(), Type::Tuple(_))
+        {
+            // A member that is itself a tuple (`m = t.0`, `(m, z) = t`) is bound as a tuple
+            // literal takes it: each heap member copied (loft#3129).
+            if let Some(owned) = self.tuple_member_owned_copy(code, &s_type.clone()) {
+                s_type = owned;
+            }
         } else if op == "="
             && !self.amp_pending
             && matches!(to, Value::Var(_))
@@ -12052,6 +12072,7 @@ use a separate collection or add after the loop"
 
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {
         let outer_discharge = self.last_place_discharge;
+        let outer_halt = self.last_place_halt.take();
         let at = *self.lexer.peek_pos();
         let outer_discard = self.discard_slot.take();
         let tp = self.parse_assign_inner(code);
@@ -12081,6 +12102,7 @@ use a separate collection or add after the loop"
             }
         }
         self.last_place_discharge = outer_discharge;
+        self.last_place_halt = outer_halt;
         if !self.first_pass
             && let Value::Set(v, _) = code.unspan()
         {
@@ -12145,6 +12167,7 @@ use a separate collection or add after the loop"
         // loft#1205 — only a discharge built by THIS left-hand side may be peeled below,
         // so the flag starts clear rather than carrying an earlier statement's answer.
         self.last_place_discharge = false;
+        self.last_place_halt = None;
         let vars_before_lhs = self.vars.next_var();
         let mut f_type = self.parse_operators(&Type::Unknown(0), code, &mut parent_tp, 0);
         // `@C183` — a whole write of a present head-node local writes its field, which can
@@ -12489,7 +12512,7 @@ use a separate collection or add after the loop"
                 }
                 _ => (None, u32::MAX),
             };
-            if let Some(rhs_elems) = rhs_elems_opt {
+            if let Some(mut rhs_elems) = rhs_elems_opt {
                 if rhs_elems.len() != var_nrs.len() {
                     diagnostic!(
                         self.lexer,
@@ -12516,6 +12539,26 @@ use a separate collection or add after the loop"
                             && d.base_var()
                                 .is_some_and(|r| r < self.vars.count() && !self.vars.is_argument(r))
                     });
+                // A member that is itself a tuple has no view to take: its words would name the
+                // stores of the tuple it is read off, a parameter's too (loft#3129).
+                let named = match rhs.unspan() {
+                    Value::Var(s) => Some(*s),
+                    _ => None,
+                };
+                let named_tuple = owned_base
+                    || named.is_some_and(|s| matches!(self.vars.tp(s).base(), Type::Tuple(_)))
+                    || Self::stored_tuple_dest(&rhs).is_some_and(|d| d.is_place_read(&self.data));
+                // Read off a field (`(m, z) = h.p`) it is the tuple of that member's reads.
+                if let Value::Tuple(items) = rhs.unspan_mut() {
+                    for (item, tp) in items.iter_mut().zip(rhs_elems.iter_mut()) {
+                        if matches!(tp.base(), Type::Tuple(_))
+                            && let Some(owned) = self.tuple_member_owned_copy(item, tp)
+                        {
+                            *tp = owned;
+                        }
+                    }
+                    rhs_type = Type::Tuple(rhs_elems.clone());
+                }
                 // T1.4: create a temp variable for the RHS tuple, then read elements.
                 let tmp_tp = rhs_type.clone();
                 let tmp = self.vars.work_refs(&tmp_tp, &mut self.lexer);
@@ -12627,8 +12670,9 @@ use a separate collection or add after the loop"
                         if let Some(bind) = self.keyed_member_bind(v_nr, &read, &rhs_elems[i]) {
                             bind
                         } else {
-                            if owned_base
-                                && Self::is_collection_type(rhs_elems[i].base())
+                            let member = rhs_elems[i].base();
+                            if (owned_base && Self::is_collection_type(member)
+                                || named_tuple && matches!(rhs_elems[i].base(), Type::Tuple(_)))
                                 && let Some(owned) =
                                     self.tuple_member_owned_copy(&mut read, &rhs_elems[i])
                                 && self.vars.exists(v_nr)
@@ -13149,11 +13193,18 @@ use a separate collection or add after the loop"
                 // is null), so there the read is discharged explicitly by the seed built
                 // below the F2 hoist.  `i? += 3` on a null `i` is 3, which is what the `?`
                 // said; without the seed it would be null, and the `?` would be noise.
+                //
+                // `place! op= e` says the value is there, so nothing is seeded: an absent place
+                // halts naming it, whatever its type, as reading `place!` does.  A plain `=` reads
+                // nothing and asks nothing.
                 let mut seed_wanted = false;
+                let mut halt = None;
                 if self.last_place_discharge
                     && let Some(place) = Self::peel_place_discharge(&to, &self.data)
                 {
+                    halt = self.last_place_halt.take().filter(|_| op != "=");
                     seed_wanted = op != "="
+                        && halt.is_none()
                         && !crate::parser::vectors::is_collection(f_type.base())
                         && (crate::data::is_scalar(f_type.base())
                             || matches!(f_type.base(), Type::Text(_)));
@@ -13229,11 +13280,15 @@ use a separate collection or add after the loop"
                         // and an append of record items writes through it twice per item
                         // (`OpNewRecord(<place>, …)`, `OpFinishRecord(<place>, …)`): left
                         // unhoisted, `k[bump()].mpts += [Pt { … }, Pt { … }]` called `bump` four
-                        // times.  The same once-evaluated binding, the type operand kept
+                        // times.  A narrow integer is read with its range's start as a third
+                        // operand.  The same once-evaluated binding, the third operand kept
                         // (`@FR-E-Asgn-Compound`: the place's addressing runs EXACTLY ONCE).
                         Value::Call(get_d, gargs)
-                            if self.data.def(*get_d).name == "OpGetField"
-                                && gargs.len() == 3
+                            if gargs.len() == 3
+                                && (self.data.def(*get_d).name == "OpGetField"
+                                    || crate::data::NarrowIntKind::is_get_op(
+                                        &self.data.def(*get_d).name,
+                                    ))
                                 && self.addressing_has_effects(&gargs[0]) =>
                         {
                             Some((
@@ -13392,7 +13447,13 @@ use a separate collection or add after the loop"
                 // seed built above instead: two calls, the value read from element 0 and
                 // written to element 1, silently.  Through `_place` it is one call, which is
                 // the whole point of the hoist and `(E-Asgn-Compound)`.
-                let discharge_seed = if seed_wanted && !self.first_pass {
+                let halts = halt.is_some();
+                let discharge_seed = if let Some(halt) = halt.filter(|_| !self.first_pass) {
+                    let base = f_type.base().clone();
+                    let present = self.coalesce_not_null(&to, &base);
+                    let absent = self.cl("OpNot", &[present]);
+                    Some(v_if(absent, halt, Value::Insert(Vec::new())))
+                } else if seed_wanted && !self.first_pass {
                     let base = f_type.base().clone();
                     self.discharge_seed(&to, &base)
                 } else {
@@ -13501,9 +13562,31 @@ use a separate collection or add after the loop"
                 // that binding, so a `_place` bound after it is a `_place` it cannot see —
                 // native reported `cannot find value var___place_1`, and the interpreter
                 // quietly seeded the wrong slot.
-                if let Some(seed) = discharge_seed {
-                    let assign = std::mem::replace(code, Value::Null);
-                    *code = Value::Insert(vec![seed, assign]);
+                if let Some(mut seed) = discharge_seed {
+                    // A place the assignment binds itself, first, is tested through that binding:
+                    // addressed again here, a call in it would run twice.
+                    let bound = match &*code {
+                        Value::Insert(ops) if halts => match ops.first().map(Value::unspan) {
+                            Some(Value::Set(p, at)) if at.unspan() == to.unspan() => Some(*p),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(place) = bound
+                        && let Value::If(absent, ..) = &mut seed
+                    {
+                        let present = self.coalesce_not_null(&Value::Var(place), f_type.base());
+                        **absent = self.cl("OpNot", &[present]);
+                    }
+                    let mut assign = std::mem::replace(code, Value::Null);
+                    *code = if bound.is_some()
+                        && let Value::Insert(ops) = &mut assign
+                    {
+                        ops.insert(1, seed);
+                        assign
+                    } else {
+                        Value::Insert(vec![seed, assign])
+                    };
                 }
                 // @PLN102 F2 — run the once-evaluated place binding before the compound.
                 if !f2_setup.is_empty() {
@@ -15458,8 +15541,24 @@ use a separate collection or add after the loop"
                 ops.push(self.cl("OpAppendVector", &[Value::Var(v_nr), view, rec_tp]));
                 Value::Insert(ops)
             }
-            _ => Value::Set(v_nr, Box::new(view)),
+            _ => self.materialize_nested_tuple(v_nr, tmp, elem, view),
         }
+    }
+
+    /// Bind `v_nr` to a member that is itself a tuple: held once, and each of ITS heap members
+    /// copied.  Any other member is bound as it is read.
+    fn materialize_nested_tuple(&mut self, v_nr: u16, tmp: u16, elem: &Type, view: Value) -> Value {
+        let Type::Tuple(elems) = elem.base() else {
+            return v_set(v_nr, view);
+        };
+        if self.first_pass || elems.iter().all(|e| crate::data::is_scalar(e.base())) {
+            return v_set(v_nr, view);
+        }
+        let held = self.create_unique("_tup_link", &elem.depending(tmp));
+        self.vars.defined(held);
+        let (copy, owned) = self.tuple_whole_bind_copy(held, elems);
+        self.change_var_type(v_nr, &owned);
+        Value::Insert(vec![v_set(held, view), v_set(v_nr, copy)])
     }
 
     /// Handle `v += expr` and `v = expr` where `v: &vector<T>`; returns true if handled.
@@ -16320,6 +16419,8 @@ use a separate collection or add after the loop"
                 name,
                 crate::variables::FnSources {
                     unnamed: true,
+                    made: lambda.into_iter().collect(),
+                    opaque: lambda.is_none(),
                     ..Default::default()
                 },
             );
@@ -16400,10 +16501,13 @@ use a separate collection or add after the loop"
         self.vars.restore_mentions(name, self.vars.save_mentions(w));
         self.vars
             .note_fn_lambda(name, self.vars.fn_lambda_of(w).filter(|&d| d != u32::MAX));
+        let made = self.vars.fn_lambda_of(w).filter(|&d| d != u32::MAX);
         self.vars.note_fn_sources(
             name,
             crate::variables::FnSources {
                 unnamed: true,
+                made: made.into_iter().collect(),
+                opaque: made.is_none(),
                 ..Default::default()
             },
         );
@@ -16943,9 +17047,18 @@ fn assigned_fn_sources(
             }
             Value::Insert(ops) if !ops.is_empty() => tail(&ops[ops.len() - 1], data, out),
             Value::Null => {}
-            Value::Int(d) if !captures(i64::from(*d)) => out.plain = true,
-            Value::FnRef(d, _, _) if !captures(i64::from(*d)) => out.plain = true,
-            _ => out.unnamed = true,
+            Value::Int(d) | Value::FnRef(d, _, _) if *d >= 0 => {
+                out.made.push(*d as u32);
+                if captures(i64::from(*d)) {
+                    out.unnamed = true;
+                } else {
+                    out.plain = true;
+                }
+            }
+            _ => {
+                out.unnamed = true;
+                out.opaque = true;
+            }
         }
     }
     match code.unspan() {

@@ -20,6 +20,13 @@ pub struct Ask {
   records: boolean
 }
 
+// The lock a program that stands on its own keeps beside it; "" for one held in memory (`<repl>`).
+pub fn lock_beside(prog: text) -> text { if prog == "" || prog.starts_with("<") { "" } else { "{prog}.lock" } }
+
+// Is what a `use` of `prog` installs written into the `lock` that governs it?  Into its package's alone: a
+// script pinned by the lock beside it chose its versions, and one without a lock binds no later run.
+pub fn is_recorded(prog: text, lock: text) -> boolean { lock != "" && lock != lock_beside(prog) }
+
 pub struct Answer {
   // The version to load, "" for none.
   version: text = "",
@@ -38,12 +45,21 @@ struct Known {
   answer: Answer
 }
 
-// What was read and answered so far in this run: both passes and every file ask once (loft#1684).
+// What was read and answered so far in this run: both passes and every file ask once (loft#1684, loft#3321).
 pub struct Kept {
   index: JsonValue,
-  // The index came from the registry in this run.
+  // A refresh from the registry was already attempted in this run.
   asked: boolean,
+  // The index in `index` came from the registry in this run.
+  answered: boolean = false,
   have_index: boolean,
+  tried_index: boolean = false,
+  index_why: text = "",
+  index_updated: text = "",
+  index_raw: text = "",
+  raw_loaded: boolean = false,
+  index_reads: integer = 0,
+  refresh_asks: integer = 0,
   feed: JsonValue,
   have_feed: boolean,
   feed_there: boolean,
@@ -52,7 +68,38 @@ pub struct Kept {
 }
 
 pub fn nothing_kept() -> Kept {
-  Kept { index: json_null(), asked: false, have_index: false, feed: json_null(), have_feed: false, feed_there: false, known: [], said: [] }
+  Kept {
+    index: json_null(),
+    asked: false,
+    answered: false,
+    have_index: false,
+    tried_index: false,
+    index_why: "",
+    index_updated: "",
+    index_raw: "",
+    raw_loaded: false,
+    index_reads: 0,
+    refresh_asks: 0,
+    feed: json_null(),
+    have_feed: false,
+    feed_there: false,
+    known: [],
+    said: []
+  }
+}
+
+// The raw text of `index.json` at `path`, read from disk at most once in this run (loft#3321).
+pub fn index_text(kept: Kept, path: text) -> text {
+  if kept.raw_loaded {
+    return kept.index_raw;
+  }
+  kept.raw_loaded = true;
+  if !exists(path) {
+    return "";
+  }
+  kept.index_reads += 1;
+  kept.index_raw = file(path).content() ?? "";
+  kept.index_raw
 }
 
 pub struct Registry {

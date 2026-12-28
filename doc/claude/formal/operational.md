@@ -588,6 +588,11 @@ and a text, while a list keeps both additions.  Oracles:
                       place is null.  The write lands in `place`.
                       `place? = e` therefore means `place = e` — a plain assignment has
                       no read to discharge.
+                      ⟨place! op= e, σ⟩  →  halt "place is null"      when σ(place) = null
+                                         →  ⟨place op= e, σ⟩        otherwise
+                      — the `!` says the value is there (N-Present), so an absent place
+                      halts as reading `place!` does, BEFORE `e` runs, for every type a
+                      place has.  `place! = e` reads nothing and is `place = e`.
                       An explicit `(a ?? d)` names two values and no place; it takes no
                       assignment at all.  ENFORCED at the assignment dispatcher, above
                       `assign_var_nr` — reached any later, a `text` target is an ICE
@@ -607,6 +612,7 @@ binds, never off the spelling the author wrote. `w[idx()]? += 1` therefore calls
 **once**, and the discharge and the operation land on the element that one call named; read
 off the original spelling instead it calls twice and reads one element while writing the
 next, which is the corruption the once-only rule exists to prevent.
+`x! += 3` halts on a null `x`, a collection included, and is `x += 3` otherwise.
 [DESIGN_DECISIONS.md @C92](../DESIGN_DECISIONS.md), [types.md (N-Default)](types.md);
 verified both backends — `loft-suite/attic/scripts/1205-a-discharged-place-writes-through-to-its-place.loft`.
 

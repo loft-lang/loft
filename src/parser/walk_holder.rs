@@ -164,6 +164,7 @@ impl Parser {
         let raw = ReplacePlace {
             root: v,
             steps: Vec::new(),
+            binds_link: false,
         };
         let p = resolve_full_place(&raw, scope.links, scope.aliases);
         scope

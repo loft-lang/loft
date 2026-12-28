@@ -760,8 +760,8 @@ break the same rule open.  So before the first edit (owner):
 1. **Name the rule** the issue breaks (`doc/claude/formal/`), as the last line of its body:
    `Rules: L-CapOwn, H-FreeTwice`, the main rule first.  `Rules: none`: no rule states the behaviour,
    so one may be missing.  `Rules: not applicable`: no language behaviour (CI, tools, speed).
-2. **Read the set**, the issues under that rule, open and cured:
-   `gh issue list --state all --search '"L-CapOwn" in:title,body,comments'`.
+2. **Read the set**, the issues under that rule, open and lately cured:
+   `python3 scripts/issue_rules.py --issue N` (`claim.py take N` prints it; no option: every rule).
 3. **Find the place where the rule should hold** (`python3 scripts/rule_tags.py sites <rule>`) and
    cure it there, not where the symptom shows.  A set with two causes gets two cures.
 4. **Say in the offer and the commit** which issues of the set the cure closes, which not, and why.

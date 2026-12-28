@@ -1414,6 +1414,12 @@ pub fn paren_value(e: el::El, n: integer, inside: boolean = false) -> integer {
   }
 }
 
+// The vector literal a chain or a parenthesised value that is read for a vector of type `t` starts
+// with (`z: vector<float> = [7] + f`): the type awaited is that literal's.  -1 for any other value.
+pub fn chain_literal(e: el::El, n: integer, t: ir::TypeT) -> integer {
+  if n >= 0 && el_types::base(t) is TyVector && (e.p.nodes[n] is SBin || e.p.nodes[n] is SParen) { paren_value(e, n, inside: true) } else { -1 }
+}
+
 // The local a step reads a part of: `x` of `x.f`, and of `x?.f` and `x!.f`, where the discharge
 // only stands before the step (`Parser::at_projection_step`).
 fn stepped_name(e: el::El, n0: integer) -> boolean {
@@ -1991,7 +1997,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
   }
 }
 
-fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -> ir::Node? {
+pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -> ir::Node? {
   items: vector<ir::Node> = [];
   for ta in el::def(e, td).attributes {
     mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
@@ -2506,13 +2512,13 @@ pub fn set_targets(n: ir::Node) -> vector<integer> {
 // A loop's variable (`loop_variable`), or a fresh `___N` for a `_` binding, defined.
 pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> integer {
   if id == "_" {
-    prior = el_vars::var(vars, "_");
+    prior = el_vars::var(vars, "_", el_vars::Made);
     u = el_vars::create_unique(vars, "_", t);
     if src_id == "_" {
       if prior >= 0 {
         vars.loop_spellings += [el_vars::LoopSpelling { lv: u, name: "_", prior: prior }];
       }
-      el_vars::set_name(vars, "_", u);
+      el_vars::set_name(vars, "_", u, el_vars::Made);
     }
     el_vars::set_defined(vars, u);
     vars.loop_vars += [u];
@@ -2520,13 +2526,14 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   }
   // `ended_spelling`: a spelling whose earlier binding has ended names that binding again once
   // the loop's body is read (`restore_loop_spelling`, in `pop_loop`, loft#2321).
-  prior = el_vars::var(vars, src_id);
+  src_kind = el_vars::loop_kind(vars, src_id);
+  prior = el_vars::var(vars, src_id, src_kind);
   lv = el_vars::loop_variable(vars, id, t, el_vars::loop_kind(vars, id));
   if src_id != "_" && prior >= 0 && prior != lv && el_vars::binding_ended(vars, prior) {
     vars.loop_spellings += [el_vars::LoopSpelling { lv: lv, name: src_id, prior: prior }];
   }
   if id != src_id {
-    el_vars::set_name(vars, src_id, lv);
+    el_vars::set_name(vars, src_id, lv, src_kind);
   }
   el_vars::set_defined(vars, lv);
   vars.loop_vars += [lv];
@@ -3419,7 +3426,7 @@ pub fn start_loop(e: el::El, vars: el_vars::Vars) -> integer {
   vars.ord_stack += [el_vars::LoopOrd { ord: vars.loops_started, depth: len(vars.active_loops), lv: -1 }];
   for bb in e.body_binds {
     if bb.ctx == e.context && bb.ord == vars.loops_started {
-      el_vars::set_name(vars, bb.name, bb.nr);
+      el_vars::set_name(vars, bb.name, bb.nr, el_vars::var_kind(vars, bb.nr));
     }
   }
   vars.loops_started += 1;

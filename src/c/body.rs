@@ -6930,6 +6930,8 @@ impl FnWriter<'_> {
             {
                 self.stmt(x, ind)
             }
+            // A dropped `null` has nothing to run and no type to ask for (`@FR-F-Drop`).
+            Value::Drop(x) if matches!(x.unspan(), Value::Null) => Ok(()),
             Value::Drop(_) | Value::Call(..) | Value::CallRef(..) => {
                 let x = if let Value::Drop(x) = v { &**x } else { v };
                 let e = self.expr(x, ind)?;

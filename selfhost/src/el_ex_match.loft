@@ -219,7 +219,7 @@ pub fn site_temp(e: el::El, vars: el_vars::Vars, family: text, site: integer, t:
     if k == key && site >= 0 && (e.subject_names[k#index] ?? "").starts_with("_{family}_") {
       // `@FR-O-Borrow-Final`: the site's temporary adopts pass 2's borrows at the same shape.
       full = e.subject_names[k#index] ?? "";
-      el_vars::adopt_remint_deps(vars, full, t);
+      el_vars::adopt_remint_deps(vars, full, t, el_vars::Made);
       return el_vars::add_variable(vars, full, t, el_vars::Made);
     }
   }

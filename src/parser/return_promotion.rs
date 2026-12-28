@@ -953,8 +953,12 @@ impl Parser {
         // `@FR-F-Ret` — in a lambda with no buffer yet, `Grow` makes the local itself the buffer
         // argument: the rename, under another name.  A local that may not be renamed (a nullable
         // one, loft#2233; `b`, a `Box`, where an arm answers its list `b.v`) waits for the
-        // reserved buffer and is copied into it.
-        if !allow_rename && !ctx.is_plain_fn && self.return_buffer().is_none() {
+        // reserved buffer and is copied into it.  `LOFT_NO_LAMBDA_AWAITS_BUFFER=1` lets every
+        // local but a nullable one grow.
+        let may_not_grow = nullable_vector_local
+            || !allow_rename
+                && !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_AWAITS_BUFFER").is_some());
+        if may_not_grow && !ctx.is_plain_fn && self.return_buffer().is_none() {
             return RetPromotion::AwaitReservedBuffer;
         }
         RetPromotion::Grow

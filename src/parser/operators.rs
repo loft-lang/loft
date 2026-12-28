@@ -1069,6 +1069,11 @@ impl Parser {
                     }
                 }
             }
+            // `f()!` handed on (`Self::hand_over_discharged`) is `f()`: its temp owns nothing, so
+            // naming it protected the store of the argument `f` answered (loft#3252).
+            Value::Block(bl) if let Some(val) = crate::use_analysis::discharged_value(bl) => {
+                out.push(val);
+            }
             // A value block's arms are its TAIL's: a plain arm block holds the one value, and
             // a `match` lowers to a block that binds its subject first (`scalar_match`,
             // `tuple_match`, `vector_match`, …) and then holds the `if` chain that chooses
@@ -3525,32 +3530,24 @@ impl Parser {
                 } else {
                     &mut *parent_tp
                 };
-                // A literal operand's elements are read as the left operand's, whatever the sum is for:
-                // left to itself `f + [7]` over a `vector<float>` was a `vector<integer>`, whose
-                // bytes were appended as floats, and `n + []` was null.
-                let literal_tp = match eff_type_for_plus.base() {
-                    left @ Type::Vector(elm, _)
-                        if self.lexer.peek_token("[")
-                            && matches!(
-                                elm.base(),
-                                Type::Integer(_)
-                                    | Type::Float
-                                    | Type::Single
-                                    | Type::Boolean
-                                    | Type::Character
-                                    | Type::Text(_)
-                            ) =>
-                    {
-                        Some(left.without_deps())
-                    }
-                    _ => None,
-                };
+                // …and its elements are the left operand's, so a literal is built as those:
+                // `f + [7]` over a `vector<float>` is a list of floats wherever it stands.
+                let left_tp = eff_type_for_plus.without_deps();
+                let of_left = matches!(&left_tp, Type::Vector(elem, _)
+                    if !elem.any_node(&mut |t| t.is_unknown()));
+                let operand_tp = if of_left { &left_tp } else { var_tp };
+                // …also inside parentheses and in the arms of an `if` or a `match`, which read
+                // the expected type as a bound local's do.
+                let outer = of_left.then(|| std::mem::replace(&mut self.expected, left_tp.clone()));
                 let mut tp = self.parse_operators(
-                    literal_tp.as_ref().unwrap_or(var_tp),
+                    operand_tp,
                     &mut second_code,
                     operand_parent,
                     precedence + 1,
                 );
+                if let Some(outer) = outer {
+                    self.expected = outer;
+                }
                 // …and so is a slice joined onto a vector (`[x] + v[1..]`).
                 if let Type::Vector(want, _) = &eff_type_for_plus
                     && matches!(tp.base(), Type::Iterator(..))
@@ -3947,6 +3944,21 @@ impl Parser {
                                 // already-built element read directly.
                                 if idx < elems_v.len() {
                                     *code = elems_v[idx].clone();
+                                    self.note_nested_tuple_read(idx);
+                                    // A member out of a record no variable names is held as a
+                                    // field out of one is (`@FR-B-View`); a place written is not.
+                                    if self.peek_assignment().is_none()
+                                        && let Value::Call(_, args) = code.unspan()
+                                        && let Some(record) = args.first()
+                                        && let Some(holder) = self.record_answered(record)
+                                        && let Some(w) = self.hold_member_of_temp(
+                                            code,
+                                            &holder.without_deps(),
+                                            &t,
+                                        )
+                                    {
+                                        t = t.with_deps(&crate::data::Deps::frame1(w));
+                                    }
                                 } else {
                                     *code = Value::Null;
                                 }
@@ -4374,6 +4386,9 @@ impl Parser {
             if wrap_chain && !self.first_pass && !matches!(code, Value::Iter(_, _, _, _)) {
                 let inner = std::mem::replace(code, Value::Null);
                 *code = Value::with_span(chain_pos, inner);
+            }
+            if !self.lexer.peek_token(".") {
+                t = self.tuple_value_held_once(code, t);
             }
             self.settle_operand(code);
             let is_slice = self.abstract_on() && t.without_deps() == recv_tp;
@@ -5535,6 +5550,7 @@ impl Parser {
         let is_postfix = self.pending_default_src.is_some() || self.pending_default_rhs.is_some();
         self.build_null_coalesce_default_inner(var_tp, code, precedence, ctp, lhs_type);
         self.last_place_discharge = is_postfix;
+        self.last_place_halt = None;
     }
 
     #[allow(clippy::too_many_arguments)] // the wrapper's list, unchanged from before the split
@@ -5979,6 +5995,8 @@ impl Parser {
             && let Some(owned) = self.materialise_owned_call(&rhs, &result_type)
         {
             rhs = owned;
+        } else if crate::data::is_keyed(&result_type) {
+            self.hand_over_discharged(&mut rhs, !result_type.depend().is_empty());
         }
         if let Value::Var(_) = code {
             // Simple variable: reading twice is side-effect-free.
@@ -5998,14 +6016,16 @@ impl Parser {
             // `src/scopes.rs::get_free_vars`), so the present-path Str's
             // backing String outlives the block.
             let tmp = self.create_unique("_ncc", lhs_type.peel_rewritten());
-            // `@FR-N-Coal` (loft#3248): a record or a vector that is present by its form is the
-            // value, and its default is never run.  Held in the temporary beside its own buffer,
-            // a record had two owners, and the bind released it twice; a vector literal built
-            // straight into the name it is bound to left the temporary no value (loft#3253).
-            if (matches!(
+            // `@FR-N-Coal` (loft#3248): a record, a keyed collection or a vector that is present by
+            // its form is the value, and its default is never run.  Held in the temporary beside
+            // its own buffer, a record had two owners, and the bind released it twice; a vector
+            // literal built straight into the name it is bound to left the temporary no value
+            // (loft#3253).
+            if ((matches!(
                 lhs_type.peel_rewritten().base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
-            ) && Self::is_never_absent(code))
+            ) || crate::data::is_keyed(lhs_type.peel_rewritten()))
+                && Self::is_never_absent(code))
                 || Self::is_collection_literal(code, lhs_type)
             {
                 self.vars.set_skip_free(tmp);
@@ -6166,6 +6186,73 @@ impl Parser {
         *ctp = Self::wrap_if_fallback_nullable(result_type, fallback_nullable);
     }
 
+    /// `@FR-H-Move` (loft#3252) — `f(2)!` as an arm of a `??` that borrows nothing is `f(2)`'s
+    /// answer, checked: a keyed collection of its own, which the `??` hands to whatever takes
+    /// its value.  The owner the `!` holds it in (`build_null_coalesce_return`) then releases
+    /// nothing; owned by both, the collection was released twice.
+    /// In a `??` that is a `view` of something, an owner stays one; a `!` of a call that answers
+    /// its argument is no owner in either.
+    /// `LOFT_NO_KEYED_DISCHARGE_MOVE=1` leaves it owned by both.
+    fn hand_over_discharged(&mut self, arm: &mut Value, view: bool) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_KEYED_DISCHARGE_MOVE").is_some()) {
+            return;
+        }
+        match arm.unspan_mut() {
+            Value::If(_, t, e) => {
+                self.hand_over_discharged(t, view);
+                self.hand_over_discharged(e, view);
+            }
+            Value::Block(bl) => {
+                let held = match bl.operators.first().map(Value::unspan) {
+                    Some(Value::Set(w, _)) => Some(*w),
+                    _ => None,
+                };
+                let Some(last) = bl.operators.last_mut() else {
+                    return;
+                };
+                if !view
+                    && bl.name == Self::JOIN_ARM_OWNER
+                    && let Value::Var(w) = last.unspan()
+                    && held == Some(*w)
+                {
+                    // The buffer `g(3)` got because the `!` beside it had an owner
+                    // (`if c { f(2)! } else { g(3) }`): none has one now.
+                    self.vars.set_skip_free(*w);
+                    let Some(Value::Set(_, val)) = bl.operators.first_mut().map(Value::unspan_mut)
+                    else {
+                        return;
+                    };
+                    let val = std::mem::replace(val.as_mut(), Value::Null);
+                    *arm = val;
+                    return;
+                }
+                if bl.name != "ncr" {
+                    self.hand_over_discharged(last, view);
+                } else if let Value::Var(w) = last.unspan()
+                    && held == Some(*w)
+                    && !(view && bl.result.depend().iter().all(|d| d == w))
+                {
+                    // A local of the block, never the frame's owner: whoever takes the value
+                    // releases it, and its null start mints no collection.
+                    let from = *w;
+                    let mut tmp = from;
+                    if bl.result.depend() == [from] {
+                        tmp = self.create_unique("ncr", &bl.result.without_deps());
+                        for op in &mut bl.operators {
+                            super::collections::rename_var(op, from, tmp);
+                        }
+                    }
+                    self.vars.set_skip_free(tmp);
+                    self.vars.mark_inline_ref(tmp);
+                }
+                if !view {
+                    bl.result = bl.result.without_deps();
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Remember a `??`'s default arm with its synthesised type (see `coalesce_defaults`).
     fn record_coalesce_default(&mut self, rhs: &Value, rhs_type: &Type) {
         if self.first_pass {
@@ -6190,6 +6277,8 @@ impl Parser {
             // answer as pass 2 does.
             Value::Null | Value::Enum(..) => true,
             Value::Insert(_) if self.first_pass => true,
+            // `null` at a record's place is the sentinel's call (`f() ?? null`).
+            Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => true,
             Value::Block(bl)
                 if bl.name == "Object"
                     || bl.name == "EnumUnitLit"
@@ -6621,8 +6710,9 @@ impl Parser {
         let base = ctp.peel_link().clone();
         *ctp = base;
         let lhs_type = ctp.clone();
-        self.pending_default_rhs = Some((halt, Type::Void));
+        self.pending_default_rhs = Some((halt.clone(), Type::Void));
         self.build_null_coalesce_default(var_tp, code, OPERATORS.len(), ctp, &lhs_type);
+        self.last_place_halt = Some(halt);
     }
 
     /// The discriminant of `target` when `src as target` casts a struct-enum value to one of
@@ -6780,12 +6870,21 @@ impl Parser {
                 if self.data.def_type(*d_nr) == crate::data::DefType::Struct =>
             {
                 let d_nr = *d_nr;
-                let name = self.data.def(d_nr).name().to_string();
+                // An instance of a generic record (`Bx<integer>`) has no name that is one word.
+                let name = match self.data.def(d_nr).name() {
+                    n if n.contains('<') => "Record".to_string(),
+                    n => n.to_string(),
+                };
                 let saved = std::mem::replace(&mut self.cur_type_vars, vec![(name.clone(), d_nr)]);
                 let (v, t) = self.subparse_default(&format!("{name} {{}}"), tp);
                 self.cur_type_vars = saved;
                 if !self.first_pass && !matches!(t.base(), Type::Reference(r, _) if *r == d_nr) {
                     return None;
+                }
+                // `Bx<T>` in a template: its fields' defaults are the instance's to build, as the
+                // type variable's own is above.
+                if self.data.mentions_type_var(tp) {
+                    return Some((v_block(vec![v], tp.clone(), Self::TV_DEFAULT_BLOCK), t));
                 }
                 Some((v, t))
             }

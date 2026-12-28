@@ -24,6 +24,7 @@ use lil_test_ann;
 use lil_test_run;
 use lil_literal;
 use lil_frame;
+use lil_reverse;
 use lil_wire;
 use lil_components;
 use per_file;
@@ -90,6 +91,12 @@ struct Asked {
   line: integer,
 }
 
+struct UndoMoment {
+  c_id: integer,
+  undo: vector<Edit>,
+  redo: vector<Edit>,
+}
+
 pub struct Session {
   pub std: reference<ir::Bundle>,
   pub path: text,
@@ -122,10 +129,10 @@ pub struct Session {
   pub listening: boolean,
   pub heard: vector<text>,
   pub interrupted: boolean,
-  // How many moments are kept to step back to, 0 for none; and whether the last resume ended by coming back
-  // to where it began.
+  // How many moments are kept to step back to, 0 for none.
   pub reverse: integer,
-  pub came_back: boolean,
+  moments: vector<lil_reverse::VmMoment>,
+  undos: vector<UndoMoment>,
   closed: boolean,
 }
 
@@ -208,6 +215,11 @@ pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>,
     why = no_c;
     return null;
   }
+  crt::rev_reset_session();
+  was_subj = crt::rev_subject(true);
+  st_run = state::new_state(p!.img, 1 << 16);
+  _ = crt::rev_subject(was_subj);
+  lil_reverse::mark_state_stores(st_run);
   ses = Session {
     std: std,
     path: at,
@@ -215,7 +227,7 @@ pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>,
     lib_dirs: lib_dirs,
     project: project,
     p: p!,
-    s: state::new_state(p!.img, 1 << 16),
+    s: st_run,
     ctx: fill_run::new_step_ctx(p!.img),
     breaks: [],
     watches: [],
@@ -232,7 +244,8 @@ pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>,
     heard: [],
     interrupted: false,
     reverse: 0,
-    came_back: false,
+    moments: [],
+    undos: [],
     closed: false,
   };
   crt::clear_args();
@@ -240,7 +253,9 @@ pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>,
   crt::log_reset();
   crt::test_arm(true);
   crt::program_run(true);
+  was_prep = crt::rev_subject(true);
   ses.entry = fill_run::prepare_def(ses.p.b, ses.p.img, ses.s, ses.p.img.main);
+  _ = crt::rev_subject(was_prep);
   ses.running = ses.entry.ok;
   ses
 }
@@ -249,11 +264,16 @@ pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>,
 pub fn close(ses: Session) {
   if ses.closed { return; }
   ses.closed = true;
+  ses.undos = [];
+  lil_reverse::clear_moments(ses.moments);
+  was_subj = crt::rev_subject(true);
   if ses.running {
     fill_run::release_halted_frames(ses.p.b, ses.s);
     ses.running = false;
   }
   ses.s.free_state();
+  _ = crt::rev_subject(was_subj);
+  crt::rev_reset_session();
   crt::test_arm(false);
   crt::leave_source_dir();
   crt::program_run(false);
@@ -401,17 +421,27 @@ fn go(ses: Session, mode: integer) -> boolean {
     }
     first = false;
     turns += 1;
-    if ses.listening && turns % HEAR_EVERY == 0 && hears(ses) {
-      return true;
+    if turns % HEAR_EVERY == 0 {
+      if ses.listening && hears(ses) {
+        return true;
+      }
+      if !ses.listening && crt::take_interrupt() {
+        ses.interrupted = true;
+        return true;
+      }
     }
+    was_subj = crt::rev_subject(true);
     one(ses.p, ses.s, ses.ctx);
+    _ = crt::rev_subject(was_subj);
     if len(ses.watches) > 0 && !fired {
       fired = changed(ses);
     }
   }
   ses.running = false;
   if ses.s.fault == "" {
+    was_subj = crt::rev_subject(true);
     fill_run::finish_def(ses.p.b, ses.s, ses.p.img.main, ses.entry);
+    _ = crt::rev_subject(was_subj);
   }
   false
 }
@@ -431,6 +461,63 @@ fn hears(ses: Session) -> boolean {
   ses.interrupted
 }
 
+fn commit_session_moment(ses: Session, pending: lil_reverse::VmMoment?, saved_undo: UndoMoment?) {
+  oldest = lil_reverse::commit_moment(ses.moments, pending);
+  if oldest <= 0 {
+    ses.undos = [];
+    return;
+  }
+  if saved_undo != null {
+    ses.undos += [saved_undo!];
+  }
+  #decreases len(ses.undos)
+  while len(ses.undos) > 0 && ses.undos[0]!.c_id < oldest {
+    ses.undos.remove(0);
+  }
+}
+
+// Arm or disarm reverse-stepping with at most `depth` retained moments (0 disarms and frees all shadows).
+pub fn set_reverse(ses: Session, depth: integer) {
+  ses.reverse = if depth > 0 { depth } else { 0 };
+  if ses.reverse == 0 {
+    ses.undos = [];
+    lil_reverse::clear_moments(ses.moments);
+  }
+}
+
+// Step backward one moment: restore subject stores, C runtime tables, and VM registers in place,
+// leaving debugger breakpoints and watches intact.  Answers false at the ring floor.
+pub fn step_back(ses: Session) -> boolean {
+  running = ses.running;
+  tag = lil_reverse::restore_last(ses.moments, ses.s, ses.ctx, running);
+  if tag < 0 {
+    return false;
+  }
+  ses.running = running;
+  n = len(ses.undos);
+  if n > 0 {
+    u = ses.undos[n - 1]!;
+    ses.undos.remove(n - 1);
+    ses.undo = u.undo;
+    ses.redo = u.redo;
+  }
+  labels = watched(ses);
+  ses.watches = [];
+  for w in labels {
+    _ = watch(ses, w);
+  }
+  ses.notes = [];
+  ses.dropped = [];
+  ses.hit = [];
+  ses.interrupted = false;
+  true
+}
+
+// Whole-memory snapshot of all live subject stores (for proof tests comparing forward vs backward stops).
+pub fn subject_snapshot(ses: Session) -> vector<u8> {
+  lil_reverse::subject_snapshot(ses.s)
+}
+
 // Run on from here and stand still again, or end: a break point whose condition does not hold and a
 // trace point are passed.  What was passed is in `notes`.
 pub fn resume(ses: Session, mode: integer) -> boolean {
@@ -438,18 +525,27 @@ pub fn resume(ses: Session, mode: integer) -> boolean {
   ses.dropped = [];
   ses.hit = [];
   ses.interrupted = false;
-  ses.came_back = false;
-  if ses.reverse > 0 && ses.running && crt::keep_moment(ses.reverse + 1) == crt::CAME_BACK {
-    ses.came_back = true;
-    return true;
+  if ses.reverse <= 0 && len(ses.moments) > 0 {
+    ses.undos = [];
+    lil_reverse::clear_moments(ses.moments);
   }
+  pending = lil_reverse::begin_moment(ses.s, ses.ctx, ses.running, ses.reverse, 0);
+  saved_undo: UndoMoment? = if pending == null { null } else { UndoMoment { c_id: pending!.c_id, undo: [for u in ses.undo { u }], redo: [for u in ses.redo { u }] } };
   how = mode;
+  console_pause = !ses.listening && crt::input_columns() > 0;
+  if console_pause { crt::watch_interrupt(true); }
   #ends "each round runs the program on; it ends with the run, or at a stop that is a real one"
   while ses.running {
     if !go(ses, how) {
+      if console_pause { crt::watch_interrupt(false); }
+      lil_reverse::abort_moment(pending);
       return false;
     }
-    if ses.s.code_pos == ses.end { return true; }
+    if ses.s.code_pos == ses.end {
+      if console_pause { crt::watch_interrupt(false); }
+      commit_session_moment(ses, pending, saved_undo);
+      return true;
+    }
     if ses.interrupted { break; }
     how = ON;
     k = break_of(ses, ses.s.code_pos);
@@ -482,6 +578,8 @@ pub fn resume(ses: Session, mode: integer) -> boolean {
     }
     if x.stops { break; }
   }
+  if console_pause { crt::watch_interrupt(false); }
+  commit_session_moment(ses, pending, saved_undo);
   settle_edits(ses);
   true
 }
@@ -862,6 +960,7 @@ fn set(ses: Session, place: text, value: text, before: &text, after: &text, why:
   }
   s = started(ses, k);
   base = s.stack_pos;
+  was_subj = crt::rev_subject(true);
   push_locals(ses, body, true, s);
   run_asked(ses, k, s, base, why);
   ok = why == "";
@@ -882,6 +981,8 @@ fn set(ses: Session, place: text, value: text, before: &text, after: &text, why:
     }
   }
   finish_asked(ses, k, s);
+  _ = crt::rev_subject(was_subj);
+  if ok { crt::rev_dirty_pause(); }
   ok
 }
 
@@ -930,9 +1031,12 @@ fn set_place(ses: Session, to: Place, value: text) -> boolean {
   }
   s = started(ses, k);
   base = s.stack_pos;
+  was_subj = crt::rev_subject(true);
   s.put_stack_dbref(state::DbRef { store_nr: to.at.store_nr, rec: to.at.rec, pos: to.at.pos });
   run_asked(ses, k, s, base, why);
   finish_asked(ses, k, s);
+  _ = crt::rev_subject(was_subj);
+  if why == "" { crt::rev_dirty_pause(); }
   why == ""
 }
 

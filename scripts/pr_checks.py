@@ -35,6 +35,8 @@ TEXT = {
     "o_proxy": "python3 scripts/o_proxy_check.py",
     # What Rust tests hold about the source's text: `source_rules.py --list` names them.
     "source-rules": "python3 scripts/source_rules_test.py -q && python3 scripts/source_rules.py",
+    # Each test inside `src/` has a row that says what guards it without the Rust (@PLN254 G10).
+    "src-ledger": "python3 doc/claude/plans/254-rust-out/probes/src_tests.py --check",
     "rule-tags": "python3 scripts/rule_tags.py check",
     "receipts-review": "python3 scripts/falsify-review.py --check",
     "quality-rows": "python3 scripts/join.py quality-rows --check",
@@ -77,6 +79,9 @@ BY_NAME = {
     "contract-goldens": "BASE_REF={base} make check-contract-goldens",
     # What no loft program sees of `src/c`, asked in C (@PLN254 R17): needs a C compiler alone.
     "c-runtime": "python3 src/c/tests/run.py",
+    # The command of loft in loft, which no check tool contains: its files are read together here alone.
+    "port-command": "LOFT_NO_WARNINGS=1 target/release/loft --check $(python3 selfhost/bench/scratch.py libs) "
+                    "selfhost/front/loft.loft",
     "loft-format": "target/release/loft fmt --check selfhost lib",
 }
 

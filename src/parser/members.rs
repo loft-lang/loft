@@ -951,6 +951,7 @@ impl Parser {
             let elem_val = self.get_val(et, nullable, elem_pos, code.clone(), u32::MAX);
             tuple_elems.push(elem_val);
         }
+        self.note_tuple_read(code, pos, &elems_vec);
         if let Some(field) = field {
             return crate::data::v_block(
                 vec![Value::Drop(Box::new(field)), Value::Tuple(tuple_elems)],
@@ -2228,7 +2229,8 @@ impl Parser {
         let pos_val = Value::Int(if f_nr == usize::MAX {
             i32::from(d_pos)
         } else {
-            i32::from(pos + d_pos)
+            // A template's record is not laid out (`u16::MAX`); its code never runs.
+            i32::from(pos.wrapping_add(d_pos))
         });
         let has_check = emit_check
             && f_nr != usize::MAX

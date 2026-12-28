@@ -489,7 +489,9 @@ length * 2 >= elms        // LOFT_NO_HALF_LOAD=1: length * 4 >= elms * 3
 
 — a table is rebuilt at HALF full.  An inline table asks `hash::inline_full` instead: its
 entry area holds half its buckets, live entries and tombstones together (`(S-Inline)`), and
-it is rebuilt when that area is full.  A miss walks to the first empty bucket, through every
+it is rebuilt when that area is full, or when an add finds it far too large for the rows left
+in it (`hash::inline_due`); it gets four buckets per live entry either way
+(`hash::inline_target`).  A miss walks to the first empty bucket, through every
 tombstone, 2.5 buckets on average at half load against 8.5 at three quarters; a tag rejects a
 wrong bucket without shortening the walk.  It is a WRITER's policy: no reader assumes a load, so stores written
 under either rule read under both.  When it is met after an insertion, the table is rebuilt

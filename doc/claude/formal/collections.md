@@ -129,10 +129,12 @@ owns their *operations + order*).
                 wherever an expression stands — an argument, a field's value, a return, a
                 tuple member, the operand of a postfix (`(a + b).len()`, `(a + b)[i]`) — and
                 neither operand is changed.  An operand literal written in a field's
-                destination (`S { v: [1] + b }`) is that destination's first part.  Both
-                operands hold one τ: elements are copied as they are, so two kinds are refused
-                by name, and so are a `S?` and a `S` and two integer widths.  A literal on the
-                right is read as elements of the left operand's τ, wherever the sum stands
+                destination (`S { v: [1] + b }`) is that destination's first part.
+                τ is ONE type: operands of unlike elements are refused, as `a += b` refuses
+                them, since the elements are copied as bytes.  An operand literal on the right
+                is a `vector<τ>` of the left operand (`f + [7]` is a list of floats).  A
+                `vector<τ?>` on the left takes a `vector<τ>` where the two store an element
+                alike (every τ but a record); a `vector<τ>` takes no `vector<τ?>`
                 (`tests/scripts/a-sum-of-vectors-is-of-one-element-type.loft`).
   (Col-Len)     c.len()                        element count; O(1) (verified O(1) for spatial).
                 An ABSENT collection counts 0 at every kind — a `<kind>?` handed to `len` is
@@ -585,10 +587,14 @@ loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-
   (Col-Inline)  (@C105, @C152) a hash whose element type T is ADMITTED keeps its entries IN the
                 bucket table's record, in insertion order, each bucket naming its entry by the
                 insertion number beside its tag (S-Inline): a probe and the entry it answers
-                share the record, and an empty bucket holds no entry space.  An entry MOVES only when the table grows (a keyed add, which
-                ends every view already — binding.md B-Disturb) and when a store is loaded or
-                compacted; a removal leaves a tombstone, so a walk that removes as it goes sees
-                no entry move.  T is admitted when its entries are the table's own: no
+                share the record, and an empty bucket holds no entry space.  An entry MOVES only when the table is made again at a keyed
+                add, which ends every view already (binding.md B-Disturb), and when a store is
+                loaded or compacted; a removal leaves a tombstone, so a walk that removes as it
+                goes sees no entry move.  The add makes the table again when its entry area is
+                full, and when it is far too large for what was left in it: more than eight
+                tombstones per live entry, and one or more per eight buckets.  The new table has
+                four buckets per live entry: a full one doubles, one that lost most of its rows
+                shrinks, and one whose rows come and go keeps its size.  T is admitted when its entries are the table's own: no
                 `reference<T>` field in the program (heap.md H-LongRef: nothing stored names an
                 entry) and no other collection sharing T's records (Col-Group) — the type's
                 `linked` fact, decided when the program's types are finished.  A record handed

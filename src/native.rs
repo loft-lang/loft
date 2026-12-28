@@ -2817,7 +2817,14 @@ pub(crate) fn dbref_to_parsed(stores: &Stores, src: &DbRef) -> crate::json::Pars
             let num_tp = stores.name("JNumber");
             let val_pos = u32::from(stores.position(num_tp, "value"));
             let n = stores.store(src).get_float(src.rec, src.pos + val_pos);
-            crate::json::Parsed::Number(n)
+            match jnumber_digits(stores, src, n) {
+                // Digits that would be read as a `JInteger` say no more than the number does.
+                Some(d) if d.parse::<i64>().is_ok_and(|i| i != i64::MIN) => {
+                    crate::json::Parsed::Number(n)
+                }
+                Some(d) => crate::json::Parsed::Digits(n, d.to_owned()),
+                None => crate::json::Parsed::Number(n),
+            }
         }
         JV_DISCR_INT => {
             let int_tp = stores.name("JInteger");
@@ -2886,6 +2893,36 @@ pub(crate) fn dbref_to_parsed(stores: &Stores, src: &DbRef) -> crate::json::Pars
     }
 }
 
+/// 2^63: the first whole number above every `integer`.
+const INTEGER_END: f64 = 9_223_372_036_854_775_808.0;
+
+/// The digits the `JNumber` at `v`, whose value is `n`, keeps (`@FR-N-Json`).
+fn jnumber_digits<'a>(stores: &'a Stores, v: &DbRef, n: f64) -> Option<&'a str> {
+    let at = u32::from(stores.position(stores.name("JNumber"), "digits"));
+    let rec = stores.store(v).get_u32_raw(v.rec, v.pos + at);
+    if rec == 0 {
+        return None;
+    }
+    let digits = stores.store(v).get_str(rec);
+    crate::json::digits_of(digits, n).then_some(digits)
+}
+
+/// A `JNumber` at `slot`: its value, and the document's own spelling where the value says less.
+fn put_jnumber(stores: &mut Stores, slot: &DbRef, n: f64, digits: &str) {
+    let num_tp = stores.name("JNumber");
+    let val_pos = u32::from(stores.position(num_tp, "value")) + slot.pos;
+    let digits_pos = u32::from(stores.position(num_tp, "digits")) + slot.pos;
+    let sm = stores.store_mut(slot);
+    let kept = if digits.is_empty() {
+        0
+    } else {
+        sm.set_str(digits)
+    };
+    sm.set_byte(slot.rec, slot.pos, 0, JV_DISCR_NUMBER);
+    sm.set_float(slot.rec, val_pos, n);
+    sm.set_u32_raw(slot.rec, digits_pos, kept);
+}
+
 pub(crate) fn materialise_primitive_into(
     stores: &mut Stores,
     slot: &DbRef,
@@ -2904,12 +2941,11 @@ pub(crate) fn materialise_primitive_into(
             sm.set_byte(slot.rec, slot.pos, 0, JV_DISCR_BOOL);
             sm.set_byte(slot.rec, val_pos, 0, i32::from(*b));
         }
-        crate::json::Parsed::Number(n) => {
-            let num_tp = stores.name("JNumber");
-            let val_pos = u32::from(stores.position(num_tp, "value")) + slot.pos;
-            let sm = stores.store_mut(slot);
-            sm.set_byte(slot.rec, slot.pos, 0, JV_DISCR_NUMBER);
-            sm.set_float(slot.rec, val_pos, *n);
+        crate::json::Parsed::Number(n) => put_jnumber(stores, slot, *n, ""),
+        crate::json::Parsed::Digits(n, digits) => put_jnumber(stores, slot, *n, digits),
+        // The least `integer` is the null: the number that lies there is held by its digits.
+        crate::json::Parsed::Int(i64::MIN) => {
+            put_jnumber(stores, slot, -INTEGER_END, &i64::MIN.to_string());
         }
         // Integer-shaped numbers materialise as `JInteger`, holding
         // the exact i64; `as_long`/`as_integer` read it without f64 rounding.
@@ -3033,21 +3069,12 @@ pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
             store_mut.set_byte(result.rec, value_pos, 0, i32::from(b));
             stores.last_json_errors.clear();
         }
-        Ok(crate::json::Parsed::Number(n)) => {
-            let num_tp = stores.name("JNumber");
-            let value_pos = u32::from(stores.position(num_tp, "value")) + pos;
-            let store_mut = stores.store_mut(&result);
-            store_mut.set_byte(result.rec, pos, 0, JV_DISCR_NUMBER);
-            store_mut.set_float(result.rec, value_pos, n);
-            stores.last_json_errors.clear();
-        }
-        // Integer-shaped top-level number → `JInteger` (exact i64).
-        Ok(crate::json::Parsed::Int(n)) => {
-            let int_tp = stores.name("JInteger");
-            let value_pos = u32::from(stores.position(int_tp, "value")) + pos;
-            let store_mut = stores.store_mut(&result);
-            store_mut.set_byte(result.rec, pos, 0, JV_DISCR_INT);
-            store_mut.set_int(result.rec, value_pos, n);
+        Ok(
+            n @ (crate::json::Parsed::Number(_)
+            | crate::json::Parsed::Digits(..)
+            | crate::json::Parsed::Int(_)),
+        ) => {
+            materialise_primitive_into(stores, &result, &n);
             stores.last_json_errors.clear();
         }
         // `Ident` is only emitted under `Dialect::Lenient`; the
@@ -3226,7 +3253,8 @@ fn n_as_number(stores: &mut Stores, stack: &mut DbRef) {
 fn n_as_long(stores: &mut Stores, stack: &mut DbRef) {
     let v = stores.get::<DbRef>(stack);
     let discr = stores.store(&v).get_byte(v.rec, v.pos, 0);
-    // `JInteger` reads its exact i64; `JNumber` truncates; anything else answers `i64::MIN`.
+    // `JInteger` reads its exact i64; `JNumber` truncates, by its digits where it has them;
+    // anything else, and a number outside `integer`, answers `i64::MIN`.
     let n = if discr == JV_DISCR_INT {
         let int_tp = stores.name("JInteger");
         let value_pos = u32::from(stores.position(int_tp, "value")) + v.pos;
@@ -3234,7 +3262,13 @@ fn n_as_long(stores: &mut Stores, stack: &mut DbRef) {
     } else if discr == JV_DISCR_NUMBER {
         let num_tp = stores.name("JNumber");
         let value_pos = u32::from(stores.position(num_tp, "value")) + v.pos;
-        stores.store(&v).get_float(v.rec, value_pos).trunc() as i64
+        let n = stores.store(&v).get_float(v.rec, value_pos);
+        match jnumber_digits(stores, &v, n) {
+            Some(d) => crate::json::whole_of(d).unwrap_or(i64::MIN),
+            // 2^63 and up, and anything that is no number, is no `integer`.
+            None if n.trunc().abs() < INTEGER_END => n.trunc() as i64,
+            None => i64::MIN,
+        }
     } else {
         i64::MIN
     };
@@ -3388,625 +3422,13 @@ fn n_len(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, len);
 }
 
-// ─────────────── single-walker `Struct.parse(JsonValue)` ──────────────────
-//
-// `n_struct_from_jsonvalue` is the single source of truth for unwrapping
-// a `JsonValue` into a struct.  The compile-time `parse_type_parse`
-// emits exactly one call to this function regardless of struct shape.
-// The walker uses `stores.types[struct_kt].parts` to enumerate fields
-// at runtime and dispatches on each field's declared type:
-//
-//   primitive (text/long/integer/float/boolean) → unwrap with Q1 schema-
-//                                                 side type-mismatch check
-//   `Type::Reference(struct_d, _)`              → recurse on the embedded
-//                                                 sub-struct (no
-//                                                 separate alloc — the
-//                                                 nested struct's bytes
-//                                                 live inline at the
-//                                                 field's position)
-//   `Type::Enum(jv_d, true, _)` (JsonValue)     → byte-copy the field's
-//                                                 JsonValue bytes
-//   `Type::Vector(inner, _)`                    → iterate the JArray and
-//                                                 append per element via
-//                                                 `vector_append`,
-//                                                 recursing into the
-//                                                 walker for struct
-//                                                 elements
-
-/// Walker entry point — pops `(src: DbRef, struct_kt: i32)` from the
-/// stack, allocates a struct of `struct_kt`, populates its fields from
-/// `src`, and pushes the result DbRef.  The compile-time codegen calls
-/// this for every `Struct.parse(JsonValue)` invocation.
+/// `T.parse(JsonValue)` — the one call `parse_type_parse` emits for it, whatever `T` is
+/// (`Stores::record_from_json_value`).
 fn n_struct_from_jsonvalue(stores: &mut Stores, stack: &mut DbRef) {
-    let struct_kt_arg = stores.get::<i64>(stack) as i32;
+    let tp = stores.get::<i64>(stack) as u16;
     let src = stores.get::<DbRef>(stack);
-    let struct_kt = struct_kt_arg as u16;
-    // `stores.size` returns the struct's size in bytes; `database`
-    // wants words (8 bytes each).  Round up + 1 word for the record
-    // header (matches `jv_alloc`); without the `+1`, struct fields at
-    // offset >= (words*8 - 8) would land past the record's tail —
-    // `populate_struct_from_jsonvalue` panicked at the second field
-    // of `WithPayload { name: text, info: JsonValue }` because name
-    // ended up at struct-relative offset 16 in a record whose data
-    // area was only 16 bytes.  See `p54_struct_parse_captures_jsonvalue_field_verbatim`.
-    let bytes = u32::from(stores.size(struct_kt));
-    let words = bytes.div_ceil(8) + 1;
-    let result = stores.database(words.max(2));
-    // @C148 — the walk's mismatches are this value's `#errors`, as the text form's are;
-    // `json_errors()` keeps them too.
-    let seen = stores.last_json_errors.len();
-    populate_struct_from_jsonvalue(stores, &result, struct_kt, &src);
-    let errs = stores.last_json_errors[seen..].to_vec();
-    stores.set_parse_errors(&result, struct_kt, errs);
+    let result = stores.record_from_json_value(&src, tp);
     stores.put(stack, result);
-}
-
-/// Internal helper: populate the struct at `dest` (already allocated,
-/// `dest.pos = 8`) from the JsonValue at `src`.  Walks every declared
-/// field via `Stores::types[struct_kt].parts`, looks up each field by
-/// name in `src` (which must be a `JObject` for any field lookup to
-/// succeed — wrong-kind sources leave every field absent), and
-/// dispatches on the field's declared type.
-#[expect(clippy::too_many_lines, reason = "inherited")]
-pub(crate) fn populate_struct_from_jsonvalue(
-    stores: &mut Stores,
-    dest: &DbRef,
-    struct_kt: u16,
-    src: &DbRef,
-) {
-    use crate::database::Parts;
-    // Cache the well-known type known_types so per-field dispatch is an
-    // integer compare, not a name compare.
-    let kt_long = stores.name("long");
-    let kt_int = stores.name("integer");
-    let kt_float = stores.name("float");
-    let kt_bool = stores.name("boolean");
-    let kt_text = stores.name("text");
-    let kt_char = stores.name("character");
-    // Parts::Struct(_) iteration: clone the field list because we need
-    // a long-lived borrow on `stores` for the writes below.
-    let fields = match &stores.types[struct_kt as usize].parts {
-        Parts::Struct(f) => f.clone(),
-        _ => return,
-    };
-    let struct_name = stores.types[struct_kt as usize].name.clone();
-    for (f_nr, field) in fields.iter().enumerate() {
-        let content_kt = field.content;
-        stores.read_range = field.range;
-        let dest_field_pos = dest.pos + u32::from(field.position);
-        let slot = DbRef {
-            store_nr: dest.store_nr,
-            rec: dest.rec,
-            pos: dest_field_pos,
-        };
-        let field_nr = u16::try_from(f_nr).unwrap_or(u16::MAX);
-        let sub_jv = lookup_jobject_field(stores, src, &field.name);
-        let item_discr = match &sub_jv {
-            Some(s) => stores.store(s).get_byte(s.rec, s.pos, 0),
-            None => JV_DISCR_NULL,
-        };
-        // An omitted key and an explicit `null` are the same question, and the
-        // DECLARATION answers it — a declared default, else the type's absent value.
-        // Deciding it once here is what keeps this walker's answer identical to the
-        // `text`-side one's; while each type arm below answered for itself, a declared
-        // default was ignored, a non-null field took a null sentinel, and a one-byte
-        // width took its zero code (`u8?` read back `0`, `boolean?` read back `false`).
-        if sub_jv.is_none() || item_discr == JV_DISCR_NULL {
-            stores.write_absent_value(content_kt, struct_kt, field_nr, &slot);
-            continue;
-        }
-        let sub = sub_jv.expect("present — the absent case continued above");
-        // Dispatch on the field's declared content type.  For
-        // primitive types we cache-compare via known_type.  For
-        // nested struct, vector, and JsonValue passthrough we look
-        // at the content type's `Parts` variant.  A source the field's
-        // type cannot hold is reported and then treated as absent, so
-        // one field never answers a mismatch two different ways.
-        if content_kt == kt_long {
-            match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name)
-                .filter(|n| stores.number_fits(content_kt, *n))
-            {
-                Some(v) => {
-                    stores.store_mut(dest).set_long(dest.rec, dest_field_pos, v);
-                }
-                None => stores.write_absent_value(content_kt, struct_kt, field_nr, &slot),
-            }
-        } else if content_kt == kt_int {
-            match unwrap_int(stores, &sub, item_discr, &struct_name, &field.name)
-                .filter(|n| stores.number_fits(content_kt, *n))
-            {
-                Some(v) => {
-                    stores.store_mut(dest).set_int(dest.rec, dest_field_pos, v);
-                }
-                None => stores.write_absent_value(content_kt, struct_kt, field_nr, &slot),
-            }
-        } else if content_kt == kt_float {
-            match unwrap_float(stores, &sub, item_discr, &struct_name, &field.name) {
-                Some(v) => {
-                    stores
-                        .store_mut(dest)
-                        .set_float(dest.rec, dest_field_pos, v);
-                }
-                None => stores.write_absent_value(content_kt, struct_kt, field_nr, &slot),
-            }
-        } else if content_kt == kt_bool {
-            match unwrap_bool(stores, &sub, item_discr, &struct_name, &field.name) {
-                Some(v) => {
-                    stores
-                        .store_mut(dest)
-                        .set_byte(dest.rec, dest_field_pos, 0, v);
-                }
-                None => stores.write_absent_value(content_kt, struct_kt, field_nr, &slot),
-            }
-        } else if content_kt == kt_text {
-            match unwrap_text(stores, &sub, item_discr, &struct_name, &field.name) {
-                Some(text_val) => {
-                    let new_s_rec = stores.store_mut(dest).set_str(&text_val);
-                    stores
-                        .store_mut(dest)
-                        .set_u32_raw(dest.rec, dest_field_pos, new_s_rec);
-                }
-                None => stores.write_absent_value(content_kt, struct_kt, field_nr, &slot),
-            }
-        } else if content_kt == kt_char {
-            // `character` is a 4-byte codepoint whose in-band null is codepoint 0
-            // (`formal/types.md`).  It is `Parts::Base`, not a narrow `Parts`, so the
-            // arm below does not catch it and it fell to the catch-all: every character
-            // field the `JsonValue` walker was handed kept its zero-init bytes, so
-            // `T.parse(json_parse(t))` answered NUL for one the document spelled.
-            match unwrap_char(stores, &sub, item_discr, &struct_name, &field.name) {
-                Some(cp) => {
-                    stores
-                        .store_mut(dest)
-                        .set_i32_raw(dest.rec, dest_field_pos, cp);
-                }
-                None => stores.write_absent_value(content_kt, struct_kt, field_nr, &slot),
-            }
-        } else if matches!(
-            stores.types[content_kt as usize].parts,
-            Parts::Byte(_, _)
-                | Parts::Short(_, _)
-                | Parts::ShortRaw(_, _)
-                | Parts::Int(_, _)
-                | Parts::IntRaw(_, _)
-        ) {
-            // A narrow-integer field.  @FR-L-Narrow is the authority on which widths
-            // belong in this set, and `write_narrow_value` owns their encodings.
-            //
-            // ⚠ Keep this set in step with that rule.  A width missing from it falls to
-            // the catch-all below, which leaves the field's zero-init bytes in place — so
-            // the value the document supplied is dropped with no error at all (`u8?` 42
-            // reads back `0`, `u16?` 300 reads back `null`).  The failure here is always
-            // silent, which is why the set is spelled out rather than defaulted.
-            // A number the width cannot hold is absent, as one that is no number is.
-            match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name)
-                .filter(|n| stores.number_fits(content_kt, *n))
-            {
-                Some(n) => {
-                    stores.write_narrow_value(content_kt, n, &slot);
-                }
-                None => stores.write_absent_value(content_kt, struct_kt, field_nr, &slot),
-            }
-        } else {
-            // Look at the field type's Parts to decide what to do.
-            match stores.types[content_kt as usize].parts.clone() {
-                Parts::Struct(_) => {
-                    // Nested struct: the sub-struct's bytes live inline
-                    // at the field's position.  Recurse into the walker
-                    // with a DbRef pointing at the embedded slot.  A
-                    // wrong-kind / absent source still gets recursed —
-                    // the inner walker's `lookup_jobject_field` will
-                    // return None for every field and the inner
-                    // primitives all land at their null sentinels via
-                    // the same JNull-synthesis path used here.
-                    let nested_dest = DbRef {
-                        store_nr: dest.store_nr,
-                        rec: dest.rec,
-                        pos: dest_field_pos,
-                    };
-                    populate_struct_from_jsonvalue(stores, &nested_dest, content_kt, &sub);
-                }
-                Parts::EnumValue(_, _) | Parts::Enum(_) => {
-                    // Mixed struct-enum field — only `JsonValue`
-                    // passthrough is supported today.
-                    let inner_name = stores.types[content_kt as usize].name.clone();
-                    if inner_name == "JsonValue" {
-                        // The value is copied whole into the record's store: a string, an
-                        // array or an object holds the record number of its text or its
-                        // items in the SOURCE store, which names nothing here (loft#2187).
-                        let value = dbref_to_parsed(stores, &sub);
-                        materialise_primitive_into(stores, &slot, &value);
-                    } else {
-                        // Any other enum keeps the all-zero value it always answered — WRITTEN
-                        // here: a claimed record's bytes are not zero by any promise.
-                        let size = u32::from(stores.size(content_kt));
-                        stores
-                            .store_mut(dest)
-                            .zero_range(dest.rec, dest_field_pos, size);
-                    }
-                }
-                Parts::Vector(elem_kt) => {
-                    // Vector field: the handle is a 4-byte rec-nr at
-                    // `dest_field_pos`.  Iterate the JArray items and
-                    // append per element via the existing
-                    // `vector_append` machinery — into an EMPTY vector, written first: the
-                    // claimed record holds no handle until this field writes one, and a source
-                    // that is not an array leaves it empty.
-                    stores
-                        .store_mut(dest)
-                        .set_u32_raw(dest.rec, dest_field_pos, 0);
-                    populate_vector_from_jarray(stores, &slot, elem_kt, &sub);
-                }
-                _ => {
-                    // Hash, Sorted, Index, Radix, Array and Base fields have no JSON form here
-                    // yet, so the field is the EMPTY collection — written, not inherited from
-                    // the claim.  None of them can be spelled in a JSON document at all, so
-                    // nothing is dropped silently (a narrow integer can be, and takes its own
-                    // arm above).
-                    let size = u32::from(stores.size(content_kt));
-                    stores
-                        .store_mut(dest)
-                        .zero_range(dest.rec, dest_field_pos, size);
-                }
-            }
-        }
-    }
-    stores.read_range = None;
-}
-
-/// Find a field by name in a JObject's fields vector.  Returns a DbRef
-/// pointing at the field's value slot (suitable for further dispatch)
-/// or None if the source isn't a JObject or the name isn't present.
-fn lookup_jobject_field(stores: &Stores, src: &DbRef, name: &str) -> Option<DbRef> {
-    let src_discr = stores.store(src).get_byte(src.rec, src.pos, 0);
-    if src_discr != JV_DISCR_OBJECT {
-        return None;
-    }
-    let obj_tp = stores.name("JObject");
-    let fields_pos = u32::from(stores.position(obj_tp, "fields")) + src.pos;
-    let fields_rec = stores.store(src).get_i32_raw(src.rec, fields_pos);
-    if fields_rec <= 0 {
-        return None;
-    }
-    let length = i64::from(stores.store(src).get_u32_raw(fields_rec as u32, 4));
-    let jf_tp = stores.name("JsonField");
-    let jf_size = u32::from(stores.size(jf_tp));
-    let name_field_pos = u32::from(stores.position(jf_tp, "name"));
-    let value_field_pos = u32::from(stores.position(jf_tp, "value"));
-    for i in 0..length {
-        let elm_off = 8u32 + u32::try_from(i).expect("non-negative") * jf_size;
-        let name_rec = stores
-            .store(src)
-            .get_u32_raw(fields_rec as u32, elm_off + name_field_pos);
-        if stores.store(src).get_str(name_rec) == name {
-            return Some(DbRef {
-                store_nr: src.store_nr,
-                rec: fields_rec as u32,
-                pos: elm_off + value_field_pos,
-            });
-        }
-    }
-    None
-}
-
-/// Q1 schema-side: push a path-qualified diagnostic when a field's
-/// JsonValue has the wrong discriminant.  Absent fields (JNull) pass
-/// silently — only a non-null wrong kind triggers the diagnostic.
-fn push_kind_mismatch(
-    stores: &mut Stores,
-    actual_discr: i32,
-    expected_discr: i32,
-    struct_name: &str,
-    field_name: &str,
-) {
-    if actual_discr == JV_DISCR_NULL || actual_discr == expected_discr {
-        return;
-    }
-    let actual_name = match actual_discr {
-        JV_DISCR_NULL => "JNull",
-        JV_DISCR_BOOL => "JBool",
-        JV_DISCR_NUMBER => "JNumber",
-        JV_DISCR_STRING => "JString",
-        JV_DISCR_ARRAY => "JArray",
-        JV_DISCR_OBJECT => "JObject",
-        JV_DISCR_INT => "JInteger",
-        _ => "JUnknown",
-    };
-    let expected_name = match expected_discr {
-        JV_DISCR_BOOL => "JBool",
-        JV_DISCR_NUMBER => "JNumber",
-        JV_DISCR_STRING => "JString",
-        JV_DISCR_ARRAY => "JArray",
-        JV_DISCR_OBJECT => "JObject",
-        _ => "?",
-    };
-    stores.last_json_errors.push(format!(
-        "{struct_name}.{field_name}: expected {expected_name}, got {actual_name}"
-    ));
-}
-
-/// Read the exact `i64` out of a `JInteger` store value, or `None` if
-/// `item_discr` is not `JV_DISCR_INT`.  Integer-shaped JSON numbers materialise
-/// as `JInteger`, so `unwrap_long` and `unwrap_int` read them without `f64`
-/// rounding while `unwrap_float` widens them.
-fn jinteger_value(stores: &Stores, sub: &DbRef, item_discr: i32) -> Option<i64> {
-    if item_discr != JV_DISCR_INT {
-        return None;
-    }
-    let int_tp = stores.name("JInteger");
-    let value_pos = u32::from(stores.position(int_tp, "value")) + sub.pos;
-    Some(stores.store(sub).get_int(sub.rec, value_pos))
-}
-
-/// `None` means the source held no value this field can take — a `JNull`, or a kind the
-/// field's type cannot hold (reported by then).  The caller writes the DECLARATION's
-/// absent value rather than a zero of its own choosing; see `Stores::write_absent_value`.
-fn unwrap_long(
-    stores: &mut Stores,
-    sub: &DbRef,
-    item_discr: i32,
-    struct_name: &str,
-    field_name: &str,
-) -> Option<i64> {
-    if let Some(n) = jinteger_value(stores, sub, item_discr) {
-        return Some(n);
-    }
-    push_kind_mismatch(stores, item_discr, JV_DISCR_NUMBER, struct_name, field_name);
-    if item_discr != JV_DISCR_NUMBER {
-        return None;
-    }
-    let num_tp = stores.name("JNumber");
-    let value_pos = u32::from(stores.position(num_tp, "value")) + sub.pos;
-    let f = stores.store(sub).get_float(sub.rec, value_pos);
-    if f.is_finite() { Some(f as i64) } else { None }
-}
-
-/// `None` as in [`unwrap_long`] — the field takes its declared absent value.
-fn unwrap_int(
-    stores: &mut Stores,
-    sub: &DbRef,
-    item_discr: i32,
-    struct_name: &str,
-    field_name: &str,
-) -> Option<i64> {
-    if let Some(n) = jinteger_value(stores, sub, item_discr) {
-        return Some(n);
-    }
-    push_kind_mismatch(stores, item_discr, JV_DISCR_NUMBER, struct_name, field_name);
-    if item_discr != JV_DISCR_NUMBER {
-        return None;
-    }
-    let num_tp = stores.name("JNumber");
-    let value_pos = u32::from(stores.position(num_tp, "value")) + sub.pos;
-    let f = stores.store(sub).get_float(sub.rec, value_pos);
-    if !f.is_finite() {
-        return None;
-    }
-    Some(f as i64)
-}
-
-/// `None` as in [`unwrap_long`] — the field takes its declared absent value.
-fn unwrap_float(
-    stores: &mut Stores,
-    sub: &DbRef,
-    item_discr: i32,
-    struct_name: &str,
-    field_name: &str,
-) -> Option<f64> {
-    // A JInteger fed to a float field widens to f64 (no mismatch).
-    #[allow(clippy::cast_precision_loss)]
-    if let Some(n) = jinteger_value(stores, sub, item_discr) {
-        return Some(n as f64);
-    }
-    push_kind_mismatch(stores, item_discr, JV_DISCR_NUMBER, struct_name, field_name);
-    if item_discr != JV_DISCR_NUMBER {
-        return None;
-    }
-    let num_tp = stores.name("JNumber");
-    let value_pos = u32::from(stores.position(num_tp, "value")) + sub.pos;
-    Some(stores.store(sub).get_float(sub.rec, value_pos))
-}
-
-/// `None` as in [`unwrap_long`].  A boolean stores tri-state with `255` as its
-/// null sentinel (@C73), and only the field declaration knows whether this slot
-/// is nullable or defaults to `false`.
-fn unwrap_bool(
-    stores: &mut Stores,
-    sub: &DbRef,
-    item_discr: i32,
-    struct_name: &str,
-    field_name: &str,
-) -> Option<i32> {
-    push_kind_mismatch(stores, item_discr, JV_DISCR_BOOL, struct_name, field_name);
-    if item_discr != JV_DISCR_BOOL {
-        return None;
-    }
-    let bool_tp = stores.name("JBool");
-    let value_pos = u32::from(stores.position(bool_tp, "value")) + sub.pos;
-    Some(stores.store(sub).get_byte(sub.rec, value_pos, 0))
-}
-
-/// A `character` off the wire: the one-character STRING `to_json` writes, or a NUMBER
-/// read as its codepoint (the form that pre-dates the string spelling).  `None` as in
-/// [`unwrap_long`] — the field takes its declared absent value.
-fn unwrap_char(
-    stores: &mut Stores,
-    sub: &DbRef,
-    item_discr: i32,
-    struct_name: &str,
-    field_name: &str,
-) -> Option<i32> {
-    if item_discr == JV_DISCR_STRING {
-        let str_tp = stores.name("JString");
-        let value_pos = u32::from(stores.position(str_tp, "value")) + sub.pos;
-        let s_rec = stores.store(sub).get_u32_raw(sub.rec, value_pos);
-        let text = stores.store(sub).get_str(s_rec).to_owned();
-        let mut cs = text.chars();
-        if let (Some(c), None) = (cs.next(), cs.next()) {
-            return i32::try_from(u32::from(c)).ok();
-        }
-        // A string that is not exactly one character cannot be a codepoint; report it
-        // the way every other wrong-kind source is reported.
-        push_kind_mismatch(stores, item_discr, JV_DISCR_STRING, struct_name, field_name);
-        return None;
-    }
-    let n = unwrap_long(stores, sub, item_discr, struct_name, field_name)?;
-    i32::try_from(n).ok()
-}
-
-/// `None` as in [`unwrap_long`].  An empty `String` would not do: `""` is a PRESENT text
-/// and a nullable text's absence is the handle `0`, so the two cannot share a spelling.
-fn unwrap_text(
-    stores: &mut Stores,
-    sub: &DbRef,
-    item_discr: i32,
-    struct_name: &str,
-    field_name: &str,
-) -> Option<String> {
-    push_kind_mismatch(stores, item_discr, JV_DISCR_STRING, struct_name, field_name);
-    if item_discr != JV_DISCR_STRING {
-        return None;
-    }
-    let str_tp = stores.name("JString");
-    let value_pos = u32::from(stores.position(str_tp, "value")) + sub.pos;
-    let s_rec = stores.store(sub).get_u32_raw(sub.rec, value_pos);
-    Some(stores.store(sub).get_str(s_rec).to_owned())
-}
-
-/// Populate a `vector<T>` field embedded in a struct from a JArray.
-/// The dest handle is at `dest_handle` (a 4-byte rec-nr slot inside
-/// the parent struct).  Iterates the JArray's items and for each one
-/// appends to the vector via `vector_append`, dispatching on the
-/// element type's `Parts`.
-#[expect(clippy::too_many_lines, reason = "inherited")]
-fn populate_vector_from_jarray(
-    stores: &mut Stores,
-    dest_handle: &DbRef,
-    elem_kt: u16,
-    src_arr: &DbRef,
-) {
-    use crate::database::Parts;
-    let arr_discr = stores.store(src_arr).get_byte(src_arr.rec, src_arr.pos, 0);
-    if arr_discr != JV_DISCR_ARRAY {
-        return;
-    }
-    let array_tp = stores.name("JArray");
-    let items_pos = u32::from(stores.position(array_tp, "items")) + src_arr.pos;
-    let items_rec = stores.store(src_arr).get_i32_raw(src_arr.rec, items_pos);
-    if items_rec <= 0 {
-        return;
-    }
-    let length = i64::from(stores.store(src_arr).get_u32_raw(items_rec as u32, 4));
-    let jv_tp = stores.name("JsonValue");
-    let jv_size = u32::from(stores.size(jv_tp));
-    let elem_size = u32::from(stores.size(elem_kt));
-    let kt_long = stores.name("long");
-    let kt_int = stores.name("integer");
-    let kt_float = stores.name("float");
-    let kt_bool = stores.name("boolean");
-    let kt_text = stores.name("text");
-    let kt_char = stores.name("character");
-    let elem_parts = stores.types[elem_kt as usize].parts.clone();
-    let elem_name = stores.types[elem_kt as usize].name.clone();
-    for i in 0..length {
-        let elm_offset = 8u32 + u32::try_from(i).expect("non-negative") * jv_size;
-        let item = DbRef {
-            store_nr: src_arr.store_nr,
-            rec: items_rec as u32,
-            pos: elm_offset,
-        };
-        let item_discr = stores
-            .store(src_arr)
-            .get_byte(items_rec as u32, elm_offset, 0);
-        let elm = crate::vector::vector_append(dest_handle, elem_size, &mut stores.allocations);
-        // An element the type cannot hold — a `null`, or the wrong kind — takes the
-        // element type's absent value.  An element has no declaration of its own to
-        // consult, which `u16::MAX` says.
-        let absent =
-            |stores: &mut Stores| stores.write_absent_value(elem_kt, u16::MAX, u16::MAX, &elm);
-        if elem_kt == kt_long {
-            match unwrap_long(stores, &item, item_discr, "vector", &elem_name)
-                .filter(|n| stores.number_fits(elem_kt, *n))
-            {
-                Some(v) => {
-                    stores.store_mut(&elm).set_long(elm.rec, elm.pos, v);
-                }
-                None => absent(stores),
-            }
-        } else if elem_kt == kt_int {
-            match unwrap_int(stores, &item, item_discr, "vector", &elem_name)
-                .filter(|n| stores.number_fits(elem_kt, *n))
-            {
-                Some(v) => {
-                    stores.store_mut(&elm).set_int(elm.rec, elm.pos, v);
-                }
-                None => absent(stores),
-            }
-        } else if elem_kt == kt_float {
-            match unwrap_float(stores, &item, item_discr, "vector", &elem_name) {
-                Some(v) => {
-                    stores.store_mut(&elm).set_float(elm.rec, elm.pos, v);
-                }
-                None => absent(stores),
-            }
-        } else if elem_kt == kt_bool {
-            match unwrap_bool(stores, &item, item_discr, "vector", &elem_name) {
-                Some(v) => {
-                    stores.store_mut(&elm).set_byte(elm.rec, elm.pos, 0, v);
-                }
-                None => absent(stores),
-            }
-        } else if elem_kt == kt_text {
-            match unwrap_text(stores, &item, item_discr, "vector", &elem_name) {
-                Some(s) => {
-                    let new_s_rec = stores.store_mut(&elm).set_str(&s);
-                    stores
-                        .store_mut(&elm)
-                        .set_u32_raw(elm.rec, elm.pos, new_s_rec);
-                }
-                None => absent(stores),
-            }
-        } else if elem_kt == kt_char {
-            // A 4-byte codepoint element — see the struct walker's character arm.
-            match unwrap_char(stores, &item, item_discr, "vector", &elem_name) {
-                Some(cp) => {
-                    stores.store_mut(&elm).set_i32_raw(elm.rec, elm.pos, cp);
-                }
-                None => absent(stores),
-            }
-        } else if matches!(
-            elem_parts,
-            Parts::Byte(_, _)
-                | Parts::Short(_, _)
-                | Parts::ShortRaw(_, _)
-                | Parts::Int(_, _)
-                | Parts::IntRaw(_, _)
-        ) {
-            // A narrow-integer element — the element twin of the field arm above, and
-            // @FR-L-Narrow is the authority on the width set for both.
-            //
-            // ⚠ Same silent-loss hazard, one level down: a width missing here leaves the
-            // freshly-appended zero bytes, so `vector<u8?>` `[1,null,3]` reads back
-            // `[0,0,0]` without an error.
-            match unwrap_long(stores, &item, item_discr, "vector", &elem_name)
-                .filter(|n| stores.number_fits(elem_kt, *n))
-            {
-                Some(n) => {
-                    stores.write_narrow_value(elem_kt, n, &elm);
-                }
-                None => absent(stores),
-            }
-        } else if elem_name == "JsonValue" {
-            // A `vector<JsonValue>` element: the item copied whole, as a `JsonValue` field is.
-            let value = dbref_to_parsed(stores, &item);
-            materialise_primitive_into(stores, &elm, &value);
-        } else if matches!(elem_parts, Parts::Struct(_)) {
-            // Struct element — recurse into the walker writing into
-            // the freshly-appended embedded element slot.
-            populate_struct_from_jsonvalue(stores, &elm, elem_kt, &item);
-        }
-        crate::vector::vector_finish(dest_handle, &mut stores.allocations);
-    }
 }
 
 // ───────────────────────────────────────────────────────────────────────
@@ -4081,11 +3503,7 @@ fn n_json_number(stores: &mut Stores, stack: &mut DbRef) {
     let result = jv_alloc(stores);
     let pos = result.pos;
     if n.is_finite() {
-        let num_tp = stores.name("JNumber");
-        let value_pos = u32::from(stores.position(num_tp, "value")) + pos;
-        let store_mut = stores.store_mut(&result);
-        store_mut.set_byte(result.rec, pos, 0, JV_DISCR_NUMBER);
-        store_mut.set_float(result.rec, value_pos, n);
+        put_jnumber(stores, &result, n, "");
         stores.last_json_errors.clear();
     } else {
         stores
@@ -4435,7 +3853,9 @@ fn json_to_text_at(stores: &Stores, v: &DbRef, pretty: bool, depth: usize) -> St
             let num_tp = stores.name("JNumber");
             let value_pos = u32::from(stores.position(num_tp, "value")) + v.pos;
             let n = stores.store(v).get_float(v.rec, value_pos);
-            if n.is_finite() {
+            if let Some(d) = jnumber_digits(stores, v, n) {
+                d.to_owned()
+            } else if n.is_finite() {
                 format!("{n}")
             } else {
                 "null".to_string()

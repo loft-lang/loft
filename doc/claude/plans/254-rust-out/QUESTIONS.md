@@ -26,7 +26,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 8 | A stored image whose field changed between `integer` and `integer?` is read raw by both. | The layout gate refuses it |
 | 9 | Done: the sandbox's memory rule missed a text grown by formatting (`t += "{i}"`) in both. | Cured in both |
 | 10 | `json_parse("-9223372036854775808")` answers a `JInteger` whose value is null, in both. | A float, as `9223372036854775808` gives |
-| 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds, until its cost is measured |
+| 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds: `LOFT_STRICT_STORES` has it now (`src/c/tests/strict.c`).  Measured at the one place most reads and writes go through, it would take 7 to 20 % more instructions in every program (`bench/` 16 +7 %, 15 +15 %, 21 +19 %, 23 +20 %) |
 | 23 | One call too many in a production run: @C66 says such a run never aborts, but the refused call has no answer.  The interpreter went on with whatever stood on the stack (loft#3146). | Logged, then the run ends, on every road |
 | 24 | A field, a return and a `??` declared `boolean`: Rust takes a number, a text, an enum or a record there and asks whether it is one; through a `&` link and in a tuple it refuses.  Loft in loft refuses in a field (loft#3162 is the tuple). | Refused everywhere: `as boolean` says it |
 
@@ -37,13 +37,13 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 12 | How is loft in loft stamped with its day?  It calls itself `2026.12.0` where Rust answers `2026.12.20261225`; until then a floor that names a day in its own month counts as met. | The release script writes the day in one constant |
 | 13 | `loft package` compresses with its own compressor, so the registry's repack check does not match a package packed by Rust. | Compare the unpacked tar |
 | 14 | The stale-release check of `registry_maintain.sh` never fires: Rust ignores the directory after `--tarball-only`. | The script is corrected |
-| 15 | The prebuilt `loft_auto_*` files of a release serve only libraries compiled by Rust. | Dropped from Rust first, by its own ruling (R20) |
+| 15 | The prebuilt `loft_auto_*` files of a release serve only libraries compiled by Rust. | What they give a user, a program that starts without a compiler, loft in loft gives as well (R20); then the Rust ones have no reader |
 | 16 | Every registry command checks a 9 MB index in loft: about 1 s of SHA-512. | A digest in the C runtime |
 | 17 | The standard library's `move` refuses a destination that exists, so a file cannot be replaced in one step. | A `replace` beside it |
 | 25 | A program cannot ask where a symbolic link leads, so the port names a dependency reached through one by the link, where Rust names it by the file. | A `real_path` beside `is_symlink`; until then only a kept build state is made anew |
-| 26 | Of the profiler, three parts are not ported: `LOFT_OP_NGRAMS` (which operators follow each other), the bytes copied in `LOFT_OP_CENSUS`, and `LOFT_NET_PROFILE`. The first two chose the Rust interpreter's fused operators. | The first two dropped, from Rust first; the last ported |
+| 26 | Of the profiler, three parts are not ported: `LOFT_OP_NGRAMS` (which operators follow each other), the bytes copied in `LOFT_OP_CENSUS`, and `LOFT_NET_PROFILE`. The first two chose the Rust interpreter's fused operators. **Decided**: all three ported, no debugging feature is lost ([PORT_WORK](PORT_WORK.md#11-every-debugging-feature-on-every-platform)) |
 | 27 | An Android or Tanmatsu app carries the project's `loft.toml`, in both compilers: the runtime's logger names that file, and a file the C names is packed.  It holds the key's name and where its password is read, never the password. | Left out unless the program names it |
-| 28 | The debugger steps back by keeping a copy of the process at each stop (`fork`); Windows has no such call. The Rust copies its own memory on every platform. | Not offered on Windows |
+| 28 | The debugger steps back by keeping a copy of the process at each stop (`fork`); Windows has no such call. The Rust copies its own memory on every platform. **Decided**: offered on every platform, by keeping only what each step changed ([PORT_WORK](PORT_WORK.md#11-every-debugging-feature-on-every-platform)) |
 | 29 | An editor starts `loft-lsp` and `loft-dap`; the port has `loft lsp` and `loft dap`. | Two small launchers installed beside `loft` |
 | 30 | An installed loft in loft needs the C runtime's sources and `index/features.json` beside `default/`. | `make install` puts both in `share/loft` |
 | 31 | A `[sandbox]` list over several lines is refused, by both compilers now, though every other list of a `loft.toml` may be written so (loft#3175). | Left as it is: it is safe and says how to write it. Reading such a list is a small change in both |

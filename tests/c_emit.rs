@@ -5184,7 +5184,7 @@ fn json_dump(r: &Result<loft::json::Parsed, loft::json::ParseError>) -> String {
         match p {
             Parsed::Null => out.push('n'),
             Parsed::Bool(b) => out.push_str(if *b { "b1" } else { "b0" }),
-            Parsed::Number(n) => {
+            Parsed::Number(n) | Parsed::Digits(n, _) => {
                 let _ = write!(out, "N{:016x}", n.to_bits());
             }
             Parsed::Int(i) => {
@@ -10710,7 +10710,7 @@ fn a_closure_built_outside_a_loop_takes_no_kept_record_handover() {
 }
 
 /// `@FR-L-CapKeep`: a kept-record hand-over names only the fn-refs that can hold the record.
-/// `a`, `b` and `y` hold closures built ahead of the loop, never the one it builds, so neither
+/// `a`, `b`, `d` and `y` hold closures built ahead of the loop, never the one it builds, so neither
 /// their binds nor the binds of `found` and `g` ask about them.  Asked of every fn-ref, the code
 /// grew with their number squared times the captures, and MSVC passed its compile limit on one
 /// function.  `LOFT_NO_HELD_RECORDS=1` asks every one: the falsifier.
@@ -10724,10 +10724,11 @@ fn a_kept_record_handover_asks_only_the_names_that_can_hold_the_record() {
            found = fn(q: integer) -> integer { q };\n\
            a = fn(q: integer) -> integer { q + k };\n\
            b = fn(q: integer) -> integer { q * k };\n\
-           y = if c { a } else { b };\n\
+           d = fn(q: integer) -> integer { q - k };\n\
+           y = if c { b } else { d };\n\
            n = y(1);\n\
            for i in 0..3 {\n\
-             g = fn(q: integer) -> integer { if c { a(q) * 10 + n + i } else { b(q) } };\n\
+             g = fn(q: integer) -> integer { a(q) * 10 + n + i };\n\
              if i == 1 { found = g; }\n\
            }\n\
            found\n\
@@ -10766,7 +10767,7 @@ fn a_kept_record_handover_asks_only_the_names_that_can_hold_the_record() {
         names.len()
     };
     assert_eq!(views(false), 2, "one kept view each for `found` and `g`");
-    assert_eq!(views(true), 5, "the falsifier: one for every fn-ref");
+    assert_eq!(views(true), 6, "the falsifier: every fn-ref is asked");
 }
 
 /// The lowering census reads only what the C writer emitted: a writer attempt it declines (here

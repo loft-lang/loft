@@ -539,6 +539,28 @@ fn a_gated_generic_instance_is_held_to_its_gate() {
     );
 }
 
+/// `@FR-Cap-Deny`, `@FR-H-Drop` — the release of a value runs the program's `operator drop`, so a
+/// sandboxed function that releases one is judged by it: the value itself, a field, and an element
+/// of a list, which the function the compiler writes for the list releases.
+#[test]
+fn a_release_is_judged_by_the_hook_it_runs() {
+    let types = "struct Held { x: integer }\n\
+                 operator drop(self: Held) { _ = self.x + 1; }\n\
+                 struct Holds { one: Held }\nstruct Many { held: vector<Held> }\n";
+    for (name, body) in [
+        ("itself", "h = Held { x: 1 }; h.x"),
+        ("field", "h = Holds { one: Held { x: 1 } }; h.one.x"),
+        ("list", "h = Many { held: [Held { x: 1 }] }; len(h.held)"),
+    ] {
+        let prog = format!(
+            "{types}fn scripted() -> integer {{ {body} }}\nfn main() -> integer {{ scripted() }}\n"
+        );
+        let (ok, err) = run(&format!("hook_{name}"), &prog, POLICY, false);
+        assert!(!ok, "{name}: the hook is not designated, so it is refused");
+        assert!(err.contains("reaches `t_4Held_#drop`"), "{name}: {err}");
+    }
+}
+
 /// `@FR-Cap-Deny` (loft#3175) — a line of the policy that is not read whole guards nothing, so it
 /// refuses the program, and a list over several lines or in single quotes guards what it names.  Interpreted, `--native` and `sandbox-check` say the same.
 ///

@@ -30,6 +30,7 @@ use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
 use el_ex_call;
+use el_held_defaults;
 use el_ex_instance;
 use el_ex_format;
 use el_ex_match;
@@ -57,6 +58,7 @@ use el_auto_use;
 use el_ex_proof;
 use ir_pass_tree;
 use scope_displaced_closure;
+use scope_variants;
 use el_ex_substitute;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
@@ -80,7 +82,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // variant itself, where the qualifier is no local and names the enum that holds it.
   if !call {
     qd = match e.p.nodes[re!] {
-      SName { name: en, member: em } => if em == "" && el_vars::var(vars, en) < 0 { el::def_nr(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 },
+      SName { name: en, member: em, made: emade } => if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::def_nr(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 },
       _ => -1
     };
     vd = if qd >= 0 && el::def(e, qd).def_type == el::DT_ENUM { el::variant_of(e, qd, name) } else { -1 };
@@ -180,7 +182,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // (…and of a record a field path off a local reaches — `p.h.f(21)`, `h: H?` a tagged slot —
   // its type read through the slot's tag, `read_through_tag`.)
   if call {
-    fv = match e.p.nodes[re!] { SName { name: rn, member: rm } => if rm == "" { el_vars::var(vars, rn) } else { -1 }, _ => -1 };
+    fv = match e.p.nodes[re!] { SName { name: rn, member: rm, made: rmade } => if rm == "" { el_vars::var(vars, rn, el_vars::node_kind(rmade)) } else { -1 }, _ => -1 };
     fd = if fv >= 0 { struct_ref(e, el_types::base(el_vars::tp(vars, fv))) } else { -1 };
     // (…and of a record a lambda captured, `h.f(n)` inside `fn(n) { … }`: the capture is the
     // record the frame holds, `@FR-L-CapHeap`, typed as the capture.)
@@ -287,8 +289,8 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   }
   // `Enum.Value`: a plain enum's value named through its enum.
   match e.p.nodes[re!] {
-    SName { name: en, member: em } => {
-      ed = if em == "" && el_vars::var(vars, en) < 0 { el::def_nr(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 };
+    SName { name: en, member: em, made: emade } => {
+      ed = if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::def_nr(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 };
       if ed >= 0 && el::def(e, ed).def_type == el::DT_ENUM && (el::def(e, ed).returned[0]) == ir::TyEnum { n: ed, is_ref: false, dep: [] } {
         a = attr_nr(el::def(e, ed), name);
         if a >= 0 {
@@ -352,7 +354,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       return ex(ir::NdNull, ir::TyNever);
     },
     TyNever => {
-      if !e.first_pass && match e.p.nodes[re!] { SName { name: urn, member: urm } => urm == "" && (el_vars::var(vars, urn) < 0 || (!el_vars::was_defined(vars, el_vars::var(vars, urn)) && !vars.vars[el_vars::var(vars, urn)].argument && !(el_vars::tp(vars, el_vars::var(vars, urn)) is TyNever))) && el::def_nr(e, urn) < 0, _ => false } {
+      if !e.first_pass && match e.p.nodes[re!] { SName { name: urn, member: urm, made: urmade } => { urv = el_vars::var(vars, urn, el_vars::node_kind(urmade)); urm == "" && (urv < 0 || (!el_vars::was_defined(vars, urv) && !vars.vars[urv].argument && !(el_vars::tp(vars, urv) is TyNever))) && el::def_nr(e, urn) < 0 }, _ => false } {
         el::diag_error(e, at, "Field of unknown variable");
       }
       return ex(ir::NdNull, ir::TyNever);
@@ -494,6 +496,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     // `wrap_chain`: wrapped in the `.`'s position on the second pass, as every other step is.
     return ex(if e.first_pass { fread } else { ir::NdSpan { pos: el::pos_at(e, at), inner: fread } }, t);
   }
+  el_ex_tuple::note_tuple_read(e, vars, d, a, x.code);
   got = field_get(e, d, a, x.code);
   if got == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -652,6 +655,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   }
   if non_place_recv {
     if len(offsets) < 2 {
+      el_ex_tuple::note_tuple_read(e, vars, found, fa, place);
       return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
     }
     el::refuse(e, "a field of a struct enum read off something other than a local");
@@ -659,6 +663,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   }
   if len(offsets) < 2 {
     recv = if partial { el_ir::v_if(tag_in(e, place, owning), place, el::cl(e, "OpNullRefSentinel", [])) } else { place };
+    el_ex_tuple::note_tuple_read(e, vars, found, fa, recv);
     return ex(field_get(e, found, fa, recv) ?? ir::NdNull, t);
   }
   // Where the offsets differ, a place an `is` test proved holds one variant reads that variant's field directly.
@@ -749,7 +754,7 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
 // scopes that made them.  A call's answer is lifted by the scope pass, a `??` has a temporary of
 // the statement's, a record member of a literal is copied out (`chain_hold`), and one of a record
 // that owns a droppable is a lease (`@FR-H-Lease`).
-fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT) -> Ex {
+pub fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT) -> Ex {
   member = el_types::base(x.tp);
   record_member = member is TyReference;
   lit_obj = !record_member && match el_ir::unspan(x.code) {
@@ -853,7 +858,7 @@ pub fn is_renamed_return_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> b
   }
   for a in el::def(e, e.context).attributes {
     if a.hidden && !a.work_buffer && el_types::is_collection(el_types::base(a.typedef[0])) {
-      return el_vars::var(vars, a.name) == v;
+      return el_vars::var(vars, a.name, el_vars::kind_of(a.name_made)) == v;
     }
   }
   false
@@ -1142,11 +1147,12 @@ fn fn_value_arg_refused(e: el::El, vars: el_vars::Vars, x: Ex, pt: ir::TypeT, nr
 
 // The name the program gave the function value in slot `v`; "" for one the compiler holds.
 fn fn_value_name(vars: el_vars::Vars, v: integer) -> text {
-  if starts_with(el_vars::name_of(vars, v), "___fn_ref_tmp") { "" } else { el_vp_census::author_spelling(el_vars::written_name_of(vars, v)) }
+  if starts_with(el_vars::label(vars, v), "___fn_ref_tmp") { "" } else { el_vp_census::author_spelling(el_vars::written_name_of(vars, v)) }
 }
 
 #long "inherited"
 fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>) -> Ex {
+  site = vars.call_tok;
   ft = el_types::base(el_vars::tp(vars, v));
   pts: vector<ir::TypeT> = [];
   rt = ir::TyVoid;
@@ -1190,7 +1196,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // handed to a function does — `hint_lambda`: the value's parameter list answers the same
     // question a named function's attribute does, loft#1280.)
     lpt = el_types::base(pts[len(given)] ?? ir::TyVoid);
-    if lpt is TyFunction && match e.p.nodes[ae!] { SLambda { short: lsh } => lsh, _ => false } {
+    if lpt is TyFunction && match e.p.nodes[ae!] { SLambda { short: lsh } => lsh, SName { } => true, _ => false } {
       vars.lambda_node = ae!;
       vars.lambda_hint = lpt;
     }
@@ -1256,13 +1262,27 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     }
     list += [c!];
   }
+  // `fill_held_defaults` (`@FR-F-Default-Held`): the arguments left out are the function's defaults.
+  written = if e.first_pass { given } else { [for g in given { ex(list[g#index] ?? g.code, g.tp) }] };
+  for x in el_held_defaults::fill(e, vars, v, fn_value_name(vars, v), len(pts), written, site) {
+    if x#index < len(given) {
+      if !e.first_pass {
+        list[x#index] = x.code;
+      }
+      continue;
+    }
+    given += [x];
+    if !e.first_pass {
+      list += [stored(e, vars, x, pts[len(list)] ?? ir::TyVoid) ?? x.code];
+    }
+  }
   // `fnref_result_type`: the result's borrows, named by parameter, become what those arguments
   // borrow; a record answered through a parameter that names none borrows its record arguments'
   // roots (`view_root_slots`) — the target is unknowable there and its fn type cannot say what
-  // it hands back, so the answer is not taken as minted (`@FR-O-Opaque`).  A VECTOR answer is the
-  // exception: every function made a value answers it in the buffer the call hands it
-  // (`scope_variants::vector_forwarder`), so the caller owns it (loft#2922); a place return
-  // (`-> &…`) still borrows.
+  // it hands back, so the answer is not taken as minted (`@FR-O-Opaque`).  A RECORD or a VECTOR
+  // answer is the exception: every function made a value answers it in a store of the caller's
+  // (`scope_variants::value_call_answers_owned`), so the caller owns it (loft#2922, loft#3362);
+  // a place return (`-> &…`) and a keyed collection still borrow.
   {
     ds: vector<integer> = [];
     for a in el_types::deps(rt) {
@@ -1278,8 +1298,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
         }
       }
     }
-    owned_vector = el_types::base(rt) is TyVector && (fconsts & (1 << 32)) == 0 && !own::vector_value_body_off();
-    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) && !owned_vector {
+    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) && !scope_variants::value_call_answers_owned(ft) {
       for g in given {
         if el_ex_assign::dbref_type(el_types::base(g.tp)) {
           match el_ir::unspan(g.code) {
@@ -1370,10 +1389,12 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       back: vector<ir::Node> = [call];
       for ca in el::def(e, crd).attributes {
         cat = ca.typedef[0] ?? ir::TyVoid;
-        if match cat { TyReference { dep: cdp } => len(cdp) > 0, _ => false } {
+        // Nor a captured function name (`@FR-L-CapOnce`): its closure is the one the variable
+        // holds, and given back to it, it had two owners.
+        if el_types::base(cat) is TyFunction || match cat { TyReference { dep: cdp } => len(cdp) > 0, _ => false } {
           continue;
         }
-        ov = el_vars::var(vars, ca.name);
+        ov = el_vars::var(vars, ca.name, el_vars::kind_of(ca.name_made));
         if ov < 0 {
           continue;
         }

@@ -5,6 +5,7 @@
 // variables in creation order and the name each spelling currently means.  What the image
 // keeps of it is `ir::Function`; `Vars` adds the working state the parser asks while it reads
 // the body.  A variable's number is its index, as in the Rust table.
+use type_key;
 use ir;
 use el;
 use el_types;
@@ -191,7 +192,10 @@ pub struct FnSources {
   pub named: vector<integer> = [],
   pub binds: integer = 0,
   pub plain: boolean = false,
-  pub unnamed: boolean = false
+  pub unnamed: boolean = false,
+  // The functions named or built, and whether the text does not say one: a call's answer, an element.
+  pub made: vector<integer> = [],
+  pub opaque: boolean = false
 }
 
 // A plain write of local `nr`: how often the local was read by then, and the token after it.
@@ -205,6 +209,13 @@ pub struct PlainWrite {
 pub struct WriteState {
   pub writes: vector<PlainWrite>,
   pub count: integer
+}
+
+// The record `base` a tuple field was read off, where the tuple lies in it, and its members.
+pub struct TupleRead {
+  pub base: ir::Node,
+  pub pos: integer,
+  pub elems: vector<ir::TypeT>
 }
 
 pub struct Vars {
@@ -572,6 +583,8 @@ pub struct Vars {
   pub self_stage: vector<ir::Node> = [],
   // The node whose tuple FIELD read is taken member by member (`x.f.0`, `x.f = …`): no copy.
   pub tuple_raw: integer = -1,
+  // The tuple read last off a record that may be evaluated only once; empty for none.
+  pub tuple_read: vector<TupleRead> = [],
   // The capturing lambda `closure_value` read last, and the body node it was read at.
   // The type the body last read answered at its tail (`parse_code`).
   pub tail_tp: vector<ir::TypeT> = [],
@@ -608,6 +621,11 @@ pub struct Vars {
   // (`set_amp_link`'s place) — the field's syntax, by local.
   // The empty `[]` tail of a vector body with early returns, built into a store of its own.
   pub empty_tail: integer = -1,
+  // The place of a `place! op= e` being read (`@FR-E-Asgn-Discharge`), by syntax node: it is there.
+  pub present_place: integer = -1,
+  // The place the last scalar `place op= e` read and wrote, as read, and its type.
+  pub compound_place: ir::Node = ir::NdNull,
+  pub compound_type: ir::TypeT = ir::TyVoid,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the
@@ -950,7 +968,7 @@ pub fn node_kind(made: boolean) -> NameKind {
 }
 
 // `Function::var`: the variable `name` names, or -1 (`u16::MAX`).
-pub fn var(v: Vars, name: text, kind: NameKind = NameKind::Spelled) -> integer {
+pub fn var(v: Vars, name: text, kind: NameKind = NameKind::Written) -> integer {
   find(v, name, kind)
 }
 
@@ -959,7 +977,7 @@ pub fn tp(v: Vars, nr: integer) -> ir::TypeT {
 }
 
 // `Function::new_var`: a fresh variable; the first variable of a spelling takes the name.
-pub fn new_var(v: Vars, name: text, tp: ir::TypeT, kind: NameKind = NameKind::Spelled) -> integer {
+pub fn new_var(v: Vars, name: text, tp: ir::TypeT, kind: NameKind = NameKind::Written) -> integer {
   nr = len(v.vars);
   if find(v, name, kind) < 0 {
     bind(v, name, kind, nr);
@@ -1088,7 +1106,7 @@ pub fn fresh_variable(name: text, tp: ir::TypeT) -> ir::Variable {
 
 // `Function::add_variable`: the variable `name` already names (its type settled when it was
 // still unknown), or a fresh one.
-pub fn add_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) -> integer {
+pub fn add_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Written) -> integer {
   nr = find(v, name, kind);
   if nr >= 0 {
     // A work ref's counter can name another site on each pass: there the second pass's type
@@ -1108,7 +1126,7 @@ pub fn add_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind
 // name takes the same local over, so what an earlier one counted in ends here
 // (`byte_offset_locals`; a text walk says it again, `text_walk_counters`).
 pub fn index_variable(v: Vars, id: text, t: ir::TypeT) -> integer {
-  nr = add_variable(v, "{id}#index", t, Written);
+  nr = add_variable(v, "{id}#index", t, loop_kind(v, id));
   if v.byte_offset_locals.contains(nr) {
     v.byte_offset_locals = [for b in v.byte_offset_locals if b != nr { b }];
   }
@@ -1876,7 +1894,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
         if orig.argument && orig.name == sh.name[5..] {
           v.promoted_params += [orig#index];
           v.promoted_shadows += [sh#index];
-          set_name(v, orig.name, sh#index);
+          set_name(v, orig.name, sh#index, var_kind(v, orig#index));
           v.defined[sh#index] = true;
         }
       }
@@ -1942,13 +1960,13 @@ pub fn loop_binding(v: Vars, name: text) -> text {
 }
 
 // `Function::set_name`: the spelling now names that variable.
-pub fn set_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind::Spelled) {
+pub fn set_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind::Written) {
   bind(v, name, kind, nr);
 }
 
 // `Function::set_name` / `remove_name` undoing a binding's alias: the spelling names `nr`
 // again, or nothing where it named nothing (-1).
-pub fn restore_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind::Spelled) {
+pub fn restore_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind::Written) {
   if nr < 0 {
     unbind(v, name, kind);
   } else {
@@ -1960,7 +1978,7 @@ pub fn restore_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind:
 // second by its `name#bind` key — the spelling itself may name a later loop's variable by then —
 // adopting the second pass's borrows where the first had none (loft#950), the spelling pointed
 // at it.
-pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) -> integer {
+pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Written) -> integer {
   key = "{name}#bind";
   found = find(v, key, kind);
   if found >= 0 {
@@ -2309,7 +2327,7 @@ pub fn add_join_owners(v: Vars, tmp: integer, owners: vector<integer>) {
 
 // A variable minted again under the name `full` takes type `t` where only its deps differ, so it
 // keeps pass 2's borrows (`@FR-O-Borrow-Final`).
-pub fn adopt_remint_deps(v: Vars, full: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) {
+pub fn adopt_remint_deps(v: Vars, full: text, t: ir::TypeT, kind: NameKind = NameKind::Written) {
   e = find(v, full, kind);
   if e >= 0 && !is_unknown(t) && tp(v, e) != t && el_types::without_deps(tp(v, e)) == el_types::without_deps(t) {
     set_type(v, e, t);
@@ -2429,7 +2447,7 @@ pub fn promote_text_param(v: Vars, p: integer) -> integer {
   name = v.vars[p]!.name;
   sh = new_var(v, "__tp_{name}", text_as(may_be_absent(v, p)), NameKind::Made);
   v.vars[sh].value_const = v.vars[p]!.value_const;
-  set_name(v, name, sh);
+  set_name(v, name, sh, var_kind(v, p));
   v.promoted_params += [p];
   v.promoted_shadows += [sh];
   sh
@@ -2440,7 +2458,7 @@ pub fn promote_text_param(v: Vars, p: integer) -> integer {
 pub fn promote_tuple_param(v: Vars, p: integer) -> integer {
   name = v.vars[p]!.name;
   sh = new_var(v, "__tp_{name}", el_types::without_deps(tp(v, p)), NameKind::Made);
-  set_name(v, name, sh);
+  set_name(v, name, sh, var_kind(v, p));
   v.promoted_params += [p];
   v.promoted_shadows += [sh];
   sh
@@ -2671,15 +2689,7 @@ pub fn stored(v: Vars) -> ir::Function {
   f
 }
 
-pub fn is_unknown(t: ir::TypeT) -> boolean {
-  // `Type::is_unknown`: a vector of an unknown element, and the placeholder `Reference(0)`, too.
-  match t {
-    TyUnknown { n: _ } => true,
-    TyVector { inner } => is_unknown(inner),
-    TyReference { n } => n == 0,
-    _ => false
-  }
-}
+pub fn is_unknown(t: ir::TypeT) -> boolean { type_key::is_unknown(t) }
 
 // A loop over `lv` opens (`Function::start_loop`).
 pub fn push_loop(v: Vars, lv: integer) {
@@ -2724,7 +2734,7 @@ pub fn pop_loop(v: Vars) -> integer {
   }
   for ls in v.loop_spellings {
     if ls.lv == lv {
-      set_name(v, ls.name, ls.prior);
+      set_name(v, ls.name, ls.prior, if ls.name == "_" { NameKind::Made } else { loop_kind(v, ls.name) });
     }
   }
   v.loop_spellings = [for ls2 in v.loop_spellings if ls2.lv != lv { ls2 }];
@@ -2789,7 +2799,7 @@ pub fn ensure_loop_step_var(v: Vars, lv: integer, pos: ir::Position) -> integer 
     return lv;
   }
   nm = "__cur_{name_of(v, lv)}#@{pos.line}:{pos.pos}";
-  step = add_variable(v, nm, t);
+  step = add_variable(v, nm, t, NameKind::Made);
   set_defined(v, step);
   set_skip_free(v, step, "ensure_loop_step_var");
   if !v.loop_vars.contains(step) {
@@ -2824,9 +2834,10 @@ pub fn loop_count(v: Vars, lv: integer) -> integer {
     }
   }
   nm = "{name_of(v, lv)}#count";
-  c = var(v, nm);
+  kind = loop_kind(v, nm);
+  c = var(v, nm, kind);
   if c < 0 {
-    c = add_variable(v, nm, ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
+    c = add_variable(v, nm, ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } }, kind);
   }
   set_defined(v, c);
   if in_active {

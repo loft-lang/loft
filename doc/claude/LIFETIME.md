@@ -577,8 +577,12 @@ whatever record the allocator had since put there.
 `Function::mark_buffer_witnessed` records the pairing where `witness_buffer` records it, so the
 two cannot drift, and `owns_displaced_store` — the ONE fact both backends read (@FR-O-NoDiverge)
 — vetoes on it.  That is @FR-O-Complete's own stated direction where a single static site cannot
-separate the paths: *a leak is recoverable, a premature free is not.*  Nothing leaks, because
-the store the rebind stops releasing belongs to a work-ref that frees it at function exit.
+separate the paths: *a leak is recoverable, a premature free is not.*  A store of the work-ref
+does not leak: the work-ref frees it at function exit.  The veto is one answer for ALL binds of
+the local, and one of them may hold a store of its own (`y = l; y = o.part; y = S { … }`), so each
+rebind of such a local releases what it displaces where none of its buffers holds that store
+(`Scopes::kept_displaced_free`).  The buffers of every bind count, also of those further down
+(`Scopes::bound_buffers`).
 
 The veto is safe only because the loft#1200 runtime flag covers the case it declines — and that
 flag had a hole of its own: `local_owns` is keyed by the ORIGINAL var, built from `orig_code`

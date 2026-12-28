@@ -129,6 +129,7 @@ pub fn arm_tails_need_binding(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node,
     NdCallRef => arm_bind(s, b, n, bound, f).kind != 0,
     NdCall => arm_bind(s, b, n, bound, f).kind != 0,
     NdVar => arm_bind(s, b, n, bound, f).kind != 0,
+    NdTupleGet => arm_bind(s, b, n, bound, f).kind != 0,
     _ => false
   }
 }
@@ -324,28 +325,11 @@ fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f:
 fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer, f: ir::Function) -> ArmBind {
   match scope_fn::unspan(tail) {
     NdCallRef => return arm_callref_lift_type(s, b, tail, f),
+    // A tuple's member is a place too: the tuple releases it (loft#3074).
+    NdTupleGet => return member_arm_bind(s, b, bound, f),
     NdCall { def_nr } => {
       if own::is_projection_op(b, def_nr) && bound != scope_fn::NONE && bound >= 0 && scope_scan::get(s.views_to_materialise, bound) >= 0 {
-        bt = scope_fn::tp(f, bound);
-        opt = bt is TyOptional;
-        match scope_fn::base(bt) {
-          TyReference { n: r } => return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyReference { n: r, dep: [] }), elem: 0 },
-          TyEnum { n: r, is_ref } => if is_ref {
-            return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyEnum { n: r, is_ref: true, dep: [] }), elem: 0 };
-          },
-          TyVector { inner } => {
-            if !has_vector_wrapper(b, inner) {
-              return no_bind();
-            }
-            elem = ir_fill_loop::vector_element_type(b, inner);
-            if elem < 0 || elem == 65535 {
-              return no_bind();
-            }
-            return ArmBind { kind: 2, tp: ir::TyVector { inner: inner, dep: [] }, elem: elem };
-          },
-          _ => return no_bind()
-        }
-        return no_bind();
+        return member_arm_bind(s, b, bound, f);
       }
       return call_arm_bind(s, b, def_nr, tail, bound, f);
     },
@@ -392,6 +376,34 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
     },
     _ => no_bind()
   }
+}
+
+// The binding of an arm that reads a place inside another value, for a joined binding the walk named
+// as a view to materialise: a temp of the binding's own type, without its deps.
+fn member_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, bound: integer, f: ir::Function) -> ArmBind {
+  if bound == scope_fn::NONE || bound < 0 || scope_scan::get(s.views_to_materialise, bound) < 0 {
+    return no_bind();
+  }
+  bt = scope_fn::tp(f, bound);
+  opt = bt is TyOptional;
+  match scope_fn::base(bt) {
+    TyReference { n: r } => return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyReference { n: r, dep: [] }), elem: 0 },
+    TyEnum { n: r, is_ref } => if is_ref {
+      return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyEnum { n: r, is_ref: true, dep: [] }), elem: 0 };
+    },
+    TyVector { inner } => {
+      if !has_vector_wrapper(b, inner) {
+        return no_bind();
+      }
+      elem = ir_fill_loop::vector_element_type(b, inner);
+      if elem < 0 || elem == 65535 {
+        return no_bind();
+      }
+      return ArmBind { kind: 2, tp: ir::TyVector { inner: inner, dep: [] }, elem: elem };
+    },
+    _ => {}
+  }
+  no_bind()
 }
 
 // A named call's record answer takes a temp where the
@@ -452,7 +464,9 @@ struct Lifted {
   copied_src: vector<integer>,
   copied_tmp: vector<integer>,
   viewed: vector<integer>,
-  called: vector<integer>
+  called: vector<integer>,
+  // The containers whose place an arm copied into its temp: the binding views none of them.
+  left: vector<integer>
 }
 
 // loft#1320: a KEYED branch value lowers to
@@ -492,11 +506,16 @@ pub fn rewrite_keyed_replace_branch(s: scope_scan::Scopes, b: ir::Bundle, val: i
 // into the bound spelling on a `__lift_N` temp declared at `home`, and the joined binding's deps
 // rewritten to name the temps.
 pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, home: integer, bound: integer, f: ir::Function) -> ir::Node {
-  lf = Lifted { copied_src: [], copied_tmp: [], viewed: [], called: [] };
+  lf = Lifted { copied_src: [], copied_tmp: [], viewed: [], called: [], left: [] };
   keyed = bound != scope_fn::NONE && bound >= 0 && scope_fn::is_keyed(scope_fn::tp(f, bound));
   out = lift_arm_tails_into(s, b, node, home, bound, f, lf);
+  // (Nor does it borrow a `??` temp an arm hands back: named as borrowed, the binding's own copy
+  // was released by nothing.)
   if keyed {
     lf.called.clear();
+    if env_variable("LOFT_NO_KEYED_JOIN_OWNS") == null {
+      lf.viewed.clear();
+    }
   }
   // Each `__lift_N = a` is a whole-value copy the collector never saw (the lift is built after
   // it), so the drop moves here by the same rule, PER PATH: the lift holds the structure on the
@@ -570,6 +589,19 @@ pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node,
       deps = [for d in deps if d != src { d }];
     }
   }
+  // `@FR-L-CapOwn` — a captured binding whose arm holds a copy of a place does not view the
+  // container (loft#3016).  Read off the arms' own tails: a `??` tests its hoist whichever arm ran.
+  if scope_fn::is_captured(f, bound) {
+    tails: vector<ir::Node> = [];
+    scope_fn::value_tails(out, tails);
+    gone: vector<integer> = [for d in lf.copied_src { d }];
+    gone += lf.left;
+    for src in gone {
+      if !tail_reads(tails, src) {
+        deps = [for d in deps if d != src { d }];
+      }
+    }
+  }
   for t in lf.copied_tmp {
     if !scope_fn::has(deps, t) {
       deps += [t];
@@ -580,8 +612,33 @@ pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node,
       deps += [t];
     }
   }
+  // `@FR-H-Move` — a temp whose store the bind takes is reset behind it: the binding borrows none of
+  // those, and releases what it took.
+  if env_variable("LOFT_NO_MOVED_ARM_STORE") == null {
+    moved = scope_inline_returns::moved_join_holders(out, f);
+    deps = [for d in deps if !moved.contains(d) { d }];
+  }
   depend_on_all(f, bound, deps);
   out
+}
+
+// Does one of `tails` read variable `v`?
+fn tail_reads(tails: vector<ir::Node>, v: integer) -> boolean {
+  for t in tails {
+    if scope_fn::reads_var(t, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// The local the place `tail` reads is in; -1 where it reads no place of one local.
+fn projected_root(b: ir::Bundle, tail: ir::Node) -> integer {
+  match scope_fn::unspan(tail) {
+    NdTupleGet { var } => var,
+    NdCall { def_nr } => if own::is_projection_op(b, def_nr) { binds::projection_container_var(b, tail) ?? -1 } else { -1 },
+    _ => -1
+  }
 }
 
 // Give variable `v` every dep in `on`.
@@ -731,6 +788,10 @@ fn arm_bind_types(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, bound: inte
       ab = arm_bind(s, b, n, bound, f);
       if ab.kind == 1 { out += [ab.tp]; }
     },
+    NdTupleGet => {
+      ab = arm_bind(s, b, n, bound, f);
+      if ab.kind == 1 { out += [ab.tp]; }
+    },
     _ => {}
   }
 }
@@ -785,13 +846,15 @@ fn lift_arm_tails_into(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home: 
     NdCallRef => {},
     NdCall => {},
     NdVar => {},
+    NdTupleGet => {},
     _ => return n
   }
   src = match n { NdVar { n: x } => x, _ => -1 };
-  if src >= 0 && is_discharge_hoist(f, src) && scope_fn::is_dbref(scope_fn::base(scope_fn::tp(f, src))) {
+  ab = arm_bind(s, b, n, bound, f);
+  if src >= 0 && is_discharge_hoist(f, src) && scope_fn::is_dbref(scope_fn::base(scope_fn::tp(f, src)))
+    && (ab.kind == 0 || !scope_fn::is_captured(f, bound)) {
     lf.viewed += [src];
   }
-  ab = arm_bind(s, b, n, bound, f);
   if ab.kind == 2 {
     tmp = if bound != scope_fn::NONE && bound >= 0 && env_variable("LOFT_ARM_COPY_FRESH_BUFFER") == null {
       scope_scan::materialise_buffer(s, f, ab.tp, bound)
@@ -820,6 +883,10 @@ fn lift_arm_tails_into(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home: 
     lf.copied_tmp += [tmp];
   } else if (env_variable("LOFT_NO_CALL_ARM_HOLDERS") ?? "0") == "0" {
     lf.called += [tmp];
+    root = projected_root(b, n);
+    if root >= 0 {
+      lf.left += [root];
+    }
   }
   ir::NdInsert { items: [scope_fn::v_set(tmp, n), ir::NdVar { n: tmp }] }
 }

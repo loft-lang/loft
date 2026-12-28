@@ -1379,12 +1379,24 @@ pub struct Deps {
 /// Like the dep list it is not part of a function type's SHAPE — [`Type::is_equal`] ignores it —
 /// and the one question it answers, whether a function may stand where another signature is
 /// expected, is asked in one direction by [`ConstParams::stands_for`].
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct ConstParams {
     bits: u32,
     ret_ref: bool,
     ret_const: bool,
+    /// The type was read off a sibling arm or element rather than written or held
+    /// (`@FR-F-Default-Fit`).  A mark on the expectation alone: two types that differ in it
+    /// are the same type.
+    of_sibling: bool,
 }
+
+impl PartialEq for ConstParams {
+    fn eq(&self, other: &Self) -> bool {
+        self.encode_i64() == other.encode_i64()
+    }
+}
+
+impl Eq for ConstParams {}
 
 impl std::fmt::Debug for ConstParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1398,6 +1410,7 @@ impl ConstParams {
         bits: 0,
         ret_ref: false,
         ret_const: false,
+        of_sibling: false,
     };
     /// A function type spells `const` on its first `LIMIT` parameters only.
     pub const LIMIT: usize = 32;
@@ -1416,6 +1429,7 @@ impl ConstParams {
             bits,
             ret_ref: false,
             ret_const: false,
+            of_sibling: false,
         }
     }
 
@@ -1425,6 +1439,7 @@ impl ConstParams {
             bits,
             ret_ref: false,
             ret_const: false,
+            of_sibling: false,
         }
     }
 
@@ -1453,6 +1468,18 @@ impl ConstParams {
         self.ret_const
     }
 
+    /// The same type, as a sibling arm or element says it (`@FR-F-Default-Fit`).
+    #[must_use]
+    pub fn from_sibling(mut self) -> Self {
+        self.of_sibling = true;
+        self
+    }
+
+    #[must_use]
+    pub fn is_from_sibling(self) -> bool {
+        self.of_sibling
+    }
+
     /// Clear parameter `const` flags while preserving return `ret_ref` / `ret_const`.
     #[must_use]
     pub fn without_param_consts(mut self) -> Self {
@@ -1475,6 +1502,7 @@ impl ConstParams {
             bits: u as u32,
             ret_ref: (u & (1u64 << 32)) != 0,
             ret_const: (u & (1u64 << 33)) != 0,
+            of_sibling: false,
         }
     }
 
@@ -1506,6 +1534,7 @@ impl ConstParams {
             bits: self.bits & other.bits,
             ret_ref: self.ret_ref && other.ret_ref,
             ret_const: self.ret_const || other.ret_const,
+            of_sibling: false,
         }
     }
 }
@@ -10887,6 +10916,12 @@ impl Data {
             {
                 self.constant_default(&args[0]).map(|(v, neg)| (v, !neg))
             }
+            // `= 'z'`: a character literal is its code, converted.
+            Value::Call(d_nr, args)
+                if args.len() == 1 && self.def(*d_nr).name == "OpConvCharacterFromInt" =>
+            {
+                self.constant_default(&args[0])
+            }
             // A default lowered into a function of its own, because the enum is declared further
             // down or the field narrows it (`u8? = 3`), is as constant as its body.
             Value::Call(d_nr, _) if self.def(*d_nr).label().starts_with("n___dflt_") => {
@@ -13377,18 +13412,7 @@ impl Data {
         if types.is_empty() {
             return vec![Type::Unknown(0)];
         }
-        // `@FR-L-Null-Which` — a tagged `__nullable<S>` is a slot's spelling of `S?` (a vector
-        // element, a field linking one, `@C182`): the call is chosen by the `S?` its read gives.
-        if types.iter().any(|t| self.tagged_pointer_type(t).is_some()) {
-            let read: Vec<Type> = types
-                .iter()
-                .map(|t| {
-                    self.tagged_pointer_type(t)
-                        .map_or_else(|| t.clone(), |(_, p)| p)
-                })
-                .collect();
-            return self.routed_types(&read);
-        }
+        let types = self.held_types(types);
         if types.iter().any(|t| matches!(t, Type::Optional(_))) {
             types
                 .iter()
@@ -13401,8 +13425,23 @@ impl Data {
                 })
                 .collect()
         } else {
-            types.to_vec()
+            types
         }
+    }
+
+    /// The argument types as the call HOLDS them, before any is lifted to `τ?` beside a nullable
+    /// one ([`Self::routed_types`]).  `@FR-L-Null-Which` — a tagged `__nullable<S>` is a slot's
+    /// spelling of `S?` (a vector element, a field linking one, `@C182`): the call is chosen by
+    /// the `S?` its read gives.
+    #[must_use]
+    pub fn held_types(&self, types: &[Type]) -> Vec<Type> {
+        types
+            .iter()
+            .map(|t| {
+                self.tagged_pointer_type(t)
+                    .map_or_else(|| t.clone(), |(_, p)| p)
+            })
+            .collect()
     }
 
     /// The definition a call resolves to by today's LADDER, given EVERY argument's type with
@@ -13496,6 +13535,21 @@ impl Data {
     #[must_use]
     pub fn is_value_struct(&self, d_nr: u32) -> bool {
         self.value_structs.contains(&d_nr)
+    }
+
+    /// `@FR-L-CapScalar` (@C198) — is `tp`, an attribute of a closure record, a value struct
+    /// held INLINE: the record's own copy (`Reference` with no deps), or the tagged slot of a
+    /// `V?` (`__nullable<V>`)?  A shared capture is a `Reference` with the share marker.
+    #[must_use]
+    pub fn inline_value_capture(&self, tp: &Type) -> bool {
+        // `@FR-N-Shape`: a `τ?` is τ's own layout, so the wrapper is peeled first.
+        match tp.base() {
+            Type::Enum(syn, true, _) => self
+                .nullable_payload_struct(*syn)
+                .is_some_and(|d| self.is_value_struct(d)),
+            _ => matches!(tp.base(), Type::Reference(d, deps)
+                if self.is_value_struct(*d) && deps.is_empty()),
+        }
     }
 
     /// @PLN99 Arc A completion — resolve ONLY a user-defined operator METHOD
@@ -18699,6 +18753,41 @@ impl Data {
     #[must_use]
     pub fn type_name_str(&self, tp: &Type) -> String {
         self.type_name_with(tp, false)
+    }
+
+    /// `@FR-F-Default-Fit` — the cure a refusal appends when a function value stands where a
+    /// function type naming only its first parameters is written: the small function that calls
+    /// it.  Empty for any other pair.
+    #[must_use]
+    pub fn fewer_parameters_cure(&self, from: &Type, to: &Type) -> String {
+        let (Type::Function(have, ret, ..), Type::Function(want, want_ret, ..)) =
+            (from.base(), to.base())
+        else {
+            return String::new();
+        };
+        if have.len() <= want.len()
+            || !ret.is_equal(want_ret)
+            || !have.iter().zip(want).all(|(h, w)| h.is_equal(w))
+        {
+            return String::new();
+        }
+        let params: Vec<String> = want
+            .iter()
+            .zip('a'..='z')
+            .map(|(t, n)| format!("{n}: {}", self.written_type_name(t)))
+            .collect();
+        let answers = if matches!(want_ret.base(), Type::Void) {
+            String::new()
+        } else {
+            format!(" -> {}", self.written_type_name(want_ret))
+        };
+        format!(
+            " — it has {} parameters and {} are given: write a function that calls it, \
+             `fn({}){answers} {{ … }}`",
+            have.len(),
+            want.len(),
+            params.join(", ")
+        )
     }
 
     /// A type as its author can write it back into the source — the spelling a refusal's

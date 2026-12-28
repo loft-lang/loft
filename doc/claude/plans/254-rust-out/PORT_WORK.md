@@ -29,20 +29,19 @@ the checks: [LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
 
 ## Who takes what
 
-Two hands work from this file, so each part has one name.  A part without your name is not yours, also
+Two hands work from this file, so each part has one name (`cloud-no-rust` has its order in
+[its own file](../../work/cloud-no-rust.md)).  A part without your name is not yours, also
 when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and one that is claimed is left.
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
+| first | A red of the joined version: `src/c/loft_text.h` names a plain `int64_t` on 7 lines, 6 are allowed (`loft_net_prof_mono_us`; `tests/width32.rs`): use `loft_word` | the check counts what is 64 bits in a 32-bit build |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
-| 6 | [A link parameter appended](#6-a-link-parameter-appended-to-a-list-in-a-field) | loft#3318: the port refuses what Rust takes |
-| 7 | [A library that is not found](#7-a-library-that-is-not-found-is-looked-up-once) | loft#3321: every unresolved `use` reads the registry index again |
-
-Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
-joined.
+| 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
+| 10 | loft#3380 and loft#3381, one set: the port refuses a function that answers a list proved present with `!`, and takes `{ p }` after `is Leaf` for a branch | the port judges a program otherwise than Rust does |
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
-the ledger of the tests inside `src/`.  Parts 0, 2, 4 and 9 are done but for what they name.
+the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 
@@ -141,7 +140,7 @@ fail when its defect is planted:
 ## Part 4 — Programs the port accepts or answers wrong
 
 Done: the port refuses each of the six in the Rust's words and at its place (loft-lang/loft#3033 to
-loft-lang/loft#3037).  The cells are under `cells/rules/`: a lone brace, an escape or a number that
+loft-lang/loft#3037).  The cells are in the language suite: a lone brace, an escape or a number that
 is none, a tuple a value reaches, a sub-rule that calls itself, a `!` after a space.
 
 The reading found more of the same, cured with them:
@@ -178,7 +177,7 @@ The reading found more of the same, cured with them:
   comprehension, the rest of a `match`, a generator of tuples, a user's `next`, `filter` and `map` to
   tuples, a nested literal, a parse and a lookup by a nullable key; a bound of a `float` key was read as
   an integer.  What an element is made by now comes from one place (`el_ex_base::made_row`):
-  `tests/scripts/a-narrow-element-is-made-copied-and-read-at-its-own-width.loft`.
+  `loft-suite/rules/heap/H-Stride/a-narrow-element-is-made-copied-and-read-at-its-own-width.loft`.
 - Two vectors of different kinds were added by their bytes on both sides, and an arm that is no number
   passed beside an `i32`: loft-lang/loft#3296, loft-lang/loft#3290.
 
@@ -215,13 +214,14 @@ a library's API; the same tree packs to the same bytes; `api`, `api-surface`, `c
 `publish` do what the Rust's do; `loft layout accept` and `check` keep and compare a release's
 `layout.lock`, `loft package` records it, and a compile warns of what a store would lose; `loft layout
 upgrade` carries a store file of an earlier release across, by the program's `upgrade` routines; and a `use` nothing nearer answers installs the release it needs.
+`loft self-update` replaces the files of the installation by those of a newer release, or of a bundle at
+hand, all of them or none (`selfhost/tests/self_update_test.loft`).
 The code is `selfhost/src/lil_*.loft`, the tests are in `selfhost/tests/`, one file for each: they need
 no Rust, no network and no real key.
 
 | Order | What is left | State |
 |---|---|---|
-| 1 | `loft self-update` is not ported: it says so and answers 1; it needs the build's day first (row 2) | run |
-| 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day | run |
+| 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day.  `self-update` says of a release of its own month that it cannot tell | run |
 | 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
@@ -235,7 +235,7 @@ unknown escape; and of the sandbox that a script must end (no unproved `while`, 
 call that aborts), that its memory fits the profile's budget, that a profile may not allow the
 library its own script stands in, the path selectors `?`, `**/x.loft` and `*.loft`, the fix each
 refusal names, that a text grown by formatting (`t += "{i}"`) grows as one appended to does, and
-`sandbox-check` with its report of the worst-case time and memory.  The cells are under `cells/rules/capabilities/`.
+`sandbox-check` with its report of the worst-case time and memory.  The cells are in the language suite under `rules/capabilities/`.
 The list of library functions without a gate is held by `selfhost/tests/load_test.loft`.
 A function of a package compiled in Rust needs no rule of its own: the port loads no such package, and one
 in C (`#c`) is refused without `native_ffi`.
@@ -268,7 +268,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | **done** (`selfhost/tests/superseded_lib_test.loft`) |
 | 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `loft-suite/attic/scripts/a-json-number-is-read-to-its-last-digit.loft` |
 | 8 | The port could not compile its own C runtime: a function marked `#c_twin` was refused, where the Rust takes the C one in its place | **done** (`cgen_clibs::bind_twins`): `selfhost/crt/tests/store.loft` |
-| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  13 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), and what a program shows only on another machine |
+| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  A record number or a copy that leaves its store stops a `LOFT_STRICT_STORES` build (QUESTIONS 11: a release build does not look), and a record without a size stops every build.  Four silent or Windows-only rows of the ledger are left |
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
 | 11 | The port's interpreter had no production mode: a panic, a failed assertion and a second free ended the run, and none was logged (@C66) | **done**: `selfhost/tests/production_test.loft` |
 | 12 | A default that the program computes, met by a store of an older layout: the loaders that read page by page give a stored null the type's own value where the Rust refuses the load (loft#3148), and a whole load gives a variant's new field 0 (loft#3249).  The C writer and the type rows carry the fact (`DbField.computed`); the elaborator does not set it yet, nor does it make the function for a variant's field (`el_schema.loft`, `el_upgrade.loft`) | read |
@@ -301,6 +301,51 @@ Done, each with a test that is red on its fault:
 | 5 | A diagnostic says what to write instead, at the place it stands, and `loft fix` applies those edits alone; it guessed its own from the message.  On every program of the comparison: 74 fixes the same, none the Rust's alone, 2 the port's alone.  Codes the port does not raise bring none (`view-copied`, `walk-or-write` and 20 more) | `selfhost/tests/diagnostics_text_test.loft`; `probes/diag_compare.py --fixes` |
 | 6 | A fault that ends an interpreted program is shown with its source line and the calls that led there; a call too many names the function it was for, and what to write instead (`lil_fault`) | `tests/error_messages/cases/` 17–28: the 11 that compile give the Rust's text |
 
+Open, found by reading the rows that were to leave once more against R20:
+
+| Row | What the Rust has | State |
+|---|---|---|
+| 16 | An interpreted program that ends by a signal is reported: the function, the operator and the source line it was at, and the report is kept in a file (`LOFT_CRASH_FILE`, `src/crash_report.rs`).  The port names the signal of a compiled program alone | read |
+| 17 | A program or a directory whose name on disk is not valid UTF-8 is refused with that reason; the port says `no such file` | measured |
+| 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
+| 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
+| 20 | Its own files go to `LOFT_TMPDIR`, and to a whole path whatever `TMPDIR` says; what a loft that was killed left behind is removed, and never what belongs to a process that lives | measured: `LOFT_TMPDIR` is not read |
+| 21 | A package that names a system's library in `[native] runtime-libs` is refused when that library is not there, with the advice to install it; a name of another system is passed over.  The port says it at `loft install` alone | measured |
+| 22 | Where the C declared by a `#c` binding is not that of the system's header, the message names the binding and quotes both; the port shows what the C compiler said | read |
+| 23 | `LOFT_PAGE_CACHE_BYTES` bounds the memory that a store read over HTTP takes (`REMOTE_STORES.md`) | read |
+| 24 | On Windows: a package is told from its neighbour whatever the case and the separator, `\\?\C:\work` is `C:\work`, a drive is taken only before a root, a library is linked with its `.lib`, a script runs with the bash beside Git.  On a Mac: a library carries `@rpath/<name>`.  Written for the most part; nothing runs it there | read |
+| 25 | The checks of the repository that stand in `src/`: Python reads UTF-8, the counts of what only one system can run, the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites | read |
+| 26 | What is kept between two runs: a file nobody used for long goes, one that lost its image goes, a new file takes the place of an old one whole, a header of another compiler is not read, and a unit without code never stands for one with code | read |
+| 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
+| 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
+| 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so | read |
+| 31 | A store read back whose free space is more than seven eighths is written together (`DATABASE.md`, `LOFT_NO_COMPACT_ON_LOAD`).  The C runtime does not, so a file that shrank stays as large in memory | read |
+| 32 | A pinned library that is behind the newest release is named once in a run, with the command that takes it (`PKG_REGISTRY_RESOLUTION.md`, `LOFT_NO_UPGRADE_NOTICE`) | read |
+| 33 | A warning can be turned off by itself: `LOFT_NO_API_ADVICE`, `LOFT_NO_CONSTANT_CONDITION`, `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`, `LOFT_NO_LOST_TEMP_WRITE`, `LOFT_NO_NARROW_FALLBACK` and `LOFT_NO_VARIANT_FIELD` (`DIAGNOSTICS.md`).  The port raises the warnings and reads none of the seven | read |
+| 34 | `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error, and `LOFT_LIB_ORDER` prints each switch between libraries | read |
+
+Rows 30 to 34 come from holding the Rust's commands, options, switches, codes and manifest keys against the
+port's.  Of the commands, the 124 options and the codes of `DIAGNOSTICS.md` the port has each one; of the manifest
+keys it lacks `placement`.  Of the switches 557 are the Rust's alone.  Those of `C_BACKEND_PARITY.md`,
+`formal/rewrites.md` and the files on both backends' switches were judged there; 141 are in no document, and turn
+one pass of the Rust on or off or print what it did; the rest that a person can notice are in this table.
+
+**Row 29: there, and no test says so.**  Each needs one that goes red on the defect the ledger names:
+
+- a library's names, its aliases and its generics answer the same from the kept image as from the source; a
+  wrapper made while a library is read is found from every file; two types keep their names in a kept table;
+- the header pass declares what the whole compile ends with, over every program;
+- both passes read one text of a file that changes on disk between them, and a source held in memory is
+  compared by the path it was given;
+- a `match` over 16 integers or more is one `switch`;
+- a write into a locked store ends the program with the report, and no record is made of a type variable;
+- a clean index leaves nothing out, a release's list of functions is read, and a pair of index and signature
+  of one commit names that commit when it does not fit;
+- a field that may no longer be null is no plain hand-over, and `loft layout --accept` settles a changed
+  baseline; a sandboxed function that reaches a `#c` binding is refused without `native_ffi`;
+- no name of a type begins with a digit, which would make the key of a function unreadable.
+
+
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
 interpreted ("not found in the process") nor compiled (undefined references), and `optional-libs` was
 read under another spelling.  A program written with `--out` now carries the libraries its packages ship
@@ -325,7 +370,7 @@ that leaves the bundle, names an added or a shadowing standard library and asks 
 where the manifest is from (`selfhost/tests/verify_self_test.loft`).
 
 The kept image of the standard library is named by the content of its sources and by the program
-(`lil_library_image`), so an edited `default/` is read.
+(`lil_image_name`), so an edited `default/` is read.
 
 `--migrate-long` changes code only (`selfhost/tests/migrate_long_test.loft`).  A string's `{ … }`
 hole is code to it; the Rust leaves the hole as it is and changes a string inside one.
@@ -363,6 +408,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | Order | What is missing | Seen |
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
+| 9 | Under `--native` a test that leaves a store behind is neither told nor, with `LOFT_LEAK_CHECK=1`, failed: the driver does not ask the compiled test and does not read what it writes on stderr.  The interpreter runner does both (`lil_test_leaks`) | read |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim
@@ -421,7 +467,7 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 7 | Android packaging ended before the signed package (`android.rs`) | **done**: `lil_android.loft`, `selfhost/tests/android_test.loft`, over a stand-in NDK, SDK and JDK. To do: a library whose `[native] component` is built for the device (`libloft_net`), which is refused by name; a build with a real NDK (`tests/android_target.rs`) |
 | 8 | `LOFT_PROFILE` on the port's interpreter (`profiler.rs`) | **done**: `lil_profile.loft`, `selfhost/tests/profile_test.loft`. Not carried: question 26; the arms of a `par` are not sampled |
 | 9 | `gendoc`: the site and the reference document | **done**: `selfhost/front/gendoc.loft` over `site.loft`, `site_std.loft`, `site_libs.loft`, `site_pages.loft` and `site_typst.loft`; `selfhost/tests/site_test.loft`. The 227 files it writes on this checkout are the Rust's byte for byte. The Rust stays the one that writes `doc/` until the switch: `make doc`, `scripts/` and the text of `tests/doc_hygiene.rs` name its command. Left for the prompt: the catalogue of features (`doc_catalogue.rs`, `doc_construct.rs`, `doc_site.rs`) |
-| 10 | The language server and the debug adapter: no `loft-lsp`, no `loft-dap`, no `loft debug --rpc` | **done**: `loft lsp` (`lang_server.loft` and the `lang_*` files, `selfhost/tests/lang_server_test.loft`), `loft debug --rpc` and `loft dap` (`lil_rpc.loft`, `lil_dap.loft`, `lil_wire.loft`, `selfhost/tests/debug_wire_test.loft`). Stepping back keeps a copy of the process for each stop, which Windows has no call for: it is not offered there. To do: the names `loft-lsp` and `loft-dap` for an editor that asks for a program |
+| 10 | The language server and the debug adapter: no `loft-lsp`, no `loft-dap`, no `loft debug --rpc` | **done**: `loft lsp` (`lang_server.loft` and the `lang_*` files, `selfhost/tests/lang_server_test.loft`), `loft debug --rpc` and `loft dap` (`lil_rpc.loft`, `lil_dap.loft`, `lil_wire.loft`, `selfhost/tests/debug_wire_test.loft`). To do: stepping back on Windows ([Part 13, 11](#11-every-debugging-feature-on-every-platform)), and the names `loft-lsp` and `loft-dap` for an editor that asks for a program |
 | 11 | `loft-keygen`: a key for the registry, a signature made and asked after | **done**: `selfhost/front/keygen.loft` over `lil_keygen.loft`; `selfhost/tests/keygen_test.loft`, and `integrity_test.loft` holds the signature to RFC 8032. Each tool takes the other's signature |
 | 12 | `[native] component`: the C libraries that ship beside the program (`net`, `gui`, …), and `loft-components`, which makes them. The port knew no component, so no program that uses `web`, `server` or `ssh` started on it | **done**: `lil_components.loft`, `selfhost/front/components.loft`, `selfhost/tests/components_test.loft`. The port asks for the component where the Rust runs a program that touches only what the loft itself has of it (`n_byte_at`, `n_pack_*`): one without its component does not start |
 | 13 | The port had never compiled its own standard library: its image came from the Rust. It refused `01_code.loft` at the first line, and past that lost an overload, a seek, every operator's number and every capability | **done**: `lil_library_image::made`; 630 of the 631 programs in `tests/scripts` pass on the image the port made itself (the one left is 2708). Compared field by field with the Rust's image |
@@ -531,35 +577,116 @@ elaborator and the middle step: other hands have those.
 
 ### 6. A link parameter appended to a list in a field
 
-loft#3318: `k.all += [x]` with `x: &Spot` is refused by `selfhost/src/el_ex_append.loft` ("a vector item of
-another type than the field's"), where the Rust appends a copy.  Claim it first.  Look at both refusals in
-that file, and at the other places that take an element: `+=` of a list literal with several items, a
-`sorted`, `index` or `hash` in a field, and a record literal's list.
-
-**Done when** the program of the issue answers as Rust on both halves and is a cell in the suite.
+Done (`0a81b4bd` in `loft-suite`, `loft#3318`): `el_ex_into::record_item` peels `TyRefVar`,
+`el_convert::convert_store` peels `TyRefVar` ahead of its variant/optional/tuple arms and unboxes
+`__tuple<…>` link referents into `TyTuple`, and `el_ex_append::field_append` converts non-scalar items
+through `convert_store` before refusing.  The issue's program emits byte-for-byte identical C (`0`
+functions differing), and
+`rules/binding/B-Ref-Uniform/3318-a-link-parameter-appended-or-listed-into-a-field-copies-its-referent.loft`
+passes both halves across single- and multi-item `+=` / `=`, `sorted`, `index`, and `hash` fields and
+locals, record literals, and `&Shape`, `&Circle`, `&vector<integer>`, `&(integer, integer)`, `&integer`,
+and `&text` items (all `65` user functions identical; `3` `@PLN253` type-table index lines differ).  Filed
+`loft#3338` for `needs_nullable_wrap` on `&Record` into `vector<Record?>`.
 
 ### 7. A library that is not found is looked up once
 
-loft#3321: every `use` that no folder answers reads the registry's index again, about 0.65 s each, so a
-check of `lil_elab.loft` spends minutes on it.  Claim it first.  Read the index once per run, in the Rust
-and in the port, and answer every later question from what was read; what is printed stays the same.
+Done (`loft#3321`): `AutoInstallRun` in `src/install.rs` / `Parser` and `Kept` in
+`selfhost/src/el_ask_registry.loft` / `selfhost/src/lil_auto_install.loft` read and verify `index.json`
+once per run, refresh from the registry at most once on an unresolved `use`, share the verified index with
+hint and manifest lookups (`seed_cached_index` in `src/registry_index.rs`, `el_ask_registry::index_text` in
+`el_registry_hint.loft` and `el_manifest.loft`), and keep all printed diagnostics byte-for-byte identical:
 
-**Done when** `loft --check` of `selfhost/bench/lil_elab.loft` with its library folders reads the index
-once (`strace -c` or a count in the commit text), with the time before and after, and a test holds the
-number of reads.
+- `loft --check --lib selfhost/src --lib lib selfhost/bench/lil_elab.loft`: `index.json` `O_RDONLY` opens
+  `95` -> `1` (network refresh rewrites `46` -> `1`), wall time `84.47 s` -> `25.39 s` (`user 34.48 s` ->
+  `22.22 s`, `sys 24.77 s` -> `2.13 s`), `0` diagnostic lines differing across `13,120` lines.
+- Issue `#3321` 12-missing-`use` `x12.loft`: `index.json` `O_RDONLY` opens `24` -> `1` (fetches `12` ->
+  `1`), wall time `8.76 s` -> `0.94 s`.
+- Guarded by `tests/registry_e2e.rs::unresolved_uses_read_and_ask_the_registry_index_once_per_run` and
+  `selfhost/tests/auto_install_test.loft::test_unresolved_libraries_read_and_ask_the_index_once_in_a_run`.
 
 ### 8. A variable named like a compiler temporary
 
-loft#3329: loft in loft takes a program's own `_elm_1` or `__work_1` for the temporary of that name and
-refuses it ("cannot change type"); the Rust accepts it.  Claim it first.
+A program's own `_elm_1` or `__work_1` is the program's in both halves (`(B-Name)`,
+`B-Name/3329-a-variable-named-like-a-compiler-temporary-is-the-programs-own`).
 
-**Done when** both halves accept the program of the issue and answer as the Rust does, with a cell that
-holds one name of each family the port makes.
+### 9. A link stored into a nullable slot
 
-Rows 1 to 5 stand on `refs/keep/next-pass`, joined from `02163c122f`.  One line of it was put back: in
+loft#3338, which you found: a `&Record` appended to a `vector<Record?>`, or stored in a nullable field, is
+copied over the tag of the slot by the Rust; the port refuses it.  Both halves are yours here, as you
+named the place (`Parser::needs_nullable_wrap`).  Claim it first.
+
+**Done when** both halves store the record the link names, on both backends, with a cell under
+`@FR-B-Ref-Uniform` that holds a list, a field and an absent `&Record?`.
+
+### 10. Test programs in the wrong place
+
+Done: all fifteen unnamed programs under `tests/scripts/` moved to `rules/<chapter>/<Rule>/` in
+`loft-suite` with their formal rule in the header (`@FR-C-Only`, `@FR-Path-Inside`, `@FR-B-Copy`,
+`@FR-R-AppendTwin`, `@FR-I-For`, `@FR-Slice-KeyedIter`, `@FR-N-Decl`, `@FR-H-Stride`, `@FR-N-Present`,
+`@FR-Disp-Select`, `@FR-Col-Concat`, `@FR-E-Asgn-Compound`, `@FR-F-Spec`, `@FR-I-Join`) and full
+four-field falsification receipts (`CHANNEL`, `ARMED`, `WITNESS`, `HOLDS`), and the synthetic tracker
+tags in `selfhost/tests/lang_server_test.loft` are assembled at runtime so `scripts_named.py check`,
+`suite_curate.py uncited --check`, `falsify-review.py --check`, `doc_hygiene`, and `index_hygiene` are
+green and all fifteen moved cells pass on both halves.
+
+The eight tests of `selfhost/tests/` that nothing ran stand in `tests/selfhost.rs`.
+
+Rows 1 to 6 stand on `refs/keep/next-pass`, joined from `532140acd2`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
 replaces the place through its link must be seen; the bind itself is taken by the cure in
 `el_walk_replace.loft`.  Merge that ref before the next offer.
+
+### 11. Every debugging feature on every platform
+
+The owner keeps every debugging feature, on Linux, macOS and Windows alike: the port has all the Rust has (R20).
+Stepping back is to store what a step changed, never the whole memory again.
+
+**a. Stepping back** is there on both halves: one second copy of each store of the program, compared in blocks
+of 256 bytes at each stop (`selfhost/crt/shim/loft_diff256.h`, `lil_reverse.loft`; `src/state/reverse.rs`).
+Open: its tests on macOS and Windows.
+
+**b. The prompt on Windows** has its editing keys and its history, and a run is paused there with Ctrl-C
+(`selfhost/crt/shim/crt_win_console.h`).
+
+**c. The profiler**: `LOFT_OP_NGRAMS`, the bytes copied in `LOFT_OP_CENSUS` and `LOFT_NET_PROFILE` are there.
+Windows has no `SIGUSR1`; `LOFT_PROFILE_EVERY=<secs>` gives a report during a run on it.
+
+Open for all three: a run on a Windows machine.  Their tests so far answer for its calls on Linux
+(`src/c/tests/win_console.c`), so a red on GitHub's Windows is the first real answer.
+
+**Done when** `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
+stepping back pass on Linux, macOS and Windows; and no row of QUESTIONS.md or this file calls a debugging
+feature "not offered".  Hand over b and c each on its own.
+
+### 12. The ledger says what is there today
+
+For `cloud-no-rust`, before anything else of its list.  [src-ledger.tsv](src-ledger.tsv) has a row for each
+test inside `src/`, and it says what the port still owes before the Rust can go (R20).  Its verdicts are from
+the day each file was read, and much was built since.  Bring every row to the state of today.  Verdicts are
+written by hand in `src-ledger-judged.tsv`; `probes/src_tests.py --ledger` makes the other file from it.
+
+- **`made` and `open`**: is the property there now?  Then name the test that guards it without the Rust, see
+  that test go red on the defect, and write `covered`.  Is it not there?  Then the row stays, with the Part of
+  this file that builds it in its note.  A row that no Part names gets one.
+- **`leaves`**: may a user notice when it is gone, on any platform, in an answer, a message, a command, a
+  file or a speed?  Then it is `made`.  The note of each row that stays says why only the Rust's own insides
+  need it.  One is known to be wrong: a directory whose name on disk is not valid UTF-8, which the Rust reads,
+  writes and lists (`src/file_access/mod.rs`).  Read those of `src/crash_report.rs` with care: R20 keeps the
+  crash report, so only what is its own bookkeeping leaves.
+- **`covered`**: the test that a row names exists, runs in CI and passes on the port, not only on the Rust.  A
+  script answers that for all of them; read by hand what it cannot decide.
+- **The other way round**: what the Rust does and no test in `src/` guards has no row.  Hold the commands, the
+  options, the `LOFT_*` switches, the diagnostics and the keys of `loft.toml` of the Rust against the port's,
+  and add what is missing to the Part where it belongs.
+
+Then bring the counts and the "not ported" sentences of [README.md](README.md) in line with it, and likewise
+the rows of [test-ledger-tests.tsv](test-ledger-tests.tsv) that are not closed.  `loft --check` and reading
+are enough for most rows; ask CI for a whole run, not the machine of others.
+
+**Done when** no row is `open`, each `made` row names its Part, each `leaves` row its reason, each `covered`
+row a test that runs, and a script says so, which the checks of every push run: a row whose test is gone,
+or a new `#[test]` in `src/` without a row, turns it red.  Offer after the `leaves` rows, after the `made`
+rows and at the end; the three counts, before and after, go into each offer.
 
 An issue goes by age: take the oldest one you hold first, and file what you find on the way without
 claiming it, unless the same commit cures it.

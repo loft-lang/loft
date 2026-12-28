@@ -6,9 +6,11 @@
 // and `.stdout` / `.log.conf` / `.log.expected` companion verification for the unified
 // self-hosted `loft test` executable (`lil_cli`).
 
+use lil_exit;
 use ir;
 use process;
 use lil_test_ann;
+use lil_exit;
 use lil_test_run;
 use lil_c_driver;
 use lil_per_file;
@@ -555,7 +557,7 @@ pub fn run_cli_tests(
       total_fail += ff;
       if ff > 0 || rc_s != 0 {
         files_failed += 1;
-        worst_rc = lil_test_run::worse_exit_code(worst_rc, if rc_s != 0 { rc_s } else { 1 });
+        worst_rc = lil_exit::worst(worst_rc, if rc_s != 0 { rc_s } else { 1 });
       }
     } else if native_mode {
       rc_n = lil_c_driver::run_native_tests(std, [sp], rt_dir, tier, cli_libs, cli_project, no_warnings, deny_warnings, timeout_secs);
@@ -564,7 +566,7 @@ pub fn run_cli_tests(
       } else {
         total_fail += 1;
         files_failed += 1;
-        worst_rc = lil_test_run::worse_exit_code(worst_rc, rc_n);
+        worst_rc = lil_exit::worst(worst_rc, rc_n);
       }
     } else {
       rc_i = lil_test_run::run_pure_batch_from_std(std, [sp], cli_libs, cli_project, leak_check, no_warnings, deny_warnings, false);
@@ -573,7 +575,7 @@ pub fn run_cli_tests(
       } else {
         total_fail += 1;
         files_failed += 1;
-        worst_rc = lil_test_run::worse_exit_code(worst_rc, rc_i);
+        worst_rc = lil_exit::worst(worst_rc, rc_i);
       }
     }
   }
@@ -601,5 +603,5 @@ pub fn run_cli_tests(
   if len(specs) == 1 && worst_rc >= 2 {
     return worst_rc;
   }
-  lil_test_run::worse_exit_code(worst_rc, 1)
+  lil_exit::worst(worst_rc, 1)
 }

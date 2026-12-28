@@ -184,7 +184,7 @@ pub(super) fn run_scan_phase(
     // Read by `literal_moves_in` as well as kept in the scan's state: computed once.
     crate::data::checkpoint_def("scopes/scan/literal-moves", data, d_nr);
     let null_led_first = null_led_first_binds_in(orig_code, data);
-    let (literal_moves, linked_moves) =
+    let (literal_moves, linked_moves, bound_buffers) =
         literal_moves_in(orig_code, orig_vars, data, &null_led_first);
     let mut scopes = Scopes {
         database,
@@ -237,6 +237,7 @@ pub(super) fn run_scan_phase(
         dep_reserved: HashSet::default(),
         view_temps: view_temps_in(orig_code, orig_vars, data),
         construction_temps: construction_temps_in(orig_code, orig_vars),
+        bound_buffers,
         pending_fkeep: None,
         first_set: u16::MAX,
         whole_value_hoists: whole_value_hoists_in(orig_code, orig_vars, data),
@@ -1420,7 +1421,10 @@ pub(crate) fn construction_temps_in(node: &Value, vars: &Function) -> HashMap<u1
 fn literal_owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> bool {
     match rhs.unspan() {
         Value::Null => true,
-        Value::Var(x) => *x == v,
+        // loft#3344, `@FR-B-Copy` — a plain bind of another whole record the program named copies
+        // it, so the local has a store of its own after it too (`y = other ?? S { … }` is such a
+        // bind on one path and the literal on the other).
+        Value::Var(x) => *x == v || copied_whole(*x, vars),
         Value::Call(d, _) => {
             let def = data.def(*d);
             def.name == "OpNullRefSentinel"
@@ -1452,6 +1456,16 @@ fn literal_owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> boo
     }
 }
 
+/// Is `x` a record or struct-enum the program named, which a plain bind copies whole?
+fn copied_whole(x: u16, vars: &Function) -> bool {
+    x < vars.count()
+        && !vars.is_compiler_generated(x)
+        && matches!(
+            vars.tp(x).base(),
+            Type::Reference(_, _) | Type::Enum(_, true, _)
+        )
+}
+
 /// The local that every arm of `n` binds with its last statement, else `None`.
 fn bound_by_every_arm(n: &Value) -> Option<u16> {
     match n.unspan() {
@@ -1476,6 +1490,9 @@ fn bound_by_every_arm(n: &Value) -> Option<u16> {
 /// which keeps the buffer's store reuse across passes.  Decided before the scan because the scan's own type
 /// of the local says whether it owns only after its last bind is read.
 ///
+/// The third answer is `Scopes::bound_buffers`, over the same binds: a local whose first binding
+/// has one bind is not in it, as nothing there displaces a store.
+///
 /// Only a local that can qualify — not an argument, not compiler-made, of a record or
 /// struct-enum type — is counted, and a function with none is answered empty without a walk:
 /// the pass runs on every function the scope pass sees, the standard library's among them.
@@ -1484,7 +1501,7 @@ fn literal_moves_in(
     vars: &Function,
     data: &Data,
     null_led_first: &HashSet<u16>,
-) -> (HashSet<u16>, HashSet<u16>) {
+) -> (HashSet<u16>, HashSet<u16>, HashMap<u16, Vec<u16>>) {
     /// The walk's state: the blocks around the node (`path`, each by the order it was entered),
     /// the next block's number, and per local the binds of its FIRST binding — the block path of
     /// its first bind, how many binds lie inside that block, and whether all of the local's
@@ -1498,6 +1515,9 @@ fn literal_moves_in(
         /// link): a whole write through the link rebinds the local, so its one bind is not
         /// its last.
         linked: HashSet<u16>,
+        /// Per local, the buffers of the literals the binds of its first binding take
+        /// (`Scopes::bound_buffers`).
+        buffers: HashMap<u16, Vec<u16>>,
     }
     fn walk(n: &Value, vars: &Function, data: &Data, w: &mut Walk) {
         if let Value::Set(v, rhs) = n.unspan()
@@ -1512,6 +1532,7 @@ fn literal_moves_in(
             // `LOFT_NO_MOVE_PER_BINDING=1` counts every bind of the name again.
             if w.path.starts_with(&e.0) || !crate::keys::move_per_binding() {
                 e.1 += 1;
+                literal_buffers_of(*v, rhs, vars, data, &mut w.buffers);
             }
             e.2 &= owning;
         }
@@ -1558,7 +1579,7 @@ fn literal_moves_in(
             )
     };
     if !(0..vars.count()).any(candidate) {
-        return (HashSet::default(), HashSet::default());
+        return (HashSet::default(), HashSet::default(), HashMap::default());
     }
     let mut w = Walk {
         candidate: &candidate,
@@ -1566,11 +1587,17 @@ fn literal_moves_in(
         next: 0,
         binds: HashMap::default(),
         linked: HashSet::default(),
+        buffers: HashMap::default(),
     };
     walk(code, vars, data, &mut w);
     let mut moves = HashSet::default();
     let mut linked = HashSet::default();
+    let mut buffers = w.buffers;
     for (v, (_, count, owning)) in w.binds {
+        // A local bound once has no rebind that could displace anything.
+        if count < 2 {
+            buffers.remove(&v);
+        }
         if !owning || null_led_first.contains(&v) {
             continue;
         }
@@ -1584,7 +1611,30 @@ fn literal_moves_in(
             linked.insert(v);
         }
     }
-    (moves, linked)
+    (moves, linked, buffers)
+}
+
+/// Add to `out[v]` the buffers of the literals the bind `v = rhs` takes, without the ones it
+/// moves into `v` itself.
+fn literal_buffers_of(
+    v: u16,
+    rhs: &Value,
+    vars: &Function,
+    data: &Data,
+    out: &mut HashMap<u16, Vec<u16>>,
+) {
+    let mut buffers = Vec::new();
+    super::capture_builds::adopted_work_refs(rhs, vars, data, &mut buffers);
+    if buffers.is_empty() {
+        return;
+    }
+    let moved = super::scan_set::moved_join_holders(rhs, vars);
+    let known = out.entry(v).or_default();
+    for b in buffers {
+        if b != v && !moved.contains(&b) && !known.contains(&b) {
+            known.push(b);
+        }
+    }
 }
 
 /// loft#2761 — put `Set(v, Null)` at the head of the block whose scope is `s`, for

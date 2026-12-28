@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// How the language server names a file to an editor, and reads the name an editor gives (`file_uri`,
+// @I91): the two are each other's inverse, and no name breaks the message it stands in.
+use file_uri::*;
+
+#test
+fn test_a_file_has_an_address() {
+  assert(uri_of("/home/x/a.loft") == "file:///home/x/a.loft", uri_of("/home/x/a.loft"));
+  // (Loft writes every path with `/`, a Windows drive's too.)
+  assert(uri_of("C:/Users/x/a.loft") == "file:///C:/Users/x/a.loft", uri_of("C:/Users/x/a.loft"));
+  assert(path_of("file:///home/x/a.loft") == "/home/x/a.loft" && path_of("file:///C:/Users/x/a.loft") == "C:/Users/x/a.loft", "and back");
+  assert(path_of("untitled:Untitled-1") == "untitled:Untitled-1" && path_of("/a.loft") == "/a.loft", "what is no file");
+}
+
+#test
+fn test_no_name_is_lost() {
+  for p in ["/a b/c.loft", "/100%/x%20y.loft", "/caf\u{e9}/\u{1f600}.loft", "/odd\\name.loft", "/q\"uote.loft", "/a#b?c.loft", "/a%zz.loft"] {
+    u = uri_of(p);
+    assert(path_of(u) == p, "{p} became {u}");
+    // Either would end or bend the text of the message that holds it.
+    assert(!u.contains("\\") && !u.contains("\"") && !u.contains(" "), u);
+  }
+  // An editor writes more, or less, of it with `%`.
+  assert(path_of("file:///c%3A/x.loft") == "c:/x.loft" && path_of("file:///a%2fb") == "/a/b" && path_of("file:///half%2") == "/half%2", "as an editor writes it");
+}

@@ -3937,12 +3937,14 @@ fn unit_defines(
                 || n.starts_with("t_9JsonValue_")
                 || n == "n_struct_from_jsonvalue"
         })
-        || cx.show_types.borrow().iter().any(|&t| {
-            stores
-                .types
-                .get(t as usize)
-                .is_some_and(|t| t.name == "JsonValue")
-        });
+        || (cx.show_types.borrow().iter())
+            .chain(cx.parse_types.borrow().iter())
+            .any(|&t| {
+                stores
+                    .types
+                    .get(t as usize)
+                    .is_some_and(|t| t.name == "JsonValue")
+            });
     let parses = split
         || !cx.parse_types.borrow().is_empty()
         || reached
@@ -4141,7 +4143,7 @@ fn json_layout(stores: &Stores) -> String {
         "#define LOFT_JV_SIZE {}\n#define LOFT_JF_SIZE {}\n#define LOFT_TEXT_SIZE {}\n\
          #define LOFT_JF_NAME {}\n#define LOFT_JF_VALUE {}\n#define LOFT_JV_BOOL_VALUE {}\n\
          #define LOFT_JV_NUMBER_VALUE {}\n#define LOFT_JV_INT_VALUE {}\n#define LOFT_JV_STRING_VALUE {}\n\
-         #define LOFT_JV_ITEMS {}\n#define LOFT_JV_FIELDS {}\n",
+         #define LOFT_JV_ITEMS {}\n#define LOFT_JV_FIELDS {}\n#define LOFT_JV_DIGITS {}\n",
         stores.size(stores.name("JsonValue")),
         stores.size(stores.name("JsonField")),
         stores.size(stores.name("text")),
@@ -4153,6 +4155,7 @@ fn json_layout(stores: &Stores) -> String {
         at("JString", "value"),
         at("JArray", "items"),
         at("JObject", "fields"),
+        at("JNumber", "digits"),
     )
 }
 
@@ -5714,6 +5717,13 @@ fn page_web_native(native: &str) -> Option<&'static str> {
 /// Where the runtime ends in a unit and the written code starts: the close of the pragma region
 /// that keeps the runtime's uncalled helpers quiet.
 const RUNTIME_END: &str = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
+
+/// What a unit holds of the program itself: all of it behind the runtime's own text.
+#[must_use]
+pub fn written_for_program(unit: &str) -> &str {
+    unit.find(RUNTIME_END)
+        .map_or(unit, |at| &unit[at + RUNTIME_END.len()..])
+}
 
 /// The runtime function behind a native of an `in_binary` library — one whose natives live in
 /// loft's own binary (`[native] in_binary = true`, `native.rs`' table): the C runtime carries

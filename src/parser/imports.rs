@@ -80,6 +80,9 @@ impl Parser {
         self.lexer.switch(f);
         // A used file's own directives: `#package` (`@FR-F-Package`) and `#width`.
         self.parse_file_directives(false);
+        // The file's own types win over the standard library's above their declarations too,
+        // as the file a parse starts on has it (`parse_file_body`).
+        self.claim_declared_type_names(f);
     }
 
     /// Note what this parse read of each file, for the headers written after it: a file edited

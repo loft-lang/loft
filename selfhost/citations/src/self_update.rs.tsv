@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/lil_host.loft
+port	selfhost/src/lil_self_update.loft
+registered	@PLN78	no plan file in the repo (R2): a stamp

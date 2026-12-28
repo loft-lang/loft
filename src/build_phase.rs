@@ -249,6 +249,10 @@ fn describe(t: &ResolvedTarget) -> String {
     }
 }
 
+/// Set on everything a `loft check` of a project starts — its asset steps, compiles and test runs:
+/// they are its own, so they record no library in the project's `loft.lock`.
+pub const LOOKS_ONLY_ENV: &str = "LOFT_NO_LOCK_WRITE";
+
 /// Drive `loft build`: resolve `requested` (or the default targets when empty),
 /// run the applicable `[[build.asset]]` steps (stale ones only, unless `force`),
 /// doctor-check each target's `requires`, and compile it by re-invoking this loft
@@ -263,6 +267,7 @@ pub fn run(
     project_dir: &Path,
     force: bool,
     install: bool,
+    looks_only: bool,
 ) -> bool {
     let names: Vec<String> = if requested.is_empty() {
         default_targets(manifest)
@@ -276,7 +281,7 @@ pub fn run(
     // Run the asset steps needed by the selected targets first,
     // so an asset that feeds a target compile is ready before it builds.
     for asset in applicable_assets(manifest, &names) {
-        if run_asset(asset, project_dir, force) == AssetOutcome::Failed {
+        if run_asset(asset, project_dir, force, looks_only) == AssetOutcome::Failed {
             all_ok = false;
         }
     }
@@ -309,7 +314,7 @@ pub fn run(
             );
         }
         eprintln!("loft build: building `{name}` ({}) …", describe(&target));
-        let status = Spawn::new(Program::os(&loft_exe))
+        let mut cmd = Spawn::new(Program::os(&loft_exe))
             .args(target.shape.compile_args())
             .args(if install && target.shape == Shape::Native {
                 &["--install-libs"][..]
@@ -317,8 +322,11 @@ pub fn run(
                 &[]
             })
             .arg(entry)
-            .cwd(&PathText::from_os(project_dir))
-            .status();
+            .cwd(&PathText::from_os(project_dir));
+        if looks_only {
+            cmd = cmd.env(LOOKS_ONLY_ENV, "1");
+        }
+        let status = cmd.status();
         match status {
             Ok(s) if s.success() => eprintln!("loft build: `{name}` ✓"),
             Ok(_) => {
@@ -609,7 +617,12 @@ fn outputs_present(project_dir: &Path, asset: &BuildAsset) -> bool {
 /// Run one asset step if it is stale: compute its inputs fingerprint, compare to
 /// the stamp + TTL, and — when stale — execute its `run` command and re-stamp.
 #[must_use]
-pub fn run_asset(asset: &BuildAsset, project_dir: &Path, force: bool) -> AssetOutcome {
+pub fn run_asset(
+    asset: &BuildAsset,
+    project_dir: &Path,
+    force: bool,
+    looks_only: bool,
+) -> AssetOutcome {
     let name = asset.name.as_deref().unwrap_or("<unnamed>");
     let Some(run_cmd) = asset.run.as_deref() else {
         eprintln!("loft build: asset `{name}` has no `run` command — skipping.");
@@ -640,7 +653,7 @@ pub fn run_asset(asset: &BuildAsset, project_dir: &Path, force: bool) -> AssetOu
         "loft build: asset `{name}` ({}) — running `{run_cmd}` …",
         state.reason()
     );
-    match run_asset_command(run_cmd, project_dir) {
+    match run_asset_command(run_cmd, project_dir, looks_only) {
         Ok(s) if s.success() => {
             // Re-fingerprint (an input-generating step may have changed inputs) and
             // stamp the build time for the TTL.
@@ -682,7 +695,11 @@ pub fn run_asset(asset: &BuildAsset, project_dir: &Path, force: bool) -> AssetOu
 /// anything else runs through the platform shell (trusted-by-declaration — it is
 /// the project's own manifest).  It is handed the
 /// terminal, as a command typed there is: [`Tree::Foreground`].
-fn run_asset_command(cmd: &str, project_dir: &Path) -> std::io::Result<std::process::ExitStatus> {
+fn run_asset_command(
+    cmd: &str,
+    project_dir: &Path,
+    looks_only: bool,
+) -> std::io::Result<std::process::ExitStatus> {
     let is_loft_script = !cmd.contains(char::is_whitespace)
         && crate::file_access::extension(cmd).is_some_and(|e| e.eq_ignore_ascii_case("loft"));
     let spawn = if is_loft_script {
@@ -691,6 +708,11 @@ fn run_asset_command(cmd: &str, project_dir: &Path) -> std::io::Result<std::proc
     } else {
         let (shell, args) = crate::platform::shell_invocation(cmd);
         Spawn::new(Program::os(shell)).args(args)
+    };
+    let spawn = if looks_only {
+        spawn.env(LOOKS_ONLY_ENV, "1")
+    } else {
+        spawn
     };
     spawn
         .cwd(&PathText::from_os(project_dir))
@@ -838,6 +860,7 @@ fn run_test_on(
     // The program under test is handed the terminal, as `loft <run>` typed there would be.
     match cmd
         .arg(run)
+        .env(LOOKS_ONLY_ENV, "1")
         .cwd(&PathText::from_os(project_dir))
         .tree(Tree::Foreground)
         .status()
@@ -951,7 +974,7 @@ pub fn check(
     project_dir: &Path,
     force: bool,
 ) -> bool {
-    let build_ok = run(requested, entry, manifest, project_dir, force, false);
+    let build_ok = run(requested, entry, manifest, project_dir, force, false, true);
     let test_ok = run_test_phase(manifest, project_dir, force);
     build_ok && test_ok
 }
@@ -1248,7 +1271,7 @@ mod tests {
         };
         // Exits zero, writes nothing.
         assert_eq!(
-            run_asset(&asset("true"), &dir, true),
+            run_asset(&asset("true"), &dir, true, false),
             AssetOutcome::Failed,
             "a step that produced none of its declared outputs reported success"
         );
@@ -1257,7 +1280,7 @@ mod tests {
         // for a `run_asset` that could never answer `Built` at all.
         crate::file_access::create_dir_all(dir.join("assets")).unwrap();
         assert_eq!(
-            run_asset(&asset("touch assets/game.pack"), &dir, true),
+            run_asset(&asset("touch assets/game.pack"), &dir, true, false),
             AssetOutcome::Built
         );
         // And a step declaring NO outputs is unchanged — staleness rests on the
@@ -1267,7 +1290,7 @@ mod tests {
             run: Some("true".to_string()),
             ..Default::default()
         };
-        assert_eq!(run_asset(&bare, &dir, true), AssetOutcome::Built);
+        assert_eq!(run_asset(&bare, &dir, true, false), AssetOutcome::Built);
         let _ = crate::file_access::remove_dir_all(&dir);
     }
 

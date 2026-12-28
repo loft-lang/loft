@@ -2426,10 +2426,12 @@ fn declared_range(e: el::El, tp: ir::TypeT, content: integer) -> vector<integer>
 }
 
 // The type a text read as a list of `elem` (named `nm`) names to the runtime
-// (`Parser::text_list_type`): the list's own `list`, or, where `elem` is a number whose declared
-// range its storage does not say, the record that wraps such a list, whose field carries the range.
+// (`Parser::text_list_type`): the list's own `list`, or, where its storage does not say what `elem`
+// declares, the record that wraps such a list, whose field does: the range of a number, and elements
+// that may be null (`@FR-N-Dense`).
 pub fn text_list_type(e: el::El, elem: ir::TypeT, nm: text, list: integer, at: ir::Position) -> integer {
-  if len(declared_range(e, ir::TyVector { inner: elem, dep: [] }, list)) == 0 {
+  tp = ir::TyVector { inner: elem, dep: [] };
+  if len(declared_range(e, tp, list)) == 0 && nullable_elements(tp) == 0 {
     return list;
   }
   make_vector_def(e, elem, nm, at, true);
@@ -2548,6 +2550,9 @@ pub fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
             _ => null
           }
         }
+      } else if len(args) == 1 && nm == "OpConvCharacterFromInt" {
+        // `= 'z'`: a character literal is its code, converted.
+        fold_declared_default(e, args[0]!)
       } else {
         null
       }

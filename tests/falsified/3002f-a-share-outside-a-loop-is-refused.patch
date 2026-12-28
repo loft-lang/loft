@@ -1,0 +1,11 @@
+--- a/src/scopes/capture_home.rs
++++ b/src/scopes/capture_home.rs
+@@ -439,7 +439,7 @@
+                     .of
+                     .get(h)
+                     .and_then(|p| outside(p, made))
+-                    .is_some_and(|h| h.across_a_loop)
++                    .is_some()
+         };
+         let writes = |c: &Taken| {
+             let lambda = self.lambdas.get(&c.record);

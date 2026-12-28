@@ -226,7 +226,8 @@ impl Parser {
                     // for `parse_method_selecting`, which ends the call there as the bare
                     // spelling does rather than refusing the slot's routine on top of it.
                     sel @ crate::parser::dispatch::Selection::NoneApplicable => {
-                        if let Some(dd) = self.dynamic_dispatcher(set_source, name, &routed, None) {
+                        let held = self.data.held_types(&with_receiver);
+                        if let Some(dd) = self.dynamic_dispatcher(set_source, name, &held, None) {
                             return dd;
                         }
                         // The slot holds the SET itself (a `self` set that dispatches past its

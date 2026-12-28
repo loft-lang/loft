@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I90 — which standard library a loft works with, by where its program stands (`loft_root.loft`).  Another
+// one than its own answers with functions this program does not have.
+use loft_root;
+use process;
+
+fn clear(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+fn tree(name: text) -> text {
+  d = "{temp_dir() ?? "/tmp"}/loft_root_{name}_{ticks()}";
+  _ = mkdir_all("{d}/default");
+  _ = file("{d}/default/01_code.loft").write("\n");
+  d
+}
+
+fn found(d: text, at: text, want: text) {
+  _ = mkdir_all("{d}/{at}");
+  got = loft_root::above("{d}/{at}");
+  assert(got == "{d}{want}", "from {at}: {got}");
+}
+
+fn test_a_program_that_was_built_finds_its_checkout() {
+  d = tree("built");
+  for at in ["target/release", "target/debug", "target/x86_64-unknown-linux-gnu/release", "target-da/x86_64-foo/ci", "target/ci", "bin"] {
+    found(d, at, "");
+  }
+  assert(loft_root::above(d) == d, "beside its library");
+  clear(d);
+}
+
+fn test_an_installed_program_finds_what_was_installed_with_it() {
+  d = tree("installed");
+  _ = mkdir_all("{d}/usr/share/loft/default");
+  _ = file("{d}/usr/share/loft/default/01_code.loft").write("\n");
+  found(d, "usr/bin", "/usr/share/loft");
+  // The nearest one: a checkout below another has its own.
+  _ = mkdir_all("{d}/work/default");
+  _ = file("{d}/work/default/01_code.loft").write("\n");
+  found(d, "work/target/release", "/work");
+  clear(d);
+}
+
+fn test_none_above_is_none() {
+  d = "{temp_dir() ?? "/tmp"}/loft_root_none_{ticks()}";
+  _ = mkdir_all("{d}/deep/deeper");
+  assert(loft_root::above("{d}/deep/deeper") == "", "none");
+  assert(loft_root::above("") == "", "of no place");
+  clear(d);
+}

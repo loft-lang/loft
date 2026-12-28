@@ -218,6 +218,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // loft#316 — capture BEFORE put_scope below: an ownership-transition free only applies to a
   // REassignment.
   was_in_scope = scope_scan::in_scope(s, v);
+  lifts_in_scope = [for wl in scope_scan::list_of(s.lift_viewers, v) if scope_scan::in_scope(s, wl) { wl }];
   // Read before the retirement below clears it: a generator handle moved into a container
   // (loft#1585) is the container's, and its rebind must not free it.
   handle_moved = scope_fn::has(s.drop_transferred, v);
@@ -1077,6 +1078,16 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     }
     transition_free = fr;
   }
+  // `@FR-H-Read` — the let-go may read a lift that the value computed after it writes for the first
+  // time (`r = if c { make(1) ?? return … }`), a slot nothing has written: such a lift, in no
+  // scope yet, is null from its scope's head.
+  if transition_free != null && env_variable("LOFT_NO_LET_GO_ENTRY_INIT") == null {
+    for ul in lifts {
+      if !scope_fn::has(lifts_in_scope, ul) {
+        s.entry_inits += [ul];
+      }
+    }
+  }
   // loft#316 — the ownership-transition free runs FIRST, declining while `v` names a frame
   // temporary's store (`view_temps`).
   if transition_free != null {
@@ -1237,7 +1248,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   w = scope_scan::get(s.owner_witness, v);
   if w >= 0 {
     temps: vector<integer> = [];
-    kind = scope_witness::witness_set_kind(s, b, value, v, ov, f, temps);
+    kind = kind_past_moved_literals(s, b, scope_witness::witness_set_kind(s, b, value, v, ov, f, temps), v, ov, temps, set_value, f);
     plain_release = scope_witness::release_witness(s, w, scope_drops::witness_hook(s, b, f, v, w));
     guarded_release = ir::NdIf { cond: distinct(s, w, v), t: plain_release, f: ir::NdNull };
     if kind == scope_witness::SET_MINT || kind == scope_witness::SET_MINT_READING {
@@ -1353,6 +1364,44 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   all += displaced.post;
   ir::NdInsert { items: all }
+}
+
+// `@FR-O-Owner` — what a bind means to the owner witness of `v`, once the literals it moves into
+// `v` are left out of the `temps` that may hold the store.  Such a buffer is reset behind the bind,
+// so the witness takes the literal's store: read as still held by its buffer, the store had no
+// owner and leaked at the next rebind.  A bind whose every store sat in temps is `SET_OTHER`
+// before them: the temps of its `scanned` value that did not move (another arm's lifted call)
+// still release their own store.
+fn kind_past_moved_literals(s: scope_scan::Scopes, b: ir::Bundle, kind: integer, v: integer, ov: integer, temps: vector<integer>, scanned: ir::Node, f: ir::Function) -> integer {
+  if !scope_fn::has(s.literal_moves, ov) && !scope_fn::has(s.literal_moves, v) {
+    return kind;
+  }
+  if kind == scope_witness::SET_MINT_UNLESS {
+    left = [for t in temps if !(s.moved_local == ov && s.moved_av == t) && !pair_listed(s.moved_temps, ov, t) { t }];
+    temps.clear();
+    temps += left;
+    return kind;
+  }
+  if kind != scope_witness::SET_OTHER {
+    return kind;
+  }
+  moves = s.moved_local == ov;
+  for m in s.moved_temps {
+    if m#index % 2 == 0 && m == ov {
+      moves = true;
+    }
+  }
+  if !moves {
+    return kind;
+  }
+  held: vector<integer> = [];
+  calls: vector<integer> = [];
+  if !scope_witness::choice_walk(b, scanned, f, calls, held) {
+    return kind;
+  }
+  temps.clear();
+  temps += [for t in held if !(s.moved_local == ov && s.moved_av == t) && !pair_listed(s.moved_temps, ov, t) { t }];
+  scope_witness::SET_MINT_UNLESS
 }
 
 // The variables a value hands back on each arm.
@@ -1848,6 +1897,21 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
   v_scope = scope_of(s, v);
   if !scope_in_chain(s, v_scope) {
     return;
+  }
+  // loft#3346, `@FR-O-Complete` — the buffers of `v`'s LATER binds are paired from its first one:
+  // whether a rebind may release what it displaces is one answer for all of them, so a rebind
+  // ahead of the literal has to ask the store itself too (`kept_displaced_free`), or a copy made
+  // before the literal is released by nobody.
+  if at_bind && !f.variables[v].captured && scope_scan::get(s.owner_witness, v) < 0
+    && !scope_fn::has(s.literal_moves, ov) && !scope_fn::has(s.literal_moves, v)
+    && !scope_fn::has(s.linked_moves, ov) && !scope_fn::has(s.linked_moves, v) {
+    for later in scope_scan::list_of(s.bound_buffers, ov) {
+      later_scope = scope_of(s, later);
+      if later != v && later_scope >= 0 && later_scope < v_scope && scope_fn::has(s.stack, later_scope) {
+        scope_scan::list_add(s.witness_buffer, v, later);
+        f.variables[v].buffer_witnessed = true;
+      }
+    }
   }
   unspanned = scope_fn::unspan(rhs);
   adopted: vector<integer> = [];
@@ -2367,44 +2431,44 @@ fn kept_displaced_free(s: scope_scan::Scopes, b: ir::Bundle, v: integer, was_in_
   if !was_in_scope || value is NdNull || x == null || !x!.buffer_witnessed || len(scope_fn::deps(f, v)) > 0 || scope_fn::is_skip_free(f, v) {
     return scope_drops::no_pre_post();
   }
-  av = -1;
+  // Every buffer paired with `v` releases its own store, whichever bind paired it: a local that
+  // took a call's buffer and then a literal's displaces the call's here (loft#3344).
+  buffers: vector<integer> = [];
   match scope_fn::unspan(value) {
     NdBlock { block } => if block[0].name == "Object" {
       k = len(block[0].operators);
       if k > 0 {
         match scope_fn::unspan(block[0].operators[k - 1]!) {
-          NdVar { n } => { av = n; },
+          NdVar { n } => { buffers += [n]; },
           _ => {}
         }
       }
     },
     _ => {}
   }
-  if av < 0 {
-    // `literal_buffer.iter().find_map(|(&b, &w)| (w == v).then_some(b))` — a hash map's order:
-    // several buffers paired with one local would pick an arbitrary one.
-    found: vector<integer> = [];
-    for w in s.literal_buffer {
-      if w == v {
-        found += [w#index];
+  for w in s.literal_buffer {
+    if w == v && !scope_fn::has(buffers, w#index) {
+      buffers += [w#index];
+    }
+  }
+  // A captured local's stores may be a closure's by now: only the two answers above.
+  if !f.variables[v].captured {
+    for paired in scope_scan::list_of(s.witness_buffer, v) {
+      if !scope_fn::has(buffers, paired) {
+        buffers += [paired];
       }
     }
-    if len(found) > 1 {
-      scope_scan::refuse(s, "scan_set::kept_displaced_free: a kept local paired with two literal buffers (hash order)");
-    }
-    if len(found) == 0 {
-      return scope_drops::no_pre_post();
-    }
-    av = found[0]!;
+  }
+  if len(buffers) == 0 {
+    return scope_drops::no_pre_post();
   }
   snap = scope_scan::new_lift_var(s, f, scope_fn::without_deps(scope_fn::tp(f, v)));
   f.variables[snap].skip_free = true;
   pre = [scope_fn::v_set(snap, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })];
-  free = ir::NdIf {
-    cond: distinct(s, snap, av),
-    t: ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: snap }, ir::NdVar { n: v }] },
-    f: ir::NdNull
-  };
+  free: ir::Node = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: snap }, ir::NdVar { n: v }] };
+  for held in rev(buffers) {
+    free = ir::NdIf { cond: distinct(s, snap, held), t: free, f: ir::NdNull };
+  }
   scope_drops::PrePost { some: true, pre: pre, post: [free], waits: false }
 }
 
@@ -2710,7 +2774,7 @@ fn is_self_projection(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -
 // program declared (a hidden `__…` hand-over keeps the test).
 fn is_param_projection(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
   r = binds::projection_container_var(b, scope_fn::unspan(value));
-  r != null && scope_fn::is_argument(f, r!) && !scope_fn::name(f, r!).starts_with("__")
+  r != null && scope_fn::is_argument(f, r!) && !scope_fn::fn_label(f, r!).starts_with("__")
 }
 
 // A projection rooted at a LOCAL that no value of

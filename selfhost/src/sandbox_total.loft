@@ -13,6 +13,7 @@ use el;
 use el_ir;
 use el_types;
 use ir_vr_shape;
+use upgrade_names;
 
 // One function under a sandbox: its number and the profile it is judged by.
 pub struct Judged {
@@ -139,9 +140,18 @@ fn referenced(b: ir::Bundle, nr: integer, n: ir::Node, out: &vector<integer>) {
   }
 }
 
-fn refs_of(b: ir::Bundle, nr: integer) -> vector<integer> {
+// The functions the body of `nr` calls or names as a value.
+pub fn named_in(b: ir::Bundle, nr: integer) -> vector<integer> {
   out: vector<integer> = [];
   referenced(b, nr, body_of(b, nr), out);
+  out
+}
+
+fn refs_of(b: ir::Bundle, nr: integer) -> vector<integer> {
+  out = named_in(b, nr);
+  for made in upgrade_names::judged_with(b, nr) {
+    referenced(b, made, body_of(b, made), out);
+  }
   sort(out);
   out
 }
@@ -189,8 +199,21 @@ fn first_place(n: ir::Node, target: integer, at: text) -> text {
   ""
 }
 
+// A `target` that only a load or a function the compiler wrote reaches is at the first call of one.
 pub fn place_of(b: ir::Bundle, from: integer, target: integer) -> text {
-  first_place(body_of(b, from), target, "")
+  p = first_place(body_of(b, from), target, "");
+  if p != "" {
+    return p;
+  }
+  for d in b.data.definitions {
+    if upgrade_names::runs_more(d) {
+      l = first_place(body_of(b, from), d#index, "");
+      if l != "" {
+        return l;
+      }
+    }
+  }
+  ""
 }
 
 #recursive "a function enters `done` before its calls are followed, so each is followed once"

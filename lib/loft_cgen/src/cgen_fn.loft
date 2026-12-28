@@ -7,7 +7,6 @@
 // (doc/claude/plans/91-self-host/12-c-generator.md § The function writer).  A function in, the
 // C definition of its body (`<name>__fr`) out, byte for byte as the Rust writer writes it — or
 // a refusal that names the first construct this writer does not carry, never another body.
-//
 // The function writer of `@I68`, the native C99 generator.
 //
 // Carried: a function whose parameters and locals are 64-bit integers and booleans, answering
@@ -3961,7 +3960,8 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       };
       if whole {
         stmt(x, w, inner, ind);
-      } else {
+      } else if !(loop_shape::unspan(inner) is NdNull) {
+        // (A dropped `null` has nothing to run and no type to ask for.)
         dropped(x, w, inner, ind);
       }
     },

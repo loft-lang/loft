@@ -692,27 +692,61 @@ pub(super) enum WitnessSet {
     MintUnless(Vec<u16>),
 }
 
+/// A block's value is its last operator that is not a release of a scratch local
+/// (`match` binds its fields and frees the text ones after the choice: `OpFreeText(_mv_…)`).
+fn value_tail<'a>(ops: &'a [Value], data: &Data) -> Option<&'a Value> {
+    ops.iter().rev().find(|op| {
+        !matches!(op.unspan(), Value::Line(_))
+            && !matches!(op.unspan(), Value::Call(d, _)
+                if matches!(data.def(*d).name(), "OpFreeText" | "OpFreeRef" | "OpFreeRefIfDistinct"))
+    })
+}
+
 /// The temps a choice's arms deliver through, for [`WitnessSet::MintUnless`]: each leaf is a
 /// null, a compiler temp ([`held_by_compiler_temp`], named by its tail variable), or a
 /// loft-defined call handed a work-ref buffer it answers through (its deps name only
 /// hidden attributes).  `None` when a leaf is anything else, or no leaf is such a call.
 fn choice_delivering_temps(value: &Value, function: &Function, data: &Data) -> Option<Vec<u16>> {
-    // A block's value is its last operator that is not a release of a scratch local
-    // (`match` binds its fields and frees the text ones after the choice: `OpFreeText(_mv_…)`).
-    fn tail<'a>(ops: &'a [Value], data: &Data) -> Option<&'a Value> {
-        ops.iter().rev().find(|op| {
-            !matches!(op.unspan(), Value::Line(_))
-                && !matches!(op.unspan(), Value::Call(d, _)
-                    if matches!(data.def(*d).name(), "OpFreeText" | "OpFreeRef" | "OpFreeRefIfDistinct"))
-        })
+    // A choice only: a lone call is a bind the call arms already lower.
+    let mut choice = false;
+    let mut at = value;
+    loop {
+        match at.unspan() {
+            Value::If(..) => {
+                choice = true;
+                break;
+            }
+            Value::Block(bl) => match value_tail(&bl.operators, data) {
+                Some(t) => at = t,
+                None => break,
+            },
+            _ => break,
+        }
     }
+    let (temps, calls) = if choice {
+        delivering_temps(value, function, data)?
+    } else {
+        return None;
+    };
+    (calls > 0).then_some(temps)
+}
+
+/// The temps `value` delivers its store through, one per leaf, and how many of its leaves are
+/// calls (see [`choice_delivering_temps`]); `None` when a leaf is anything else.
+pub(super) fn delivering_temps(
+    value: &Value,
+    function: &Function,
+    data: &Data,
+) -> Option<(Vec<u16>, usize)> {
     fn walk(n: &Value, f: &Function, data: &Data, out: &mut Vec<u16>, calls: &mut usize) -> bool {
         match n.unspan() {
             Value::If(_, a, b) => walk(a, f, data, out, calls) && walk(b, f, data, out, calls),
             Value::Block(bl) => {
-                tail(&bl.operators, data).is_some_and(|t| walk(t, f, data, out, calls))
+                value_tail(&bl.operators, data).is_some_and(|t| walk(t, f, data, out, calls))
             }
-            Value::Insert(ops) => tail(ops, data).is_some_and(|t| walk(t, f, data, out, calls)),
+            Value::Insert(ops) => {
+                value_tail(ops, data).is_some_and(|t| walk(t, f, data, out, calls))
+            }
             _ if crate::use_analysis::holds_no_store(data, n) => true,
             Value::Var(r) if held_by_compiler_temp(n, f, data) => {
                 out.push(*r);
@@ -752,23 +786,7 @@ fn choice_delivering_temps(value: &Value, function: &Function, data: &Data) -> O
     }
     let mut out = Vec::new();
     let mut calls = 0;
-    // A choice only: a lone call is a bind the call arms already lower.
-    let mut choice = false;
-    let mut at = value;
-    loop {
-        match at.unspan() {
-            Value::If(..) => {
-                choice = true;
-                break;
-            }
-            Value::Block(bl) => match tail(&bl.operators, data) {
-                Some(t) => at = t,
-                None => break,
-            },
-            _ => break,
-        }
-    }
-    (choice && walk(value, function, data, &mut out, &mut calls) && calls > 0).then_some(out)
+    walk(value, function, data, &mut out, &mut calls).then_some((out, calls))
 }
 
 /// `@FR-B-RefType-Return` — is `value` a call to a `-> &…` place-returning function, by name or
@@ -1010,7 +1028,7 @@ pub(super) fn held_by_compiler_temp(value: &Value, function: &Function, data: &D
                 && function.is_compiler_generated(*r)
                 && (["__ref_", "__rref_", "__vdb_", "__ncc_"]
                     .iter()
-                    .any(|p| function.name(*r).starts_with(p))
+                    .any(|p| function.label(*r).starts_with(p))
                     // The `!` unwrap's lift (`{ __lift_N = t; __lift_N }`) holds the store it
                     // took and frees it at its own scope exit, unless it is marked never-free.
                     // `LOFT_NO_LIFT_TEMP_VIEW=1` reads a bind of it as a mint again.

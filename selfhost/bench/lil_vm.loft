@@ -16,6 +16,7 @@ use fill_run;
 use crt;
 use debug_log;
 use lil_test_ann;
+use lil_test_leaks;
 use lil_stage_wire;
 use lil_components;
 
@@ -234,9 +235,8 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     };
     fault = !ok || s.fault != "";
     fault_msg = s.fault;
-    returns_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
     strict_viol = crt::strict_violations();
-    leaked = if !fault && (leak_check || strict_stores) && returns_void { crt::live_stores() - live_before } else { 0 };
+    leaked = if !fault && (leak_check || strict_stores) && lil_test_leaks::asks(def) { crt::live_stores() - live_before } else { 0 };
     leaked_texts = if leak_check || strict_stores || text_tl_on { crt::live_texts() - texts_before } else { 0 };
     if text_tl_on && leaked_texts > 0 && !tl_printed {
       crt::text_tl_summary();

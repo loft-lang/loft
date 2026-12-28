@@ -1,0 +1,13 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — what a build calls the things it makes of a program: by the name of its file.
+
+// The name without its directory and its last extension; one that is an extension alone (`.hidden`) is
+// kept whole.
+pub fn file_stem(path: text) -> text {
+  name = path.basename();
+  dot = name.rfind(".") ?? -1;
+  if dot > 0 { name[0..dot] } else { name }
+}

@@ -349,12 +349,7 @@ pub(crate) fn prepare(
     }
     let mut libs = known_libs(&state, &hdr);
     if state_is_old(&prepared, &libs) {
-        // Every header and unit is the whole build's to write again.
-        let _ = fa::remove_dir_all(&state);
-        for d in [&prepared.hdr, &prepared.units] {
-            fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-        }
-        crate::build_times::reused_libraries(0, true);
+        start_over(&prepared)?;
         return Ok(prepared);
     }
     libs.retain(|l| fa::exists(&l.path));
@@ -390,7 +385,7 @@ pub(crate) fn prepare(
                 )
             })
             .collect();
-        rebuilt += build_level(
+        rebuilt += match build_level(
             &mut prepared,
             abs_file,
             lib_flags,
@@ -399,7 +394,16 @@ pub(crate) fn prepare(
             &jobs,
             &dirty,
             &before,
-        )?;
+        ) {
+            Err(Stop::Diagnosed(why, _)) if loft::per_file::misses_library(&why) => {
+                if trace() {
+                    eprintln!("per-file: a file names a library only the program loads");
+                }
+                start_over(&prepared)?;
+                return Ok(prepared);
+            }
+            built => built?,
+        };
         // A header whose `@api` moved rebuilds the files that use it.
         for (&i, old) in &before {
             let label = libs[i].label.clone();
@@ -424,6 +428,16 @@ pub(crate) fn prepare(
     }
     crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
     Ok(prepared)
+}
+
+/// Empty the state: every header and unit is the whole build's to write again.
+fn start_over(prepared: &Prepared) -> Result<(), Stop> {
+    let _ = fa::remove_dir_all(&prepared.state);
+    for d in [&prepared.hdr, &prepared.units] {
+        fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    crate::build_times::reused_libraries(0, true);
+    Ok(())
 }
 
 /// Build the groups `jobs` of one level (@PLN249 B18): a group of more than one file with one

@@ -761,6 +761,8 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdNull => true,
     NdEnum { ord: _, tp: _ } => true,
+    // `null` at a record's place is the sentinel's call (`f() ?? null`).
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || owned_subject(e, n),
     NdBlock { block } => {
       bn = block[0].name;
       if bn == "Object" || bn == "EnumUnitLit" || bn == "join-arm-owner" {

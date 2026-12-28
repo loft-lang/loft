@@ -6,6 +6,7 @@
 //
 // CHANNEL: the whole text.
 // @ARGS: --lib lib/loft_syntax/src
+use crt;
 use diagnostics;
 use diagnostics_fixes;
 use diagnostics_text;
@@ -110,4 +111,17 @@ fn test_a_code_brings_its_fixes() {
   assert(len(l) == 3, "{l}");
   assert(l[0] == "fix\t7:5\tnot-null-deprecated\t7:5:8:\tdelete `not null`\t\tstruct records · @F12", l[0]);
   assert(l[2] == "fix\t7:5\tnot-null-deprecated\t-\tt\tc\t@F1", l[2]);
+}
+
+// `LOFT_ERRORS`, which `--errors` sets: one form is for tools, and any other word is the form for a person.
+fn test_the_form_that_is_asked_for() {
+  before = env_variable("LOFT_ERRORS") ?? "";
+  for word in ["compact", " compact "] { assert(!formed(word), "a line each for `{word}`"); }
+  for word in ["pretty", "garbage", ""] { assert(formed(word), "for a person for `{word}`"); }
+  crt::set_env("LOFT_ERRORS", before);
+}
+
+fn formed(word: text) -> boolean {
+  crt::set_env("LOFT_ERRORS", word);
+  diagnostics_text::look(false).pretty
 }

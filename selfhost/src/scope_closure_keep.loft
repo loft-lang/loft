@@ -921,7 +921,10 @@ pub fn kept_captures(k: ClosureKeep) -> vector<integer> {
   }
   out: vector<integer> = [];
   for ci in 0..len(k.capture_records) {
-    if kept_elsewhere(k, k.capture_records[ci]!) {
+    // Only a build in a loop runs twice: records of builds outside one have a local each, and
+    // which of them leaves is asked of the record (`group_leaver_is_per_run`).
+    once = !scope_fn::has(k.loop_built, k.capture_records[ci]!) && env_variable("LOFT_NO_CAPTOR_LEAVER") == null;
+    if !once && kept_elsewhere(k, k.capture_records[ci]!) {
       scope_scan::set_add(out, k.capture_locals[ci]!);
     }
   }

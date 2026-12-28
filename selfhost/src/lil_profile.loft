@@ -4,7 +4,9 @@
 //
 // @I76 — the profiler: which loft function and line a run spends its time in, and what path reached it
 // (`LOFT_PROFILE`), which paths allocate (`LOFT_ALLOC_PATHS`), where the heap was at its peak
-// (`LOFT_ALLOC_SITES`), and how often each operator ran (`LOFT_OP_CENSUS`).
+// (`LOFT_ALLOC_SITES`), how often each operator ran and how many bytes it moved (`LOFT_OP_CENSUS`),
+// which adjacent runs of two to four operators executed (`LOFT_OP_NGRAMS`), and what the runtime's
+// sockets did (`LOFT_NET_PROFILE`).
 //
 // It runs the program in a loop of its own (`run`), so an ordinary run pays nothing.  The count of
 // operators chooses when to sample and the clock says how much: each sample is given the time since the
@@ -35,7 +37,8 @@ const SITE_ROWS = 12;
 struct Site { pc: integer, samples: integer, micros: integer }
 struct Path { frames: text, samples: integer, micros: integer }
 struct Alloc { key: text, pc: integer, frames: text, sampled: integer, stores: integer }
-struct Count { key: text, line: integer, d: integer, op: integer, times: integer }
+struct Count { key: text, line: integer, d: integer, op: integer, times: integer, copy: integer, relocate: integer, text_b: integer }
+struct Ngram { key: integer, times: integer }
 
 pub struct Prof {
   cpu: boolean,
@@ -64,6 +67,18 @@ pub struct Prof {
   next_flush: integer,
   census: text,
   counts: hash<Count[key]>,
+  last_key: text,
+  moved_total: integer,
+  moved_copy: integer,
+  moved_reloc: integer,
+  moved_text: integer,
+  ngrams_out: text,
+  win0: integer,
+  win1: integer,
+  win2: integer,
+  win_len: integer,
+  win_fn: integer,
+  ngrams: hash<Ngram[key]>,
 }
 
 struct Row { name: text, samples: integer, micros: integer }
@@ -105,7 +120,12 @@ fn asked(name: text) -> boolean {
 
 // Does the environment ask for something only a run through `run` can tell?
 pub fn armed() -> boolean {
-  asked("LOFT_PROFILE") || asked("LOFT_ALLOC_PATHS") || asked("LOFT_ALLOC_SITES") || (env_variable("LOFT_OP_CENSUS") ?? "") != ""
+  asked("LOFT_PROFILE")
+    || asked("LOFT_ALLOC_PATHS")
+    || asked("LOFT_ALLOC_SITES")
+    || asked("LOFT_NET_PROFILE")
+    || (env_variable("LOFT_OP_CENSUS") ?? "") != ""
+    || (env_variable("LOFT_OP_NGRAMS") ?? "") != ""
 }
 
 // `NAME=<n>` as a count; `default` for a bare switch, and, said once, for what is no count.
@@ -125,7 +145,7 @@ fn count_of(name: text, default: integer) -> integer {
 
 // The switches that a compiled program cannot answer, told once before it runs.
 pub fn native_notice() {
-  names = [for n in ["LOFT_PROFILE", "LOFT_ALLOC_PATHS", "LOFT_ALLOC_SITES"] if asked(n) { n }];
+  names = [for n in ["LOFT_PROFILE", "LOFT_ALLOC_PATHS", "LOFT_ALLOC_SITES", "LOFT_OP_CENSUS", "LOFT_OP_NGRAMS"] if asked(n) && (env_variable(n) ?? "") != "" || (["LOFT_PROFILE", "LOFT_ALLOC_PATHS", "LOFT_ALLOC_SITES"].contains(n) && asked(n)) { n }];
   if len(names) > 0 {
     eprintln("loft: {names.join(" + ")} set, but the loft-level profiler is interpreter-only — this program runs native,\n  so nothing will be sampled. Add --interpret to profile it (it burns the same loft\n  lines), or `make profile PROFILE_FLAGS=--engine` to profile the generated binary with perf.");
   }
@@ -146,11 +166,20 @@ fn next_interval(p: Prof, mean: integer) -> integer {
   lil_sampling::interval(p.seed, mean)
 }
 
-// Where the operators are counted to: a name in the directory the command was given in, wherever the
-// program is.
-fn census_name() -> text {
-  n = env_variable("LOFT_OP_CENSUS") ?? "";
-  if n == "" || ["1", "true", "-"].contains(n) || n.starts_with("/") { n } else { "{env_variable("PWD") ?? "."}/{n}" }
+fn is_abs_output(p: text) -> boolean {
+  p.starts_with("/") || (p.size() >= 3 && p[1..3] == ":/")
+}
+
+// Where a diagnostic output switch writes to: a name in the directory the command was given in,
+// wherever the program is.
+fn output_name(var_name: text) -> text {
+  n = (env_variable(var_name) ?? "").replace("\\", "/");
+  if n == "" || ["1", "true", "-"].contains(n) || is_abs_output(n) {
+    n
+  } else {
+    pwd = (env_variable("PWD") ?? ".").replace("\\", "/");
+    "{pwd}/{n}"
+  }
 }
 
 fn prof(suite: boolean) -> Prof {
@@ -162,8 +191,11 @@ fn prof(suite: boolean) -> Prof {
     sites: [], paths: [], paths_dropped: 0,
     alloc_every: if asked("LOFT_ALLOC_PATHS") { count_of("LOFT_ALLOC_PATHS", 16) } else { 0 }, alloc_left: 0,
     alloc_events: 0, alloc_sampled: 0, allocs: [], heap: asked("LOFT_ALLOC_SITES") && !suite,
-    flush_every: max(secs, 0) * 1000000, next_flush: 0, census: if suite { "" } else { census_name() },
-    counts: []
+    flush_every: max(secs, 0) * 1000000, next_flush: 0,
+    census: if suite { "" } else { output_name("LOFT_OP_CENSUS") },
+    counts: [], last_key: "", moved_total: 0, moved_copy: 0, moved_reloc: 0, moved_text: 0,
+    ngrams_out: if suite { "" } else { output_name("LOFT_OP_NGRAMS") },
+    win0: 0, win1: 0, win2: 0, win_len: 0, win_fn: -1, ngrams: []
   };
   // A sample on the very first operator would be given all of the start.
   p.left = next_interval(p, p.every);
@@ -230,16 +262,74 @@ fn sampled_alloc(p: Prof, s: state::State, pc: integer, stores: integer) {
   p.allocs[key]!.stores += stores;
 }
 
-// One more run of operator `op`, under the line of the entry function that led to it.
-fn counted(p: Prof, st: const bgen_image::Stream, s: state::State, pc: integer, op: integer) {
-  at = if s.depth > 1 { s.frame_at(1).call_pos } else { pc };
-  d = s.frame_at(s.depth - 1).d_nr;
-  line = lil_frame::line_at(st, at);
-  key = "{line}:{d}:{op}";
-  if p.counts[key] == null {
-    p.counts += [Count { key: key, line: line, d: d, op: op, times: 0 }];
+// Settle the bytes the previous operator moved across `copy`, `relocate` and `text`.
+fn settle_moved(p: Prof) {
+  tot = crt::op_moved_total();
+  if tot == p.moved_total {
+    p.last_key = "";
+    return;
   }
-  p.counts[key]!.times += 1;
+  m = crt::op_moved_take();
+  c0 = m[0] ?? 0;
+  c1 = m[1] ?? 0;
+  c2 = m[2] ?? 0;
+  if p.last_key != "" && p.counts[p.last_key] != null {
+    p.counts[p.last_key]!.copy += c0 - p.moved_copy;
+    p.counts[p.last_key]!.relocate += c1 - p.moved_reloc;
+    p.counts[p.last_key]!.text_b += c2 - p.moved_text;
+  }
+  p.moved_total = tot;
+  p.moved_copy = c0;
+  p.moved_reloc = c1;
+  p.moved_text = c2;
+  p.last_key = "";
+}
+
+fn add_ngram(p: Prof, key: integer) {
+  if p.ngrams[key] == null {
+    p.ngrams += [Ngram { key: key, times: 0 }];
+  }
+  p.ngrams[key]!.times += 1;
+}
+
+// One more run of operator `op`, under the line of the entry function that led to it, and its n-gram
+// window inside the current function.
+fn counted(p: Prof, st: const bgen_image::Stream, s: state::State, pc: integer, op: integer) {
+  d = s.frame_at(s.depth - 1).d_nr;
+  if p.census != "" {
+    settle_moved(p);
+    // `call_pos` names the byte after the call instruction; subtract 1 so a statement-final call in
+    // `main` attributes to its own line rather than the next (loft#1753).
+    at = if s.depth > 1 { max(s.frame_at(1).call_pos - 1, 0) } else { pc };
+    line = lil_frame::line_at(st, at);
+    key = "{line}:{d}:{op}";
+    if p.counts[key] == null {
+      p.counts += [Count { key: key, line: line, d: d, op: op, times: 0, copy: 0, relocate: 0, text_b: 0 }];
+    }
+    p.counts[key]!.times += 1;
+    p.last_key = key;
+  }
+  if p.ngrams_out != "" {
+    if p.win_fn != d {
+      p.win_fn = d;
+      p.win_len = 0;
+    }
+    have = p.win_len;
+    o = op & 1023;
+    if have >= 1 {
+      add_ngram(p, (2 << 20) | ((p.win2 & 1023) << 10) | o);
+    }
+    if have >= 2 {
+      add_ngram(p, (3 << 30) | ((p.win1 & 1023) << 20) | ((p.win2 & 1023) << 10) | o);
+    }
+    if have >= 3 {
+      add_ngram(p, (4 << 40) | ((p.win0 & 1023) << 30) | ((p.win1 & 1023) << 20) | ((p.win2 & 1023) << 10) | o);
+    }
+    p.win0 = p.win1;
+    p.win1 = p.win2;
+    p.win2 = o;
+    p.win_len = min(have + 1, 3);
+  }
 }
 
 // Function `d` of the program run to its end, as `fill_run::run_def` runs it, and measured into `t`.  A
@@ -252,6 +342,9 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: st
   p = prof(suite);
   watched = p.alloc_every > 0 || p.heap;
   crt::heap_watch(p.heap);
+  if p.census != "" {
+    crt::op_census_arm(true);
+  }
   if !suite {
     crt::profile_signals();
   }
@@ -281,7 +374,7 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: st
         p.last = now_at;
       }
     }
-    if p.census != "" {
+    if p.census != "" || p.ngrams_out != "" {
       counted(p, st, s, pc, op);
     }
     if watched {
@@ -307,6 +400,12 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: st
         shown(p, b, st, so_far);
       }
       if told > 1 {
+        if p.census != "" {
+          settle_moved(p);
+          crt::op_census_arm(false);
+        }
+        write_census(p, b, img);
+        write_ngrams(p, img);
         exit(told);
       }
     }
@@ -314,10 +413,15 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, st: const bgen_image::Stream, s: st
   if p.cpu {
     settle(p, s, ticks() as integer);
   }
+  if p.census != "" {
+    settle_moved(p);
+    crt::op_census_arm(false);
+  }
   fold(t, p, b, st);
   if !suite {
     shown(p, b, st, t);
     write_census(p, b, img);
+    write_ngrams(p, img);
   }
   crt::heap_watch(false);
   fill_run::finish_def(b, s, d, ef);
@@ -563,6 +667,9 @@ pub fn report(t: const Totals) {
   if t.alloc_every > 0 {
     report_allocs(t);
   }
+  if asked("LOFT_NET_PROFILE") {
+    crt::net_profile_report();
+  }
 }
 
 struct Held { bytes: integer, pc: integer, known: integer, stores: integer }
@@ -646,20 +753,20 @@ fn shown(p: const Prof, b: ir::Bundle, st: const bgen_image::Stream, t: const To
   report(t);
 }
 
-// `LOFT_OP_CENSUS`: `line<TAB>function<TAB>operator<TAB>count` and the bytes moved, which are not counted
-// here; to the named file, in the directory the command was given in, or for a bare `1` told.
+// `LOFT_OP_CENSUS`: `line<TAB>function<TAB>operator<TAB>count<TAB>copy<TAB>relocate<TAB>text`, to the
+// named file in the directory the command was given in, or on standard error for `1` / `true` / `-`.
 fn write_census(p: const Prof, b: ir::Bundle, img: ir::RunImage) {
   if p.census == "" {
     return;
   }
   order: sorted<Count[line, d, op]> = [];
   for c in p.counts {
-    order += [Count { key: c.key, line: c.line, d: c.d, op: c.op, times: c.times }];
+    order += [Count { key: c.key, line: c.line, d: c.d, op: c.op, times: c.times, copy: c.copy, relocate: c.relocate, text_b: c.text_b }];
   }
-  out = "# bytes: not counted\n";
+  out = "# bytes: counted\n";
   for c in order {
-    named = if c.d < 0 { "<worker>" } else { b.data.definitions[c.d]!.name };
-    out += "{c.line}\t{named}\t{img.ops[c.op] ?? "slot {c.op}"}\t{c.times}\t0\t0\t0\n";
+    named = if c.d < 0 || c.d >= len(b.data.definitions) { "<worker>" } else { b.data.definitions[c.d]!.name };
+    out += "{c.line}\t{named}\t{img.ops[c.op] ?? "op#{c.op}"}\t{c.times}\t{c.copy}\t{c.relocate}\t{c.text_b}\n";
   }
   if ["1", "true", "-"].contains(p.census) {
     eprint(out);
@@ -667,5 +774,63 @@ fn write_census(p: const Prof, b: ir::Bundle, img: ir::RunImage) {
   }
   if file(p.census).write(out) != FileResult.Ok {
     eprintln("loft: cannot write the op census: {p.census}");
+  }
+}
+
+fn is_control_op(name: text) -> boolean {
+  for pfx in ["OpGoto", "OpCall", "OpStaticCall", "OpReturn", "OpIterate", "OpStep", "OpCoroutine", "OpParallel"] {
+    if name.starts_with(pfx) {
+      return true;
+    }
+  }
+  false
+}
+
+struct NgramRanked { times: integer, row: text }
+
+// `LOFT_OP_NGRAMS`: adjacent runs of two to four operators within one function, excluding runs where a
+// control operator stands anywhere except last.
+fn write_ngrams(p: const Prof, img: ir::RunImage) {
+  if p.ngrams_out == "" {
+    return;
+  }
+  ranked: sorted<NgramRanked[-times, row]> = [];
+  for ng in p.ngrams {
+    rev_ops: vector<integer> = [];
+    k = ng.key;
+    #decreases k
+    while k >= 1024 {
+      rev_ops += [k & 1023];
+      k = k >> 10;
+    }
+    n = len(rev_ops);
+    if n < 2 {
+      continue;
+    }
+    names: vector<text> = [for i in 0..n {
+      o = rev_ops[n - 1 - i]!;
+      img.ops[o] ?? "op#{o}"
+    }];
+    crossed = false;
+    for i in 0..n - 1 {
+      if is_control_op(names[i]!) {
+        crossed = true;
+      }
+    }
+    if crossed {
+      continue;
+    }
+    ranked += [NgramRanked { times: ng.times, row: "{n}\t{names.join(" ")}" }];
+  }
+  out = "# count<TAB>n<TAB>operators\n";
+  for r in ranked {
+    out += "{r.times}\t{r.row}\n";
+  }
+  if ["1", "true", "-"].contains(p.ngrams_out) {
+    eprint(out);
+    return;
+  }
+  if file(p.ngrams_out).write(out) != FileResult.Ok {
+    eprintln("loft: cannot write the op n-grams: {p.ngrams_out}");
   }
 }

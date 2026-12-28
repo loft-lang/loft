@@ -59,6 +59,23 @@ pub(super) fn is_value_return_type(tp: &Type) -> bool {
     is_scalar_value_type(tp)
 }
 
+/// Is the answer a function value, bare or a member of a tuple?  What its closure captured is
+/// released by whoever holds it, so the answer is computed ahead of the frame's releases
+/// (`@FR-L-CapOwn`): a tuple left out of this read what the frame had just released (loft#3260).
+/// A tuple with a text member takes the tuple-of-text path.
+/// `LOFT_NO_TUPLE_FN_HOIST=1` asks it of a bare function only.
+pub(super) fn answers_a_function(tp: &Type) -> bool {
+    match tp.base() {
+        Type::Function(..) => true,
+        Type::Tuple(elems) => {
+            !crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_FN_HOIST"))
+                && elems.iter().any(answers_a_function)
+                && !elems.iter().any(|e| matches!(e.base(), Type::Text(_)))
+        }
+        _ => false,
+    }
+}
+
 /// The scalar half of [`is_value_return_type`]: a type returned in a register,
 /// owning nothing on the heap.  Split out so the tuple case reads as "every
 /// element is itself a value return", with this as the recursion's base.

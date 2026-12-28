@@ -212,7 +212,7 @@ fn parse_field(x: Cx, f: ir::DbField, group: text) -> text {
     absent = f.range[2];
     "1, INT64_C({f.range[0]!}), INT64_C({f.range[1]!}), {if absent == null { "INT64_MIN" } else { "INT64_C({absent!})" }}"
   } else { "0, 0, 0, 0" };
-  "{{ {c_string(f.name)}, {f.content}, {f.position}, {flag(f.nullable)}, {flag(skip)}, {flag(tag)}, {dkind}{if f.computed { " | LOFT_PD_COMPUTED" } else { "" }}, {di}, UINT64_C({dbits}), {c_string(ds)}, {len(ds)}{tail}, {target}, {range} }}"
+  "{{ {c_string(f.name)}, {f.content}, {f.position}, {flag(f.nullable)}, {flag(skip)}, {flag(tag)}, {dkind}{if f.computed { " | LOFT_PD_COMPUTED" } else { "" }}, {di}, UINT64_C({dbits}), {c_string(ds)}, {len(ds)}{tail}, {target}, {range}, {f.elem_null} }}"
 }
 
 fn flag(b: boolean) -> integer {
@@ -365,7 +365,7 @@ pub fn main_vector_test(x: Cx) -> text {
 // `json_layout`: the offsets of the JsonValue tree — each variant's payload, a JsonField's name
 // and value, and the sizes of a JsonValue, a JsonField and a text.
 pub fn json_layout(b: ir::Bundle) -> text {
-  "#define LOFT_JV_SIZE {size_of(b, "JsonValue")}\n#define LOFT_JF_SIZE {size_of(b, "JsonField")}\n#define LOFT_TEXT_SIZE {size_of(b, "text")}\n#define LOFT_JF_NAME {at(b, "JsonField", "name")}\n#define LOFT_JF_VALUE {at(b, "JsonField", "value")}\n#define LOFT_JV_BOOL_VALUE {at(b, "JBool", "value")}\n#define LOFT_JV_NUMBER_VALUE {at(b, "JNumber", "value")}\n#define LOFT_JV_INT_VALUE {at(b, "JInteger", "value")}\n#define LOFT_JV_STRING_VALUE {at(b, "JString", "value")}\n#define LOFT_JV_ITEMS {at(b, "JArray", "items")}\n#define LOFT_JV_FIELDS {at(b, "JObject", "fields")}\n"
+  "#define LOFT_JV_SIZE {size_of(b, "JsonValue")}\n#define LOFT_JF_SIZE {size_of(b, "JsonField")}\n#define LOFT_TEXT_SIZE {size_of(b, "text")}\n#define LOFT_JF_NAME {at(b, "JsonField", "name")}\n#define LOFT_JF_VALUE {at(b, "JsonField", "value")}\n#define LOFT_JV_BOOL_VALUE {at(b, "JBool", "value")}\n#define LOFT_JV_NUMBER_VALUE {at(b, "JNumber", "value")}\n#define LOFT_JV_INT_VALUE {at(b, "JInteger", "value")}\n#define LOFT_JV_STRING_VALUE {at(b, "JString", "value")}\n#define LOFT_JV_ITEMS {at(b, "JArray", "items")}\n#define LOFT_JV_FIELDS {at(b, "JObject", "fields")}\n#define LOFT_JV_DIGITS {at(b, "JNumber", "digits")}\n"
 }
 
 fn size_of(b: ir::Bundle, name: text) -> integer {

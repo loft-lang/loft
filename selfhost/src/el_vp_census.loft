@@ -116,11 +116,10 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, op: text, target:
   if e.first_pass || !on() {
     return;
   }
-  name = match e.p.nodes[target] { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
-  if name == "" {
+  v = match e.p.nodes[target] { SName { name: n, member: m, made } => if m == "" && n != "" { el_vars::var(vars, n, el_vars::node_kind(made)) } else { -1 }, _ => -1 };
+  if v < 0 {
     return;
   }
-  v = el_vars::var(vars, name);
   b = binder(e, vars, v);
   if b == "" {
     return;
@@ -140,11 +139,10 @@ pub fn member_assignment(e: el::El, vars: el_vars::Vars, at: integer, target: in
   if e.first_pass || !on() {
     return;
   }
-  name = match e.p.nodes[target] { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
-  if name == "" {
+  v = match e.p.nodes[target] { SName { name: n, member: m, made } => if m == "" && n != "" { el_vars::var(vars, n, el_vars::node_kind(made)) } else { -1 }, _ => -1 };
+  if v < 0 {
     return;
   }
-  v = el_vars::var(vars, name);
   b = binder(e, vars, v);
   if b == "" || b == "linkparam" {
     return;

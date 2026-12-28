@@ -10,6 +10,8 @@ pub mod debug;
 mod handover;
 mod hosted_verify;
 mod io;
+mod reverse;
+pub(crate) use reverse::ReverseState;
 mod text;
 pub use text::{text_leak_violations, text_timeline_summary};
 
@@ -487,10 +489,8 @@ pub struct CoroutineFrame {
     pub call_frames: Vec<CallFrame>,
     /// Call depth baseline when the coroutine was last running.
     pub call_depth: usize,
-    /// S27 (debug-only): `text_positions` entries for this frame's locals, saved at
-    /// yield and restored at resume.  Prevents stale entries from masking
-    /// double-free or missing-free bugs in the consumer while the frame is suspended.
-    #[cfg(debug_assertions)]
+    /// S27: `text_positions` entries for this frame's locals, saved at yield and
+    /// restored at resume (active under `debug_assertions` or when a debugger is attached).
     pub saved_text_positions: std::collections::BTreeSet<u32>,
     /// CO1.9/S28: snapshot of `(store_nr, generation)` for all live stores at the moment
     /// of `coroutine_yield`.  Checked at `coroutine_next`; a mismatch means a store was
@@ -1931,12 +1931,10 @@ impl State {
     pub fn fn_return(&mut self, ret: u16, value: u16, discard: u16) {
         let pos = self.stack_pos;
         self.stack_pos -= u32::from(discard);
-        if cfg!(debug_assertions) {
-            let orphans: Vec<u32> = self
-                .text_positions
-                .range(self.stack_pos..=pos)
-                .copied()
-                .collect();
+        if self.track_text_positions() {
+            let lo = self.stack_cur.pos + self.stack_pos;
+            let hi = self.stack_cur.pos + pos;
+            let orphans: Vec<u32> = self.text_positions.range(lo..=hi).copied().collect();
             for p in orphans {
                 self.text_positions.remove(&p);
             }
@@ -2441,7 +2439,6 @@ impl State {
             text_owned, // S25.1: populated by serialise_text_args above
             call_frames: Vec::new(),
             call_depth: 0,
-            #[cfg(debug_assertions)]
             saved_text_positions: std::collections::BTreeSet::new(),
             #[cfg(debug_assertions)]
             saved_store_generations: Vec::new(),
@@ -2610,11 +2607,8 @@ impl State {
                 let saved_frames: Vec<_> =
                     std::mem::take(&mut self.coroutine_frame_mut(idx).call_frames);
 
-                // S27 (debug-only): restore the generator's text_positions entries
-                // that were removed at yield.  The generator's locals are live again
-                // once the stack bytes are copied back below.
-                #[cfg(debug_assertions)]
-                {
+                // S27: restore the generator's text_positions entries that were removed at yield.
+                if self.track_text_positions() {
                     let saved: std::collections::BTreeSet<u32> =
                         std::mem::take(&mut self.coroutine_frame_mut(idx).saved_text_positions);
                     let from = self.stack_cur.pos + stack_base;
@@ -3374,8 +3368,7 @@ impl State {
         // are restored intact by coroutine_next.  At exhaustion, OpFreeText is emitted
         // before OpCoroutineReturn so live-stack Strings are freed normally.  The one
         // remaining leak (early break → free_coroutine) is fixed by S25.3.
-        #[cfg(debug_assertions)]
-        {
+        if self.track_text_positions() {
             // Kept by their offset in the frame: the next resume may come from another depth
             // (a cursor handed to a function that steps it), and the frame's bytes go there.
             let from = self.stack_cur.pos + base;
@@ -3512,12 +3505,10 @@ impl State {
     pub fn free_stack(&mut self, value: u16, discard: u16) {
         let pos = self.stack_pos;
         self.stack_pos -= u32::from(discard);
-        if cfg!(debug_assertions) {
-            let orphans: Vec<u32> = self
-                .text_positions
-                .range(self.stack_pos..=pos)
-                .copied()
-                .collect();
+        if self.track_text_positions() {
+            let lo = self.stack_cur.pos + self.stack_pos;
+            let hi = self.stack_cur.pos + pos;
+            let orphans: Vec<u32> = self.text_positions.range(lo..=hi).copied().collect();
             for p in orphans {
                 self.text_positions.remove(&p);
             }
@@ -4706,6 +4697,7 @@ impl State {
     pub fn enable_debug(&mut self) {
         if self.debug.is_none() {
             self.debug = Some(Box::default());
+            self.seed_text_positions_for_debug();
         }
         // `@FR-R-DispatchStop` — a debugger attaching mid-run hands the run to the full loop.
         self.database
@@ -5387,6 +5379,7 @@ impl State {
     /// journal, so the edit can be reverted (`:undo`) and replayed (`:redo`).  No-op
     /// when `before` is `None` (not recording).
     fn edit_after(&mut self, store_nr: u16, rec: u32, off: u32, before: Option<Box<[u8]>>) {
+        self.mark_reverse_dirty();
         let Some(before) = before else {
             return;
         };
@@ -5446,6 +5439,7 @@ impl State {
             slots,
         });
         d.redo_stack.clear();
+        d.reverse_state.mark_dirty_pause();
         true
     }
 
@@ -5607,6 +5601,7 @@ impl State {
         let ok = e.journal.revert(&mut self.database).is_ok();
         if let Some(d) = self.debug.as_deref_mut() {
             d.redo_stack.push(e);
+            d.reverse_state.mark_dirty_pause();
         }
         ok
     }
@@ -5620,6 +5615,7 @@ impl State {
         let ok = e.journal.apply(&mut self.database).is_ok();
         if let Some(d) = self.debug.as_deref_mut() {
             d.undo_stack.push(e);
+            d.reverse_state.mark_dirty_pause();
         }
         ok
     }
@@ -5861,6 +5857,9 @@ impl State {
                     // `String`); `ptr::write` neither reads nor drops its prior value.
                     unsafe {
                         core::ptr::write(dst, owned);
+                    }
+                    if self.track_text_positions() {
+                        self.text_positions.insert(at);
                     }
                 }
             }
@@ -6432,8 +6431,9 @@ impl State {
         self.active_coroutines.clone_from(&cp.active_coroutines);
     }
 
-    /// Arm (or disarm) reverse stepping: while on, each `debug_step` checkpoints
-    /// the pre-step state so `step_back` can return to it.  Off costs nothing.
+    /// Arm (or disarm) reverse stepping: while on, each `debug_step` records a 256-byte
+    /// differential step delta so `step_back` can return to it.  Off frees all shadows
+    /// and deltas and costs nothing.
     pub fn set_reverse(&mut self, on: bool) {
         self.enable_debug();
         if let Some(d) = self.debug.as_mut() {
@@ -6442,8 +6442,9 @@ impl State {
                 if d.reverse_cap == 0 {
                     d.reverse_cap = reverse_depth_from_env();
                 }
+                d.reverse_state.ensure_limits(d.reverse_cap);
             } else {
-                d.reverse_ring.clear();
+                d.reverse_state.clear();
             }
         }
     }
@@ -6454,24 +6455,17 @@ impl State {
     pub fn set_reverse_depth(&mut self, depth: usize) {
         self.enable_debug();
         if let Some(d) = self.debug.as_mut() {
-            d.reverse_cap = depth.max(1);
-            while d.reverse_ring.len() > d.reverse_cap {
-                d.reverse_ring.pop_front();
-            }
+            let cap = depth.max(1);
+            d.reverse_cap = cap;
+            d.reverse_state.set_max_steps(cap);
         }
     }
 
-    /// Step **backward**: pop the most recent checkpoint and restore it (heap +
-    /// registers), landing on exactly the state before the last forward step; refresh the
-    /// paused frame so the drill-down reflects it.  Returns `false` when the ring is empty
-    /// (no earlier state retained) — a clean floor, never a wrong state.
+    /// Step **backward**: pop the most recent differential step record and revert it
+    /// (stores + registers), landing on the exact state before the last forward step; refresh
+    /// the paused frame so the drill-down reflects it.  Returns `false` at the ring floor.
     pub fn step_back(&mut self, data: &crate::data::Data) -> bool {
-        let Some(cp) = self.debug.as_mut().and_then(|d| d.reverse_ring.pop_back()) else {
-            return false;
-        };
-        self.restore_checkpoint(&cp);
-        self.refresh_paused_frame(data);
-        true
+        self.step_back_differential(data)
     }
 
     /// Execute-loop hook: if `pc` is a registered breakpoint, capture the live
@@ -8145,7 +8139,11 @@ impl State {
             if a.hidden
                 && matches!(&a.typedef, Type::RefVar(t) if matches!(t.base(), Type::Text(_)))
             {
-                text_bufs.push(self.stack_pos);
+                let slot = self.stack_pos;
+                text_bufs.push(slot);
+                if self.track_text_positions() {
+                    self.text_positions.insert(self.stack_cur.pos + slot);
+                }
                 self.put_stack(String::new());
             }
         }
@@ -9458,6 +9456,7 @@ impl State {
             .read::<T>(self.stack_cur.rec, self.stack_cur.pos + base);
         self.code_pos = saved_pos;
         self.stack_pos = saved_sp;
+        self.mark_reverse_dirty();
         result
     }
 
@@ -9527,6 +9526,7 @@ impl State {
             .read::<T>(self.stack_cur.rec, self.stack_cur.pos + base);
         self.code_pos = saved_pos;
         self.stack_pos = saved_sp;
+        self.mark_reverse_dirty();
         result
     }
 
@@ -9586,6 +9586,7 @@ impl State {
         self.leave_reentry(floor);
         self.code_pos = saved_pos;
         self.stack_pos = saved_sp;
+        self.mark_reverse_dirty();
     }
 
     pub fn resume(&mut self) -> bool {
@@ -9663,19 +9664,10 @@ impl State {
         data: &crate::data::Data,
     ) -> bool {
         use crate::debugger::StepMode;
-        // When reverse-stepping is armed, checkpoint the pre-step state before
-        // executing anything, so `step_back` can restore it.  Skipped (nothing to reverse to)
-        // when a durable store makes the heap non-snapshotable.
-        if self.debug.as_ref().is_some_and(|d| d.reverse)
-            && let Some(cp) = self.snapshot_checkpoint()
-            && let Some(d) = self.debug.as_mut()
-        {
-            // RX3 — bounded ring: a push past the cap drops the oldest step.
-            if d.reverse_cap > 0 && d.reverse_ring.len() >= d.reverse_cap {
-                d.reverse_ring.pop_front();
-            }
-            d.reverse_ring.push_back(cp);
-        }
+        // When reverse-stepping is armed, ensure the 1× store shadow is initialized and
+        // capture the pre-step registers so `commit_reverse_step` can record only the
+        // 256-byte blocks this step modified.
+        self.begin_reverse_step();
         self.database.frame_yield = false;
         let start_line = self.line_at(self.code_pos);
         let start_depth = self.call_stack.len();
@@ -9732,6 +9724,7 @@ impl State {
                     }
                 };
                 if stop {
+                    self.commit_reverse_step();
                     let hit = self.capture_break_frame(pc, data);
                     if let Some(d) = self.debug.as_mut() {
                         d.paused = Some(hit);
@@ -9753,6 +9746,7 @@ impl State {
                 OPERATORS[op as usize](self);
             }
             if self.database.frame_yield {
+                self.commit_reverse_step();
                 return true;
             }
             self.note_runtime_error_halt();
@@ -9770,6 +9764,7 @@ impl State {
         // Same contract as `resume`: pop the entry frame only —
         // `parallel_ctx` is program-scoped and unwired by its wirer.
         self.pop_entry_frame();
+        self.commit_reverse_step();
         false
     }
 

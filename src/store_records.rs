@@ -278,7 +278,8 @@ impl State {
 /// A set that holds a fact about a store on every path where the store is live: kept where
 /// both sides hold it, and where only one side does and the store is not live on the other.
 fn join_must(a: &State, b: &State, set: impl Fn(&State) -> &BTreeSet<SKey>) -> BTreeSet<SKey> {
-    let live = |st: &State, k: &SKey| st.stores.get(k).is_some_and(|i| i.has(LIVE));
+    let live =
+        |st: &State, k: &SKey| (st.stores.get(k)).is_some_and(|i| i.has(LIVE) || i.has(HANDED));
     let (sa, sb) = (set(a), set(b));
     let mut m: BTreeSet<SKey> = sa.intersection(sb).copied().collect();
     m.extend(sa.iter().filter(|k| !live(b, k)).copied());
@@ -1541,6 +1542,10 @@ struct Run<'a> {
     /// taking it).  `@FR-L-CapOwn` — the heap graphs do not follow a tuple's members (the
     /// value register reads unknown there), so they veto no finding about such a store.
     tuple_handed: BTreeSet<u32>,
+    /// The local each member of an exit's own answer was written from (`__ret_tail_1 = (c, 1)`).
+    /// Between that bind and the return only releases run, so the local names the member's store
+    /// there: a store that `c` alone holds on some run (`c = if m { s } else { g }`) is answered.
+    answer_source: BTreeMap<u16, u16>,
     /// `@FR-H-FreeTwice` — the findings the release of a frame stopped at a yield made
     /// (`Run::stop_at_yield`).  The heap graphs follow no such stop, so they veto none of them.
     stop_found: BTreeSet<Finding>,
@@ -2129,6 +2134,7 @@ fn run_fn<'a>(
         placed_in: BTreeMap::new(),
         yield_shared: BTreeSet::new(),
         tuple_handed: BTreeSet::new(),
+        answer_source: BTreeMap::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
         link_written: None,

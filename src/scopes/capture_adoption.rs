@@ -737,7 +737,7 @@ fn strip_borrowed_displaced_releases(
             && let Some(slots) = bl.operators.iter().find_map(|op| match op.unspan() {
                 Value::Set(w, rhs) if matches!(rhs.unspan(), Value::Call(..)) => {
                     match vars.tp(*w).base() {
-                        Type::Reference(r, _) if vars.name(*w).starts_with("___clos_") => {
+                        Type::Reference(r, _) if vars.label(*w).starts_with("___clos_") => {
                             offs.get(r)
                         }
                         _ => None,
@@ -904,6 +904,7 @@ fn guard_on_owner(v: &mut Value, (get_dbref, conv_bool): (u32, u32), off: u16, o
 /// deps do not mention `r` and that no bind in `code` gives it: the type names what the local
 /// was last bound to, and an earlier bind may be the one this arm hands out.
 pub(super) fn arm_value_delivers_record(
+    data: &Data,
     leaf: &Value,
     r: u16,
     function: &Function,
@@ -923,9 +924,21 @@ pub(super) fn arm_value_delivers_record(
                         || (crate::keys::arm_capture_release()
                             && possible_records(function, code, *v).contains(&r))
                 }
-                _ => true,
+                // A member of a tuple that is no function hands out no closure.
+                tp => !super::returns::is_value_return_type(tp),
             }
         }
+        // A tuple hands out what its members do (loft#3260).
+        // `LOFT_NO_TUPLE_ARM_DELIVERY=1` takes every tuple to hand out every record.
+        Value::Tuple(members)
+            if !crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_ARM_DELIVERY")) =>
+        {
+            members
+                .iter()
+                .any(|m| arm_value_delivers_record(data, m, r, function, code))
+        }
+        Value::Float(_) | Value::Single(_) | Value::Boolean(_) | Value::Enum(_, _) => false,
+        Value::Call(d, _) => !super::returns::is_value_return_type(data.def(*d).returned()),
         _ => true,
     }
 }
@@ -942,6 +955,20 @@ pub(super) fn chosen_closure(leaf: &Value, function: &Function, code: &Value) ->
                 && possible_records(function, code, *v).len() > 1 =>
         {
             Some(*v)
+        }
+        // In a tuple with one function in it, that member.
+        Value::Tuple(members) => {
+            let mut held = members.iter().filter(|m| match m.unspan() {
+                Value::FnRef(..) => true,
+                Value::Var(v) => {
+                    *v < function.count() && matches!(function.tp(*v).base(), Type::Function(..))
+                }
+                _ => false,
+            });
+            match (held.next(), held.next()) {
+                (Some(one), None) => chosen_closure(one, function, code),
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -1054,6 +1081,7 @@ fn holds_no_closure(tp: &Type) -> bool {
 /// records adopt one store, the one left behind may be the static OWNER while the delivered one
 /// borrows, and freeing it would cascade into a capture the escaping record still holds.
 pub(super) fn free_record_in_omitting_arms(
+    data: &Data,
     op: &mut Value,
     r: u16,
     function: &Function,
@@ -1062,22 +1090,24 @@ pub(super) fn free_record_in_omitting_arms(
     release: &dyn Fn(&Value) -> Vec<Value>,
 ) {
     match op {
-        Value::Span(b) => free_record_in_omitting_arms(&mut b.1, r, function, code, tp, release),
+        Value::Span(b) => {
+            free_record_in_omitting_arms(data, &mut b.1, r, function, code, tp, release)
+        }
         // `@FR-H-FreeTwice` — an explicit `return` was swept by its own `free_vars` (the scan's
         // `Return` case), which put this release before its value already; the body's tail sweep
         // reaching it again released the record twice (attic 1444, `if pick { return a; }
         // return b;`).  `LOFT_NO_RETURN_ARM_SWEPT_ONCE=1` releases it twice.
         Value::Return(inner) => {
             if crate::env_once!(std::env::var_os("LOFT_NO_RETURN_ARM_SWEPT_ONCE").is_some()) {
-                free_record_in_omitting_arms(inner, r, function, code, tp, release);
+                free_record_in_omitting_arms(data, inner, r, function, code, tp, release);
             }
         }
         Value::Drop(inner) => {
-            free_record_in_omitting_arms(inner, r, function, code, tp, release);
+            free_record_in_omitting_arms(data, inner, r, function, code, tp, release);
         }
         Value::If(_, t, f) => {
-            free_record_in_omitting_arms(t, r, function, code, tp, release);
-            free_record_in_omitting_arms(f, r, function, code, tp, release);
+            free_record_in_omitting_arms(data, t, r, function, code, tp, release);
+            free_record_in_omitting_arms(data, f, r, function, code, tp, release);
         }
         // A BLOCK takes the free as a STATEMENT before its value, never as a wrapper around it.
         // Wrapping produces an `Insert` standing in value position, and native then emitted the
@@ -1087,11 +1117,12 @@ pub(super) fn free_record_in_omitting_arms(
             let Some(last) = bl.operators.last() else {
                 return;
             };
-            if arm_value_delivers_record(last, r, function, code)
+            if arm_value_delivers_record(data, last, r, function, code)
                 && chosen_closure(last, function, code).is_none()
             {
                 let idx = bl.operators.len() - 1;
                 free_record_in_omitting_arms(
+                    data,
                     &mut bl.operators[idx],
                     r,
                     function,
@@ -1110,11 +1141,11 @@ pub(super) fn free_record_in_omitting_arms(
             let Some(last) = ops.last() else {
                 return;
             };
-            if arm_value_delivers_record(last, r, function, code)
+            if arm_value_delivers_record(data, last, r, function, code)
                 && chosen_closure(last, function, code).is_none()
             {
                 let idx = ops.len() - 1;
-                free_record_in_omitting_arms(&mut ops[idx], r, function, code, tp, release);
+                free_record_in_omitting_arms(data, &mut ops[idx], r, function, code, tp, release);
             } else {
                 let idx = ops.len() - 1;
                 for (n, op) in release(&ops[idx]).into_iter().enumerate() {
@@ -1123,7 +1154,7 @@ pub(super) fn free_record_in_omitting_arms(
             }
         }
         leaf => {
-            if arm_value_delivers_record(leaf, r, function, code)
+            if arm_value_delivers_record(data, leaf, r, function, code)
                 && chosen_closure(leaf, function, code).is_none()
             {
                 return;
@@ -1211,7 +1242,7 @@ fn lambdas_of(function: &Function, code: &Value, c: u16) -> Vec<u16> {
 
 /// Every closure record captured fn local `c` may hold on some run: what [`captured_record`]
 /// names, and each arm of a branch and each earlier bind besides.
-fn possible_records(function: &Function, code: &Value, c: u16) -> Vec<u16> {
+pub(super) fn possible_records(function: &Function, code: &Value, c: u16) -> Vec<u16> {
     fn tails(v: &Value, work: &mut Vec<u16>, out: &mut Vec<u16>) {
         match v.unspan() {
             Value::Var(w) => work.push(*w),
@@ -1566,6 +1597,7 @@ impl ArmLetsGo {
     /// ([`chosen_closure`]), with the records that take the capture along.
     pub(super) fn releases(
         &self,
+        data: &Data,
         a: usize,
         arm: &Value,
         function: &Function,
@@ -1581,7 +1613,7 @@ impl ArmLetsGo {
         let taking: Vec<u16> = others
             .iter()
             .copied()
-            .filter(|&o| arm_value_delivers_record(arm, o, function, code))
+            .filter(|&o| arm_value_delivers_record(data, arm, o, function, code))
             .collect();
         Some(if taking.is_empty() {
             ArmCapture::Releases
@@ -2020,6 +2052,48 @@ pub(super) fn group_leaver_is_per_run(
     });
     bound.iter().any(|(&h, rs)| {
         rs.len() > 1 && (returned || !leaving_captors(data, function, d_nr, h).is_empty())
+    }) || !crate::keys::captor_leaver_off()
+        && a_name_decides_the_leaver(data, function, d_nr, &locals)
+}
+
+/// Do the exits hand out two or more of `locals` between them, and does one of them name a fn
+/// local that holds such a record on some runs only (`s2 = if p { s1 } else { outer }; s2`)?
+/// Not for a build in a loop: its records coexist, and the capture's owner slot carries the store
+/// from one to the next (`ClosureKeep::kept_captures`).
+fn a_name_decides_the_leaver(data: &Data, function: &Function, d_nr: u32, locals: &[u16]) -> bool {
+    let code = data.def(d_nr).code();
+    let mut handed: Vec<u16> = returned_records_by_arm(data, function, d_nr).concat();
+    handed.retain(|r| locals.contains(r));
+    handed.sort_unstable();
+    handed.dedup();
+    if handed.len() < 2 || built_in_a_loop(data, code, locals) {
+        return false;
+    }
+    let mut names = Vec::new();
+    for leaf in returned_leaves(data, function, code, &mut Vec::new()) {
+        collect_return_sources(leaf, data, &mut names);
+    }
+    names.iter().any(|&v| {
+        v < function.count()
+            && matches!(function.tp(v).base(), Type::Function(..))
+            && !function.label(v).starts_with("__ret_")
+            && captured_record(function, code, v).is_none()
+            && possible_records(function, code, v)
+                .iter()
+                .any(|r| locals.contains(r))
+    })
+}
+
+/// Does `code` build one of the closure records `records` inside a loop?
+pub(super) fn built_in_a_loop(data: &Data, code: &Value, records: &[u16]) -> bool {
+    let database = data.def_nr("OpDatabase");
+    code.any_node(&mut |n| {
+        matches!(n, Value::Loop(_))
+            && n.any_node(&mut |m| {
+                matches!(m, Value::Call(d, args) if *d == database
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(r))
+                        if records.contains(r)))
+            })
     })
 }
 
@@ -3526,6 +3600,9 @@ pub(super) fn owner_slot_takes(
 /// Only a local given its value once, outside every loop: a store a later value displaces is ended
 /// there, and the record that stays may still read it.
 ///
+/// Only records that hold the local's store: a reader of a value struct has a copy of its own
+/// (`@FR-L-CapScalar`), so it takes nothing over when it leaves.
+///
 /// `LOFT_NO_STAYING_CLOSURE_BORROW=1` gives the store to the first of them that is built.
 pub(super) fn stays_beside_a_leaver(
     data: &Data,
@@ -3562,7 +3639,9 @@ pub(super) fn stays_beside_a_leaver(
         }
         let name = function.name(c);
         let over = |r: u32| {
-            super::capture_builds::capture_slot(data, function, r, name) != usize::MAX
+            let slot = super::capture_builds::capture_slot(data, function, r, name);
+            slot != usize::MAX
+                && !data.inline_value_capture(&data.attr_type(r, slot))
                 && !records
                     .iter()
                     .any(|&(w, of)| of == r && builds.records_built_in_loop.contains(&w))
@@ -3895,6 +3974,11 @@ pub(super) fn record_adopts_capture(
     // loft#2929 — a closure a branch may have chosen for another record as well: this one never
     // leaves, so the frame, or the one record that leaves, releases it (`borrow_branch_shared`).
     if builds.branch_shared.contains(&(record, v)) {
+        return false;
+    }
+    // loft#3254 — nor does one that stays while another over the same local may leave: that one
+    // releases it, or the frame on a run that built none ([`stays_beside_a_leaver`]).
+    if builds.stays_beside_a_leaver.contains(&(record, v)) {
         return false;
     }
     // A self-reading comprehension / `map` / `filter` snapshots its destination into a

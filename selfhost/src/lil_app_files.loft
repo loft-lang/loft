@@ -7,6 +7,14 @@
 // `--assets` names them; without it they are the files beside the program that it can open: one whose path
 // the program writes, or a file already taken names, and every file of a directory and an extension the
 // program writes apart, which is what `"{dir}/levels/{name}.json"` leaves of a path made at run time.
+//
+// The program is its own text and that of its libraries, never that of the runtime (@C164).  `loft.toml`,
+// `loft.lock` and a loft source go in only where the program itself names them, and what the app is signed
+// with never does.
+
+use cgen_tidy;
+use lil_manifest;
+use lil_stage_wire;
 
 pub struct Carried {
   // By its path from the program, with `/`.
@@ -71,7 +79,7 @@ fn fits_from(pattern: text, at: integer, path: text, from: integer) -> boolean {
 
 // The files `asked` names: a file, a directory for all that is in it, or a pattern; what starts with `!`
 // is taken out again.  A name nothing answers is told in `wrong`, so a slip of the pen ships no program
-// without its files.
+// without its files, and so is a file the app is signed with.
 pub fn asked_for(dir: text, asked: const vector<text>, wrong: &text) -> vector<Carried> {
   every = files_under(dir);
   taken: vector<text> = [];
@@ -107,7 +115,42 @@ pub fn asked_for(dir: text, asked: const vector<text>, wrong: &text) -> vector<C
       out += [Carried { rel: f, path: "{dir}/{f}", why: "named by --assets" }];
     }
   }
+  why = refused_to_sign(dir, "--assets", out);
+  if why != "" {
+    wrong = why;
+    return [];
+  }
   out
+}
+
+// The files the `[android]` table of the program in `dir` signs with: its keystore, and a file a password is
+// read from.  They stay on the machine that builds.
+fn signing_files(dir: text) -> vector<text> {
+  out: vector<text> = [];
+  root = lil_stage_wire::find_pkg_root(lil_stage_wire::canonical_path("{dir}/loft.toml"));
+  if root == "" {
+    return out;
+  }
+  for f in lil_manifest::table(file("{root}/loft.toml").content() ?? "", "android") {
+    named = if f.name == "keystore" { f.value } else if (f.name == "ks_pass" || f.name == "key_pass") && f.value.starts_with("file:") { f.value[5..f.value.size()] } else { "" };
+    if named != "" {
+      out += [lil_stage_wire::canonical_path(if named.starts_with("/") || named.contains(":") { named } else { "{root}/{named}" })];
+    }
+  }
+  out
+}
+
+// What is wrong with packing `files`, which `asked_by` asks for: "" unless the app is signed with one.
+pub fn refused_to_sign(dir: text, asked_by: text, files: const vector<Carried>) -> text {
+  kept = signing_files(dir);
+  if len(kept) > 0 {
+    for f in files {
+      if kept.contains(lil_stage_wire::canonical_path(f.path)) {
+        return "{asked_by}: `{f.rel}` cannot be packed: `[android]` in loft.toml names it to sign the app, and what is packed can be read by everyone who has the app or the page";
+      }
+    }
+  }
+  ""
 }
 
 fn rtrim_slash(self: text) -> text {
@@ -118,10 +161,23 @@ fn rtrim_slash(self: text) -> text {
 
 fn octal(b: integer) -> boolean { b >= 48 && b <= 55 }
 
-// The texts of a C source, as they are at run time.  Where a fault is (`"game.loft", 120`) names a source,
-// never a file that is opened; a constant of the program (`loft_lit`) is no such place whatever follows it.
-pub fn literals(c: text) -> vector<text> {
+// The functions the compiler hands the source place of a call (`loft_lit(cx, "game.loft", 9), INT64_C(4)`), by
+// their names in the C.
+fn takes_a_place(function: text) -> boolean {
+  function == "loft_assert" || function == "loft_panic" || function.starts_with("loft_log_") || function == "n_assert_eq" || function == "n_assert_ne" || function.ends_with("_n_assert_eq") || function.ends_with("_n_assert_ne")
+}
+
+fn in_a_name(b: integer) -> boolean { b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 95 }
+
+// The text constants the program and its libraries write, read from the unit `whole` and as they are at run
+// time: each is a `loft_lit(cx, "…", n)` behind the runtime's own text.  A string of the runtime is none of
+// them, nor is the source file a fault, a log line or an `assert` names.
+pub fn program_texts(whole: text) -> vector<text> {
+  runtime = whole.find(cgen_tidy::RUNTIME_END);
+  c = if runtime == null { whole } else { whole[runtime! + cgen_tidy::RUNTIME_END.size()..whole.size()] };
   out: vector<text> = [];
+  // The function of every call the text stands in, outermost first.
+  calls: vector<text> = [];
   n = c.size();
   i = 0;
   #decreases n - i
@@ -138,8 +194,17 @@ pub fn literals(c: text) -> vector<text> {
       #decreases n - i
       while i < n && c.byte_at(i) != 39 { i += if c.byte_at(i) == 92 { 2 } else { 1 }; }
       i += 1;
+    } else if b == 40 {
+      from = i;
+      #decreases from
+      while from > 0 && in_a_name(c.byte_at(from - 1)) { from -= 1; }
+      calls += [c[from..i]];
+      i += 1;
+    } else if b == 41 {
+      if len(calls) > 0 { calls = calls[0..len(calls) - 1]; }
+      i += 1;
     } else if b == 34 {
-      constant = i >= 13 && c[i - 13..i] == "loft_lit(cx, " || i >= 9 && c[i - 9..i] == "loft_lit(";
+      constant = i >= 13 && c[i - 13..i] == "loft_lit(cx, ";
       said: vector<u8> = [];
       i += 1;
       #decreases n - i
@@ -160,9 +225,16 @@ pub fn literals(c: text) -> vector<text> {
         }
       }
       i += 1;
-      place = !constant && i + 2 < n && c.byte_at(i) == 44 && c.byte_at(i + 1) == 32 && c.byte_at(i + 2) >= 48 && c.byte_at(i + 2) <= 57;
-      if !place {
-        out += [text_from_bytes(said)];
+      if constant {
+        place = false;
+        if len(calls) > 1 && takes_a_place(calls[len(calls) - 2]!) {
+          // Behind the text stand its size, the `)`, and in such a call the line.
+          e = i;
+          #decreases n - e
+          while e < n && c.byte_at(e) != 41 { e += 1; }
+          place = e + 11 <= n && c[e..e + 11] == "), INT64_C(";
+        }
+        if !place { out += [text_from_bytes(said)]; }
       }
     } else {
       i += 1;
@@ -201,9 +273,14 @@ fn names(t: text, rel: text) -> boolean {
 
 fn plain(l: text) -> text { if l.starts_with("./") { l[2..l.size()] } else { l } }
 
+// What a program is made from, which no packed file brings along.
+fn of_the_build(rel: text) -> boolean {
+  rel == "loft.toml" || rel == "loft.lock" || rel.ends_with("/loft.toml") || rel.ends_with("/loft.lock") || rel.ends_with(".loft")
+}
+
 // The files beside the program in `dir` that its C (`c`) can open.
 pub fn named_by(dir: text, c: text) -> vector<Carried> {
-  said = literals(c);
+  said = program_texts(c);
   dirs: vector<text> = [];
   exts: vector<text> = [];
   direct: vector<text> = [];
@@ -221,6 +298,10 @@ pub fn named_by(dir: text, c: text) -> vector<Carried> {
     direct += [if p.starts_with("/") { p[1..p.size()] } else { p }];
   }
   every = files_under(dir);
+  kept = signing_files(dir);
+  if len(kept) > 0 {
+    every = [for f in every if !kept.contains(lil_stage_wire::canonical_path("{dir}/{f}")) { f }];
+  }
   out: vector<Carried> = [];
   read: vector<text> = [];
   from: vector<text> = [];
@@ -233,7 +314,7 @@ pub fn named_by(dir: text, c: text) -> vector<Carried> {
         continue;
       }
       why = if direct.contains(rel) { "named in the program" } else { "" };
-      if why == "" {
+      if why == "" && !of_the_build(rel) {
         for t in read {
           if why == "" && names(t, rel) { why = "named in {from[t#index]!}"; }
         }
@@ -262,5 +343,12 @@ pub fn named_by(dir: text, c: text) -> vector<Carried> {
       grew = grew || t != "";
     }
   }
-  out
+  // In the order of their paths, whatever led to each.
+  sorted: vector<Carried> = [];
+  for rel in every {
+    for o in out {
+      if o.rel == rel { sorted += [Carried { rel: o.rel, path: o.path, why: o.why }]; }
+    }
+  }
+  sorted
 }

@@ -247,19 +247,20 @@ A file's class is its majority, and the two readings above found a fifth to a ha
 tests in a file outside it.  `test_ledger.py` therefore classes each test again, from its own
 body and the helpers of the file it calls, and `test-ledger-tests.tsv` carries that class.
 
+The files in the folders of `tests/` are read too: `tests/issues/` alone holds 867 tests, which no ledger
+named while the script read `tests/*.rs`.
+
 | A test's class | Tests | What closes it |
 |---|---|---|
-| language — a loft program and the answer or refusal it must give | 1,772 | A suite cell: found, extended by a case, or written |
-| wrapper — runs a `.loft` file that exists | 477 | The file, once the runner can arm it as the wrapper does |
-| output — reads what the compiler prints | 738 | The same output of the loft toolchain (waits on P2) |
-| host — a host tool, the command line, the harness | 786 | Moves with that tool's port (P4) |
-| script — runs a script or reads the tree | 83 | The ledger of scripts (R6) |
-| leaves — a Rust type or function | 245 | Nothing to make |
+| language — a loft program and the answer or refusal it must give | 2,664 | A suite cell: found, extended by a case, or written |
+| wrapper — runs a `.loft` file that exists | 486 | The file, once the runner can arm it as the wrapper does |
+| output — reads what the compiler prints | 780 | The same output of the loft toolchain (waits on P2) |
+| host — a host tool, the command line, the harness | 810 | Moves with that tool's port (P4) |
+| script — runs a script or reads the tree | 85 | The ledger of scripts (R6) |
+| leaves — a Rust type or function | 268 | Nothing to make |
 
-So 2,249 of the 4,101 tests want a `.loft` equivalent, where the classes of the files said
-2,727; 303 of the language tests have a `.loft` test naming their rule or issue.  The
-language tests sit in every class of file: 1,189 in the candidate files, 325 in the owed
-ones, 253 in files that mostly read output.
+So 3,150 of the 5,093 tests want a `.loft` equivalent; 461 of the language tests have a `.loft`
+test naming their rule or issue.
 
 Against the 106 tests judged by hand the per-test class agrees for 77, and for 84 on the
 split that sizes the work (wants an equivalent, reads output, host or leaves); the class of
@@ -357,12 +358,11 @@ The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.
 - **Nothing was covered** when this was read; what Part 5 built since is.  No test that needed no Rust asserted a
   property of the registry,
   the installer, a manifest or a lock file; 141 of the 213 that owe a test guard against a silent fault.
-- **The port's command-line tool has the verbs and not the safeguards**: 770 lines of
-  `lil_registry.loft` stand where about 10,000 of Rust do.  It checks no signature, resolves
-  no version range, reads no advisory, and `self-update` and `audit` answer success without
-  doing the work.  So this tranche is the list of what P2 and P4 have to build, each row a
-  property with the Rust test that states it; [PORT_WORK.md](PORT_WORK.md) Part 5 has the
-  faults that are the port's own and what was checked in its source.
+- **The port's command-line tool had the verbs and not the safeguards**: it checked no signature,
+  resolved no version range, read no advisory, and `self-update` and `audit` answered success
+  without doing the work.  So this tranche is the list of what P2 and P4 build, each row a
+  property with the Rust test that states it; [PORT_WORK.md](PORT_WORK.md) Part 5 has what is
+  there by now and what is left.
 - **The one rule the port carries as the Rust does** is the range match of a lock pin
   (`satisfies`, `semver_cmp` in `el_def_package.loft`), private and untested.
 - **The flat `registry.txt` format goes (R16)**: its six tests leave.
@@ -455,30 +455,27 @@ were run are named.
 
 ### The whole ledger
 
-All 1,478 tests inside `src/` have a property and a verdict.
+All 1,488 tests inside `src/` have a property and a verdict, and a check of every push says so
+(`probes/src_tests.py --check`): a `covered` row names a test that is there, a `made` row the Part of
+[PORT_WORK.md](PORT_WORK.md) that builds it, a `leaves` row its reason.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 436 | 83 | 22 | — |
-| Not ported: the tool must still do it | 68 | 127 | 54 | — |
-| The C runtime | 239 | 11 | 8 | — |
-| A loft program can see it | 222 | 2 | 1 | 3 |
-| The Rust alone | — | — | — | 287 |
-| **1,478** | **965** | **223** | **85** | **290** |
+| The port has a counterpart | 548 | 57 | 17 | — |
+| Not ported when it was read: the tool must still do it | 95 | 40 | 8 | 1 |
+| The C runtime | 246 | 4 | 2 | — |
+| A loft program can see it | 226 | 3 | 2 | 1 |
+| The Rust alone | 16 | — | — | 251 |
+| **1,488** | **1,131** | **104** | **29** | **253** |
 
-- **Of 1,474 tests 242 have nothing beside them yet.**  222 were covered when the ledger was
-  read; the rest came with the ports of Parts 5, 6 and 8, and with the tests of the C runtime.
+- **104 tests are still to write**, 25 of them for what the port has already (Part 8, row 29).
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
   count of tests to write, the latter in C (R17).
-- **291 rows say the port visibly does something else.**  Five were run and differ
-  ([PORT_WORK.md](PORT_WORK.md) Parts 6 and 7), three were run and are equal; the rest are
-  read, and Parts 5 and 8 list the gravest.
 - **41 of the 222 rows covered at first rest on the suite's attic**, and 14 on a `.loft` test only a
   Rust harness runs.
-- **Few rows were shown on a defect.**  The tests in `src/c/tests/` were, each on a fault planted in
-  the runtime.  Any other covered row whose note says nothing of it is a reading that a test asserts
-  the property, not a test seen to go red.
+- **Not every row was shown on a defect.**  Where one was, the note says so.  Any other covered row is a
+  reading that a test asserts the property.
 
 For the owner:
 
@@ -486,7 +483,7 @@ For the owner:
 2. ~~Does the port's store-records checker stand for the three checks of
    `use_analysis.rs`?~~  Ruled: R21, yes, on two conditions.
 3. ~~What is a backslash in a path the compiler is given?~~  Ruled: R18, an error.
-4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, each one until it is dropped by a ruling of its own.
+4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, everything the Rust has.
 
 ## What the scripts need first
 
@@ -624,16 +621,18 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   suite's cell pins; an existing name costs them one question to the file system.  In the C runtime a path that exists goes from
   1,361 ns to 827, a missing one in a directory of 300 files from 47,579 to 735.  macOS and
   Windows fold case and keep the full check.
-- **R20 — an unported feature exists before the cut unless it is dropped by name (owner,
-  2026-12-25).**  The debugger, REPL completion, `api_diff`, the profiler, Android packaging,
-  `--html` embeds and fonts, the ESP image gate, the build phase, the crash report,
-  `LOFT_NET_PROFILE` and `gendoc` keep their rows as `made`.  A feature may be dropped, with
-  care and never several at once: one ruling each, after a look at who uses it, as R16 was.
-  It is dropped from the Rust first, so loft in loft is always built to equal the Rust that is
-  there; its rows turn to `leaves` when the Rust no longer has it.
-  Taking it out there shows its full effect — each test, document, script and library that
-  leaned on it — while the code is still at hand to put back.
-  Time does not weigh against keeping one.
+- **R20 — loft in loft is the whole of the Rust version, or better (owner).**  Everything the
+  Rust version does, loft in loft does before the cut, on every platform the Rust does it on; a
+  difference is accepted only where it is an enhancement.  The debugger, REPL completion,
+  `api_diff`, the profiler, Android packaging, `--html` embeds and fonts, the ESP image gate,
+  the build phase, the crash report, `LOFT_NET_PROFILE` and `gendoc` keep their rows as `made`.
+  That the port lacks a feature, or that it is hard to build there, is never a reason to drop
+  it, and time does not weigh against keeping one.  A feature goes only when the owner finds it
+  unstable in the Rust version too: one ruling each, and it is taken out of the Rust FIRST,
+  which shows its effect on every test, document, script and library while the code is still at
+  hand.  The port then builds all of the Rust that is there.  Its rows turn to `leaves` when the
+  Rust no longer has it; any other `leaves` row is for what only the Rust's own insides need,
+  never for something a user can see.
 - **R21 — the lifetime report takes the place of the three ownership checks of
   `use_analysis.rs` (owner, 2026-12-25).**  A use after free and a double free are found during
   development and testing, and the tool that explains a lifetime stays.  `introspect

@@ -17,6 +17,7 @@ mod paged_nulls;
 pub(crate) use paged_nulls::LostNulls;
 mod release;
 pub use release::{Release, version_triple};
+pub(crate) mod reverse;
 mod upgrade;
 mod upgrade_map;
 pub use field_groups::{LinkedFieldGroup, LinkedFieldKind};
@@ -118,6 +119,41 @@ pub enum VarValueSnapshot {
     Text(String),
     Ref { store: i32, rec: i32, pos: i32 },
     Other(String),
+}
+
+/// The part of a declaration that the type of a slot's content does not say, for the slot a
+/// document's value is read into ([`Field::range`], [`Field::nullable`], [`Field::elem_null`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ReadSlot {
+    /// The declared range of the number, or of the elements of the list.
+    pub range: Option<NumberRange>,
+    /// `@FR-N-Dense` — may the value be null (bit 0), and the elements `n` levels in (bit `n`)?
+    pub nulls: u16,
+}
+
+impl ReadSlot {
+    fn of(f: &Field) -> ReadSlot {
+        ReadSlot {
+            range: f.range,
+            nulls: u16::from(f.nullable) | (u16::from(f.elem_null) << 1),
+        }
+    }
+
+    /// This slot for a list that is the whole of a text: null where the text is `null`.
+    fn whole(self) -> ReadSlot {
+        ReadSlot {
+            nulls: self.nulls | 1,
+            ..self
+        }
+    }
+
+    /// The slot of an element of the list this slot holds.
+    fn element(self) -> ReadSlot {
+        ReadSlot {
+            nulls: self.nulls >> 1,
+            ..self
+        }
+    }
 }
 
 /// The numbers a declared integer type has, where its storage codes more ([`Field::range`]).
@@ -488,6 +524,15 @@ impl Allocations {
     pub fn view(&self) -> (&crate::walks::WalkTable, &[Store]) {
         (&self.walks, &self.stores)
     }
+
+    #[must_use]
+    pub(crate) fn snapshot_walks(&self) -> crate::walks::WalkTableSnapshot {
+        self.walks.snapshot()
+    }
+
+    pub(crate) fn restore_walks(&mut self, snap: &crate::walks::WalkTableSnapshot) {
+        self.walks.restore(snap);
+    }
 }
 
 impl From<Vec<Store>> for Allocations {
@@ -759,10 +804,9 @@ pub struct Stores {
     /// `@PLN226` (`@FR-F-Read-Ref`) — what the top-level text read in progress knows about
     /// places and references; `None` outside one.
     read_refs: Option<structures::ReadRefs>,
-    /// The declared range ([`Field::range`]) of the field a document's value is being read into,
-    /// for the number it holds or the elements of its list.  Only such a field sets one, and
-    /// nothing under it is a record, so there is never an outer one to come back to.
-    pub(crate) read_range: Option<NumberRange>,
+    /// What the declaration says of the place a document's value is being read into, beside
+    /// the type of its content ([`ReadSlot`]).
+    pub(crate) read_slot: ReadSlot,
     /// `@PLN226` — what this run has reported once and its store timeline ([`RunDiagnostics`]).
     pub(crate) run: RunDiagnostics,
     /// `@PLN226` — the render in progress (`format::RenderState`).
@@ -800,7 +844,7 @@ pub struct Stores {
     /// (`Stores::write_absent_value`): `record_from_text` answers null for it.
     pub parse_unfilled: Option<String>,
     /// `@FR-N-Cast?` — the running text parse is `text as T?`: a name no variant has is a value
-    /// that does not fit wherever it stands, where an unchecked parse reads an element as null.
+    /// that does not fit wherever it stands, and so is a null in an enum field that has none.
     pub parse_checked: bool,
     /// The interpreter's context while it executes (`parallel::ParallelCtx`: its bytecode,
     /// native table and program), set by `State::execute()` and read back by its `par`
@@ -1067,7 +1111,7 @@ impl Clone for Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
-            read_range: None,
+            read_slot: ReadSlot::default(),
             wired: self.wired.clone(),
             bridge_labels: self.bridge_labels.clone(),
             bt_hints: crate::btree::WalkHints::default(),
@@ -1971,7 +2015,7 @@ impl Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
-            read_range: None,
+            read_slot: ReadSlot::default(),
             wired: std::sync::Arc::new(()),
             bridge_labels: std::sync::Arc::default(),
             bt_hints: crate::btree::WalkHints::default(),

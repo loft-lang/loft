@@ -72,7 +72,8 @@ escapes.
                outside the loop is.
   (C-ParInput) the body of a `par` loop writes nothing its workers read — the source and every
                context argument, by any name of the place (a link, a `&` hand-off, a field or
-               element write, a closure it calls that writes a name held in a cell): such a
+               element write, a closure it calls that writes a name held in a cell or a record it
+               captured, reached through a call, an argument or a function field): such a
                program is refused.  The context arguments are evaluated once, before the
                workers run, so one that names the loop's element is refused too: there is an
                element for every row.  Together with (C-Par) this is what makes (C-Det) hold: the

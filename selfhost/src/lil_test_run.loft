@@ -11,7 +11,7 @@
 // `--width 32`, positional `argv`), sharing `TestBase` library parses across sibling files with
 // identical leading `#directive` + `use` regions (`loft#925`), anchoring execution at `source_dir`
 // unless `#cwd` (`loft#2234`), and executing every discovered test function on a fresh `State`
-// with store-watermark isolation, void-return leak checks, `@EXPECT_FAIL`, `@IGNORE`, and
+// with store-watermark isolation, leak checks, `@EXPECT_FAIL`, `@IGNORE`, and
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
 use lil_exit;
@@ -57,6 +57,7 @@ use state;
 use fill_run;
 use crt;
 use lil_components;
+use lil_test_leaks;
 use script;
 use diagnostics;
 use diagnostics_text;
@@ -118,6 +119,8 @@ pub struct FileReport {
   // The program runs open to changes (`lil_reload`), and the text of files that are not read from disk.
   pub open_calls: boolean = false,
   pub overlays: vector<el::Overlay> = [],
+  // What its passed tests left behind (`lil_test_leaks`).
+  pub left: vector<lil_test_leaks::Left> = [],
 }
 
 pub struct TestBaseSlot {
@@ -507,10 +510,11 @@ pub fn compile_bundle_with_diags(
   no_warnings: boolean,
   deny_warnings: boolean,
   bases: &vector<TestBaseSlot>,
-  rep: FileReport
+  rep: FileReport,
+  looks_only: boolean = false
 ) -> ir::Bundle? {
   discard_placed = per_file::empty_placed_state();
-  compile_bundle_with_placed(base, std, raw_f, raw_src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, discard_placed, rep.open_calls)
+  compile_bundle_with_placed(base, std, raw_f, raw_src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, discard_placed, rep.open_calls, looks_only)
 }
 
 fn sandbox_told(rep: FileReport, r: const sandbox::SandboxCheckResult) {
@@ -555,7 +559,9 @@ pub fn compile_bundle_with_placed(
   bases: &vector<TestBaseSlot>,
   rep: FileReport,
   placed_out: &per_file::PlacedState,
-  open_world: boolean
+  open_world: boolean,
+  // The program is only looked at: nothing is written in its project.
+  looks_only: boolean = false
 ) -> ir::Bundle? {
   display_f = if rep.path != "" { rep.path } else { raw_f };
   f = canonical_path(raw_f);
@@ -625,7 +631,7 @@ pub fn compile_bundle_with_placed(
       ne
     };
     if sb_cfg.unread > 0 { diagnostics::add_at(e.diags, diagnostics::DG_ERROR, sandbox_policy::UNREAD, "loft.toml", sb_cfg.unread, 1); }
-    e.registry = lil_auto_install::registry();
+    e.registry = lil_auto_install::registry(looks_only);
     e.open_dispatch = rep.open_calls;
     e.overlays = rep.overlays;
     for ln in active_src.split('\n') {
@@ -943,9 +949,10 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     };
     fault = !ok || s.fault != "";
     fault_msg = s.fault;
-    returns_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
+    asked = !fault && lil_test_leaks::asks(def);
     strict_viol = crt::strict_violations();
-    leaked = if !fault && (leak_check || strict_stores) && returns_void { crt::live_stores() - live_before } else { 0 };
+    leaked = if asked { crt::live_stores() - live_before } else { 0 };
+    left_types = if leaked > 0 { lil_test_leaks::rows_since(b, mark) } else { [] };
     leaked_texts = if leak_check || strict_stores || text_tl_on { crt::live_texts() - texts_before } else { 0 };
     if text_tl_on && leaked_texts > 0 {
       crt::text_tl_summary();
@@ -971,7 +978,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     } else if !fault && strict_viol > 0 {
       passed = false;
       msg = "{strict_viol} store-lifetime violation(s)";
-    } else if !fault && leaked > 0 {
+    } else if leaked > 0 && (leak_check || strict_stores) {
       passed = false;
       msg = "{leaked} store(s) not freed at exit";
     } else if leaked_texts > 0 {
@@ -992,6 +999,9 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       msg = "expected failure but function returned cleanly";
     } else {
       passed = true;
+      if leaked > 0 {
+        rep.left += [lil_test_leaks::Left { test: fn_name, count: leaked, types: left_types }];
+      }
     }
     if passed {
       rep.passed += 1;
@@ -1109,7 +1119,8 @@ pub fn compile_for_cli(
   deny_warnings: boolean,
   placed_out: &per_file::PlacedState,
   open_world: boolean,
-  exit_out: &integer
+  exit_out: &integer,
+  looks_only: boolean = false
 ) -> ir::Bundle? {
   raw_src = file(prog_path).content();
   if raw_src == null {
@@ -1121,7 +1132,7 @@ pub fn compile_for_cli(
   ann = lil_test_ann::parse_annotations(src);
   rep = program_report(prog_path);
   bases: vector<TestBaseSlot> = [];
-  compiled = compile_bundle_with_placed(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed_out, open_world);
+  compiled = compile_bundle_with_placed(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed_out, open_world, looks_only);
   exit_out = told(rep, no_warnings);
   if exit_out == 0 && deny_warnings {
     n = len([for e in rep.found if e.level == diagnostics::DG_WARNING { 1 }]);
@@ -1138,7 +1149,7 @@ pub fn emit_closed_image_from_std(std: ir::Bundle, spec: text, out_store: text, 
   sel = lil_test_ann::parse_selector(spec);
   placed = per_file::empty_placed_state();
   rc = 0;
-  compiled = compile_for_cli(std, sel.path, cli_libs, cli_project, no_warnings, deny_warnings, placed, open_world, rc);
+  compiled = compile_for_cli(std, sel.path, cli_libs, cli_project, no_warnings, deny_warnings, placed, open_world, rc, true);
   if compiled == null {
     return rc;
   }
@@ -1159,7 +1170,7 @@ pub fn emit_closed_image_from_std(std: ir::Bundle, spec: text, out_store: text, 
 pub fn emit_run_image_from_std(std: ir::Bundle, prog_path: text, out_store: text, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean) -> integer {
   placed = per_file::empty_placed_state();
   rc = 0;
-  compiled = compile_for_cli(std, prog_path, cli_libs, cli_project, no_warnings, deny_warnings, placed, false, rc);
+  compiled = compile_for_cli(std, prog_path, cli_libs, cli_project, no_warnings, deny_warnings, placed, false, rc, true);
   if compiled == null {
     return rc;
   }
@@ -1365,7 +1376,7 @@ pub fn run_pure_introspect_from_std(
   ann = lil_test_ann::parse_annotations(src);
   rep = program_report(prog_path);
   bases: vector<TestBaseSlot> = [];
-  compiled = compile_bundle_with_diags(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep);
+  compiled = compile_bundle_with_diags(std, std, prog_path, src, ann, lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warn, deny_warn, bases, rep, true);
   rc = told(rep, no_warn);
   if rc != 0 || compiled == null {
     return if rc != 0 { rc } else { 3 };
@@ -1493,7 +1504,7 @@ pub fn run_sandbox_check(std: ir::Bundle, prog_path: text, cli_libs: vector<text
   rep = program_report(prog_path);
   bases: vector<TestBaseSlot> = [];
   placed = per_file::empty_placed_state();
-  _ = compile_bundle_with_placed(std, std, prog_path, src, lil_test_ann::parse_annotations(src), lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false);
+  _ = compile_bundle_with_placed(std, std, prog_path, src, lil_test_ann::parse_annotations(src), lil_test_ann::parse_selector(prog_path), cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false, true);
   refused = rep.refusals;
   rep.refusals = [];
   rc = told(rep, no_warnings);
@@ -1652,7 +1663,11 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
     if rep.ignored > 0 && rep.passed == 0 && rep.failed == 0 && !rep.diag_done && len(specs) > 1 {
       continue;
     }
+    leaks = if no_warnings { "" } else { lil_test_leaks::line(rep.path, rep.left) };
     print(format_file_report(rep));
+    if leaks != "" {
+      println("  {leaks}");
+    }
     total_pass += rep.passed;
     total_fail += rep.failed;
     if rep.failed > 0 || rep.stop_code != 0 {

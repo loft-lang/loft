@@ -75,11 +75,11 @@ pub fn guard_const_write(e: el::El, vars: el_vars::Vars, at: integer, target: in
     return;
   }
   match e.p.nodes[target] {
-    SName { name: tnm, member: tmm } => {
+    SName { name: tnm, member: tmm, made: tmade } => {
       if tmm != "" {
         return;
       }
-      v = el_vars::var(vars, tnm);
+      v = el_vars::var(vars, tnm, el_vars::node_kind(tmade));
       if v < 0 || (!el_vars::was_defined(vars, v) && !vars.vars[v].argument) {
         return;
       }
@@ -145,7 +145,7 @@ fn syntax_place_root_var(e: el::El, vars: el_vars::Vars, target: integer) -> int
   #ends "each step peels one postfix, member, index, tuple-get, or paren to its child syntax node"
   while cur >= 0 && cur < len(e.p.nodes) {
     match e.p.nodes[cur] {
-      SName { name: nm, member: mm } => return if mm == "" { el_vars::var(vars, nm) } else { -1 },
+      SName { name: nm, member: mm, made: nmade } => return if mm == "" { el_vars::var(vars, nm, el_vars::node_kind(nmade)) } else { -1 },
       SMember { e: re } => if re != null { cur = re!; } else { return -1; },
       SIndex { e: ie } => if ie != null { cur = ie!; } else { return -1; },
       SPostfix { e: pe } => if pe != null { cur = pe!; } else { return -1; },
@@ -195,8 +195,8 @@ fn leaf_field_owner_def(e: el::El, vars: el_vars::Vars, place_host: integer, p_c
   match e.p.nodes[tcur] {
     SMember { e: re } => if re != null {
       match e.p.nodes[re!] {
-        SName { name: rnm, member: rmm } => if rmm == "" {
-          rv = el_vars::var(vars, rnm);
+        SName { name: rnm, member: rmm, made: rmade } => if rmm == "" {
+          rv = el_vars::var(vars, rnm, el_vars::node_kind(rmade));
           if rv >= 0 {
             return el_ex_substitute::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, rv))));
           }

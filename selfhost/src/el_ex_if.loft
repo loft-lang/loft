@@ -80,7 +80,7 @@ pub fn int_arm_union(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
 // Does an expected type say how an arm's own literal is built?  A vector and a keyed collection do, and a
 // type a template builds (`interpolation_target`).
 pub fn reads_arms(e: el::El, expected: ir::TypeT) -> boolean {
-  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_ex_format::interpolation_target(e, expected) >= 0
+  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_types::base(expected) is TyFunction || el_ex_format::interpolation_target(e, expected) >= 0
 }
 
 // An arm whose tail is a literal of records, under an expected plain vector of records: the
@@ -99,6 +99,15 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
       vars.expect = el_types::without_deps(el_types::base(expected));
       return;
     }
+  }
+  // (`@FR-F-Default-Fit`: a function named in an arm stands where the written function type does.)
+  if el_types::base(expected) is TyFunction {
+    ft = if (e.p.nodes[arm] is SBlock) { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    if ft >= 0 && (e.p.nodes[ft] is SName || e.p.nodes[ft] is SIf || e.p.nodes[ft] is SMatch) {
+      vars.expect_node = ft;
+      vars.expect = expected;
+    }
+    return;
   }
   // (Under an expected `vector<T>?` the arm's literal of records keeps its element temp bare.)
   if expected is TyOptional && rec_elem {
@@ -123,6 +132,12 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   }
   // (A bare arm — a `match` arm's `[…]` — is the literal itself.)
   at = if (e.p.nodes[arm] is SVecLit || e.p.nodes[arm] is SComprehension || e.p.nodes[arm] is SIf) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
+  arm_chain = if vec_exp { chain_literal(e, if (e.p.nodes[arm] is SBlock) { at } else { arm }, expected) } else { -1 };
+  if arm_chain >= 0 {
+    vars.expect_node = arm_chain;
+    vars.expect = expected;
+    return;
+  }
   // (A NESTED `if` arm under a keyed or vector expectation takes it too — an `else if` is one —
   // its own arms read against it.)
   if at >= 0 && e.p.nodes[at] is SIf && (keyed_kind(el_types::base(expected)) || vec_exp) {

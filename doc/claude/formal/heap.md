@@ -598,6 +598,8 @@ record its value names: where the literal's own fields are computed ahead of its
                  more entry, `open File handles×N`, (H-Handle)) — a warning ordinarily and an
                  ERROR under `LOFT_STRICT_STORES`, which asks for exactly-once and so has to fail
                  both halves: a store used after its free, and a store never freed at all.
+                 `loft test` asks it of each test: a notice of one line for the file, and a
+                 failed test under `LOFT_LEAK_CHECK`.
   (H-RootExtent) a store whose ROOT record is the one-field collection wrapper
                  `OpDatabase` mints holds NOTHING ELSE: every record in it was
                  claimed for that collection — its elements, and whatever they own.

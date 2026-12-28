@@ -186,7 +186,8 @@ the port while the board starts still gets them.
   `/theme.json` a path built at run time leaves), a path written in a file already packed
   (`theme.json` naming its sheets), or a directory and an extension the program writes as
   constants of their own, which is what `"{dir}/levels/{name}.json"` leaves in the C
-  (`/levels/` and `.json`).  What nothing names stays out.  The app serves the files read-only
+  (`/levels/` and `.json`).  What nothing names stays out, and so does the program's own
+  `loft.toml` or source unless the program names it.  The app serves the files read-only
   under the same relative paths, so `file("assets/x.png")` finds on the device what it found on
   the PC.  `--assets a,b` names them by hand instead: files, directories, `*` inside a name,
   `!` to take a match out again.

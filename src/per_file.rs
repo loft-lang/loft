@@ -115,6 +115,18 @@ fn unit_uses() -> &'static HashMap<String, (String, String)> {
 /// with its group (@PLN249 B18).
 pub const LONE_REFUSED: &str = "a member built alone needs its group:";
 
+/// What the refusal of a `use` that finds no file says after the library's name.
+pub const LIBRARY_NOT_FOUND: &str = "not found —";
+
+/// Whether a job's process stopped at a `use` that found no file.  A file may name a module of
+/// another package that is loaded by the time the program reads the file, and the job reads the
+/// file by itself: only a whole build can say whether the module is there.
+#[must_use]
+pub fn misses_library(why: &str) -> bool {
+    why.lines()
+        .any(|l| l.starts_with("error: Library '") && l.contains(LIBRARY_NOT_FOUND))
+}
+
 /// `LOFT_LONE_MEMBER=1`, set by the per-file build for the process that builds ONE member of a
 /// `use` cycle while the other members keep their headers (@PLN249 B18): a partner whose
 /// header names the member's definitions holds them by a late mark, bound once the member's

@@ -48,6 +48,8 @@ fn test_the_files() {
   _ = file("{d}/target/t.loft").write("long\n");
   _ = file("{d}/c.txt").write("long\n");
   assert(run(["--dry-run", d]) == 0 && file("{d}/a.loft").content() == "x: long\ny\n", "a dry run writes nothing");
+  // A misspelled one is no run (loft#3353).
+  assert(run(["--dryrun", d]) == 1 && run(["--dryrun"]) == 1 && file("{d}/a.loft").content() == "x: long\ny\n", "a word it does not know");
   assert(changes("x: long\ny\n", "x: integer\ny\n").join("|") == "     1: - x: long|     1: + x: integer", changes("x: long\ny\n", "x: integer\ny\n").join("|"));
   assert(run([d]) == 0, "run");
   assert(file("{d}/a.loft").content() == "x: integer\ny\n" && file("{d}/deep/b.loft").content() == "z = 1\n" && file("{d}/c.txt").content() == "long\n", "each file");

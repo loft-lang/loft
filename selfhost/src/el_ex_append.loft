@@ -821,7 +821,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           _ = el_convert::n_store_violation(e, x.tp, in_t, "element {it#index} of this vector literal", e.at);
           x = ex(if e.first_pass { x.code } else { nl_it! }, in_t);
         }
-      } else if x.tp is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(in_t)), el_types::without_deps(el_types::base(x.tp))) {
+      } else if el_types::peel_link(x.tp) is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(in_t)), el_types::without_deps(el_types::base(x.tp))) {
         if !e.first_pass && !(in_t is TyOptional) {
           ew_it = "element {it#index} of this vector literal";
           ecure_it = el_convert::null_cure(e, vars, x.code, ew_it, el_convert::source_type_name(e, el_types::base(x.tp)), false);
@@ -844,8 +844,15 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         _ = el_convert::n_store_violation(e, x.tp, in_t, "element {it#index} of this vector literal", e.at);
       }
     } else if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, in_t, x.tp) && !variant_of(e, el_types::base(in_t), x.tp) {
-      el::refuse(e, "a vector item of another type than the field's: {display_type_name(e, inner)} then {display_type_name(e, x.tp)}");
-      return ex(ir::NdNull, ir::TyVoid);
+      prev_nwhat2 = e.nstore_what;
+      e.nstore_what = "element {it#index} of this vector literal";
+      cx_it2 = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
+      e.nstore_what = prev_nwhat2;
+      if !e.first_pass && el_ir::is_null(cx_it2) {
+        el::refuse(e, "a vector item of another type than the field's: {display_type_name(e, inner)} then {display_type_name(e, x.tp)}");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      x = ex(cx_it2, in_t);
     }
     if !e.first_pass && !el_ex_object::hands_to_call(e, x.code, rec) && el_place_node::contains_place_node(e, x.code, place) {
       if field_snap_src < 0 {
@@ -2072,19 +2079,14 @@ pub fn field_vec_chain_assign(e: el::El, vars: el_vars::Vars, op: text, p: Ex, r
     return null;
   }
   celm = match el_types::base(p.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
-  narrow_celm = (celm is TyFloat) || (celm is TySingle) || match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
   fa_first = if el_ex_place::vec_lit_len(e, cfirst) > 0 { field_append(e, vars, p, cfirst, replaces: true) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
   cparts: vector<Ex> = [];
   for crn in cparts_syn {
-    cp = if narrow_celm && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
+    cp = if !el_types::is_unknown(celm) && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
     if !el_types::is_unknown(cp.tp) && !el_types::is_equal(e, el_types::base(cp.tp), el_types::without_deps(el_types::base(p.tp))) {
       pelm = match el_types::base(cp.tp) { TyVector { inner: pi } => pi, _ => ir::TyVoid };
-      if !e.first_pass && el_types::other_element(e, celm, pelm) {
-        el::diag_error(e, -1, el_types::other_concat(el_convert::source_type_name(e, p.tp), el_convert::source_type_name(e, cp.tp)));
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      if !el_types::same_but_absence(e, celm, pelm) {
-        el::refuse(e, "a concatenation of vectors of different element types");
+      if !e.first_pass && !el_types::list_takes(e, celm, pelm) {
+        el::diag_error(e, -1, el_types::unlike_concat(el_convert::source_type_name(e, p.tp), el_convert::source_type_name(e, cp.tp)));
         return ex(ir::NdNull, ir::TyVoid);
       }
     }

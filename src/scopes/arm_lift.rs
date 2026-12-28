@@ -75,6 +75,37 @@ fn call_arm_holders_off() -> bool {
     *OFF.get_or_init(|| std::env::var("LOFT_NO_CALL_ARM_HOLDERS").is_ok_and(|v| v != "0"))
 }
 
+/// `@FR-L-CapOwn` — a captured binding whose arm holds a copy of a place does not view the container
+/// (loft#3016): with a parameter among its deps the closure's record would borrow the copy, which
+/// the frame releases.  Takes out of `deps` each source of `copied` and each of `left` that no arm of
+/// `node` answers from; read off the arms' own tails, as a `??` tests its hoist whichever arm ran.
+fn drop_unread(node: &Value, copied: &[(u16, u16)], left: &[u16], deps: &mut Vec<u16>) {
+    let mut tails: Vec<&Value> = Vec::new();
+    super::witness::value_tails(node, &mut tails);
+    let gone = |d: u16| left.contains(&d) || copied.iter().any(|&(src, _)| src == d);
+    deps.retain(|d| !gone(*d) || tails.iter().any(|t| t.reads_var(*d)));
+}
+
+/// Does `tail` read a place inside another value: a projection, or a tuple's member?
+fn names_a_member(data: &Data, tail: &Value) -> bool {
+    match tail {
+        Value::TupleGet(..) => true,
+        Value::Call(d, _) => crate::use_analysis::is_projection_op(data, *d),
+        _ => false,
+    }
+}
+
+/// The local the place `tail` reads is in; `None` where it reads no place of one local.
+fn projected_root(data: &Data, tail: &Value) -> Option<u16> {
+    match tail.unspan() {
+        Value::TupleGet(t, _) => Some(*t),
+        Value::Call(d, _) if crate::use_analysis::is_projection_op(data, *d) => {
+            super::scan_set::base_container_var(tail, data)
+        }
+        _ => None,
+    }
+}
+
 impl Scopes<'_> {
     /// `OpReplaceKeyed(<branch>, r, tp)` with per-arm temps lifted out of `<branch>`, or
     /// `None` where the value is not that op, its branch has no qualifying arm, or it was
@@ -595,7 +626,7 @@ impl Scopes<'_> {
                     self.arm_bind_types(last, bound, function, data, out);
                 }
             }
-            Value::CallRef(_, _) | Value::Call(_, _) | Value::Var(_) => {
+            Value::CallRef(..) | Value::Call(..) | Value::Var(_) | Value::TupleGet(..) => {
                 if let Some(ArmBind::Bind(tp)) =
                     self.arm_bind(node, bound, data, function, &mut false)
                 {
@@ -655,10 +686,46 @@ impl Scopes<'_> {
             Value::Insert(ops) => ops
                 .last()
                 .is_some_and(|l| self.arm_tails_need_binding(l, bound, data, function)),
-            Value::CallRef(_, _) | Value::Call(_, _) | Value::Var(_) => self
+            Value::CallRef(..) | Value::Call(..) | Value::Var(_) | Value::TupleGet(..) => self
                 .arm_bind(node, bound, data, function, &mut false)
                 .is_some(),
             _ => false,
+        }
+    }
+
+    /// Each `__lift_N = a` is a whole-value copy the collector never saw when it first ran
+    /// (the lift is built after it), so the drop moves here by the same rule — and PER PATH
+    /// by construction, since these temps are one per arm.  Recording the temps is what lets
+    /// the collector reach the same answer when it meets these copies later, from inside the
+    /// arm.
+    ///
+    /// `@FR-H-Move` / `@FR-H-Drop` (loft#1617) — the lift holds the STRUCTURE on the path
+    /// that copied, so the lift is what releases it and the source is what stops.  The
+    /// copy is a move of a value this frame owns, and the hook belongs to the record the
+    /// new owner holds; stopping the LIFT instead left the hook on the source's record,
+    /// which the binding that views the lift has since written (`x.id = 7` read back as the
+    /// source's old value in the hook).  The count was right either way, which is why only
+    /// a cell that separates the two records sees it.  Per path, because the arm may not
+    /// run: the flag is `false` where it did not, and there the source still owes its
+    /// release.  Off a PARAMETER the copy stops itself, as before — the caller owns that
+    /// record, so neither the lift nor a flag may release it (`@FR-H-Drop`'s closing
+    /// clause).
+    fn move_lifted_drops(&mut self, copied: &[(u16, u16)], function: &mut Function, data: &Data) {
+        for &(src, tmp) in copied {
+            self.arm_lift_temps.insert(tmp);
+            let Some(stopped) = copy_moves_drop_from(function, data, tmp, src, true) else {
+                continue;
+            };
+            // A source that OUTLIVES the loop keeps its release: the lift is per ITERATION, so
+            // running the hook there releases one record once a pass — `(H-Spent)`, the same
+            // reason the per-arm write-out declines such a branch
+            // ([`Self::source_outlives_loop`]).
+            if stopped == src && !self.source_outlives_loop(src, function) {
+                self.per_path_pairs.insert((tmp, src));
+                self.mint_handoff_flag(function, src);
+            } else {
+                self.drop_transferred.insert(tmp);
+            }
         }
     }
 
@@ -682,6 +749,8 @@ impl Scopes<'_> {
         // The temps a CALL arm's answer was bound to: held per path like a copied arm's,
         // so the joined binding borrows them as well (`@FR-O-Buffer`: one owner per store).
         let mut called: Vec<u16> = Vec::new();
+        // The containers whose place an arm copied into its temp: `bound` views none of them.
+        let mut left: Vec<u16> = Vec::new();
         let mut materialised = false;
         // A KEYED binding is not one of them: `OpReplaceKeyed` copies the arm that ran into the
         // binding's own store, so the binding owns that copy and each temp keeps its own free.
@@ -695,44 +764,19 @@ impl Scopes<'_> {
             &mut copied,
             &mut viewed,
             &mut called,
+            &mut left,
             &mut materialised,
         );
+        // Nor does it borrow a `??` temp an arm hands back (`f(a) ?? r(2)`, `r` a function value):
+        // named as borrowed, the binding's own copy was released by nothing
+        // (`LOFT_NO_KEYED_JOIN_OWNS=1` names it).
         if keyed {
             called.clear();
-        }
-        // Each `__lift_N = a` is a whole-value copy the collector never saw when it first ran
-        // (the lift is built after it), so the drop moves here by the same rule — and PER PATH
-        // by construction, since these temps are one per arm.  Recording the temps is what lets
-        // the collector reach the same answer when it meets these copies later, from inside the
-        // arm.
-        //
-        // `@FR-H-Move` / `@FR-H-Drop` (loft#1617) — the lift holds the STRUCTURE on the path
-        // that copied, so the lift is what releases it and the source is what stops.  The
-        // copy is a move of a value this frame owns, and the hook belongs to the record the
-        // new owner holds; stopping the LIFT instead left the hook on the source's record,
-        // which the binding that views the lift has since written (`x.id = 7` read back as the
-        // source's old value in the hook).  The count was right either way, which is why only
-        // a cell that separates the two records sees it.  Per path, because the arm may not
-        // run: the flag is `false` where it did not, and there the source still owes its
-        // release.  Off a PARAMETER the copy stops itself, as before — the caller owns that
-        // record, so neither the lift nor a flag may release it (`@FR-H-Drop`'s closing
-        // clause).
-        for &(src, tmp) in &copied {
-            self.arm_lift_temps.insert(tmp);
-            let Some(stopped) = copy_moves_drop_from(function, data, tmp, src, true) else {
-                continue;
-            };
-            // A source that OUTLIVES the loop keeps its release: the lift is per ITERATION, so
-            // running the hook there releases one record once a pass — `(H-Spent)`, the same
-            // reason the per-arm write-out declines such a branch
-            // ([`Self::source_outlives_loop`]).
-            if stopped == src && !self.source_outlives_loop(src, function) {
-                self.per_path_pairs.insert((tmp, src));
-                self.mint_handoff_flag(function, src);
-            } else {
-                self.drop_transferred.insert(tmp);
+            if !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_JOIN_OWNS").is_some()) {
+                viewed.clear();
             }
         }
+        self.move_lifted_drops(&copied, function, data);
         if bound == u16::MAX || (copied.is_empty() && viewed.is_empty() && called.is_empty()) {
             return materialised;
         }
@@ -819,6 +863,9 @@ impl Scopes<'_> {
                 deps.retain(|&d| d != src);
             }
         }
+        if function.is_captured(bound) {
+            drop_unread(node, &copied, &left, &mut deps);
+        }
         for tmp in copied
             .iter()
             .map(|&(_, tmp)| tmp)
@@ -827,6 +874,12 @@ impl Scopes<'_> {
             if !deps.contains(&tmp) {
                 deps.push(tmp);
             }
+        }
+        // `@FR-H-Move` — a temp whose store the bind takes is reset behind it: the binding borrows
+        // none of those, and releases what it took.
+        if !crate::keys::moved_arm_store_off() {
+            let moved = super::scan_set::moved_join_holders(node, function);
+            deps.retain(|d| !moved.contains(d));
         }
         function.depend_on_all(bound, &deps);
         materialised
@@ -1057,6 +1110,7 @@ impl Scopes<'_> {
         copied: &mut Vec<(u16, u16)>,
         viewed: &mut Vec<u16>,
         called: &mut Vec<u16>,
+        left: &mut Vec<u16>,
         materialised: &mut bool,
     ) {
         match node {
@@ -1070,6 +1124,7 @@ impl Scopes<'_> {
                     copied,
                     viewed,
                     called,
+                    left,
                     materialised,
                 );
             }
@@ -1083,6 +1138,7 @@ impl Scopes<'_> {
                     copied,
                     viewed,
                     called,
+                    left,
                     materialised,
                 );
                 self.lift_arm_tails_into(
@@ -1094,6 +1150,7 @@ impl Scopes<'_> {
                     copied,
                     viewed,
                     called,
+                    left,
                     materialised,
                 );
             }
@@ -1108,6 +1165,7 @@ impl Scopes<'_> {
                         copied,
                         viewed,
                         called,
+                        left,
                         materialised,
                     );
                 }
@@ -1123,23 +1181,27 @@ impl Scopes<'_> {
                         copied,
                         viewed,
                         called,
+                        left,
                         materialised,
                     );
                 }
             }
-            Value::CallRef(_, _) | Value::Call(_, _) | Value::Var(_) => {
+            Value::CallRef(..) | Value::Call(..) | Value::Var(_) | Value::TupleGet(..) => {
                 let src = if let Value::Var(x) = node {
                     Some(*x)
                 } else {
                     None
                 };
+                let place = projected_root(data, node);
+                let answer = self.arm_bind(node, bound, data, function, materialised);
                 if let Some(x) = src
                     && is_discharge_hoist(function, x)
                     && crate::data::is_dbref(function.tp(x).base())
+                    && (answer.is_none() || !function.is_captured(bound))
                 {
                     viewed.push(x);
                 }
-                match self.arm_bind(node, bound, data, function, materialised) {
+                match answer {
                     Some(ArmBind::Bind(tp)) => {
                         let tmp = if let Some(t) = self.take_pre_lift(bound, &tp, function) {
                             self.attach_pending_join_witness(t);
@@ -1155,6 +1217,9 @@ impl Scopes<'_> {
                             copied.push((src, tmp));
                         } else if !call_arm_holders_off() {
                             called.push(tmp);
+                            if let Some(root) = place {
+                                left.push(root);
+                            }
                         }
                     }
                     Some(ArmBind::CopyVector { tp, elem }) => {
@@ -1297,10 +1362,11 @@ impl Scopes<'_> {
             // container is NEVER disturbed must keep aliasing — that is what `(B-View)` is for,
             // and copying it would lose a write that lands today.  Only the ARM is rewritten;
             // an arm that mints keeps its own store and the join reconciles them as before.
-            Value::Call(d, _)
-                if crate::use_analysis::is_projection_op(data, *d)
-                    && bound != u16::MAX
-                    && self.views_to_materialise.contains_key(&bound) =>
+            // A tuple's member is such a place too: the tuple releases it (loft#3074).
+            Value::Call(..) | Value::TupleGet(..)
+                if bound != u16::MAX
+                    && self.views_to_materialise.contains_key(&bound)
+                    && names_a_member(data, tail.unspan()) =>
             {
                 *materialised = true;
                 let (base, opt) = function.tp(bound).peel_optional();

@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F89 — Test runner (`#test`, loft --tests)
+//
+// What the tests of one file left behind when they returned (`@FR-H-FreeAll`: every store is
+// freed exactly once by exit).
+//
+// A store left over is a defect in loft: no loft program frees one.  The runner tells it in one
+// line for the file and still counts the tests as passed, since whoever runs them cannot cure
+// it.  Under `LOFT_LEAK_CHECK=1` each such test fails.
+
+use ir;
+use crt;
+
+// The stores one test left: how many, and the `Type×N` rows that name them.
+pub struct Left {
+  pub test: text,
+  pub count: integer,
+  pub types: vector<text>,
+}
+
+struct Row { known: integer, count: integer }
+
+// Whether a test that answers `returned` is asked what it left.  One that answers a record, a
+// collection or a text hands its caller a value to release, and the runner is no caller: what is
+// left then is the runner's.
+pub fn asks(def: const ir::Definition) -> boolean {
+  t = def.returned[0] ?? ir::TyVoid;
+  match t {
+    TyVoid | TyBoolean | TyFloat | TySingle | TyCharacter => true,
+    TyInteger { spec: _ } => true,
+    TyOptional { inner } => inner is TyInteger || inner is TyBoolean || inner is TyFloat || inner is TySingle || inner is TyCharacter,
+    _ => false,
+  }
+}
+
+// The live stores made after `mark`, as rows of one type each: the most first, then by type.
+pub fn rows_since(b: const ir::Bundle, mark: integer) -> vector<text> {
+  rows: vector<Row> = [];
+  for nr in 0..crt::nstores() {
+    if !crt::store_live(nr) || crt::store_serial(nr) <= mark {
+      continue;
+    }
+    k = crt::store_known(nr);
+    seen = false;
+    for r in rows {
+      if r.known == k {
+        r.count += 1;
+        seen = true;
+      }
+    }
+    if !seen {
+      rows += [Row { known: k, count: 1 }];
+    }
+  }
+  most_first: sorted<Row[-count, known]> = [];
+  for r in rows {
+    most_first += [Row { known: r.known, count: r.count }];
+  }
+  out: vector<text> = [];
+  for r in most_first {
+    t = b.types[r.known];
+    if t == null || t.name.starts_with("__") {
+      continue;
+    }
+    out += ["{t.name.replace("main_vector<", "vector<")}×{r.count}"];
+  }
+  out
+}
+
+// The one line `path` gets, or nothing when its tests left nothing.
+pub fn line(path: text, left: const vector<Left>) -> text {
+  if len(left) == 0 {
+    return "";
+  }
+  count = 0;
+  types: vector<text> = [];
+  for l in left {
+    count += l.count;
+    for t in l.types {
+      if !types.contains(t) {
+        types += [t];
+      }
+    }
+  }
+  first = left[0]!.test;
+  others = len(left) - 1;
+  who = if others == 0 {
+    first
+  } else {
+    "{first} and {others} more test{if others == 1 { "" } else { "s" }}"
+  };
+  shown = if len(types) == 0 {
+    ""
+  } else {
+    " ({types[..3].join(", ")}{if len(types) > 3 { ", …" } else { "" }})"
+  };
+  "Notice: {path}: loft did not free {count} store{if count == 1 { "" } else { "s" }} made by {who}{shown}. This is a defect in loft, not in your program; please report it: https://github.com/loft-lang/loft/issues"
+}

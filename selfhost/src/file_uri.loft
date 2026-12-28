@@ -1,0 +1,48 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — the name an editor has for a file, `file:///home/x/a.loft`, from its path and back.
+
+pub fn path_of(uri: text) -> text {
+  if !uri.starts_with("file://") { return uri; }
+  p = unescaped(uri[7..uri.size()]);
+  // `/C:/…`: a drive stands behind the slash.
+  if p.size() > 2 && p.byte_at(0) == 47 && p.byte_at(2) == 58 { p[1..p.size()] } else { p }
+}
+
+fn hex(b: integer) -> integer {
+  if b >= 48 && b <= 57 { return b - 48; }
+  low = b | 32;
+  if low >= 97 && low <= 102 { low - 87 } else { -1 }
+}
+
+// `%20` as the byte it stands for.
+fn unescaped(t: text) -> text {
+  if !t.contains("%") { return t; }
+  bytes: vector<u8> = [];
+  i = 0;
+  #decreases t.size() - i
+  while i < t.size() {
+    b = t.byte_at(i);
+    n = if b == 37 && i + 2 < t.size() { hex(t.byte_at(i + 1)) * 16 + hex(t.byte_at(i + 2)) } else { -1 };
+    if b == 37 && i + 2 < t.size() && hex(t.byte_at(i + 1)) >= 0 && hex(t.byte_at(i + 2)) >= 0 {
+      bytes += [(n & 255) as u8];
+      i += 3;
+    } else {
+      bytes += [(b & 255) as u8];
+      i += 1;
+    }
+  }
+  text_from_bytes(bytes)
+}
+
+pub fn uri_of(path: text) -> text {
+  out = if path.starts_with("/") { "file://" } else { "file:///" };
+  for i in 0..path.size() {
+    b = path.byte_at(i);
+    plain = b == 47 || b == 58 || b == 45 || b == 46 || b == 95 || b == 126 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+    out += if plain { "{path[i..i + 1]}" } else { "%{b:02X}" };
+  }
+  out
+}

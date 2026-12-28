@@ -40,6 +40,9 @@ pub enum Parsed {
     /// through deserialize.  A number with a fraction or exponent, or one that
     /// overflows `i64`, stays [`Number`](Self::Number).
     Int(i64),
+    /// A number whose double, written again, is another number (`@FR-N-Json`): the double
+    /// and the document's own spelling of it.
+    Digits(f64, String),
     Str(String),
     Ident(String),
     Array(Vec<Parsed>),
@@ -65,7 +68,26 @@ impl Parsed {
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Parsed::Int(n) => Some(*n),
-            Parsed::Number(n) => Some(*n as i64),
+            Parsed::Number(n) | Parsed::Digits(n, _) => Some(*n as i64),
+            _ => None,
+        }
+    }
+
+    /// The whole number a leaf gives a field of a whole-number type (`@FR-N-Json`): a
+    /// [`Number`](Self::Number) counts as the whole number it is within 0.000001 of, since
+    /// a writer that computes in floats spells 29 as `28.999999999999996`.  `None` for a
+    /// fraction, for one outside `integer`, whose least code is null, and for a leaf
+    /// that is no number.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    pub fn as_whole(&self) -> Option<i64> {
+        match self {
+            Parsed::Int(n) => (*n != i64::MIN).then_some(*n),
+            Parsed::Number(x) | Parsed::Digits(x, _) => {
+                let whole = x.round();
+                ((x - whole).abs() <= 0.000_001 && whole.abs() < -(i64::MIN as f64))
+                    .then_some(whole as i64)
+            }
             _ => None,
         }
     }
@@ -76,7 +98,7 @@ impl Parsed {
     #[allow(clippy::cast_precision_loss)]
     pub fn as_f64(&self) -> Option<f64> {
         match self {
-            Parsed::Number(n) => Some(*n),
+            Parsed::Number(n) | Parsed::Digits(n, _) => Some(*n),
             Parsed::Int(n) => Some(*n as f64),
             _ => None,
         }
@@ -641,6 +663,9 @@ impl<'a> JParser<'a> {
         let n: f64 = slice
             .parse()
             .map_err(|_| (format!("invalid number `{slice}`"), start))?;
+        if says_more(slice, n) {
+            return Ok((Parsed::Digits(n, slice.to_string()), i));
+        }
         Ok((Parsed::Number(n), i))
     }
 
@@ -895,11 +920,89 @@ fn parse_lexer(input: &str, dialect: Dialect) -> Result<Parsed, ParseError> {
 #[must_use]
 pub fn to_json_string(value: &Parsed) -> String {
     let mut out = String::new();
-    write_json(&mut out, value);
+    write_json(&mut out, value, false);
     out
 }
 
-fn write_json(out: &mut String, value: &Parsed) {
+/// A decimal number's text as what it is worth: its sign, its digits from the first that is no
+/// zero to the last such one, and the power of ten of the first.  Zero has no digits.
+fn decimal(text: &str) -> (bool, String, i64) {
+    let (neg, rest) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let (mantissa, exponent) = rest.split_once(['e', 'E']).unwrap_or((rest, "0"));
+    let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{part}");
+    let first = digits.len() - digits.trim_start_matches('0').len();
+    // An exponent `i64` does not hold is only ever compared with that of a finite double.
+    let far = if exponent.starts_with('-') {
+        -1_000_000_000_000
+    } else {
+        1_000_000_000_000
+    };
+    let exponent = exponent
+        .parse::<i64>()
+        .unwrap_or(far)
+        .clamp(-far.abs(), far.abs());
+    (
+        neg,
+        digits.trim_matches('0').to_string(),
+        whole.len() as i64 - 1 - first as i64 + exponent,
+    )
+}
+
+/// `@FR-N-Json`: does the document's own spelling say more than the double `n` read from it does,
+/// once that is written?
+fn says_more(text: &str, n: f64) -> bool {
+    if !n.is_finite() {
+        return true;
+    }
+    let (read, written) = (decimal(text), decimal(&n.to_string()));
+    if read.1.is_empty() || written.1.is_empty() {
+        return read.1 != written.1;
+    }
+    read != written
+}
+
+/// The digits `text` keeps for the number `n`: is it a JSON number that reads as `n`?  A text a
+/// program left there when it gave the number another value is not.
+#[must_use]
+#[allow(clippy::float_cmp)]
+pub fn digits_of(text: &str, n: f64) -> bool {
+    matches!(
+        parse(text),
+        Ok(v @ (Parsed::Number(_) | Parsed::Digits(..) | Parsed::Int(_))) if v.as_f64() == Some(n)
+    ) && !text.contains(|c: char| c.is_whitespace())
+}
+
+/// The whole part of the number `text` spells, digit for digit; `None` where no `integer` holds it.
+#[must_use]
+pub fn whole_of(text: &str) -> Option<i64> {
+    let (neg, digits, exp) = decimal(text);
+    if digits.is_empty() || exp < 0 {
+        return Some(0);
+    }
+    if exp > 18 {
+        return None;
+    }
+    let places = exp as usize + 1;
+    let mut whole: String = digits.chars().take(places).collect();
+    whole.extend(std::iter::repeat_n('0', places - whole.len()));
+    let whole = whole.parse::<i64>().ok()?;
+    Some(if neg { -whole } else { whole })
+}
+
+/// `value` as a text that reads back as the same tree: a [`Parsed::Number`] with a whole value
+/// keeps its fraction (`3.0`), where [`to_json_string`] writes the integer it equals.
+#[must_use]
+pub fn to_exact_json(value: &Parsed) -> String {
+    let mut out = String::new();
+    write_json(&mut out, value, true);
+    out
+}
+
+fn write_json(out: &mut String, value: &Parsed, exact: bool) {
     use std::fmt::Write as _;
     match value {
         Parsed::Null => out.push_str("null"),
@@ -907,6 +1010,16 @@ fn write_json(out: &mut String, value: &Parsed) {
         Parsed::Int(n) => {
             let _ = write!(out, "{n}");
         }
+        Parsed::Digits(_, digits) => out.push_str(digits),
+        Parsed::Number(n) if exact && n.is_finite() => {
+            // Without an exponent, as loft writes a float and as the C reader's twin does.
+            let from = out.len();
+            let _ = write!(out, "{n}");
+            if !out[from..].contains('.') {
+                out.push_str(".0");
+            }
+        }
+        Parsed::Number(_) if exact => out.push_str("null"),
         Parsed::Number(n) => {
             // Whole, in-range values render without a trailing `.0` so a round
             // trip through `parse` reproduces the same text.  2^53 is the
@@ -924,7 +1037,7 @@ fn write_json(out: &mut String, value: &Parsed) {
                 if idx > 0 {
                     out.push(',');
                 }
-                write_json(out, item);
+                write_json(out, item, exact);
             }
             out.push(']');
         }
@@ -936,11 +1049,11 @@ fn write_json(out: &mut String, value: &Parsed) {
                 }
                 write_json_string(out, key);
                 out.push(':');
-                write_json(out, val);
+                write_json(out, val, exact);
             }
             out.push('}');
         }
-        Parsed::Constructor(_tag, _offset, body) => write_json(out, body),
+        Parsed::Constructor(_tag, _offset, body) => write_json(out, body, exact),
     }
 }
 
@@ -1144,7 +1257,7 @@ mod tests {
             Parsed::Int(i64::MIN)
         ));
         assert!(
-            matches!(parse("9223372036854775808").unwrap(), Parsed::Number(v) if v.to_bits() == 2f64.powi(63).to_bits())
+            matches!(parse("9223372036854775808").unwrap(), Parsed::Digits(v, _) if v.to_bits() == 2f64.powi(63).to_bits())
         );
         let Parsed::Array(items) = parse("[12 ,-3\t, 0]").unwrap() else {
             panic!("expected array");
