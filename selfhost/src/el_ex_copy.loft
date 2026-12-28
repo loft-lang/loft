@@ -277,7 +277,7 @@ pub fn copy_needs_test(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 // The value a block (or an inserted group) ends in, through its nesting.
-fn arm_tail(n: ir::Node) -> ir::Node {
+pub fn arm_tail(n: ir::Node) -> ir::Node {
   match el_ir::unspan(n) {
     NdBlock { block } => if len(block[0].operators) > 0 { arm_tail(el_ir::last(block[0].operators)) } else { n },
     NdInsert { items } => if len(items) > 0 { arm_tail(items[-1]!) } else { n },
