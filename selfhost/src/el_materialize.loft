@@ -112,7 +112,7 @@ pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
     el_vars::set_defined(vars, vr);
     vcopy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: vr }, b, kt]), b], owned, "materialized_view_return");
     vtested = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: vr }]), el::cl(e, "OpNullRefSentinel", []), vcopy);
-    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(vr, tail), vtested], owned, "return_source"));
+    bl.operators[-1] = el_ir::v_block([el_ir::v_set(vr, tail), vtested], owned, "return_source");
   } else {
     bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
   }

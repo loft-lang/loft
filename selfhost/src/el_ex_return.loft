@@ -2317,7 +2317,9 @@ pub fn unsettled_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
   if answer == null {
     return null;
   }
-  bl.operators[-1] = el_ir::respan(last, answer!);
+  // (The copy replaces the tail, its source position too: the scope pass splits a bare block where
+  // it stands, `insert_free`.)
+  bl.operators[-1] = if e.first_pass { el_ir::respan(last, answer!) } else { answer! };
   ir::NdBlock { block: [bl] }
 }
 
