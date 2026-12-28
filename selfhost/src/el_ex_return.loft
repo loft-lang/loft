@@ -676,7 +676,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             rrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             rdef = el::def(e, e.context);
             // (A lambda's buffer is made late and never renamed: every literal is copied into it.)
-            in_lambda = rdef.name.starts_with("n___lambda");
+            // (…where an earlier exit named the buffer, or this is no last statement: the last one is
+            // the body's tail, copied in by `lambda_vector_copy`.)
+            in_lambda = rdef.name.starts_with("n___lambda") && (len(el_types::deps(rdef.returned[0] ?? result)) > 0 || !el_ex_deliver::returned_last(e, vars, x!));
             if rbuf >= 0 && rrow >= 0 && (el_vars::label(vars, rbuf) != "__retbuf" || len(vars.start_ret_deps) > 0 || in_lambda) {
               if built_return_first() {
                 return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, rbuf, rrow) }, ir::TyNever);

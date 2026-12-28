@@ -994,6 +994,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       lam_done = true;
     }
   }
+  if lambda && !tmpl_lam && !lam_done && !e.first_pass && rb >= 0 && el_types::base(result) is TyVector {
+    exits = el_ex_deliver::lambda_exits(e, vars, code, rb, result);
+    code = exits.code;
+    lam_done = exits.done;
+  }
   if lambda && !tmpl_lam && !lam_done && !e.first_pass && rb >= 0 && el_types::base(result) is TyVector && !(result is TyOptional) {
     chained = el_ex_deliver::lambda_call_chain(e, vars, code, rb, result);
     code = if chained != null { chained! } else { el_ex_deliver::lambda_vector_copy(e, vars, code, rb, result) };

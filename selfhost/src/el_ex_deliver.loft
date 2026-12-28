@@ -1994,6 +1994,111 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
 // A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
 // first and answering it; the result borrows the buffer.  Any other tail is left as it is.
 #long "inherited"
+// Is `x` what the last statement of this body returns (`return [7, 8];` at a lambda's end)?  Such a
+// `return` is the body's tail, not an earlier exit.
+pub fn returned_last(e: el::El, vars: el_vars::Vars, x: integer) -> boolean {
+  ls = last_stmt_syntax(e, vars.body);
+  ls >= 0 && match e.p.nodes[ls] { SReturn { e: le } => le != null && le! == x, _ => false }
+}
+
+// The exits of a lambda answering a vector, on the second pass, where its buffer `rb` exists
+// (`ref_return` at the body's tail, `@FR-F-Ret`).  Every earlier `return` of a local copies it into
+// the buffer (`mid_deliver`).  A last statement `return e` is the tail `e`: a literal is left for
+// `lambda_vector_copy`; a local that lives in a store of its own is delivered here:
+//   - an earlier exit answered through the buffer: copied in, its store freed (`vector_arms_into`);
+//   - it lives in the buffer `__ref_N` a call filled: that buffer is `rb` itself;
+//   - it lives in a literal's `__vdb_N`: copied in, an absent one staying absent.
+// `done` says the tail is delivered.
+pub struct LambdaExits { code: ir::Node, done: boolean }
+
+pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> LambdaExits {
+  as_is = LambdaExits { code: code, done: false };
+  bl = match code { NdBlock { block } => block[0], _ => return as_is };
+  ba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb));
+  row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  if len(bl.operators) == 0 || ba < 0 || row < 0 {
+    return as_is;
+  }
+  ret = el::def(e, e.context).returned[0] ?? result;
+  published = el_types::deps(ret).contains(ba);
+  for op in bl.operators {
+    if op#index < len(bl.operators) - 1 {
+      bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+    }
+  }
+  tail = el_ir::unspan(bl.operators[-1]);
+  match tail {
+    NdReturn { inner: ri } => {
+      is_lit = match el_ir::unspan(ri) { NdBlock { block: rlb } => literal_backing_store(rlb[0]) >= 0, _ => false };
+      if is_lit || el_ir::unspan(ri) is NdVar {
+        tail = el_ir::unspan(ri);
+        if is_lit {
+          if published {
+            // (Copied in and its store freed, as an earlier exit's literal is.)
+            bl.operators[-1] = mid_deliver(e, vars, bl.operators[-1]!, rb, row);
+            return LambdaExits { code: cleared_on_entry(e, bl, rb, result), done: true };
+          }
+          bl.operators[-1] = ri;
+          return LambdaExits { code: ir::NdBlock { block: [bl] }, done: false };
+        }
+      }
+    },
+    // (A literal already copied in where it was returned, `[clear, append, return rb]`.)
+    NdInsert { items: li } => {
+      lx = last_stmt_syntax(e, vars.body);
+      if published && len(li) > 0 && el_ir::unspan(li[-1]!) is NdReturn && lx >= 0 && match e.p.nodes[lx] { SReturn { e: le } => le != null && e.p.nodes[le!] is SVecLit, _ => false } {
+        return LambdaExits { code: cleared_on_entry(e, bl, rb, result), done: true };
+      }
+    },
+    _ => {}
+  }
+  v = match tail { NdVar { n } => n, _ => -1 };
+  whole = LambdaExits { code: ir::NdBlock { block: [bl] }, done: false };
+  if v < 0 || v == rb || vars.vars[v]!.argument || !(el_types::base(el_vars::tp(vars, v)) is TyVector) {
+    return whole;
+  }
+  ds = el_types::deps(el_vars::tp(vars, v));
+  own = if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(vars.vars) && !vars.vars[ds[0]!]!.argument { ds[0]! } else { -1 };
+  by_call = own >= 0 && starts_with(el_vars::label(vars, own), "__ref_");
+  if own < 0 || !(by_call || starts_with(el_vars::label(vars, own), "__vdb_")) {
+    return whole;
+  }
+  b = ir::NdVar { n: rb };
+  opt = result is TyOptional;
+  consumed: vector<integer> = [];
+  if published {
+    bl.operators[-1] = opt_arms_into(e, vars, tail, rb, row, consumed);
+  } else {
+    el_trace::retpromo(e, vars, own, "Bind");
+    if by_call {
+      bl.operators = [for rop in bl.operators { rename_var(rop, own, rb) }];
+      el_vars::unregister_work_ref(vars, own);
+      if !opt {
+        bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [b, tail, ir::NdInt { n: row }]), b] };
+      }
+    } else if opt {
+      gone = ir::NdInsert { items: el_ex_base::copy_view_into(e, b, el::cl(e, "OpNullRefSentinel", []), row) + [b] };
+      bl.operators[-1] = el_ir::v_if(el::cl(e, "OpVectorIsNull", [tail]), gone, vector_arms_into(e, vars, tail, rb, row, consumed));
+    } else {
+      cown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+      bl.operators[-1] = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, tail, ir::NdInt { n: row }]), b], cown, "one_buffer_vec_copy");
+    }
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
+  }
+  bl.result = [if opt { ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) } } else { el_types::without_deps(el_types::base(result)) }];
+  LambdaExits { code: if published { ir::NdBlock { block: [bl] } } else { cleared_on_entry(e, bl, rb, result) }, done: true }
+}
+
+// The body `bl`, emptying the buffer `rb` first: a caller's loop hands the same buffer every time
+// round.  Not under a `vector<T>?` result, whose every exit clears the buffer itself.
+fn cleared_on_entry(e: el::El, bl: ir::Block, rb: integer, result: ir::TypeT) -> ir::Node {
+  out = bl;
+  if !(result is TyOptional) {
+    out.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), out.operators[0]] };
+  }
+  ir::NdBlock { block: [out] }
+}
+
 pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
   bl = match code { NdBlock { block } => block[0], _ => return code };
   if len(bl.operators) == 0 {
@@ -4178,7 +4283,10 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
     },
     NdVar { n: gv } => {
       gcap = len([for lc in e.captures if lc.name == el_vars::name_of(vars, gv) { 1 }]) > 0 || var_bound_from_capture_p1(e, vars, bl.operators, gv);
-      if (result is TyOptional) || !(el_types::base(result) is TyVector) || vars.vars[gv].argument || !(el_types::unrewritten(el_vars::tp(vars, gv)) is TyVector) || gcap || bound_to_branch(code, gv) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, gv)) {
+      // (Asked of the LOCAL, not of the result: a local typed `vector<T>?` waits for the reserved
+      // buffer, `AwaitReservedBuffer`; a dense one under a nullable result grows.  One appended to
+      // in two places is `SkipReassigned`.)
+      if !(el_types::base(result) is TyVector) || vars.vars[gv].argument || !(el_types::unrewritten(el_vars::tp(vars, gv)) is TyVector) || starts_with(el_vars::label(vars, gv), "__ncc_") || el_ex_copy::child_allocs(e, vars, code, gv) >= 2 || gcap || bound_to_branch(code, gv) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, gv)) {
         return;
       }
       for gd in el_types::deps(el_vars::tp(vars, gv)) {
