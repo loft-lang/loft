@@ -457,6 +457,9 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
   if b is TyFunction {
     return el::cl(e, "OpConvBoolFromInt", [subject]);
   }
+  if el_convert::plain_enum(b) {
+    return el::cl(e, "OpConvBoolFromEnum", [subject]);
+  }
   el_convert::convert_admitting(e, vars, subject, b, ir::TyBoolean)
 }
 

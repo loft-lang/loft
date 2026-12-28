@@ -1,0 +1,233 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I76 — the profiler of the interpreter (`lil_profile.loft`; the Rust's `profiler.rs`): where the time
+// goes, which paths allocate, where the heap was at its peak and which operators ran.
+//
+// CHANNEL: the loft beside this program, run over programs whose work is where it can only be in one place.
+// Read is what it says on standard error; shares are held to an order, never to a figure.
+use process;
+use lil_sampling;
+
+fn shell() -> boolean {
+  c: process::Command = "bash --version";
+  c.run().ok
+}
+
+fn here(name: text) -> text {
+  dir = "{temp_dir() ?? "."}/loft_profile_test_{ticks()}_{name}";
+  assert(mkdir_all(dir).ok(), dir);
+  dir
+}
+
+fn away(dir: text) {
+  c: process::Command = "rm {process::flag("-rf")} {process::path(dir)}";
+  assert(c.run().ok, dir);
+}
+
+fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
+
+// The loft run in `dir` with the switches `env` and the arguments `args`.
+fn loft_in(dir: text, env: text, args: text) -> text {
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, "{program_directory()}/loft"])}";
+  r = c.run(timeout: 280000);
+  "{r.stdout}{r.stderr}"
+}
+
+fn told(name: text, program: text, env: text) -> text {
+  dir = here(name);
+  put("{dir}/p.loft", program);
+  out = loft_in(dir, env, "--interpret p.loft");
+  away(dir);
+  out
+}
+
+fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in: {whole}"); }
+
+fn lacks(whole: text, part: text) { assert(!whole.contains(part), "`{part}` is in: {whole}"); }
+
+// The rows under the title that starts with `title`, up to the next title.
+fn rows(out: text, title: text) -> vector<text> {
+  found: vector<text> = [];
+  inside = false;
+  for l in out.split('\n') {
+    if l.starts_with("──") || l.starts_with("══") {
+      inside = l.starts_with(title);
+    } else if inside {
+      found += [l];
+    }
+  }
+  found
+}
+
+// The share in the row that ends with `name`; 0 for none.
+fn share(rs: vector<text>, name: text) -> float {
+  for r in rs {
+    if r.ends_with(" {name}") {
+      return r.trim().split(' ')[0]! as float ?? 0.0;
+    }
+  }
+  0.0
+}
+
+const TWO = "fn hot(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn cold(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn main() {{\n  println(\"result: {{hot(600000) + cold(6000)}}\");\n}}\n";
+
+fn test_the_hot_function_and_its_line() {
+  if !shell() { return; }
+  out = told("hot", TWO, "LOFT_PROFILE=1");
+  has(out, "result: 1817992");
+  has(out, "loft CPU profile — ");
+  by_fn = rows(out, "── by function");
+  has(by_fn[0] ?? "", " hot");
+  assert(share(by_fn, "hot") > 50.0, out);
+  line = rows(out, "── by line")[0] ?? "";
+  has(line, "p.loft:3");
+  has(line, " hot");
+  // Off, it says nothing.
+  quiet = told("quiet", TWO, "");
+  has(quiet, "result: 1817992");
+  lacks(quiet, "profile");
+}
+
+fn test_a_long_operation_is_its_own_lines() {
+  if !shell() { return; }
+  out = told("long", "fn sorter(v: vector<integer>) {{\n  sort(v);\n}}\nfn after(n: integer) -> integer {{\n  t = 0;\n  for i in 0..n {{ t += i % 3; }}\n  t\n}}\nfn main() {{\n  v = [for i in 0..400000 {{ (i * 7919) % 1000003 }}];\n  sorter(v);\n  println(\"{{after(2000)}} {{v[0]}}\");\n}}\n", "LOFT_PROFILE=1");
+  by_fn = rows(out, "── by function");
+  assert(share(by_fn, "sorter") > share(by_fn, "after"), out);
+  assert(len([for l in rows(out, "── by line") if l.contains("p.loft:2") && l.ends_with(" sorter") { l }]) == 1, out);
+  has(out, " timed to ");
+}
+
+fn test_a_recursion_is_seen_in_the_path() {
+  if !shell() { return; }
+  out = told("path", "fn fib(n: integer) -> integer {{\n  if n <= 1 {{ n }} else {{ fib(n - 1) + fib(n - 2) }}\n}}\nfn main() {{ println(\"result: {{fib(20)}}\"); }}\n", "LOFT_PROFILE=1");
+  has(out, "result: 6765");
+  has(rows(out, "── hottest paths")[0] ?? "", "… → fib → fib");
+}
+
+// After a frame the program goes on, and is measured on.
+fn test_a_program_of_frames() {
+  if !shell() { return; }
+  out = told("frames", "fn work(n: integer) -> integer {{\n  t = 0;\n  for i in 0..n {{ t += i % 7; }}\n  t\n}}\nfn main() {{\n  total = 0;\n  for _f in 0..30 {{\n    total += work(20000);\n    yield_frame();\n  }}\n  println(\"{{total}}\");\n}}\n", "LOFT_PROFILE=1");
+  has(out, "1799910");
+  n = (out.split_text("loft CPU profile — ")[1] ?? "").split(' ')[0]! as integer ?? 0;
+  assert(n > 1000, "{n} samples, which is the first frame alone: {out}");
+  has(rows(out, "── by function")[0] ?? "", " work");
+}
+
+// The intervals have the mean asked for, and do not keep step with a program that repeats itself.
+fn test_the_sampling_interval() {
+  seed = lil_sampling::SEED;
+  total = 0;
+  for _ in 0..20000 {
+    seed = lil_sampling::next_seed(seed);
+    total += lil_sampling::interval(seed, 1024);
+  }
+  assert(total > 20000 * 1000 && total < 20000 * 1050, "{total / 20000}");
+  seed = lil_sampling::SEED;
+  often = 0;
+  seldom = 0;
+  next = 0;
+  #decreases 200000 - next
+  while next < 200000 {
+    seed = lil_sampling::next_seed(seed);
+    next += lil_sampling::interval(seed, 16);
+    if next / 2 % 10 == 0 { seldom += 1; } else { often += 1; }
+  }
+  share_of = seldom * 100 / (seldom + often) ?? 0;
+  assert(share_of >= 5 && share_of <= 15, "{share_of} of a phase that is 10 of 100");
+}
+
+const PATHS = "struct Cell {{ v: integer }}\nfn make(n: integer) -> vector<Cell> {{\n  return [for i in 0..n {{ Cell {{ v: i }} }}];\n}}\nfn hot(n: integer) -> integer {{\n  c = make(n);\n  return len(c);\n}}\nfn cold(n: integer) -> integer {{\n  c = make(n);\n  return len(c);\n}}\nfn main() {{\n  total = 0;\n  for i in 0..20000 {{\n    if i % 10 == 0 {{ total += cold(4); }} else {{ total += hot(4); }}\n  }}\n  println(\"result: {{total}}\");\n}}\n";
+
+// One line allocates and two paths lead to it, nine times the one for each time the other.
+fn test_both_paths_to_an_allocation() {
+  if !shell() { return; }
+  out = told("paths", PATHS, "LOFT_ALLOC_PATHS=1");
+  has(out, "allocating ops");
+  ls = out.split('\n');
+  hot = 0;
+  cold = 0;
+  for i in 1..len(ls) {
+    n = [for w in ls[i - 1]!.split(' ') if w != "" { w }][2] ?? "";
+    if ls[i]!.contains("main → hot → make") { hot += n as integer ?? 0; }
+    if ls[i]!.contains("main → cold → make") { cold += n as integer ?? 0; }
+  }
+  assert(hot > 4 * cold && hot < 20 * cold, "{hot} and {cold}: {out}");
+}
+
+// All of it is given back before the end, where a report would find nothing.
+fn test_the_heap_at_its_peak() {
+  if !shell() { return; }
+  out = told("heap", "fn build(n: integer) -> vector<integer> {{\n  return [for i in 0..n {{ i * 3 }}];\n}}\nfn main() {{\n  v = build(400000);\n  println(\"result: {{len(v)}}\");\n}}\n", "LOFT_ALLOC_SITES=1");
+  has(out, "allocation hot spots — peak ");
+  row = rows(out, "════ allocation hot spots")[0] ?? "";
+  has(row, "MiB");
+  has(row, "build");
+  has(row, "p.loft:2");
+}
+
+fn test_the_operators_that_ran() {
+  if !shell() { return; }
+  out = told("census", "fn main() {{ println(\"ok\"); }}\n", "LOFT_OP_CENSUS=1");
+  has(out, "# bytes: not counted");
+  has(out, "1\tn_main\tOp");
+  // A name is one in the directory the command was given in.
+  dir = here("census_file");
+  assert(mkdir_all("{dir}/prog").ok(), dir);
+  put("{dir}/prog/p.loft", "fn main() {{ println(\"ok\"); }}\n");
+  _ = loft_in(dir, "LOFT_OP_CENSUS=census.tsv", "--interpret prog/p.loft");
+  has(file("{dir}/census.tsv").content() ?? "no file", "n_main\tOp");
+  assert(!exists("{dir}/prog/census.tsv"), dir);
+  away(dir);
+}
+
+// Two tests hot at the same line of two files stay two rows.
+fn test_a_suite_is_one_profile() {
+  if !shell() { return; }
+  dir = here("suite");
+  put("{dir}/a_file.loft", "fn work_a(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn test_a() {{ assert(work_a(800000) > 0); }}\n");
+  put("{dir}/b_file.loft", "fn work_b(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn test_b() {{ assert(work_b(200000) > 0); }}\n");
+  out = loft_in(dir, "LOFT_PROFILE=1 LOFT_ALLOC_SITES=1", "--tests .");
+  away(dir);
+  has(out, "across 2 runs");
+  by_line = rows(out, "── by line").join("\n");
+  has(by_line, "a_file.loft:3");
+  has(by_line, "b_file.loft:3");
+  by_fn = rows(out, "── by function");
+  assert(share(by_fn, "work_a") > share(by_fn, "work_b") && share(by_fn, "work_b") > 2.0, out);
+  has(out, "LOFT_ALLOC_SITES is not available under a test run");
+  lacks(out, "allocation hot spots");
+}
+
+fn test_a_compiled_program_says_that_it_is_not_followed() {
+  if !shell() { return; }
+  dir = here("native");
+  put("{dir}/p.loft", "fn main() {{ println(\"x\"); }}\n");
+  out = loft_in(dir, "LOFT_PROFILE=1", "--native p.loft");
+  away(dir);
+  has(out, "LOFT_PROFILE set, but the loft-level profiler is interpreter-only");
+}
+
+const ENDLESS = "fn grind(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn main() {{\n  _ = file(\"up\").write(\"\");\n  t = 0;\n  for round in 0..1000000 {{ t += grind(50000); }}\n  println(\"never reached: {{t}}\");\n}}\n";
+
+// A server ends by a signal: it is profiled while it runs.
+fn test_a_program_without_an_end() {
+  if !shell() { return; }
+  out = told("endless", ENDLESS, "LOFT_PROFILE=1 LOFT_PROFILE_EVERY=1 LOFT_TIMEOUT=8");
+  assert(len(out.split_text("loft CPU profile")) >= 3, out);
+  lacks(out, "never reached");
+  has(rows(out, "── by function")[0] ?? "", "grind");
+}
+
+fn test_a_signal_asks_for_the_report() {
+  if !shell() || env_variable("OS") == "Windows_NT" { return; }
+  dir = here("signal");
+  put("{dir}/p.loft", ENDLESS);
+  put("{dir}/go.sh", "LOFT_PROFILE=1 \"$1\" --no-warnings --interpret p.loft > out 2>&1 &\nfor i in $(seq 300); do [ -f up ] && break; sleep 0.2; done\nfor i in $(seq 100); do sleep 0.2; kill -USR1 $! ; grep -q 'loft CPU profile' out && break; done\nkill -TERM $!\nwait $!\necho \"code $?\"\ncat out\n");
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && exec bash go.sh \"$2\"", "sh", dir, "{program_directory()}/loft"])}";
+  r = c.run(timeout: 120000);
+  away(dir);
+  has(r.stdout, "code 143");
+  assert(len(r.stdout.split_text("loft CPU profile")) >= 3, r.stdout);
+}

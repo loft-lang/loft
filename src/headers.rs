@@ -749,7 +749,7 @@ pub struct Header {
     pub never_mints: Vec<u32>,
     /// Each loft function's other body facts (`scopes::placed_facts`): `(place, name, answer)`.
     pub facts: Vec<(u32, String, String)>,
-    /// One of the file's own bodies calls a store loader (`parser::STORE_LOADS`): a program
+    /// One of the file's own bodies calls a store loader (`upgrade_names::STORE_LOADS`): a program
     /// that places the file makes the upgrade drain that call is wrapped in, and the fill
     /// functions the drain calls (`Parser::synth_upgrade_drain`).
     pub loads: bool,
@@ -1051,7 +1051,7 @@ fn shared_by_place<'a>(
 /// Does `d`'s body call a store loader?  A placed function answers from its header.
 fn calls_a_store_load(data: &Data, d: u32) -> bool {
     data.def(d).code.any_node(&mut |v| {
-        matches!(v, Value::Call(c, _) if crate::parser::STORE_LOADS.contains(&data.def(*c).name()))
+        matches!(v, Value::Call(c, _) if crate::upgrade_names::STORE_LOADS.contains(&data.def(*c).name()))
     })
 }
 

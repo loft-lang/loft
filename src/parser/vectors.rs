@@ -151,7 +151,45 @@ impl Parser {
         narrow_elm_write(elm_tp, Value::Var(elm), val, &self.data)
     }
 
-    /// Refuse a vector concatenation whose two sides store their INTEGER elements
+    /// What an element of type `t` is for a concatenation, which copies its bytes; `None` where that
+    /// is not known (a type variable, a name not resolved, null).  A variant is its enum's element; a
+    /// `S?` is the tagged slot it is stored in, which a dense `S` is not.
+    fn element_kind(&self, t: &Type) -> Option<(&'static str, u32)> {
+        let kind = match t.base() {
+            Type::Integer(_) => "integer",
+            Type::Float => "float",
+            Type::Single => "single",
+            Type::Boolean => "boolean",
+            Type::Character => "character",
+            Type::Text(_) => "text",
+            Type::Vector(_, _) => "vector",
+            Type::Tuple(_) => "tuple",
+            Type::Function(..) => "function",
+            Type::Enum(d, _, _) | Type::Reference(d, _) => {
+                if *d == u32::MAX || self.data.is_type_var_placeholder(*d) {
+                    return None;
+                }
+                let def = self.data.def(*d);
+                if def.name.starts_with("__tuple<") {
+                    return Some(("tuple", 0));
+                }
+                return match def.def_type {
+                    DefType::EnumValue if def.parent != u32::MAX => Some(("record", def.parent)),
+                    DefType::Struct | DefType::Enum => Some(("record", *d)),
+                    _ => None,
+                };
+            }
+            _ => return None,
+        };
+        Some((kind, 0))
+    }
+
+    /// Whether elements of `a` and of `b` are no elements of one vector, whatever they hold.
+    fn other_element(&self, a: &Type, b: &Type) -> bool {
+        matches!((self.element_kind(a), self.element_kind(b)), (Some(a), Some(b)) if a != b)
+    }
+
+    /// Refuse a vector concatenation of two kinds of element, and one whose sides store INTEGERS
     /// differently — a different width, or a different offset.
     ///
     /// `OpAppendVector` copies element BYTES: it is handed the destination's element
@@ -175,6 +213,18 @@ impl Parser {
         else {
             return;
         };
+        if self.other_element(dest_c, src_c) {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "cannot concatenate `{}` with `{}` — a concatenation copies its elements as they \
+                 are, and these are of two types.  Append element by element instead, which \
+                 converts each value or refuses it: `for x in <source> {{ <dest> += [x]; }}`",
+                dest_tp.source_name(&self.data),
+                part_tp.source_name(&self.data),
+            );
+            return;
+        }
         let int_of = |t: &Type| match t.base() {
             Type::Integer(spec) => Some((*spec, matches!(t, Type::Optional(_)))),
             _ => None,
@@ -2041,13 +2091,16 @@ or build a local and use that."
     }
 
     /// `@FR-L-CapLink` — refuse a write, made inside a closure, to a captured LOCAL link to a
-    /// scalar (`q = &s`, `q = &o.a`, `q = &v[i]!`).
+    /// scalar (`q = &s`, `q = &o.a`, `q = &v[i]!`), or to any link to a function.
     ///
     /// The capture is a copy of the value ([`Self::closure_attr_type`] captures the pointee), so
     /// the write would stay in the closure while the program's `q = 7` writes the source
     /// everywhere else (`@FR-B-Ref-Write`).  A link to a record or a collection is shared, and
-    /// writes through.  A `&` PARAMETER is refused where its cell would be made
+    /// writes through.  A `&` PARAMETER of a scalar is refused where its cell would be made
     /// ([`Self::flip_scalars_to_box_types`]).
+    ///
+    /// A link to a FUNCTION, parameter or local, is captured as the function it holds, so a write
+    /// of it is refused here too (loft#3273).
     ///
     /// Asked in pass 1, right after the lambda: the name still means the binding the closure
     /// captured, where a later block may bind it to something else.  A write a nested lambda
@@ -2068,16 +2121,28 @@ or build a local and use that."
         names.dedup();
         for name in names {
             let v_nr = self.vars.var(crate::variables::VarName::written(&name));
-            if v_nr == u16::MAX || self.vars.is_argument(v_nr) {
+            if v_nr == u16::MAX {
                 continue;
             }
             let Type::RefVar(inner) = self.vars.tp(v_nr).base().clone() else {
                 continue;
             };
-            if cell_struct_name(&inner, &self.data).is_none() {
+            let at = *self.data.def(lambda).position();
+            if matches!(inner.base(), Type::Function(..)) {
+                diagnostic_at!(
+                    self.lexer,
+                    &at,
+                    Level::Error,
+                    "Cannot give the link '{name}' another function from a closure — a closure \
+captures a function BY VALUE, so the write would not reach what '{name}' links to. Let the closure \
+answer the function and write it outside (`{name} = choose();`), or write it in a named function \
+that takes the link"
+                );
                 continue;
             }
-            let at = *self.data.def(lambda).position();
+            if self.vars.is_argument(v_nr) || cell_struct_name(&inner, &self.data).is_none() {
+                continue;
+            }
             diagnostic_at!(
                 self.lexer,
                 &at,
@@ -7543,7 +7608,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 Value::Call(d, args) => {
                     let def = self.data.def(*d);
                     let params = def.attributes();
-                    let primitive = matches!(def.code(), Value::Null) && !def.rust().is_empty();
+                    // (A keyed lookup has no `#rust` body, the generators write it; it only reads.)
+                    let primitive = matches!(def.code(), Value::Null)
+                        && (!def.rust().is_empty() || def.name() == "OpGetRecord");
                     !(primitive || def.purity == crate::data::Purity::Pure)
                         && args.iter().enumerate().any(|(i, a)| {
                             params.get(i).is_none_or(|p| !p.value_const)

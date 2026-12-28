@@ -211,7 +211,9 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   if x.tp is TyText && len([for wv in 0..len(vars.vars) if el_ir::reads_var(x.code, wv) { wv }]) > 1 {
     slot = true;
   }
-  if !plain || slot {
+  // (A value with a slot is refused on the second pass, as Rust refuses it: the program's other errors are
+  // found there too.)
+  if !plain || (slot && !e.first_pass) {
     el_diag::report_scalar_or_text_constant_refusal(e, at, name, x.tp, slot, el_ex_base::type_kind(x.tp));
     return;
   }
@@ -294,10 +296,10 @@ fn struct_constant_as_vector(e: el::El, code: ir::Node, st: ir::TypeT, rows: el_
   r = ir::NdVar { n: rec };
   steps: vector<ir::Node> = [
     el::cl(e, "OpDatabase", [r, ir::NdInt { n: rows.main_known }]),
-    el_ir::v_set(rec, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: rows.vec_known }, ir::NdInt { n: 65535 }]))
+    el_ir::v_set(rec, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: el_ex_base::made_row(e, rows) }, ir::NdInt { n: 65535 }]))
   ];
   steps += writes;
-  steps += [el::cl(e, "OpFinishRecord", [r, r, ir::NdInt { n: rows.vec_known }, ir::NdInt { n: 65535 }]), r];
+  steps += [el::cl(e, "OpFinishRecord", [r, r, ir::NdInt { n: el_ex_base::made_row(e, rows) }, ir::NdInt { n: 65535 }]), r];
   el_ir::v_block(steps, ir::TyVector { inner: st, dep: [] }, "Vector")
 }
 
@@ -353,7 +355,9 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
   if tp != null {
     was = e.context;
     e.context = d;
+    e.machine_types = e.default;
     t = el_types::parse_type(e, tp!);
+    e.machine_types = false;
     e.context = was;
     if t != null && (e.first_pass || !el_types::is_unknown(t!)) {
       el::set_returned(e, d, t!);
@@ -672,7 +676,7 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
           // A stub a construction above the enum left for the name (`B { v: n }`, loft#1046) is
           // adopted in place, keeping its number, as a struct adopts one.
           ex0 = el::def_nr(e, name);
-          if ex0 >= 0 && el::def(e, ex0).def_type == el::DT_UNKNOWN && el::def(e, ex0).source != el::STD_SOURCE && (el::def(e, ex0).returned[0] ?? ir::TyUnknown { n: 0 }) is TyUnknown {
+          if ex0 >= 0 && el::def(e, ex0).def_type == el::DT_UNKNOWN && el::may_adopt(e, ex0) && (el::def(e, ex0).returned[0] ?? ir::TyUnknown { n: 0 }) is TyUnknown {
             v = ex0;
             e.b.data.definitions[v].def_type = el::DT_ENUM_VALUE;
             e.b.data.definitions[v].position = el::pos_at(e, at + 1);
@@ -797,7 +801,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
     if e.first_pass {
       d = el::add_def(e, name, ipos, el::DT_INTERFACE);
     }
-  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source != el::STD_SOURCE {
+  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
     e.b.data.definitions[d].def_type = el::DT_INTERFACE;
     e.b.data.definitions[d].position = ipos;
   } else if e.first_pass {
@@ -902,7 +906,8 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
                   dv = dval!;
                 }
                 ma = el::attribute(an, pt!);
-                ma.value_const = fixed;
+                // (An operand of an operator that answers a value is read-only, as in its definitions.)
+                ma.value_const = fixed || (kind == "operator" && holds_operand_const(e, method, an, pt!));
                 ma.value = [dv];
                 sig += [ma];
               },

@@ -131,28 +131,36 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch
   to that same commit and runs the job again, which starts the checks; the job prints both commands.
-- **A branch reaches the joins as an offer.**  `scripts/integration.py check` checks what it
-  changed since `integration-ready`, and compiles the selfhost programs that reach a changed file;
-  `offer` records the pushed, green commit on GitHub with
-  the suite commit it pins, its issues, what was run, and whether its own loft has compiled the
-  check tools.  `offers` lists them, on any machine with a git login.
+- **A branch reaches the joins as an offer.**  `scripts/integration.py check` runs the steps that
+  the files it changed since `integration-ready` call for; `offer` records the pushed, green commit
+  on GitHub with the suite commit it pins, its issues and what was run.
+- **A queue checks every offer before it is joined** (`.github/workflows/offer-queue.yml`): all that
+  wait in one batch, at most six machines, never beside a run of a pull request or of `integration`.
+  `offers` says of each `waiting`, `checked` or `refused` with the program and the message, on any
+  machine with a git login.  **The joins take the checked ones.**  What it does with a red batch:
+  [LOFT_IN_LOFT_WORKFLOW.md § What the queue does](LOFT_IN_LOFT_WORKFLOW.md#what-the-queue-does).
+- **A program in `selfhost/tests/` is held to what a suite cell is held to**: it passes on both halves
+  of loft in loft before it is joined.  A new or changed one is always in the batch, and one that
+  fails, is too slow or takes too much memory refuses its offer.
 - **One pass at a time.**  A push starts a pass on GitHub.  `integration` is
   not pushed again until that pass has finished; work that becomes ready meanwhile is gathered
   into the next one.  After a red pass the next push carries its fix.
-- **A regression on `main` and a high-priority security finding go first, and the pipeline keeps what
-  it holds** (owner): the cure gets its PR directly, by the same steps.  Nothing already on
-  `integration` is taken out; from then on it takes only cures, and newer work waits for the pass
-  after it.  A cure is therefore based on `origin/integration` and pushed to a ref of its own
-  (`refs/keep/<name>`), so nothing newer rides along.
+- **A regression on `main` goes first, and the pipeline keeps what it holds** (owner): its cure
+  joins the next pass before other work, and goes out with the next PR, which waits for it (§ Opening
+  a PR is the owner's call).  Nothing already on `integration` is taken out.  A cure is based on
+  `origin/integration` and pushed to a ref of its own (`refs/keep/<name>`), so nothing newer rides
+  along.  **A small PR of its own is the exception** (owner): for a regression that is egregious, or an
+  acute security problem.  There are always some regressions, and a PR for each would keep the normal
+  flow stopped.
 - **An important fix does not wait for the checks**: `scripts/integration.py push --urgent 'why'` stops
   the checks and the round on `integration-ready` first, so the pass has their machines.  A commit
   whose checks were stopped is not checked, neither green nor red.
 - **It only moves forward**, never by a forced push, so a branch based on it stays based on it.
   After a PR has landed, the agent that does the joins merges `main` into the pass before the next
   push, so every later `integration-ready` holds it.
-- **It is not a release and not a PR's head.**  `main` changes through a PR alone, and the daily
-  one has a branch of its own with a fixed name, **`daily-pr`**, cut from an `integration-ready`
-  commit.  Passes on `integration` go on while that PR finishes.  A small fix the PR needs is
+- **Every PR is cut from it** (owner), never from a branch somebody put together beside it: what it
+  must hold first is in § Opening a PR is the owner's call.  The PR's head is the fixed name
+  **`daily-pr`**, set to that `integration-ready` commit, as `integration-ready` itself moves on.  Passes on `integration` go on while that PR finishes.  A small fix the PR needs is
   pushed to `daily-pr` by the agent that does the joins, without a pass, once the PR's run in
   flight has finished, and is merged into the next pass as well: `scripts/integration.py push`
   refuses a commit that lacks one of `daily-pr` or of `main`.  GitHub deletes the branch when the
@@ -218,6 +226,18 @@ branches in one.  Nothing that lands on one branch — a fix, a feature, a workf
 works from `main` — is a reason to mention one.  The cadence — one or two stable PRs a
 day, arcs that finish inside it — is [CLAUDE.md § Branch policy](../../CLAUDE.md) rule 3; what
 must hold before opening is below.
+
+**A PR starts from `integration-ready`** (owner).  The merger joins and spot-tests what comes in on
+`tuxedo-merger` and pushes that to `integration`, pass after pass, until the PR's threshold is reached;
+then it cuts the PR branch and adds the fixes that are needed on top:
+- **First the branch has what the PR is for**: the cures of the open regressions, and the number of
+  combined cures the owner named.  They get there by the ordinary passes.  No smaller PR goes out
+  meanwhile, but for the exception in § Stay close to `main`, and no commit gathered by hand takes its place: nobody can see how that one stands.
+- **Then the PR is cut from that commit, and its state is told**: green, red with the cause, and NOT
+  TESTED by name (`scripts/ready_state.py`).  A red one may be accepted; the state informs, the owner
+  decides.
+- **Extra fixes may go on top before the push.**  Say which: they are what the checks of
+  `integration-ready` have not seen.  They are merged into the next pass as well.
 
 The two costs it balances:
 - **A PR serialises the stream.**  GitHub has no stacked PRs, so a second PR branches off the

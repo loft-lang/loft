@@ -356,8 +356,8 @@ from elsewhere refuses on it.
   (S-Inline)  an INLINE table (Col-Inline) holds its entries in its own record: slot i is 8
               bytes, an insertion number n at +0 (0 empty, 0xFFFFFFFF removed) and the tag at
               +4, and entry n lies at 32 + count·8 + (n − 1)·stride, in an entry area of
-              ⌈count / 2⌉ places — the entries a table holds, live and removed, before it is
-              rebuilt.  Its count is the largest power of two whose slots and entry area the
+              ⌈count / 2⌉ places — the most a table holds, live and removed together, before
+              it is rebuilt.  Its count is the largest power of two whose slots and entry area the
               record holds.  The numbers handed out are 1 … live + removed, each once; a rebuild
               renumbers the live entries 1 … live in their order.  A walk yields entries in
               insertion order; a removal leaves its tombstone, and its entry's place, until the

@@ -122,7 +122,7 @@ pub enum Syn {
   SText { pub at: integer, pub s: text },
   // A hole `{e:spec}` of a string: the spec's tokens are kept as written, from `spec` up to (not
   // including) `spec_end`; equal when the hole has no spec.
-  SHole { pub at: integer, pub e: integer?, pub spec: integer, pub spec_end: integer },
+  SHole { pub at: integer, pub e: integer?, pub spec: integer, pub spec_end: integer, pub width: integer? = null, pub width_end: integer = -1 },
   // ── patterns ──
   PWild { pub at: integer },
   PNull { pub at: integer },
@@ -163,6 +163,14 @@ pub struct Syntax {
 }
 
 // ── the cursor ───────────────────────────────────────────────────────────────────────────────
+
+// The capability a link names, as it is granted: `fs#read`.
+pub fn cap_text(p: Syntax, link: integer) -> text {
+  match p.nodes[link]! {
+    SCapLink { path, right } => "{path.join(".")}#{right}",
+    _ => ""
+  }
+}
 
 // The cursor over `t`'s tokens: `>>` becomes `Gt` then `GtGlued`, and `>=` becomes `Gt` then
 // `AssignGlued`, each half at its own column (the Rust parser splits them where a type's angle
@@ -2806,12 +2814,13 @@ fn string_lit(p: Syntax) -> integer? {
 fn string_hole(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, sp: spec, (r: hole_close)?] => {
+    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, sp: spec_colon, (_f: spec_fill)?, (_g: spec_flag)*, (w: spec_width)?, we: here, (_ts: spec_token)*, (r: hole_close)?] => {
       _ = add(p, SText { at: at, s: s });
       // The spec's tokens end before the `}` — or before the string's next segment when the
       // lexer read the `}` as part of it (`{p:j}`).
       end = if r == null { p.pos } else { p.pos - 1 };
-      add(p, SHole { at: at + 1, e: e, spec: sp, spec_end: end })
+      // (What a radix letter alone may follow is a width; a longer rest is a type's own spec.)
+      add(p, SHole { at: at + 1, e: e, spec: sp, spec_end: end, width: if we + 1 < end { null } else { w }, width_end: we })
     },
     [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, _r: hole_close] => {
       _ = add(p, SText { at: at, s: s });
@@ -2858,11 +2867,94 @@ fn hole_expr(p: Syntax) -> integer? {
 
 // `: spec` — the spec's tokens up to the hole's `}`, kept as written; the position of the
 // first one.  The elaboration reads them as `parse_string` does (fill, flags, width, radix).
-fn spec(p: Syntax) -> integer? {
+fn spec_colon(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [Colon, (_ts: spec_token)*] => at + 1,
+    [Colon] => at + 1,
     _ => null
+  }
+}
+
+// Where the width stands in the spec of the tokens `from` to `end`: a fill stands first, then the
+// flags.
+pub fn width_start(p: Syntax, from: integer, end: integer) -> integer {
+  i = from;
+  if i < end && is_spec_fill(p.src[i]!) { i += 1; }
+  #decreases end - i
+  while i < end && is_spec_flag(p.src[i]!) { i += 1; }
+  i
+}
+
+fn is_spec_flag(t: Tok) -> boolean { t is Lt || t is Gt || t is Caret || t is Plus || t is Hash || t is Dot }
+
+fn is_spec_fill(t: Tok) -> boolean { !is_spec_flag(t) && !(t is Ident || t is Int || t is Float || t is RBrace || t is End || t is StrHole || t is Str) }
+
+fn spec_fill(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [_f: fill_ahead, _] => at,
+    _ => null
+  }
+}
+
+fn fill_ahead(p: Syntax) -> integer? {
+  t = p.src[p.pos];
+  other = t is Lt || t is Gt || t is Caret || t is Plus || t is Hash || t is Dot || t is Ident || t is Int || t is Float || t is RBrace || t is End || t is StrHole || t is Str;
+  if other { null } else { p.pos }
+}
+
+fn spec_flag(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [_f: flag_ahead, _] => at,
+    _ => null
+  }
+}
+
+fn flag_ahead(p: Syntax) -> integer? {
+  t = p.src[p.pos];
+  if t is Lt || t is Gt || t is Caret || t is Plus || t is Hash || t is Dot { p.pos } else { null }
+}
+
+// A width that is more than a number or a name: an expression, in braces of its own or not.
+fn spec_width(p: Syntax) -> integer? {
+  match p {
+    [_w: width_ahead, e: expr] => e,
+    _ => null
+  }
+}
+
+// (A word that is a radix letter closes the spec, and is no width.)
+fn width_ahead(p: Syntax) -> integer? {
+  t = p.src[p.pos];
+  next = p.src[p.pos + 1] ?? End;
+  if t is Ident { name } { if radix_for(name) != null { return null; } }
+  alone = next is Ident || next is RBrace || next is Str || next is StrHole || next is End;
+  if t is RBrace || t is Str || t is StrHole || t is End || ((t is Ident || t is Int || t is Float) && alone) { null } else { p.pos }
+}
+
+// Where the cursor stands.
+fn here(p: Syntax) -> integer? { p.pos }
+
+// `radix_for`: the letter that closes a spec.
+pub fn radix_for(id: text) -> integer? {
+  low = id.to_lowercase();
+  if low == "j" || low == "json" {
+    -1
+  } else if id == "x" {
+    16
+  } else if id == "X" {
+    17
+  } else if id == "b" {
+    2
+  } else if id == "o" {
+    8
+  } else if id == "e" {
+    1
+  } else if id == "d" || id == "f" {
+    10
+  } else {
+    null
   }
 }
 

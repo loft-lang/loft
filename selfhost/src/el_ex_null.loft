@@ -943,18 +943,21 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   spec = match rt { TyInteger { spec: sp } => sp, _ => ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } };
-  forced = if rt is TyInteger { spec.forced_size } else { 0 };
+  // (`as integer` names the eight bytes a file holds for one, in a 32-bit file too: @PLN217.)
+  whole8 = written == "integer" && rt is TyInteger;
+  forced = if rt is TyInteger && !whole8 { spec.forced_size } else { 0 };
+  bytes = if whole8 { 8 } else if forced > 0 { forced } else { elem_size(rt) };
   n_code = ir::NdNull;
   if arg != null {
     n_code = el_ex_assign::expression(e, vars, arg!).code;
-    refuse_read_size(e, vars, fv, at, after_tp, written, rt, if forced > 0 { forced } else { elem_size(rt) }, n_code);
+    refuse_read_size(e, vars, fv, at, after_tp, written, rt, bytes, n_code);
   } else if rt is TyText {
     if !e.first_pass {
       el::refuse(e, "a file read of a text without its size");
     }
     return ex(ir::NdNull, rt);
   } else {
-    n_code = ir::NdInt { n: if forced > 0 { forced } else { elem_size(rt) } };
+    n_code = ir::NdInt { n: bytes };
   }
   el_vars::in_use(vars, fv, true);
   // `ensure_io_type`, on both passes: a narrow integer's row registered before the read's own.
@@ -964,7 +967,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   if e.first_pass {
     return ex(ir::NdNull, rt);
   }
-  row = if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match rt { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, rt) } };
+  row = if whole8 { el_schema::schema_type(e, "integer") } else if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match rt { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, rt) } };
   nl = el_convert::null_of(e, rt);
   if row < 0 || nl == null {
     el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");
@@ -1521,7 +1524,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
             el_trace::route(e, "parse_object");
           }
           el_ex_literal::name_fields(e, rd, []);
-          return coalesce_with(e, vars, x, el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] }));
+          rec_df = el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] });
+          // `Bx<T>` in a template: its fields' defaults are the instance's to build.
+          if el_types::names_type_var(e, b) {
+            return coalesce_with(e, vars, x, ex(el_ir::v_block([rec_df.code], el_types::without_deps(b), "tvdefault"), rec_df.tp));
+          }
+          return coalesce_with(e, vars, x, rec_df);
         }
         // A struct-enum VARIANT (`(n as Bin?)?`) defaults to that variant, its fields at their
         // defaults (`build_default`'s enum arm at the variant), held as a record `??` holds it.

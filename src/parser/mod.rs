@@ -2557,7 +2557,6 @@ pub(super) mod builtins;
 pub(crate) mod collections;
 pub(super) mod control;
 pub(super) mod definitions;
-pub(crate) use definitions::STORE_LOADS;
 pub use definitions::UpgradeRoutineDef;
 pub(super) mod dispatch;
 pub(super) mod expressions;
@@ -4008,13 +4007,15 @@ impl Parser {
                                 diagnostic!(
                                     self.lexer,
                                     Level::Error,
-                                    "Library '{id}' not found — {unmet}"
+                                    "Library '{id}' {} {unmet}",
+                                    crate::per_file::LIBRARY_NOT_FOUND
                                 );
                             } else {
                                 diagnostic!(
                                     self.lexer,
                                     Level::Error,
-                                    "Library '{id}' not found — searched lib/, lib_dirs, and sibling packages"
+                                    "Library '{id}' {} searched lib/, lib_dirs, and sibling packages",
+                                    crate::per_file::LIBRARY_NOT_FOUND
                                 );
                             }
                         }
@@ -5065,6 +5066,8 @@ pub(crate) fn rename(op: &str) -> &str {
 mod h5_changed_source_tests;
 #[cfg(test)]
 mod header_sweep_tests;
+#[cfg(test)]
+mod kept_kinds_tests;
 #[cfg(test)]
 mod plan86_admission_tests;
 #[cfg(test)]

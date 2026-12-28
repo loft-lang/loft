@@ -38,6 +38,7 @@ use cgen_names;
 use cgen_unit;
 use cgen_clibs;
 use cgen_page;
+use cgen_device;
 use cgen_tables;
 use opt_destination;
 use opt_version;
@@ -346,7 +347,8 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     dv: opt_decode_view::no_plan(),
     ps: opt_decode_structure::no_plan(),
     split_units: split,
-    whole: ir::shipped_units(),
+    // An app is shipped, whatever it was asked with.
+    whole: ir::shipped_units() || b.target == ir::DEVICE,
     per_file: placed.per_file,
     placed: placed,
     tp_ids: [],
@@ -552,6 +554,17 @@ fn def_index(b: ir::Bundle, name: text) -> integer {
   -1
 }
 
+// Where what the C is built into starts it.
+fn entry(target: integer, anchor: integer, call: text) -> text {
+  if target == ir::PAGE {
+    return cgen_page::entry(anchor, call);
+  }
+  if target == ir::DEVICE {
+    return cgen_device::entry(anchor, call);
+  }
+  "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n"
+}
+
 // The unit of the program in `b` (`emit_program`): the runtime — whole, so the unit compiles
 // alone (`@C169`) — the program's functions and a `main` that calls the program's.  `runtime_text` is `runtime`'s answer.  The debug unit
 // (`emit_program_with_source_lines`) marks each statement with a `#line`: a function without a
@@ -689,9 +702,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       callable = cgen_unit::per_file_roots(b, st, mi, main.source);
       seed = cgen_link::read_seed();
       seeded = cgen_link::seeded_functions(b, dups, st.per_file, seed);
-      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), max_depth, keep)
+      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b, st, [mi]), type_name_table(b.types), max_depth, keep)
     } else {
-      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b), type_name_table(b.types), max_depth)
+      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b, st, [mi]), type_name_table(b.types), max_depth)
     };
     if a.refused != "" {
       return refuse(a.refused);
@@ -708,19 +721,19 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     cgen_wide_ledger::write(b, a.fns, "{RUNTIME_END}{prog_body}");
     unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
-    unit += if b.target == ir::PAGE { cgen_page::entry(anchor, call) } else { "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n" };
+    unit += entry(b.target, anchor, call);
     tidied = cgen_tidy::drop_unnamed_keeping(unit, RUNTIME_END, keep);
     return Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" };
   }
   decls = "";
   bodies = "";
   empty_function(b, main, decls, bodies);
-  written = "{cgen_clibs::tables(b)}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
+  written = "{cgen_clibs::tables(b, st, [])}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
   prog_empty = cgen_tidy::tidy_unit(written);
   cgen_wide_ledger::write(b, [mi], "{RUNTIME_END}{prog_empty}");
   out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
-  out += if b.target == ir::PAGE { cgen_page::entry(anchor, call) } else { "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n" };
+  out += entry(b.target, anchor, call);
   // The finished program names what it uses: what nothing names is not written.
   Unit { code: cgen_tidy::drop_unnamed(out, RUNTIME_END), refused: "" }
 }
@@ -796,9 +809,9 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
     callable = [for c in cgen_unit::per_file_roots(b, st, -1, own_src) if !tests.contains(c) { c }];
     seed = cgen_link::read_seed();
     seeded = [for s in cgen_link::seeded_functions(b, dups, st.per_file, seed) if !tests.contains(s) { s }];
-    cgen_unit::emit_per_file(b, st, tests, callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH, keep)
+    cgen_unit::emit_per_file(b, st, tests, callable, seeded, seed, cgen_clibs::tables(b, st, tests), type_name_table(b.types), MAX_CALL_DEPTH, keep)
   } else {
-    cgen_unit::assemble_roots_placed(b, st, split, tests, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH)
+    cgen_unit::assemble_roots_placed(b, st, split, tests, cgen_clibs::tables(b, st, tests), type_name_table(b.types), MAX_CALL_DEPTH)
   };
   if a.refused != "" {
     return refuse(a.refused);
@@ -915,7 +928,7 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
     if len(roots) == 0 {
       return "";
     }
-    a = cgen_unit::assemble_roots(b, roots, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH);
+    a = cgen_unit::assemble_roots(b, roots, cgen_clibs::tables(b, per_file::empty_placed_state(), roots), type_name_table(b.types), MAX_CALL_DEPTH);
     return if a.refused == "" { "{a.tables}\n" } else { "[refused]\tunit\t{a.refused}\n" };
   }
   if name == "writes" {

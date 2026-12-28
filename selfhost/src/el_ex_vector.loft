@@ -1172,9 +1172,9 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     write = if vec_elem { el::cl(e, "OpCopyRecord", [ir::NdVar { n: se }, at, ir::NdInt { n: inner_vt }]) } else if tv_elem && rsd >= 0 { el::cl(e, "OpCopyRecord", [ir::NdVar { n: se }, at, ir::NdInt { n: el::def(e, rsd).known_type + 16384 }]) } else if rsd >= 0 || esd >= 0 { el::cl(e, "OpCopyRecord", [ir::NdVar { n: se }, el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: rec }]), ir::NdInt { n: rec }]) } else { el::cl(e, "OpSetText", [at, ir::NdInt { n: 0 }, ir::NdVar { n: se }]) };
     steps = [
       el_ir::v_set(se, read!),
-      el_ir::v_set(elm_v, el::cl(e, "OpNewRecord", [ir::NdVar { n: v }, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])),
+      el_ir::v_set(elm_v, el::cl(e, "OpNewRecord", [ir::NdVar { n: v }, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])),
       write,
-      el::cl(e, "OpFinishRecord", [ir::NdVar { n: v }, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])
+      el::cl(e, "OpFinishRecord", [ir::NdVar { n: v }, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])
     ];
     head: vector<ir::Node> = [
       el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
@@ -1950,22 +1950,10 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
     for k in side {
       a = attr_nr(el::def(e, key_d), names[k#index] ?? "");
       kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
-      sv_en0 = vars.expect_node;
-      sv_et0 = ex(ir::NdNull, vars.expect);
-      vars.expect_node = k;
-      vars.expect = kt;
-      kx = el_ex_assign::expression(e, vars, k);
-      vars.expect_node = sv_en0;
-      vars.expect = sv_et0.tp;
-      v = stored(e, vars, kx, kt);
-      // The first pass's key is not converted where its type is still settling (a `??` of a
-      // narrow key): its code is the second pass's to build, and only that pass refuses — the
-      // first sees an incomplete table by construction (loft#683).
-      if v == null && e.first_pass {
-        v = kx.code;
-      }
+      kv = key_value(e, vars, k, kt);
+      v = kv.code;
       if v == null {
-        refuse_known(e, kx.tp, "a key its field's type converts: {type_kind(kx.tp)} to {type_kind(kt)}");
+        refuse_known(e, kv.tp, "a key its field's type converts: {type_kind(kv.tp)} to {type_kind(kt)}");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       args += [v!];
@@ -1989,6 +1977,36 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
     args += [lv!];
   }
   ex(if e.first_pass { ir::NdNull } else { el::cl(e, fname, args) }, ct)
+}
+
+// A key as it is looked up: its own type, and its value at the key field's type `kt`; no value where that
+// type does not take it.
+pub struct KeyValue { pub tp: ir::TypeT, pub code: ir::Node? }
+
+pub fn key_value(e: el::El, vars: el_vars::Vars, k: integer, kt: ir::TypeT) -> KeyValue {
+  held_node = vars.expect_node;
+  held = ex(ir::NdNull, vars.expect);
+  vars.expect_node = k;
+  vars.expect = kt;
+  kx = el_ex_assign::expression(e, vars, k);
+  vars.expect_node = held_node;
+  vars.expect = held.tp;
+  // (A key that may be absent looks up nothing: told, and read as `τ?`, never stored into the field.)
+  absent_key = (kx.tp is TyNull || kx.tp is TyOptional) && !(kt is TyOptional) && !el_types::is_unknown(kt);
+  if absent_key && !e.first_pass {
+    k_at = el_ex_null::node_start(e, k);
+    if kx.tp is TyNull {
+      _ = el_convert::nstore_null_report(e, kt, "the key", k_at, never_error: true);
+    } else {
+      k_cure = el_convert::null_cure(e, vars, kx.code, "the key", el_convert::source_type_name(e, el_types::base(kx.tp)), false);
+      _ = el_convert::nstore_unwrap_report(e, el_types::base(kx.tp), kt, "the key", k_at, cure_for: k_cure, never_error: true);
+    }
+  }
+  v = stored(e, vars, kx, if absent_key { ir::TyOptional { inner: kt } } else { kt });
+  // The first pass's key is not converted where its type is still settling (a `??` of a narrow key): its
+  // code is the second pass's to build, and only that pass refuses — the first sees an incomplete table by
+  // construction (loft#683).
+  KeyValue { tp: kx.tp, code: if v == null && e.first_pass { kx.code } else { v } }
 }
 
 // `parse_index`'s keyed arms, a point lookup (`parse_key`'s last leg), addressed by key and never
@@ -2073,20 +2091,10 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
       continue;
     }
     kcount += 1;
-    sv_en3 = vars.expect_node;
-    sv_et3 = ex(ir::NdNull, vars.expect);
-    vars.expect_node = k;
-    vars.expect = kt;
-    kx = el_ex_assign::expression(e, vars, k);
-    vars.expect_node = sv_en3;
-    vars.expect = sv_et3.tp;
-    v = stored(e, vars, kx, kt);
-    // (As above: the first pass's key is the second pass's to convert.)
-    if v == null && e.first_pass {
-      v = kx.code;
-    }
+    kv = key_value(e, vars, k, kt);
+    v = kv.code;
     if v == null {
-      refuse_known(e, kx.tp, "a key its field's type converts: {type_kind(kx.tp)} to {type_kind(kt)}");
+      refuse_known(e, kv.tp, "a key its field's type converts: {type_kind(kv.tp)} to {type_kind(kt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     args += [v!];
@@ -3054,12 +3062,12 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   if el_types::base(a.tp) is TyVector && !(a.tp is TyOptional) {
     parts: vector<Ex> = [];
     // (A literal operand is read against the first operand's element on the second pass —
-    // `a + [3]` over a `vector<u8>` is a `vector<u8>` literal — as a narrow or nullable
-    // (`v + [null]`) element needs; the first pass reads it as it is spelled.)
+    // `a + [3]` over a `vector<u8>` is a `vector<u8>` literal, over a `vector<float>` one of floats, and
+    // `v + [null]` one of elements that may be absent; the first pass reads it as it is spelled.)
     celm = match el_types::base(a.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
-    narrow_elm = match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => celm is TyOptional || el_types::stores_nullable(e, celm) || is_nullable_wrapper(e, celm) };
+    by_first = el_convert::plain_scalar(el_types::base(celm)) || el_types::base(celm) is TyText || celm is TyOptional || el_types::stores_nullable(e, celm) || is_nullable_wrapper(e, celm);
     for n in rights {
-      parts += [if narrow_elm && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
+      parts += [if by_first && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
     }
     return vector_concat(e, vars, dest, a, parts, lit_first: lit_first, appending0: appending);
   }
@@ -3186,8 +3194,16 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
         }
         continue;
       }
-      el::refuse(e, "a concatenation of vectors of different element types");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      if el_types::other_element(e, elm, pelm) {
+        if !e.first_pass {
+          el::diag_error(e, -1, el_types::other_concat(el_convert::source_type_name(e, el_types::peel_link(a.tp)), el_convert::source_type_name(e, el_types::peel_link(p.tp))));
+        }
+        continue;
+      }
+      if !el_types::same_but_absence(e, elm, pelm) {
+        el::refuse(e, "a concatenation of vectors of different element types");
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
     }
   }
   first = el_ir::unspan(a.code);
@@ -3244,9 +3260,9 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   r = rows!;
-  // (A narrow element appends through its content row — `byte`, `short`, `int<…>` — which its
-  // name, `integer(0, 255)`, does not find.)
-  rec = if elm is TyVector { append_row(e, elm) } else if elm is TyFunction { el_schema::content_type(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if el_types::struct_enum_def(elm) >= 0 { el::def(e, el_types::struct_enum_def(elm)).known_type } else if match elm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false } { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
+  // (A number appends through its content row — `byte`, `short`, `int<…>` — which the name of a
+  // narrow one, `integer(0, 255)`, does not find.)
+  rec = if elm is TyVector { append_row(e, elm) } else if elm is TyFunction { el_schema::content_type(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if el_types::struct_enum_def(elm) >= 0 { el::def(e, el_types::struct_enum_def(elm)).known_type } else if elm is TyInteger { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
   if rec < 0 {
     el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

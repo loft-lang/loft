@@ -243,6 +243,9 @@ class Integration(unittest.TestCase):
         base = self.head(self.mine)
         self.work()
         self.run_("check", say="green on")
+        self.assertEqual(self.logged(), ["lil_tools_fetch.py loft", f"after.py join --since {base}"])
+        os.remove(self.log)
+        self.run_("check", "--all", say="green on")
         loft = os.path.join(self.mine, "target", "release", "loft")
         self.assertEqual(self.logged(), [
             "lil_tools_fetch.py loft", f"after.py join --since {base}",
@@ -251,7 +254,7 @@ class Integration(unittest.TestCase):
 
     def test_an_offer_holds_both_commits_the_issues_and_the_runs(self):
         self.work()
-        self.run_("check")
+        self.run_("check", "--all")
         self.run_("offer", "--note", "join it before the next")
         self.assertEqual(self.ref(), "refs/offers/agent")
         body = self.git(self.tmp + "/loft.git", "log", "-1", "--format=%B", "refs/offers/agent").splitlines()
@@ -263,9 +266,9 @@ class Integration(unittest.TestCase):
 
     def test_an_offer_says_that_its_loft_has_not_compiled_the_tools(self):
         self.work()
-        self.run_("check", SAY_LIL_CHECK="check tools: built by the loft of abc123, your loft has not compiled them")
+        self.run_("check", "--all", SAY_LIL_CHECK="check tools: built by the loft of abc123, your loft has not compiled them")
         self.run_("offer", say="Tools: built by the loft of abc123, NOT by the loft of this commit")
-        self.run_("check", SAY_LIL_CHECK="0 corpus programs changed since x")
+        self.run_("check", "--all", SAY_LIL_CHECK="0 corpus programs changed since x")
         self.run_("offer", say="Tools: not used, no program changed")
 
     def refused(self, say):
@@ -275,7 +278,7 @@ class Integration(unittest.TestCase):
     def test_what_is_not_checked_is_not_offered(self):
         self.work()
         self.refused("nothing was checked")
-        self.run_("check", code=1, say="red: loft in loft", EXIT_LIL_CHECK="1")
+        self.run_("check", "--all", code=1, say="red: loft in loft", EXIT_LIL_CHECK="1")
         self.refused("was red: loft in loft")
         self.run_("check")
         self.commit(self.mine, {"d.txt": "d\n"})
@@ -285,7 +288,7 @@ class Integration(unittest.TestCase):
     def test_each_red_step_is_red(self):
         self.work()
         for step in ("AFTER", "LOFT_SUITE", "WALK_CENSUS", "LIL_CHECK"):
-            self.run_("check", code=1, say="red: ", **{"EXIT_" + step: "1"})
+            self.run_("check", "--all", code=1, say="red: ", **{"EXIT_" + step: "1"})
 
     def test_an_edit_during_the_check_voids_it(self):
         self.work()
@@ -320,7 +323,7 @@ class Integration(unittest.TestCase):
         self.work()
         self.run_("check")
         self.run_("offer")
-        self.run_("offers", say="agent: 2 commits to join")
+        self.run_("offers", say="agent: waiting, 2 commits to join")
         self.git(self.joins, "fetch", "-q")
         self.git(self.joins, "merge", "-q", "origin/agent")
         self.ready("integration")
@@ -336,7 +339,58 @@ class Integration(unittest.TestCase):
         self.git(self.mine, "push", "-q", "origin", "agent")
         self.run_("check")
         self.run_("offer")
-        self.assertIn(f"  Loft: {sha}", self.run_("offers", say="agent: 3 commits").splitlines())
+        self.assertIn(f"  Loft: {sha}", self.run_("offers", say="agent: waiting, 3 commits").splitlines())
+
+    def test_an_offer_starts_the_queue(self):
+        self.work()
+        self.run_("check")
+        self.run_("offer", say="the queue is started")
+        queue = lambda f: self.git(self.tmp + "/loft.git", "log", "-1", f"--format={f}", "offer-queue")
+        self.assertEqual((queue("%s"), queue("%P")), ("Queue: agent is offered", self.head(self.mine)))
+        # Once integration has the workflow, its tree is the one that starts it.
+        self.commit(self.joins, {".github/workflows/offer-queue.yml": "on: push\n"})
+        self.ready("integration")
+        self.run_("offer")
+        self.assertEqual(queue("%P"), self.head(self.joins))
+
+    def test_a_worktree_without_a_branch_offers_under_a_name(self):
+        self.work()
+        self.git(self.mine, "checkout", "-q", "--detach")
+        self.run_("check")
+        self.refused("--as NAME")
+        self.run_("offer", "--as", "a-cure")
+        self.assertEqual(self.ref(), "refs/offers/a-cure")
+        self.assertEqual(self.git(self.tmp + "/loft.git", "rev-parse", "refs/keep/a-cure"), self.head(self.mine))
+
+    def own_branch_only(self):
+        """GitHub takes nothing from this session but a push of its branch."""
+        hook = os.path.join(self.tmp, "loft.git", "hooks", "update")
+        with open(hook, "w", encoding="utf-8") as fh:
+            fh.write('#!/bin/sh\n[ "$1" = refs/heads/agent ]\n')
+        os.chmod(hook, 0o755)
+
+    def test_a_session_that_pushes_its_branch_alone_offers_there(self):
+        self.work()
+        loft = self.commit(self.mine, {"suite-cells/rules/heap/B-New/x.loft": "x"})
+        self.git(self.mine, "push", "-q", "origin", "agent")
+        self.own_branch_only()
+        self.run_("check")
+        self.run_("offer", say="the offer is the tip of the branch agent")
+        self.assertEqual((self.ref(), self.git(self.mine, "rev-parse", "HEAD^")), ("", loft))
+        self.assertEqual(self.git(self.tmp + "/loft.git", "rev-parse", "agent"), self.head(self.mine))
+        got = json.loads(self.run_("offers", "--json"))
+        self.assertEqual([(x["name"], x["loft"], x["state"], x["cells"]) for x in got],
+                         [("agent", loft, "waiting", ["suite-cells/rules/heap/B-New/x.loft"])])
+        # A commit on top takes the offer back.
+        self.commit(self.mine, {"d.txt": "d\n"})
+        self.git(self.mine, "push", "-q", "origin", "agent")
+        self.run_("offers", say="nothing is offered")
+
+    def test_such_a_session_cannot_offer_under_another_name(self):
+        self.work()
+        self.own_branch_only()
+        self.run_("check")
+        self.run_("offer", "--as", "a-cure", code=1, say="offer from the branch of this session")
 
 
     # ── push ──

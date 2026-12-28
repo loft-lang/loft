@@ -418,7 +418,8 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
 // together, the buffer the lambda answers in had another name on each pass, and the call it ends in was
 // handed one of its own, freed before the caller read it (loft#3180).
 fn link_carrier(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
-  if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") { el_vars::work_ref_p2(vars, t) } else { el_vars::work_ref(vars, t) }
+  // (A constant of the file is read outside every definition.)
+  if e.context >= 0 && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") { el_vars::work_ref_p2(vars, t) } else { el_vars::work_ref(vars, t) }
 }
 
 // The link to a record place no local holds: a carrier that borrows it, and the link to the carrier.

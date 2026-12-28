@@ -36,6 +36,7 @@ use ir;
 use load;
 use front_bundle;
 use frontend;
+use lil_library_image;
 use report;
 use script;
 use diagnostics;
@@ -750,12 +751,13 @@ fn main() {
     }
     out_std = rest[0] ?? "";
     def_dir = rest[1] ?? "default";
-    e = frontend::standard_library(def_dir);
-    if len(e.refused) > 0 {
-      eprintln("stopped: standard library refused: {e.refused[0] ?? ""}");
+    why_std = "";
+    made_std = lil_library_image::made(def_dir, why_std);
+    if made_std == null {
+      eprintln("stopped: {why_std}");
       exit(3);
     }
-    if !load::save(e.b, out_std) {
+    if !load::save(made_std!, out_std) {
       eprintln("stopped: cannot write std image {out_std}");
       exit(2);
     }

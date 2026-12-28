@@ -699,9 +699,13 @@ pub(crate) const RUNIMG_LINES: u32 = 92;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_CNATIVES: u32 = 96;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNIMG_CWD: u32 = 100;
+pub(crate) const RUNIMG_UPGRADES: u32 = 100;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNIMG_STRIDE: u32 = 104;
+pub(crate) const RUNIMG_VERSION: u32 = 104;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNIMG_CWD: u32 = 108;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNIMG_STRIDE: u32 = 112;
 /// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer>, work: integer }` — a call through a function
 /// reference's shape.
 #[cfg(any(feature = "mmap", test))]
@@ -2206,6 +2210,8 @@ mod tests {
         assert_eq!(pos(ids.run_image, "files"), RUNIMG_FILES);
         assert_eq!(pos(ids.run_image, "lines"), RUNIMG_LINES);
         assert_eq!(pos(ids.run_image, "cnatives"), RUNIMG_CNATIVES);
+        assert_eq!(pos(ids.run_image, "upgrades"), RUNIMG_UPGRADES);
+        assert_eq!(pos(ids.run_image, "version"), RUNIMG_VERSION);
         assert_eq!(u32::from(stores.size(ids.run_sidecar)), RUNSIDECAR_STRIDE);
         assert_eq!(pos(ids.run_sidecar, "tp"), RUNSIDECAR_TP);
         assert_eq!(pos(ids.run_sidecar, "hash"), RUNSIDECAR_HASH);

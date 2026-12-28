@@ -1,0 +1,405 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — what a program can use here: every feature, every library, and what one type can do.  The prompt
+// prints it (`:features`, `:libs`, `:api`, `:ops`, `:doc`); for an editor it is a small site of Markdown
+// pages under `~/.loft/doc`, which every editor can open and follow the links of.
+use catalogue;
+use doc_page;
+use el;
+use el_dispatch;
+use lang_buffer;
+use lil_api_surface;
+use lil_lock;
+use lil_install;
+use lil_registry_cache;
+use loft_version;
+use semver;
+use site_libs;
+use site_std;
+
+pub const WIDTH = 96;
+
+const ROOT = "index.md";
+const BACK = "[← what you can use](index.md)\n\n";
+
+pub struct Page { pub name: text, pub words: text }
+
+fn cut(t: text, width: integer) -> text { if t.len() <= width { t } else { "{t.char_slice(0, max(width - 1, 0))}…" } }
+
+// ── The libraries, from what is on this machine ──
+
+pub struct Shelf {
+  pub libs: vector<site_libs::Library>,
+  // Why there are none.
+  pub problem: text,
+  // What the index says, for a release that is not the newest.
+  index: JsonValue,
+}
+
+pub fn shelf() -> Shelf {
+  o = lil_install::default_options(lil_install::running_version(loft_version::LOFT_VERSION));
+  if !exists("{lil_registry_cache::cache_in(o.home)}/index.json") {
+    return Shelf { libs: [], problem: "no registry index on this machine yet — `loft search <word>` or `loft install <library>` fetches it", index: json_null() };
+  }
+  o.offline = true;
+  got = lil_install::load_index(o, true);
+  if got.problem != "" { return Shelf { libs: [], problem: got.problem, index: json_null() }; }
+  Shelf { libs: site_libs::libraries(got.index, lil_registry_cache::cache_in(o.home), o.running), problem: "", index: got.index }
+}
+
+fn installed() -> vector<lil_registry_cache::Installed> { lil_registry_cache::installed_in(lil_registry_cache::cache_in(lil_registry_cache::home())) }
+
+// The newest of `name` that is installed, "" for none.
+fn here(all: const vector<lil_registry_cache::Installed>, name: text) -> text {
+  best = "";
+  for i in all { if i.name == name && (best == "" || semver::semver_cmp(i.version, best) > 0) { best = i.version; } }
+  best
+}
+
+// The `loft.lock` that governs the program `source`, "" for none.
+fn lock_over(source: text) -> text {
+  at = source;
+  #decreases at.size()
+  while at != "" && at != "/" {
+    up = at.dir();
+    if up.size() >= at.size() { break; }
+    at = up;
+    if exists("{at}/loft.lock") { return "{at}/loft.lock"; }
+  }
+  ""
+}
+
+fn locked(source: text) -> vector<lil_lock::Locked> {
+  l = lock_over(source);
+  if l == "" { [] } else { lil_lock::read(file(l).content() ?? "").packages }
+}
+
+fn held(all: const vector<lil_lock::Locked>, name: text) -> text {
+  for p in all { if p.name == name { return p.version; } }
+  ""
+}
+
+// The directory of `name` as the program `source` would get it: the release its project holds, else the newest here.
+pub fn library_dir(name: text, source: text) -> text {
+  all = installed();
+  v = held(locked(source), name);
+  if v == "" || len([for i in all if i.name == name && i.version == v { 1 }]) == 0 { v = here(all, name); }
+  if v == "" { "" } else { "{lil_registry_cache::cache_in(lil_registry_cache::home())}/{name}-{v}" }
+}
+
+fn has_guide(dir: text) -> boolean { len([for f in file("{dir}/docs").files() if f.path.ends_with(".loft") { 1 }]) > 0 }
+
+// The library whose release is unpacked at `dir`.
+pub fn library_card(dir: text) -> text {
+  for i in installed() {
+    if i.path != dir { continue; }
+    about = "";
+    for l in shelf().libs { if l.name == i.name { about = l.about; } }
+    guide = if has_guide(dir) { " · [guide]({doc_page::SITE}lib-{i.name}-guide.html)" } else { "" };
+    return "**library `{i.name}`** {i.version}{if about == "" { "" } else { " — {about}" }}\n\n[API]({doc_page::SITE}lib-{i.name}-api.html){guide}";
+  }
+  ""
+}
+
+// What release `version` of `name` offers, as the index says; empty where it says nothing.
+fn offered(s: const Shelf, name: text, version: text) -> vector<site_std::Item> {
+  api = s.index.field("packages").field(name).field("versions").field(version).field("api");
+  if api.kind() != "JArray" { return []; }
+  [for i in 0..api.len() { site_std::Item { sig: api.item(i).field("sig").as_text() ?? "", doc: doc_page::lines_of(api.item(i).field("doc").as_text() ?? "") } }]
+}
+
+fn has_release(s: const Shelf, name: text, version: text) -> boolean { version != "" && s.index.field("packages").field(name).field("versions").has_field(version) }
+
+fn shelves(all: const vector<site_libs::Library>) -> vector<text> {
+  out: vector<text> = [];
+  for l in all {
+    c = l.categories[0] ?? "other";
+    if l.version != "" && !out.contains(c) { out += [c]; }
+  }
+  out.sort();
+  out
+}
+
+// ── What one type can do ──
+
+pub struct Operator { pub signs: text, pub signature: text }
+
+pub struct Caps {
+  pub name: text,
+  pub operators: vector<Operator>,
+  pub index: text,
+  pub meets: vector<text>,
+}
+
+fn signs_of(form: text) -> text {
+  match form {
+    "compare" => "<=>  <  <=  >  >=",
+    "plus" => "+  +=",
+    "minus" => "-  -=",
+    "times" => "*  *=",
+    "divided_by" => "/  /=",
+    "remainder" => "%  %=",
+    "negate" => "-x",
+    "next" => "for e in x",
+    "to_text" => "\"{{x}}\"",
+    _ => if form.starts_with("to_") { "x as {form[3..form.size()]}" } else { form }
+  }
+}
+
+fn index_forms(e: el::El, name: text, d: integer) -> text {
+  match name {
+    "vector" => "v[i] an element · v[a..b] a slice",
+    "text" => "s[i] one character · s[a..b] a slice (byte offsets)",
+    "hash" | "sorted" | "index" | "spatial" | "trie" => "c[key] the record with that key",
+    _ => {
+      x = el::def(e, d);
+      if (x.def_type == el::DT_STRUCT || x.def_type == el::DT_ENUM) && x.source != el::STD_SOURCE {
+        "none — a type of its own reads an element through a named method (@F114)"
+      } else {
+        "none"
+      }
+    }
+  }
+}
+
+pub fn capabilities(e: el::El, name: text) -> Caps? {
+  d = el::def_nr(e, name);
+  if name == "" || d < 0 { return null; }
+  if ![el::DT_STRUCT, el::DT_ENUM, el::DT_TYPE].contains(el::def(e, d).def_type) { return null; }
+  head = "t_{name.size()}{name}_";
+  c = Caps { name: name, operators: [], index: index_forms(e, name, d), meets: [] };
+  for x in e.b.data.definitions {
+    if x.def_type == el::DT_INTERFACE {
+      if !x.name.starts_with("__") && el_dispatch::meets(e, x#index, d) && !c.meets.contains(x.name) { c.meets += [x.name]; }
+      continue;
+    }
+    if !x.operator_form || x.def_type != el::DT_FUNCTION || !x.name.starts_with(head) { continue; }
+    rest = x.name[head.size()..x.name.size()];
+    if rest.starts_with("#") { rest = rest[1..rest.size()]; }
+    form = rest.split('#')[0] ?? rest;
+    signature = "operator {form}{lil_api_surface::signature(e.b, x#index, "fn")}";
+    if len([for o in c.operators if o.signature == signature { 1 }]) == 0 { c.operators += [Operator { signs: signs_of(form), signature: signature }]; }
+  }
+  c.meets.sort();
+  c
+}
+
+const EQUALITY = "compare by value — a record field by field; no type redefines them";
+
+pub fn caps_text(c: const Caps) -> text {
+  out = "{c.name}\n  operators\n";
+  for o in c.operators { out += "    {o.signs:<14} {o.signature}\n"; }
+  "{out}    {"==  !=":<14} {EQUALITY}\n  [ ]\n    {c.index}\n  meets\n    {if len(c.meets) == 0 { "no interface" } else { c.meets.join(", ") }}\n"
+}
+
+// The definition of the operator `signs` a value of `c` stands before.
+pub fn operator_named(c: const Caps, signs: text) -> text {
+  for o in c.operators { if o.signs.split(' ').contains(signs) { return o.signature; } }
+  ""
+}
+
+fn caps_page(c: const Caps) -> Page {
+  out = "{BACK}# What `{c.name}` can do\n\n## Operators\n\n";
+  for o in c.operators { out += "- `{o.signs}` — `{o.signature}`\n"; }
+  out += "- `==  !=` — {EQUALITY}\n\n## [ ]\n\n{c.index}\n\n## Meets\n\n{if len(c.meets) == 0 { "no interface" } else { [for m in c.meets { "`{m}`" }].join(", ") }}\n";
+  Page { name: "type-{c.name}.md", words: out }
+}
+
+// ── The prompt's answers ──
+
+fn key_is(k: text, word: text) -> boolean { k == word || k[(k.find(":") ?? -1) + 1..k.size()] == word }
+
+fn answers_to(e: const catalogue::Entry, query: text) -> boolean {
+  q = query.to_lowercase();
+  if q.starts_with("@") { q = q[1..q.size()]; }
+  e.tag.to_lowercase() == q || e.group == q || len([for k in e.keys if key_is(k, q) { 1 }]) > 0 || e.title.to_lowercase().contains(q) || catalogue::summary(e).to_lowercase().contains(q)
+}
+
+pub fn features(all: const vector<catalogue::Entry>, query: text) -> text {
+  whole = len([for g in catalogue::GROUPS if g.key == query { 1 }]) > 0;
+  out = "";
+  for g in catalogue::GROUPS {
+    if (query == "" && g.key == catalogue::MAINTAINERS) || (whole && g.key != query) { continue; }
+    rows = [for e in all if e.group == g.key && (query == "" || whole || answers_to(e, query)) { "  {"@{e.tag}":<6} {cut(e.title, WIDTH - 9)}\n" }];
+    if len(rows) > 0 { out += "{g.title}\n{rows.join("")}\n"; }
+  }
+  if out == "" { return "nothing in the catalogue answers `{query}` — `:features` lists it all\n"; }
+  if query == "" { out += "`:doc @F2` shows one entry · `:features <word>` searches · `:features {catalogue::MAINTAINERS}` is how loft itself is built\n"; }
+  out
+}
+
+pub fn libs(s: const Shelf) -> text {
+  if s.problem != "" { return "{s.problem}\n"; }
+  have = installed();
+  out = "";
+  for c in shelves(s.libs) {
+    out += "{c}\n";
+    for l in s.libs {
+      if l.version == "" || (l.categories[0] ?? "other") != c { continue; }
+      v = here(have, l.name);
+      state = if v == "" { "" } else if v == l.version { "installed" } else { "installed {v}" };
+      out += "{cut("  {l.name:<16} {l.version:<8} {state:<16} {l.about}", WIDTH).trim_end()}\n";
+    }
+    out += "\n";
+  }
+  "{out}{len(s.libs)} libraries · `:api <library>` lists what one offers · `loft install <library>` fetches one\n"
+}
+
+pub fn api(s: const Shelf, name: text, word: text, source: text) -> text {
+  if s.problem != "" { return "{s.problem}\n"; }
+  found = [for l in s.libs if l.name == name { l.version }];
+  if len(found) == 0 { return "no library `{name}` in the registry — `:libs` lists them\n"; }
+  own = held(locked(source), name);
+  v = if has_release(s, name, own) { own } else { found[0]! };
+  if v == "" { return "`{name}` has no published version\n"; }
+  all = offered(s, name, v);
+  if len(all) == 0 { return "the registry does not record the public surface of {name} {v} — `loft api {name}` reads it from the installed package\n"; }
+  rows = [for i in all if i.sig.contains(word) { "{catalogue::item(i.sig, i.doc, WIDTH)}\n" }];
+  "{name} {v} — {len(all)} public item(s){if word == "" { "" } else { ", {len(rows)} with `{word}`" }}\n\n{rows.join("")}"
+}
+
+// The entries `query` names: one by its tag, else those about a construct of that name.
+pub fn found(all: const vector<catalogue::Entry>, query: text) -> vector<catalogue::Entry> {
+  one = catalogue::by_tag(all, query);
+  if one != null { return [one!]; }
+  [for e in all if len([for k in e.keys if key_is(k, query) { 1 }]) > 0 { e }]
+}
+
+pub fn entry_text(e: const catalogue::Entry) -> text {
+  run = if catalogue::example(e) == "" { "" } else { "`:doc @{e.tag} run` runs the example in a scratch session.\n" };
+  "@{e.tag} — {e.title}\n\n{catalogue::plain(catalogue::blocks(e.body), WIDTH)}\nFull text: {catalogue::page(e)}\n{run}"
+}
+
+// `:doc <query>`: a feature, then what the program has by that name, then a library or its function.
+pub fn doc(all: const vector<catalogue::Entry>, cards: const vector<lang_buffer::Card>, query: text) -> text {
+  entries = found(all, query);
+  if len(entries) > 0 { return [for e in entries { entry_text(e) }].join("\n"); }
+  if len(cards) > 0 { return [for c in cards { "{catalogue::item(c.signature, c.doc, WIDTH)}  — {c.place}:{c.line}\n\n" }].join(""); }
+  s = shelf();
+  parts = query.split_text("::");
+  if len(parts) == 2 {
+    for l in s.libs {
+      if l.name != parts[0]! || l.version == "" { continue; }
+      rows = [for i in l.items if i.sig.contains("fn {parts[1]!}(") { catalogue::item(i.sig, i.doc, WIDTH) }];
+      if len(rows) > 0 { return rows.join("\n"); }
+    }
+  }
+  for l in s.libs {
+    if l.name == query && l.version != "" {
+      return "{l.name} {l.version} — library\n{catalogue::wrapped(l.about, WIDTH, "  ")}  {len(l.items)} public item(s) · `:api {l.name}` lists them · `loft install {l.name}` fetches it\n";
+    }
+  }
+  "nothing named `{query}` — `:features` and `:libs` list what there is\n"
+}
+
+// ── The pages ──
+
+fn first_sentence(t: text) -> text {
+  flat = [for w in t.replace("\n", " ").split(' ') if w != "" { w }].join(" ");
+  at = flat.find(". ");
+  cut(if at == null { flat } else { flat[0..at! + 1] }, 160)
+}
+
+fn row_of(e: const catalogue::Entry) -> text { "- [@{e.tag} — {e.title}]({e.tag}.md) — {first_sentence(catalogue::summary(e))}\n" }
+
+pub fn feature_pages(all: const vector<catalogue::Entry>) -> vector<Page> {
+  top = "# What you can use in loft {lil_install::running_version(loft_version::LOFT_VERSION)}\n\nEvery language feature by subject, then every library.  Follow a link for the whole entry and its example.\n";
+  inside = "{BACK}# Inside loft (maintainers)\n\nHow loft itself is built — the entries a program does not use.\n\n";
+  n = 0;
+  for g in catalogue::GROUPS {
+    rows = [for e in all if e.group == g.key { row_of(e) }];
+    if g.key == catalogue::MAINTAINERS {
+      inside += rows.join("");
+      n = len(rows);
+    } else if len(rows) > 0 {
+      top += "\n## {g.title}\n\n{rows.join("")}";
+    }
+  }
+  top += "\n## Libraries\n\n- [Every library you can use](libraries.md)\n\n## Inside loft\n\n- [How loft itself is built](inside.md) — {n} entries for maintainers\n";
+  out = [Page { name: ROOT, words: top }, Page { name: "inside.md", words: inside }];
+  for e in all {
+    out += [Page { name: "{e.tag}.md", words: "{BACK}# @{e.tag} — {e.title}\n\n{catalogue::markdown(catalogue::blocks(e.body))}\n\nFull text: <{catalogue::page(e)}>\n" }];
+  }
+  out
+}
+
+fn item_page(i: const site_std::Item) -> text { "```loft\n{i.sig.trim_end()}\n```\n{[for p in doc_page::paragraphs_of(i.doc) { "\n{p}\n" }].join("")}" }
+
+// The type whose method `sig` is, "" for none.
+fn self_type(sig: text) -> text {
+  at = sig.find("(self: ");
+  if at == null { return ""; }
+  rest = sig[at! + 7..sig.size()];
+  end = min(rest.find(",") ?? rest.size(), rest.find(")") ?? rest.size());
+  t = rest[0..end].trim();
+  if t.starts_with("&") { t[1..t.size()] } else { t }
+}
+
+fn library_page(s: const Shelf, l: const site_libs::Library, version: text, here_v: text) -> Page {
+  dir = "{lil_registry_cache::cache_in(lil_registry_cache::home())}/{l.name}-{here_v}";
+  more = if here_v == "" {
+    " · not installed here: `loft install {l.name}`"
+  } else if has_guide(dir) {
+    " · [guide]({doc_page::SITE}lib-{l.name}-guide.html)"
+  } else {
+    " · no guide in the installed copy"
+  };
+  out = "[← libraries](libraries.md)\n\n# {l.name} {version}\n\n{l.about}\n\n[API]({doc_page::SITE}lib-{l.name}-api.html){more}\n\n";
+  items = offered(s, l.name, version);
+  if len(items) == 0 {
+    out += "The registry does not record the public surface of {l.name} {version} — `loft api {l.name}` reads it from the installed package.\n";
+  }
+  types: vector<text> = [];
+  for i in items { t = self_type(i.sig); if t != "" && !types.contains(t) { types += [t]; } }
+  types.sort();
+  for t in types { out += "## {t}\n\n{[for i in items if self_type(i.sig) == t { "{item_page(i)}\n\n" }].join("")}"; }
+  free = [for i in items if self_type(i.sig) == "" { "{item_page(i)}\n\n" }];
+  if len(free) > 0 { out += "## Types and functions\n\n{free.join("")}"; }
+  Page { name: "lib-{l.name}.md", words: out }
+}
+
+pub fn library_pages(s: const Shelf, holds: const vector<lil_lock::Locked>) -> vector<Page> {
+  top = "{BACK}# Libraries\n\n";
+  if s.problem != "" { return [Page { name: "libraries.md", words: "{top}{s.problem}\n" }]; }
+  have = installed();
+  out: vector<Page> = [];
+  for c in shelves(s.libs) {
+    top += "## {c}\n\n";
+    for l in s.libs {
+      if l.version == "" || (l.categories[0] ?? "other") != c { continue; }
+      own = held(holds, l.name);
+      v = here(have, l.name);
+      state = "newest {l.version}{if own == "" { "" } else { " · this project uses {own}" }}{if v == "" { " · `loft install {l.name}`" } else { " · installed {v}" }}";
+      top += "- [{l.name}](lib-{l.name}.md) — {l.about} ({state})\n";
+      out += [library_page(s, l, if has_release(s, l.name, own) { own } else { l.version }, v)];
+    }
+    top += "\n";
+  }
+  [Page { name: "libraries.md", words: top }] + out
+}
+
+// The pages as the program `source` may use them, written where they changed; and the one of `caps`.  Answers the page to
+// open, or what went wrong.
+pub fn site(root: text, source: text, caps: Caps?) -> Opened {
+  running = lil_install::running_version(loft_version::LOFT_VERSION);
+  dir = "{lil_registry_cache::home()}/.loft/doc/overview-{running}";
+  lock = lock_over(source);
+  index = "{lil_registry_cache::cache_in(lil_registry_cache::home())}/index.json";
+  have = [for i in installed() { "{i.name}-{i.version}" }].join(" ");
+  stamp = "{running}\n{lock}\n{if lock == "" { "" } else { file(lock).content() ?? "" }}\n{if exists(index) { "{mtime(index)}" } else { "" }}\n{have}";
+  if !exists("{dir}/{ROOT}") || (file("{dir}/.stamp").content() ?? "") != stamp {
+    if !is_dir(dir) && !mkdir_all(dir).ok() { return Opened { page: "", problem: "the overview could not be written to {dir}" }; }
+    pages = feature_pages(catalogue::entries(root)) + library_pages(shelf(), locked(source));
+    for p in pages + [Page { name: ".stamp", words: stamp }] {
+      if !file("{dir}/{p.name}").write(p.words).ok() { return Opened { page: "", problem: "the overview could not be written to {dir}" }; }
+    }
+  }
+  if caps == null { return Opened { page: "{dir}/{ROOT}", problem: "" }; }
+  p = caps_page(caps!);
+  if !file("{dir}/{p.name}").write(p.words).ok() { return Opened { page: "", problem: "{dir}/{p.name} could not be written" }; }
+  Opened { page: "{dir}/{p.name}", problem: "" }
+}
+
+pub struct Opened { pub page: text, pub problem: text }

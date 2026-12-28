@@ -1114,9 +1114,9 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     }
     tbody = [
       el_ir::v_set(tfv, el_ir::v_block([trd!.code], elm, "Vector Index")),
-      el_ir::v_set(tev, el::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: tr.vec_known }, ir::NdInt { n: 65535 }])),
+      el_ir::v_set(tev, el::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: el_ex_base::made_row(e, tr) }, ir::NdInt { n: 65535 }])),
       tput!,
-      el::cl(e, "OpFinishRecord", [ir::NdVar { n: rv }, ir::NdVar { n: tev }, ir::NdInt { n: tr.vec_known }, ir::NdInt { n: 65535 }])
+      el::cl(e, "OpFinishRecord", [ir::NdVar { n: rv }, ir::NdVar { n: tev }, ir::NdInt { n: el_ex_base::made_row(e, tr) }, ir::NdInt { n: 65535 }])
     ];
     tops: vector<ir::Node> = if tin_buffer { [el::cl(e, "OpClearVector", [ir::NdVar { n: rv }]), init] } else { [
       el::cl(e, "OpDatabase", [ir::NdVar { n: tdb }, ir::NdInt { n: tr.main_known }]),
@@ -1184,14 +1184,10 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   }
   el_vars::set_var_type(vars, ev, ir::TyReference { n: enr, dep: [if in_buffer { rv } else { db }] });
   w = ir::NdVar { n: ev };
-  narrow_elem = match vt_inner {
-    TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || el_types::uint4(nsp),
-    TyOptional { inner: noi } => match noi { TyInteger { spec: nsp3 } => el_types::narrow_width(nsp3) > 0, _ => false },
-    _ => false
-  };
+  narrow_elem = el_types::base(vt_inner) is TyInteger;
   body = [
     el_ir::v_set(fv, read),
-    el_ir::v_set(ev, el::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])),
+    el_ir::v_set(ev, el::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])),
     // A record element is copied into the new slot (`OpCopyRecord`), a scalar written there.
     if record || proj_rec {
       place = if proj_rec && struct_ref(e, proj!.ft) >= 0 { el::def(e, struct_ref(e, proj!.ft)).known_type } else if proj_rec { element_place_type(e, proj!.ft) } else if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
@@ -1205,7 +1201,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     } else {
       el::cl(e, el_ex_object::tuple_set_op(vt_inner), [w, ir::NdInt { n: 0 }, ir::NdVar { n: fv }])
     },
-    el::cl(e, "OpFinishRecord", [ir::NdVar { n: rv }, w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])
+    el::cl(e, "OpFinishRecord", [ir::NdVar { n: rv }, w, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])
   ];
   ops: vector<ir::Node> = if in_buffer { [el::cl(e, "OpClearVector", [ir::NdVar { n: rv }]), init] } else { [
     el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
@@ -2025,7 +2021,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
     return lifted!;
   }
   if !e.first_pass && !vars.stmt_construct && !el_types::is_unknown(expected) && !(expected is TyVoid) && x.tp is TyVoid && !el_ex_if::ends_in_halt(e, x.code) {
-    el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got void on a match arm");
+    el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
     return ex(x.code, expected);
   }
   if e.first_pass || el_types::is_unknown(expected) || x.tp is TyVoid || x.tp is TyNull || x.tp is TyNever {
@@ -2067,7 +2063,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   c = el_convert::convert_admitting(e, vars, x.code, x.tp, expected);
   if c == null {
     if !e.first_pass {
-      el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got {el_convert::source_type_name(e, x.tp)} on a match arm{el_convert::present_list_cure(e, x.tp, expected)}");
+      el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got {el_convert::source_type_name(e, x.tp)} on a match arm{el_convert::enum_number_cure(e, x.tp, expected)}{el_convert::present_list_cure(e, x.tp, expected)}");
     }
     return ex(x.code, expected);
   }

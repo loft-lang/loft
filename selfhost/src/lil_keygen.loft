@@ -1,0 +1,190 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — the keys the registry is trusted by: making one, signing a document of the registry, and asking
+// whether a signature holds.  For the maintainer's own machine (`doc/claude/REGISTRY_BOOTSTRAP.md`); it
+// uses no network.  `selfhost/front/keygen.loft` is its command.
+use crt;
+use lil_integrity;
+use lil_registry_cache;
+
+const PRIVATE = "registry-signing-key.bin";
+const PUBLIC = "registry-signing-key.pub";
+const TRUSTED = "`trusted_keys()` in selfhost/src/lil_integrity.loft";
+
+fn fail(what: text, code: integer = 1) -> integer {
+  eprintln("loft-keygen: {what}");
+  code
+}
+
+fn help() {
+  for l in ["loft-keygen — Ed25519 keypair tool for the loft registry trust root.", "", "Commands:",
+    "  generate                  Create a new keypair.",
+    "                            Writes {PRIVATE} (private)",
+    "                            and {PUBLIC} (public hex).", "",
+    "  format --in <pub_file>    Read a hex public key from <pub_file>, or from the input",
+    "                            without --in, and print it as a line of",
+    "                            {TRUSTED}.", "",
+    "  sign --in <data> --key <private.bin> --out <data>.sig",
+    "                            Sign <data> with the private key.",
+    "                            Writes a raw 64-byte Ed25519 signature.", "",
+    "  message --purpose index|advisories --in <doc> --out <msg>",
+    "                            Write the message a purpose-prefixed signature",
+    "                            (<doc>.sig2) is made over: the purpose, then the",
+    "                            document.  Sign <msg> with `sign` or the card and",
+    "                            store that signature as <doc>.sig2.", "",
+    "  verify --in <data> --sig <data>.sig --pub <hex>",
+    "                            Verify a signature against a public key, 64 hex",
+    "                            characters (or --pub-file <path>).  Exits 0 on valid,",
+    "                            1 on invalid.", "",
+    "Run `generate` on an offline machine.  Back up the .bin file to a",
+    "hardware token and a sealed offline location.  The private key",
+    "NEVER leaves your trusted hardware."] {
+    eprintln(l);
+  }
+}
+
+// ---- Options and files ---------------------------------------------------------------------------
+
+fn option(args: const vector<text>, name: text) -> text {
+  for i in 0..len(args) - 1 { if args[i] == name { return args[i + 1]!; } }
+  ""
+}
+
+fn as_bytes(v: const vector<integer>) -> vector<u8> { [for b in v { (b & 255) as u8 }] }
+
+fn hex(v: const vector<integer>) -> text { [for b in v { "{b:02x}" }].join("") }
+
+fn as_line(v: const vector<integer>) -> text { "[{[for b in v { "0x{b:02x}" }].join(", ")}]" }
+
+fn nibble(c: integer) -> integer {
+  if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { -1 }
+}
+
+// The key 64 hex characters name; empty when they name none.
+pub fn key_of(t: text) -> vector<integer> {
+  h = t.trim();
+  if size(h) != 64 { return []; }
+  out: vector<integer> = [];
+  for i in 0..32 {
+    high = nibble(h.byte_at(2 * i));
+    low = nibble(h.byte_at(2 * i + 1));
+    if high < 0 || low < 0 { return []; }
+    out += [high * 16 + low];
+  }
+  out
+}
+
+// ---- The commands --------------------------------------------------------------------------------
+
+// `dir` ends in a `/`, or is "" for the current one.
+pub fn generate(dir: text, rest: const vector<text>) -> integer {
+  private = "{dir}{PRIVATE}";
+  public = "{dir}{PUBLIC}";
+  // (A mistyped option must not make a key in passing.)
+  if len(rest) > 0 { return fail("generate: unexpected argument `{rest[0]!}` (generate takes none; try --help)", 2); }
+  if exists(private) || exists(public) {
+    return fail("refusing to overwrite existing key files in cwd.\n  Move or delete `{PRIVATE}` / `{PUBLIC}` first.");
+  }
+  if !crt::secret_file(private, 32) { return fail("cannot make {private} (on Windows a file cannot be closed to others here: use the offline Unix machine)"); }
+  secret = [for b in lil_registry_cache::read_or_empty(private) { b as integer }];
+  key = lil_integrity::public_key(secret);
+  if !file(public).write(hex(key)).ok() { return fail("write {public}"); }
+  println("Generated keypair:\n  private:    {PRIVATE} (32 bytes, chmod 600)\n  public:     {PUBLIC} (64-char hex)\n");
+  println("Public key (a line of {TRUSTED}):\n    {as_line(key)}\n");
+  println("Next steps:\n  1. Back up {PRIVATE} to a hardware token + sealed offline copy.\n     (See REGISTRY_BOOTSTRAP.md § Step 1.5 for the 3-2-1 backup layout.)");
+  println("  2. Move {PRIVATE} to your daily signing location,\n     e.g. ~/.loft/trust-root/{PRIVATE} (chmod 600,\n     inside FileVault/LUKS-encrypted home).\n  3. Add the public key's line above.\n");
+  println("Daily signing (run on your trusted laptop, NOT in CI):\n  loft-keygen sign --in index.json \\\n                   --key ~/.loft/trust-root/{PRIVATE} \\\n                   --out index.json.sig\n  git add index.json.sig && git commit -m 'sign index.json'\n");
+  println("The private key never leaves your laptop; no GitHub Secret needed.");
+  0
+}
+
+fn typed() -> text {
+  out: vector<u8> = [];
+  b = crt::input_byte();
+  #decreases 4096 - len(out)
+  while b >= 0 && len(out) < 4096 {
+    out += [(b & 255) as u8];
+    b = crt::input_byte();
+  }
+  text_from_bytes(out)
+}
+
+fn format(rest: const vector<text>) -> integer {
+  from = option(rest, "--in");
+  if from != "" && !is_file(from) { return fail("cannot read {from}"); }
+  key = key_of(if from == "" { typed() } else { file(from).content() ?? "" });
+  if len(key) == 0 { return fail("expected 32 bytes of hex (64 chars)"); }
+  println("    {as_line(key)}");
+  0
+}
+
+fn sign(rest: const vector<text>) -> integer {
+  for name in ["--in", "--key", "--out"] { if option(rest, name) == "" { return fail("sign: missing {name}"); } }
+  from = option(rest, "--in");
+  to = option(rest, "--out");
+  if !is_file(from) { return fail("cannot read {from}"); }
+  secret = [for b in lil_registry_cache::read_or_empty(option(rest, "--key")) { b as integer }];
+  if len(secret) != 32 { return fail("key file must be 32 bytes (raw Ed25519 private), got {len(secret)}"); }
+  data = lil_registry_cache::read_or_empty(from);
+  if !lil_registry_cache::replace_file(to, as_bytes(lil_integrity::signature(secret, data))) { return fail("cannot write {to}"); }
+  println("signed {from} ({len(data)} bytes) -> {to} (64-byte Ed25519 signature)");
+  0
+}
+
+fn message(rest: const vector<text>) -> integer {
+  for a in rest {
+    if a#index % 2 == 0 && !["--purpose", "--in", "--out"].contains(a) { return fail("message: unexpected argument `{a}`", 2); }
+  }
+  named = option(rest, "--purpose");
+  if named != "index" && named != "advisories" { return fail("message: --purpose index|advisories is required", 2); }
+  from = option(rest, "--in");
+  to = option(rest, "--out");
+  if from == "" || to == "" { return fail("message: --in <doc> and --out <msg> are required", 2); }
+  if !is_file(from) { return fail("message: cannot read {from}"); }
+  purpose = if named == "index" { lil_integrity::FOR_INDEX } else { lil_integrity::FOR_ADVISORIES };
+  if !lil_registry_cache::replace_file(to, lil_integrity::prefixed_message(purpose, lil_registry_cache::read_or_empty(from))) {
+    return fail("message: cannot write {to}");
+  }
+  0
+}
+
+fn verify(rest: const vector<text>) -> integer {
+  for name in ["--in", "--sig"] { if option(rest, name) == "" { return fail("verify: missing {name}"); } }
+  from = option(rest, "--in");
+  kept = option(rest, "--pub-file");
+  named = if option(rest, "--pub") != "" { option(rest, "--pub") } else if kept != "" { file(kept).content() ?? "" } else { "" };
+  if named == "" { return fail("verify: missing --pub <hex> or --pub-file <path>"); }
+  key = key_of(named);
+  if len(key) == 0 { return fail("public key must be 32 bytes (64 hex chars)"); }
+  for p in [from, option(rest, "--sig")] { if !is_file(p) { return fail("cannot read {p}"); } }
+  sig = lil_registry_cache::read_or_empty(option(rest, "--sig"));
+  if len(sig) != 64 { return fail("signature file must be 64 bytes (raw Ed25519), got {len(sig)}"); }
+  if !lil_integrity::signed_by(key, lil_registry_cache::read_or_empty(from), sig) {
+    eprintln("FAIL — signature invalid");
+    return 1;
+  }
+  println("OK — signature valid");
+  0
+}
+
+// The exit code: 0, 1 for what failed, 2 for what was asked wrongly.
+pub fn run(args: const vector<text>) -> integer {
+  // (Anywhere: `generate --help` must not make a key.)
+  if len(args) == 0 || args.contains("-h") || args.contains("--help") {
+    help();
+    return 0;
+  }
+  rest = args[1..len(args)];
+  match args[0]! {
+    "generate" => generate("", rest),
+    "format" => format(rest),
+    "sign" => sign(rest),
+    "message" => message(rest),
+    "verify" => verify(rest),
+    _ => {
+      help();
+      1
+    }
+  }
+}

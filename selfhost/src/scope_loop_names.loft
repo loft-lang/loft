@@ -113,6 +113,7 @@ fn split_names(code: ir::Node, f: ir::Function, found: Found) -> ir::Node {
   for g in found.names {
     scopes = scopes_of(g.mentions);
     if len(scopes) < 2 {
+      view_own_record(code, f, g);
       continue;
     }
     names: vector<integer> = [for _ in g.mentions { g.v }];
@@ -151,6 +152,32 @@ fn split_names(code: ir::Node, f: ir::Function, found: Found) -> ir::Node {
     name_views(out, f, a);
   }
   out
+}
+
+// An arm of a `parallel` block is a part of the body its variables were made for
+// (`scope_arm_bodies`), and the type of a fn local says which closure record the name's LAST bind
+// built: with one name bound in two arms, a record of the other arm.  Here the local views the record
+// its own last bind built, so that record has one release (`@FR-C-Arms`).
+fn view_own_record(code: ir::Node, f: ir::Function, g: Named) {
+  shared = scope_fn::tp(f, g.v);
+  if !is_fn(shared) {
+    return;
+  }
+  record = -1;
+  for m in g.mentions {
+    if m.binds {
+      record = m.record;
+    }
+  }
+  if record < 0 {
+    return;
+  }
+  for d in own::depend_of(shared) {
+    if names(code, d) {
+      return;
+    }
+  }
+  f.variables[g.v].type_def = [scope_move_elide::with_deps(shared, [record])];
 }
 
 // What a local split off the name `v` views: the deps of the shared type its own binds read — that

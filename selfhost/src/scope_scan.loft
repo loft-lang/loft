@@ -64,6 +64,7 @@ pub struct Ops {
   pub fn_ref_detach_shared: integer,
   pub clear_vector: integer,
   pub ref_is_null: integer,
+  pub child_rec: integer,
   pub put_ref: integer,
   // `Data::any_closure_drop`: some lambda's closure record has a drop cascade.
   pub any_closure_drop: boolean,
@@ -75,8 +76,15 @@ pub struct Ops {
   // `disturbed_params_map`: the places each loft function disturbs through its
   // parameters, built by `check` before its loop.
   pub disturbed: vector<opt_vr_disturb::DPlace>,
+  // `record * 65536 + capture` of each frame scanned so far: a closure record that stays beside
+  // one which may leave (`scope_staying_closures`), for the verdicts read after the pass.
+  pub stays_beside: vector<integer> = [],
   pub cw_done: vector<boolean> = [],
   pub cw_mask: vector<integer> = [],
+  // The closure record types that borrow because a name of the frame holds them beside a call's
+  // closure (`scope_mixed_names`), of each frame scanned so far: the verdicts read after the pass
+  // see its releases in the body.
+  pub borrowing_records: vector<integer> = [],
   pub ev: scope_copy_events::Facts
 }
 
@@ -105,6 +113,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     fn_ref_detach_shared: scope_fn::def_nr(b, "OpFnRefDetachShared"),
     clear_vector: scope_fn::def_nr(b, "OpClearVector"),
     ref_is_null: scope_fn::def_nr(b, "OpRefIsNull"),
+    child_rec: scope_fn::def_nr(b, "OpChildRec"),
     put_ref: scope_fn::def_nr(b, "OpPutRef"),
     any_closure_drop: any_closure_drop(b),
     vec_cascades: vec_cascades(b),
@@ -2010,7 +2019,7 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
       // the closure record takes its store (`@FR-O-Witness`), at the write itself, for a record
       // built in place in a struct's field is no `Set` of a fn-ref local (loft#1867).
       cw = get(s.owner_witness, mapped(s, c));
-      if scope_fn::fn_label(f, mapped(s, rec)).starts_with("___clos_") && cw >= 0 {
+      if scope_fn::fn_label(f, mapped(s, rec)).starts_with("___clos_") && cw >= 0 && !borrows_beside_a_leaver(s, f, rec, c) {
         ops: vector<ir::Node> = [];
         ls: vector<ir::Node> = [];
         post: vector<ir::Node> = [];
@@ -2290,6 +2299,14 @@ pub fn is_emptying(o: Ops, n: ir::Node) -> boolean {
         _ => is_emptying(o, t)
       }
     },
+    _ => false
+  }
+}
+
+// Does closure record local `rec` only borrow capture `c`, leaving the store with its witness?
+fn borrows_beside_a_leaver(s: Scopes, f: ir::Function, rec: integer, c: integer) -> boolean {
+  match scope_fn::base(scope_fn::tp(f, rec)) {
+    TyReference { n: r } => scope_fn::has(s.capture_build_backing.stays_beside_a_leaver, r * 65536 + c),
     _ => false
   }
 }
