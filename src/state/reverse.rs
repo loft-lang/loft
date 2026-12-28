@@ -177,7 +177,10 @@ impl OwnedCoroSnapshot {
             .map(|f| {
                 std::mem::size_of::<CoroutineFrame>()
                     + f.stack_bytes.len()
-                    + f.text_owned.iter().map(|(_, s)| s.len() + 32).sum::<usize>()
+                    + f.text_owned
+                        .iter()
+                        .map(|(_, s)| s.len() + 32)
+                        .sum::<usize>()
                     + f.call_frames.len() * std::mem::size_of::<CallFrame>()
                     + f.held.len() * std::mem::size_of::<DbRef>()
             })
@@ -294,7 +297,10 @@ struct PauseFold {
 
 impl PauseFold {
     fn byte_cost(&self) -> usize {
-        self.store_deltas.iter().map(StoreDelta::byte_cost).sum::<usize>()
+        self.store_deltas
+            .iter()
+            .map(StoreDelta::byte_cost)
+            .sum::<usize>()
             + self
                 .text_deltas
                 .iter()
@@ -747,10 +753,7 @@ impl ReverseState {
                 {
                     continue;
                 }
-                let cur_str = state
-                    .database
-                    .store(&state.stack_cur)
-                    .read::<Str>(rec, fld);
+                let cur_str = state.database.store(&state.stack_cur).read::<Str>(rec, fld);
                 let p = cur_str.ptr as usize;
                 let slen = cur_str.len as usize;
                 if p == 0 {
@@ -758,11 +761,12 @@ impl ReverseState {
                 }
                 if let Some(patched) = self.relocs.iter().find_map(|rl| {
                     let old_end = rl.old_ptr.saturating_add(rl.old_len.max(1));
-                    (p >= rl.old_ptr && p < old_end && (p - rl.old_ptr) + slen <= rl.new_len)
-                        .then(|| Str {
+                    (p >= rl.old_ptr && p < old_end && (p - rl.old_ptr) + slen <= rl.new_len).then(
+                        || Str {
                             ptr: (rl.new_ptr + (p - rl.old_ptr)) as *const u8,
                             len: cur_str.len,
-                        })
+                        },
+                    )
                 }) {
                     self.write_stack_str_slot(state, fld, patched);
                 }
@@ -979,7 +983,10 @@ impl State {
                 let text_deltas = d.reverse_state.diff_and_advance_texts(self);
                 let byte_cost = std::mem::size_of::<ReverseStep>()
                     + regs.byte_cost()
-                    + store_deltas.iter().map(StoreDelta::byte_cost).sum::<usize>()
+                    + store_deltas
+                        .iter()
+                        .map(StoreDelta::byte_cost)
+                        .sum::<usize>()
                     + text_deltas
                         .iter()
                         .map(TextSlotDelta::byte_cost)
@@ -1075,8 +1082,8 @@ impl State {
         self.stack_cur = step.regs.stack_cur;
         self.stack_high = step.regs.stack_high;
         self.stack_pos = step.regs.stack_pos;
-        self.stack_cap_bytes = self.database.allocations[self.stack_cur.store_nr as usize]
-            .byte_capacity() as u32;
+        self.stack_cap_bytes =
+            self.database.allocations[self.stack_cur.store_nr as usize].byte_capacity() as u32;
         debug_assert_eq!(self.stack_cap_bytes, step.regs.stack_cap_bytes);
         self.stack_base = stack_base_of(&self.database, &self.stack_cur);
         self.arguments = step.regs.arguments;

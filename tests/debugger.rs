@@ -1750,8 +1750,7 @@ fn a_null_local_seeds_with_its_type() {
 #[test]
 fn proof_program_forward_and_back_matches_whole_memory_copies() {
     let mut p = repl();
-    let defs = [
-        "struct Box { id: integer, label: text }\n\
+    let defs = ["struct Box { id: integer, label: text }\n\
          struct Bag { items: vector<integer>, tag: text }\n\
          fn gen(prefix: text, count: integer) -> iterator<text> {\n\
            i = 0;\n\
@@ -1783,8 +1782,7 @@ fn proof_program_forward_and_back_matches_whole_memory_copies() {
            total = grown + b1.id + tval + shrunk + len(bag.items) + msg.size() + first.size() + second.size() + done.size();\n\
            assert(shrunk > 0 && total > 350, \"{shrunk} {total}\");\n\
            total\n\
-         }",
-    ];
+         }"];
     let mut state = run_to_pause(&mut p, &defs, "proof()", "proof", 16);
     assert_eq!(
         state.reverse_total_bytes(),
@@ -1811,7 +1809,10 @@ fn proof_program_forward_and_back_matches_whole_memory_copies() {
         steps += 1;
     }
     assert_eq!(state.paused_line(), Some(31), "reached line 31");
-    assert!(steps > 15, "stepped through coroutine and store ops: {steps}");
+    assert!(
+        steps > 15,
+        "stepped through coroutine and store ops: {steps}"
+    );
 
     for back_idx in 0..steps {
         let want_k = steps - 1 - back_idx;
@@ -1846,7 +1847,10 @@ fn proof_program_forward_and_back_matches_whole_memory_copies() {
 
     // Re-step forward from the restored start all the way to line 31 and then program finish.
     for fwd in 1..=steps {
-        assert!(state.debug_step(StepMode::Into, &p.data), "re-forward {fwd}");
+        assert!(
+            state.debug_step(StepMode::Into, &p.data),
+            "re-forward {fwd}"
+        );
         assert_eq!(state.paused_line(), lines[fwd], "re-forward {fwd} line");
         assert_eq!(frame_str(&state), frames[fwd], "re-forward {fwd} frame");
     }
@@ -1873,8 +1877,7 @@ fn proof_program_forward_and_back_matches_whole_memory_copies() {
 #[test]
 fn reverse_byte_bound_evicts_oldest_first_and_diffs_only_changed_blocks() {
     let mut p = repl();
-    let defs = [
-        "fn run_vec() -> integer {\n\
+    let defs = ["fn run_vec() -> integer {\n\
            v: vector<integer> = [];\n\
            for k in 0..4096 { v += [k]; }\n\
            s = 0;\n\
@@ -1885,8 +1888,7 @@ fn reverse_byte_bound_evicts_oldest_first_and_diffs_only_changed_blocks() {
            v[4000] = 303;\n\
            s += v[4000];\n\
            s\n\
-         }",
-    ];
+         }"];
     // Pause at line 5 (`v[0] = 101;`), after the 32 KB vector `v` has already been built.
     let mut state = run_to_pause(&mut p, &defs, "run_vec()", "run_vec", 5);
     state.set_reverse(true);

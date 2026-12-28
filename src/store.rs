@@ -4113,7 +4113,11 @@ impl Store {
                     grown
                 };
                 if m.defined {
-                    unsafe { self.ptr.add(old_bytes).write_bytes(0, new_bytes - old_bytes) };
+                    unsafe {
+                        self.ptr
+                            .add(old_bytes)
+                            .write_bytes(0, new_bytes - old_bytes)
+                    };
                 }
             } else {
                 let old = self.ptr;

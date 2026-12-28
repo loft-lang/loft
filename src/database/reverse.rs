@@ -130,9 +130,7 @@ impl StoreDelta {
     #[must_use]
     pub(crate) fn byte_cost(&self) -> usize {
         match self {
-            Self::BecameLive { old_meta, .. } => {
-                std::mem::size_of::<Self>() + old_meta.byte_cost()
-            }
+            Self::BecameLive { old_meta, .. } => std::mem::size_of::<Self>() + old_meta.byte_cost(),
             Self::Released {
                 old_meta,
                 old_bytes,
