@@ -344,7 +344,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
   }
   frame_records: vector<integer> = [];
   for r in 0..count {
-    if is_record_local(f, r) {
+    if is_record_local(f, r) && !scope_closure_keep::record_moved(s.closure_keep, r) {
       frame_records += [r];
     }
   }

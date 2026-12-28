@@ -130,6 +130,7 @@ mod kept_closure;
 mod last_use;
 mod loop_captures;
 mod loop_names;
+mod mixed_names;
 mod nameless_parts;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]

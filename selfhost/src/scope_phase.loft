@@ -33,6 +33,7 @@ use scope_const_fn;
 use scope_store_flow;
 use ir_pass_tree;
 use scope_steps;
+use scope_mixed_names;
 
 pub struct Phase {
   pub code: ir::Node,
@@ -234,6 +235,12 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
     }
   }
   s.capture_build_backing = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, function, orig_code, s.views_to_materialise);
+  for w in scope_mixed_names::frame_builds(b, function, orig_code) {
+    match scope_fn::base(scope_fn::tp(function, w)) {
+      TyReference { n: r } => scope_scan::set_add(ops.borrowing_records, r),
+      _ => {}
+    }
+  }
   if env_variable("LOFT_TRACE_CAPTURE_BUILDS") != null && scope_capture_builds::builds_closures(function) {
     t = scope_capture_builds::trace(b.data.definitions[d_nr]!.name, s.capture_build_backing);
     eprintln("{t}");
