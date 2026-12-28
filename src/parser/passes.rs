@@ -1073,10 +1073,12 @@ impl Parser {
         self.force_tret.clear();
         self.report_tret_promotions(None);
         let mut promoted = crate::fxhash::FxHashSet::default();
-        while !self.force_tret.is_empty() {
+        let mut round = 0;
+        while !self.force_tret.is_empty() || !self.data.withheld_text.is_empty() {
+            round += 1;
             // A function that answers a call to one just promoted now answers a text of its own
             // frame: its callers are asked again, until nothing gains a buffer (loft#3144).
-            let callers = self.targeted_tret_promotion();
+            let callers = self.targeted_tret_promotion(round);
             promoted.extend(self.force_tret.drain());
             self.report_tret_promotions(Some(&callers));
         }
