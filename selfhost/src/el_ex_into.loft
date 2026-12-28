@@ -3951,8 +3951,12 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       if is_dflt && ft is TyVector {
         hin = match ft { TyVector { inner } => inner, _ => ir::TyVoid };
         hnm = el_types::elem_name(e, hin);
-        hvt = if hnm == "" { -1 } else { el_schema::elem_vector_store(e, hin, hnm) };
+        hvt = if hnm == "" { -1 } else { el_ex_base::vector_store(e, hin, hnm) };
         hrow = el_ex_vector::append_row(e, hin);
+        // (A tuple's record is laid out after the first pass.)
+        if e.first_pass && (hvt < 0 || hrow < 0) {
+          return [];
+        }
         if hvt < 0 || hrow < 0 {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;

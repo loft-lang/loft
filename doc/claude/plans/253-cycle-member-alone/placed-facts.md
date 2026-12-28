@@ -66,19 +66,29 @@ reads that one (`Bundle.scoped`, Rust's `Data::scoped`).  `return_class` has no 
 ## Open
 
 Differences between the two halves' headers over the language suite's programs, each placed as a
-library.  The two switches of step 4 change none of them.
+library (`probes/lil/header_lines.py`).  The two switches of step 4 change none of them.
 
-- `@swept`: step 3f.
+- `@swept`: step 3f.  Most programs that differ do so in this line alone.
+- The program file's own header: Rust writes one where a function of that file can be called from
+  another, loft in loft never does.  No build places a program from it, so it stays a known
+  difference.
+
+The rest are differences in the code the two halves make, which the header repeats; each is cured
+in the elaborator, not in the header's writer:
+
 - A literal vector of records: Rust answers it from a constant (`OpConstRef`), loft in loft builds
   it, so the function's return class and the type keys of its file differ (`(R-Const)`).
 - `@fact par_write`: a refusal through a generic's instance is worded by its instance, and one
   through a hook is written in loft in loft alone.
-- `@returns` of an enum's dispatcher: a borrow of parameter 0 in Rust, of no parameter in loft in
-  loft.
+- `@returns` and `@never_mints` of an enum's dispatcher: a borrow of parameter 0 in Rust, of no
+  parameter in loft in loft.
 - `@buffer`, `@never_mints` and `@returns` of a function that answers a nullable field or joins two:
   Rust writes the answer as a view, loft in loft into a buffer.
+- A parameter of a function type that answers a nullable borrow (`fn(H) -> &I?`): loft in loft
+  drops which parameter the answer borrows.
 - `@bodied` and every line after it, one place apart: a function one half makes and the other does
   not (the `__par_` and `__vb_` workers of a `par` loop, a lambda in a generic, a second lambda of
   one capture).
 - `@vector` and `@keyed`: a type of another file is named by another number.
-- `@calls`: the order of the callees where one is called in an argument.
+- `@calls`: the order of the callees where one is called in an argument, and a release
+  (`OpDropAll`) one half calls and the other does not.
