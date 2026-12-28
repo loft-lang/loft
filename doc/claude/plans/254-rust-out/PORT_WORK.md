@@ -44,7 +44,7 @@ Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their tex
 joined.
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
-the ledger of the tests inside `src/`.  Parts 0, 2, 4 and 9 are done but for what they name.
+the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 
@@ -642,15 +642,40 @@ all three.
 Then go through the debugger, the profiler and the traces once more, on what the C runtime answers under
 `_WIN32`, and list here whatever else the port does not have there.
 
-**d. The rows that leave.**  R20 allows no loss a user can see.  Read the `leaves` rows of
-[src-ledger.tsv](src-ledger.tsv) again by that measure, and turn each that is one into `made`.  One is known:
-a directory whose name on disk is not valid UTF-8 can be read, written and listed by the Rust
-(`src/file_access/mod.rs`).
-
 **Done when** 200 steps over the list of a million numbers stay under three times the memory of the same
 session without stepping back, on both halves; `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
 stepping back pass on Linux, macOS and Windows; and no row of QUESTIONS.md or this file calls a debugging
-feature "not offered".  Hand over a, b, c and d each on its own.
+feature "not offered".  Hand over a, b and c each on its own.
+
+### 12. The ledger says what is there today
+
+For `cloud-no-rust`, before anything else of its list.  [src-ledger.tsv](src-ledger.tsv) has a row for each
+test inside `src/`, and it says what the port still owes before the Rust can go (R20).  Its verdicts are from
+the day each file was read, and much was built since.  Bring every row to the state of today.  Verdicts are
+written by hand in `src-ledger-judged.tsv`; `probes/src_tests.py --ledger` makes the other file from it.
+
+- **`made` and `open`**: is the property there now?  Then name the test that guards it without the Rust, see
+  that test go red on the defect, and write `covered`.  Is it not there?  Then the row stays, with the Part of
+  this file that builds it in its note.  A row that no Part names gets one.
+- **`leaves`**: may a user notice when it is gone, on any platform, in an answer, a message, a command, a
+  file or a speed?  Then it is `made`.  The note of each row that stays says why only the Rust's own insides
+  need it.  One is known to be wrong: a directory whose name on disk is not valid UTF-8, which the Rust reads,
+  writes and lists (`src/file_access/mod.rs`).  Read those of `src/crash_report.rs` with care: R20 keeps the
+  crash report, so only what is its own bookkeeping leaves.
+- **`covered`**: the test that a row names exists, runs in CI and passes on the port, not only on the Rust.  A
+  script answers that for all of them; read by hand what it cannot decide.
+- **The other way round**: what the Rust does and no test in `src/` guards has no row.  Hold the commands, the
+  options, the `LOFT_*` switches, the diagnostics and the keys of `loft.toml` of the Rust against the port's,
+  and add what is missing to the Part where it belongs.
+
+Then bring the counts and the "not ported" sentences of [README.md](README.md) in line with it, and likewise
+the rows of [test-ledger-tests.tsv](test-ledger-tests.tsv) that are not closed.  `loft --check` and reading
+are enough for most rows; ask CI for a whole run, not the machine of others.
+
+**Done when** no row is `open`, each `made` row names its Part, each `leaves` row its reason, each `covered`
+row a test that runs, and a script says so, which the checks of every push run: a row whose test is gone,
+or a new `#[test]` in `src/` without a row, turns it red.  Offer after the `leaves` rows, after the `made`
+rows and at the end; the three counts, before and after, go into each offer.
 
 An issue goes by age: take the oldest one you hold first, and file what you find on the way without
 claiming it, unless the same commit cures it.
