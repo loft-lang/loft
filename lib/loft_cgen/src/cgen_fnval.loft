@@ -10,6 +10,7 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
+use type_hooks;
 use binds;
 use lower;
 use cgen;
@@ -19,7 +20,6 @@ use cgen_tables;
 use cgen_names;
 use cgen_natives;
 use cgen_types;
-use opt_names;
 
 fn plain_native(name: text) -> text {
   if name == "" || name.starts_with("n_parallel_") || name.starts_with("n_store_load_") {
@@ -419,7 +419,7 @@ pub fn drop_code(x: Cx, fns: vector<integer>) -> text {
       continue;
     }
     d = v#index;
-    cascade = opt_names::drop_cascade_nr(x.b, x.b.data.definitions[d]!.closure_record);
+    cascade = type_hooks::drop_cascade_nr(x.b, x.b.data.definitions[d]!.closure_record);
     if cascade >= 0 && cascade < len(x.b.data.definitions) && writes(fns, cascade) {
       out += "    case INT64_C({d}): {cgen_names::c_name_mode(x.b, x.dups, cascade, x.per_file)}(cx, f.clos); return;\n";
     }

@@ -8,6 +8,7 @@
 use el_fn_sources;
 use el_ex_base::*;
 use ir;
+use type_hooks;
 use syntax::*;
 use lex;
 use el;
@@ -47,7 +48,6 @@ use el_ex_link;
 use el_ex_copy;
 use scope_fn;
 use opt_length;
-use opt_vr_leaves;
 use el_vp_census;
 use diagnostics;
 use el_ex_into;
@@ -469,7 +469,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // `own::viewed_values` reads a loop variable off the variables themselves.
         el_vars::mark_loop_vars(vars, vars.vars);
         reach = borrow_reach::borrow_reach(vars.vars, [for rc in raw_caps { el_vars::program_var(vars, rc) }]);
-        droppable = [for x in vars.vars { reach[x#index]! && opt_vr_leaves::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
+        droppable = [for x in vars.vars { reach[x#index]! && type_hooks::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
         for rc in raw_caps {
           rv = el_vars::program_var(vars, rc);
           if rv >= 0 && !vars.vars[rv].argument {

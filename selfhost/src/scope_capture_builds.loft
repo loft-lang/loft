@@ -7,6 +7,7 @@
 // (`CaptureBuilds`, `capture_build_backings`) the free emitter reads about each capture.
 
 use ir;
+use type_hooks;
 use own;
 use scope_fn;
 use scope_scan;
@@ -15,7 +16,6 @@ use scope_closure_keep;
 use scope_capture_adoption;
 use scope_branch_shared;
 use scope_handles;
-use opt_vr_leaves;
 use ir_pass_tree;
 use scope_arm_binds;
 use scope_inline_returns;
@@ -1512,7 +1512,7 @@ fn exit_hand_capture(b: ir::Bundle, f: ir::Function, out: CaptureBuilds, w: inte
     return heap;
   }
   // (A store that owns a droppable keeps the frame's release: its scope-end hook runs there.)
-  if scope_fn::is_argument(f, c) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || (!by_pass && scope_fn::has(out.rebound_in_loop, c)) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
+  if scope_fn::is_argument(f, c) || type_hooks::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || (!by_pass && scope_fn::has(out.rebound_in_loop, c)) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
     return -1;
   }
   for bu in out.buffer_adopted {

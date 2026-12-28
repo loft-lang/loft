@@ -11,6 +11,7 @@
 // and the function is reported `unscoped: <fn>: <the first refusal>`.
 
 use ir;
+use type_hooks;
 use scope_copy_events;
 use ir_pass_tree;
 use scope_variants;
@@ -27,7 +28,6 @@ use scope_inline_returns;
 use scope_free_vars;
 use scope_get_free_vars;
 use scope_tuple_members;
-use opt_names;
 use opt_vr_disturb;
 use scope_drops;
 use scope_witness;
@@ -120,7 +120,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
 fn vec_cascades(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 6 && opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE {
+    if d.def_type == 6 && type_hooks::drop_cascade_nr(b, d#index) != type_hooks::NONE {
       out += [d#index];
     }
   }
@@ -138,7 +138,7 @@ fn drop_hooks(b: ir::Bundle) -> vector<boolean> {
 fn any_closure_drop(b: ir::Bundle) -> boolean {
   for d in b.data.definitions {
     r = d.closure_record;
-    if r >= 0 && r < len(b.data.definitions) && opt_names::drop_cascade_nr(b, r) != opt_names::NONE {
+    if r >= 0 && r < len(b.data.definitions) && type_hooks::drop_cascade_nr(b, r) != type_hooks::NONE {
       return true;
     }
   }

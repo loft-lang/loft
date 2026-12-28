@@ -15,7 +15,7 @@ use scope_tuple_members;
 use scope_backings;
 use scope_phase;
 use binds;
-use opt_vr_leaves;
+use type_hooks;
 
 fn leaves_as_value(val: ir::Node, v: integer) -> boolean {
   match val {
@@ -356,7 +356,7 @@ fn arm_bind_find(n: ir::Node, v: integer, out: vector<ir::Node>) {
 // The holder of a call's answer, declared in the arm by the parser (`declared_in_its_block`,
 // loft#3288), is an owner like a local the program wrote.
 fn holds_answered_record(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
-  scope_fn::has(f.inline_refs, v) && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v))
+  scope_fn::has(f.inline_refs, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
 }
 
 fn confined_to_one_arm(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> boolean {

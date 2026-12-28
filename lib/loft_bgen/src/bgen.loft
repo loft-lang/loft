@@ -10,6 +10,7 @@
 // this writer does not write — never as bytes that differ.
 
 use ir;
+use type_names;
 use frame;
 use own;
 use binds;
@@ -2897,7 +2898,7 @@ fn return_known_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match base(tp) {
     TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
     TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]?.known_type ?? 65535 } else {
-      nm = lower::type_key(b, tp) ?? "";
+      nm = type_names::type_key(b, tp) ?? "";
       if nm == "" { 65535 } else { types::named(b.types, nm) ?? 65535 }
     },
     _ => known_type_of(b, tp),
