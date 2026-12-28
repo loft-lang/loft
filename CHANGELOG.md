@@ -2022,6 +2022,11 @@ answer, or a stop (#3073).
 program ("a store was freed twice") where the closure stands in a struct field, or where the
 variable came from a pattern.
 
+**A hash gives back the room of the rows it lost.**  A `hash` that held 20,000 rows and lost all but 100 kept
+the table of 20,000, and every walk over it read that whole table.  The next row added now makes the table
+again at the size of what is left, and `store_reclaim` can then return the memory.  A hash whose rows come and
+go keeps its size, where its table used to double each time it filled up with removed rows (#3116).
+
 ## 2026-12
 
 ### May need a change in your setup
