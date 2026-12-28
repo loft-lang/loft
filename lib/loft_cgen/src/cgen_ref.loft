@@ -1050,7 +1050,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_enum_of_text(cx, {names}, sizeof {names} / sizeof *{names}, {as_view(w, v)})", kind: K_ENUM };
   }
   // `Stores::record_from_text`: a new store holding the type the text describes.
-  if name == "OpCastVectorFromText" && count == 2 {
+  if name == "OpCastVectorFromText" && count == 3 {
     tp = cgen_fn::literal(w, args[1], "type") ?? return none();
     if tp < 0 || tp > 65535 {
       refuse(w, "a type out of range");
@@ -1060,8 +1060,9 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     if w.why != "" {
       return none();
     }
+    checked = cgen_fn::literal(w, args[2], "checked") ?? return none();
     v = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {cgen::parse_number(x, tp)})", kind: K_REF };
+    return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {cgen::parse_number(x, tp)}, {checked})", kind: K_REF };
   }
   // The out-of-line child records and a buffer's own store.
   if name == "OpStoreBufOnly" && count == 1 {
@@ -2604,6 +2605,9 @@ pub fn clear_before_mint(b: ir::Bundle, w: W, ops: vector<ir::Node>, i: integer,
 pub fn reserve_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: integer, ind: integer, head: &boolean) -> integer {
   head = false;
   if w.gen_elem != "" || cgen_transient::lean(w) || cgen_apart::av_any(w) || (env_variable("LOFT_NO_PUSH_RUN_RESERVE") ?? "0") != "0" {
+    return -1;
+  }
+  if at < 0 || at >= end || !opt_push::may_push(x.b, ops[at]!) {
     return -1;
   }
   shown: vector<ir::Node> = ops[0..end];

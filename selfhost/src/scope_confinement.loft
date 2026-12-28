@@ -14,7 +14,7 @@ use scope_fn;
 // `Set(vdb, Null)`.
 pub fn is_var_null_init(op: ir::Node, vdb: integer) -> boolean {
   match scope_fn::unspan(op) {
-    NdSet { var, inner } => var == vdb && scope_fn::unspan(inner) is NdNull,
+    NdSet { var, inner } => var == vdb && scope_fn::is_null(inner),
     _ => false
   }
 }
@@ -168,7 +168,7 @@ fn guard_refs(node: ir::Node, target: integer, free_ref: integer, stack: vector<
   match node {
     NdVar { n } => if n == target { guard_note(stack, lca); },
     NdSet { var, inner } => {
-      if var == target && !(scope_fn::unspan(inner) is NdNull) {
+      if var == target && !(scope_fn::is_null(inner)) {
         guard_note(stack, lca);
       }
       guard_refs(inner, target, free_ref, stack, lca);
@@ -296,10 +296,23 @@ pub fn guard_escapes(node: ir::Node, target: integer) -> boolean {
   if hit {
     return true;
   }
-  for c in scope_fn::children(node) {
-    if guard_escapes(c, target) {
-      return true;
-    }
+  match node {
+    NdSpan { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdCall { args: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if guard_escapes(kid, target) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if guard_escapes(kid, target) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdSet { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdReturn { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdDrop { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdYield { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdTuplePut { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if guard_escapes(when, target) { return true; } if guard_escapes(yes, target) { return true; } if guard_escapes(no, target) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if guard_escapes(made, target) { return true; } if guard_escapes(walked, target) { return true; } if guard_escapes(start, target) { return true; } },
+    _ => {}
   }
   false
 }
@@ -328,7 +341,7 @@ fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: bo
     NdSet { var, inner } => {
       _ = dominance_walk(inner, local, dom, ok, inv);
       if var == local {
-        return !(scope_fn::unspan(inner) is NdNull);
+        return !(scope_fn::is_null(inner));
       }
       dom
     },
@@ -422,13 +435,26 @@ fn dom_seq(xs: vector<ir::Node>, local: integer, dom: boolean, ok: Dom, inv: boo
 // A non-null `Set(local, …)` anywhere in `node`.
 fn assigns_local(node: ir::Node, local: integer) -> boolean {
   match node {
-    NdSet { var, inner } => if var == local && !(scope_fn::unspan(inner) is NdNull) { return true; },
+    NdSet { var, inner } => if var == local && !(scope_fn::is_null(inner)) { return true; },
     _ => {}
   }
-  for c in scope_fn::children(node) {
-    if assigns_local(c, local) {
-      return true;
-    }
+  match node {
+    NdSpan { inner: sub } => { if assigns_local(sub, local) { return true; } },
+    NdCall { args: kids } => for kid in kids { if assigns_local(kid, local) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if assigns_local(kid, local) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if assigns_local(kid, local) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if assigns_local(kid, local) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if assigns_local(kid, local) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if assigns_local(kid, local) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if assigns_local(kid, local) { return true; } },
+    NdSet { inner: sub } => { if assigns_local(sub, local) { return true; } },
+    NdReturn { inner: sub } => { if assigns_local(sub, local) { return true; } },
+    NdDrop { inner: sub } => { if assigns_local(sub, local) { return true; } },
+    NdYield { inner: sub } => { if assigns_local(sub, local) { return true; } },
+    NdTuplePut { inner: sub } => { if assigns_local(sub, local) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if assigns_local(when, local) { return true; } if assigns_local(yes, local) { return true; } if assigns_local(no, local) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if assigns_local(made, local) { return true; } if assigns_local(walked, local) { return true; } if assigns_local(start, local) { return true; } },
+    _ => {}
   }
   false
 }
@@ -450,11 +476,23 @@ fn recover_backer(code: ir::Node, vdb: integer, get_field: integer) -> integer {
     },
     _ => {}
   }
-  for c in scope_fn::children(code) {
-    r = recover_backer(c, vdb, get_field);
-    if r >= 0 {
-      return r;
-    }
+  match code {
+    NdSpan { inner: sub } => { r = recover_backer(sub, vdb, get_field); if r >= 0 { return r; } },
+    NdCall { args: kids } => for kid in kids { r = recover_backer(kid, vdb, get_field); if r >= 0 { return r; } },
+    NdCallRef { args: kids } => for kid in kids { r = recover_backer(kid, vdb, get_field); if r >= 0 { return r; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { r = recover_backer(kid, vdb, get_field); if r >= 0 { return r; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { r = recover_backer(kid, vdb, get_field); if r >= 0 { return r; } },
+    NdInsert { items: kids } => for kid in kids { r = recover_backer(kid, vdb, get_field); if r >= 0 { return r; } },
+    NdTuple { items: kids } => for kid in kids { r = recover_backer(kid, vdb, get_field); if r >= 0 { return r; } },
+    NdParallel { arms: kids } => for kid in kids { r = recover_backer(kid, vdb, get_field); if r >= 0 { return r; } },
+    NdSet { inner: sub } => { r = recover_backer(sub, vdb, get_field); if r >= 0 { return r; } },
+    NdReturn { inner: sub } => { r = recover_backer(sub, vdb, get_field); if r >= 0 { return r; } },
+    NdDrop { inner: sub } => { r = recover_backer(sub, vdb, get_field); if r >= 0 { return r; } },
+    NdYield { inner: sub } => { r = recover_backer(sub, vdb, get_field); if r >= 0 { return r; } },
+    NdTuplePut { inner: sub } => { r = recover_backer(sub, vdb, get_field); if r >= 0 { return r; } },
+    NdIf { cond: when, t: yes, f: no } => { r = recover_backer(when, vdb, get_field); if r >= 0 { return r; } r = recover_backer(yes, vdb, get_field); if r >= 0 { return r; } r = recover_backer(no, vdb, get_field); if r >= 0 { return r; } },
+    NdIter { create: made, next: walked, init: start } => { r = recover_backer(made, vdb, get_field); if r >= 0 { return r; } r = recover_backer(walked, vdb, get_field); if r >= 0 { return r; } r = recover_backer(start, vdb, get_field); if r >= 0 { return r; } },
+    _ => {}
   }
   -1
 }

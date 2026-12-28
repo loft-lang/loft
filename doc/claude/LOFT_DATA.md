@@ -373,9 +373,11 @@ point = { x: 1.0, y: 2.0 }
 ```
 
 Fields not specified get their `= expr` default, or the zero value for their type.
-Nullable fields default to `null`. A **bare (non-`Optional`) enum field is the one exception**: it
-has no zero value (an enum's 0 is `null`, which a non-null field may not hold), so omitting it is a
-compile error — provide it, give it `= <variant>`, or type it `E?` (@PLN116).
+Nullable fields default to `null`. An enum field takes its enum's default, which is the first
+variant (or the first one whose own fields have defaults, `(D-Enum)` in
+[formal/types.md](formal/types.md)); the `omitted-field-zero` advice names it. Give the field
+`= <variant>` for another one, or type it `E?` where the program must know that nothing was given.
+Omitting a `reference<T>` field is a compile error: it has no default.
 
 **A record with some fields changed is an UPDATE**: `d = Unit { hp: 0, ..u }` binds `d` to a copy
 of `u` and then writes the named fields — exactly what `d = u; d.hp = 0;` does, in one expression.

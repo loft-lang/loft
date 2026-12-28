@@ -1,0 +1,394 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I79 — a documentation page from a loft source: which comment lines are prose for its reader and which
+// are bookkeeping, the prose and the code as HTML, and the frame around them.  What a guide is written in is described in `doc/claude/DOC.md`.
+
+const TAGLINE = "Loft, a programming language for small browser games";
+const SITE = "https://loft-lang.org/loft/";
+
+pub fn lines_of(t: text) -> vector<text> {
+  out = [for l in t.split('\n') { if l.ends_with("\r") { l[..size(l) - 1] } else { l } }];
+  // (A last line that is ended has no other after it.)
+  if len(out) > 0 && out[len(out) - 1] == "" { out = [for i in 0..len(out) - 1 { out[i]! }]; }
+  out
+}
+
+pub fn escaped(t: text) -> text { t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+pub fn attribute(t: text) -> text { escaped(t).replace("\"", "&quot;") }
+
+// `Output and more` as `output-and-more`: the name of a page or of a place in one.
+pub fn slug(name: text) -> text {
+  out = "";
+  gap = false;
+  for c in name.to_lowercase() {
+    if !c.is_alphanumeric() { gap = true; continue; }
+    if gap && out != "" { out += "-"; }
+    gap = false;
+    out += "{c}";
+  }
+  out
+}
+
+// ---- What is not for the reader ------------------------------------------------------------------
+
+// What a comment line says behind its `//`; the line itself when it has none.
+fn behind_marker(line: text) -> text {
+  t = line.trim();
+  if t.starts_with("//") { t[2..].trim() } else { t }
+}
+
+// Does a text begin with the tag of a worked example, `@AAA-123`?
+pub fn is_example_tag(t: text) -> boolean {
+  if size(t) < 8 || t.byte_at(0) != 64 || t.byte_at(4) != 45 { return false; }
+  for i in 1..4 { c = t.byte_at(i); if c < 65 || c > 90 { return false; } }
+  for i in 5..8 { c = t.byte_at(i); if c < 48 || c > 57 { return false; } }
+  true
+}
+
+// `Example: @AAA-123 — what it shows`, with or without its `//`: where a maintainer finds the example.
+pub fn is_example_citation(line: text) -> boolean {
+  t = behind_marker(line);
+  t.starts_with("Example:") && is_example_tag(t[8..].trim())
+}
+
+// `// @FR-…`: the rule a page's program holds loft to.
+pub fn is_rule_citation(line: text) -> boolean { line.trim().starts_with("//") && behind_marker(line).starts_with("@FR-") }
+
+// The lines of a comment without what points at an example: from such a line to the next empty one, which
+// stays, for it parts two paragraphs.
+pub fn without_citations(lines: const vector<text>) -> vector<text> {
+  out: vector<text> = [];
+  within = false;
+  for l in lines {
+    if is_example_citation(l) { within = true; continue; }
+    if within && l.trim() != "" { continue; }
+    within = false;
+    out += [l];
+  }
+  out
+}
+
+fn is_directive(t: text) -> boolean { t.starts_with("// @NAME: ") || t.starts_with("// @TITLE: ") }
+
+fn is_heading_of_file(t: text) -> boolean {
+  t == "" || t.starts_with("// Copyright") || t.starts_with("// SPDX") || t.starts_with("// GENERATED") || is_directive(t)
+}
+
+// ---- Prose ---------------------------------------------------------------------------------------
+
+// Where the span that `c[at]` opens is closed, or -1 when it opens none.  A backtick is closed by the
+// next.  An apostrophe is also a possessive and a contraction: it opens a span only where no word goes
+// before it, and closes one only where none follows.
+fn closing(c: const vector<character>, at: integer) -> integer {
+  q = c[at]!;
+  if q == '\'' && at > 0 && c[at - 1]!.is_alphanumeric() { return -1; }
+  for i in at + 1..len(c) {
+    if c[i]! != q { continue; }
+    if q == '`' { return if i > at + 1 { i } else { -1 }; }
+    if i > at + 1 && !(i + 1 < len(c) && c[i + 1]!.is_alphanumeric()) { return i; }
+  }
+  -1
+}
+
+// `**strong**`, `'code'` and `` `code` `` in a text that is escaped already.
+pub fn inline(t: text) -> text {
+  c = [for x in t { x }];
+  out = "";
+  at = 0;
+  #decreases len(c) - at
+  while at < len(c) {
+    x = c[at]!;
+    if x == '*' && at + 1 < len(c) && c[at + 1]! == '*' {
+      end = -1;
+      for i in at + 2..len(c) - 1 { if c[i]! == '*' && c[i + 1]! == '*' { end = i; break; } }
+      if end >= 0 {
+        out += "<strong>";
+        for i in at + 2..end { out += "{c[i]!}"; }
+        out += "</strong>";
+        at = end + 2;
+        continue;
+      }
+    }
+    if x == '\'' || x == '`' {
+      end = closing(c, at);
+      if end >= 0 {
+        out += "<code>";
+        for i in at + 1..end { out += "{c[i]!}"; }
+        out += "</code>";
+        at = end + 1;
+        continue;
+      }
+    }
+    out += "{x}";
+    at += 1;
+  }
+  out
+}
+
+struct Open {
+  para: vector<text>,
+  item: vector<text>,
+  code: vector<text>,
+  in_list: boolean,
+}
+
+fn shut_code(o: Open, out: &text) {
+  if len(o.code) == 0 { return; }
+  out += "<pre><code>";
+  for l in o.code { out += "{escaped(l)}\n"; }
+  out += "</code></pre>\n";
+  o.code = [];
+}
+
+fn shut_item(o: Open, out: &text) {
+  if len(o.item) == 0 { return; }
+  out += "<li>{inline(escaped(o.item.join(" ")))}</li>\n";
+  o.item = [];
+}
+
+fn shut_list(o: Open, out: &text) {
+  shut_item(o, out);
+  if o.in_list { out += "</ul>\n"; }
+  o.in_list = false;
+}
+
+fn shut_para(o: Open, out: &text) {
+  if len(o.para) == 0 { return; }
+  out += "<p>{inline(escaped(o.para.join(" ")))}</p>\n";
+  o.para = [];
+}
+
+fn shut_all(o: Open, out: &text) {
+  shut_code(o, out);
+  shut_list(o, out);
+  shut_para(o, out);
+}
+
+// Lines of prose: `## ` and `### ` head a part, `- ` or `* ` is an item, two spaces go on with what is
+// open and are code where nothing is, an empty line ends all of them.
+pub fn prose(lines: const vector<text>) -> text {
+  out = "";
+  o = Open { para: [], item: [], code: [], in_list: false };
+  for l in lines {
+    level = if l.starts_with("## ") { 2 } else if l.starts_with("### ") { 3 } else { 0 };
+    if level > 0 {
+      shut_all(o, out);
+      head = l[level + 1..];
+      out += "<h{level} id=\"{slug(head)}\">{inline(escaped(head))}</h{level}>\n";
+    } else if l.starts_with("- ") || l.starts_with("* ") {
+      shut_code(o, out);
+      shut_item(o, out);
+      shut_para(o, out);
+      if !o.in_list { out += "<ul>\n"; }
+      o.in_list = true;
+      o.item += [l[2..]];
+    } else if l.starts_with("  ") {
+      if o.in_list { o.item += [l.trim_start()]; }
+      else if len(o.para) > 0 && len(o.code) == 0 { o.para += [l.trim_start()]; }
+      else { o.code += [l[2..]]; }
+    } else if l == "" {
+      shut_all(o, out);
+    } else {
+      shut_code(o, out);
+      shut_list(o, out);
+      o.para += [l];
+    }
+  }
+  shut_all(o, out);
+  out
+}
+
+// The comment of a `pub` item as paragraphs: empty lines part them, and a backtick that is not closed is
+// a backtick.
+pub fn paragraphs(doc: const vector<text>) -> text {
+  out = "";
+  para = "";
+  for l in without_citations(doc) + [""] {
+    t = l.trim_end();
+    if l != "" {
+      if t != "" { para += if para == "" { t } else { " {t}" }; }
+      continue;
+    }
+    if para != "" { out += "<p>{spans(para)}</p>\n"; }
+    para = "";
+  }
+  out
+}
+
+fn spans(t: text) -> text {
+  parts = t.split('`');
+  out = "";
+  for i in 0..len(parts) {
+    p = attribute(parts[i]!);
+    out += if i % 2 == 0 { p } else if i + 1 < len(parts) { "<code>{p}</code>" } else { "`{p}" };
+  }
+  out
+}
+
+// ---- Code ----------------------------------------------------------------------------------------
+
+const KEYWORDS = " fn operator if else for in return break continue struct enum pub use type as not null true false and or limit default virtual ";
+const TYPES = " integer text boolean float single character vector sorted index hash reference u8 u16 u32 i8 i16 i32 i64 ";
+const BUILT_IN = " assert panic len round ceil floor abs sin cos log rev file min max sqrt typeof typedef ";
+
+fn class_of(word: text, called: boolean) -> text {
+  w = " {word} ";
+  if KEYWORDS.contains(w) { "kw" } else if TYPES.contains(w) { "ty" } else if BUILT_IN.contains(w) { "bi" }
+  else if (word[0] ?? ' ').is_uppercase() { "en" } else if called { "fn-call" } else { "" }
+}
+
+fn is_digit(c: character) -> boolean { c >= '0' && c <= '9' }
+
+fn number_end(c: const vector<character>, at: integer) -> integer {
+  base = if c[at]! == '0' && at + 1 < len(c) { "{c[at + 1]!}".to_lowercase() } else { "" };
+  based = base == "x" || base == "b" || base == "o";
+  end = if based { at + 2 } else { at };
+  for i in end..len(c) {
+    x = c[i]!;
+    within = if base == "x" { is_digit(x) || (x >= 'a' && x <= 'f') || (x >= 'A' && x <= 'F') }
+      else if base == "b" { x == '0' || x == '1' } else if base == "o" { is_digit(x) }
+      else { is_digit(x) || x == '.' || x == '_' };
+    if !within { break; }
+    end = i + 1;
+  }
+  if end < len(c) && (c[end]! == 'l' || c[end]! == 'f') { end + 1 } else { end }
+}
+
+fn marked(class: text, c: const vector<character>, at: integer, end: integer) -> text {
+  t = "";
+  for i in at..end { t += "{c[i]!}"; }
+  if class == "" { escaped(t) } else { "<span class=\"{class}\">{escaped(t)}</span>" }
+}
+
+fn code_line(line: text) -> text {
+  c = [for x in line { x }];
+  out = "";
+  at = 0;
+  #decreases len(c) - at
+  while at < len(c) {
+    x = c[at]!;
+    end = at + 1;
+    class = "";
+    if x == '/' && end < len(c) && c[end]! == '/' {
+      class = "cm";
+      end = len(c);
+    } else if x == '"' || x == '\'' {
+      class = if x == '"' { "st" } else { "ch" };
+      end = len(c);
+      for i in at + 1..len(c) { if c[i]! == x { end = i + 1; break; } }
+    } else if is_digit(x) {
+      class = "nm";
+      end = number_end(c, at);
+    } else if x.is_alphabetic() || x == '_' {
+      word = "";
+      end = len(c);
+      for i in at..len(c) {
+        if !c[i]!.is_alphanumeric() && c[i]! != '_' { end = i; break; }
+        word += "{c[i]!}";
+      }
+      called = false;
+      for i in end..len(c) { if c[i]! != ' ' { called = c[i]! == '('; break; } }
+      class = class_of(word, called);
+    }
+    out += marked(class, c, at, end);
+    at = end;
+  }
+  out
+}
+
+// Loft source with a `<span>` around what is a word of the language, a type, a number, a text and so on;
+// the classes are in `doc/claude/DOC.md`.
+pub fn code(lines: const vector<text>) -> text { [for l in lines { code_line(l) }].join("\n") }
+
+// ---- A guide -------------------------------------------------------------------------------------
+
+// The body of a guide: a loft program whose comments are the text and whose lines are the examples.
+pub fn guide(source: text) -> text {
+  out = "";
+  said: vector<text> = [];
+  shown: vector<text> = [];
+  heading = true;
+  in_example = false;
+  for line in lines_of(source) + [""] {
+    t = line.trim();
+    if is_directive(t) || is_rule_citation(t) || (heading && is_heading_of_file(t)) { continue; }
+    heading = false;
+    comment = t.starts_with("//");
+    // (The comment that names an example goes whole: what is said of it goes on over lines.)
+    if in_example && comment { continue; }
+    in_example = comment && is_example_tag(behind_marker(t));
+    if in_example { continue; }
+    if comment || t == "" {
+      if len(shown) > 0 { out += "<pre><code>{code(shown)}</code></pre>\n"; }
+      shown = [];
+    }
+    if !comment {
+      if len(said) > 0 { out += prose(said); }
+      said = [];
+      if t != "" { shown += [line]; }
+    } else {
+      rest = t[2..];
+      said += [if rest.starts_with(" ") { rest[1..] } else { rest }];
+    }
+  }
+  out
+}
+
+// ---- A page --------------------------------------------------------------------------------------
+
+fn head_of(title: text, name: text, about: text) -> text {
+  said = attribute(about);
+  whole = attribute("{title} — {TAGLINE}");
+  image = "{SITE}images/hero-brick-buster.png";
+  out = "  <meta name=\"description\" content=\"{said}\">\n<link rel=\"canonical\" href=\"{SITE}{name}.html\">\n";
+  for p in [("title", whole), ("description", said), ("type", "article"), ("url", "{SITE}{name}.html"), ("image", image), ("site_name", "Loft")] {
+    out += "<meta property=\"og:{p.0}\" content=\"{p.1}\">\n";
+  }
+  for p in [("card", "summary_large_image"), ("title", whole), ("description", said), ("image", image)] {
+    out += "<meta name=\"twitter:{p.0}\" content=\"{p.1}\">\n";
+  }
+  out
+}
+
+// A whole page: `name` is its file without `.html`, `about` the one sentence a search result shows.
+pub fn page(title: text, nav: text, body: text, name: text, about: text) -> text {
+  head = head_of(title, name, about);
+  h1 = title;
+  out = "";
+  out += "<!DOCTYPE html>\n";
+  out += "<html lang=\"en\">\n";
+  out += "<head>\n";
+  out += "<meta charset=\"utf-8\">\n";
+  out += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
+  out += "<title>{title} — {TAGLINE}</title>\n";
+  out += "{head}<link rel=\"stylesheet\" href=\"style.css\">\n";
+  out += "<style>.playground-link{{display:inline-block;margin:0.3em 0 0.8em;padding:4px 12px;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none;font-size:0.85em}}.playground-link:hover{{filter:brightness(1.15)}}@media print{{.playground-link{{display:none}}}}</style>\n";
+  out += "</head>\n";
+  out += "<body>\n";
+  out += "<nav>{nav}</nav>\n";
+  out += "<h1>{h1}</h1>\n";
+  out += "<article>\n";
+  out += "{body}\n";
+  out += "  </article>\n";
+  out += "<script src=\"search-index.js\"></script>\n";
+  out += "<script src=\"search.js\"></script>\n";
+  out += "<script>\n";
+  out += "(function(){{\n";
+  out += "var m={{\"Keywords\":\"keywords\",\"Texts\":\"texts\",\"Integers\":\"integers\",\"Boolean\":\"boolean\",\"Float\":\"float\",\"Functions\":\"functions\",\"Vector\":\"vector\",\"Structs\":\"structs\",\"Enums\":\"enums\",\"Sorted\":\"sorted\",\"Index\":\"index\",\"Hash\":\"hash\",\"File\":\"file\",\"Lexer\":\"lexer\",\"Parser\":\"parser\",\"Libraries\":\"libraries\",\"Store Locks\":\"store_locks\",\"Parallel execution\":\"parallel_execution\",\"Logging\":\"logging\",\"Time\":\"time\",\"Safety\":\"safety\",\"JSON\":\"json\",\"Generics\":\"generics\",\"Closures\":\"closures\",\"Coroutines\":\"coroutines\",\"Tuples\":\"tuples\",\"Match\":\"match\",\"Formatting\":\"formatting\"}};\n";
+  out += "var h=document.querySelector('h1');\n";
+  out += "if(!h)return;\n";
+  out += "var key=m[h.textContent];\n";
+  out += "if(!key)return;\n";
+  out += "var a=document.createElement('a');\n";
+  out += "a.className='playground-link';\n";
+  out += "a.href='playground.html?example='+key;\n";
+  out += "a.textContent='\\u25B6 Try in Playground';\n";
+  out += "h.parentNode.insertBefore(a,h.nextSibling);\n";
+  out += "}})();\n";
+  out += "</script>\n";
+  out += "</body>\n";
+  out += "</html>\n";
+  out
+}

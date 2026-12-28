@@ -2104,8 +2104,8 @@ one_of_several_args.rs	the_interpreter_copies_without_a_witness	output	—	—	0
 own_format_alignment.rs	db_baseline_unquoted_keys_bare_enum	leaves	—	—	0	—	open
 own_format_alignment.rs	db_text_escapes	leaves	—	—	0	—	open
 own_format_alignment.rs	db_float_whole_number	leaves	—	—	0	—	open
-own_format_alignment.rs	db_struct_type_tag	leaves	@FR-D-NoEnumF	—	7	loft-suite/rules/types/D-Opt/an-enum-fields-default-is-a-choice-the-declaration-makes.loft	open
-own_format_alignment.rs	db_unknown_enum_degrades_to_null	leaves	@FR-D-NoEnumF	—	7	loft-suite/rules/types/D-Opt/an-enum-fields-default-is-a-choice-the-declaration-makes.loft	open
+own_format_alignment.rs	db_struct_type_tag	leaves	@FR-D-Enum	—	7	loft-suite/rules/types/D-Opt/an-optional-enum-that-is-given-nothing-is-null.loft	open
+own_format_alignment.rs	db_unknown_enum_degrades_to_null	leaves	@FR-D-Enum	—	7	loft-suite/rules/types/D-Opt/an-optional-enum-that-is-given-nothing-is-null.loft	open
 own_format_alignment.rs	db_qualified_enum	leaves	—	—	0	—	open
 own_format_alignment.rs	show_loft_round_trips_struct	leaves	—	—	0	—	open
 own_format_alignment.rs	lang_struct_type_tag	language	—	—	0	—	open
@@ -3562,7 +3562,7 @@ store_lifetime_1523.rs	displaced_free_asks_the_container_interpret	wrapper	—	�
 store_lifetime_1523.rs	displaced_free_asks_the_container_native	wrapper	—	—	0	—	closed: tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft (falsification owed)
 store_lifetime_1523.rs	displaced_free_asks_the_container_strict_interpret	wrapper	—	—	0	—	needs: the runner must set LOFT_STRICT_STORES=1 for this file (an `// @ARMED: LOFT_STRICT_STORES=1` header; the file has none) and must fail on a USE AFTER FREE / NEVER FREED report — tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
 store_lifetime_1523.rs	displaced_free_asks_the_container_strict_native	wrapper	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	needs: the runner must set LOFT_STRICT_STORES=1 for this file (an `// @ARMED: LOFT_STRICT_STORES=1` header; the file has none) and must fail on a USE AFTER FREE / NEVER FREED report — tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
-store_lifetime_1523.rs	the_container_witness_is_load_bearing	wrapper	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	needs: a must-fail control run under switches (no header annotation expresses 'fails with X when armed with Y'), and the port must implement LOFT_NO_DISPLACED_WITNESS and LOFT_NO_BUFFER_DETACH — tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
+store_lifetime_1523.rs	the_default_of_a_coalesce_has_one_owner	wrapper	@FR-O-Owner	—	29	tests/scripts/586-h6-list-dir-survives-file-read.loft	needs: a run under switches, and the port must implement LOFT_NO_DISPLACED_WITNESS and LOFT_NO_BUFFER_DETACH — tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
 store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_interpret	wrapper	—	—	0	—	closed: tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft (falsification owed)
 store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_native	wrapper	—	—	0	—	closed: tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft (falsification owed)
 store_lifetime_1954.rs	sibling_rebind_keeps_the_pooled_buffer_strict_interpret	wrapper	—	—	0	—	needs: the runner must set LOFT_STRICT_STORES=1 for this file (an `// @ARMED: LOFT_STRICT_STORES=1` header; the file has none) and must fail on a USE AFTER FREE / NEVER FREED report — tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft

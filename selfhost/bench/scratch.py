@@ -1817,4 +1817,8 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["tools"]:
         print(json.dumps(list(tools())))
     else:
-        sys.exit("scratch.py entry TOOL | scratch.py tools | scratch.py workflow-builds")
+        usage = "scratch.py entry TOOL | scratch.py tools | scratch.py workflow-builds"
+        if sys.argv[1:] in (["--help"], ["-h"]):
+            print(usage)
+        else:
+            sys.exit(usage)

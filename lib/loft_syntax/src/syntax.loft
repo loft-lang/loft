@@ -1649,7 +1649,8 @@ fn skip_braced_tokens(p: Syntax, start: integer) -> integer {
   k = start;
   #decreases len(p.src) - k
   while k < len(p.src) {
-    if p.src[k] is LBrace {
+    // (A string's hole opens at its segment: `StrHole` stands for the `{` its `}` closes.)
+    if p.src[k] is LBrace || p.src[k] is StrHole {
       bd += 1;
     } else if p.src[k] is RBrace {
       bd -= 1;
@@ -2006,9 +2007,56 @@ pub fn op_expr(p: Syntax) -> integer? {
 fn coalesce_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [l: or_expr, (r: coalesce_tail)?] => if r == null { l } else { add(p, SBin { at: at, op: "??", l: l, r: r }) },
+    [l: or_expr, (r: coalesce_tail)?] => {
+      if r == null { return l; }
+      // A chain in brackets with a default after it is read without the brackets (loft#3248), so
+      // `(x ?? y) ?? d` is `x ?? (y ?? d)` as well: the same operand answers.
+      chain = in_brackets(p, l);
+      if goes_on(p, chain) { chain_with(p, chain, at + 1, r) } else { add(p, SBin { at: at, op: "??", l: l, r: r }) }
+    },
     _ => null
   }
+}
+
+// What the brackets `n` hold, through any that hold nothing but brackets; -1 for no brackets.
+fn in_brackets(p: Syntax, n: integer) -> integer {
+  match p.nodes[n] {
+    SParen { e } => {
+      held = e ?? -1;
+      inner = if held < 0 { -1 } else { in_brackets(p, held) };
+      if inner < 0 { held } else { inner }
+    },
+    _ => -1
+  }
+}
+
+// Is `n` a `??` chain that can take one more default?  After a `return`, a `break` or a
+// `continue` it cannot: the default would become part of that jump.
+fn goes_on(p: Syntax, n: integer) -> boolean {
+  if n < 0 { return false; }
+  match p.nodes[n] {
+    SBin { op, r } => op == "??" && !(p.nodes[r] is SJump) && (goes_on(p, r) || !is_chain(p, r)),
+    _ => false
+  }
+}
+
+fn is_chain(p: Syntax, n: integer) -> boolean {
+  match p.nodes[n] {
+    SBin { op } => op == "??",
+    _ => false
+  }
+}
+
+// The chain `n`, which starts at token `at`, with `d` as its last default.
+fn chain_with(p: Syntax, n: integer, at: integer, d: integer) -> integer {
+  match p.nodes[n] {
+    SBin { op, l, r } => if op == "??" {
+      more = chain_with(p, r, p.ends[l] + 1, d);
+      return add(p, SBin { at: at, op: op, l: l, r: more });
+    },
+    _ => {}
+  }
+  add(p, SBin { at: at, op: "??", l: n, r: d })
 }
 
 fn coalesce_tail(p: Syntax) -> integer? {
@@ -2578,15 +2626,51 @@ fn literal(p: Syntax) -> integer? {
   }
 }
 
-// StructLit <- Path '{' ('..' Expr ','? / Field (',' (Field / '..' Expr ','?))* ','?)? '}'
+// StructLit <- DotVariantLit / Path '{' ('..' Expr ','? / Field (',' (Field / '..' Expr ','?))* ','?)? '}'
 fn struct_lit(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [d: dot_variant_lit] => d,
     [n: path, LBrace, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, [], b),
     [n: path, LBrace, _s: shorthand_literal_allowed, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, b),
     [n: path, LBrace, _s: shorthand_literal_allowed, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, null),
     [n: path, LBrace, RBrace, _ok: empty_literal_allowed] => lit_node(p, at, n, [], null),
     _ => null
+  }
+}
+
+// loft#1733 — `Sh.Dot { r: 1 }` / `lib::Sh.Dot { r: 1 }`: read as a dot-marked `SStructLit`
+// when `{` opens with `field:` or `field,` (never `{ r }`, which stays a control arm's body,
+// nor `{ r: integer = 5; … }`, whose `=` and `;` fail `struct_field_init`), so elaboration
+// reports the constructor spellings without cascading.
+fn dot_variant_lit(p: Syntax) -> integer? {
+  match p {
+    [Ident { name: ln }, Scope, Ident { name: en }, Dot, Ident { name: vn }, lb: lbrace_tok, _ok: dot_lit_allowed, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] =>
+      add(p, SStructLit { at: lb, name: ln, member: vn, via: "{en}.", fields: fs, base: b }),
+    [Ident { name: ln }, Scope, Ident { name: en }, Dot, Ident { name: vn }, lb: lbrace_tok, _ok: dot_lit_allowed, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] =>
+      add(p, SStructLit { at: lb, name: ln, member: vn, via: "{en}.", fields: fs, base: null }),
+    [Ident { name: en }, Dot, Ident { name: vn }, lb: lbrace_tok, _ok: dot_lit_allowed, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] =>
+      add(p, SStructLit { at: lb, name: en, member: vn, via: ".", fields: fs, base: b }),
+    [Ident { name: en }, Dot, Ident { name: vn }, lb: lbrace_tok, _ok: dot_lit_allowed, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] =>
+      add(p, SStructLit { at: lb, name: en, member: vn, via: ".", fields: fs, base: null }),
+    _ => null
+  }
+}
+
+fn lbrace_tok(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [LBrace] => at,
+    _ => null
+  }
+}
+
+fn dot_lit_allowed(p: Syntax) -> integer? {
+  i = p.pos;
+  if i + 1 < len(p.src) && p.src[i] is Ident && (p.src[i + 1] is Colon || p.src[i + 1] is Comma) {
+    p.pos
+  } else {
+    null
   }
 }
 

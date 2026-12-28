@@ -442,7 +442,9 @@ fn report(session: &mut ReplSession, step_reason: &str, paused: bool, out: &mut 
         }
         out.push(event("stopped", &body));
     } else {
-        out.push(event("terminated", ""));
+        let failure = session.take_failure();
+        let error = failure.map(|f| format!("\"error\":{}", esc(&f.message_at())));
+        out.push(event("terminated", &error.unwrap_or_default()));
     }
 }
 

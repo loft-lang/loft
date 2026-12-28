@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What is worked out while a program is compiled is what running it would answer (`fold_op`, @I64): a
+// constant, a divisor's proof and a warning all rest on it, and nothing runs to contradict them.
+//
+// CHANNEL: the answer of each case.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_syntax/src
+use fold;
+
+fn int(op: text, a: integer, b: integer) -> text {
+  shown(fold::fold_op(op, [fold::VInt { n: a }, fold::VInt { n: b }]))
+}
+
+fn shown(r: fold::Folded?) -> text {
+  if r == null {
+    return "left to the run";
+  }
+  match r! {
+    VInt { n } => "{n}",
+    VLong { n } => if n == null { "long null" } else { "long {n!}" },
+    VFloat { f } => if f == null { "not a number" } else { "{f!}" },
+    VSingle { f } => if f == null { "single not a number" } else { "single {f!}" },
+    VBool { b } => "{b}",
+  }
+}
+
+fn says(got: text, want: text) {
+  assert(got == want, "got {got}, not {want}");
+}
+
+fn test_whole_numbers_wrap_as_the_run_does() {
+  says(int("OpAddInt", 2, 3), "5");
+  says(int("OpMinInt", 2, 3), "-1");
+  says(int("OpMulInt", 6, 7), "42");
+  says(int("OpAddInt", 2147483647, 1), "-2147483648");
+  says(int("OpMinInt", fold::MIN_I32, 1), "2147483647");
+  says(int("OpMulInt", 65536, 65536), "0");
+  says(int("OpDivInt", -7, 2), "-3");
+  says(int("OpModInt", -7, 2), "-1");
+  says(int("OpLtInt", 1, 2), "true");
+}
+
+// No quotient exists: the program answers for it where it runs.
+fn test_a_quotient_that_does_not_exist_is_left_to_the_run() {
+  for op in ["OpDivInt", "OpModInt"] {
+    says(int(op, 10, 0), "left to the run");
+    says(int(op, fold::MIN_I32, -1), "left to the run");
+    says(int(op, fold::MIN_I32, 1), if op == "OpDivInt" { "-2147483648" } else { "0" });
+  }
+}
+
+fn test_a_float_keeps_its_not_a_number() {
+  zero = fold::VFloat { f: 0.0 };
+  says(shown(fold::fold_op("OpDivFloat", [zero, zero])), "not a number");
+  says(shown(fold::fold_op("OpAddFloat", [fold::VFloat { f: 0.5 }, fold::VFloat { f: 0.25 }])), "0.75");
+}
+
+fn test_a_cast_folds_only_a_finite_number() {
+  one = fold::VFloat { f: 1.0 };
+  zero = fold::VFloat { f: 0.0 };
+  endless = fold::fold_op("OpDivFloat", [one, zero])!;
+  none = fold::fold_op("OpDivFloat", [zero, zero])!;
+  says(shown(fold::fold_op("OpConvIntFromFloat", [endless])), "left to the run");
+  says(shown(fold::fold_op("OpConvIntFromFloat", [none])), "left to the run");
+  says(shown(fold::fold_op("OpConvIntFromFloat", [fold::VFloat { f: -3.9 }])), "-3");
+  // Past 32 bits it is a long: a literal of the narrow kind would wrap.
+  says(shown(fold::fold_op("OpConvIntFromFloat", [fold::VFloat { f: 3000000000.0 }])), "long 3000000000");
+}
+
+fn test_a_sign_is_turned() {
+  says(shown(fold::fold_op("OpMinSingleInt", [fold::VInt { n: 5 }])), "-5");
+  says(shown(fold::fold_op("OpMinSingleInt", [fold::VInt { n: fold::MIN_I32 }])), "-2147483648");
+  says(shown(fold::fold_op("OpMinSingleFloat", [fold::VFloat { f: 3.125 }])), "-3.125");
+  says(shown(fold::fold_op("OpNot", [fold::VBool { b: true }])), "false");
+}
+
+fn test_only_what_is_listed_is_folded() {
+  says(shown(fold::fold_op("OpSqrt", [fold::VFloat { f: 4.0 }])), "left to the run");
+  says(int("OpNoSuchInt", 1, 2), "left to the run");
+  // Two kinds in one operator are nobody's sum.
+  says(shown(fold::fold_op("OpAddInt", [fold::VInt { n: 1 }, fold::VFloat { f: 1.0 }])), "left to the run");
+}
+
+fn test_the_constants_are_the_ones_the_run_answers() {
+  says(shown(fold::fold_op("OpMathPiFloat", [])), "{PI}");
+  says(shown(fold::fold_op("OpMathEFloat", [])), "{E}");
+  says("{PI}", "3.141592653589793");
+  says("{E}", "2.718281828459045");
+}

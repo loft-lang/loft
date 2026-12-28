@@ -385,14 +385,24 @@ pub fn upgrades(p: Program) -> Report? {
 // Can this program take over from the running one, whose stored values are laid out as the sidecar at
 // `path` says?  Null when they are its own.
 pub fn takes_over(p: Program, path: text) -> Report? {
+  carried(p, path, "the running world", "the running world is", "build")
+}
+
+// What the store file `store` goes through on its way into this program, by the sidecar beside it.
+// Null when it is laid out as the program's own.
+pub fn converts(p: Program, store: text) -> Report? {
+  carried(p, "{store}.dschema", store, "the store holds", "program")
+}
+
+fn carried(p: Program, path: text, what: text, holds: text, asker: text) -> Report? {
   out = Report { problem: "", made: [], refused: [] };
   base = read(file(path).content() ?? "");
   if base == null {
-    out.problem = "the running world.dschema is not a layout file";
+    out.problem = "{what}.dschema is not a layout file";
     return out;
   }
   if base!.root == "" {
-    out.problem = "the running world.dschema does not say which of its types is the store's root";
+    out.problem = "{what}.dschema does not say which of its types is the store's root";
     return out;
   }
   if p.floor != "" && base!.version != "" && lil_release::compare(base!.version, p.floor) < 0 {
@@ -403,7 +413,7 @@ pub fn takes_over(p: Program, path: text) -> Report? {
   tp = -1;
   for t in p.b.types { if t.name == base!.root { tp = t#index; } }
   if tp < 0 {
-    out.problem = "the running world is a `{base!.root}`, which this build does not define";
+    out.problem = "{holds} a `{base!.root}`, which this {asker} does not define";
     return out;
   }
   l = sidecars::described(p.b.types, [tp]);

@@ -1,0 +1,262 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — the files a built program carries with it, found from what names them: a page's own file system
+// and a device's packed files.  One rule for every target, so a program finds the same files on each.
+//
+// `--assets` names them; without it they are the files beside the program that it can open: one whose path
+// the program writes, or a file already taken names, and every file of a directory and an extension the
+// program writes apart, which is what `"{dir}/levels/{name}.json"` leaves of a path made at run time.
+
+pub struct Carried {
+  // By its path from the program, with `/`.
+  pub rel: text,
+  pub path: text,
+  pub why: text,
+}
+
+// No file above this size is read for the names of others.
+const READ_FOR_NAMES = 1048576;
+
+fn under(dir: text, before: text, out: &vector<text>) {
+  for name in list_dir(dir) ?? [] {
+    if name.starts_with(".") {
+      continue;
+    }
+    if is_dir("{dir}/{name}") {
+      under("{dir}/{name}", "{before}{name}/", out);
+    } else {
+      out += ["{before}{name}"];
+    }
+  }
+}
+
+pub fn files_under(dir: text) -> vector<text> {
+  out: vector<text> = [];
+  under(dir, "", out);
+  out.sort();
+  out
+}
+
+// `*` stands for any run of characters of one name, so for no `/`.
+pub fn matches(pattern: text, path: text) -> boolean {
+  fits_from(pattern, 0, path, 0)
+}
+
+fn fits_from(pattern: text, at: integer, path: text, from: integer) -> boolean {
+  p = at;
+  k = from;
+  #decreases pattern.size() - p
+  while p < pattern.size() {
+    want = pattern.byte_at(p);
+    if want == 42 {
+      for to in k..path.size() + 1 {
+        if to > k && path.byte_at(to - 1) == 47 {
+          return false;
+        }
+        if fits_from(pattern, p + 1, path, to) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if k >= path.size() || path.byte_at(k) != want {
+      return false;
+    }
+    p += 1;
+    k += 1;
+  }
+  k == path.size()
+}
+
+// The files `asked` names: a file, a directory for all that is in it, or a pattern; what starts with `!`
+// is taken out again.  A name nothing answers is told in `wrong`, so a slip of the pen ships no program
+// without its files.
+pub fn asked_for(dir: text, asked: const vector<text>, wrong: &text) -> vector<Carried> {
+  every = files_under(dir);
+  taken: vector<text> = [];
+  dropped: vector<text> = [];
+  for a in asked {
+    name = if a.starts_with("./") { a[2..a.size()] } else { a };
+    if name.starts_with("!") {
+      dropped += [name[1..name.size()]];
+      continue;
+    }
+    whole = name.rtrim_slash();
+    found = [for f in every if f == name || f.starts_with("{whole}/") || name.contains("*") && matches(name, f) { f }];
+    if len(found) == 0 && name != "assets" {
+      wrong = "--assets: `{name}` names no file beside the program";
+      return [];
+    }
+    for f in found {
+      if !taken.contains(f) && len(found) > 0 { taken += [f]; }
+    }
+  }
+  taken.sort();
+  out: vector<Carried> = [];
+  for f in taken {
+    stays = true;
+    for d in dropped {
+      if matches(d, f) || f.starts_with("{d.rtrim_slash()}/") { stays = false; }
+    }
+    if stays {
+      out += [Carried { rel: f, path: "{dir}/{f}", why: "named by --assets" }];
+    }
+  }
+  out
+}
+
+fn rtrim_slash(self: text) -> text {
+  end = self.size();
+  while end > 0 && self.byte_at(end - 1) == 47 { end -= 1; }
+  self[0..end]
+}
+
+fn octal(b: integer) -> boolean { b >= 48 && b <= 55 }
+
+// The texts of a C source, as they are at run time.  Where a fault is (`"game.loft", 120`) names a source,
+// never a file that is opened; a constant of the program (`loft_lit`) is no such place whatever follows it.
+pub fn literals(c: text) -> vector<text> {
+  out: vector<text> = [];
+  n = c.size();
+  i = 0;
+  #decreases n - i
+  while i < n {
+    b = c.byte_at(i);
+    if b == 47 && i + 1 < n && c.byte_at(i + 1) == 42 {
+      i += 2;
+      while i < n && !(c.byte_at(i) == 42 && i + 1 < n && c.byte_at(i + 1) == 47) { i += 1; }
+      i += 2;
+    } else if b == 47 && i + 1 < n && c.byte_at(i + 1) == 47 {
+      while i < n && c.byte_at(i) != 10 { i += 1; }
+    } else if b == 39 {
+      i += 1;
+      #decreases n - i
+      while i < n && c.byte_at(i) != 39 { i += if c.byte_at(i) == 92 { 2 } else { 1 }; }
+      i += 1;
+    } else if b == 34 {
+      constant = i >= 13 && c[i - 13..i] == "loft_lit(cx, " || i >= 9 && c[i - 9..i] == "loft_lit(";
+      said: vector<u8> = [];
+      i += 1;
+      #decreases n - i
+      while i < n && c.byte_at(i) != 34 {
+        e = c.byte_at(i);
+        if e != 92 || i + 1 >= n {
+          said += [(e & 255) as u8];
+          i += 1;
+          continue;
+        }
+        // What is no printable ASCII is written as its three octal digits (`cgen::c_string`).
+        if i + 3 < n && octal(c.byte_at(i + 1)) && octal(c.byte_at(i + 2)) && octal(c.byte_at(i + 3)) {
+          said += [(((c.byte_at(i + 1) - 48) * 64 + (c.byte_at(i + 2) - 48) * 8 + c.byte_at(i + 3) - 48) & 255) as u8];
+          i += 4;
+        } else {
+          said += [(c.byte_at(i + 1) & 255) as u8];
+          i += 2;
+        }
+      }
+      i += 1;
+      place = !constant && i + 2 < n && c.byte_at(i) == 44 && c.byte_at(i + 1) == 32 && c.byte_at(i + 2) >= 48 && c.byte_at(i + 2) <= 57;
+      if !place {
+        out += [text_from_bytes(said)];
+      }
+    } else {
+      i += 1;
+    }
+  }
+  out
+}
+
+fn is_extension(l: text) -> boolean {
+  if l.size() < 2 || l.size() > 9 || !l.starts_with(".") {
+    return false;
+  }
+  for k in 1..l.size() {
+    b = l.byte_at(k);
+    if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122) { return false; }
+  }
+  true
+}
+
+// Does `t` name `rel`: with a `/`, a quote or a line before it, and a quote or a line behind it?
+fn names(t: text, rel: text) -> boolean {
+  from = 0;
+  #decreases t.size() - from
+  while from < t.size() {
+    at = t[from..t.size()].find(rel);
+    if at == null { return false; }
+    s = from + at!;
+    e = s + rel.size();
+    before = s == 0 || [47, 34, 39, 10].contains(t.byte_at(s - 1));
+    after = e >= t.size() || [34, 39, 10].contains(t.byte_at(e));
+    if before && after { return true; }
+    from = e;
+  }
+  false
+}
+
+fn plain(l: text) -> text { if l.starts_with("./") { l[2..l.size()] } else { l } }
+
+// The files beside the program in `dir` that its C (`c`) can open.
+pub fn named_by(dir: text, c: text) -> vector<Carried> {
+  said = literals(c);
+  dirs: vector<text> = [];
+  exts: vector<text> = [];
+  direct: vector<text> = [];
+  for l in said {
+    if l.ends_with("/") && l.size() > 1 && !l.contains(" ") {
+      d = plain(l).rtrim_slash();
+      k = 0;
+      #decreases d.size() - k
+      while k < d.size() && d.byte_at(k) == 47 { k += 1; }
+      if k < d.size() { dirs += [d[k..d.size()]]; }
+    }
+    if is_extension(l) { exts += [l]; }
+    // Its path from the program, or the end of one behind a directory made at run time.
+    p = plain(l);
+    direct += [if p.starts_with("/") { p[1..p.size()] } else { p }];
+  }
+  every = files_under(dir);
+  out: vector<Carried> = [];
+  read: vector<text> = [];
+  from: vector<text> = [];
+  grew = true;
+  #ends "each round takes a file or reads one, and both are finitely many"
+  while grew {
+    grew = false;
+    for rel in every {
+      if len([for o in out if o.rel == rel { o#index }]) > 0 {
+        continue;
+      }
+      why = if direct.contains(rel) { "named in the program" } else { "" };
+      if why == "" {
+        for t in read {
+          if why == "" && names(t, rel) { why = "named in {from[t#index]!}"; }
+        }
+      }
+      if why == "" {
+        cut = rel.rfind("/") ?? -1;
+        name = rel[cut + 1..rel.size()];
+        dot = name.rfind(".") ?? -1;
+        in_dir = if cut < 0 { "" } else { rel[0..cut] };
+        if dot >= 0 && dirs.contains(in_dir) && exts.contains(name[dot..name.size()]) {
+          why = "in `{in_dir}/`, a `{name[dot..name.size()]}` the program builds a path to";
+        }
+      }
+      if why != "" {
+        out += [Carried { rel: rel, path: "{dir}/{rel}", why: why }];
+        grew = true;
+      }
+    }
+    for o in out {
+      if from.contains(o.rel) {
+        continue;
+      }
+      from += [o.rel];
+      t = if (file(o.path).size) > READ_FOR_NAMES { "" } else { file(o.path).content() ?? "" };
+      read += [t];
+      grew = grew || t != "";
+    }
+  }
+  out
+}

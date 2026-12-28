@@ -290,20 +290,44 @@ impl Stores {
         }
     }
 
-    /**
-    Add a new field to a structure
-    # Panics
-    When the field has a position outside the structure size or on a non-structure type.
-    */
-    pub fn field(&mut self, structure: u16, name: &str, content: u16) -> u16 {
-        if content == u16::MAX {
-            return 0;
+    /// Record that the declared type of field `name`, or of the elements of its vector, has only
+    /// the numbers of `range` ([`Field::range`]).
+    pub fn set_field_range(&mut self, structure: u16, name: &str, range: super::NumberRange) {
+        if structure != u16::MAX
+            && let Parts::Struct(s) | Parts::EnumValue(_, s) =
+                &mut self.types[structure as usize].parts
+            && let Some(f) = s.iter_mut().find(|f| f.name == name)
+        {
+            f.range = Some(range);
         }
-        let mut others = Vec::new();
-        // Which numbers each EXISTING field gains, as a list: a keyed member arriving last has
-        // to give its siblings each other as well as itself (see the `(Col-Group)` block below).
-        let mut linked: std::collections::HashMap<u16, Vec<u16>> = std::collections::HashMap::new();
-        let mut matched: Vec<u16> = Vec::new();
+    }
+
+    /// Record which elements of collection field `name` are declared nullable
+    /// ([`Field::elem_null`]).
+    pub fn set_field_elem_null(&mut self, structure: u16, name: &str, levels: u8) {
+        if structure != u16::MAX
+            && let Parts::Struct(s) | Parts::EnumValue(_, s) =
+                &mut self.types[structure as usize].parts
+            && let Some(f) = s.iter_mut().find(|f| f.name == name)
+        {
+            f.elem_null = levels;
+        }
+    }
+
+    /// Record that the program computes the declared default of field `name`
+    /// ([`Field::computed`]).
+    pub fn set_field_computed(&mut self, structure: u16, name: &str) {
+        if structure != u16::MAX
+            && let Parts::Struct(s) | Parts::EnumValue(_, s) =
+                &mut self.types[structure as usize].parts
+            && let Some(f) = s.iter_mut().find(|f| f.name == name)
+        {
+            f.computed = true;
+        }
+    }
+
+    /// `structure` holds a field of type `content`: a parent of it, or of what the collection holds.
+    fn note_parent(&mut self, structure: u16, content: u16) {
         if matches!(
             self.types[content as usize].parts,
             Parts::Struct(_) | Parts::EnumValue(_, _) | Parts::Enum(_)
@@ -330,6 +354,23 @@ impl Stores {
                 self.types[c as usize].parents.insert(structure);
             }
         }
+    }
+
+    /**
+    Add a new field to a structure
+    # Panics
+    When the field has a position outside the structure size or on a non-structure type.
+    */
+    pub fn field(&mut self, structure: u16, name: &str, content: u16) -> u16 {
+        if content == u16::MAX {
+            return 0;
+        }
+        let mut others = Vec::new();
+        // Which numbers each EXISTING field gains, as a list: a keyed member arriving last has
+        // to give its siblings each other as well as itself (see the `(Col-Group)` block below).
+        let mut linked: std::collections::HashMap<u16, Vec<u16>> = std::collections::HashMap::new();
+        let mut matched: Vec<u16> = Vec::new();
+        self.note_parent(structure, content);
         if let Parts::Struct(fld) | Parts::EnumValue(_, fld) = &self.types[structure as usize].parts
         {
             // @FR-Col-Group — the pairing test, and the one place a group is FORMED.
@@ -431,6 +472,9 @@ impl Stores {
                 default: None,
                 nullable: false,
                 target: u16::MAX,
+                range: None,
+                elem_null: 0,
+                computed: false,
                 other_indexes: others,
             });
             self.mark_group_views(structure, &matched, num);
@@ -3804,6 +3848,9 @@ pub struct Type {
     pub(super) linked: bool,
     pub(super) size: u16,
     pub(super) align: u8,
+    /// `@FR-D-Enum` — for an enum, the tag of the variant it defaults to
+    /// (`Data::stored_default_variant`); 0 for one that has no default, and for any other type.
+    pub default_tag: u8,
     /// Linked-field groups on this type's `Parts::Struct` /
     /// `Parts::EnumValue` field list — a tuple's elements.  Empty for plain
     /// user structs.
@@ -3907,6 +3954,7 @@ impl Type {
             linked,
             size,
             align,
+            default_tag: 0,
             field_groups,
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),
@@ -3984,6 +4032,7 @@ impl Type {
             linked: false,
             size,
             align: size as u8,
+            default_tag: 0,
             field_groups: Vec::new(),
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),
@@ -4006,6 +4055,7 @@ impl Type {
             linked: false,
             size: 4,
             align: 4,
+            default_tag: 0,
             field_groups: Vec::new(),
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),
@@ -4457,6 +4507,9 @@ mod layout_tests {
                 default: None,
                 nullable: false,
                 target: u16::MAX,
+                range: None,
+                elem_null: 0,
+                computed: false,
                 other_indexes: Vec::new(),
             });
         }

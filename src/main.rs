@@ -4807,7 +4807,7 @@ fn start_repl() -> ! {
     // so this launch starts clean.  Handled here by an env scan so the flag needs no
     // thread-through the arg loop, and works for both `loft repl --fresh` and a bare
     // `loft --fresh`.
-    if std::env::args().any(|a| a == "--fresh") {
+    if fa::command_line().iter().any(|a| a == "--fresh") {
         if let Some(path) = loft::repl::session_file_path() {
             loft::repl::ReplSession::clear_session(&path);
         }
@@ -4824,7 +4824,7 @@ fn start_repl() -> ! {
     // re-opens with the same search paths.
     let ctx = loft::repl::ResolutionContext {
         stdlib_dir: stdlib.clone(),
-        lib_dirs: collect_lib_dirs(&std::env::args().collect::<Vec<_>>()),
+        lib_dirs: collect_lib_dirs(&fa::command_line()),
     };
     let stdin = std::io::stdin();
     let mut stderr = std::io::stderr();
@@ -4865,7 +4865,7 @@ fn collect_lib_dirs(args: &[String]) -> Vec<String> {
 /// argument by scanning the command line (so it needs no thread-through the arg loop),
 /// the same way `start_repl` reads `--fresh`.
 fn run_file_debugger() -> ! {
-    let args: Vec<String> = std::env::args().collect();
+    let args = fa::command_line();
     let base = project_dir();
     let default_dir = std::path::Path::new(&base).join("default");
     let stdlib = if fa::exists(&default_dir) {
@@ -6873,6 +6873,15 @@ fn run_whole(why: &str) -> i32 {
     run_again(true)
 }
 
+/// Stop on the first of `args` that no loft text spells (`@FR-Path-Utf8`): read with U+FFFD it
+/// would name another file, or a new one.  An argument for the program is not among them.
+fn refuse_unspellable(args: &[std::ffi::OsString]) {
+    if let Some(why) = args.iter().find_map(|a| fa::unspellable(a)) {
+        eprintln!("loft: {why}");
+        std::process::exit(loft::exit_code::USAGE);
+    }
+}
+
 /// The same command in a process of its own: as a whole build, or per file once more.
 fn run_again(whole: bool) -> i32 {
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
@@ -7172,8 +7181,11 @@ fn main() {
     // not how long a library worker may wait between calls.
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
-    if std::env::args().nth(1).is_some_and(|a| a == "--lib-worker") {
-        let a: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--lib-worker")
+    {
+        let a = fa::command_line().split_off(1);
         let stdlib = a
             .iter()
             .position(|x| x == "--default")
@@ -7210,8 +7222,11 @@ fn main() {
     // sitting idle waiting for requests is its normal state.
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
-    if std::env::args().nth(1).is_some_and(|a| a == "--lib-server") {
-        let a: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--lib-server")
+    {
+        let a = fa::command_line().split_off(1);
         let stdlib = a
             .iter()
             .position(|x| x == "--default")
@@ -7263,10 +7278,10 @@ fn main() {
     // An interpreter that panics names the loft
     // source position of the op it was dispatching (`State::dispatch`).
     loft::crash_report::tell_panic_positions();
-    let argv: Vec<String> = env::args_os()
-        .skip(1)
-        .map(|a| a.to_str().unwrap_or("").to_string())
-        .collect();
+    let argv = fa::command_line().split_off(1);
+    let raw_argv: Vec<std::ffi::OsString> = env::args_os().skip(1).collect();
+    // The tokens before this one were read, or refused by `refuse_unspellable`.
+    let mut spelled = 0;
     let mut i = 0;
     let mut file_name = String::new();
     let mut dir = project_dir();
@@ -7411,7 +7426,17 @@ fn main() {
 
     while i < argv.len() {
         let a = argv[i].as_str();
+        refuse_unspellable(&raw_argv[spelled..i]);
+        if file_name.is_empty() {
+            // A program's own arguments follow its file; every other token is loft's to read.
+            let program = a.starts_with('-') || fa::has_extension(a, "loft") || fa::is_file(a);
+            refuse_unspellable(&raw_argv[i..if program { i + 1 } else { raw_argv.len() }]);
+            if !program && let Ok(here) = std::env::current_dir() {
+                refuse_unspellable(&[here.into_os_string()]);
+            }
+        }
         i += 1;
+        spelled = i;
         // loft#684 — a program argument that happens to spell a subcommand
         // (`test`, `layout`, `build`, …) belongs to the program, not to the CLI.
         // Once the script path is known, a POSITIONAL token can only be a program
@@ -9028,6 +9053,7 @@ fn main() {
             user_args.push(a.to_string());
         }
     }
+    refuse_unspellable(&raw_argv[spelled..]);
     // `--ship` builds a program; a run that builds none says so rather than ignoring it.
     if ship_build {
         let refusal = if debug_name.is_some() {
@@ -9318,8 +9344,10 @@ fn main() {
         std::process::exit(loft::exit_code::USAGE);
     }
     // Resolve the script path to absolute before potentially changing directory.
-    let abs_file = file_access::plain_canonical(std::path::Path::new(&file_name));
-    let abs_file = abs_file.to_str().unwrap().to_string();
+    let abs_file = file_access::canonical(file_name.as_str())
+        .map_or_else(|| std::path::PathBuf::from(&file_name), |p| p.os_spelling());
+    refuse_unspellable(&[abs_file.clone().into_os_string()]);
+    let abs_file = abs_file.to_string_lossy().into_owned();
     // Windows-only: `std::fs::canonicalize()` returns an extended-length `\\?\D:\…`
     // verbatim path, whereas library `use` resolution (`lib_path` / `probe_*`) builds
     // plain paths.  `file_access::plain_canonical` strips the verbatim-disk prefix above
@@ -9413,7 +9441,7 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
-    // @PLN86 — load the program's `[sandbox]` policy (loft.toml next to the file)
+    // @PLN86 — load the program's `[sandbox]` policy (`loft::sandbox::policy_file`)
     // BEFORE the per-file and warm-load decisions.  A whole-program warm load restores the IR
     // WITHOUT re-parsing, so the per-def designations (`def_sandbox`) would never
     // form and admission — AND the force-interpret guard — would be silently
@@ -9423,11 +9451,7 @@ fn main() {
     // A per-file build is the same case: a library placed from its header has no bodies for
     // admission to judge (`@FR-Cap-Deny`), so a sandboxed program is built whole.
     // The host owns this policy — a script cannot designate itself.
-    if let Some(dir) = std::path::Path::new(&abs_file).parent()
-        && let Ok(content) = fa::read_to_string(dir.join("loft.toml"))
-    {
-        p.set_sandbox_config(loft::sandbox::parse_sandbox_config(&content));
-    }
+    p.set_sandbox_config(loft::sandbox::policy_of(&abs_file));
     // @PLN249 — the semantics build of a native program is per file (the default;
     // `LOFT_PER_FILE=0` builds it whole).  A production build stays whole: units compiled
     // apart lose the inlining across them, and a hot loop that calls into the runtime or a
@@ -9952,10 +9976,7 @@ fn main() {
                 println!("Admitted: no admission violations.");
                 println!("{}", p.sandbox_complexity_report());
             } else {
-                println!(
-                    "Admitted: no sandboxed code is designated (check the [sandbox] \
-                     policy in loft.toml)."
-                );
+                println!("{}", loft::sandbox::nothing_designated(&abs_file));
             }
             std::process::exit(0);
         }
@@ -11515,7 +11536,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
       // an uncaught one stops the pump silently — a frame loop that dies with a
       // blank page. Same reporter, so a trap reads the same wherever it fires.
       const pump=()=>{{
-        try{{ if(ac.resume('loft_start'))schedule(); }}catch(e){{ loftReportTrap(e); }}
+        try{{ if(ac.resume('loft_start')&&!ac.held)schedule(); }}catch(e){{ loftReportTrap(e); }}
       }};
       mc.port1.onmessage=pump;
       const RAF_FALLBACK_MS=100;
@@ -11532,7 +11553,9 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
           if(due){{ due=false; rafStalled=true; mc.port2.postMessage(0); }}
         }},RAF_FALLBACK_MS);
       }};
-      schedule();
+      // One that waits for an answer goes on when that comes, and not at a frame.
+      ac.pump=pump;
+      if(!ac.held)schedule();
     }}
   }}else{{
     instance.exports.loft_start();

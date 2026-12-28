@@ -1,0 +1,117 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What the loft this test runs on makes of the files it is given (@F55): one that is no loft or no text
+// is refused with its place and runs nothing; one without a `main` is a program that does nothing; a
+// file marked `#package` is read by its neighbours, by the directory above and by the package's own
+// tests, and by no other; and `#superseded` names a function that exists and is called.
+//
+// CHANNEL: the output and the exit code of the command.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Said { out: text, code: integer }
+
+fn room() -> text {
+  d = "{temp_dir() ?? "."}/loft-source-files-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn done(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+fn ran(library: text, path: text) -> Said {
+  c: process::Command = "{process::path(beside())} --interpret --lib {process::path(library)} {process::path(path)}";
+  r = c.run(timeout: 60000);
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+fn made(d: text, name: text, source: text) -> Said {
+  _ = file("{d}/{name}").write(source);
+  ran(d, "{d}/{name}")
+}
+
+fn test_what_is_no_program_is_refused_where_it_stands() {
+  d = room();
+  assert(write_bytes("{d}/bytes.loft", [255 as u8, 254 as u8, 0 as u8, 128 as u8]), "written");
+  s = ran(d, "{d}/bytes.loft");
+  assert(s.code != 0 && s.code < 100 && s.out.contains("UTF-8") && s.out.contains("bytes.loft"), "bytes: {s.code} {s.out}");
+  s = made(d, "noise.loft", ")(*&^%$ not loft fn fn {{{{{{ 123 ");
+  assert(s.code != 0 && s.code < 100 && s.out.contains("noise.loft:1:"), "noise: {s.code} {s.out}");
+  s = made(d, "half.loft", "fn main() {{ println(\"RAN\"); }}\nfn main2( {{\n");
+  assert(s.code != 0 && s.code < 100 && !s.out.contains("RAN"), "nothing runs: {s.code} {s.out}");
+  done(d);
+}
+
+fn test_a_function_without_a_body_is_not_offered() {
+  d = room();
+  s = made(d, "meant.loft", "fn length_of(n: integer) -> integer;   #c \"labs\" \"long(long)\"\nfn width_of(n: integer) -> integer {{ length_of(n) }}\nfn main() {{ a = length_o(1); b = width_o(1); println(\"{{a}}{{b}}\"); }}\n");
+  assert(s.code != 0 && s.out.contains("Unknown function length_o") && !s.out.contains("`length_of`") && !s.out.contains("'length_of'"), "{s.out}");
+  assert(s.out.contains("width_of"), "one with a body is: {s.out}");
+  done(d);
+}
+
+fn test_a_file_without_a_main_does_nothing() {
+  d = room();
+  s = made(d, "parts.loft", "struct P {{ x: integer }}\nfn twice(p: P) -> integer {{ p.x * 2 }}\n");
+  assert(s.code == 0 && !s.out.contains("error"), "{s.code} {s.out}");
+  done(d);
+}
+
+// Does `user` read `inner`, which `owner`'s library `a` keeps to its package?
+fn reads(d: text, library: text, user: text, wanted: boolean, what: text) {
+  s = made(d, user, "use a;\nfn main() {{ println(\"{{a::inner()}}\"); }}\n");
+  if s.code != 0 || !wanted { s = ran("{d}/{library}", "{d}/{user}"); }
+  if wanted {
+    assert(s.code == 0 && s.out.contains("7"), "{what} reads it: {s.out}");
+  } else {
+    assert(s.code != 0 && s.out.contains("`inner` is not `pub` in `a`"), "{what} does not: {s.out}");
+  }
+}
+
+fn test_a_package_shares_with_its_own_directory_and_the_one_above() {
+  d = room();
+  _ = mkdir_all("{d}/top/dir/sub");
+  _ = mkdir_all("{d}/top/other");
+  inner = "fn inner() -> integer {{ 7 }}\n";
+  _ = file("{d}/top/dir/a.loft").write("#package\n{inner}");
+  reads(d, "top/dir", "top/dir/b.loft", true, "a neighbour");
+  reads(d, "top/dir", "top/p.loft", true, "the directory above");
+  reads(d, "top/dir", "g.loft", false, "two directories above");
+  reads(d, "top/dir", "top/dir/sub/c.loft", false, "a directory below");
+  reads(d, "top/dir", "top/other/b.loft", false, "a directory beside it");
+  _ = file("{d}/top/dir/a.loft").write(inner);
+  reads(d, "top/dir", "top/dir/b.loft", false, "a neighbour, of a file without the mark,");
+  done(d);
+}
+
+fn test_a_package_shares_with_its_tests() {
+  d = room();
+  for p in ["pkg/src/tests", "pkg/tests/sub", "other/tests"] { _ = mkdir_all("{d}/{p}"); }
+  _ = file("{d}/pkg/src/a.loft").write("#package\nfn inner() -> integer {{ 7 }}\n");
+  reads(d, "pkg/src", "pkg/tests/t.loft", true, "a test");
+  reads(d, "pkg/src", "pkg/tests/sub/t.loft", true, "a test further down");
+  reads(d, "pkg/src", "pkg/src/tests/t.loft", false, "a `tests` inside the sources");
+  reads(d, "pkg/src", "other/tests/t.loft", false, "a test of another package");
+  done(d);
+}
+
+fn test_what_replaces_a_function_exists_and_is_called() {
+  d = room();
+  s = made(d, "gone.loft", "fn old() -> integer {{ 1 }}\n#superseded \"nonesuch\"\nfn main() {{ }}\n");
+  assert(s.code != 0 && s.out.contains("no such successor `nonesuch`"), "none: {s.out}");
+  s = made(d, "apart.loft", "fn old() -> integer {{ 1 }}\n#superseded \"newer\"\nfn newer() -> integer {{ 2 }}\nfn main() {{ println(\"{{old()}}\"); }}\n");
+  assert(s.code == 0 && s.out.contains("`old` is superseded — use `newer`") && s.out.contains("its body never calls `newer`"), "apart: {s.out}");
+  s = made(d, "method.loft", "struct Box {{ n: integer }}\nfn old(self: Box) -> integer {{ self.newer() }}\n#superseded \"newer\"\nfn newer(self: Box) -> integer {{ self.n }}\nfn main() {{ println(\"{{Box {{ n: 3 }}.old()}}\"); }}\n");
+  assert(s.code == 0 && s.out.contains("`old` is superseded — use `newer`") && !s.out.contains("never calls"), "a method: {s.out}");
+  done(d);
+}

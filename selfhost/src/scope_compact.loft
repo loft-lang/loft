@@ -79,10 +79,23 @@ fn any_call(n: ir::Node, op: integer) -> boolean {
     NdCall { def_nr } => if def_nr == op { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if any_call(c, op) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if any_call(sub, op) { return true; } },
+    NdCall { args: kids } => for kid in kids { if any_call(kid, op) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if any_call(kid, op) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if any_call(kid, op) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if any_call(kid, op) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if any_call(kid, op) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if any_call(kid, op) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if any_call(kid, op) { return true; } },
+    NdSet { inner: sub } => { if any_call(sub, op) { return true; } },
+    NdReturn { inner: sub } => { if any_call(sub, op) { return true; } },
+    NdDrop { inner: sub } => { if any_call(sub, op) { return true; } },
+    NdYield { inner: sub } => { if any_call(sub, op) { return true; } },
+    NdTuplePut { inner: sub } => { if any_call(sub, op) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if any_call(when, op) { return true; } if any_call(yes, op) { return true; } if any_call(no, op) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if any_call(made, op) { return true; } if any_call(walked, op) { return true; } if any_call(start, op) { return true; } },
+    _ => {}
   }
   false
 }
@@ -118,8 +131,7 @@ struct Sig {
 fn significant(ls: vector<ir::Node>, from: integer) -> vector<Sig> {
   out: vector<Sig> = [];
   for i in from..len(ls) {
-    u = scope_fn::unspan(ls[i]!);
-    if !(u is NdLine) && !(u is NdNull) {
+    if !scope_fn::is_line(ls[i]!) && !scope_fn::is_null(ls[i]!) {
       out += [Sig { at: i - from, v: ls[i]! }];
     }
   }
@@ -140,6 +152,10 @@ struct Rebuild {
   t: integer
 }
 
+fn mints(n: ir::Node, o: Ops) -> boolean {
+  match n { NdSpan { inner } => mints(inner, o), NdCall { def_nr } => def_nr == o.database, _ => false }
+}
+
 // A statement list with each run that matches the rebuild or the prepend form replaced by its
 // compact form.
 fn visit_list(start: vector<ir::Node>, o: Ops, whole: ir::Node) -> vector<ir::Node> {
@@ -147,7 +163,8 @@ fn visit_list(start: vector<ir::Node>, o: Ops, whole: ir::Node) -> vector<ir::No
   i = 0;
   #decreases len(ls) - i
   while i < len(ls) {
-    sig = significant(ls, i);
+    // Both forms open with a mint; the statements are read off a copy of the rest of the list.
+    sig: vector<Sig> = if mints(ls[i]!, o) { significant(ls, i) } else { [] };
     r: Rebuild? = null;
     if len(sig) > 0 && sig[0].at == 0 {
       r = match_rebuild(sig, o, whole);
@@ -215,10 +232,10 @@ fn guarded(r: Rebuild, original: vector<ir::Node>, o: Ops) -> ir::Node {
   }
   ln = ir::NdCall { def_nr: o.length_vector, args: [r.place] };
   tests: vector<ir::Node> = [];
-  if scope_fn::unspan(r.lo) is NdVar {
+  if scope_fn::is_var(r.lo) {
     tests += [ir::NdCall { def_nr: o.conv_bool_from_int, args: [r.lo] }];
   }
-  if scope_fn::unspan(r.hi) is NdVar {
+  if scope_fn::is_var(r.hi) {
     tests += [ir::NdCall { def_nr: o.conv_bool_from_int, args: [r.hi] }];
   }
   tests += [ir::NdCall { def_nr: o.le_int, args: [ir::NdInt { n: 0 }, r.lo] }];
@@ -396,7 +413,7 @@ fn match_rebind(s: vector<Sig>, t: integer, place: ir::Node, o: Ops) -> Rebind? 
   if len(s) >= 4 {
     rhs = -1;
     match scope_fn::unspan(s[0]!.v) {
-      NdSet { var: x, inner } => if scope_fn::unspan(inner) is NdNull { rhs = x; },
+      NdSet { var: x, inner } => if scope_fn::is_null(inner) { rhs = x; },
       _ => {}
     }
     if rhs >= 0 {
@@ -431,7 +448,7 @@ fn match_rebind(s: vector<Sig>, t: integer, place: ir::Node, o: Ops) -> Rebind? 
   }
   init = -1;
   match scope_fn::unspan(s[0]!.v) {
-    NdSet { var: x, inner } => if scope_fn::unspan(inner) is NdNull { init = x; },
+    NdSet { var: x, inner } => if scope_fn::is_null(inner) { init = x; },
     _ => {}
   }
   rest = if init >= 0 { s[1..] } else { s };
@@ -469,8 +486,23 @@ fn mentions(n: ir::Node, x: integer) -> integer {
     NdFnRefDnr { n: y } => if y == x { 1 } else { 0 },
     _ => 0
   };
-  for c in scope_fn::children(n) {
-    k += mentions(c, x);
+  match n {
+    NdSpan { inner: sub } => { k += mentions(sub, x); },
+    NdCall { args: kids } => for kid in kids { k += mentions(kid, x); },
+    NdCallRef { args: kids } => for kid in kids { k += mentions(kid, x); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, x); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, x); },
+    NdInsert { items: kids } => for kid in kids { k += mentions(kid, x); },
+    NdTuple { items: kids } => for kid in kids { k += mentions(kid, x); },
+    NdParallel { arms: kids } => for kid in kids { k += mentions(kid, x); },
+    NdSet { inner: sub } => { k += mentions(sub, x); },
+    NdReturn { inner: sub } => { k += mentions(sub, x); },
+    NdDrop { inner: sub } => { k += mentions(sub, x); },
+    NdYield { inner: sub } => { k += mentions(sub, x); },
+    NdTuplePut { inner: sub } => { k += mentions(sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { k += mentions(when, x); k += mentions(yes, x); k += mentions(no, x); },
+    NdIter { create: made, next: walked, init: start } => { k += mentions(made, x); k += mentions(walked, x); k += mentions(start, x); },
+    _ => {}
   }
   k
 }

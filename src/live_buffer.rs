@@ -25,6 +25,19 @@ pub(crate) fn answers_live_buffer(data: &Data, d: u32, active: &mut Vec<u32>) ->
     live_buffer_verdict(data, d, active, false).is_ok()
 }
 
+/// The buffer a call of `f` is handed for its ANSWER: the variable at `f`'s hidden return
+/// buffer, where that is the call's last argument.  The work buffers a call is handed
+/// (`@FR-R-WorkBuffer`) stand after the return buffer and never hold the answer, so of a call
+/// given one this answers nothing: read as the answer's store, a work buffer lost the one
+/// release its caller owes it (`@FR-O-Complete`, loft#3250).
+pub(crate) fn answer_buffer(data: &Data, f: u32, args: &[Value]) -> Option<u16> {
+    let at = data.def(f).hidden_return_buffer_attr()?;
+    match args.last().map(Value::unspan) {
+        Some(Value::Var(b)) if at + 1 == args.len() => Some(*b),
+        _ => None,
+    }
+}
+
 /// [`answers_live_buffer`], where an exit may also answer null.
 pub(crate) fn answers_live_buffer_or_null(data: &Data, d: u32) -> bool {
     live_buffer_verdict(data, d, &mut Vec::new(), true).is_ok()
@@ -311,15 +324,11 @@ fn exit_answers(
                     && args.first().is_some_and(|a| {
                         exit_answers(data, buf, assigns, seen, active, a, nullable)
                     })
-            } else if def.name().starts_with("n_") {
-                let Some((last, rest)) = args.split_last() else {
-                    return false;
-                };
-                matches!(last.unspan(), Value::Var(x) if *x == buf)
-                    && !rest.iter().any(|a| a.reads_var(buf))
-                    && live_buffer_verdict(data, *f, active, nullable).is_ok()
             } else {
-                false
+                def.name().starts_with("n_")
+                    && answer_buffer(data, *f, args) == Some(buf)
+                    && !args[..args.len() - 1].iter().any(|a| a.reads_var(buf))
+                    && live_buffer_verdict(data, *f, active, nullable).is_ok()
             }
         }
         _ => false,

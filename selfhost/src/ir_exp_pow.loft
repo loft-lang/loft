@@ -88,8 +88,9 @@ pub fn rewrite_program(b: ir::Bundle) {
   if ops.pow_float[0]! < 0 || ops.pow_single[0]! < 0 || ops.e_float < 0 || ops.single_from_float < 0 || ops.func_float < 0 || ops.func_single < 0 {
     return;
   }
+  powers = ops.pow_float + ops.pow_single;
   for d in b.data.definitions {
-    if d.def_type != 1 || !binds::is_loft_defined(d) {
+    if d.def_type != 1 || !binds::is_loft_defined(d) || !scope_fn::calls_any(d.code[0]!, powers) {
       continue;
     }
     c = Count { n: 0 };

@@ -114,7 +114,7 @@ fn main() {
   rv = read_bytes(copy) ?? [];
   assert(len(rv) == 7 && text_from_bytes(rv) == "foreign", "c11 view '{text_from_bytes(rv)}'");
 
-  assert(delete(copy) && delete(empty) && delete(ff), "cleanup");
+  assert(delete(copy).ok() && delete(empty).ok() && delete(ff).ok(), "cleanup");
   println("foreign file ok");
   // The run writes into the script's own directory, so it leaves nothing behind there.
   _ = delete(ff);

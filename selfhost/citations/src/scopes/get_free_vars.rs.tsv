@@ -1,6 +1,7 @@
 uncarried	0
 port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/scope_get_free_vars.loft
+port	selfhost/src/scope_release_order.loft
 registered	@PLN94	names the `LOFT_OWN_INJECT_*` test-injection switches, which the port does not have
 registered	tests/ownership_oracle.rs	the gate of the `LOFT_OWN_INJECT_*` test-injection switches, which the port does not have
 registered	@FR-O-Oracle	asked only under the `LOFT_OWN_FREE=deny` switch, which the port does not have

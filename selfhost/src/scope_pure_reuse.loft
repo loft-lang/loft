@@ -13,6 +13,7 @@ use scope_fn;
 use scope_pure;
 use binds;
 use ir_pass_tree;
+use ir_type_deps;
 use ir_fill_loop;
 
 // One call the pass can reuse: the effect-free function and its argument variables.
@@ -63,8 +64,7 @@ pub struct Site {
 }
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x!.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 fn has_body(d: ir::Definition) -> boolean {
@@ -251,7 +251,7 @@ fn significant(ops: vector<ir::Node>) -> vector<ir::Node> {
   for o in ops {
     keep = match scope_fn::unspan(o) {
       NdLine => false,
-      NdSet { inner } => !(scope_fn::unspan(inner) is NdNull),
+      NdSet { inner } => !(scope_fn::is_null(inner)),
       _ => true
     };
     if keep {
@@ -623,7 +623,7 @@ fn site_of(b: ir::Bundle, v: ir::Node, r: Rules) -> Site? {
   }
   if r.total[w] ?? false {
     kbuf = vector_buffer(b, w);
-    if kbuf >= 0 && kbuf < len(wargs) && scope_fn::unspan(wargs[kbuf]!) is NdVar {
+    if kbuf >= 0 && kbuf < len(wargs) && scope_fn::is_var(wargs[kbuf]!) {
       positions: vector<integer> = [for i in 0..len(wargs) if i != kbuf { i }];
       args: vector<integer> = [];
       if !vars_at(wargs, positions, args) {
@@ -712,7 +712,7 @@ fn leaves(arm: ir::Node) -> boolean {
       ops = block[0].operators;
       k = len(ops) - 1;
       #decreases k
-      while k >= 0 && scope_fn::unspan(ops[k]!) is NdLine {
+      while k >= 0 && scope_fn::is_line(ops[k]!) {
         k -= 1;
       }
       k >= 0 && leaves(ops[k]!)
@@ -966,8 +966,8 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   dt = d.def_type;
   pos = ir::Position { file: d.position.file, line: d.position.line, pos: d.position.pos };
   attrs: vector<ir::Attribute> = [for a in d.attributes { copy_attr(a) }];
-  codes: vector<ir::Node> = [for c in d.code { renumber_node(c, -1, -1) }];
-  rets: vector<ir::TypeT> = [for t in d.returned { renumber_type(t, -1, -1) }];
+  codes: vector<ir::Node> = [for c in d.code { ir_pass_tree::renumber(c, -1, -1) }];
+  rets: vector<ir::TypeT> = [for t in d.returned { ir_type_deps::renumber_type(t, -1, -1) }];
   rnn = d.returned_not_null;
   rst = d.rust;
   nat = d.native;
@@ -989,7 +989,7 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   csig = d.c_sig;
   tps: vector<integer> = [for x in d.type_params { x }];
   iof = d.instance_of;
-  iargs: vector<ir::TypeT> = [for t in d.instance_args { renumber_type(t, -1, -1) }];
+  iargs: vector<ir::TypeT> = [for t in d.instance_args { ir_type_deps::renumber_type(t, -1, -1) }];
   blt = d.builtin;
   opf = d.operator_form;
   rfact = d.returned_fact;
@@ -1074,68 +1074,9 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   rec
 }
 
-fn moved_deps(dep: vector<integer>, from: integer, to: integer) -> vector<integer> {
-  [for d in dep { if d == from { to } else { d } }]
-}
-
-fn renumber_type(t: ir::TypeT, from: integer, to: integer) -> ir::TypeT {
-  match t {
-    TyText { dep } => ir::TyText { dep: moved_deps(dep, from, to) },
-    TyReference { n, dep } => ir::TyReference { n: n, dep: moved_deps(dep, from, to) },
-    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: moved_deps(dep, from, to) },
-    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: keys, dep: moved_deps(dep, from, to) },
-    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: keys, dep: moved_deps(dep, from, to) },
-    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: names, dep: moved_deps(dep, from, to) },
-    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: key, dep: moved_deps(dep, from, to) },
-    TyHash { n, names, dep } => ir::TyHash { n: n, names: names, dep: moved_deps(dep, from, to) },
-    TyVector { inner, dep } => ir::TyVector { inner: renumber_type(inner, from, to), dep: moved_deps(dep, from, to) },
-    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: moved_deps(dep, from, to), consts: consts },
-    TyRefVar { inner } => ir::TyRefVar { inner: renumber_type(inner, from, to) },
-    TyRewritten { inner } => ir::TyRewritten { inner: renumber_type(inner, from, to) },
-    TyOptional { inner } => ir::TyOptional { inner: renumber_type(inner, from, to) },
-    TyIterator { step, inner } => ir::TyIterator { step: renumber_type(step, from, to), inner: renumber_type(inner, from, to) },
-    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { renumber_type(x, from, to) }] },
-    _ => t
-  }
-}
-
-fn renumber_node(n: ir::Node, from: integer, to: integer) -> ir::Node {
-  match n {
-    NdVar { n: v } => ir::NdVar { n: if v == from { to } else { v } },
-    NdSet { var, inner } => ir::NdSet { var: if var == from { to } else { var }, inner: renumber_node(inner, from, to) },
-    NdCallRef { var, args } => ir::NdCallRef { var: if var == from { to } else { var }, args: [for x in args { renumber_node(x, from, to) }] },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { renumber_node(x, from, to) }] },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { renumber_node(x, from, to) }] },
-    NdTuple { items } => ir::NdTuple { items: [for x in items { renumber_node(x, from, to) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { renumber_node(x, from, to) }] },
-    NdBlock { block } => {
-      bl = block[0]!;
-      bl.result = [for t in bl.result { renumber_type(t, from, to) }];
-      bl.operators = [for x in bl.operators { renumber_node(x, from, to) }];
-      ir::NdBlock { block: [bl] }
-    },
-    NdLoop { block } => {
-      bl = block[0]!;
-      bl.result = [for t in bl.result { renumber_type(t, from, to) }];
-      bl.operators = [for x in bl.operators { renumber_node(x, from, to) }];
-      ir::NdLoop { block: [bl] }
-    },
-    NdIf { cond, t, f } => ir::NdIf { cond: renumber_node(cond, from, to), t: renumber_node(t, from, to), f: renumber_node(f, from, to) },
-    NdReturn { inner } => ir::NdReturn { inner: renumber_node(inner, from, to) },
-    NdDrop { inner } => ir::NdDrop { inner: renumber_node(inner, from, to) },
-    NdYield { inner } => ir::NdYield { inner: renumber_node(inner, from, to) },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renumber_node(inner, from, to) },
-    NdIter { var, create, next, init } => ir::NdIter { var: if var == from { to } else { var }, create: renumber_node(create, from, to), next: renumber_node(next, from, to), init: renumber_node(init, from, to) },
-    NdTupleGet { var, idx } => ir::NdTupleGet { var: if var == from { to } else { var }, idx: idx },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: if var == from { to } else { var }, idx: idx, inner: renumber_node(inner, from, to) },
-    NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: if var == from { to } else { var }, t: [for x in t { renumber_type(x, from, to) }] },
-    _ => n
-  }
-}
-
-fn renumber_types_in_fn(f: ir::Function, from: integer, to: integer) {
+pub fn renumber_types_in_fn(f: ir::Function, from: integer, to: integer) {
   for v in f.variables {
-    f.variables[v#index].type_def = [for t in v.type_def { renumber_type(t, from, to) }];
+    f.variables[v#index].type_def = [for t in v.type_def { ir_type_deps::renumber_type(t, from, to) }];
   }
 }
 
@@ -1208,7 +1149,7 @@ fn shift_attr_deps(t: ir::TypeT, at: integer) -> ir::TypeT {
 pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> integer {
   // (A copy of the body, not a view of it: where no variable moves the body is written back
   // as read, and a view of the vector the write replaces reads back null.)
-  code = renumber_node(b.data.definitions[def_nr]!.code[0] ?? ir::NdNull, -1, -1);
+  code = ir_pass_tree::renumber(b.data.definitions[def_nr]!.code[0] ?? ir::NdNull, -1, -1);
   returned = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
   has_body_result = false;
   saved_result: ir::TypeT = ir::TyVoid;
@@ -1233,9 +1174,9 @@ pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) 
     lower = given - 1;
     upper = given;
     tmp = len(vars.variables);
-    code = renumber_node(code, lower, tmp);
-    code = renumber_node(code, upper, lower);
-    code = renumber_node(code, tmp, upper);
+    code = ir_pass_tree::renumber(code, lower, tmp);
+    code = ir_pass_tree::renumber(code, upper, lower);
+    code = ir_pass_tree::renumber(code, tmp, upper);
     renumber_types_in_fn(vars, lower, tmp);
     renumber_types_in_fn(vars, upper, lower);
     renumber_types_in_fn(vars, tmp, upper);
@@ -1298,7 +1239,7 @@ fn buffer_uses_walk(n: ir::Node, u: BufferUses) {
     NdSet { var, inner } => {
       if var >= 0 && var < len(u.sets_count) {
         u.sets_count[var] = u.sets_count[var]! + 1;
-        if !(scope_fn::unspan(inner) is NdNull) {
+        if !(scope_fn::is_null(inner)) {
           u.sets_null[var] = false;
         }
       }

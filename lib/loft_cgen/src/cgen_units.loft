@@ -803,16 +803,12 @@ pub fn parts_as_copies(src: text) -> text {
   out
 }
 
-// Wrap unmarked helper functions written past `from` in `split_fn() <file>`.
-pub fn mark_helpers(bodies: text, from: integer, file: text) -> text {
-  if from >= bodies.size() {
-    return bodies;
-  }
+// The helper functions of `helpers`, each unmarked one wrapped in `split_fn() <file>`.
+pub fn mark_helpers(helpers: text, file: text) -> text {
   sf = split_fn();
   sfe = split_fn_end();
-  head = bodies[0..from];
-  rest = bodies[from..bodies.size()];
-  out = head;
+  rest = helpers;
+  out = "";
   #decreases rest.size()
   while rest != "" {
     open = rest.find(sf);

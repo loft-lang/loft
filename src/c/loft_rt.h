@@ -397,6 +397,26 @@ LOFT_STATE uint32_t loft_ncl LOFT_INIT(0);
 /* Each carried library's declared symbols, which a POSIX host asks the running program for
  * (`dlsym` over its own handle): a library missing one is not available. */
 LOFT_STATE const char *const *const *loft_cls LOFT_INIT(0);
+/* What to do about a library that is there and does not load, from the loader's own words: another
+ * library it needs is missing, or it was built for a newer system.  0 where the words say neither. */
+static const char *loft_dl_cure(loft_cx *cx, const char *why, char *out, size_t n) {
+    const char *end = strstr(why, ": cannot open shared object file"), *at;
+    if (end) {
+        at = end;
+        while (at > why && at[-1] != ' ') at--;
+        snprintf(out, n, "install the system library `%.*s`, with your system's package manager", (int) (end - at), at);
+        return out;
+    }
+    if ((at = strstr(why, "Library not loaded: "))) {
+        at += 20;
+        snprintf(out, n, "install the system library `%.*s`, with your system's package manager", (int) strcspn(at, "\n"), at);
+        return out;
+    }
+    if (strstr(why, "GLIBC_") && strstr(why, "not found"))
+        return "the library was built for a newer glibc than this system has: take a build for this system, or update it";
+    return 0;
+}
+
 /* Opening a library and finding a symbol in it, or in the running program (@PLN203 C5, C8):
  * `dlopen` / `dlsym` on a POSIX host; `LoadLibraryA` / `GetProcAddress` on Windows, where "the
  * program" is every module it has loaded (`dlopen(0)`'s global scope).  `LOFT_DL` says the host
@@ -576,11 +596,14 @@ static uint8_t loft_c_library_available(loft_cx *cx, loft_str name) {
     }
 #if defined(LOFT_DL)
     /* An optional library: available when it opens and exports every symbol its package
-     * declares (from it or from what the program already has). */
+     * declares (from it or from what the program already has).  Of several in one package nothing
+     * says which one exports a symbol, so each is available when it opens. */
     for (uint32_t i = 0; i < loft_ncol; i++) {
         if (strlen(loft_col[i].name) != name.len || memcmp(loft_col[i].name, name.p, name.len) != 0) continue;
         void *h = loft_c_optlib_open(cx, i);
         if (!h) return 0;
+        for (uint32_t k = 0; k < loft_ncol; k++)
+            if (k != i && strcmp(loft_col[k].pkg, loft_col[i].pkg) == 0) return 1;
         for (const char *const *s = loft_col[i].syms; *s; s++)
             if (!loft_dl_sym(cx, h, *s) && !loft_c_bound_sym(cx, *s)) return 0;
         return 1;
@@ -864,11 +887,16 @@ static void loft_halt_claim(loft_cx *cx) {
  * in a runtime built without one, where every fault halts. */
 LOFT_STATE int (*loft_fault_logger)(loft_cx *cx, int sev, const char *label, const char *prefix, loft_str message,
                                 loft_str file, int64_t line) LOFT_INIT(0);
+/* Is the fault logger asked before a fault halts?  Not in a test.  An interpreter that runs a
+ * program with a test's jump armed answers for itself (`selfhost/crt/shim/crt.c`). */
+#ifndef LOFT_LOGS_FAULTS
+#define LOFT_LOGS_FAULTS(cx) (!(cx)->in_test)
+#endif
 
 static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str file, int64_t line) {
     if (test == 1) return;
     if (cx->lazy_jmp) loft_lazy_contain(cx, "assertion_failed", "assertion failed: ", message);
-    if (!cx->in_test && loft_fault_logger &&
+    if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger &&
         loft_fault_logger(cx, 2, "assertion_failed", "assertion failed: ", message, file, line))
         return;
     loft_halt_claim(cx);
@@ -921,7 +949,7 @@ static const char *loft_locked_advice(loft_cx *cx, uint8_t kind) {
  * `@C80`): the answer is 1, and the caller skips it.  `kind` is the store's `read_only` byte. */
 static int loft_locked_write_on(loft_cx *cx, uint8_t kind) {
     const char *msg = loft_locked_advice(cx, kind);
-    if (!cx->in_test && loft_locked_logger && loft_locked_logger(cx, msg)) return 1;
+    if (LOFT_LOGS_FAULTS(cx) && loft_locked_logger && loft_locked_logger(cx, msg)) return 1;
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: ", stderr);
@@ -936,7 +964,8 @@ static int loft_locked_write_on(loft_cx *cx, uint8_t kind) {
 #define loft_locked_write() loft_locked_write_on(cx, LOFT_RO_LOCK)
 
 /* The call stack ran past `LOFT_MAX_CALL_DEPTH` (`RuntimeError::stack_overflow`): the program
- * stops as a failed assertion stops it, at `line` of `file`. */
+ * stops as a failed assertion stops it, at `line` of `file`.  A production run logs it and stops
+ * all the same: the call was never made, so its caller has no answer to go on with. */
 #ifdef LOFT_MAX_CALL_DEPTH
 static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line) {
     char msg[96];
@@ -944,6 +973,10 @@ static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line) {
                      (int) LOFT_MAX_CALL_DEPTH);
     /* Inside a lazy driver it ends the driver, not the program, as an assertion does. */
     if (cx->lazy_jmp) loft_lazy_contain(cx, "stack_overflow", "", loft_lit(cx, msg, (size_t) n));
+    /* A production run writes its record and stops all the same: the refused call has no answer to
+     * go on with (loft#3146). */
+    if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger)
+        loft_fault_logger(cx, 3, "stack_overflow", "", loft_lit(cx, msg, (size_t) n), loft_lit(cx, file, strlen(file)), line);
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: ", stderr);
@@ -972,33 +1005,43 @@ typedef struct loft_frame { const char *fn, *file; uint32_t site, decl; } loft_f
 static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line);
 #endif
 
-static void loft_frame_push(loft_cx *cx, const char *fn, const char *file, uint32_t decl) {
+/* The table of frames is full: the call-depth cap (`call_frames::cr_call_push`), or room for more.
+ * The table never grows past the cap, so a push asks one question.  The cap is checked BEFORE the
+ * push: a refused call never runs, and it is reported at the declaration of the function that is
+ * running — the frame below — as the interpreter's `State::fn_call` reports it (loft#1058). */
+static void loft_frames_full(loft_cx *cx, const char *file, uint32_t decl) {
+    size_t room = cx->capframes ? cx->capframes * 2 : 64;
 #ifdef LOFT_MAX_CALL_DEPTH
-    /* The call-depth cap (`call_frames::cr_call_push`): checked BEFORE the push, so a refused
-     * call never runs, and reported at the declaration of the function that is running — the
-     * frame below — as the interpreter's `State::fn_call` reports it (loft#1058). */
     if (cx->nframes >= LOFT_MAX_CALL_DEPTH) {
         const loft_frame *below = cx->nframes ? &cx->frames[cx->nframes - 1] : 0;
         loft_stack_overflow(cx, below ? below->file : file, below ? below->decl : decl);
     }
+    if (room > LOFT_MAX_CALL_DEPTH) room = LOFT_MAX_CALL_DEPTH;
+#else
+    (void) file;
+    (void) decl;
 #endif
-    if (cx->nframes == cx->capframes) {
-        cx->capframes = cx->capframes ? cx->capframes * 2 : 64;
-        cx->frames = (loft_frame *) realloc(cx->frames, cx->capframes * sizeof *cx->frames);
-        if (!cx->frames) { fputs("loft: out of memory\n", stderr); abort(); }
-    }
-    cx->frames[cx->nframes].fn = fn;
-    cx->frames[cx->nframes].file = file;
-    cx->frames[cx->nframes].site = 0;
-    cx->frames[cx->nframes].decl = decl;
-    cx->nframes++;
+    cx->capframes = room;
+    cx->frames = (loft_frame *) realloc(cx->frames, cx->capframes * sizeof *cx->frames);
+    if (!cx->frames) { fputs("loft: out of memory\n", stderr); abort(); }
 }
 
-static void loft_frame_pop(loft_cx *cx) {
+/* Inline: every call pushes and pops a frame, and every statement that can fault notes its line,
+ * in a program whose files are compiled apart too, where a call would leave the file. */
+LOFT_HOT_INLINE void loft_frame_push(loft_cx *cx, const char *fn, const char *file, uint32_t decl) {
+    if (LOFT_UNLIKELY(cx->nframes >= cx->capframes)) loft_frames_full(cx, file, decl);
+    loft_frame *f = &cx->frames[cx->nframes++];
+    f->fn = fn;
+    f->file = file;
+    f->site = 0;
+    f->decl = decl;
+}
+
+LOFT_HOT_INLINE void loft_frame_pop(loft_cx *cx) {
     if (cx->nframes) cx->nframes--;
 }
 
-static void loft_frame_site(loft_cx *cx, uint32_t line) {
+LOFT_HOT_INLINE void loft_frame_site(loft_cx *cx, uint32_t line) {
     if (cx->nframes) cx->frames[cx->nframes - 1].site = line;
 }
 #ifdef LOFT_ALLOC_TRACE
@@ -1120,7 +1163,7 @@ static void loft_fault_where(loft_cx *cx, loft_str file, int64_t line) {
 /* panic(message): the program stops as a failed assertion stops it, saying `panic:`. */
 static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t line) {
     if (cx->lazy_jmp) loft_lazy_contain(cx, "user_panic", "panic: ", message);
-    if (!cx->in_test && loft_fault_logger && loft_fault_logger(cx, 3, "user_panic", "panic: ", message, file, line))
+    if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger && loft_fault_logger(cx, 3, "user_panic", "panic: ", message, file, line))
         return;
     loft_halt_claim(cx);
     fflush(stdout);
@@ -2430,7 +2473,7 @@ static void loft_refree_fail(loft_cx *cx, uint32_t nr) {
     /* `@C66`, `@C80`: a production run never exits, an internal error included.  The fault is
      * logged and the run goes on; the caller then returns without freeing — the refusal
      * `@FR-H-FreeTwice` states — as the interpreter's `raise_runtime` does in production. */
-    if (!cx->in_test && loft_fault_logger &&
+    if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger &&
         /* 3 = `LOFT_SEV_FATAL`, the level the interpreter logs `StoreFreedTwice` at. */
         loft_fault_logger(cx, 3, "store_freed_twice", "", loft_lit(cx, m, strlen(m)), loft_lit(cx, "", 0), 0))
         return;
@@ -7847,13 +7890,18 @@ static void loft_show_top(loft_cx *cx, loft_text *s, loft_show_fn f, loft_ref r,
 LOFT_STATE int loft_argc LOFT_INIT(0);
 LOFT_STATE char **loft_argv LOFT_INIT(0);
 
-/* arguments(): a fresh `vector<text>` of them. */
+static loft_text loft_text_from_cstr(loft_cx *cx, const char *c);
+
+/* arguments(): a fresh `vector<text>` of them, one that is not UTF-8 with U+FFFD for what is not
+ * (`@FR-Path-Utf8`). */
 static loft_ref loft_arguments(loft_cx *cx) {
     loft_ref r = loft_ref_null(cx);
     loft_vector_store(cx, &r);
     for (int i = 1; i < loft_argc; i++) {
         loft_ref e = loft_vec_append(cx, r, 4);
-        loft_set_text(cx, e, 0, loft_lit(cx, loft_argv[i], strlen(loft_argv[i])));
+        loft_text a = loft_text_from_cstr(cx, loft_argv[i]);
+        loft_set_text(cx, e, 0, loft_view(cx, &a));
+        loft_text_free(cx, &a);
         loft_vec_finish(cx, r);
     }
     return r;
@@ -8559,6 +8607,12 @@ static void loft_c_missing_library(loft_cx *cx, const loft_c_boundlib *l, const 
 #endif
     }
     if (refused[0]) fprintf(stderr, "\n  %s", refused);
+    char cure[400];
+    const char *said = refused[0] ? loft_dl_cure(cx, refused, cure, sizeof cure) : 0;
+    if (said) {
+        fprintf(stderr, "\n  fix: %s\n", said);
+        LOFT_EXIT(1);
+    }
     fprintf(stderr,
             "\n  fix: put `%s` beside the program, in `%s-%s/` under one of these directories, or name its "
             "directory with LOFT_LIB_PATH\n",

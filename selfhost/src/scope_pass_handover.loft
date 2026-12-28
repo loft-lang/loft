@@ -26,6 +26,8 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
+use own;
 use scope_fn;
 use scope_scan;
 use scope_handles;
@@ -34,9 +36,7 @@ use scope_call_writes;
 use scope_closure_keep;
 use scope_capture_adoption;
 use scope_capture_builds;
-use opt_vr_leaves;
 use ir_pass_tree;
-use ir_tail_frame;
 
 // One capture a closure record's build writes, the slot the closure reads it from (-1: not known),
 // and the innermost loop around the build (0: none).
@@ -348,7 +348,7 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, in_l
         if !known {
           w.hosted += [Hosted { record: v, field: built[0]!, replaces: replaces }];
         }
-      } else if !(scope_fn::unspan(inner) is NdNull) {
+      } else if !(scope_fn::is_null(inner)) {
         bk = backing_of(b, f, v, inner, o.get_field);
         if bk >= 0 && bk != v && scope_capture_adoption::base_var(inner) == bk {
           w.views = [for x in w.views if x.local != v { x }] + [View { local: v, code: scope_fn::unspan(inner) }];
@@ -613,7 +613,7 @@ fn settle_of(w: Found, b: ir::Bundle, f: ir::Function, at: integer, made: vector
       return [];
     }
   }
-  if opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, first.local)) {
+  if type_hooks::owns_droppable(b, scope_fn::tp(f, first.local)) {
     return [];
   }
   owner = owner_slot(b, f, first.record, first.local);
@@ -662,7 +662,7 @@ fn only_reads(w: Found, b: ir::Bundle, record: integer) -> boolean {
   for x in w.lambdas {
     if x.record == record {
       answer = b.data.definitions[x.lambda]!.returned[0] ?? ir::TyVoid;
-      return (ir_tail_frame::is_scalar(answer) || scope_fn::base(answer) is TyText) && scope_call_writes::only_reads_captures(b, x.lambda);
+      return (own::is_scalar(answer) || scope_fn::base(answer) is TyText) && scope_call_writes::only_reads_captures(b, x.lambda);
     }
   }
   false
@@ -766,7 +766,7 @@ fn give(m: Moves, w: Found, b: ir::Bundle, f: ir::Function, made: vector<integer
     }
     if !in_place {
       host = scope_capture_adoption::base_var(first.field);
-      if !scope_fn::has(w.stays, host) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, local)) {
+      if !scope_fn::has(w.stays, host) || type_hooks::owns_droppable(b, scope_fn::tp(f, local)) {
         return;
       }
       given = [for t in given { Taker { record: t.record, local: t.local, slot: -1 } }];
@@ -896,7 +896,7 @@ fn made_now(m: Moves, bk: integer, at_start: boolean) -> vector<ir::Node> {
 fn after(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, op: ir::Node) -> vector<ir::Node> {
   match scope_fn::unspan(op) {
     NdSet { var, inner } => {
-      if scope_fn::unspan(inner) is NdNull {
+      if scope_fn::is_null(inner) {
         return made_now(m, var, true);
       }
       bk = backing_of(b, f, var, inner, o.get_field);

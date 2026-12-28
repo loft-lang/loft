@@ -15,6 +15,7 @@ use ir;
 use scope_fn;
 use opt_writes;
 use ir_pass_tree;
+use ir_type_deps;
 use scope_value_struct;
 
 struct Ops {
@@ -67,7 +68,7 @@ fn is_guarded_fill(n: ir::Node, own: integer, param: integer, ops: Ops) -> boole
     NdIf { cond, t, f } => {
       fill = scope_fn::children(scope_fn::unspan(t));
       present = match scope_fn::unspan(cond) { NdCall { def_nr, args } => def_nr == ops.present && len(args) == 1 && is_var(args[0]!, param), _ => false };
-      present && (scope_fn::unspan(f) is NdNull) && len(fill) == 2 && is_seed_db(fill[0]!, own, ops) && is_seed_copy(fill[1]!, own, param, ops)
+      present && (scope_fn::is_null(f)) && len(fill) == 2 && is_seed_db(fill[0]!, own, ops) && is_seed_copy(fill[1]!, own, param, ops)
     },
     _ => false
   }
@@ -89,7 +90,7 @@ fn entry_at(code: ir::Node, own: integer, param: integer, ops: Ops) -> integer {
   l: vector<ir::Node> = match code { NdBlock { block } => block[0]!.operators, NdInsert { items } => items, _ => [] };
   for i in 0..len(l) {
     match scope_fn::unspan(l[i]!) {
-      NdSet { var, inner } => if var == own && (scope_fn::unspan(inner) is NdNull) {
+      NdSet { var, inner } => if var == own && (scope_fn::is_null(inner)) {
         if i + 3 <= len(l) && is_seed_db(l[i + 1]!, own, ops) && is_seed_copy(l[i + 2]!, own, param, ops) {
           return i;
         }
@@ -305,7 +306,7 @@ pub fn rewrite_program(b: ir::Bundle) {
         own = undone_owns[i]!;
         param = undone_params[i]!;
         for x in 0..scope_fn::count(f) {
-          f.variables[x].type_def = [ir_pass_tree::renumber_type(scope_fn::tp(f, x), own, param)];
+          f.variables[x].type_def = [ir_type_deps::renumber_type(scope_fn::tp(f, x), own, param)];
         }
         // The name the parser remapped to the shadow names the parameter again: a pass that
         // finds the parameter by its name (`var_named`) meets the variable the body reads.

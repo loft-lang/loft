@@ -81,6 +81,107 @@ pub fn ends_with_its_place(f: ir::Function, v: integer) -> boolean {
   views_a_place(f, v) || holds_text(f, v)
 }
 
+// `@FR-P-Cap-View` — does `stmt` bind the capture `v` before every read it makes of it?  What
+// ended `v` on an earlier turn of a loop is then no longer what `v` views, and in front of `stmt`
+// there is nothing to copy yet (`LOFT_NO_CAPTURE_BOUND_WITHIN=1`).
+pub fn bound_within(f: ir::Function, stmt: ir::Node, v: integer) -> boolean {
+  if !ends_with_its_place(f, v) || env_variable("LOFT_NO_CAPTURE_BOUND_WITHIN") != null {
+    return false;
+  }
+  seen = Seen { early: false, binds: false };
+  _ = bound_after(stmt, v, false, seen);
+  seen.binds && !seen.early
+}
+
+// What the walk below meets: a read of the capture where it is not bound, and a bind of it.
+struct Seen {
+  early: boolean,
+  binds: boolean
+}
+
+// Is a capture bound after a node: on the paths it answers true, on those it answers false?
+struct Bound {
+  yes: boolean,
+  no: boolean
+}
+
+// Is `v` bound after `n`, where it was `bound` before?  A pattern's test binds its captures and
+// answers true, so the arm has them and the arms after it do not; a path that leaves reaches
+// neither.  A form not named here evaluates its parts in order and answers one thing on every
+// path.
+fn bound_after(n: ir::Node, v: integer, bound: boolean, seen: Seen) -> Bound {
+  match n {
+    NdSpan { inner } => bound_after(inner, v, bound, seen),
+    NdBoolean { b } => Bound { yes: bound || !b, no: bound || b },
+    NdSet { var, inner } => {
+      after = bound_in_order([inner], v, bound, seen);
+      if var == v && !(scope_fn::is_null(inner)) {
+        seen.binds = true;
+        after = true;
+      }
+      Bound { yes: after, no: after }
+    },
+    NdIf { cond, t, f } => {
+      test = bound_after(cond, v, bound, seen);
+      then = bound_after(t, v, test.yes, seen);
+      other = bound_after(f, v, test.no, seen);
+      Bound { yes: then.yes && other.yes, no: then.no && other.no }
+    },
+    NdBlock { block } => bound_through(block[0]!.operators, v, bound, seen),
+    NdInsert { items } => bound_through(items, v, bound, seen),
+    // A body that runs no time binds nothing.
+    NdLoop { block } => {
+      _ = bound_in_order(block[0]!.operators, v, bound, seen);
+      Bound { yes: bound, no: bound }
+    },
+    NdReturn { inner } => {
+      _ = bound_after(inner, v, bound, seen);
+      Bound { yes: true, no: true }
+    },
+    NdBreak => Bound { yes: true, no: true },
+    NdContinue => Bound { yes: true, no: true },
+    _ => {
+      if !bound && names(n, v) {
+        seen.early = true;
+      }
+      after = bound_in_order(scope_fn::children(n), v, bound, seen);
+      Bound { yes: after, no: after }
+    }
+  }
+}
+
+// `v` after `nodes`, evaluated in order.
+fn bound_in_order(nodes: vector<ir::Node>, v: integer, bound: boolean, seen: Seen) -> boolean {
+  at = bound;
+  for n in nodes {
+    after = bound_after(n, v, at, seen);
+    at = after.yes && after.no;
+  }
+  at
+}
+
+// `v` after a block of `ops`, which answers what its last one does.
+fn bound_through(ops: vector<ir::Node>, v: integer, bound: boolean, seen: Seen) -> Bound {
+  last = Bound { yes: bound, no: bound };
+  for op in ops {
+    last = bound_after(op, v, last.yes && last.no, seen);
+  }
+  last
+}
+
+// Does `n` itself, not a part of it, read `v`?
+fn names(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdVar { n: x } => x == v,
+    NdTupleGet { var } => var == v,
+    NdFnRefDnr { n: x } => x == v,
+    NdCallRef { var } => var == v,
+    NdIter { var } => var == v,
+    NdFnRef { var } => var == v,
+    _ => false
+  }
+}
+
 // Is `v` the capture of a `text` payload (`Function::text_payload_views`)?
 pub fn holds_text(f: ir::Function, v: integer) -> boolean {
   (scope_fn::base(scope_fn::tp(f, v)) is TyText) && scope_fn::fn_label(f, v).starts_with("_mv_")
@@ -133,8 +234,23 @@ fn mark_kept(n: ir::Node, f: ir::Function, out: &vector<boolean>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    mark_kept(c, f, out);
+  match n {
+    NdSpan { inner: sub } => { mark_kept(sub, f, out); },
+    NdCall { args: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { mark_kept(kid, f, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { mark_kept(kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { mark_kept(kid, f, out); },
+    NdSet { inner: sub } => { mark_kept(sub, f, out); },
+    NdReturn { inner: sub } => { mark_kept(sub, f, out); },
+    NdDrop { inner: sub } => { mark_kept(sub, f, out); },
+    NdYield { inner: sub } => { mark_kept(sub, f, out); },
+    NdTuplePut { inner: sub } => { mark_kept(sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { mark_kept(when, f, out); mark_kept(yes, f, out); mark_kept(no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { mark_kept(made, f, out); mark_kept(walked, f, out); mark_kept(start, f, out); },
+    _ => {}
   }
 }
 

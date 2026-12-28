@@ -790,6 +790,9 @@ pub struct El {
   // the items' places for O4's diagnostic order, and the walk being read (`Walk::seq`, `walk_no`)
   pub walk_seq: hash<WalkSeq[key]>,
   pub walk_no: integer = 0,
+  // the definitions named as an operator, among the first `ops_upto` (`operator_defs`)
+  pub ops: vector<integer> = [],
+  pub ops_upto: integer = 0,
   // `LOFT_TRACE_ROWS` is set: `el_rows::trace_read` reports
   pub trace_rows: boolean = false,
   // `LOFT_TRACE_ROWS=all`: `el_rows::trace_read` reports a read of a body that is final only
@@ -945,6 +948,8 @@ pub struct El {
   // body is elaborated (`el_ex_chain::report_callback_writes`).
   pub chain_callbacks: vector<ChainCallback> = [],
   pub refused_type_templates: vector<integer> = [],
+  // The type instances `el_dispatch::check_named_instance` refused, each reported once.
+  pub refused_shapes: vector<integer> = [],
   // The type instances `el_types::instance_def` is still filling: `Data::instance_def`
   // answers one of them, named again by its own field, as it stands and lays nothing out.
   pub instances_minting: vector<integer> = [],
@@ -975,7 +980,11 @@ pub struct El {
   pub placed_rows: vector<PlacedRows> = [],
   pub placing_files: vector<text> = [],
   pub source_keys: vector<SourceKeys> = [],
-  pub ship: boolean = false
+  pub ship: boolean = false,
+  pub reg_index_loaded: boolean = false,
+  pub reg_index_fns: vector<text> = [],
+  pub reg_index_types: vector<text> = [],
+  pub rekey_notes: vector<text> = []
 }
 
 // The type numbers in the bodies a header brought (definitions `from..to`), as places in the
@@ -1349,7 +1358,7 @@ pub fn lambda_self_use(e: El, name: text) -> text {
     t = e.lambda_self_targets[i]!;
     if t.name == name && t.context != e.context {
       if t.bound {
-        return "'{name}' is the variable this lambda is being assigned to — a lambda captures its variables when it is created, so here it would use the previous '{name}', not itself; for recursion define it as 'fn {name}(…)', and to wrap the previous function give it a name of its own first ('base = {name}')";
+        return "'{name}' is the variable this lambda is being assigned to — a lambda captures its variables when it is created, so here it would use the previous '{name}', not itself; for recursion define it as 'fn {name}(…)', and to wrap the previous function give the new one a name of its own ('{name}2 = fn(…)')";
       }
       return "'{name}' is not bound yet — a lambda captures its variables when it is created, so it cannot use the variable it is being assigned to; for recursion define it as 'fn {name}(…)'";
     }
@@ -1599,6 +1608,8 @@ pub fn rename_def(el: El, d: integer, name: text) {
     note_source_key(el, src, name);
   }
   el.b.data.definitions[d].name = name;
+  el.ops = [];
+  el.ops_upto = 0;
 }
 
 // ── the libraries (`use_names`, the imports) ──────────────────────────────────────────────
@@ -2456,7 +2467,11 @@ pub const OP_PREFIXES = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpPow", "
 
 // `Definition::is_operator`: a function named `Op` and a capital.
 pub fn is_operator(d: ir::Definition) -> boolean {
-  d.def_type == DT_FUNCTION && len(d.name) > 2 && d.name.starts_with("Op") && "{d.name[2]}" >= "A" && "{d.name[2]}" <= "Z"
+  if d.def_type != DT_FUNCTION || !d.name.starts_with("Op") {
+    return false;
+  }
+  third = d.name[2] ?? ' ';
+  third >= 'A' && third <= 'Z'
 }
 
 // Start from the first `upto` definitions of `base` and its schema, with the indices a warm
@@ -2527,16 +2542,28 @@ pub fn op_family_member(name: text, op: text) -> boolean {
   c >= 'A' && c <= 'Z'
 }
 
+// The definitions `is_operator` can hold for, by name, in definition order: a definition's kind is
+// settled after it is added, so whoever reads this list asks for it.  The definitions grow at the
+// end alone and `rename_def` starts the list anew.
+fn operator_defs(el: El) {
+  for i in el.ops_upto..len(el.b.data.definitions) {
+    if el.b.data.definitions[i]!.name.starts_with("Op") {
+      el.ops += [i];
+    }
+  }
+  el.ops_upto = len(el.b.data.definitions);
+}
+
 // `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
 pub fn possible(el: El, prefix: text) -> vector<integer> {
   r: vector<integer> = [];
-  for d in el.b.data.definitions {
-    if is_operator(d) && op_family_member(d.name, prefix) {
-      for op in OP_PREFIXES {
-        if op_family_member(d.name, op) && op == prefix {
-          r += [d#index];
-        }
-      }
+  if !OP_PREFIXES.contains(prefix) {
+    return r;
+  }
+  operator_defs(el);
+  for d in el.ops {
+    if op_family_member(el.b.data.definitions[d]!.name, prefix) && is_operator(el.b.data.definitions[d]!) {
+      r += [d];
     }
   }
   r

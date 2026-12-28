@@ -216,6 +216,10 @@ impl Run<'_> {
         if let Value::Line(n) = v {
             self.line = *n;
         }
+        let ret_temp = self.answers_into.take();
+        if matches!(v, Value::Span(..) | Value::Block(..) | Value::Insert(..)) {
+            self.answers_into = ret_temp;
+        }
         if let Value::Block(b) = v
             && b.name.starts_with("fn_ref_with_closure")
         {
@@ -305,17 +309,29 @@ impl Run<'_> {
                 self.seq(&b.operators, s)
             }
             Value::Block(b) => {
+                let outer = std::mem::replace(&mut self.block_scope, b.scope);
                 let out = self.seq(&b.operators, st);
+                self.block_scope = outer;
                 out.map(|(mut s, val)| {
-                    self.shapes_scope_ends(&mut s, b.scope);
+                    if b.scope != outer {
+                        self.shapes_scope_ends(&mut s, b.scope);
+                    }
                     (s, val)
                 })
             }
             Value::Insert(ops) => self.seq(ops, st),
-            Value::Loop(b) => self.run_loop(&b.operators, st),
+            Value::Loop(b) => {
+                let outer = std::mem::replace(&mut self.block_scope, b.scope);
+                let out = self.run_loop(&b.operators, st);
+                self.block_scope = outer;
+                out
+            }
             Value::Var(x) => {
                 let mut st = st;
                 let x0 = *x;
+                if let Some(ret) = ret_temp {
+                    Self::read_into(&mut st, x0, ret);
+                }
                 self.shapes_value(&mut st, |_, g| vec![g.get_pub(x0)]);
                 let mut val = Self::read(&st, *x);
                 // A tuple carries its members: handed on, copied or returned, they go with it.
@@ -377,7 +393,10 @@ impl Run<'_> {
                     Vec::new()
                 };
                 self.refilled = None;
-                let (mut st, out) = self.assign(v, *x, val, st)?;
+                self.answers_into = self.var_name(*x).starts_with("__ret_").then_some(*x);
+                let assigned = self.assign(v, *x, val, st);
+                self.answers_into = None;
+                let (mut st, out) = assigned?;
                 let refilled = self.refilled.take();
                 if child_rec {
                     if let Some((h, slot, _)) = self.hosted_place(val, "OpChildRec") {
@@ -451,6 +470,7 @@ impl Run<'_> {
                 // A slot read the pair relation shows naming one store with a local is a copy
                 // of that local (`pairs.rs`).
                 let twin = self.pairs_bound(&mut st, *x, val);
+                self.pairs_fn_ref_bound(&mut st, *x);
                 Self::pairs_branch_bound(&mut st, *x, branch_pairs);
                 if let Some(q) = twin
                     && copied.is_none()
@@ -510,10 +530,7 @@ impl Run<'_> {
             }
             Value::If(cond, then_v, else_v) => {
                 let (s, _) = self.eval(cond, st)?;
-                let arms = s
-                    .shapes
-                    .active()
-                    .then(|| self.shapes_split(cond, &s.shapes));
+                let arms = s.shapes.active().then(|| self.shapes_split(cond, &s));
                 let pre = arms.is_some().then(|| s.clone());
                 let (mut then_st, mut else_st) = self.decide(cond, s);
                 // The arms the records rule out where a graph runs (`shapes_shadow`).
@@ -533,11 +550,14 @@ impl Run<'_> {
                 if let Some(g) = guard {
                     self.distinct_guards.push(g);
                 }
+                self.answers_into = ret_temp;
                 let then_out = then_st.and_then(|s| self.eval(then_v, s));
                 if guard.is_some() {
                     self.distinct_guards.pop();
                 }
+                self.answers_into = ret_temp;
                 let else_out = else_st.and_then(|s| self.eval(else_v, s));
+                self.answers_into = None;
                 self.after_hook = self.is_guarded_hook(v);
                 let mut out = join_out(then_out, else_out)?;
                 if let Some(b) = self.buffer
@@ -616,7 +636,7 @@ impl Run<'_> {
                 }
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
-                    let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));
+                    let held: Vec<SKey> = Self::stores_of(&Self::held_by_called(&s, *g, w));
                     for k in held {
                         self.sites[k.site as usize]
                             .uses
@@ -798,6 +818,10 @@ impl Run<'_> {
             Value::Yield(_) | Value::Iter(..) => {
                 self.imprecise = true;
                 Some((st, Val::unknown()))
+            }
+            Value::Parallel(arms) => {
+                self.par_arms(arms);
+                Some((st, Val::null()))
             }
             // A literal, a statement's line, a plain fn: the value register is null for a
             // null, unknown otherwise (`shapes.rs`).
@@ -1095,6 +1119,22 @@ impl Run<'_> {
             _ => None,
         };
         Some((var(&args[0])?, var(&args[1])?))
+    }
+
+    /// On the path being read the return temp `ret` holds what `w` does, so a hook that ran
+    /// except where its store is `w`'s ran except where it is `ret`'s: `return if c { f } else
+    /// { g }` releases the closures `f` does not hold on `f`'s arm, and hands out `f`'s.
+    fn read_into(st: &mut State, w: u16, ret: u16) {
+        st.dropped_unless = std::mem::take(&mut st.dropped_unless)
+            .into_iter()
+            .map(|(k, mut ws)| {
+                if ws.contains(&w) && !ws.contains(&ret) {
+                    ws.push(ret);
+                    ws.sort_unstable();
+                }
+                (k, ws)
+            })
+            .collect();
     }
 
     /// `@FR-H-DropOnce`: a return that hands the caller a store this path already ran a drop hook
@@ -2240,6 +2280,11 @@ impl Run<'_> {
 
     pub(super) fn seq(&mut self, ops: &[Value], st: State) -> Option<(State, Val)> {
         let mut cur = (st, Val::null());
+        let ret_temp = self.answers_into.take();
+        let value_at = ret_temp.and_then(|_| {
+            ops.iter()
+                .rposition(|op| !(self.is_void_call(op) || self.is_void_release(op)))
+        });
         let level = self.shapes_level_enter();
         for (i, op) in ops.iter().enumerate() {
             self.delivered_over(op, ops.get(i + 1), &cur.0);
@@ -2247,7 +2292,9 @@ impl Run<'_> {
             let value = cur.1;
             self.shapes_keep_value(&mut cur.0, level);
             self.pending.push(value.pts.clone());
+            self.answers_into = ret_temp.filter(|_| value_at == Some(i));
             let next = self.eval(op, cur.0);
+            self.answers_into = None;
             self.pending.pop();
             let Some(next) = next else {
                 self.shapes_level_leave(None, level);

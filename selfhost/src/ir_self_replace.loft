@@ -85,7 +85,7 @@ fn drop_in(b: ir::Bundle, ops: vector<ir::Node>, replace: integer, field: intege
         if ir_pass_tree::is_call(inner, field) {
           a = ir_pass_tree::args_of(inner);
           bv = ir_pass_tree::var_of(a[0] ?? ir::NdNull);
-          if len(a) >= 2 && bv != null && (ir_pass_tree::int_of(a[1]!) ?? -1) == 0 && scope_fn::unspan(a[1]!) is NdInt {
+          if len(a) >= 2 && bv != null && (ir_pass_tree::int_of(a[1]!) ?? -1) == 0 && scope_fn::is_int(a[1]!) {
             views_k += [s#index];
             views_x += [var];
             views_b += [bv!];

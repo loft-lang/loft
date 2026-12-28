@@ -1213,6 +1213,17 @@ impl Scopes<'_> {
         if !data.loft_defined(d) {
             return None;
         }
+        // `@FR-B-RefType-Return`, `@FR-H-DropOnce` — a call that answers a place binds as that
+        // place does.  A record with a drop hook and no copy of its own stays a view: a temp
+        // copied from it runs the hook of a record its owner still holds (loft#3185).
+        if def.returned_ref
+            && crate::keys::lent_answer_copy()
+            && def.returned().heap_def_nr().is_some_and(|r| {
+                data.drop_cascade_nr(r) != u32::MAX && !crate::lease::leases_whole(data, r)
+            })
+        {
+            return None;
+        }
         let (returned, opt) = def.returned().peel_optional();
         let tp = match returned {
             Type::Reference(r, _) => Type::Reference(*r, Deps::none()),

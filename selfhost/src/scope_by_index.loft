@@ -34,6 +34,7 @@
 use ir;
 use scope_fn;
 use ir_pass_tree;
+use ir_type_deps;
 use own;
 use opt_vr_disturb;
 use scope_reshape_refusals;
@@ -299,10 +300,23 @@ fn sets_var(n: ir::Node, p: integer) -> boolean {
     NdSet { var } => if var == p { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if sets_var(c, p) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if sets_var(sub, p) { return true; } },
+    NdCall { args: kids } => for kid in kids { if sets_var(kid, p) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if sets_var(kid, p) { return true; } },
+    NdBlock { block: body } => for kid in body[0]!.operators { if sets_var(kid, p) { return true; } },
+    NdLoop { block: body } => for kid in body[0]!.operators { if sets_var(kid, p) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if sets_var(kid, p) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if sets_var(kid, p) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if sets_var(kid, p) { return true; } },
+    NdSet { inner: sub } => { if sets_var(sub, p) { return true; } },
+    NdReturn { inner: sub } => { if sets_var(sub, p) { return true; } },
+    NdDrop { inner: sub } => { if sets_var(sub, p) { return true; } },
+    NdYield { inner: sub } => { if sets_var(sub, p) { return true; } },
+    NdTuplePut { inner: sub } => { if sets_var(sub, p) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if sets_var(when, p) { return true; } if sets_var(yes, p) { return true; } if sets_var(no, p) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if sets_var(made, p) { return true; } if sets_var(walked, p) { return true; } if sets_var(start, p) { return true; } },
+    _ => {}
   }
   false
 }
@@ -406,7 +420,7 @@ fn fill(template: ir::Node, root: integer, holes: vector<integer>) -> ir::Node {
 
 // `Function::rename_binding`: variable `v` is named `nm` from here on, its old name let go where
 // it named `v`, a name `nm` held before now naming `v`.
-fn rename_binding(f: ir::Function, v: integer, nm: text, made: boolean) {
+pub fn rename_binding(f: ir::Function, v: integer, nm: text, made: boolean) {
   old = f.variables[v]!.name;
   kept: vector<ir::NameNr> = [];
   for x in f.names {
@@ -421,12 +435,12 @@ fn rename_binding(f: ir::Function, v: integer, nm: text, made: boolean) {
   f.variables[v].made = made;
 }
 
-fn i32_type() -> ir::TypeT {
+pub fn i32_type() -> ir::TypeT {
   ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } }
 }
 
 // `Data::add_ir_twin`: a definition `of`'s twin under `name`, no `pub` API, no parent.
-fn add_ir_twin(b: ir::Bundle, of: integer, name: text) -> integer {
+pub fn add_ir_twin(b: ir::Bundle, of: integer, name: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[of]!];
   b.data.definitions[t].name = name;
@@ -458,7 +472,7 @@ fn build(b: ir::Bundle, callee: integer, shape: Shape, name: text, links: &vecto
   vars.variables[el].uses = vars.variables[p]!.uses;
   code = ir_pass_tree::renumber(code, p, el);
   for xi in 0..len(vars.variables) {
-    vars.variables[xi].type_def = [for t in vars.variables[xi]!.type_def { ir_pass_tree::renumber_type(t, p, el) }];
+    vars.variables[xi].type_def = [for t in vars.variables[xi]!.type_def { ir_type_deps::renumber_type(t, p, el) }];
   }
   index = "__ix_{orig}";
   rename_binding(vars, p, index, true);
@@ -490,8 +504,23 @@ fn calls_in(n: ir::Node) -> integer {
     NdCallRef => { c = 1; },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    c += calls_in(k);
+  match n {
+    NdSpan { inner: sub } => { c += calls_in(sub); },
+    NdCall { args: kids } => for kid in kids { c += calls_in(kid); },
+    NdCallRef { args: kids } => for kid in kids { c += calls_in(kid); },
+    NdBlock { block: body } => for kid in body[0]!.operators { c += calls_in(kid); },
+    NdLoop { block: body } => for kid in body[0]!.operators { c += calls_in(kid); },
+    NdInsert { items: kids } => for kid in kids { c += calls_in(kid); },
+    NdTuple { items: kids } => for kid in kids { c += calls_in(kid); },
+    NdParallel { arms: kids } => for kid in kids { c += calls_in(kid); },
+    NdSet { inner: sub } => { c += calls_in(sub); },
+    NdReturn { inner: sub } => { c += calls_in(sub); },
+    NdDrop { inner: sub } => { c += calls_in(sub); },
+    NdYield { inner: sub } => { c += calls_in(sub); },
+    NdTuplePut { inner: sub } => { c += calls_in(sub); },
+    NdIf { cond: when, t: yes, f: no } => { c += calls_in(when); c += calls_in(yes); c += calls_in(no); },
+    NdIter { create: made, next: walked, init: start } => { c += calls_in(made); c += calls_in(walked); c += calls_in(start); },
+    _ => {}
   }
   c
 }
@@ -703,14 +732,28 @@ fn call_nodes(n: ir::Node) -> vector<ir::Node> {
 }
 
 fn collect_calls(n: ir::Node, out: &vector<ir::Node>) {
-  u = scope_fn::unspan(n);
-  match u {
-    NdCall => { out += [u]; },
-    NdCallRef => { out += [u]; },
+  match n { NdSpan { inner } => { collect_calls(inner, out); return; }, _ => {} }
+  match n {
+    NdCall => { out += [n]; },
+    NdCallRef => { out += [n]; },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    collect_calls(c, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_calls(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_calls(kid, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { collect_calls(kid, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { collect_calls(kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_calls(kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_calls(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_calls(kid, out); },
+    NdSet { inner: sub } => { collect_calls(sub, out); },
+    NdReturn { inner: sub } => { collect_calls(sub, out); },
+    NdDrop { inner: sub } => { collect_calls(sub, out); },
+    NdYield { inner: sub } => { collect_calls(sub, out); },
+    NdTuplePut { inner: sub } => { collect_calls(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_calls(when, out); collect_calls(yes, out); collect_calls(no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_calls(made, out); collect_calls(walked, out); collect_calls(start, out); },
+    _ => {}
   }
 }
 

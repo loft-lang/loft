@@ -448,6 +448,7 @@ pub(super) fn owner_witness_locals(
     data: &Data,
     d_nr: u32,
     materialised_views: &HashMap<u16, Disturbance>,
+    null_led_first: &HashSet<u16>,
 ) -> Vec<u16> {
     let (mut minted, mut viewed, viewed_uncopied) = bind_kinds(code, function, data, d_nr);
     // @FR-O-Latest / @FR-O-Witness — a CAPTURED local reassigned after its build has mixed
@@ -488,6 +489,8 @@ pub(super) fn owner_witness_locals(
         .filter(|&v| {
             v < function.count()
                 && function.is_captured(v)
+                // A null written ahead of the one bind, in the same pass, displaces nothing.
+                && !null_led_first.contains(&v)
                 && has_owner_slot(data, function, v)
                 && !function.is_argument(v)
                 && !function.label(v).starts_with("__")
@@ -1321,7 +1324,7 @@ fn collect_view_bases(
 /// (`sa!.f` reads `f` off the null check's block, `(if c { a } else { b }).f`) is rooted at
 /// every local that operand can deliver; `through_blocks` false stops there.  A chain over any
 /// other operand (a call's answer) names no local.
-fn projection_roots(n: &Value, data: &Data, through_blocks: bool, out: &mut Vec<u16>) {
+pub(crate) fn projection_roots(n: &Value, data: &Data, through_blocks: bool, out: &mut Vec<u16>) {
     match n.unspan() {
         Value::Var(b) => out.push(*b),
         // The child record an out-of-line field names is in its host's store (`@FR-L-OutOfLine`).

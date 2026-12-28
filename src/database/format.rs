@@ -3,7 +3,7 @@
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //! Display/debug formatting: `show`, `show_value`, `dump` functions.
 
-use crate::database::{Field, Parts, ShowDb, Stores};
+use crate::database::{Field, NumberRange, Parts, ShowDb, Stores};
 use crate::keys::{self, DbRef};
 use crate::store::Store;
 use crate::vector;
@@ -959,6 +959,19 @@ impl Stores {
         into
     }
 
+    /// What a text cast to type `tp` reads: a value of `tp`, or for the wrapper of a list
+    /// (`Data::vector_wrapper_name`) the list, whose numbers are held to the range the wrapper's
+    /// field declares (`Parser::text_list_type`).
+    fn text_shape(&self, tp: u16) -> (u16, Option<NumberRange>) {
+        let row = &self.types[tp as usize];
+        match &row.parts {
+            Parts::Struct(fields) if row.name.starts_with("main_vector<") && fields.len() == 1 => {
+                (fields[0].content, fields[0].range)
+            }
+            _ => (tp, None),
+        }
+    }
+
     /// `T.parse(text)` for both backends: a new store holding the `tp` that `text`
     /// describes, with the read's errors — every value that did not fit, or none — filed
     /// under the record's `#errors` and under `json_errors()` (@C148).
@@ -970,11 +983,24 @@ impl Stores {
     /// well-formed document with values that do not fit their fields keeps every value
     /// that does; a field whose value did not fit holds the type's default, and
     /// `#errors` names each such value — as the staged `T.parse(JsonValue)` form reads it.
-    pub fn record_from_text(&mut self, text: &str, tp: u16) -> DbRef {
+    ///
+    /// `checked` is `text as T?` (`@FR-N-Cast?`): a text that is no `T` as it stands, malformed
+    /// or with a value that does not fit, is null, and only `json_errors()` says why.
+    pub fn record_from_text(&mut self, text: &str, tp: u16, checked: bool) -> DbRef {
         self.last_json_errors.clear();
         self.parse_unfilled = None;
+        // The text `null` is no `T`, and no fault to name either.
+        if checked && text.trim_ascii() == "null" {
+            return DbRef::NULL;
+        }
+        let (tp, range) = self.text_shape(tp);
+        self.read_range = range;
+        self.parse_checked = checked;
         let mut into = self.text_target(tp);
-        let mut errs = match self.read_text(text, tp, &into) {
+        let read = self.read_text(text, tp, &into);
+        self.parse_checked = false;
+        self.read_range = None;
+        let mut errs = match read {
             Ok(()) => Vec::new(),
             Err(TextErr::Misfit(msgs)) => msgs,
             Err(TextErr::Malformed(msg)) => {
@@ -983,7 +1009,7 @@ impl Stores {
                 vec![msg]
             }
         };
-        // `@FR-D-NoEnumF` — a non-null enum field the text left without a value: the parse made no
+        // `@FR-D-Enum` — a field of an enum that has no default, left without a value by the text: the parse made no
         // value of the type.  Only the checked `text as T?` reaches here with such a type (the
         // asserting forms are refused at compile time), and it answers null.
         if let Some(field) = self.parse_unfilled.take() {
@@ -995,6 +1021,10 @@ impl Stores {
             return DbRef::NULL;
         }
         self.last_json_errors.extend(errs.iter().cloned());
+        if checked && !errs.is_empty() {
+            self.free(&into);
+            return DbRef::NULL;
+        }
         self.set_parse_errors(&into, tp, errs);
         into
     }
@@ -1165,11 +1195,11 @@ impl Stores {
         self.store_mut(&vec).set_u32_raw(vec.rec, vec.pos, 0);
         #[cfg(not(feature = "wasm"))]
         for t in std::env::vars_os() {
-            let name = t.0.to_str().unwrap();
-            let value = t.1.to_str().unwrap();
+            // `@FR-Path-Utf8` — what is not UTF-8 is shown as U+FFFD.
+            let (name, value) = (t.0.to_string_lossy(), t.1.to_string_lossy());
             let elm = vector::vector_append(&vec, size, &mut self.allocations);
-            let n = self.store_mut(&vec).set_str(name);
-            let v = self.store_mut(&vec).set_str(value);
+            let n = self.store_mut(&vec).set_str(&name);
+            let v = self.store_mut(&vec).set_str(&value);
             self.store_mut(&vec).set_u32_raw(elm.rec, elm.pos, n);
             self.store_mut(&vec).set_u32_raw(elm.rec, elm.pos + 4, v);
             vector::vector_finish(&vec, &mut self.allocations);
@@ -1200,9 +1230,9 @@ impl Stores {
     #[cfg(not(feature = "wasm"))]
     #[must_use]
     pub fn os_variable(&mut self, name: &str) -> String {
-        std::env::var_os(name)
-            .and_then(|s| s.into_string().ok())
-            .unwrap_or_else(crate::text_null::null_string)
+        std::env::var_os(name).map_or_else(crate::text_null::null_string, |s| {
+            s.to_string_lossy().into_owned()
+        })
     }
 
     /**
@@ -1346,9 +1376,6 @@ impl Stores {
     through — read the subpath before overwriting.  It used to be cleared
     first, so `directory("sub")` silently ignored "sub" and returned the bare
     cwd, though the signature and docs have always offered the subpath.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_directory(s: &mut String) -> crate::keys::Str {
@@ -1359,9 +1386,6 @@ impl Stores {
     /**
     Get the home directory, with `s`'s incoming text appended as a subpath.
     See [`Stores::os_directory`] on why `s` is both argument and buffer.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_home(s: &mut String) -> crate::keys::Str {
@@ -1373,9 +1397,6 @@ impl Stores {
     Get the executable's directory, with `s`'s incoming text appended as a
     subpath.  See [`Stores::os_directory`] on why `s` is both argument and
     buffer.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_executable(s: &mut String) -> crate::keys::Str {
@@ -1385,16 +1406,13 @@ impl Stores {
 
     /// Native-codegen variant of `os_directory` that returns an owned `String`.
     /// `sub` is the optional subpath argument (empty for none).
-    ///
-    /// # Panics
-    /// Panics if the current directory path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_directory_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
         let base = {
             let mut s = String::new();
             if let Ok(v) = std::env::current_dir() {
-                s += v.to_str().unwrap();
+                s += &v.to_string_lossy();
             }
             s
         };
@@ -1608,16 +1626,13 @@ impl Stores {
 
     /// Native-codegen variant of `os_home` that returns an owned `String`.
     /// `sub` is the optional subpath argument (empty for none).
-    ///
-    /// # Panics
-    /// Panics if the home directory path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_home_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
         let base = {
             let mut s = String::new();
             if let Some(v) = dirs::home_dir() {
-                s += v.to_str().unwrap();
+                s += &v.to_string_lossy();
             }
             s
         };
@@ -1631,9 +1646,6 @@ impl Stores {
     ///
     /// Returns the DIRECTORY containing `current_exe()` (optionally joined with
     /// `sub`), matching `program_directory` and the wasm host.
-    ///
-    /// # Panics
-    /// Panics if the executable path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_executable_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
@@ -1642,7 +1654,7 @@ impl Stores {
             if let Ok(v) = std::env::current_exe()
                 && let Some(dir) = v.parent()
             {
-                s += dir.to_str().unwrap();
+                s += &dir.to_string_lossy();
             }
             s
         };

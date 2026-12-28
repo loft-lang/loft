@@ -215,6 +215,36 @@ impl Scopes<'_> {
         (pos != u16::MAX).then_some(i32::from(pos))
     }
 
+    /// `@FR-L-CapOwn` — each closure record that captured the closure in record `w`, or the fn
+    /// local `name` (`u16::MAX` for none), and is not among `except`, lets go of it: that closure
+    /// leaves the frame or is released by itself.
+    pub(super) fn captors_let_go(
+        &self,
+        data: &Data,
+        function: &Function,
+        w: Option<u16>,
+        name: u16,
+        except: &[u16],
+    ) -> Vec<Value> {
+        super::capture_adoption::captors_of_record(
+            data,
+            function,
+            self.d_nr,
+            &self.capture_build_backing,
+            w,
+            name,
+        )
+        .into_iter()
+        .filter(|(r, _)| !except.contains(r))
+        .filter_map(|(r, c)| {
+            // A captured fn-ref lies in the record as its function's number and, four bytes on,
+            // the closure it carries.
+            let off = self.capture_release_slot(function, data, r, c)? + 4;
+            Some(super::capture_builds::record_lets_go(r, off, data))
+        })
+        .collect()
+    }
+
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
@@ -451,7 +481,7 @@ impl Scopes<'_> {
                 let delivered = crate::keys::delivered_first_adopt()
                     && super::backings::delivered_work_ref(value, function, data).is_some();
                 let mut bound = Vec::new();
-                Self::bound_ncc_temps(value, &mut bound);
+                Self::bound_ncc_temps(data, value, &mut bound);
                 // A first bind inside a nested block (an `if` arm, a loop body) owns its `??`'s
                 // stores there (loft#2743); at the function's own scope the head already is.
                 let owner =
@@ -1519,15 +1549,15 @@ impl Scopes<'_> {
     /// The temps of the `??` blocks `val` answers with: through `if` arms, a block's tail, and
     /// each `??`'s own arms (a chain's inner `??` is the outer's answer, even where the outer's
     /// subject is a borrowed local with no temp of its own).
-    fn bound_ncc_temps(val: &Value, out: &mut Vec<u16>) {
+    fn bound_ncc_temps(data: &Data, val: &Value, out: &mut Vec<u16>) {
         match val.unspan() {
             Value::If(_, t, f) => {
-                Self::bound_ncc_temps(t, out);
-                Self::bound_ncc_temps(f, out);
+                Self::bound_ncc_temps(data, t, out);
+                Self::bound_ncc_temps(data, f, out);
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last() {
-                    Self::bound_ncc_temps(last, out);
+                    Self::bound_ncc_temps(data, last, out);
                 }
             }
             Value::Block(b) => {
@@ -1537,7 +1567,16 @@ impl Scopes<'_> {
                     out.push(*t);
                 }
                 if let Some(last) = b.operators.last() {
-                    Self::bound_ncc_temps(last, out);
+                    Self::bound_ncc_temps(data, last, out);
+                }
+            }
+            // `@FR-B-Scope` — a field of a `??` (`o = (f() ?? d).r`) lies in the store its temp or
+            // its default's holder keeps, so the binding receives that `??` as a whole value's
+            // does.  Read off the local's borrows instead, a later bind of the same local took
+            // the holder from the list, and the holder died with its branch (loft#3276).
+            Value::Call(op, args) if crate::use_analysis::is_projection_op(data, *op) => {
+                if let Some(base) = args.first() {
+                    Self::bound_ncc_temps(data, base, out);
                 }
             }
             _ => {}
@@ -1961,15 +2000,22 @@ impl Scopes<'_> {
     ///
     /// The result of a `??` block is a variable assigned EARLIER in the block
     /// (`__ncc_N = OpGetVectorNullable(OpGetField(tmp, …))`), so a var is resolved
-    /// through its in-block assignment before being reported.
+    /// through its in-block assignment before being reported.  Assigned a branch, it may point
+    /// into what any arm delivers (`__ncc_N = if … { __lift_N = e; __lift_N } else { null }`).
     fn result_borrow_roots(ops: &[Value], data: &Data) -> HashSet<u16> {
         // var -> what its assignment points into, for Sets seen in this block.
-        let mut from: HashMap<u16, u16> = HashMap::default();
+        let mut from: HashMap<u16, Vec<u16>> = HashMap::default();
         for op in ops {
-            if let Value::Set(v, rhs) = op.unspan()
-                && let Some(root) = Self::borrow_root(rhs, data)
-            {
-                from.insert(*v, root);
+            if let Value::Set(v, rhs) = op.unspan() {
+                let mut tails = Vec::new();
+                super::witness::value_tails(rhs, &mut tails);
+                let into: Vec<u16> = tails
+                    .into_iter()
+                    .filter_map(|t| Self::borrow_root(t, data))
+                    .collect();
+                if !into.is_empty() {
+                    from.insert(*v, into);
+                }
             }
         }
         // The result is the last op that is not a scope-exit release — a free, or the guarded
@@ -1998,14 +2044,14 @@ impl Scopes<'_> {
         let mut roots = HashSet::default();
         visit(result, data, &mut |n| {
             if let Some(r) = Self::borrow_root(n, data) {
-                let mut cur = r;
-                // Follow the in-block assignment chain, bounded by its own size so
+                // Follow the in-block assignments; a root met before is not followed again, so
                 // a cycle cannot spin.
-                for _ in 0..=from.len() {
-                    roots.insert(cur);
-                    match from.get(&cur) {
-                        Some(next) if *next != cur => cur = *next,
-                        _ => break,
+                let mut pending = vec![r];
+                while let Some(cur) = pending.pop() {
+                    if roots.insert(cur)
+                        && let Some(next) = from.get(&cur)
+                    {
+                        pending.extend(next);
                     }
                 }
             }

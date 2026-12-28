@@ -13,6 +13,9 @@ use binds;
 // `u16::MAX`: no variable, no scope.
 pub NONE = 65535;
 
+// `variants::LET_GO`: the block a bound move places after its statement.
+pub const LET_GO = "bound move let-go";
+
 pub fn count(f: ir::Function) -> integer {
   len(f.variables)
 }
@@ -258,8 +261,8 @@ pub fn discharged_variable(v: ir::Node) -> ir::Node {
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "ncr" && len(bl.operators) == 2 {
-        ok_test = match unspan(bl.operators[0]!) { NdIf { f } => unspan(f) is NdNull, _ => false };
-        if ok_test && (unspan(bl.operators[1]!) is NdVar) {
+        ok_test = match unspan(bl.operators[0]!) { NdIf { f } => is_null(f), _ => false };
+        if ok_test && (is_var(bl.operators[1]!)) {
           return unspan(bl.operators[1]!);
         }
       }
@@ -719,6 +722,51 @@ pub fn unspan(n: ir::Node) -> ir::Node {
   at
 }
 
+// What `n` is under its spans, read in place: `unspan(n) is …` copies the whole subtree first.
+pub fn is_null(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_null(inner), NdNull => true, _ => false }
+}
+
+pub fn is_var(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_var(inner), NdVar => true, _ => false }
+}
+
+pub fn is_line(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_line(inner), NdLine => true, _ => false }
+}
+
+pub fn is_return(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_return(inner), NdReturn => true, _ => false }
+}
+
+pub fn is_int(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_int(inner), NdInt => true, _ => false }
+}
+
+pub fn is_call(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_call(inner), NdCall => true, _ => false }
+}
+
+pub fn is_block(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_block(inner), NdBlock => true, _ => false }
+}
+
+pub fn is_if(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_if(inner), NdIf => true, _ => false }
+}
+
+pub fn is_loop(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_loop(inner), NdLoop => true, _ => false }
+}
+
+pub fn is_insert(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_insert(inner), NdInsert => true, _ => false }
+}
+
+pub fn is_set(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_set(inner), NdSet => true, _ => false }
+}
+
 // `v_set`
 pub fn v_set(v: integer, n: ir::Node) -> ir::Node {
   ir::NdSet { var: v, inner: n }
@@ -727,6 +775,28 @@ pub fn v_set(v: integer, n: ir::Node) -> ir::Node {
 // `Value::Call(data.def_nr(name), args)`.
 pub fn op(b: ir::Bundle, nm: text, args: vector<ir::Node>) -> ir::Node {
   ir::NdCall { def_nr: def_nr(b, nm), args: args }
+}
+
+// The expressions a value can deliver: through a block's (or
+// insert's) last operator and both arms of a branch.
+pub fn value_tails(n: ir::Node, out: vector<ir::Node>) {
+  u = unspan(n);
+  match u {
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      if k > 0 {
+        value_tails(block[0].operators[k - 1]!, out);
+      }
+    },
+    NdInsert { items } => if len(items) > 0 {
+      value_tails(items[len(items) - 1]!, out);
+    },
+    NdIf { t, f: e } => {
+      value_tails(t, out);
+      value_tails(e, out);
+    },
+    _ => { out += [u]; }
+  }
 }
 
 // The direct child nodes of `n`, in order (`Value::for_each_child`).
@@ -770,6 +840,79 @@ pub fn reads_var(n: ir::Node, v: integer) -> boolean {
     NdParallel { arms } => { for c in arms { if reads_var(c, v) { return true; } } false },
     NdBlock { block } => { for c in block[0]!.operators { if reads_var(c, v) { return true; } } false },
     NdLoop { block } => { for c in block[0]!.operators { if reads_var(c, v) { return true; } } false },
+    _ => false
+  }
+}
+
+// Does `n` read local `v`: by its name, as a tuple whose member it takes, or as a function value?
+// A `Set` of `v` alone is no read.
+pub fn names_local(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSpan { inner } => names_local(inner, v),
+    NdVar { n: x } => x == v,
+    NdTupleGet { var: tx } => tx == v,
+    NdFnRef { var: fx } => fx == v,
+    NdFnRefDnr { n: dx } => dx == v,
+    NdCallRef { var: cx, args } => if cx == v { true } else { for ch in args { if names_local(ch, v) { return true; } } false },
+    NdSet { inner } => names_local(inner, v), NdReturn { inner } => names_local(inner, v),
+    NdDrop { inner } => names_local(inner, v), NdYield { inner } => names_local(inner, v), NdTuplePut { inner } => names_local(inner, v),
+    NdIf { cond, t, f } => names_local(cond, v) || names_local(t, v) || names_local(f, v),
+    NdIter { create, next, init } => names_local(create, v) || names_local(next, v) || names_local(init, v),
+    NdCall { args } => { for ch in args { if names_local(ch, v) { return true; } } false },
+    NdInsert { items } => { for ch in items { if names_local(ch, v) { return true; } } false },
+    NdTuple { items } => { for ch in items { if names_local(ch, v) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if names_local(ch, v) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if names_local(ch, v) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if names_local(ch, v) { return true; } } false },
+    _ => false
+  }
+}
+
+// Is one of `ops` called anywhere in `n`?  It reads the tree in place, where `children` answers
+// copies: a pass that rebuilds a body asks this first, as most bodies hold nothing for it.
+pub fn calls_any(n: ir::Node, ops: vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr } => if ops.contains(def_nr) { return true; },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner } => calls_any(inner, ops),
+    NdSet { inner } => calls_any(inner, ops),
+    NdReturn { inner } => calls_any(inner, ops),
+    NdDrop { inner } => calls_any(inner, ops),
+    NdYield { inner } => calls_any(inner, ops),
+    NdTuplePut { inner } => calls_any(inner, ops),
+    NdIf { cond, t, f } => calls_any(cond, ops) || calls_any(t, ops) || calls_any(f, ops),
+    NdIter { create, next, init } => calls_any(create, ops) || calls_any(next, ops) || calls_any(init, ops),
+    NdCall { args } => { for c in args { if calls_any(c, ops) { return true; } } false },
+    NdCallRef { args } => { for c in args { if calls_any(c, ops) { return true; } } false },
+    NdInsert { items } => { for c in items { if calls_any(c, ops) { return true; } } false },
+    NdTuple { items } => { for c in items { if calls_any(c, ops) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if calls_any(c, ops) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if calls_any(c, ops) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if calls_any(c, ops) { return true; } } false },
+    _ => false
+  }
+}
+
+// Is there a loop anywhere in `n`?
+pub fn has_loop(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => has_loop(inner),
+    NdSet { inner } => has_loop(inner),
+    NdReturn { inner } => has_loop(inner),
+    NdDrop { inner } => has_loop(inner),
+    NdYield { inner } => has_loop(inner),
+    NdTuplePut { inner } => has_loop(inner),
+    NdIf { cond, t, f } => has_loop(cond) || has_loop(t) || has_loop(f),
+    NdIter { create, next, init } => has_loop(create) || has_loop(next) || has_loop(init),
+    NdCall { args } => { for c in args { if has_loop(c) { return true; } } false },
+    NdCallRef { args } => { for c in args { if has_loop(c) { return true; } } false },
+    NdInsert { items } => { for c in items { if has_loop(c) { return true; } } false },
+    NdTuple { items } => { for c in items { if has_loop(c) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if has_loop(c) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if has_loop(c) { return true; } } false },
+    NdLoop => true,
     _ => false
   }
 }
@@ -1209,4 +1352,70 @@ pub fn strip_underscores(t: text) -> text {
     i += 1;
   }
   t[i..]
+}
+
+// `Type::optional` — `Optional`, `Never` and `Null` stay as they are; `Rewritten` stays outermost.
+pub fn optional(t: ir::TypeT) -> ir::TypeT {
+  if t is TyOptional || t is TyNever || t is TyNull {
+    return t;
+  }
+  match t {
+    TyRewritten { inner } => {
+      w = optional(inner);
+      ir::TyRewritten { inner: w }
+    },
+    _ => ir::TyOptional { inner: t }
+  }
+}
+
+// `peel_optional().0`
+pub fn peeled(t: ir::TypeT) -> ir::TypeT {
+  match t { TyOptional { inner } => inner, _ => t }
+}
+
+// Is every value of the tail `n` a null?
+fn is_null_terminal(n: ir::Node, null_nr: integer) -> boolean {
+  match unspan(n) {
+    NdNull => true,
+    NdCall { def_nr } => def_nr == null_nr,
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && is_null_terminal(block[0].operators[k - 1]!, null_nr)
+    },
+    NdInsert { items } => len(items) > 0 && is_null_terminal(items[len(items) - 1]!, null_nr),
+    NdReturn { inner } => is_null_terminal(inner, null_nr),
+    NdDrop { inner } => is_null_terminal(inner, null_nr),
+    _ => false
+  }
+}
+
+// The one variable the tail `n` hands up, a branch that answers null aside; `NONE` where the
+// branches differ.
+pub fn returned_var_null_unified(n: ir::Node, null_nr: integer) -> integer {
+  match n {
+    NdVar { n: v } => v,
+    NdBlock { block } => {
+      v = NONE;
+      for o in block[0].operators {
+        v = returned_var_null_unified(o, null_nr);
+      }
+      v
+    },
+    NdReturn { inner } => returned_var_null_unified(inner, null_nr),
+    NdDrop { inner } => returned_var_null_unified(inner, null_nr),
+    NdInsert { items } => if len(items) == 0 { NONE } else { returned_var_null_unified(items[len(items) - 1]!, null_nr) },
+    NdIf { t, f } => {
+      tv = returned_var_null_unified(t, null_nr);
+      fv = returned_var_null_unified(f, null_nr);
+      if tv == fv || (fv == NONE && is_null_terminal(f, null_nr)) {
+        tv
+      } else if tv == NONE && is_null_terminal(t, null_nr) {
+        fv
+      } else {
+        NONE
+      }
+    },
+    NdSpan { inner } => returned_var_null_unified(inner, null_nr),
+    _ => NONE
+  }
 }

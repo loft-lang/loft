@@ -54,6 +54,10 @@ typedef struct {
     /* PagedReader::legacy_nul: the image predates sidecar version 3, so a text record holding
      * one NUL byte is the null text. */
     int legacy_nul;
+    /* PagedReader::lost_nulls: the nulls of this image the program's types have no room for
+     * (`loft_lost`), and the path a refusal names. */
+    void *lost;
+    char *path;
     /* The words the entry now copied has taken so far (PagedReader::take). */
     uint64_t taken;
 } loft_pg;
@@ -173,34 +177,51 @@ static void loft_pg_close(loft_cx *cx, loft_pg *r) {
     free(r->pages);
     free(r->kbuf);
     free(r->url);
+    free(r->path);
+#ifdef LOFT_UPGRADE
+    loft_lost_free(cx, (loft_lost *) r->lost);
+#endif
     if (r->f) fclose(r->f);
     memset(r, 0, sizeof *r);
+}
+
+/* PagedReader::prefetch_run: the pages `p` up to `p + n`, none of them resident, by one request to
+ * the source: over a network each is a round trip.  A short read leaves the tail as `calloc` made it:
+ * zero, which is what a byte past the end reads as.  The count is READ (a `(void)` cast does not
+ * satisfy glibc's `warn_unused_result` on `fread`).  A range read that fails reads as zeros too, as
+ * the Rust provider's does. */
+static void loft_pg_fetch(loft_cx *cx, loft_pg *r, uint64_t p, uint64_t n) {
+    uint64_t off = p * r->psize, span = n * r->psize, want = r->size - off < span ? r->size - off : span;
+    uint8_t *b = (uint8_t *) calloc((size_t) span, 1);
+    if (!b) { fputs("loft: out of memory\n", stderr); abort(); }
+    r->requests++;
+    r->fetched += span;
+    if (r->url) {
+#ifdef LOFT_NET
+        char err[1100];
+        if (loft_net_range(cx, r->url, off, b, (size_t) want, err, sizeof err) < 0) memset(b, 0, (size_t) want);
+#endif
+    } else if (fseek(r->f, (long) off, SEEK_SET) == 0) {
+        size_t got = fread(b, 1, (size_t) want, r->f);
+        if (got < (size_t) want) memset(b + got, 0, (size_t) want - got);
+    }
+    if (n == 1) {
+        r->pages[p] = b;
+        return;
+    }
+    for (uint64_t i = 0; i < n; i++) {
+        uint8_t *page = (uint8_t *) malloc((size_t) r->psize);
+        if (!page) { fputs("loft: out of memory\n", stderr); abort(); }
+        memcpy(page, b + i * r->psize, (size_t) r->psize);
+        r->pages[p + i] = page;
+    }
+    free(b);
 }
 
 /* PagedReader::page: page `p` resident, read on a miss; 0 for a page past the end. */
 static const uint8_t *loft_pg_page(loft_cx *cx, loft_pg *r, uint64_t p) {
     if (p >= r->npages) return 0;
-    if (!r->pages[p]) {
-        uint8_t *b = (uint8_t *) calloc((size_t) r->psize, 1);
-        if (!b) { fputs("loft: out of memory\n", stderr); abort(); }
-        uint64_t off = p * r->psize, want = r->size - off < r->psize ? r->size - off : r->psize;
-        r->requests++;
-        r->fetched += r->psize;
-        /* A short read leaves the page's tail as `calloc` made it: zero, which is what a byte
-         * past the end reads as.  The count is READ (a `(void)` cast does not satisfy glibc's
-         * `warn_unused_result` on `fread`).  A range read that fails reads as zeros too, as the
-         * Rust provider's does. */
-        if (r->url) {
-#ifdef LOFT_NET
-            char err[1100];
-            if (loft_net_range(cx, r->url, off, b, (size_t) want, err, sizeof err) < 0) memset(b, 0, (size_t) want);
-#endif
-        } else if (fseek(r->f, (long) off, SEEK_SET) == 0) {
-            size_t got = fread(b, 1, (size_t) want, r->f);
-            if (got < (size_t) want) memset(b + got, 0, (size_t) want - got);
-        }
-        r->pages[p] = b;
-    }
+    if (!r->pages[p]) loft_pg_fetch(cx, r, p, 1);
     return r->pages[p];
 }
 
@@ -208,6 +229,17 @@ static const uint8_t *loft_pg_page(loft_cx *cx, loft_pg *r, uint64_t p) {
 static void loft_pg_read(loft_cx *cx, loft_pg *r, uint64_t off, void *buf, size_t len) {
     uint8_t *out = (uint8_t *) buf;
     size_t done = 0;
+    /* A read of more than a page covers a run: each stretch of it that is absent is one request. */
+    if (len > r->psize) {
+        uint64_t p = off / r->psize, end = (off + len - 1) / r->psize + 1;
+        if (end > r->npages) end = r->npages;
+        while (p < end) {
+            uint64_t from = p;
+            while (p < end && !r->pages[p]) p++;
+            if (p > from) loft_pg_fetch(cx, r, from, p - from);
+            else p++;
+        }
+    }
     while (done < len) {
         uint64_t at = off + done;
         size_t in = (size_t) (at % r->psize), take = (size_t) (r->psize - in);

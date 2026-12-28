@@ -11,10 +11,10 @@
 // (`@I60`).
 
 use ir;
+use type_hooks;
 use binds;
 use ir_pass_tree;
 use ir_vr_shape;
-use opt_names;
 use scope_fn;
 use scope_scan;
 use scope_drops;
@@ -25,7 +25,11 @@ struct Delivery {
   cascade: integer,
   conv_bool: integer,
   // The locals bound, somewhere in the body, to a value that may be the buffer.
-  may_be_buffer: vector<integer>
+  may_be_buffer: vector<integer>,
+  // Can the function have written the buffer where the walk stands?  Before its first write the
+  // buffer holds what the caller left in it, elements the caller handed on: the write that empties
+  // it runs no hook over them, and neither does an exit ahead of it (loft#3133).
+  written: boolean
 }
 
 // `code` with what each delivery displaces from the promoted return buffer released ahead of it.
@@ -35,15 +39,15 @@ pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, cod
   }
   for v in 0..scope_fn::count(f) {
     cascade = match scope_fn::base(scope_fn::tp(f, v)) {
-      TyVector { inner } => if scope_fn::is_argument(f, v) && scope_drops::promoted_ret_buffer(b, d_nr, f, v) { scope_drops::vector_cascade_of(b, ops.vec_cascades, inner) } else { opt_names::NONE },
-      _ => opt_names::NONE
+      TyVector { inner } => if scope_fn::is_argument(f, v) && scope_drops::promoted_ret_buffer(b, d_nr, f, v) { scope_drops::vector_cascade_of(b, ops.vec_cascades, inner) } else { type_hooks::NONE },
+      _ => type_hooks::NONE
     };
-    if cascade == opt_names::NONE {
+    if cascade == type_hooks::NONE {
       continue;
     }
     bound: vector<integer> = [];
     bound_to_buffer(b, code, v, bound);
-    dl = Delivery { buffer: v, cascade: cascade, conv_bool: ops.conv_bool_from_ref, may_be_buffer: bound };
+    dl = Delivery { buffer: v, cascade: cascade, conv_bool: ops.conv_bool_from_ref, may_be_buffer: bound, written: false };
     return visit(dl, b, f, code, true);
   }
   code
@@ -84,28 +88,45 @@ fn is_var(n: ir::Node, v: integer) -> boolean {
 }
 
 // `answers`: the value of `n` is the function's answer.
-fn visit(dl: Delivery, b: ir::Bundle, f: ir::Function, n: ir::Node, answers: boolean) -> ir::Node {
+fn visit(dl: &Delivery, b: ir::Bundle, f: ir::Function, n: ir::Node, answers: boolean) -> ir::Node {
   match n {
     NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: visit(dl, b, f, inner, answers) }; },
     _ => {}
   }
   // Null leaves the elements behind in a buffer the caller is told is absent.
   if (answers && is_null(b, n)) || match n { NdReturn { inner } => is_null(b, inner), _ => false } {
-    return ir::NdInsert { items: [release(dl), n] };
+    return if dl.written { ir::NdInsert { items: [release(dl), n] } } else { n };
+  }
+  // A pass of a loop stands after the passes before it.
+  if n is NdLoop && scope_fn::names_var(n, dl.buffer) {
+    dl.written = true;
   }
   match n {
     NdReturn { inner } => ir::NdReturn { inner: visit(dl, b, f, inner, true) },
     NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, visit_list(dl, b, f, block[0]!.operators, answers))] },
     NdInsert { items } => ir::NdInsert { items: visit_list(dl, b, f, items, answers) },
-    NdIf { cond, t, f: other } => ir::NdIf { cond: visit(dl, b, f, cond, false), t: visit(dl, b, f, t, answers), f: visit(dl, b, f, other, answers) },
+    NdIf { cond, t, f: other } => {
+      test = visit(dl, b, f, cond, false);
+      before = dl.written;
+      then = visit(dl, b, f, t, answers);
+      after = dl.written;
+      dl.written = before;
+      els = visit(dl, b, f, other, answers);
+      dl.written = dl.written || after;
+      ir::NdIf { cond: test, t: then, f: els }
+    },
     _ => {
       kids = scope_fn::children(n);
-      if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { visit(dl, b, f, c, false) }]) }
+      done = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { visit(dl, b, f, c, false) }]) };
+      if binds::var_named_here(n) == dl.buffer {
+        dl.written = true;
+      }
+      done
     }
   }
 }
 
-fn visit_list(dl: Delivery, b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, answers: boolean) -> vector<ir::Node> {
+fn visit_list(dl: &Delivery, b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, answers: boolean) -> vector<ir::Node> {
   n = len(ops);
   if n == 0 {
     return ops;

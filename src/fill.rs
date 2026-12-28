@@ -5118,10 +5118,11 @@ fn vector_ref_nullable_r(s: &mut State, r: Regs) -> Regs {
 
 #[inline(always)]
 fn cast_vector_from_text<const F: bool>(s: &mut State) {
-    let operands = s.operands(2);
+    let operands = s.operands(3);
     let v_db_tp = operands.get::<u16>(0);
+    let v_checked = operands.get::<u8>(2);
     let v_val = s.string();
-    let new_value = s.db_from_text(v_val.str(), v_db_tp);
+    let new_value = s.db_from_text(v_val.str(), v_db_tp, v_checked != 0);
     s.put_stack_m::<F, _>(new_value);
 }
 

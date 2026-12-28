@@ -83,7 +83,7 @@ fn element_kinds_and_a_mapped_file() {
   assert(len(fms) == 3 && fms[0] == 202 && fms[2] == 204, "c10 {len(fms)} {fms[0]} {fms[2]}");
   fmt = fm[-1..];
   assert(len(fmt) == 1 && fmt[0] == 209, "c10 tail {fmt[0]}");
-  assert(delete(mapped), "cleanup");
+  assert(delete(mapped).ok(), "cleanup");
 }
 
 fn looping_element_kinds(m: vector<integer>) {

@@ -42,6 +42,7 @@ use binds;
 use own;
 use lower;
 use ir_pass_tree;
+use ir_type_deps;
 use scope;
 use walk_view;
 use opt_text_borrow;
@@ -224,10 +225,24 @@ fn named_here(n: ir::Node) -> integer {
 
 // How many nodes of `code` name variable `x`.  A span is seen through, never counted.
 fn mentions(code: ir::Node, x: integer) -> integer {
-  u = scope_fn::unspan(code);
-  k = if named_here(u) == x { 1 } else { 0 };
-  for c in scope_fn::children(u) {
-    k += mentions(c, x);
+  match code { NdSpan { inner } => { return mentions(inner, x); }, _ => {} }
+  k = if named_here(code) == x { 1 } else { 0 };
+  match code {
+    NdCall { args: kids } => for kid in kids { k += mentions(kid, x); },
+    NdCallRef { args: kids } => for kid in kids { k += mentions(kid, x); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, x); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, x); },
+    NdInsert { items: kids } => for kid in kids { k += mentions(kid, x); },
+    NdTuple { items: kids } => for kid in kids { k += mentions(kid, x); },
+    NdParallel { arms: kids } => for kid in kids { k += mentions(kid, x); },
+    NdSet { inner: sub } => { k += mentions(sub, x); },
+    NdReturn { inner: sub } => { k += mentions(sub, x); },
+    NdDrop { inner: sub } => { k += mentions(sub, x); },
+    NdYield { inner: sub } => { k += mentions(sub, x); },
+    NdTuplePut { inner: sub } => { k += mentions(sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { k += mentions(when, x); k += mentions(yes, x); k += mentions(no, x); },
+    NdIter { create: made, next: walked, init: start } => { k += mentions(made, x); k += mentions(walked, x); k += mentions(start, x); },
+    _ => {}
   }
   k
 }
@@ -359,7 +374,7 @@ fn header(p: Pass, lp: ir::Block, g: integer) -> Head {
   match scope_fn::unspan(lp.operators[at[1]!]!) {
     NdIf { cond, t, f } => {
       test = ir_pass_tree::args_of(cond);
-      if ir_pass_tree::call_def(cond) == p.exhausted && len(test) == 1 && vr(test[0]!) == g && scope_fn::unspan(f) is NdNull {
+      if ir_pass_tree::call_def(cond) == p.exhausted && len(test) == 1 && vr(test[0]!) == g && scope_fn::is_null(f) {
         leaves = only_breaks(t);
       }
     },
@@ -504,7 +519,7 @@ fn field_root(b: ir::Bundle, v: ir::Node) -> integer {
       if ir_pass_tree::def_name(b, def_nr) != "OpGetField" || len(args) != 3 {
         return -1;
       }
-      if !(scope_fn::unspan(args[1]!) is NdInt) || !(scope_fn::unspan(args[2]!) is NdInt) {
+      if !(scope_fn::is_int(args[1]!)) || !(scope_fn::is_int(args[2]!)) {
         return -1;
       }
       root = vr(args[0]!);
@@ -557,7 +572,7 @@ fn yielded_var(b: ir::Bundle, yielded: ir::Node) -> integer {
       made = -1;
       match scope_fn::unspan(block[0]!.operators[0]!) {
         NdSet { var, inner } => {
-          if scope_fn::unspan(inner) is NdNull {
+          if scope_fn::is_null(inner) {
             made = var;
           }
         },
@@ -1125,7 +1140,7 @@ fn open_tail(n: ir::Node) -> ir::Node {
       if k > 0 {
         match scope_fn::unspan(block[0]!.operators[k - 1]!) {
           NdReturn { inner } => {
-            if scope_fn::unspan(inner) is NdNull {
+            if scope_fn::is_null(inner) {
               k -= 1;
             }
           },
@@ -1151,7 +1166,7 @@ fn callee_statements(def: ir::Definition) -> Stmts {
       if n > 0 {
         match scope_fn::unspan(stmts[n - 1]!) {
           NdReturn { inner } => {
-            if scope_fn::unspan(inner) is NdNull {
+            if scope_fn::is_null(inner) {
               stmts = head_of(stmts, n - 1);
             } else {
               stmts = head_of(stmts, n - 1) + [inner];
@@ -1212,7 +1227,7 @@ fn shape_walk(b: ir::Bundle, p: Pass, callee: ir::Function, params: vector<integ
       sh.yielded = yielded_var(b, inner);
     },
     NdReturn { inner } => {
-      if scope_fn::unspan(inner) is NdNull {
+      if scope_fn::is_null(inner) {
         sh.early = true;
       } else {
         sh.why = "the generator returns a value before its end";
@@ -1567,7 +1582,7 @@ fn param_kind(b: ir::Bundle, p: Pass, f: integer, pv: integer, arg: ir::Node, bo
   callee = b.data.definitions[f]!.variables;
   // A nullable parameter has its type's own shape (`@FR-N-Shape`).
   tp = scope_fn::base(scope_fn::tp(callee, pv));
-  if scope_fn::unspan(arg) is NdNull {
+  if scope_fn::is_null(arg) {
     return kept("a null argument");
   }
   if scalar(tp) {
@@ -1620,12 +1635,12 @@ fn redep(tp: ir::TypeT, map: vector<integer>) -> ir::TypeT {
   t = tp;
   for to in map {
     if to >= 0 {
-      t = ir_pass_tree::renumber_type(t, to#index, held + to#index);
+      t = ir_type_deps::renumber_type(t, to#index, held + to#index);
     }
   }
   for to in map {
     if to >= 0 {
-      t = ir_pass_tree::renumber_type(t, held + to#index, to);
+      t = ir_type_deps::renumber_type(t, held + to#index, to);
     }
   }
   t
@@ -1868,7 +1883,7 @@ fn yield_in_place(b: ir::Bundle, stmts: vector<ir::Node>, v: integer) -> vector<
   out: vector<ir::Node> = [];
   for s in handed {
     dead = match scope_fn::unspan(s) {
-      NdSet { var, inner } => scope_fn::unspan(inner) is NdNull && mentions_in(handed, var) == 1,
+      NdSet { var, inner } => scope_fn::is_null(inner) && mentions_in(handed, var) == 1,
       _ => false
     };
     if !dead {

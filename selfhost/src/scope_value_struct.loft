@@ -19,6 +19,7 @@ pub struct VsOps {
   database: integer,
   copy_record: integer,
   conv_bool_from_ref: integer,
+  null_ref: integer,
   own_ops: own::Ops,
   // The definitions whose body a pre-loop rewrite this pass refuses would change.
   blocked: vector<integer>
@@ -48,6 +49,7 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
     database: scope_fn::def_nr(b, "OpDatabase"),
     copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
     conv_bool_from_ref: scope_fn::def_nr(b, "OpConvBoolFromRef"),
+    null_ref: scope_fn::def_nr(b, "OpNullRefSentinel"),
     own_ops: own_ops,
     blocked: blocked
   };
@@ -62,7 +64,8 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
     defs = own::function_defs(b, d_nr, own_ops);
     tainted = vs_scope_taint(b, [body]);
     cleared: vector<integer> = [];
-    w = Walk { why: "" };
+    w = Walk { why: "", read_behind: [] };
+    read_behind_a_coalesce(body, d.variables, w.read_behind);
     code = vs_copy_walk(b, body, d_nr, ops, tainted, cleared, body, defs, w);
     #decreases d_nr - len(out)
     while len(out) <= d_nr {
@@ -72,11 +75,11 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
     if len(cleared) == 0 {
       continue;
     }
-    b.data.definitions[d_nr].code = [code];
     f = &b.data.definitions[d_nr].variables;
     if f == null {
       continue;
     }
+    b.data.definitions[d_nr].code = [null_copies_first(code, cleared, w.read_behind)];
     // Each local now owns its copy: its deps go and its never-free mark with them, the two being
     // one question — a `??` temp left marked leaked one record per evaluation (loft#1472).
     for v in cleared {
@@ -90,7 +93,72 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
   out
 }
 
-pub struct Walk { why: text }
+pub struct Walk {
+  why: text,
+  // The locals a `??` answers, or reads its answer behind (`read_behind_a_coalesce`).
+  read_behind: vector<integer>
+}
+
+// The locals whose store the block of a `??` may answer where its subject is a view: the holder of
+// the subject, and each local bound inside the subject that the holder reads (`(if e is Has { v }
+// { v } else { null }) ?? d`).
+fn read_behind_a_coalesce(n: ir::Node, f: ir::Function, out: vector<integer>) {
+  match n {
+    NdSet { var: h, inner } => if scope_fn::fn_label(f, h).starts_with("__ncc_") && f.variables[h]!.skip_free {
+      out += [h];
+      bound_of(inner, scope_fn::deps(f, h), out);
+    },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdCall { args: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { read_behind_a_coalesce(kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { read_behind_a_coalesce(kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdSet { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdReturn { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdDrop { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdYield { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdTuplePut { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { read_behind_a_coalesce(when, f, out); read_behind_a_coalesce(yes, f, out); read_behind_a_coalesce(no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { read_behind_a_coalesce(made, f, out); read_behind_a_coalesce(walked, f, out); read_behind_a_coalesce(start, f, out); },
+    _ => {}
+  }
+}
+
+fn bound_of(n: ir::Node, read: vector<integer>, out: vector<integer>) {
+  match n {
+    NdSet { var: v } => if scope_fn::has(read, v) { out += [v]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    bound_of(c, read, out);
+  }
+}
+
+// `code` with each of the `copied` locals that is `read_behind` the block of a `??` nulled at its
+// head.  The statement around the block reads the record behind its answer.  A local that only views
+// ends with the block, for it releases nothing.  One that owns a copy ends with the function, as the
+// holder of a call's answer does (`@FR-H-FreeAll`): released at the block's end, the copy was gone
+// before it was read.  In a loop it still holds the copy of the pass before, which `vs_copy_walk`
+// releases ahead of the next.
+fn null_copies_first(code: ir::Node, copied: vector<integer>, read_behind: vector<integer>) -> ir::Node {
+  nulls: vector<ir::Node> = [for v in copied if scope_fn::has(read_behind, v) { ir::NdSet { var: v, inner: ir::NdNull } }];
+  if len(nulls) == 0 {
+    return code;
+  }
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: nulls + bl.operators, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    _ => code
+  }
+}
 
 // The view temp the copy's source is bound to, so it
 // is evaluated once.  Typed from a destination with no deps it would read as an owner
@@ -456,11 +524,15 @@ fn vs_copy_walk(b: ir::Bundle, n: ir::Node, d_nr: integer, ops: VsOps, tainted: 
       kt = b.data.definitions[p]!.known_type;
       src_tmp = vs_source_temp(b, d_nr, vv, rhs);
       cleared += [vv];
+      // A null written to a local that is in scope already is dropped, so a local that outlives the
+      // pass of a loop is given its null as a value: that releases the copy of the pass before, its
+      // hook with it.
+      empty = if scope_fn::has(w.read_behind, vv) { ir::NdCall { def_nr: ops.null_ref, args: [] } } else { ir::NdNull };
       // A copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`): the mint and the
       // copy run under a presence test of the source, bound once to its temp.
       ir::NdInsert { items: [
         ir::NdSet { var: src_tmp, inner: rhs },
-        ir::NdSet { var: vv, inner: ir::NdNull },
+        ir::NdSet { var: vv, inner: empty },
         ir::NdIf {
           cond: ir::NdCall { def_nr: ops.conv_bool_from_ref, args: [ir::NdVar { n: src_tmp }] },
           t: ir::NdInsert { items: [

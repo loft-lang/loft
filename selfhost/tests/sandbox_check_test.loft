@@ -1,0 +1,131 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft sandbox-check`, by the loft this test runs on (@F82, @FR-Cap-Deny): the verdict on a script
+// without running it, how its time and memory grow with its input, and a refusal that says what was
+// reached and both ways to allow it.
+//
+// CHANNEL: the output and the exit code of the command.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Said { out: text, code: integer }
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+// What the command says of `source` with the functions of `names` designated.
+fn checked(names: text, budget: text, source: text) -> Said {
+  checked_with("\"env#read\"", names, budget, source)
+}
+
+// The same with the capabilities of `grants` allowed.
+fn checked_with(grants: text, names: text, budget: text, source: text) -> Said {
+  d = "{temp_dir() ?? "."}/loft-sandbox-check-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/loft.toml").write("[sandbox]\nmod = [{names}]\n[profile.mod]\nallow_libs = [\"code\"]\nallow = [{grants}]\n{budget}");
+  _ = file("{d}/mod.loft").write("{source}fn main() {{ println(\"RAN\"); }}\n");
+  c: process::Command = "{process::path(beside())} sandbox-check {process::path("{d}/mod.loft")}";
+  r = c.run(timeout: 60000);
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+fn grows(names: text, source: text, time: text, space: text) {
+  s = checked(names, "", source);
+  assert(s.code == 0 && s.out.contains("Admitted: no admission violations.") && !s.out.contains("RAN"), "{source}: {s.out}");
+  assert(s.out.contains("time {time} / space {space} "), "{source} wants {time}, {space}: {s.out}");
+}
+
+fn test_time_is_the_depth_of_the_loops_over_calls() {
+  grows("\"fn:f\"", "fn f() -> integer {{ 1 + 2 }}\n", "O(1)", "O(1)");
+  grows("\"fn:f\"", "fn f() -> integer {{ s = 0; for i in 0..10 {{ s += i; }} s }}\n", "O(n)", "O(1)");
+  grows("\"fn:f\"", "fn f() -> integer {{ s = 0; for i in 0..10 {{ for j in 0..10 {{ s += i * j; }} }} s }}\n", "O(n^2)", "O(1)");
+  g = "fn g() -> integer {{ s = 0; for j in 0..10 {{ s += j; }} s }}\n";
+  grows("\"fn:f\", \"fn:g\"", "{g}fn f() -> integer {{ g() }}\n", "O(n)", "O(1)");
+  grows("\"fn:f\", \"fn:g\"", "{g}fn f() -> integer {{ s = 0; for i in 0..10 {{ s += g() + i; }} s }}\n", "O(n^2)", "O(1)");
+}
+
+fn test_memory_is_what_a_loop_leaves_behind() {
+  grows("\"fn:f\"", "fn f() -> integer {{ r: vector<integer> = []; for i in 0..10 {{ r += [i]; }} len(r) }}\n", "O(n)", "O(n)");
+  grows("\"fn:f\"", "fn f() -> integer {{ c = 0; for i in 0..10 {{ b: vector<integer> = []; b += [i]; c += len(b); }} c }}\n", "O(n)", "O(1)");
+  grows("\"fn:f\"", "fn f() -> integer {{ r: vector<integer> = []; for i in 0..10 {{ for j in 0..10 {{ r += [i + j]; }} }} len(r) }}\n", "O(n^2)", "O(n^2)");
+}
+
+fn test_a_budget_counts_the_bytes_of_an_element() {
+  numbers = "fn f(n: integer) -> integer {{ r: vector<integer> = []; for i in 0..n {{ r += [i]; }} len(r) }}\n";
+  s = checked("\"fn:f\"", "max_input_n = 1000\ndata_budget = 100\n", numbers);
+  assert(s.code == 1 && s.out.contains("~8000 bytes (8 · 1000^1)"), "8 for an integer: {s.out}");
+  records = "struct Mob {{ hp: integer }}\nfn f(n: integer) -> integer {{ r: vector<Mob> = []; for i in 0..n {{ r += [Mob {{ hp: i }}]; }} len(r) }}\n";
+  s = checked("\"fn:f\"", "max_input_n = 1000\ndata_budget = 100\n", records);
+  assert(s.code == 1 && s.out.contains("~12000 bytes (12 · 1000^1)"), "12 for the place of a record: {s.out}");
+  s = checked("\"fn:f\"", "max_input_n = 1000\ndata_budget = 12_000\n", records);
+  assert(s.code == 0, "just within: {s.out}");
+}
+
+fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
+  s = checked("\"fn:f\"", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
+  assert(s.code == 1 && s.out.contains("Rejected: 1 admission violation(s):") && !s.out.contains("RAN"), s.out);
+  for want in ["mod.loft:1:", "`mtime`", "fs#read", "fix:", "`allow`", "allow_libs"] {
+    assert(s.out.contains(want), "{want}: {s.out}");
+  }
+  s = checked("\"fn:f\"", "", "fn f() -> text {{ env_variable(\"X\") ?? \"\" }}\n");
+  assert(s.code == 0, "granted: {s.out}");
+  s = checked("\"fn:f\"", "", "fn f() -> integer {{ now() }}\n");
+  assert(s.code == 1 && s.out.contains("now") && s.out.contains("library `files`") && s.out.contains("allow_libs"), "a library: {s.out}");
+  s = checked("\"fn:f\"", "", "fn push(n: integer) -> integer {{ n }}\nfn f() -> integer {{ push(1) }}\n");
+  assert(s.code == 1 && s.out.contains("\"fn:push\"") && s.out.contains("do NOT"), "a helper of its own: {s.out}");
+}
+
+// The nearest `loft.toml` at or above a program judges it, and that one alone: a package without a
+// policy does not ask the one it lies in.
+fn test_the_nearest_package_judges_a_program() {
+  d = "{temp_dir() ?? "."}/loft-sandbox-package-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/src/deep");
+  _ = mkdir_all("{d}/own/src");
+  _ = file("{d}/loft.toml").write("[sandbox]\nmod = [\"fn:f\"]\n[profile.mod]\nallow_libs = [\"code\"]\n");
+  _ = file("{d}/own/loft.toml").write("[package]\nname = \"own\"\n");
+  for place in ["", "src/", "src/deep/", "own/", "own/src/"] {
+    prog = "{d}/{place}mod.loft";
+    _ = file(prog).write("fn f() -> integer {{ mtime(\"x\") }}\nfn main() {{ println(\"{{f()}}\"); }}\n");
+    c: process::Command = "{process::path(beside())} sandbox-check {process::path(prog)}";
+    r = c.run(timeout: 60000);
+    said = "{r.stdout}{r.stderr}";
+    if place.starts_with("own") {
+      assert(r.code == 0 && said.contains("own/loft.toml has no [sandbox] policy"), "{place}: {said}");
+    } else {
+      assert(r.code == 1 && said.contains("fs#read"), "{place}: {said}");
+    }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}
+
+// A list of a `loft.toml` may stand on several lines.  The port read the first alone, so a sandbox
+// written so held nothing and said nothing.
+fn test_a_list_on_several_lines_guards_as_one_line_does() {
+  s = checked("\n  \"fn:other\", # not this one\n  \"fn:f\" # but this\n", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
+  assert(s.code == 1 && s.out.contains("`mtime`"), "guarded: {s.out}");
+}
+
+// A field may carry several links, and each is asked for by its own use of the field (@FR-Cap-Deny).
+fn test_every_link_of_a_field_is_held() {
+  types = "capability stats\ncapability bag\nstruct Item {{ v: integer }}\nstruct Entity {{ id: integer, health: integer stats#read stats#update, loot: vector<Item> bag#read bag#append }}\n";
+  all = ["stats#read", "stats#update", "bag#read", "bag#append"];
+  source = "{types}fn f(e: Entity) -> integer {{ e.health += 1; e.loot += [Item {{ v: 1 }}]; e.id + e.health + len(e.loot) }}\n";
+  for missing in all {
+    grants = "";
+    for g in all { if g != missing { grants += "\"{g}\", "; } }
+    s = checked_with(grants[..size(grants) - 2], "\"fn:f\"", "", source);
+    assert(s.code == 1 && s.out.contains("needs capability `{missing}`"), "{missing}: {s.out}");
+    for g in all { assert(g == missing || !s.out.contains("needs capability `{g}`"), "{g} is granted: {s.out}"); }
+  }
+  s = checked_with("\"stats#read\", \"stats#update\", \"bag#read\", \"bag#append\"", "\"fn:f\"", "", source);
+  assert(s.code == 0, "all granted: {s.out}");
+  s = checked("\"fn:f\"", "", "{types}fn f(e: Entity) -> integer {{ e.id }}\n");
+  assert(s.code == 0, "a field without a link: {s.out}");
+}

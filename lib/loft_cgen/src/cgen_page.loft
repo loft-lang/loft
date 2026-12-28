@@ -1,0 +1,199 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @F54 — a browser page's module: the functions the page's script supplies to it, and the entry the
+// page calls.  A page has no library to load, so a library's `#native` function is an import from
+// `loft_gl`, a text handed over as its bytes and their number and a vector as its elements and theirs
+// (`doc/loft-gl-wasm.js` and a library's own script answer it); the web library's are the runtime's
+// (`loft_web_page.h`).  Any other is refused by name when the page is built.
+
+use ir;
+use binds;
+use own;
+use cgen_types;
+use cgen_names;
+use cgen_natives;
+use cgen_clibs;
+use cgen::(Cx);
+use cgen_w::*;
+
+// The runtime's function for a native of the web library in a page; "" for any other.
+fn web_native(native: text) -> text {
+  own_name = native.starts_with("n_http_") && ["do", "body", "headers", "head_size"].contains(native[7..native.size()]) || native.starts_with("n_ws_client_") && ["send", "send_binary", "recv", "message", "opcode", "close"].contains(native[12..native.size()]) || ["n_ws_connect", "n_sleep_ms", "n_frame_yield", "n_pack_reset", "n_pack_u8", "n_pack_u16_le", "n_pack_u32_le", "n_pack_take", "n_byte_at", "n_ws_group_clear", "n_ws_group_add", "n_ws_group_poll"].contains(native);
+  if own_name { "loft_wp_{native[2..native.size()]}" } else { "" }
+}
+
+// A scalar in the width it crosses in.
+fn scalar(t: ir::TypeT) -> text {
+  match binds::base(t) {
+    TyInteger { spec } => if spec.max > 2147483647 { "int64_t" } else { "int32_t" },
+    TyFloat => "double",
+    TySingle => "float",
+    TyBoolean => "uint8_t",
+    _ => "int32_t",
+  }
+}
+
+// An element in the width it is stored in, which is what the script steps by.
+fn element(t: ir::TypeT) -> text {
+  match binds::base(t) {
+    TySingle => "float",
+    TyFloat => "double",
+    TyCharacter => "uint32_t",
+    TyInteger { spec } => match spec.forced_size {
+      1 => "uint8_t",
+      2 => "int16_t",
+      4 => "int32_t",
+      _ => "int64_t",
+    },
+    _ => "uint8_t",
+  }
+}
+
+fn is_vector(t: ir::TypeT) -> boolean {
+  match binds::base(t) { TyVector { inner: _, dep: _ } => true, _ => false }
+}
+
+fn is_text(t: ir::TypeT) -> boolean {
+  match binds::base(t) { TyText { dep: _ } => true, _ => false }
+}
+
+// Can the script supply it?  An import answers a scalar or nothing, and is handed scalars, texts and
+// vectors; a native whose symbol is its own function's name is one of loft's.
+fn imported(def: const ir::Definition) -> boolean {
+  answer = def.returned[0] ?? ir::TyVoid;
+  if def.native == def.name || is_text(answer) || is_vector(answer) || own::has_heap_dep(answer) {
+    return false;
+  }
+  for a in def.attributes {
+    t = a.typedef[0] ?? ir::TyVoid;
+    if !a.name.starts_with("__") && own::has_heap_dep(t) && !is_vector(t) {
+      return false;
+    }
+  }
+  true
+}
+
+// Is `d` a native a page's module writes its own way?  Loft's own keep the runtime's function.
+pub fn serves(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  if b.target != ir::PAGE || def.native == "" || def.c_sig != "" || len(def.code) > 0 && def.code[0]! != NdNull {
+    return false;
+  }
+  if (cgen_natives::native_c(cgen_names::runtime_name(b, d)) ?? "") != "" {
+    return false;
+  }
+  web_native(def.native) != "" || imported(def) || cgen_clibs::in_binary(def.native) == ""
+}
+
+pub fn native(x: Cx, d: integer) -> Written {
+  def = x.b.data.definitions[d]!;
+  none = Written { text: "", refused: "native {cgen_names::original_name(def)} (`#native \"{def.native}\"` has no browser host import, so it cannot be called from a page; avoid it on the browser target)" };
+  runtime = web_native(def.native);
+  if runtime == "" && !imported(def) {
+    return none;
+  }
+  ret = if len(def.returned) == 0 { "void" } else { cgen_types::ctype(def.returned[0]!) ?? "" };
+  if ret == "" || held(ret) == "" {
+    return none;
+  }
+  params: vector<text> = [];
+  taken: vector<text> = [];
+  args: vector<text> = [];
+  all: vector<text> = [];
+  body = "";
+  for a in def.attributes {
+    i = a#index;
+    t = a.typedef[0] ?? ir::TyVoid;
+    c = cgen_types::ctype(t) ?? "void";
+    if c == "void" || passed(c) == "" {
+      return none;
+    }
+    params += ["{passed(c)} a{i}"];
+    all += ["a{i}"];
+    if a.name.starts_with("__") {
+      continue;
+    }
+    if is_text(t) {
+      taken += ["const uint8_t *", "uint32_t"];
+      args += ["(const uint8_t *) a{i}.p", "(uint32_t) a{i}.len"];
+      continue;
+    }
+    match binds::base(t) {
+      TyVector { inner, dep: _ } => {
+        e = element(inner);
+        taken += ["const {e} *", "uint32_t"];
+        body += "    uint32_t r{i} = a{i}.rec ? loft_collection_rec(cx, loft_store_of(cx, a{i}), a{i}.rec, a{i}.pos) : 0;\n";
+        args += ["r{i} ? (const {e} *) loft_elem_base(cx, loft_store_of(cx, a{i}), r{i}) : 0", "(uint32_t) loft_vec_len(cx, a{i})"];
+      },
+      _ => {
+        s = scalar(t);
+        taken += [s];
+        args += [if s == "uint8_t" { "(uint8_t) (a{i} == 1)" } else { "({s}) a{i}" }];
+      },
+    }
+  }
+  name = cgen_names::c_name(x.b, x.dups, d);
+  list = cx_params(params);
+  if runtime != "" {
+    call = "{runtime}({cx_args(all)})";
+    return Written { text: if ret == "void" { "    {call};\n" } else { "    return {call};\n" }, refused: "", name: name, ret: held(ret), list: list, storage: "static inline" };
+  }
+  answers = if ret == "void" { "void" } else { scalar(def.returned[0]!) };
+  import_name = "loft_host_{def.native}";
+  x.gen_decls += ["__attribute__((import_module(\"loft_gl\"), import_name(\"{def.native}\"))) {answers} {import_name}({if len(taken) == 0 { "void" } else { taken.join(", ") }});\n"];
+  call = "{import_name}({args.join(", ")})";
+  body += if ret == "void" { "    {call};\n" } else if answers == "uint8_t" { "    return (uint8_t) ({call} != 0);\n" } else { "    return ({held(ret)}) {call};\n" };
+  Written { text: body, refused: "", name: name, ret: held(ret), list: list, storage: "static" }
+}
+
+// The page's entry, in the place of `main`: `loft_start`, which the script calls once the module is
+// up and again when a wait ends, and the room a wait puts the stack in, with a mark behind it that
+// tells whether it was enough.
+pub fn entry(anchor: integer, call: text) -> text {
+  [
+    "",
+    "#define LOFT_ASYNCIFY_SAVE 16384",
+    "static struct __attribute__((aligned(16))) {{",
+    "    uint8_t ctrl[8];",
+    "    uint8_t save[LOFT_ASYNCIFY_SAVE];",
+    "    uint8_t canary[8];",
+    "}} loft_asyncify_region = {{ {{ 0 }}, {{ 0 }}, {{ 0x4c, 0x4f, 0x46, 0x54, 0x39, 0x35, 0x30, 0x21 }} }};",
+    "__attribute__((export_name(\"loft_asyncify_data\"))) uint32_t loft_asyncify_data(void) {{",
+    "    return (uint32_t) (uintptr_t) &loft_asyncify_region;",
+    "}}",
+    "__attribute__((export_name(\"loft_asyncify_size\"))) uint32_t loft_asyncify_size(void) {{",
+    "    return LOFT_ASYNCIFY_SAVE;",
+    "}}",
+    "__attribute__((export_name(\"loft_asyncify_ok\"))) int32_t loft_asyncify_ok(void) {{",
+    "    static const uint8_t canary[8] = {{ 0x4c, 0x4f, 0x46, 0x54, 0x39, 0x35, 0x30, 0x21 }};",
+    "    return memcmp(loft_asyncify_region.canary, canary, 8) == 0;",
+    "}}",
+    "",
+    "extern void __wasm_call_ctors(void);",
+    "static int loft_page_ctors_run = 0;",
+    "static void loft_page_ctors(void) {{",
+    "    if (!loft_page_ctors_run) {{ loft_page_ctors_run = 1; __wasm_call_ctors(); }}",
+    "}}",
+    "#if defined(LOFT_PAGE_POOL)",
+    "__attribute__((export_name(\"loft_pool_start\"))) int loft_pool_start(int n) {{",
+    "    loft_page_ctors();",
+    "    return loft_pool_start_threads(n);",
+    "}}",
+    "#endif",
+    "__attribute__((export_name(\"loft_start\"))) void loft_page_start(void) {{",
+    "    loft_cx *cx = &loft_main_cx;",
+    "    loft_page_ctors();",
+    "    loft_bind_tables();",
+    "    loft_start(cx, 0, 0);",
+    "    loft_set_anchor(cx, {anchor});",
+    "    {call}",
+    "    loft_leak_report(cx);",
+    "    fflush(stdout);",
+    "    fflush(stderr);",
+    "}}",
+    "int main(void) {{ return 0; }}",
+    "",
+  ].join("\n")
+}

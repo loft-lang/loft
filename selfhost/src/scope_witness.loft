@@ -147,7 +147,8 @@ pub fn nullable_view_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, proj
 }
 
 fn view_walk(b: ir::Bundle, n: ir::Node, projections: vector<integer>, out: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { view_walk(b, inner, projections, out); return; }, _ => {} }
+  match n {
     NdSet { var: t, inner } => if !scope_fn::has(out, t) {
       hit = match through_null_arm(b, inner) {
         NdTupleGet => true,
@@ -160,8 +161,22 @@ fn view_walk(b: ir::Bundle, n: ir::Node, projections: vector<integer>, out: vect
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    view_walk(b, c, projections, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { view_walk(b, kid, projections, out); },
+    NdCallRef { args: kids } => for kid in kids { view_walk(b, kid, projections, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { view_walk(b, kid, projections, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { view_walk(b, kid, projections, out); },
+    NdInsert { items: kids } => for kid in kids { view_walk(b, kid, projections, out); },
+    NdTuple { items: kids } => for kid in kids { view_walk(b, kid, projections, out); },
+    NdParallel { arms: kids } => for kid in kids { view_walk(b, kid, projections, out); },
+    NdSet { inner: sub } => { view_walk(b, sub, projections, out); },
+    NdReturn { inner: sub } => { view_walk(b, sub, projections, out); },
+    NdDrop { inner: sub } => { view_walk(b, sub, projections, out); },
+    NdYield { inner: sub } => { view_walk(b, sub, projections, out); },
+    NdTuplePut { inner: sub } => { view_walk(b, sub, projections, out); },
+    NdIf { cond: when, t: yes, f: no } => { view_walk(b, when, projections, out); view_walk(b, yes, projections, out); view_walk(b, no, projections, out); },
+    NdIter { create: made, next: walked, init: start } => { view_walk(b, made, projections, out); view_walk(b, walked, projections, out); view_walk(b, start, projections, out); },
+    _ => {}
   }
 }
 
@@ -215,7 +230,8 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   cap_witnesses: vector<integer> = [];
   if any_capture {
     for v in scope_phase::multi_assigned_in(code) {
-      if v < scope_fn::count(f) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v) && witness_candidate(f, v) && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
+      // A null written ahead of the one bind, in the same pass, displaces nothing.
+      if v < scope_fn::count(f) && scope_fn::is_captured(f, v) && !scope_fn::has(s.null_led_first, v) && scope_capture_builds::has_owner_slot(b, f, v) && witness_candidate(f, v) && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
         scope_scan::set_add(cap_witnesses, v);
       }
     }
@@ -326,8 +342,8 @@ fn loop_coalesce_locals(code: ir::Node, f: ir::Function) -> vector<integer> {
 }
 
 fn loop_coalesce_walk(node: ir::Node, f: ir::Function, depth: integer, first: vector<integer>, out: vector<integer>) {
-  u = scope_fn::unspan(node);
-  match u {
+  match node { NdSpan { inner } => { loop_coalesce_walk(inner, f, depth, first, out); return; }, _ => {} }
+  match node {
     NdSet { var: t, inner: val } => {
       at = scope_scan::get(first, t);
       if at < 0 {
@@ -348,9 +364,23 @@ fn loop_coalesce_walk(node: ir::Node, f: ir::Function, depth: integer, first: ve
     },
     _ => {}
   }
-  inner = if u is NdLoop { depth + 1 } else { depth };
-  for c in scope_fn::children(u) {
-    loop_coalesce_walk(c, f, inner, first, out);
+  inner = if node is NdLoop { depth + 1 } else { depth };
+  match node {
+    NdCall { args: kids } => for kid in kids { loop_coalesce_walk(kid, f, inner, first, out); },
+    NdCallRef { args: kids } => for kid in kids { loop_coalesce_walk(kid, f, inner, first, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { loop_coalesce_walk(kid, f, inner, first, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { loop_coalesce_walk(kid, f, inner, first, out); },
+    NdInsert { items: kids } => for kid in kids { loop_coalesce_walk(kid, f, inner, first, out); },
+    NdTuple { items: kids } => for kid in kids { loop_coalesce_walk(kid, f, inner, first, out); },
+    NdParallel { arms: kids } => for kid in kids { loop_coalesce_walk(kid, f, inner, first, out); },
+    NdSet { inner: sub } => { loop_coalesce_walk(sub, f, inner, first, out); },
+    NdReturn { inner: sub } => { loop_coalesce_walk(sub, f, inner, first, out); },
+    NdDrop { inner: sub } => { loop_coalesce_walk(sub, f, inner, first, out); },
+    NdYield { inner: sub } => { loop_coalesce_walk(sub, f, inner, first, out); },
+    NdTuplePut { inner: sub } => { loop_coalesce_walk(sub, f, inner, first, out); },
+    NdIf { cond: when, t: yes, f: no } => { loop_coalesce_walk(when, f, inner, first, out); loop_coalesce_walk(yes, f, inner, first, out); loop_coalesce_walk(no, f, inner, first, out); },
+    NdIter { create: made, next: walked, init: start } => { loop_coalesce_walk(made, f, inner, first, out); loop_coalesce_walk(walked, f, inner, first, out); loop_coalesce_walk(start, f, inner, first, out); },
+    _ => {}
   }
 }
 
@@ -358,8 +388,8 @@ fn loop_coalesce_walk(node: ir::Node, f: ir::Function, depth: integer, first: ve
 // (`SET_MINT_UNLESS`) owns the store a call made into a null buffer, so it mints, and is mixed
 // where another bind of the local views (loft#2476).
 fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, minted: vector<integer>, viewed: vector<integer>, viewed_uncopied: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { ow_walk(s, b, inner, f, minted, viewed, viewed_uncopied); return; }, _ => {} }
+  match n {
     NdSet { var: t, inner } => if witness_candidate(f, t) && (!scope_fn::is_captured(f, t) || scope_capture_builds::has_owner_slot(b, f, t)) {
       temps: vector<integer> = [];
       k = witness_set_kind(s, b, inner, t, t, f, temps);
@@ -372,15 +402,29 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
         }
       } else if is_view_of_storage(s, b, inner, f) {
         scope_scan::set_add(viewed, t);
-        if scope_fn::unspan(inner) is NdCall && binds::projection_container_var(b, scope_fn::unspan(inner)) == null {
+        if scope_fn::is_call(inner) && binds::projection_container_var(b, scope_fn::unspan(inner)) == null {
           scope_scan::set_add(viewed_uncopied, t);
         }
       }
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    ow_walk(s, b, c, f, minted, viewed, viewed_uncopied);
+  match n {
+    NdCall { args: kids } => for kid in kids { ow_walk(s, b, kid, f, minted, viewed, viewed_uncopied); },
+    NdCallRef { args: kids } => for kid in kids { ow_walk(s, b, kid, f, minted, viewed, viewed_uncopied); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { ow_walk(s, b, kid, f, minted, viewed, viewed_uncopied); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { ow_walk(s, b, kid, f, minted, viewed, viewed_uncopied); },
+    NdInsert { items: kids } => for kid in kids { ow_walk(s, b, kid, f, minted, viewed, viewed_uncopied); },
+    NdTuple { items: kids } => for kid in kids { ow_walk(s, b, kid, f, minted, viewed, viewed_uncopied); },
+    NdParallel { arms: kids } => for kid in kids { ow_walk(s, b, kid, f, minted, viewed, viewed_uncopied); },
+    NdSet { inner: sub } => { ow_walk(s, b, sub, f, minted, viewed, viewed_uncopied); },
+    NdReturn { inner: sub } => { ow_walk(s, b, sub, f, minted, viewed, viewed_uncopied); },
+    NdDrop { inner: sub } => { ow_walk(s, b, sub, f, minted, viewed, viewed_uncopied); },
+    NdYield { inner: sub } => { ow_walk(s, b, sub, f, minted, viewed, viewed_uncopied); },
+    NdTuplePut { inner: sub } => { ow_walk(s, b, sub, f, minted, viewed, viewed_uncopied); },
+    NdIf { cond: when, t: yes, f: no } => { ow_walk(s, b, when, f, minted, viewed, viewed_uncopied); ow_walk(s, b, yes, f, minted, viewed, viewed_uncopied); ow_walk(s, b, no, f, minted, viewed, viewed_uncopied); },
+    NdIter { create: made, next: walked, init: start } => { ow_walk(s, b, made, f, minted, viewed, viewed_uncopied); ow_walk(s, b, walked, f, minted, viewed, viewed_uncopied); ow_walk(s, b, start, f, minted, viewed, viewed_uncopied); },
+    _ => {}
   }
 }
 
@@ -409,15 +453,29 @@ fn witness_value_branch(v: ir::Node) -> boolean {
 }
 
 fn branch_bound_locals(n: ir::Node, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { branch_bound_locals(inner, out); return; }, _ => {} }
+  match n {
     NdSet { var: x, inner: rhs } => if witness_value_branch(rhs) {
       scope_scan::set_add(out, x);
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    branch_bound_locals(c, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { branch_bound_locals(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { branch_bound_locals(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { branch_bound_locals(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { branch_bound_locals(kid, out); },
+    NdInsert { items: kids } => for kid in kids { branch_bound_locals(kid, out); },
+    NdTuple { items: kids } => for kid in kids { branch_bound_locals(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { branch_bound_locals(kid, out); },
+    NdSet { inner: sub } => { branch_bound_locals(sub, out); },
+    NdReturn { inner: sub } => { branch_bound_locals(sub, out); },
+    NdDrop { inner: sub } => { branch_bound_locals(sub, out); },
+    NdYield { inner: sub } => { branch_bound_locals(sub, out); },
+    NdTuplePut { inner: sub } => { branch_bound_locals(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { branch_bound_locals(when, out); branch_bound_locals(yes, out); branch_bound_locals(no, out); },
+    NdIter { create: made, next: walked, init: start } => { branch_bound_locals(made, out); branch_bound_locals(walked, out); branch_bound_locals(start, out); },
+    _ => {}
   }
 }
 
@@ -445,15 +503,15 @@ fn collect_view_bases(b: ir::Bundle, code: ir::Node, v: integer, f: ir::Function
 }
 
 fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projections: vector<integer>, block_views: boolean, temps: vector<integer>, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { bases_walk(b, inner, v, f, projections, block_views, temps, out); return; }, _ => {} }
+  match n {
     NdSet { var: t, inner } => if t == v {
       tails: vector<ir::Node> = [];
       iu = scope_fn::unspan(inner);
       if iu is NdCall {
         tails += [inner];
       } else if block_views && (iu is NdBlock || iu is NdInsert || iu is NdIf) {
-        value_tails(inner, tails);
+        scope_fn::value_tails(inner, tails);
       }
       for tl in tails {
         tu = scope_fn::unspan(tl);
@@ -482,8 +540,22 @@ fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projectio
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    bases_walk(b, c, v, f, projections, block_views, temps, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdCallRef { args: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdInsert { items: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdTuple { items: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdParallel { arms: kids } => for kid in kids { bases_walk(b, kid, v, f, projections, block_views, temps, out); },
+    NdSet { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdReturn { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdDrop { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdYield { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdTuplePut { inner: sub } => { bases_walk(b, sub, v, f, projections, block_views, temps, out); },
+    NdIf { cond: when, t: yes, f: no } => { bases_walk(b, when, v, f, projections, block_views, temps, out); bases_walk(b, yes, v, f, projections, block_views, temps, out); bases_walk(b, no, v, f, projections, block_views, temps, out); },
+    NdIter { create: made, next: walked, init: start } => { bases_walk(b, made, v, f, projections, block_views, temps, out); bases_walk(b, walked, v, f, projections, block_views, temps, out); bases_walk(b, start, v, f, projections, block_views, temps, out); },
+    _ => {}
   }
 }
 
@@ -502,28 +574,6 @@ fn view_local(b: ir::Bundle, f: ir::Function, v: integer, x: integer) -> boolean
   viewing && !held_by_compiler_temp(b, ir::NdVar { n: x }, f)
 }
 
-// The expressions a value can deliver: through a block's (or
-// insert's) last operator and both arms of a branch.
-fn value_tails(n: ir::Node, out: vector<ir::Node>) {
-  u = scope_fn::unspan(n);
-  match u {
-    NdBlock { block } => {
-      k = len(block[0].operators);
-      if k > 0 {
-        value_tails(block[0].operators[k - 1]!, out);
-      }
-    },
-    NdInsert { items } => if len(items) > 0 {
-      value_tails(items[len(items) - 1]!, out);
-    },
-    NdIf { t, f: e } => {
-      value_tails(t, out);
-      value_tails(e, out);
-    },
-    _ => { out += [u]; }
-  }
-}
-
 // The variables a chain of projections can be rooted at.  A link whose operand is a block or a
 // branch (`sa!.f` reads `f` off the null check's block) is rooted at each local that operand can
 // deliver; a chain over any other operand names none.  The child record an out-of-line field
@@ -537,7 +587,7 @@ fn projection_roots(b: ir::Bundle, n: ir::Node, projections: vector<integer>, th
     },
     _ => if through_blocks && (u is NdBlock || u is NdInsert || u is NdIf) {
       tails: vector<ir::Node> = [];
-      value_tails(u, tails);
+      scope_fn::value_tails(u, tails);
       for t in tails {
         projection_roots(b, t, projections, through_blocks, out);
       }

@@ -155,7 +155,21 @@ pub struct Answer {
   pub absent: boolean,
 }
 
-// The bytes at `url`, within `seconds`.  A host that is busy (502, 503, 504) is asked three times.
+// Bytes as a person reads them.
+fn human(n: integer) -> text {
+  if n >= 1073741824 {
+    "{n as float / 1073741824.0:.1} GiB"
+  } else if n >= 1048576 {
+    "{n as float / 1048576.0:.1} MiB"
+  } else if n >= 1024 {
+    "{n as float / 1024.0:.1} KiB"
+  } else {
+    "{n} B"
+  }
+}
+
+// The bytes at `url`, within `seconds`.  A host that is busy (502, 503, 504) is asked three times, after
+// one second and after four.  An answer past the limit on a download is refused, not cut short.
 pub fn ask(url: text, scratch_dir: text, seconds: integer) -> Answer {
   if url.starts_with("file://") {
     p = url[7..size(url)];
@@ -170,11 +184,18 @@ pub fn ask(url: text, scratch_dir: text, seconds: integer) -> Answer {
   why = "";
   absent = false;
   got: vector<u8> = [];
-  for _ in 0..3 {
+  most = crt::max_download();
+  too_long = "response is larger than the {human(most)} download ceiling — refusing it rather than handing back a truncated file; raise the ceiling with LOFT_MAX_DOWNLOAD=<size> (e.g. 1G, or 0 for no ceiling)";
+  for asked in 0..3 {
+    if asked > 0 { crt::nap(if asked == 1 { 1000 } else { 4000 }); }
     connect = min(15, seconds);
-    c: process::Command = "curl -sSL --proto =http,https --connect-timeout {connect} --max-time {seconds} --max-filesize 1073741824 -w %{{http_code}} -o {process::path(tmp)} --url {url}";
+    c: process::Command = "curl -sSL --proto =http,https --connect-timeout {connect} --max-time {seconds} --max-filesize {if most > 0 { most } else { 9223372036854775807 }} -w %{{http_code}} -o {process::path(tmp)} --url {url}";
     r = c.run(timeout: (seconds + 5) * 1000);
     status = r.stdout.trim();
+    if r.code == 63 {
+      why = too_long;
+      break;
+    }
     if !r.ok {
       why = if r.stderr.trim() == "" { "no answer from the host" } else { r.stderr.trim() };
       break;
@@ -182,6 +203,11 @@ pub fn ask(url: text, scratch_dir: text, seconds: integer) -> Answer {
     if status.starts_with("2") {
       why = "";
       got = read_or_empty(tmp);
+      // (A curl before 8.4 stops only at a length the host named.)
+      if most > 0 && len(got) > most {
+        got = [];
+        why = too_long;
+      }
       break;
     }
     why = "HTTP error: {url}: status code {status}";
@@ -306,6 +332,11 @@ pub struct Fetched {
 // learnt.  A signature the host does not have is empty; one that could not be fetched is a failure,
 // for read as absent it would be judged with the signature of the document before (loft#1991).
 pub fn fetch(url: text, scratch_dir: text) -> Fetched {
+  fetch_by(url, |at, seconds| { ask(at, scratch_dir, seconds) })
+}
+
+// `fetch`, with what answers an address within so many seconds: a test names its own host.
+pub fn fetch_by(url: text, ask_at: fn(text, integer) -> Answer) -> Fetched {
   from = url;
   commit = "";
   a = raw_address(url);
@@ -313,7 +344,7 @@ pub fn fetch(url: text, scratch_dir: text) -> Fetched {
     if is_commit(a.path.split('/')[0]!) {
       commit = a.path.split('/')[0]!;
     } else {
-      listed = ask("https://github.com/{a.commit}.git{REFS}", scratch_dir, 15);
+      listed = ask_at("https://github.com/{a.commit}.git{REFS}", 15);
       if listed.problem == "" {
         b = branch_commit(listed.bytes, a.path);
         if b.commit != "" {
@@ -324,18 +355,18 @@ pub fn fetch(url: text, scratch_dir: text) -> Fetched {
     }
   }
   out = Fetched { content: [], raw: [], prefixed: [], commit: commit, problem: "", absent: false };
-  main = ask(from, scratch_dir, 60);
+  main = ask_at(from, 60);
   if main.problem != "" {
     out.problem = "fetching {url}: {main.problem}";
     out.absent = main.absent;
     return out;
   }
-  raw = ask("{from}.sig", scratch_dir, 60);
+  raw = ask_at("{from}.sig", 60);
   if raw.problem != "" && !raw.absent {
     out.problem = "fetching {url}.sig: {raw.problem}";
     return out;
   }
-  prefixed = ask("{from}.sig2", scratch_dir, 60);
+  prefixed = ask_at("{from}.sig2", 60);
   if prefixed.problem != "" && !prefixed.absent {
     out.problem = "fetching {url}.sig2: {prefixed.problem}";
     return out;
@@ -526,9 +557,7 @@ pub fn read_copy(dir: text, doc: const Document, trust: const Trust) -> Copy {
     if out.problem == "" || i == 4 {
       break;
     }
-    until = ticks() + 10000;
-    #ends "the clock goes on until it has passed `until`"
-    while ticks() < until {}
+    crt::nap(10);
   }
   out
 }

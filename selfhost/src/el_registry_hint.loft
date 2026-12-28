@@ -1,0 +1,42 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 (loft#789) — elaborator adapter caching the local registry `index.json` exports on `El` once
+// per compilation and formatting unresolved bare function and type hints.
+
+use el;
+use el_def_package;
+use lil_registry_hint;
+
+fn ensure_loaded(e: el::El) {
+  if e.reg_index_loaded {
+    return;
+  }
+  e.reg_index_loaded = true;
+  path = "{el_def_package::registry_dir()}/index.json";
+  if !exists(path) {
+    return;
+  }
+  lil_registry_hint::load_index_raw(file(path).content() ?? "", e.reg_index_fns, e.reg_index_types);
+}
+
+pub fn resolved_libraries(e: el::El) -> vector<text> {
+  out: vector<text> = [];
+  for u in e.use_names {
+    if u.name != "" && !u.name.contains("::") && !out.contains(u.name) {
+      out += [u.name];
+    }
+  }
+  out
+}
+
+pub fn fn_hint(e: el::El, name: text) -> text {
+  ensure_loaded(e);
+  lil_registry_hint::format_fn_hint(name, lil_registry_hint::lookup_exports(e.reg_index_fns, name), resolved_libraries(e))
+}
+
+pub fn type_hint(e: el::El, what: text, name: text) -> text {
+  ensure_loaded(e);
+  lil_registry_hint::format_type_hint(what, name, lil_registry_hint::lookup_exports(e.reg_index_types, name), resolved_libraries(e))
+}

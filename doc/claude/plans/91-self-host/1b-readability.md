@@ -133,7 +133,7 @@ writing ?? 0."*
     the panic carrying the position, as every panic does.  No new runtime: it IS the idiom the
     ports spell by hand, so a production run that logs a panic and continues continues as `??
     panic` does today.  No `has_default` side condition, so it reaches what `?` cannot: a
-    reference (`(D-NoRef)`) and a bare enum (`(D-NoEnumF)`) — the ports' `Node`, `Block` and
+    reference (`(D-NoRef)`) and an enum no variant of which ends — the ports' `Node`, `Block` and
     `Definition`, which is why they spell `?? panic` and not `?`.
   - *Where `?` stays right*: absence with a sensible answer (a missing count is 0).  Where it
     is wrong: an image invariant, a table read by its own index — a silent default there turns

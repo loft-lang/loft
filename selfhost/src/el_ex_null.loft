@@ -17,6 +17,7 @@ use fold;
 use el_vars;
 use el_types;
 use el_schema;
+use el_default;
 use el_convert;
 use frame;
 use el_length;
@@ -111,6 +112,15 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // on a `p: &integer?`, `got ?? "<null>"` on a `&text?`).
   x = peel_coalesce_link(e, x0);
   d = peel_coalesce_link(e, d0);
+  // `@FR-L-Null-Which` (loft#3232): a default that is a tagged slot (`v[0] ?? v[1]` over a
+  // `vector<S?>`, an `S?` field) is read through its tag, as the subject is (`coalesce`).
+  if env_variable("LOFT_NO_COALESCE_DEFAULT_TAG") == null {
+    dr = el_ex_into::read_through_tag(e, vars, d);
+    if dr == null {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    d = dr!;
+  }
   if el_types::is_unknown(x.tp) || el_types::is_unknown(d.tp) {
     // `build_null_coalesce_default` holds a subject that is no local in a `__ncc_N` whatever
     // its type, so a call to a function declared below mints it on the first pass too: it
@@ -130,11 +140,14 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   if x.tp is TyNull {
     return d;
   }
+  if !e.first_pass && lhs is TyVector && (el_convert::vectors_apart(d.tp, lhs) || (el_types::base(d.tp) is TyVector && el_convert::apart(e, d.tp, lhs))) {
+    return coalesce_mismatch(e, vars, d, lhs);
+  }
   fallback_nullable = (el_ir::unspan(d.code) is NdNull && d.tp is TyNull) || d.tp is TyOptional;
   // A text local is tested where it stands; the result borrows it (`["t"]`).
   if lhs is TyText {
     d_text = el_types::base(d.tp) is TyText || d.tp is TyNull;
-    d_code = if d.tp is TyNull && !e.first_pass { el::cl(e, "OpConvTextFromNull", []) } else { d.code };
+    d_code = if d.tp is TyNull { el::cl(e, "OpConvTextFromNull", []) } else { d.code };
     match x.code {
       NdVar { n: tv } => {
         // (A default that never finishes, a labelled `i#break`, fits too.)
@@ -228,8 +241,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // (So is a vector field of a keyed lookup's record, `h[2].tags ?? []`, or a call's answer.)
     if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || calls(e, el_ir::unspan(x.code), "OpGetField") || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
       held = el_vars::create_unique(vars, "_ncc", lhs);
-      el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
-      el_vars::register_work_ref(vars, held);
+      el_ex_binary::view_holder(vars, held);
       if e.first_pass {
         // (The default's arm is asked on both passes, its flags cumulative, as
         // `build_null_coalesce_default_inner` asks it.)
@@ -256,8 +268,12 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     unbuf_own_call = match el_ir::unspan(x.code) { NdCall { def_nr: ucd } => ucd >= 0 && len(el_types::deps(lhs)) == 0 && !starts_with(el::def(e, ucd).name, "Op"), _ => false };
     value_call = owned_value_call(vars, x.code);
     // A generator's step hands its vector over (`@FR-G-Own`); a look views the cursor's.
-    native = el_ex_call::fresh_native_call(e, x.code) || value_call || unbuf_own_call || el_ex_base::calls(e, x.code, "OpCoroutineNext");
-    if !(x.code is NdVar) && !el_ex_base::calls(e, x.code, "OpCursorPeek") && !el_ex_call::buffered_loft_call(e, x.code) && !native && !is_ncc {
+    native = el_ex_call::fresh_native_call(e, x.code) || value_call || unbuf_own_call || el_ex_base::calls(e, x.code, "OpCoroutineNext") || el_ex_base::calls(e, x.code, "OpCastVectorFromText");
+    // A cast of a text builds its vector too.  The first pass leaves its code as the text it reads
+    // (`cast_expr`), so there a local typed as text is such a cast, and what else stands here is
+    // judged by the second pass, which sees the operator.
+    text_local = match x.code { NdVar { n: tlv } => e.first_pass && el_types::base(el_vars::tp(vars, tlv)) is TyText, _ => false };
+    if !e.first_pass && !(x.code is NdVar) && !el_ex_base::calls(e, x.code, "OpCursorPeek") && !el_ex_call::buffered_loft_call(e, x.code) && !native && !is_ncc {
       el::refuse(e, "a vector `??` on something other than a local or a buffered loft call: {el_ex_call::node_kind(e, x.code)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -268,7 +284,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       el::refuse(e, "a vector local bound from a later-declared function's vector result (own_fresh_binds' pass order)");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    if !(x.code is NdVar) {
+    if !(x.code is NdVar) || text_local {
       held = el_vars::create_unique(vars, "_ncc", lhs);
       ht = el_types::with_deps(el_types::without_deps(lhs), [held]);
       // (A loft call whose result borrows nothing — not even the buffer it was handed — is a
@@ -294,13 +310,12 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         // which a capture of the result reads (loft#1721).
         el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
       } else {
-        el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
+        el_ex_binary::view_holder(vars, held);
       }
       if fresh {
-        el_vars::register_work_ref(vars, held);
-        // (`build_null_coalesce_default_inner` marks the holder an inline ref for an OWNED vector
-        // subject only — above; a native result borrowing a store of another stays nulled at the
-        // head.)
+        if owned_vector {
+          el_vars::register_work_ref(vars, held);
+        }
         el_vars::set_var_type(vars, held, el_types::without_deps(lhs));
         // (The default's arm is chosen on the subject's type as read — a native result that
         // borrows takes the backed arm — as `build_null_coalesce_default_inner` is handed it.)
@@ -340,8 +355,6 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       // Handed off, never freed here: the consumer releases the store, and a holder freed at the
       // block's exit would be freed before that consumer reads it (`@FR-H-FreeAll`).
       el_vars::set_skip_free(vars, kheld, "build_null_coalesce_default_inner");
-      // (No work ref: `build_null_coalesce` registers a record's or a borrowed vector's hoist
-      // for the preamble's null (loft#319), not a keyed one's.)
       // (`build_null_coalesce_default_inner` marks a keyed hoist `skip_free` and only that: its
       // null init mints no store because a skip-free `__ncc_N` is an overwritten view
       // (`keyed_null_mints`), not because it is an inline ref.)
@@ -379,16 +392,10 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     te = match lhs { TyTuple { elems } => elems, _ => [] };
     xc = x.code;
     xtp = lhs;
-    vec_elem = calls(e, el_ir::unspan(xc), "OpGetVector") || calls(e, el_ir::unspan(xc), "OpGetVectorNullable") || calls(e, el_ir::unspan(xc), "OpVectorRef") || calls(e, el_ir::unspan(xc), "OpVectorRefNullable");
-    if len(te) > 0 && vec_elem {
-      utd = el_types::tuple_def_of(e, [for m in te { el_types::without_deps(m) }]);
-      if utd >= 0 {
-        ub = el_ex_tuple::unbox_tuple_dbref(e, vars, el_ir::unspan(xc), utd, te, force_p1: true);
-        if ub != null {
-          xc = el_ir::respan(xc, ub!.code);
-          xtp = ub!.tp;
-        }
-      }
+    ube = unbox_tuple_element(e, vars, xc, te);
+    if ube != null {
+      xc = ube!.code;
+      xtp = ube!.tp;
     }
     dc_t = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, lhs) };
     if dc_t == null {
@@ -840,7 +847,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
       nm = el_types::elem_name(e, inner);
       // (loft#899: the read declares its vector here — `vector_def` — where nothing declared it,
       // for any element it names; a refused read registers it first.)
-      if nm != "" && el::def_nr(e, "main_vector<{nm}>") < 0 {
+      if nm != "" && el_schema::wrapper_def_of(e, inner, nm) < 0 {
         // (At the lexer's place once the cast is read, the token after its `>`; `vector_def`
         // registers no store type of its own, a narrow element's either.)
         ci = at;
@@ -1512,7 +1519,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     if b is TyVector {
       nrin = match b { TyVector { inner: nri2 } => nri2, _ => ir::TyVoid };
       nrnm = el_types::elem_name(e, nrin);
-      if nrnm != "" && el_schema::wants_vector_def(e, nrnm) {
+      if nrnm != "" && el_schema::wants_vector_def(e, nrnm, nrin) {
         el_schema::make_vector_def(e, nrin, nrnm, ir::Position { file: e.file, line: 1, pos: 3 }, true);
       }
       // (loft#2567: the default is a fresh expression — it never takes the subject chain's
@@ -1535,7 +1542,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       kw = ir::NdVar { n: kvb };
       return coalesce_with(e, vars, x, ex(el_ir::v_block([el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [kw, ir::NdInt { n: el_schema::keyed_type(e, kct) }]), kw], kct, "Vector"), kct));
     }
-    // A plain enum defaults to its first-declared variant (`build_default`'s enum arm, D-Enum).
+    // A plain enum defaults to its first-declared variant (`build_default`'s enum arm, `@FR-D-Enum`).
     match b {
       TyEnum { n: pen, is_ref: per } => {
         if !per && pen >= 0 {
@@ -1544,16 +1551,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       },
       _ => {}
     }
-    // A struct enum defaults to its first-declared variant with its fields at their defaults
+    // A struct enum defaults to the first variant that has a default, its fields at theirs
     // (`build_default`'s enum arm): `x?` is `x ?? <that variant>`.
     sen = el_types::struct_enum_def(b);
     if sen >= 0 {
-      first = -1;
-      for vdef in e.b.data.definitions {
-        if first < 0 && vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == sen {
-          first = vdef#index;
-        }
-      }
+      sdv = el_default::default_variant(e, sen);
+      first = if sdv < 0 { -1 } else { el::variant_of(e, sen, el::def(e, sen).attributes[sdv]!.name) };
       if first >= 0 {
         return el_ex_binary::enum_coalesce(e, vars, x, el_ex_name::unit_variant(e, vars, sen, first));
       }
@@ -1587,6 +1590,15 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if !e.first_pass && nn_field != "" && !(x.tp is TyOptional) {
     el::diag_warn(e, "redundant-present", at, "Redundant `!` — '{nn_field}' is 'not null', so it is never absent");
   }
+  match el_types::base(x.tp) {
+    TyTuple { elems } => {
+      ubp = unbox_tuple_element(e, vars, x.code, elems);
+      if ubp != null {
+        x = ubp!;
+      }
+    },
+    _ => {}
+  }
   b = el_types::base(x.tp);
   // `@FR-F-Order` — a `τ?` whose `τ` is declared further down is unknown inside its `?` on
   // the first pass, as a wholly unknown subject is above: the second pass reads it.
@@ -1601,7 +1613,9 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !el_convert::struct_enum(b) {
+  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_convert::struct_enum(b) && !el_convert::plain_enum(b) {
+    // (An enum without fields is tested by its own truth, `OpConvBoolFromEnum`.)
+    // (A tuple is absent where every member is null, `present_check`'s tuple arm.)
     // (A function value is tested by its definition's number.)
     // (A text is tested by its own truth, `OpConvBoolFromText`, its read made nullable as a
     // scalar's is.)
@@ -1615,12 +1629,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     // agrees across both passes.
     held1 = -1;
     if !(el_ir::unspan(x.code) is NdVar) && !(e.p.nodes[pe!] is SName) {
-      held1 = el_vars::create_unique(vars, "ncr", b);
+      held1 = ncr_temp(e, vars, x.code, b);
     }
     // A record's `!` is a block typed as what it borrows on this pass too: a tail `t!` answers
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this
     // function made before its body is done already reads it as handing its argument back.
-    bt1 = ncr_type(e, x.code, b);
+    bt1 = ncr_type(e, x.code, b, held1);
     if record || el_convert::struct_enum(b) || b is TyVector {
       ops1: vector<ir::Node> = if held1 >= 0 { [x.code, ir::NdVar { n: held1 }] } else { [x.code] };
       return ex(el_ir::v_block(ops1, bt1, "ncr"), bt1);
@@ -1658,7 +1672,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   match code {
     NdVar { n: _ } => {},
     _ => {
-      held = el_vars::create_unique(vars, "ncr", b);
+      held = ncr_temp(e, vars, code, b);
       // (Its second-pass type: a call's answer borrows the buffer this pass minted for it,
       // `vector<integer>["__ref_2"]`, which the first pass's type could not name.)
       el_vars::set_var_type(vars, held, b);
@@ -1682,19 +1696,73 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     ops += [el_ir::v_set(held, code)];
   }
   ops += [test, subject];
-  bt = ncr_type(e, x.code, b);
+  bt = ncr_type(e, x.code, b, held);
   ex(el_ir::v_block(ops, bt, "ncr"), bt)
+}
+
+// `@FR-H-FreeAll` — does `subject` answer a KEYED collection of its own (`f()!`)?  Such a call is
+// handed no buffer, so its store has no holder but the discharge's temp.
+fn keyed_answer(e: el::El, subject: ir::Node, b: ir::TypeT) -> boolean {
+  // (A callee that may answer its argument leaves the caller's store in the temp.)
+  keyed_kind(el_types::base(b)) && el_ex_assign::minting_call(e, subject) && match el_ir::unspan(subject) {
+    NdCall { def_nr } => !own::returns_borrowed_view(el::def(e, def_nr)),
+    _ => false
+  }
+}
+
+// The local a discharge holds `subject` in: `_ncr_N`, or — over a keyed collection a call
+// answers — a work-ref the frame releases, as an inline container is held, which the block's
+// type names (`ncr_type`).  The bind, the return or the index of the value copies out of it or
+// views it.
+pub fn ncr_temp(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::TypeT) -> integer {
+  if keyed_answer(e, subject, b) {
+    w = el_vars::work_ref_p2(vars, el_types::without_deps(b));
+    el_vars::mark_inline(vars, w, "ncr_temp");
+    return w;
+  }
+  el_vars::create_unique(vars, "ncr", b)
+}
+
+// The work-ref a discharged keyed call (`f()![k]`) is held in, or -1 (`container_dep`).
+pub fn ncr_owner(vars: el_vars::Vars, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if block[0].name == "ncr" && len(block[0].operators) > 0 {
+      match el_ir::unspan(block[0].operators[-1]!) {
+        NdVar { n: w } => if vars.inline_refs.contains(w) { w } else { -1 },
+        _ => -1
+      }
+    } else { -1 },
+    _ => -1
+  }
 }
 
 // `null_coalesce_exit`'s block type (loft#2481): a record a loft function answers is a fresh one
 // the block hands over — its call's borrows dropped (`LOFT_NO_NCR_CALL_OWNS` unset) — any other
 // subject keeps them.
-pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT) -> ir::TypeT {
+pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT, held: integer) -> ir::TypeT {
+  if held >= 0 && keyed_answer(e, subject, b) {
+    return el_types::with_deps(el_types::without_deps(b), [held]);
+  }
   heap = struct_ref(e, b) >= 0 || el_convert::struct_enum(b);
   match el_ir::unspan(subject) {
     NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && loft_defined(el::def(e, def_nr)) { el_types::without_deps(b) } else { b },
     _ => b
   }
+}
+
+// A vector's tuple element read as the stack tuple, its members borrowing the vector; null where
+// `code` reads no element, or the tuple has no record yet.
+fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems: vector<ir::TypeT>) -> Ex? {
+  u = el_ir::unspan(code);
+  if len(elems) == 0 || !(calls(e, u, "OpGetVector") || calls(e, u, "OpGetVectorNullable") || calls(e, u, "OpVectorRef") || calls(e, u, "OpVectorRefNullable")) {
+    return null;
+  }
+  td = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
+  if td < 0 {
+    return null;
+  }
+  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true);
+  if ub == null { null } else { ex(el_ir::respan(code, ub!.code), ub!.tp) }
 }
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.

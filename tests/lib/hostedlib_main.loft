@@ -114,7 +114,7 @@ fn main() {
   append_word(wp, 9);
   wf = file(wp);
   assert(wf#size == 8, "file {wf#size} bytes");
-  delete(wp);
+  assert(delete(wp).ok(), "delete {wp}");
   // vectors the library answers: 0 2 4 6 8 (sum 20), and b's items 5 1 4 7 10 each + 100
   ev = evens(10);
   assert(len(ev) == 5 && ev[4] == 8, "evens {ev}");

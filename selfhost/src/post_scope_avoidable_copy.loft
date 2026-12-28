@@ -1,0 +1,738 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN90, @PLN131 — `advice[avoidable-copy]`: surfaces survival-split structure copies where an
+// actionable local rewrite at the copy site (moving the source's final read above the copy, or
+// dropping a dead assignment that is its final read) makes the copy a move.
+
+use ir;
+use el;
+use el_ir;
+use el_ex_base;
+use scope_fn;
+use opt_length;
+use diagnostics;
+
+const COPY_MOVED = 32768;
+
+struct CopyCand {
+  site_id: integer,
+  src: integer,
+  projection: boolean,
+  into_structure: boolean,
+  end_pos: integer,
+  file: text,
+  line: integer,
+  col: integer
+}
+
+struct SurvivalWalk {
+  pos: integer,
+  site_seq: integer,
+  in_yield: boolean,
+  cur_file: text,
+  cur_line: integer,
+  cur_col: integer,
+  op_append: integer,
+  op_copy_record: integer,
+  op_database: integer,
+  op_get_field: integer,
+  null_ops: vector<integer>,
+  frees: vector<integer>,
+  drops: vector<integer>,
+  projections: vector<integer>,
+  def_count: vector<integer>,
+  database_vars: vector<boolean>,
+  last_use_pos: vector<integer>,
+  mut_max_pos: vector<integer>,
+  cands: vector<CopyCand>
+}
+
+fn author_var_name(f: ir::Function, v: integer) -> text {
+  raw = scope_fn::name(f, v);
+  h = raw.find("#") ?? -1;
+  if h > 0 { raw[..h] } else { raw }
+}
+
+fn nrs(b: ir::Bundle, names: vector<text>) -> vector<integer> {
+  out: vector<integer> = [];
+  for nm in names {
+    d = scope_fn::def_nr(b, nm);
+    if d >= 0 {
+      out += [d];
+    }
+  }
+  out
+}
+
+fn base_var(n: ir::Node, gf: integer) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: s } => s,
+    NdCall { def_nr, args } => if def_nr == gf && len(args) > 0 {
+      match scope_fn::unspan(args[0]!) { NdVar { n: s } => s, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn ensure_var(w: &SurvivalWalk, v: integer) {
+  #decreases v + 1 - len(w.last_use_pos)
+  while len(w.last_use_pos) <= v {
+    w.def_count += [0];
+    w.database_vars += [false];
+    w.last_use_pos += [-1];
+    w.mut_max_pos += [-1];
+  }
+}
+
+fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
+  match node {
+    NdSpan { pos, inner } => {
+      pf = w.cur_file;
+      pl = w.cur_line;
+      pc = w.cur_col;
+      if pos.file != "" { w.cur_file = pos.file; }
+      if pos.line > 0 { w.cur_line = pos.line; w.cur_col = pos.pos; }
+      walk_survival(b, w, inner);
+      w.cur_file = pf;
+      w.cur_line = pl;
+      w.cur_col = pc;
+      return;
+    }
+    NdLine { n } => {
+      if n > 0 && n != w.cur_line {
+        w.cur_line = n;
+        w.cur_col = 0;
+      }
+      return;
+    }
+    _ => {}
+  }
+  pos = w.pos;
+  w.pos += 1;
+  w.site_seq += 1;
+  my_site = w.site_seq;
+  n = scope_fn::unspan(node);
+  match n {
+    NdVar { n: v } => {
+      ensure_var(w, v);
+      if w.last_use_pos[v]! < pos {
+        w.last_use_pos[v] = pos;
+      }
+      return;
+    }
+    NdYield { inner } => {
+      prev_y = w.in_yield;
+      w.in_yield = true;
+      walk_survival(b, w, inner);
+      w.in_yield = prev_y;
+      return;
+    }
+    NdDrop => { return; }
+    NdSet { var: v, inner: rhs } => {
+      ensure_var(w, v);
+      r = scope_fn::unspan(rhs);
+      is_null = match r {
+        NdNull => true,
+        NdCall { def_nr, args } => len(args) == 0 && scope_fn::has(w.null_ops, def_nr),
+        _ => false
+      };
+      w.def_count[v] = w.def_count[v]! + 1;
+      if w.def_count[v]! > 1 && !is_null {
+        w.mut_max_pos[v] = pos;
+      }
+      walk_survival(b, w, rhs);
+      return;
+    }
+    NdCall { def_nr: d, args } => {
+      if scope_fn::has(w.frees, d) || scope_fn::has(w.drops, d) {
+        return;
+      }
+      if d == w.op_append {
+        tv = if len(args) > 0 { match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 } } else { -1 };
+        if tv >= 0 {
+          ensure_var(w, tv);
+          if !(w.database_vars[tv] ?? false) {
+            w.mut_max_pos[tv] = pos;
+          }
+          for i in 1..len(args) {
+            walk_survival(b, w, args[i]!);
+          }
+        } else {
+          is_field = len(args) > 0 && match scope_fn::unspan(args[0]!) { NdCall { def_nr: d0 } => d0 == w.op_get_field, _ => false };
+          tbase = if len(args) > 0 { base_var(args[0]!, w.op_get_field) } else { -1 };
+          if tbase >= 0 {
+            ensure_var(w, tbase);
+            w.mut_max_pos[tbase] = pos;
+          }
+          for a in args {
+            walk_survival(b, w, a);
+          }
+          if is_field && len(args) > 1 {
+            src = base_var(args[1]!, w.op_get_field);
+            proj = !(scope_fn::unspan(args[1]!) is NdVar);
+            w.cands += [CopyCand { site_id: my_site, src: src, projection: proj, into_structure: true, end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
+          }
+        }
+        return;
+      }
+      if d == w.op_copy_record {
+        src = if len(args) > 0 { base_var(args[0]!, w.op_get_field) } else { -1 };
+        proj = len(args) > 0 && !(scope_fn::unspan(args[0]!) is NdVar);
+        dest = if len(args) > 1 { base_var(args[1]!, w.op_get_field) } else { -1 };
+        moved = len(args) > 2 && match scope_fn::unspan(args[2]!) { NdInt { n: k } => (k & COPY_MOVED) != 0, _ => false };
+        into_struct = !(len(args) > 1 && match scope_fn::unspan(args[1]!) { NdVar { n: dv } => w.database_vars[dv] ?? false, _ => false });
+        if dest >= 0 && into_struct {
+          ensure_var(w, dest);
+          w.mut_max_pos[dest] = pos;
+        }
+        for a in args {
+          walk_survival(b, w, a);
+        }
+        if !(dest >= 0 && dest == src) && !w.in_yield && !moved {
+          w.cands += [CopyCand { site_id: my_site, src: src, projection: proj, into_structure: into_struct, end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
+        }
+        return;
+      }
+      if d == w.op_database && len(args) > 0 {
+        dv = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
+        if dv >= 0 {
+          ensure_var(w, dv);
+          w.database_vars[dv] = true;
+        }
+      }
+      if !b.data.definitions[d]!.name.starts_with("Op") {
+        attrs = b.data.definitions[d]!.attributes;
+        for ai in 0..len(args) {
+          if ai < len(attrs) && ((attrs[ai]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+            av = base_var(args[ai]!, w.op_get_field);
+            if av >= 0 {
+              ensure_var(w, av);
+              w.mut_max_pos[av] = pos;
+            }
+          }
+        }
+      }
+      for a in args {
+        walk_survival(b, w, a);
+      }
+      return;
+    }
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk_survival(b, w, c);
+  }
+}
+
+fn inline_and_free(b: ir::Bundle, tp: ir::TypeT, seen: &vector<integer>) -> boolean {
+  match scope_fn::base(tp) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyNull => true,
+    TyEnum { n, is_ref } => if !is_ref {
+      true
+    } else {
+      if seen.contains(n) { return false; }
+      seen += [n];
+      ok = fields_free(b, n, seen);
+      for cd in b.data.definitions {
+        if ok && cd.def_type == el::DT_ENUM_VALUE && cd.parent == n {
+          ok = fields_free(b, cd#index, seen);
+        }
+      }
+      seen.remove(len(seen) - 1);
+      ok
+    },
+    TyReference { n } => {
+      if seen.contains(n) { return false; }
+      seen += [n];
+      ok = fields_free(b, n, seen);
+      seen.remove(len(seen) - 1);
+      ok
+    },
+    _ => false
+  }
+}
+
+fn fields_free(b: ir::Bundle, d: integer, seen: &vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  for a in b.data.definitions[d]!.attributes {
+    if !a.constant && !inline_and_free(b, a.typedef[0] ?? ir::TyVoid, seen) {
+      return false;
+    }
+  }
+  true
+}
+
+fn copy_allocates_nothing(b: ir::Bundle, tp: ir::TypeT, into_structure: boolean) -> boolean {
+  inline_ok = match scope_fn::base(tp) {
+    TyReference { n } => into_structure || (n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.value_struct),
+    TyEnum { is_ref } => is_ref && into_structure,
+    _ => false
+  };
+  if !inline_ok {
+    return false;
+  }
+  seen: vector<integer> = [];
+  inline_and_free(b, tp, seen)
+}
+
+fn is_expr_lowering_block(name: text) -> boolean {
+  name == "Object" || name == "Vector" || name == "VectorRef" || name == "Vector Index" || name == "EnumUnitLit" || name == "Formatted string"
+}
+
+fn count_var_reads(node: ir::Node, target: integer) -> integer {
+  n = scope_fn::unspan(node);
+  match n {
+    NdVar { n: v } => if v == target { 1 } else { 0 },
+    NdDrop => 0,
+    _ => {
+      sum = 0;
+      for c in scope_fn::children(n) {
+        sum += count_var_reads(c, target);
+      }
+      sum
+    }
+  }
+}
+
+fn first_read_line(node: ir::Node, target: integer, cur_line: integer) -> integer {
+  match node {
+    NdSpan { pos, inner } => first_read_line(inner, target, if pos.line > 0 { pos.line } else { cur_line }),
+    NdVar { n: v } => if v == target { cur_line } else { -1 },
+    NdDrop => -1,
+    _ => {
+      line = cur_line;
+      if node is NdBlock { block } {
+        for op in block[0]!.operators {
+          if op is NdLine { n } {
+            if n > 0 { line = n; }
+          } else {
+            got = first_read_line(op, target, line);
+            if got >= 0 { return got; }
+          }
+        }
+        return -1;
+      }
+      if node is NdLoop { block } {
+        for op in block[0]!.operators {
+          if op is NdLine { n } {
+            if n > 0 { line = n; }
+          } else {
+            got = first_read_line(op, target, line);
+            if got >= 0 { return got; }
+          }
+        }
+        return -1;
+      }
+      for c in scope_fn::children(node) {
+        got = first_read_line(c, target, line);
+        if got >= 0 { return got; }
+      }
+      -1
+    }
+  }
+}
+
+fn holds_copy_at(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: integer, src: integer) -> boolean {
+  // Check by walking with a temp counter? Simpler: match the exact OpAppendVector / OpCopyRecord of `src`!
+  n = scope_fn::unspan(node);
+  match n {
+    NdCall { def_nr: d, args } => {
+      if d == w.op_append && len(args) > 1 && !(scope_fn::unspan(args[0]!) is NdVar) && base_var(args[1]!, w.op_get_field) == src {
+        return true;
+      }
+      if d == w.op_copy_record && len(args) > 1 && base_var(args[0]!, w.op_get_field) == src {
+        return true;
+      }
+    }
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if holds_copy_at(b, w, c, end_pos, src) {
+      return true;
+    }
+  }
+  false
+}
+
+struct StmtSpan {
+  ops: vector<ir::Node>,
+  copy_i: integer,
+  use_j: integer,
+  in_loop: boolean,
+  found: boolean
+}
+
+fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: integer, src: integer, in_loop: boolean, out: &StmtSpan) {
+  n = scope_fn::unspan(node);
+  ops: vector<ir::Node> = [];
+  here_loop = in_loop;
+  match n {
+    NdBlock { block } => if !is_expr_lowering_block(block[0]!.name) { ops = block[0]!.operators; },
+    NdLoop { block } => if !is_expr_lowering_block(block[0]!.name) { ops = block[0]!.operators; here_loop = true; },
+    _ => {}
+  }
+  if len(ops) > 0 {
+    ci = -1;
+    for op in ops {
+      if holds_copy_at(b, w, op, end_pos, src) {
+        ci = op#index;
+        break;
+      }
+    }
+    if ci >= 0 {
+      for k in ci + 1..len(ops) {
+        if count_var_reads(ops[k]!, src) > 0 {
+          out.ops = ops;
+          out.copy_i = ci;
+          out.use_j = k;
+          out.in_loop = here_loop;
+          out.found = true;
+          break;
+        }
+      }
+    }
+  }
+  for c in scope_fn::children(n) {
+    find_copy_stmts(b, w, c, end_pos, src, here_loop, out);
+  }
+}
+
+fn is_inline_op_body(b: ir::Bundle, node: ir::Node) -> boolean {
+  n = scope_fn::unspan(node);
+  match n {
+    NdCall { def_nr } => if !b.data.definitions[def_nr]!.name.starts_with("Op") { return false; },
+    NdCallRef => { return false; }
+    NdLoop => { return false; }
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if !is_inline_op_body(b, c) {
+      return false;
+    }
+  }
+  true
+}
+
+fn is_inline_op_def(b: ir::Bundle, def_nr: integer) -> boolean {
+  def = b.data.definitions[def_nr]!;
+  if def.name.starts_with("Op") {
+    return true;
+  }
+  def.source == el::STD_SOURCE && len(def.code) > 0 && !(scope_fn::unspan(def.code[0]!) is NdNull) && is_inline_op_body(b, def.code[0]!)
+}
+
+fn peel_single_set(node: ir::Node) -> ir::Node {
+  n = scope_fn::unspan(node);
+  match n {
+    NdInsert { items } => {
+      kept: vector<ir::Node> = [for it in items if !(scope_fn::unspan(it) is NdLine) && !(scope_fn::unspan(it) is NdNull) { it }];
+      if len(kept) == 1 { peel_single_set(kept[0]!) } else { n }
+    }
+    _ => n
+  }
+}
+
+fn calls_or_leaves(b: ir::Bundle, node: ir::Node, calls: &boolean, leaves: &boolean) {
+  n = scope_fn::unspan(node);
+  match n {
+    NdCall { def_nr } => if !is_inline_op_def(b, def_nr) { calls = true; },
+    NdCallRef => { calls = true; }
+    NdReturn => { leaves = true; }
+    NdBreak => { leaves = true; }
+    NdContinue => { leaves = true; }
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    calls_or_leaves(b, c, calls, leaves);
+  }
+}
+
+fn collect_named_vars(node: ir::Node, out: &vector<integer>) {
+  n = scope_fn::unspan(node);
+  match n {
+    NdVar { n: v } => if !out.contains(v) { out += [v]; },
+    NdSet { var: v, inner } => {
+      if !out.contains(v) { out += [v]; }
+      collect_named_vars(inner, out);
+      return;
+    }
+    NdDrop => { return; }
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_named_vars(c, out);
+  }
+}
+
+fn written_closure(b: ir::Bundle, def: ir::Definition, ops: vector<ir::Node>) -> vector<integer> {
+  nvars = scope_fn::count(def.variables);
+  wflags: vector<boolean> = [for _ in 0..nvars + 1 { false }];
+  cache = opt_length::new_cache(b);
+  for op in ops {
+    opt_length::written_vars(b, def, op, wflags, cache);
+  }
+  out: vector<integer> = [];
+  for v in 0..nvars {
+    if wflags[v] ?? false {
+      out += [v];
+    }
+  }
+  changed = true;
+  #ends "out can only grow up to nvars variables and stops as soon as a round adds none"
+  while changed {
+    changed = false;
+    snap = [for x in out { x }];
+    for v in snap {
+      for d in scope_fn::depend(scope_fn::tp(def.variables, v)) {
+        if d >= 0 && d < nvars && !out.contains(d) {
+          out += [d];
+          changed = true;
+        }
+      }
+    }
+    for v in 0..nvars {
+      if !out.contains(v) {
+        for d in scope_fn::depend(scope_fn::tp(def.variables, v)) {
+          if out.contains(d) {
+            out += [v];
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+fn sets_var_before_read(node: ir::Node, target: integer) -> integer {
+  // 1 = sets target before reading it, -1 = reads target first, 0 = neither
+  n = scope_fn::unspan(node);
+  match n {
+    NdSet { var: v, inner } => {
+      r = sets_var_before_read(inner, target);
+      if r != 0 { return r; }
+      if v == target { return 1; }
+      0
+    }
+    NdVar { n: v } => if v == target { -1 } else { 0 },
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        r = sets_var_before_read(op, target);
+        if r != 0 { return r; }
+      }
+      0
+    }
+    _ => {
+      for c in scope_fn::children(n) {
+        r = sets_var_before_read(c, target);
+        if r < 0 { return -1; }
+      }
+      0
+    }
+  }
+}
+
+fn loop_redefines_before_read(node: ir::Node, target: integer) -> boolean {
+  n = scope_fn::unspan(node);
+  match n {
+    NdLoop { block } => {
+      for op in block[0]!.operators {
+        r = sets_var_before_read(op, target);
+        if r == 1 { return true; }
+        if r == -1 { break; }
+      }
+    }
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if loop_redefines_before_read(c, target) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
+  op_append = scope_fn::def_nr(b, "OpAppendVector");
+  op_copy_record = scope_fn::def_nr(b, "OpCopyRecord");
+  op_database = scope_fn::def_nr(b, "OpDatabase");
+  op_get_field = scope_fn::def_nr(b, "OpGetField");
+  null_ops = [scope_fn::def_nr(b, "OpNullRefSentinel"), scope_fn::def_nr(b, "OpConvRefFromNull")];
+  frees = nrs(b, ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn", "OpFreeRefIfDistinct", "OpFreeText"]);
+  projections = nrs(b, ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef"]);
+  drops: vector<integer> = [];
+  for dd in b.data.definitions {
+    if dd.def_type == el::DT_FUNCTION && (dd.name.ends_with("_#drop") || dd.name.ends_with("_OpDropAll") || dd.name.ends_with("_OpDropAllExcept")) {
+      drops += [dd#index];
+    }
+  }
+
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+      continue;
+    }
+    def_file = if def.position.file == "" { e.file } else { def.position.file };
+    w = SurvivalWalk {
+      pos: 0, site_seq: 0, in_yield: false,
+      cur_file: def_file, cur_line: def.position.line, cur_col: 0,
+      op_append: op_append, op_copy_record: op_copy_record, op_database: op_database, op_get_field: op_get_field,
+      null_ops: null_ops, frees: frees, drops: drops, projections: projections,
+      def_count: [], database_vars: [], last_use_pos: [], mut_max_pos: [], cands: []
+    };
+    ensure_var(w, scope_fn::count(def.variables));
+    walk_survival(b, w, body);
+
+    f = def.variables;
+    seen_sites: vector<text> = [];
+    for cand in w.cands {
+      src = cand.src;
+      if src < 0 || cand.projection || scope_fn::is_argument(f, src) || scope_fn::is_compiler_generated(f, src) {
+        continue;
+      }
+      if copy_allocates_nothing(b, scope_fn::tp(f, src), cand.into_structure) {
+        continue;
+      }
+      if (w.last_use_pos[src] ?? -1) <= cand.end_pos {
+        continue;
+      }
+      if (w.mut_max_pos[src] ?? -1) > cand.end_pos {
+        continue;
+      }
+      sp = StmtSpan { ops: [], copy_i: -1, use_j: -1, in_loop: false, found: false };
+      find_copy_stmts(b, w, body, cand.end_pos, src, false, sp);
+      if !sp.found {
+        continue;
+      }
+      if count_var_reads(sp.ops[sp.copy_i]!, src) != 1 {
+        continue;
+      }
+      // `use_j` must be the last read of `src` in this statement list and in the body after it.
+      later_in_list = false;
+      for k in sp.use_j + 1..len(sp.ops) {
+        if count_var_reads(sp.ops[k]!, src) > 0 {
+          later_in_list = true;
+          break;
+        }
+      }
+      if later_in_list {
+        continue;
+      }
+      // Total reads of `src` in `body` minus reads up through `use_j` in `sp.ops` (or inside a
+      // loop that redefines `src` at the top of each turn).
+      reads_in_span = 0;
+      for k in 0..sp.use_j + 1 {
+        reads_in_span += count_var_reads(sp.ops[k]!, src);
+      }
+      total_reads = count_var_reads(body, src);
+      if total_reads > reads_in_span {
+        continue;
+      }
+      if sp.in_loop && !loop_redefines_before_read(body, src) {
+        continue;
+      }
+
+      copy_line = cand.line;
+      use_line0 = first_read_line(sp.ops[sp.use_j]!, src, copy_line);
+      use_line = if use_line0 > 0 { use_line0 } else { copy_line };
+      if use_line <= 0 {
+        continue;
+      }
+
+      // Check DropDead vs Reorder.
+      drop_var = -1;
+      match peel_single_set(sp.ops[sp.use_j]!) {
+        NdSet { var: y, inner: yrhs } => {
+          if y != src && !scope_fn::is_argument(f, y) && count_var_reads(body, y) == 0 {
+            yc = false;
+            yl = false;
+            calls_or_leaves(b, yrhs, yc, yl);
+            if !yc && !yl {
+              drop_var = y;
+            }
+          }
+        }
+        _ => {}
+      }
+
+      can_reorder = false;
+      if drop_var < 0 {
+        use_calls = false;
+        use_leaves = false;
+        calls_or_leaves(b, sp.ops[sp.use_j]!, use_calls, use_leaves);
+        between_calls = false;
+        between_leaves = false;
+        between_ops: vector<ir::Node> = [for k in sp.copy_i..sp.use_j { sp.ops[k]! }];
+        for bop in between_ops {
+          bc = false;
+          bl = false;
+          calls_or_leaves(b, bop, bc, bl);
+          if bl { between_leaves = true; }
+          if bc { between_calls = true; }
+        }
+        if !use_leaves && !between_leaves && !(use_calls && between_calls) {
+          use_named: vector<integer> = [];
+          collect_named_vars(sp.ops[sp.use_j]!, use_named);
+          between_written = written_closure(b, def, between_ops);
+          conflict = false;
+          for bw in between_written {
+            if bw != src && use_named.contains(bw) {
+              conflict = true;
+              break;
+            }
+          }
+          if !conflict {
+            between_named: vector<integer> = [];
+            for bop in between_ops {
+              collect_named_vars(bop, between_named);
+            }
+            use_written = written_closure(b, def, [sp.ops[sp.use_j]!]);
+            for uw in use_written {
+              if between_named.contains(uw) {
+                conflict = true;
+                break;
+              }
+            }
+          }
+          can_reorder = !conflict;
+        }
+      }
+
+      if drop_var < 0 && !can_reorder {
+        continue;
+      }
+
+      site_key = "{d_nr}:{src}:{copy_line}:{use_line}";
+      if seen_sites.contains(site_key) {
+        continue;
+      }
+      seen_sites += [site_key];
+
+      ty = el_ex_base::display_type_name(e, scope_fn::tp(f, src));
+      src_nm = author_var_name(f, src);
+      msg = "copy of {ty} — `{src_nm}` is used again at line {use_line}, so it could not be moved";
+      cfile = if cand.file == "" { def_file } else { cand.file };
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "avoidable-copy", msg, cfile, copy_line, cand.col);
+      if drop_var >= 0 {
+        diagnostics::fix_last(e.diags, "drop line {use_line} — `{scope_fn::name(f, drop_var)}` is never read", "", "move · @F106");
+      } else if use_line == copy_line {
+        diagnostics::fix_last(e.diags, "move the statement that reads `{scope_fn::name(f, src)}` again above the copy", "the two statements may run in the other order", "move · @F106");
+      } else {
+        diagnostics::fix_last(e.diags, "move line {use_line} above line {copy_line}", "line {use_line} does not need line {copy_line} to run first", "move · @F106");
+      }
+    }
+  }
+}

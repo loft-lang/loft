@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I77 — Rust-free unit tests for `lil_develop.loft` (`@C173`, @PLN254 Part 8 `develop`).
-// @ARGS: --lib selfhost/src
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
 use lil_develop;
+use crt;
 
 const DECLARED = "[package]\nname = \"app\"\n\n[dependencies]\nwidgets = \"0.3\"\ncrypto = \"0.5.0\"\n";
 
@@ -52,7 +53,7 @@ fn test_a_comment_starts_outside_quotes_only() {
 fn test_a_path_is_written_as_loft_toml_reads_it_back() {
   assert(lil_develop::toml_path("/home/me/checkout") == "/home/me/checkout", "clean path");
   assert(lil_develop::toml_path("/home/a\"b") == null, "quote refused");
-  if path_sep() != '\\' {
+  if !crt::windows() {
     assert(lil_develop::toml_path("/home/a\\b") == null, "backslash refused");
   }
 }

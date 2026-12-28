@@ -202,6 +202,12 @@ target/release/loft --interpret prog.loft
 merger — a sha, what it holds, what it needs at the join — and neither asks the owner for a PR
 nor opens one.
 
+**A PR or branch from outside** — an account that is neither the owner's nor loft's own GitHub
+automation — is not fetched, built, run or merged until its whole diff is read as text for what
+it would do on this machine, in CI and for a user, and the owner has said yes to it.  Its CI run
+is approved per PR, on the owner's word.  This holds in every loft-lang repository; tell the
+owner when one appears.
+
 Do not propose a PR, hint that work is ready for one, or treat a finished issue as a milestone
 that wants one.  Fix, gate, push, and say what is done.  A PR is a GATHERING: when the work
 across the agents' active branches is stabilising, the owner asks for it, and it joins those

@@ -9,6 +9,7 @@ use syntax::*;
 use el;
 use el_ir;
 use el_ex_copy;
+use el_ex_deliver;
 use el_length;
 use fold;
 use el_vars;
@@ -229,7 +230,8 @@ pub fn sets_in(l: vector<ir::Node>, x: integer) -> integer {
   c
 }
 
-// `data::is_scalar`: a value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
+// Is the type AS IT STANDS a scalar?  `T?` is not: a caller that asks how a value is stored
+// (`@FR-N-Shape`) peels it first.  A value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
 // slot is one byte read and written with the enum ops — so a `&` to one links as a scalar's.
 pub fn is_scalar(t: ir::TypeT) -> boolean {
   match t {
@@ -904,10 +906,48 @@ pub fn calls_a_fnref_parameter(vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// `Parser::copy_view_into`: the statements that copy `view`, a vector another place holds, into
+// the return buffer `to`.  A result declared `vector<T>?` answers null where the view is absent
+// (`@FR-L-Null`): `OpReplaceVector` carries the absence over, which a clear and an append turned
+// into an empty vector.
+pub fn copy_view_into(e: el::El, to: ir::Node, view: ir::Node, row: integer) -> vector<ir::Node> {
+  if (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional {
+    return [el::cl(e, "OpReplaceVector", [to, view, ir::NdInt { n: row }])];
+  }
+  [el::cl(e, "OpClearVector", [to]), el::cl(e, "OpAppendVector", [to, view, ir::NdInt { n: row }])]
+}
+
+// The tail `view` copied into the return buffer `to`, typed `own` (`copy_borrow_tail_into_retbuf`).
+// `LOFT_NO_ABSENT_VIEW_COPY=1` answers an absent element as it stands, naming the list it lies in.
+pub fn view_tail(e: el::El, to: ir::Node, view: ir::Node, row: integer, own: ir::TypeT) -> ir::Node {
+  copied = el_ir::v_block(copy_view_into(e, to, view, row) + [to], own, "borrow_tail_copy_104");
+  if (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional && env_variable("LOFT_NO_ABSENT_VIEW_COPY") != null {
+    return el_ir::v_if(el::cl(e, "OpVectorIsNull", [view]), view, copied);
+  }
+  copied
+}
+
+// `Parser::views_a_parameter`: is `n` a by-value parameter the source names, or a member read
+// out of one?
+pub fn views_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  r = match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { def_nr } => if def_nr >= 0 && projection_op(el::def(e, def_nr).name) { place_root(e, el_ir::unspan(n)) } else { -1 },
+    _ => -1
+  };
+  r >= 0 && r < len(vars.vars) && vars.vars[r]!.argument && !hidden_param(e, vars, r)
+}
+
+// Is `v` a parameter the program declares as `vector<T>?`?  Its value is copied into a buffer
+// only where it is present (`OpReplaceVector`), so an absent one stays absent.
+pub fn nullable_vector_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyOptional && el_types::base(el_vars::tp(vars, v)) is TyVector
+}
+
 pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
-      NdVar { n: v } => if v != buf && !vars.vars[v].argument && (el_types::base(el_vars::tp(vars, v)) is TyVector) { ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: v }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
+      NdVar { n: v } => if v != buf && (!vars.vars[v].argument || nullable_vector_param(e, vars, v)) && (el_types::base(el_vars::tp(vars, v)) is TyVector) { ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: v }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
       // `@FR-O-Buffer` — a call answering a store of its own (a bodiless native, `list_dir`
       // under its capability's `?` too) never writes the buffer: its answer is bound to a local
       // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).
@@ -945,6 +985,8 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
         }
         n
       },
+      // (A branch of fresh literals: each arm is copied into the buffer.)
+      NdIf { cond: _ } => if el_ex_copy::literal_arms(inner) { ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, inner, buf, row) } } else { n },
       _ => n
     },
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: mid_deliver(e, vars, inner, buf, row) },
@@ -1407,6 +1449,15 @@ pub fn element_of_path(e: el::El, n: ir::Node) -> boolean {
 pub fn reads_a_capture_whole(e: el::El, code: ir::Node) -> boolean {
   e.closure_var >= 0 && match el_ir::unspan(code) {
     NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var },
+    _ => false
+  }
+}
+
+// Is `code` a field or an element, however deep, of a variable the lambda captured?  The variable is
+// the one outside (`@FR-L-CapHeap`), so a part of it is a place as it is there.
+pub fn place_in_a_capture(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => ["OpGetField", "OpGetVector", "OpVectorRef"].contains(el::def(e, def_nr).name) && len(args) > 0 && (reads_a_capture_whole(e, args[0]!) || place_in_a_capture(e, args[0]!)),
     _ => false
   }
 }
@@ -2206,7 +2257,9 @@ pub fn mints_var(n: ir::Node, v: integer, db: integer) -> boolean {
     NdSpan { inner } => mints_var(inner, v, db),
     NdReturn { inner } => mints_var(inner, v, db),
     NdBlock { block } => {
-      if block[0].name == "synthetic_tuple_return" { return false; }
+      // (A template's record is `__fmt_N`'s, which the frame releases: the arm that answers it lends it,
+      // `@FR-F-Target-Pos`, where a literal's `__ref_p2_N` hands its record over.)
+      if block[0].name == "synthetic_tuple_return" || block[0].name == "Formatted object" { return false; }
       for o in block[0].operators { if mints_var(o, v, db) { return true; } }
       false
     },
@@ -2563,7 +2616,7 @@ pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_
         }
         if base_d >= 0 && off >= 0 {
           for fa in el::def(e, base_d).attributes {
-            if !fa.hidden && field_position(e, base_d, fa.name) == off && fa.value_const {
+            if fa.value_const && !fa.hidden && field_position(e, base_d, fa.name) == off {
               if el::def(e, base_d).name.starts_with("__closure_") {
                 return "closure:{fa.name}";
               }
@@ -2733,7 +2786,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     nested = if lit > 0 { match e.p.nodes[lit] { SVecLit { items } => [for x in items if match e.p.nodes[x] { SVecLit { items: xi } => len(xi) > 0, _ => false } { x }], _ => [] } } else { [] };
     inner_pos = if len(nested) > 0 { el::pos_at(e, closing_bracket(e, match e.p.nodes[nested[0]!] { SVecLit { at } => at, _ => 0 })) } else { el::pos_at(e, 0) };
     inner_first = !declared && inm != "" && len(nested) > 0;
-    if inner_first && el_schema::wants_vector_def(e, inm) {
+    if inner_first && el_schema::wants_vector_def(e, inm, ie) {
       el_schema::make_vector_def(e, ie, inm, inner_pos, true, narrow_early: false);
     }
     if rn != "" && el::def_nr(e, "vector<{rn}>") < 0 {
@@ -2744,7 +2797,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
       }
       el_schema::make_vector_def(e, t, rn, el::pos_at(e, rat), true, narrow_early: false);
     }
-    if !inner_first && inm != "" && len(nested) > 0 && el_schema::wants_vector_def(e, inm) {
+    if !inner_first && inm != "" && len(nested) > 0 && el_schema::wants_vector_def(e, inm, ie) {
       el_schema::make_vector_def(e, ie, inm, inner_pos, true, narrow_early: false);
     }
     // A nullable vector element is stored as the vector it holds.  Where the vectors under it
@@ -2899,7 +2952,7 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
     if rn == "" && el_types::nameable_members(e, jelems) {
       rn = el_types::key_name(e, jt);
     }
-    if rn != "" && el_schema::wants_vector_def(e, rn) {
+    if rn != "" && el_schema::wants_vector_def(e, rn, jt) {
       rtd = el_types::tuple_def(e, jelems, pos);
       el_schema::make_vector_def(e, jt, rn, pos, true);
       rvd = el::def_nr(e, "vector<{rn}>");
@@ -3044,6 +3097,7 @@ pub fn elem_size(t: ir::TypeT) -> integer {
     TyText { dep: _ } => 4,
     TyBoolean => 1,
     TyCharacter => 4,
+    TyFunction { args: _ } => 4,
     TyIterator { step: _ } => 12,
     TyEnum { n: _, is_ref } => if is_ref { -2 } else { 1 },
     // A nullable struct enum is its enum's record (null the zero tag).
@@ -3134,6 +3188,9 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
 // A plain element's read at offset 0 of `get` — a narrow integer's at its declared width, with its
 // range's start (`@FR-H-Stride`).
 pub fn elem_read(e: el::El, t: ir::TypeT, get: ir::Node) -> ir::Node {
+  if el_types::base(t) is TyFunction {
+    return el_ir::v_block([el::cl(e, "OpGetInt4", [get, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(el_types::base(t)), "fn_ref_field_read");
+  }
   args: vector<ir::Node> = [get, ir::NdInt { n: 0 }];
   match t {
     TyInteger { spec } => {
@@ -3803,3 +3860,19 @@ pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer
 }
 
 // `@FR-I-For`: `check_loop_source_write` lives in `el_ex_loop`.
+
+// Does `from_t` name the boxed `__tuple<…>` record of the stack tuple `to_t`?
+pub fn unboxes_stored_tuple(e: el::El, from_t: ir::TypeT, to_t: ir::TypeT) -> boolean {
+  match el_types::base(from_t) {
+    TyReference { n: btd } => {
+      if !starts_with(el::def(e, btd).name, "__tuple<") {
+        return false;
+      }
+      match el_types::base(to_t) {
+        TyTuple { elems } => el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == btd,
+        _ => false
+      }
+    },
+    _ => false
+  }
+}

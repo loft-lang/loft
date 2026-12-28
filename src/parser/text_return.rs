@@ -292,13 +292,24 @@ impl Parser {
     /// **Every site that builds a text-returning `CallRef` must mint through here.**  The
     /// trim is computed from the same count, so a site that mints fewer has a REAL buffer
     /// trimmed away, and the callee then reads its `__closure` from the wrong offset — a
-    /// corrupt `DbRef` rather than a diagnostic.  Minting happens on BOTH passes so the
-    /// work-variable numbering does not shift across the pass boundary;
+    /// corrupt `DbRef` rather than a diagnostic.
+    ///
+    /// The count grows between the passes where a wider function stands below this body, so
+    /// only the FIRST buffer draws from the numbering the two passes share, on both of them.
+    /// The others are pass 2's own ([`crate::variables::Function::work_text_p2`]): drawn from
+    /// `__work_N`, they shifted it, and a buffer pass 1 had made this function's own `&text`
+    /// return buffer was handed on as a text.
     /// [`Self::push_fnref_text_buffers`] builds the argument blocks on pass 2.
     pub(crate) fn fnref_text_buffer_vars(&mut self, params: usize, ret: &Type) -> Vec<u16> {
-        (0..self.data.fnref_text_buffers(params, ret))
-            .map(|_| self.vars.work_text(&mut self.lexer))
-            .collect()
+        let n = self.data.fnref_text_buffers(params, ret);
+        let mut out = Vec::with_capacity(n);
+        if n > 0 {
+            out.push(self.vars.work_text(&mut self.lexer));
+        }
+        if !self.first_pass {
+            out.extend((1..n).map(|_| self.vars.work_text_p2(&mut self.lexer)));
+        }
+        out
     }
 
     /// Append one `OpCreateStack` argument block per buffer from
@@ -562,7 +573,7 @@ impl Parser {
     /// def. When testing the flag directly, set `LOFT_NO_CACHE=1` (the whole-program cache
     /// is content-keyed and ignores env flags). See
     /// `doc/claude/plans/104-tret-promotion/targeted-promotion-design.md`.
-    pub(crate) fn report_tret_promotions(&mut self) {
+    pub(crate) fn report_tret_promotions(&mut self, among: Option<&[u32]>) {
         let report = crate::env_once!(std::env::var_os("LOFT_TRET_REPORT").is_some());
         // The #568 leak fix is on by default; LOFT_NO_TRET_FIX is a debug escape hatch.
         let fix = crate::env_once!(std::env::var_os("LOFT_NO_TRET_FIX").is_none());
@@ -571,17 +582,21 @@ impl Parser {
         }
         let _own_memo = crate::use_analysis::ownership_memo_scope(&self.data);
         let mut flagged: Vec<u32> = Vec::new();
-        for d in 0..self.data.definitions() {
+        let all: Vec<u32> = match among {
+            Some(some) => some.to_vec(),
+            None => (0..self.data.definitions()).collect(),
+        };
+        for d in all {
             crate::data::checkpoint_def("parse/tret-promotion", &self.data, d);
             let def = self.data.def(d);
-            // The reader's own definitions: the program's source under `parse`, and under a
-            // session's `parse_str` (the REPL, the live-reload shadow, the test harness) the
+            // Every definition but the standard library's: a module's function leaves its text
+            // behind as the program's own does (loft#3144).  Under a session's `parse_str` (the
+            // REPL, the live-reload shadow, the test harness) the program's own have the
             // stdlib's id on a file that is not the stdlib.  Asked by FILE there, because the
             // id cannot tell the two apart, and the shadow must promote exactly what the
             // running program promoted (@PLN162 step 14).  A session's eval is never promoted.
-            let owned = def.source == crate::data::MAIN_SOURCE
-                || (def.source == crate::data::STD_SOURCE
-                    && !crate::file_access::is_stdlib_source(def.position.file.as_str()));
+            let owned = def.source != crate::data::STD_SOURCE
+                || !crate::file_access::is_stdlib_source(def.position.file.as_str());
             if def.def_type != DefType::Function || !owned || def.is_reentered_eval() {
                 continue;
             }
@@ -685,7 +700,7 @@ impl Parser {
     /// retbuf); Phase B then patches each direct caller to push the retbuf arg.  A must run
     /// before B (callers need the promoted signature).  Runs post-pass-2, pre-`scopes::check`,
     /// so the added work-text delivery/frees are woven in by the normal scope pass.
-    pub(crate) fn targeted_tret_promotion(&mut self) {
+    pub(crate) fn targeted_tret_promotion(&mut self, round: u16) -> Vec<u32> {
         // v1 SCOPE — promote only the class Phase A/B lower correctly on BOTH backends:
         // an **owned-by-value** text return (the fn-ref-call / built-local #568 tail) on a
         // def that is CALLED directly.  Defer, with a loud log, the classes that need more
@@ -712,6 +727,8 @@ impl Parser {
             .filter(|&d| {
                 crate::use_analysis::text_return_orphan_risk(&self.data, d).is_some()
                     && !addr_taken.contains(&d)
+                    // Only a body that is a block of statements can take the buffer.
+                    && matches!(&self.data.def(d).code, Value::Block(b) if !b.operators.is_empty())
             })
             .collect();
         let deferred = self.force_tret.len() - promote.len();
@@ -726,9 +743,22 @@ impl Parser {
         // callers of exactly the defs whose signature actually changed.
         self.force_tret = promote.iter().copied().collect();
         for &d in &promote {
+            let before = self.data.def(d).attributes.len();
+            let borrows = self.data.def(d).returned.depend();
             self.promote_text_return_def(d);
+            if self.data.def(d).attributes.len() > before {
+                let late = crate::data::LateText {
+                    round,
+                    attr: before as u16,
+                    borrows,
+                };
+                self.data.late_text.insert(d, late);
+            }
         }
-        self.patch_tret_callers();
+        // A function of another file that got its buffer in this round gets it back here, so its
+        // callers take it where the whole build's do.
+        self.force_tret.extend(self.data.give_late_text(round));
+        self.patch_tret_callers()
     }
 
     /// @PLN104 targeted promotion — Phase B (CALLER): for every def whose code calls a
@@ -736,10 +766,12 @@ impl Parser {
     /// `add_defaults` against the now-promoted signature (its `RefVar(Text)` arm builds the
     /// caller-side work-text buffer — mod.rs).  No re-parse: the pass-2 call carries exactly
     /// the declared args (probed), so `add_defaults` appends precisely the one retbuf.
-    fn patch_tret_callers(&mut self) {
+    /// Answers the callers it patched.
+    fn patch_tret_callers(&mut self) -> Vec<u32> {
         let force = self.force_tret.clone();
+        let mut callers = Vec::new();
         if force.is_empty() {
-            return;
+            return callers;
         }
         for c in 0..self.data.definitions.len() as u32 {
             let calls_promoted = {
@@ -755,6 +787,15 @@ impl Parser {
             };
             if !calls_promoted {
                 continue;
+            }
+            callers.push(c);
+            if self.data.is_generic_template(c) {
+                let def = self.data.def(c);
+                let before = (def.code().clone(), def.variables().clone());
+                self.data
+                    .templates_before_late_text
+                    .entry(c)
+                    .or_insert(before);
             }
             let saved_ctx = self.context;
             std::mem::swap(
@@ -795,6 +836,7 @@ impl Parser {
             );
             self.context = saved_ctx;
         }
+        callers
     }
 
     /// Recurse `node`, appending the retbuf arg to every `Call(d, …)` with `d ∈ force`.

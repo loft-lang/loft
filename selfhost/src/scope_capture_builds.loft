@@ -7,6 +7,7 @@
 // (`CaptureBuilds`, `capture_build_backings`) the free emitter reads about each capture.
 
 use ir;
+use type_hooks;
 use own;
 use scope_fn;
 use scope_scan;
@@ -15,9 +16,9 @@ use scope_closure_keep;
 use scope_capture_adoption;
 use scope_branch_shared;
 use scope_handles;
-use opt_vr_leaves;
 use ir_pass_tree;
 use scope_arm_binds;
+use scope_inline_returns;
 
 // The `__ref_N` an inline record literal
 // built and answers, -1 for none.
@@ -65,7 +66,7 @@ fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) ->
 fn tail_op(ops: vector<ir::Node>) -> ir::Node? {
   k = len(ops) - 1;
   while k >= 0 {
-    if !(scope_fn::unspan(ops[k]!) is NdLine) {
+    if !(scope_fn::is_line(ops[k]!)) {
       return ops[k]!;
     }
     k -= 1;
@@ -331,22 +332,35 @@ pub fn capture_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer)
 }
 
 // `@FR-L-CapOwn` (loft#2886): the definitions frame `f`
-// answers for, its own and the template it is an instance of.
+// answers for: its own, the template it is an instance of, and the function an arm of a `parallel`
+// block was taken from (`scope_arm_bodies`).
 // (`Data::fn_def_nr`: a body's variables carry the name as written, its definition `n_<name>`;
 // a lambda's is a made definition, which the by-name lookup passes over.)
 fn frame_ids(b: ir::Bundle, f: ir::Function) -> vector<integer> {
+  d = frame_def(b, f);
+  ids: vector<integer> = [];
+  // (A definition is made after the one it is an instance of.)
+  #decreases d + 1
+  while d >= 0 {
+    ids += [d];
+    d = b.data.definitions[d]!.instance_of;
+  }
+  ids
+}
+
+// The definition whose name the variable table `f` carries, -1 for none.
+pub fn frame_def(b: ir::Bundle, f: ir::Function) -> integer {
   d = scope_fn::def_nr(b, "n_{f.name}");
-  if d < 0 {
-    for df in b.data.definitions {
-      if d < 0 && df.made && df.name == "n_{f.name}" {
-        d = df#index;
-      }
+  if d >= 0 {
+    return d;
+  }
+  for df in b.data.definitions {
+    // (A table a pass made carries its definition's whole name.)
+    if (df.made && df.name == "n_{f.name}") || df.name == f.name {
+      return df#index;
     }
   }
-  if d < 0 {
-    return [];
-  }
-  [d, b.data.definitions[d]!.instance_of]
+  -1
 }
 
 // `@FR-L-CapOwn` (loft#2886): the attribute of
@@ -499,25 +513,18 @@ fn captured_only_by_borrowers(b: ir::Bundle, f: ir::Function, builds: CaptureBui
   any
 }
 
-// Does a closure record the declared return
-// names (`CalleeFrame`) hold the store of local `witness`, through a capture its cascade follows?
-pub fn escaping_record_holds(b: ir::Bundle, f: ir::Function, d_nr: integer, witness: integer) -> boolean {
+// Does a closure record that leaves the frame hold the store of local `witness`, through a
+// capture its cascade follows?
+pub fn escaping_record_holds(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, witness: integer) -> boolean {
   if !scope_fn::is_captured(f, witness) {
     return false;
   }
   nm = scope_fn::name(f, witness);
-  for raw in scope_fn::depend(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) {
-    if raw == scope_fn::NONE || (raw / 32768) % 2 != 1 {
-      continue;
-    }
-    w = raw - 32768;
-    if w >= scope_fn::count(f) {
-      continue;
-    }
+  for w in 0..scope_fn::count(f) {
     match scope_fn::tp(f, w) {
       TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
         a = capture_slot(b, f, record, nm);
-        if a >= 0 && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
+        if a >= 0 && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) && scope_capture_adoption::record_store_leaves_frame(s, b, f, w) {
           return true;
         }
       },
@@ -587,20 +594,22 @@ pub fn backs_an_adopted_capture(b: ir::Bundle, f: ir::Function, builds: CaptureB
     if c == v || !scope_fn::is_captured(f, c) || scope_fn::base(scope_fn::tp(f, c)) is TyFunction {
       continue;
     }
+    // Asked first, as it reads two short lists: is `v` a backing of `c` at all?
+    bk = scope_scan::get(builds.backing, c);
+    backs = if bk >= 0 {
+      bk == v || (env_variable("LOFT_NO_EVERY_BUILD_BACKING") == null && scope_fn::has(scope_scan::list_of(builds.backings_at_builds, c), v))
+    } else {
+      scope_fn::has(backing_chain(f, c), v) && len(capture_join_candidates(f, c)) == 0 && !has_list(builds.join_arms_at_build, c)
+    };
+    if !backs {
+      continue;
+    }
     // loft#3079 — a record built outside every loop is built once: it holds the backing of that
     // build whatever a loop does with the capture.
     if scope_fn::has(builds.rebound_in_loop, c) && !built_once_over(b, f, builds, c, v) {
       continue;
     }
-    if !capture_is_adopted(b, f, builds, c) || only_borrowed(b, f, builds, c, v) {
-      continue;
-    }
-    bk = scope_scan::get(builds.backing, c);
-    if bk >= 0 {
-      if bk == v || (env_variable("LOFT_NO_EVERY_BUILD_BACKING") == null && scope_fn::has(scope_scan::list_of(builds.backings_at_builds, c), v)) {
-        return true;
-      }
-    } else if scope_fn::has(backing_chain(f, c), v) && len(capture_join_candidates(f, c)) == 0 && !has_list(builds.join_arms_at_build, c) {
+    if capture_is_adopted(b, f, builds, c) && !only_borrowed(b, f, builds, c, v) {
       return true;
     }
   }
@@ -991,7 +1000,19 @@ pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   }
   if !rebound {
     c = join_capture_witness(b, f, builds, v);
-    if c < 0 || !adoption_build_is_conditional(f, builds, c) {
+    if c >= 0 && !name_ended(s, c) && !adoption_build_is_conditional(f, builds, c) {
+      c = -1;
+    }
+    if c < 0 {
+      // The buffer of a literal the capture took: a local that is still there answers for it, and
+      // one whose block has ended cannot (loft#3239).
+      for p in scope_scan::list_of(builds.buffer_adopted, v) {
+        if c < 0 && name_ended(s, p % 65536) && captured_adopter_released(b, f, builds, p % 65536) {
+          c = p % 65536;
+        }
+      }
+    }
+    if c < 0 {
       return slots;
     }
   }
@@ -1013,6 +1034,12 @@ pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
     }
   }
   slots
+}
+
+// Has the block of local `c` ended at this exit?  It names nothing any more (loft#3198).
+fn name_ended(s: scope_scan::Scopes, c: integer) -> boolean {
+  at = scope_scan::get(s.var_scope, c);
+  at >= 0 && at != s.scope && !scope_fn::has(s.stack, at)
 }
 
 // Release `v`, one arm of a join, unless a record of `slots` (`join_capture_slots`) was built and
@@ -1135,6 +1162,15 @@ pub fn record_lets_go(s: scope_scan::Scopes, record: integer, off: integer) -> i
   present = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: record }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: record }] } };
   detach = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: record }, ir::NdInt { n: off }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] };
   ir::NdIf { cond: present, t: detach, f: ir::NdNull }
+}
+
+// The locals whose stores the capture `c` may have handed to a record: `c` itself, the backing of
+// each of its builds and each arm of a choice it was bound to.
+pub fn capture_stores(builds: CaptureBuilds, c: integer) -> vector<integer> {
+  out: vector<integer> = [c, scope_scan::get(builds.backing, c)];
+  out += scope_scan::list_of(builds.backings_at_builds, c);
+  out += scope_scan::list_of(builds.join_arms_at_build, c);
+  out
 }
 
 // The byte position of the slot the closure record in
@@ -1478,7 +1514,7 @@ fn exit_hand_capture(b: ir::Bundle, f: ir::Function, out: CaptureBuilds, w: inte
     return heap;
   }
   // (A store that owns a droppable keeps the frame's release: its scope-end hook runs there.)
-  if scope_fn::is_argument(f, c) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || (!by_pass && scope_fn::has(out.rebound_in_loop, c)) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
+  if scope_fn::is_argument(f, c) || type_hooks::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || (!by_pass && scope_fn::has(out.rebound_in_loop, c)) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
     return -1;
   }
   for bu in out.buffer_adopted {
@@ -1652,8 +1688,12 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   root_now = -1;
   if viewed {
     holder = store_holder(w.latest, roots[0]!);
-    scope_scan::put(w.latest, v, holder);
-    hr = scope_scan::get(w.root_of, holder);
+    // (A root that is itself a view releases nothing: the store is released by the local at the end
+    // of what it views, `m = many(7)[0]!; w = m.i.xs`, `@FR-H-FreeTwice`.)
+    behind = backing_chain(f, holder);
+    scope_scan::put(w.latest, v, if len(behind) > 0 { behind[-1]! } else { holder });
+    of_root = scope_scan::get(w.root_of, roots[0]!);
+    hr = if of_root >= 0 { of_root } else { scope_scan::get(w.root_of, holder) };
     hg = scope_scan::get(w.generation, holder);
     root_now = if hr >= 0 { hr } else { holder * 4294967296 + (if hg < 0 { 0 } else { hg }) };
   } else if cb >= 0 {
@@ -1707,7 +1747,10 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
     if scope_arm_binds::is_value_branch(rhs) {
       scope_scan::set_add(out.branch_bound, v);
     }
-    arms = join_arm_stores(b, rhs, f);
+    // A copy of a place read out of a choice (`c = b.t?.v`) is no arm of it.
+    if !(scope_scan::get(w.materialised, v) >= 0 && scope_fn::is_call(rhs)) {
+      arms = join_arm_stores(b, rhs, f);
+    }
   }
   if len(arms) == 0 {
     list_remove(w.join_arms, v);
@@ -1726,8 +1769,12 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
       }
     }
   }
-  bufs: vector<integer> = [];
-  adopted_work_refs(b, rhs, f, scope_fn::def_nr(b, "OpDatabase"), bufs);
+  minted: vector<integer> = [];
+  adopted_work_refs(b, rhs, f, scope_fn::def_nr(b, "OpDatabase"), minted);
+  // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the local is
+  // that store's one name (loft#3239).
+  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  bufs = [for m in minted if !scope_fn::has(moved, m) { m }];
   if len(bufs) == 0 {
     list_remove(w.minted, v);
   } else {
@@ -1874,7 +1921,14 @@ fn join_arm_stores(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> vector<inte
       out += [a];
     }
   }
-  out
+  // A `??` whose value the bind took whole (`@FR-H-Move`) is no join: its temps were reset behind
+  // the bind, and the destination owns whichever store ran (loft#3239).
+  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  for a in out {
+    if !scope_fn::has(moved, a) { return out; }
+  }
+  none: vector<integer> = [];
+  none
 }
 
 fn join_owner_walk(n: ir::Node, f: ir::Function, out: vector<integer>) {
@@ -2108,14 +2162,14 @@ fn set_capture(n: ir::Node, set_dbref: integer, fn_closure: integer) -> integer 
 
 // Collects into `out` the captures whose closure build sits inside a branch arm of `node`.
 fn captures_built_conditionally(node: ir::Node, set_dbref: integer, fn_closure: integer, branched: boolean, out: vector<integer>) {
-  u = scope_fn::unspan(node);
+  match node { NdSpan { inner } => { captures_built_conditionally(inner, set_dbref, fn_closure, branched, out); return; }, _ => {} }
   if branched {
-    c = set_capture(u, set_dbref, fn_closure);
+    c = set_capture(node, set_dbref, fn_closure);
     if c >= 0 {
       scope_scan::set_add(out, c);
     }
   }
-  match u {
+  match node {
     NdIf { cond, t, f } => {
       captures_built_conditionally(cond, set_dbref, fn_closure, branched, out);
       captures_built_conditionally(t, set_dbref, fn_closure, true, out);
@@ -2136,9 +2190,23 @@ fn captures_built_conditionally(node: ir::Node, set_dbref: integer, fn_closure: 
       }
     },
     _ => {
-      lp = u is NdLoop;
-      for ch in scope_fn::children(u) {
-        captures_built_conditionally(ch, set_dbref, fn_closure, branched || lp, out);
+      lp = node is NdLoop;
+      match node {
+        NdCall { args: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, branched || lp, out); },
+        NdCallRef { args: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, branched || lp, out); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { captures_built_conditionally(kid, set_dbref, fn_closure, branched || lp, out); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { captures_built_conditionally(kid, set_dbref, fn_closure, branched || lp, out); },
+        NdInsert { items: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, branched || lp, out); },
+        NdTuple { items: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, branched || lp, out); },
+        NdParallel { arms: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, branched || lp, out); },
+        NdSet { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, branched || lp, out); },
+        NdReturn { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, branched || lp, out); },
+        NdDrop { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, branched || lp, out); },
+        NdYield { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, branched || lp, out); },
+        NdTuplePut { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, branched || lp, out); },
+        NdIf { cond: when, t: yes, f: no } => { captures_built_conditionally(when, set_dbref, fn_closure, branched || lp, out); captures_built_conditionally(yes, set_dbref, fn_closure, branched || lp, out); captures_built_conditionally(no, set_dbref, fn_closure, branched || lp, out); },
+        NdIter { create: made, next: walked, init: start } => { captures_built_conditionally(made, set_dbref, fn_closure, branched || lp, out); captures_built_conditionally(walked, set_dbref, fn_closure, branched || lp, out); captures_built_conditionally(start, set_dbref, fn_closure, branched || lp, out); },
+        _ => {}
       }
     }
   }
@@ -2161,13 +2229,13 @@ fn subtree_has_return(n: ir::Node) -> boolean {
 
 // Collects into `out` the captures whose closure build sits inside a loop of `node`.
 fn captures_built_in_a_loop(node: ir::Node, set_dbref: integer, fn_closure: integer, in_loop: boolean, out: CaptureBuilds) {
-  u = scope_fn::unspan(node);
-  inner = in_loop || u is NdLoop;
+  match node { NdSpan { inner } => { captures_built_in_a_loop(inner, set_dbref, fn_closure, in_loop, out); return; }, _ => {} }
+  inner = in_loop || node is NdLoop;
   if in_loop {
-    c = set_capture(u, set_dbref, fn_closure);
+    c = set_capture(node, set_dbref, fn_closure);
     if c >= 0 {
       scope_scan::set_add(out.rebuilt_in_loop, c);
-      record = match u {
+      record = match node {
         NdCall { args } => var_of(args[0]),
         _ => -1
       };
@@ -2176,8 +2244,22 @@ fn captures_built_in_a_loop(node: ir::Node, set_dbref: integer, fn_closure: inte
       }
     }
   }
-  for ch in scope_fn::children(u) {
-    captures_built_in_a_loop(ch, set_dbref, fn_closure, inner, out);
+  match node {
+    NdCall { args: kids } => for kid in kids { captures_built_in_a_loop(kid, set_dbref, fn_closure, inner, out); },
+    NdCallRef { args: kids } => for kid in kids { captures_built_in_a_loop(kid, set_dbref, fn_closure, inner, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { captures_built_in_a_loop(kid, set_dbref, fn_closure, inner, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { captures_built_in_a_loop(kid, set_dbref, fn_closure, inner, out); },
+    NdInsert { items: kids } => for kid in kids { captures_built_in_a_loop(kid, set_dbref, fn_closure, inner, out); },
+    NdTuple { items: kids } => for kid in kids { captures_built_in_a_loop(kid, set_dbref, fn_closure, inner, out); },
+    NdParallel { arms: kids } => for kid in kids { captures_built_in_a_loop(kid, set_dbref, fn_closure, inner, out); },
+    NdSet { inner: sub } => { captures_built_in_a_loop(sub, set_dbref, fn_closure, inner, out); },
+    NdReturn { inner: sub } => { captures_built_in_a_loop(sub, set_dbref, fn_closure, inner, out); },
+    NdDrop { inner: sub } => { captures_built_in_a_loop(sub, set_dbref, fn_closure, inner, out); },
+    NdYield { inner: sub } => { captures_built_in_a_loop(sub, set_dbref, fn_closure, inner, out); },
+    NdTuplePut { inner: sub } => { captures_built_in_a_loop(sub, set_dbref, fn_closure, inner, out); },
+    NdIf { cond: when, t: yes, f: no } => { captures_built_in_a_loop(when, set_dbref, fn_closure, inner, out); captures_built_in_a_loop(yes, set_dbref, fn_closure, inner, out); captures_built_in_a_loop(no, set_dbref, fn_closure, inner, out); },
+    NdIter { create: made, next: walked, init: start } => { captures_built_in_a_loop(made, set_dbref, fn_closure, inner, out); captures_built_in_a_loop(walked, set_dbref, fn_closure, inner, out); captures_built_in_a_loop(start, set_dbref, fn_closure, inner, out); },
+    _ => {}
   }
 }
 
@@ -2209,16 +2291,30 @@ struct ReboundWalk {
 // assigned in that loop after a build of it, or built in a branch while the loop assigns it
 // (loft#2352).
 pub fn captures_rebound_in_a_loop(node: ir::Node, set_dbref: integer, fn_closure: integer, out: vector<integer>) {
-  u = scope_fn::unspan(node);
-  if u is NdLoop {
-    if !has_set_dbref(u, set_dbref) {
+  match node { NdSpan { inner } => { captures_rebound_in_a_loop(inner, set_dbref, fn_closure, out); return; }, _ => {} }
+  if node is NdLoop {
+    if !has_set_dbref(node, set_dbref) {
       return;
     }
     rw = ReboundWalk { at: 0, first_build: [], sets_v: [], sets_at: [] };
-    rebound_walk(u, set_dbref, fn_closure, rw);
+    rebound_walk(node, set_dbref, fn_closure, rw);
     branched: vector<integer> = [];
-    for ch in scope_fn::children(u) {
-      captures_built_conditionally(ch, set_dbref, fn_closure, false, branched);
+    match node {
+      NdCall { args: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, false, branched); },
+      NdCallRef { args: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, false, branched); },
+      NdBlock { block: blk } => for kid in blk[0]!.operators { captures_built_conditionally(kid, set_dbref, fn_closure, false, branched); },
+      NdLoop { block: blk } => for kid in blk[0]!.operators { captures_built_conditionally(kid, set_dbref, fn_closure, false, branched); },
+      NdInsert { items: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, false, branched); },
+      NdTuple { items: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, false, branched); },
+      NdParallel { arms: kids } => for kid in kids { captures_built_conditionally(kid, set_dbref, fn_closure, false, branched); },
+      NdSet { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, false, branched); },
+      NdReturn { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, false, branched); },
+      NdDrop { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, false, branched); },
+      NdYield { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, false, branched); },
+      NdTuplePut { inner: sub } => { captures_built_conditionally(sub, set_dbref, fn_closure, false, branched); },
+      NdIf { cond: when, t: yes, f: no } => { captures_built_conditionally(when, set_dbref, fn_closure, false, branched); captures_built_conditionally(yes, set_dbref, fn_closure, false, branched); captures_built_conditionally(no, set_dbref, fn_closure, false, branched); },
+      NdIter { create: made, next: walked, init: start } => { captures_built_conditionally(made, set_dbref, fn_closure, false, branched); captures_built_conditionally(walked, set_dbref, fn_closure, false, branched); captures_built_conditionally(start, set_dbref, fn_closure, false, branched); },
+      _ => {}
     }
     for k in 0..len(rw.sets_v) {
       v = rw.sets_v[k]!;
@@ -2229,8 +2325,22 @@ pub fn captures_rebound_in_a_loop(node: ir::Node, set_dbref: integer, fn_closure
       }
     }
   }
-  for ch in scope_fn::children(u) {
-    captures_rebound_in_a_loop(ch, set_dbref, fn_closure, out);
+  match node {
+    NdCall { args: kids } => for kid in kids { captures_rebound_in_a_loop(kid, set_dbref, fn_closure, out); },
+    NdCallRef { args: kids } => for kid in kids { captures_rebound_in_a_loop(kid, set_dbref, fn_closure, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { captures_rebound_in_a_loop(kid, set_dbref, fn_closure, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { captures_rebound_in_a_loop(kid, set_dbref, fn_closure, out); },
+    NdInsert { items: kids } => for kid in kids { captures_rebound_in_a_loop(kid, set_dbref, fn_closure, out); },
+    NdTuple { items: kids } => for kid in kids { captures_rebound_in_a_loop(kid, set_dbref, fn_closure, out); },
+    NdParallel { arms: kids } => for kid in kids { captures_rebound_in_a_loop(kid, set_dbref, fn_closure, out); },
+    NdSet { inner: sub } => { captures_rebound_in_a_loop(sub, set_dbref, fn_closure, out); },
+    NdReturn { inner: sub } => { captures_rebound_in_a_loop(sub, set_dbref, fn_closure, out); },
+    NdDrop { inner: sub } => { captures_rebound_in_a_loop(sub, set_dbref, fn_closure, out); },
+    NdYield { inner: sub } => { captures_rebound_in_a_loop(sub, set_dbref, fn_closure, out); },
+    NdTuplePut { inner: sub } => { captures_rebound_in_a_loop(sub, set_dbref, fn_closure, out); },
+    NdIf { cond: when, t: yes, f: no } => { captures_rebound_in_a_loop(when, set_dbref, fn_closure, out); captures_rebound_in_a_loop(yes, set_dbref, fn_closure, out); captures_rebound_in_a_loop(no, set_dbref, fn_closure, out); },
+    NdIter { create: made, next: walked, init: start } => { captures_rebound_in_a_loop(made, set_dbref, fn_closure, out); captures_rebound_in_a_loop(walked, set_dbref, fn_closure, out); captures_rebound_in_a_loop(start, set_dbref, fn_closure, out); },
+    _ => {}
   }
 }
 

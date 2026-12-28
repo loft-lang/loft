@@ -343,7 +343,7 @@ fn computed(b: ir::Bundle, v: ir::Node, out: vector<ir::Node>) {
     NdCall { args } => {
       not_lit = false;
       for a in args {
-        if !(scope_fn::unspan(a) is NdInt) {
+        if !(scope_fn::is_int(a)) {
           not_lit = true;
         }
       }
@@ -520,7 +520,7 @@ fn replace_in_set(s: ir::Node, e: ir::Node, t: integer, c: Count) -> ir::Node {
 fn absent_read(b: ir::Bundle, v: ir::Node) -> ir::Node {
   match scope_fn::unspan(v) {
     NdIf { cond, t: then_arm, f: else_arm } => {
-      if !empty_arm(else_arm) || !(scope_fn::unspan(then_arm) is NdBlock) {
+      if !empty_arm(else_arm) || !(scope_fn::is_block(then_arm)) {
         return ir::NdNull;
       }
       match scope_fn::unspan(cond) {
@@ -612,7 +612,7 @@ fn bind_get_or_insert(b: ir::Bundle, ops: vector<ir::Node>) -> Rewritten {
     arm = match scope_fn::unspan(ops[at]!) { NdIf { t } => t, _ => ir::NdNull };
     // The assigned variable itself is bound before the `if`, so it must not be read or written
     // by the condition or the arm.
-    if !(scope_fn::unspan(arm) is NdBlock) || names_var(arm, bv) || names_var(ops[at]!, bv) {
+    if !(scope_fn::is_block(arm)) || names_var(arm, bv) || names_var(ops[at]!, bv) {
       out += [ops[at]!];
       at += 1;
       continue;
@@ -728,7 +728,7 @@ fn step(b: ir::Bundle, s: ir::Node) -> Step {
           is_set = true;
         }
       }
-      if is_set && len(args) > 1 && (scope_fn::unspan(args[1]!) is NdInt) {
+      if is_set && len(args) > 1 && (scope_fn::is_int(args[1]!)) {
         rest = args[1..len(args)];
         all = true;
         for a in rest {
@@ -801,8 +801,23 @@ fn var_nodes(n: ir::Node, out: vector<integer>) {
     NdVar { n: l } => { out += [l]; },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    var_nodes(k, out);
+  match n {
+    NdSpan { inner } => var_nodes(inner, out),
+    NdSet { inner } => var_nodes(inner, out),
+    NdReturn { inner } => var_nodes(inner, out),
+    NdDrop { inner } => var_nodes(inner, out),
+    NdYield { inner } => var_nodes(inner, out),
+    NdTuplePut { inner } => var_nodes(inner, out),
+    NdIf { cond, t, f: e } => { var_nodes(cond, out); var_nodes(t, out); var_nodes(e, out); },
+    NdIter { create, next, init } => { var_nodes(create, out); var_nodes(next, out); var_nodes(init, out); },
+    NdCall { args } => { for ch in args { var_nodes(ch, out); } },
+    NdCallRef { args } => { for ch in args { var_nodes(ch, out); } },
+    NdInsert { items } => { for ch in items { var_nodes(ch, out); } },
+    NdTuple { items } => { for ch in items { var_nodes(ch, out); } },
+    NdParallel { arms } => { for ch in arms { var_nodes(ch, out); } },
+    NdBlock { block } => { for ch in block[0]!.operators { var_nodes(ch, out); } },
+    NdLoop { block } => { for ch in block[0]!.operators { var_nodes(ch, out); } },
+    _ => {}
   }
 }
 
@@ -811,8 +826,23 @@ fn set_targets(n: ir::Node, out: vector<integer>) {
     NdSet { var } => { out += [var]; },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    set_targets(k, out);
+  match n {
+    NdSpan { inner } => set_targets(inner, out),
+    NdSet { inner } => set_targets(inner, out),
+    NdReturn { inner } => set_targets(inner, out),
+    NdDrop { inner } => set_targets(inner, out),
+    NdYield { inner } => set_targets(inner, out),
+    NdTuplePut { inner } => set_targets(inner, out),
+    NdIf { cond, t, f: e } => { set_targets(cond, out); set_targets(t, out); set_targets(e, out); },
+    NdIter { create, next, init } => { set_targets(create, out); set_targets(next, out); set_targets(init, out); },
+    NdCall { args } => { for ch in args { set_targets(ch, out); } },
+    NdCallRef { args } => { for ch in args { set_targets(ch, out); } },
+    NdInsert { items } => { for ch in items { set_targets(ch, out); } },
+    NdTuple { items } => { for ch in items { set_targets(ch, out); } },
+    NdParallel { arms } => { for ch in arms { set_targets(ch, out); } },
+    NdBlock { block } => { for ch in block[0]!.operators { set_targets(ch, out); } },
+    NdLoop { block } => { for ch in block[0]!.operators { set_targets(ch, out); } },
+    _ => {}
   }
 }
 
@@ -918,7 +948,7 @@ fn bind_sequences(b: ir::Bundle, f: ir::Function, scope: integer, ops_in: vector
       },
       _ => {}
     }
-    if !minted_here {
+    if !minted_here && len(fresh_v) > 0 {
       sets: vector<integer> = [];
       set_targets(ops[i]!, sets);
       nv: vector<integer> = [];
@@ -1017,7 +1047,7 @@ struct Proved {
 fn elem_read(b: ir::Bundle, v: ir::Node, subject: integer) -> Proved? {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => {
-      if len(args) != 3 || !(args[1]! is NdInt) || ir_pass_tree::def_name(b, def_nr) != "OpGetVector" || (ir_pass_tree::var_of(args[0]!) ?? -1) != subject || !(scope_fn::unspan(args[0]!) is NdVar) {
+      if len(args) != 3 || !(args[1]! is NdInt) || ir_pass_tree::def_name(b, def_nr) != "OpGetVector" || (ir_pass_tree::var_of(args[0]!) ?? -1) != subject || !(scope_fn::is_var(args[0]!)) {
         return null;
       }
       index_of(b, args[2]!)
@@ -1045,7 +1075,7 @@ fn index_of(b: ir::Bundle, idx: ir::Node) -> Proved? {
 // Is `v` `len(subject)`?
 fn is_len(b: ir::Bundle, v: ir::Node, subject: integer) -> boolean {
   match scope_fn::unspan(v) {
-    NdCall { def_nr, args } => ir_pass_tree::def_name(b, def_nr) == "OpLengthVector" && len(args) == 1 && (scope_fn::unspan(args[0]!) is NdVar) && (ir_pass_tree::var_of(args[0]!) ?? -1) == subject,
+    NdCall { def_nr, args } => ir_pass_tree::def_name(b, def_nr) == "OpLengthVector" && len(args) == 1 && (scope_fn::is_var(args[0]!)) && (ir_pass_tree::var_of(args[0]!) ?? -1) == subject,
     _ => false,
   }
 }
@@ -1238,7 +1268,7 @@ fn bind_match_reads(b: ir::Bundle, f: ir::Function, block: ir::Block) -> Rewritt
       if first < 0 {
         first = o#index;
       }
-      if scope_fn::unspan(o) is NdIf {
+      if scope_fn::is_if(o) {
         last = o#index;
       }
     }
@@ -1374,8 +1404,23 @@ fn precheck(b: ir::Bundle, n: ir::Node, p: Pre) {
       _ => {}
     }
   }
-  for k in scope_fn::children(n) {
-    precheck(b, k, p);
+  match n {
+    NdSpan { inner: sub } => { precheck(b, sub, p); },
+    NdCall { args: kids } => for kid in kids { precheck(b, kid, p); },
+    NdCallRef { args: kids } => for kid in kids { precheck(b, kid, p); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { precheck(b, kid, p); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { precheck(b, kid, p); },
+    NdInsert { items: kids } => for kid in kids { precheck(b, kid, p); },
+    NdTuple { items: kids } => for kid in kids { precheck(b, kid, p); },
+    NdParallel { arms: kids } => for kid in kids { precheck(b, kid, p); },
+    NdSet { inner: sub } => { precheck(b, sub, p); },
+    NdReturn { inner: sub } => { precheck(b, sub, p); },
+    NdDrop { inner: sub } => { precheck(b, sub, p); },
+    NdYield { inner: sub } => { precheck(b, sub, p); },
+    NdTuplePut { inner: sub } => { precheck(b, sub, p); },
+    NdIf { cond: when, t: yes, f: no } => { precheck(b, when, p); precheck(b, yes, p); precheck(b, no, p); },
+    NdIter { create: made, next: walked, init: start } => { precheck(b, made, p); precheck(b, walked, p); precheck(b, start, p); },
+    _ => {}
   }
 }
 

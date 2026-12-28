@@ -2508,11 +2508,14 @@ fn the_c_store_allocator_places_every_record_where_store_does() {
         }
         pos += words;
     }
-    let mut c = String::from(
+    let mut c = String::from(include_str!("../src/c/loft_os.h"));
+    c.push_str(
         "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
     );
     c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cc.h"));
     c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_text.h"));
     c.push_str(include_str!("../src/c/loft_store.h"));
     c.push_str(
         r#"
@@ -2617,11 +2620,14 @@ fn a_store_grows_by_the_same_step_on_both_runtimes() {
         // The request fits and the step does not.
         (200_000_000, 200_000_001, narrow, None),
     ];
-    let mut c = String::from(
+    let mut c = String::from(include_str!("../src/c/loft_os.h"));
+    c.push_str(
         "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
     );
     c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cc.h"));
     c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_text.h"));
     c.push_str(include_str!("../src/c/loft_store.h"));
     c.push_str("int main(void) {\n");
     let mut want = String::new();
@@ -2656,7 +2662,11 @@ fn a_store_grows_by_the_same_step_on_both_runtimes() {
     let out = loft::platform::process::harness_command(&exe)
         .output()
         .expect("run the growth program");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), want);
+    // `printf` ends a line as the system's text files do.
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        want
+    );
 }
 
 /// A seeded LCG, the same sequence on every run and every machine.  Only the mapped-store
@@ -2758,12 +2768,15 @@ fn a_store_bound_to_a_file_holds_the_same_bytes_on_both_runtimes() {
     for f in [&rust_file, &c_file] {
         let _ = fa::remove_file(f);
     }
-    let mut c = String::from(
+    let mut c = String::from(include_str!("../src/c/loft_os.h"));
+    c.push_str(
         "#if !defined(_WIN32)\n#define _POSIX_C_SOURCE 200809L\n#define LOFT_POSIX_HOST 1\n#endif\n\
          #include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
     );
     c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cc.h"));
     c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_text.h"));
     c.push_str(include_str!("../src/c/loft_store.h"));
     c.push_str("#if defined(_WIN32)\n#include <windows.h>\n#endif\n");
     c.push_str(include_str!("../src/c/loft_mapped.h"));
@@ -3836,11 +3849,14 @@ fn a_growth_past_the_word_count_stops_the_c() {
         eprintln!("skipped: no cc on PATH");
         return;
     }
-    let mut c = String::from(
+    let mut c = String::from(include_str!("../src/c/loft_os.h"));
+    c.push_str(
         "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
     );
     c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cc.h"));
     c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_text.h"));
     c.push_str(include_str!("../src/c/loft_store.h"));
     c.push_str(
         "\nint main(void) {\n    loft_cx *cx = &loft_main_cx;\n    loft_store_t s;\n    memset(&s, 0, sizeof s);\n    \
@@ -5536,8 +5552,8 @@ fn the_c_parses_text_as_the_interpreter_does() {
     let (want, got) = (split(&want), split(&got));
     assert_eq!(want.len(), inputs.len(), "the interpreter ran every check");
     for pinned in [
-        r#"{a:7,b:0,c:"",d:false,e:null,f:0,g:-128,h:0,i:-32768,j:0,k:0,l:5,m:Red,n:{p:0,q:"dq"},o:[],r:[{p:1,q:"dq"},{p:0,q:"dq"},{p:0,q:"k"}],s:Square {side:3},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null} [] []"#,
-        r#"{a:0,b:0,c:"",d:false,e:'A',f:0,g:-128,h:0,i:-32768,j:0,k:0,l:5,m:Green,n:{p:0,q:"dq"},o:[],r:[],s:Dot {},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null} ["line 1:40 path:b","line 1:50 path:d"] [line 1:40 path:b|line 1:50 path:d]"#,
+        r#"{a:7,b:0,c:"",d:false,e:null,f:0,g:0,h:0,i:0,j:0,k:0,l:5,m:Red,n:{p:0,q:"dq"},o:[],r:[{p:1,q:"dq"},{p:0,q:"dq"},{p:0,q:"k"}],s:Square {side:3},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null} [] []"#,
+        r#"{a:0,b:0,c:"",d:false,e:'A',f:0,g:0,h:0,i:0,j:0,k:0,l:5,m:Green,n:{p:0,q:"dq"},o:[],r:[],s:Dot {},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null} ["line 1:40 path:b","line 1:50 path:d"] [line 1:40 path:b|line 1:50 path:d]"#,
     ] {
         assert!(
             want.iter().any(|w| w.lines().next() == Some(pinned)),
@@ -8240,8 +8256,8 @@ fn a_released_path_stays_bounded_where_it_used_to_leak() {
 /// It went on in the stack it had.  A limit of one process lets the program start and no thread after it.
 /// 400 levels fit the first stack; 40 000 do not fit any one.
 ///
-/// Expected, fixed in advance: 400 levels read, on C and on the interpreter; 40 000 answer the
-/// type's defaults, as any text that cannot be read, with an error saying why; 3 000 levels rendered on C end with the message, exit by abort.
+/// Expected, fixed in advance: 400 levels read, on C and on the interpreter; 40 000 answer
+/// null, as any text that `as T?` cannot read, with an error saying why; 3 000 levels rendered on C end with the message, exit by abort.
 ///
 /// @falsified-at: 262579ec0c — the read of 40 000 levels ended in SIGSEGV on C.
 #[test]
@@ -8261,6 +8277,12 @@ fn a_nest_with_no_thread_for_its_next_stack_is_refused() {
     }
     let loft = env!("CARGO_BIN_EXE_loft");
     let dir = scratch("nest_no_thread");
+    // A limit of processes counts threads on Linux; macOS holds no program to a number of them.
+    if starts_a_thread(&dir) {
+        eprintln!("skipped: a program under a limit of one process starts a thread here");
+        let _ = fa::remove_dir_all(&dir);
+        return;
+    }
     let build = |name: &str, src: &str| {
         let (file, c, exe) = (
             dir.join(format!("{name}.loft")),
@@ -8318,7 +8340,7 @@ fn a_nest_with_no_thread_for_its_next_stack_is_refused() {
         assert_eq!(out, "read 400\n", "{name}: {err}");
         let (out, err) = run(command, exe, &read_src, "40000");
         assert_eq!(
-            out, "0 a document nested this deep could not be given a stack to read it in\n",
+            out, "-1 a document nested this deep could not be given a stack to read it in\n",
             "{name}: {err}"
         );
     }
@@ -8333,6 +8355,34 @@ fn a_nest_with_no_thread_for_its_next_stack_is_refused() {
 
 /// A shell's limit of one process: `-u` in bash, `-p` in dash.
 const NO_THREADS: &str = "{ ulimit -u 1 || ulimit -p 1; } 2>/dev/null";
+
+/// Whether a program under [`NO_THREADS`] can still start a thread, asked of a small one in `dir`.
+fn starts_a_thread(dir: &std::path::Path) -> bool {
+    let (src, exe) = (dir.join("thread.c"), dir.join("thread"));
+    fa::write(
+        &src,
+        "#include <pthread.h>\nstatic void *run(void *p) { return p; }\nint main(void) {\n    pthread_t t;\n    if (pthread_create(&t, 0, run, 0)) return 3;\n    return pthread_join(t, 0);\n}\n",
+    )
+    .expect("write C");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-pthread", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "thread: {}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let ran = loft::platform::process::harness_command("sh")
+        .arg("-c")
+        .arg(format!("{NO_THREADS}; exec \"$0\""))
+        .arg(&exe)
+        .output()
+        .expect("run the thread program");
+    ran.status.success()
+}
 
 const NEST_READ: &str = r#"struct T { n: integer, k: vector<T> }
 fn main() {
@@ -10675,7 +10725,11 @@ fn a_kept_record_handover_asks_only_the_names_that_can_hold_the_record() {
            a = fn(q: integer) -> integer { q + k };\n\
            b = fn(q: integer) -> integer { q * k };\n\
            y = if c { a } else { b };\n\
-           for i in 0..3 { g = fn(q: integer) -> integer { y(q) * 10 + i }; if i == 1 { found = g; } }\n\
+           n = y(1);\n\
+           for i in 0..3 {\n\
+             g = fn(q: integer) -> integer { if c { a(q) * 10 + n + i } else { b(q) } };\n\
+             if i == 1 { found = g; }\n\
+           }\n\
            found\n\
          }\n\
          fn main() { f = chosen(4, true); println(\"{f(3)}\"); }\n",

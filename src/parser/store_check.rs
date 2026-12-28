@@ -117,9 +117,32 @@ impl Parser {
             return a.len() == b.len()
                 && a.iter()
                     .zip(&b)
-                    .any(|(x, y)| self.changes_representation(x, y));
+                    .any(|(x, y)| self.member_changes_representation(x, y));
         }
         Self::is_numeric_widening(from, to)
+    }
+
+    /// The same for a tuple's member, which is converted where a variable of its own is refused
+    /// (`b: boolean = 1`): as a returned value and an argument are, one declared `boolean` is asked
+    /// as a flag, and an integer and a character are each other's.  Read without the conversion it
+    /// was the bytes of the value: `(1, 256)` held as `(integer, boolean)` read back `false`.
+    pub(crate) fn member_changes_representation(&self, from: &Type, to: &Type) -> bool {
+        self.changes_representation(from, to)
+            || match to.base() {
+                Type::Boolean => matches!(
+                    from.base(),
+                    Type::Integer(_)
+                        | Type::Float
+                        | Type::Single
+                        | Type::Character
+                        | Type::Text(_)
+                        | Type::Enum(_, _, _)
+                        | Type::Reference(_, _)
+                ),
+                Type::Character => matches!(from.base(), Type::Integer(_)),
+                Type::Integer(_) => matches!(from.base(), Type::Character),
+                _ => false,
+            }
     }
 
     /// `@FR-I-Sub` / `@FR-C-Int` — `Integer[a,b] <: Integer[c,d]` iff `[a,b] ⊆ [c,d]`, and this

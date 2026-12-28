@@ -303,6 +303,7 @@ impl Parser {
             self.synth_drop_cascades();
             crate::timeout::checkpoint_phase("parse/layout-baseline");
             self.check_layout_baseline();
+            self.check_upgrade_nulls();
             crate::timeout::checkpoint_phase("parse/running-world");
             self.check_running_world();
         }
@@ -1061,6 +1062,7 @@ impl Parser {
     pub(crate) fn after_pass2(&mut self) {
         // `@FR-F-Reach` — the `use` graph is whole now.
         self.check_qualifier_reach();
+        crate::typedef::fold_late_defaults(&self.data, &mut self.database);
         // Before the first question of who may call a function (`Data::callable_elsewhere`).
         self.data.note_copied_callees();
         // `@FR-F-Ends` — first: the recorded bodies are pass 2's, so a call's arguments and
@@ -1069,10 +1071,18 @@ impl Parser {
         self.decide_loop_walks();
         crate::timeout::checkpoint_phase("parse/tret-promotion");
         self.force_tret.clear();
-        self.report_tret_promotions();
-        if !self.force_tret.is_empty() {
-            self.targeted_tret_promotion();
+        self.report_tret_promotions(None);
+        let mut promoted = crate::fxhash::FxHashSet::default();
+        let mut round = 0;
+        while !self.force_tret.is_empty() || !self.data.withheld_text.is_empty() {
+            round += 1;
+            // A function that answers a call to one just promoted now answers a text of its own
+            // frame: its callers are asked again, until nothing gains a buffer (loft#3144).
+            let callers = self.targeted_tret_promotion(round);
+            promoted.extend(self.force_tret.drain());
+            self.report_tret_promotions(Some(&callers));
         }
+        self.force_tret = promoted;
         // `@FR-R-WorkBuffer` — after the text promotion, whose `a == v` renumbering settles
         // the argument order this reads, and before the store-text instances below clone
         // their function's final signature.
@@ -2749,6 +2759,59 @@ impl Parser {
         }
     }
 
+    /// `upgrade-null-dropped` — an `upgrade` routine that declares a stored field with its `?` in
+    /// `old` and never writes the field of that name in `item`, which has no `?`: a stored null
+    /// becomes the default there, and nothing says so (`@FR-L-Upgrade-Null`).  Quiet where the
+    /// routine uses `item` whole, as a call it makes may write any field.
+    fn check_upgrade_nulls(&mut self) {
+        for r in Self::upgrade_routine_defs(&self.data) {
+            let Some(written) =
+                crate::use_analysis::parameter_fields_written(&self.data, r.routine, 2)
+            else {
+                continue;
+            };
+            let kt = self.data.def(r.item).known_type();
+            let item = self.data.def(r.routine).attributes()[2].name.clone();
+            let old = self.data.def(r.routine).attributes()[1].name.clone();
+            for a in self.data.def(r.item).attributes() {
+                let stored_null = self
+                    .data
+                    .def(r.old)
+                    .attributes()
+                    .iter()
+                    .any(|o| o.name == a.name && o.nullable);
+                if !stored_null || a.nullable {
+                    continue;
+                }
+                let at = self.database.position(kt, &a.name);
+                if at == u16::MAX || written.contains(&i32::from(at)) {
+                    continue;
+                }
+                let pos = *self.data.def(r.routine).position();
+                let field = &a.name;
+                self.diagnostics.add_at_coded(
+                    Level::Warning,
+                    Some("upgrade-null-dropped"),
+                    &format!(
+                        "`{field}` lost its `?`, and this routine does not give it a value: a stored \
+                         null becomes its default"
+                    ),
+                    pos.file.as_str(),
+                    pos.line,
+                    pos.pos,
+                );
+                self.diagnostics.fix_last(crate::diagnostics::Fix {
+                    kind: crate::diagnostics::FixKind::Conditional,
+                    title: format!("write `{item}.{field} = {old}.{field} ?? <value>`"),
+                    condition: Some("an old record without a value needs one".to_string()),
+                    edit: None,
+                    concept: "null coalescing",
+                    concept_ref: "@F2",
+                });
+            }
+        }
+    }
+
     /// The running game's world against this program (`running_world`, set by `loft --serve`
     /// while it runs one): a change the next build could not carry the world across is a
     /// `layout-upgrade-refused` warning at the world's type, shown on save, before any rebuild
@@ -2953,68 +3016,6 @@ impl Parser {
         self.diagnostics.fill(self.lexer.diagnostics());
     }
 
-    /// @PLN12 phase 02 — does `input` end mid-construct, so a REPL should read
-    /// more lines before trying to parse it?
-    ///
-    /// Returns `true` when a bracket is still open (`(`, `[`, `{`), a `"…"`
-    /// string literal is unterminated, or the last meaningful token is a
-    /// binary / continuation operator (`1 +`, `x.`).  `//` line comments and
-    /// escaped quotes are skipped.  It is deliberately conservative: a missed
-    /// "incomplete" just produces the ordinary parse error the caller already
-    /// handles, never a crash.  Pure over the input string — no parser state.
-    #[must_use]
-    pub fn statement_incomplete(input: &str) -> bool {
-        let chars: Vec<char> = input.chars().collect();
-        let mut depth: i32 = 0;
-        let (mut in_str, mut esc) = (false, false);
-        let mut last: Option<char> = None;
-        let mut i = 0;
-        while i < chars.len() {
-            let c = chars[i];
-            if in_str {
-                if esc {
-                    esc = false;
-                } else if c == '\\' {
-                    esc = true;
-                } else if c == '"' {
-                    in_str = false;
-                    last = Some('"');
-                }
-                i += 1;
-                continue;
-            }
-            // `//` to end of line is a comment — skip it.
-            if c == '/' && chars.get(i + 1) == Some(&'/') {
-                while i < chars.len() && chars[i] != '\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            match c {
-                '"' => in_str = true,
-                '(' | '[' | '{' => {
-                    depth += 1;
-                    last = Some(c);
-                }
-                ')' | ']' | '}' => {
-                    depth -= 1;
-                    last = Some(c);
-                }
-                w if w.is_whitespace() => {}
-                other => last = Some(other),
-            }
-            i += 1;
-        }
-        if in_str || depth > 0 {
-            return true;
-        }
-        // A trailing binary / continuation operator means more is coming.
-        matches!(
-            last,
-            Some('+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '=' | '<' | '>' | ',' | '.')
-        )
-    }
-
     /// @PLN12 phase 02 — parse one REPL input against the live session.
     ///
     /// Reuses the parser's accumulated `data` + `database`, so a definition
@@ -3039,7 +3040,7 @@ impl Parser {
         // what `open_world` names: whole-program rewrites (`@FR-R-ValueRecord`,
         // `@FR-R-InlineLeaf`) leave its signatures and calls as written.
         self.data.open_world = true;
-        if Self::statement_incomplete(input) {
+        if crate::source_scan::statement_incomplete(input) {
             return ParseResult::NeedMore;
         }
         let pre_defs = self.data.definitions();

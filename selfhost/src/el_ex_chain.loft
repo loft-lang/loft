@@ -27,6 +27,7 @@ use el_ex_loop;
 use el_ex_member;
 use el_ex_null;
 use el_ex_parallel;
+use diagnostics;
 
 // `Parser::collected_cursor`: the cursor of the stage `src` is, when `src` is the vector the
 // last `map` or `filter` collected and nothing has named it since.  Taking it empties the
@@ -191,7 +192,7 @@ fn map_element(e: el::El, ret: ir::TypeT) -> ir::TypeT {
     TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) && starts_with(el::def(e, n).name, "__tuple<") { ir::TyTuple { elems: [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] } } else { ret },
     _ => ret
   };
-  el_types::normalize_stored_tuple_type(boxed)
+  el_types::inferred_element(e, el_types::normalize_stored_tuple_type(boxed))
 }
 
 // `Parser::parse_map`: `map(src, f)` over a vector or a keyed collection.  The first pass
@@ -387,6 +388,10 @@ pub fn report_callback_writes(e: el::El) {
     heap = heap_def(el_types::base(it)) >= 0 || el_types::base(it) is TyVector || keyed_kind(it);
     writes: vector<integer> = [];
     if !heap || item.value_const || !el_ex_parallel::callee_writes_param(e, d, slot, writes) {
+      continue;
+    }
+    pos = el::pos_at(e, s.at);
+    if len([for dg in e.diags.entries if dg.code == "const-to-plain-parameter" && dg.line == pos.line && dg.file == pos.file { 1 }]) > 0 {
       continue;
     }
     whose = if def.name.find("__lambda_") != null { "the callback" } else { "`{el_dispatch::original_name(def.name)}`" };

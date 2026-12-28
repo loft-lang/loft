@@ -342,6 +342,9 @@ fn paged_plan(x: Cx, w: W, route: text, local: ir::Node) -> Plan? {
   }
   content = if range { row!.prangecontent } else { row!.pcontent };
   cgen_tables::name_types(x);
+  // An entry whose stored null the type has no room for is given its default
+  // (`@FR-L-Upgrade-Null`), through the converter's tables.
+  upgrade_of(x, w, root);
   sc = sidecar_of(x, w, root);
   if w.why != "" {
     return null;
@@ -619,8 +622,8 @@ fn bind_lazy(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
     };
     f = "loft_lazy_fetch{k}";
     sig = "static int64_t {f}(loft_cx *cx, loft_ref coll, loft_str path, const loft_kv *key, int n)";
-    x.gen_decls += "{sig};\n";
-    x.gen_bodies += "\n{sig} {{\n    return {load};\n}}\n";
+    x.gen_decls += ["{sig};\n"];
+    x.gen_bodies += ["\n{sig} {{\n    return {load};\n}}\n"];
     fetch = f;
   } else {
     unservable = c_string("a lazily-bound `.store` image is read a page at a time, which only a `hash`, a `trie` or a `spatial` supports, and `{x.b.types[root]!.name}` is none of them — read it whole with `store_load` (or `store_load_url_trusted` for a URL), which carries every kind");
@@ -687,7 +690,7 @@ fn sql_plan(x: Cx, w: W, tp: integer) -> text {
     col_list = if len(cols) == 0 { "{{ 0, 0, 0, 0 }}" } else { cols.join(", ") };
     filter = if plan.filter == "" { "0" } else { c_string(plan.filter) };
     range = if plan.range == "" { "0" } else { c_string(plan.range) };
-    x.gen_decls += "static const loft_sql_col loft_sqlcols{tp}[] = {{ {col_list} }};\nstatic const loft_sql_plan {name} = {{ {c_string(plan.text)}, {c_string(table)}, {c_string(element_type_name(x.b, tp))}, loft_types, loft_sqlcols{tp}, {len(cols)}, {plan.params}, {elem}, {size}, {kind}, {keys}, {filter}, {range}, {plan.range_params} }};\n";
+    x.gen_decls += ["static const loft_sql_col loft_sqlcols{tp}[] = {{ {col_list} }};\nstatic const loft_sql_plan {name} = {{ {c_string(plan.text)}, {c_string(table)}, {c_string(element_type_name(x.b, tp))}, loft_types, loft_sqlcols{tp}, {len(cols)}, {plan.params}, {elem}, {size}, {kind}, {keys}, {filter}, {range}, {plan.range_params} }};\n"];
   }
   "&{name}"
 }

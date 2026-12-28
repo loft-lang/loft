@@ -61,7 +61,8 @@ most of them — an unknown local draws no finding, so this too only drops findi
   a test whose arms are such statements — leaves the block's value as it was (the cleanup a
   coalesce block runs after its value, as the records' `seq` keeps it);
 - a block's end forgets the locals scoped to it, so two graphs that differ only in a dead
-  temp are one (`LOFT_RECORDS_SHAPES_NO_SCOPE_END=1` keeps them);
+  temp are one (`LOFT_RECORDS_SHAPES_NO_SCOPE_END=1` keeps them).  An inlined call's body carries
+  the scope of the block it stands in, and ends none;
 - a local tuple's members are locals of their own (the records' `member_key`): a tuple
   literal binds each from its element, `TuplePut` binds one, and `c.0` is read, freed and
   passed as a local is;
@@ -91,7 +92,10 @@ most of them — an unknown local draws no finding, so this too only drops findi
 - a struct handed to a call may have a fn field written there, so what its closure records hold is
   maybe freed after the call (`shapes_hosted_handed`; its own `OpDropAll` is followed exactly);
 - a bind never takes a node of a site the records say the local cannot name: there it is
-  unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check);
+  unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check); an identity test with one side
+  unknown teaches that local the other's store under the same check, since a buffer forgotten past
+  the cap is unknown and names no other buffer's store
+  (`LOFT_RECORDS_SHAPES_NO_LEARN_ALLOWED=1` teaches it either way);
 - a node the graphs do not follow (a call through a fn-ref, a tuple, a loop) leaves the value
   register unknown;
 - frees, the code generator's reset after one, cascades (`OpDropFnRef`, `_OpDropAll`),

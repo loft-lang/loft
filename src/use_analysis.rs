@@ -4093,7 +4093,7 @@ pub fn projects_from_choice(data: &Data, value: &Value) -> bool {
 /// [`view_source_place`] is to [`projection_container_place`].
 #[must_use]
 pub fn choice_projection(data: &Data, value: &Value, nullable_reads: bool) -> bool {
-    projected_source(data, value, nullable_reads).is_some_and(is_value_choice)
+    projected_source(data, value, nullable_reads).is_some_and(|n| is_value_choice(data, n))
         && !crate::env_once!(std::env::var_os("LOFT_NO_CHOICE_PLACE").is_some())
 }
 
@@ -4147,11 +4147,21 @@ pub fn borrowing_unwrap(node: &Value) -> Option<&Value> {
     }
 }
 
-/// An `if`, or a value block that ends in one (a `??`, a `match`).
-fn is_value_choice(node: &Value) -> bool {
+/// An `if`, or a value block that ends in one (a `??`, a `match`).  Statements spliced in front of
+/// it are not the value: the scan writes the null of a literal arm's temporary there.  Nor is a
+/// release after it, of a temporary the choice's own operands took (`f(mk()) ?? d`).
+/// `LOFT_NO_SPLICED_CHOICE=1` reads the last statement whatever it is.
+fn is_value_choice(data: &Data, node: &Value) -> bool {
+    let spliced = || !crate::env_once!(std::env::var_os("LOFT_NO_SPLICED_CHOICE").is_some());
     match node.unspan() {
         Value::If(..) => true,
-        Value::Block(bl) => bl.operators.last().is_some_and(is_value_choice),
+        Value::Insert(ops) => ops.last().is_some_and(|n| is_value_choice(data, n)) && spliced(),
+        Value::Block(bl) => bl
+            .operators
+            .iter()
+            .rev()
+            .find(|op| !(spliced() && crate::op_sets::is_release_statement(data, op)))
+            .is_some_and(|n| is_value_choice(data, n)),
         _ => false,
     }
 }
@@ -6694,11 +6704,26 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
     // (`RefVar`) and an argument are the caller's.
     let mut returns_text_local = false;
     let vars = &def.variables;
+    // The value may stand at the end of a block or in an arm: `return s[i..] ?? ""` answers the
+    // temporary of the `??`, which is a local of that value's own block (loft#3144).
+    // So does a call that fills a hidden buffer: the buffer is this frame's, though the callee
+    // may answer an argument on another path.
+    fn yields(e: &Value, data: &Data, local: &dyn Fn(u16) -> bool) -> bool {
+        match e.unspan() {
+            Value::Var(v) => local(*v),
+            Value::Call(d, _) => data.def(*d).text_work_buffers() > 0,
+            Value::Block(b) => b.operators.last().is_some_and(|x| yields(x, data, local)),
+            Value::Insert(ops) => ops.last().is_some_and(|x| yields(x, data, local)),
+            Value::If(_, a, b) => yields(a, data, local) || yields(b, data, local),
+            _ => false,
+        }
+    }
     let is_text_local = |e: &Value| {
-        matches!(e.unspan(), Value::Var(v)
-            if !vars.is_argument(*v)
-                && !matches!(vars.tp(*v), Type::RefVar(_))
-                && matches!(vars.tp(*v).base(), Type::Text(_)))
+        yields(e, data, &|v| {
+            !vars.is_argument(v)
+                && !matches!(vars.tp(v), Type::RefVar(_))
+                && matches!(vars.tp(v).base(), Type::Text(_))
+        })
     };
     if let Some(tail) = fn_body_tail(&def.code) {
         returns_text_local |= is_text_local(tail);
@@ -10085,6 +10110,29 @@ struct FieldUses<'a> {
 enum Reach {
     Whole,
     Field(i32),
+}
+
+/// The fields of parameter `v` that function `d_nr` writes, by their byte offset in its record;
+/// `None` when the function uses `v` whole, so that anything may be written through it.
+pub(crate) fn parameter_fields_written(data: &Data, d_nr: u32, v: u16) -> Option<HashSet<i32>> {
+    let def = data.def(d_nr);
+    let mut walk = FieldUses {
+        data,
+        func: &def.variables,
+        v,
+        copied: true,
+        projs: &data.op_sets().projections,
+        writes: &data.op_sets().write_first_arg,
+        copy_record: data.def_nr("OpCopyRecord"),
+        database: data.def_nr("OpDatabase"),
+        cur: None,
+        line: None,
+        written: Vec::new(),
+        read: HashSet::default(),
+        whole: false,
+    };
+    walk.visit(&def.code);
+    (!walk.whole).then(|| walk.written.into_iter().map(|(field, _)| field).collect())
 }
 
 impl FieldUses<'_> {

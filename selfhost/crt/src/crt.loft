@@ -182,6 +182,9 @@ fn c_strict_count() -> integer;
 fn c_strict_take(out: vector<integer>) -> integer;
 #c "loft_crt_strict_take" "int64_t(int64_t*, int64_t)"
 
+fn c_constant_database(io: vector<integer>, bytes: integer, tp: integer) -> integer;
+#c "loft_crt_constant_database" "int64_t(int64_t*, int64_t, int64_t, int64_t)"
+
 fn c_lock_constant(store: integer);
 #c "loft_crt_lock_constant" "void(int64_t)"
 
@@ -463,6 +466,12 @@ pub fn strict_take(out: vector<integer>) -> boolean {
   c_strict_take(out) != 0
 }
 
+// `database` for a constant's store (`consts.loft`): a store of its own whose every word is zero
+// until it is written, since a compiled program carries its words (`@C154`).
+pub fn constant_database(io: vector<integer>, bytes: integer, tp: integer) {
+  c_constant_database(io, bytes, tp);
+}
+
 // A constant's store (`consts.loft`) pinned and read-only, as `Store::lock_constant` leaves it.
 pub fn lock_constant(store: integer) {
   c_lock_constant(store);
@@ -650,6 +659,20 @@ fn c_set_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: integ
 #c "loft_crt_set_child_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_sidecar_add(tp: integer, hash: integer, walks: integer, before: text, blen: integer, after: text, alen: integer, dump: text, dlen: integer, oldest: text, olen: integer, bridge: text, brlen: integer) -> integer;
 #c "loft_crt_sidecar_add" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+fn c_upgrades_reset();
+#c "loft_crt_upgrades_reset" "void(void)"
+fn c_upgrade_begin(tp: integer, desc: text, dlen: integer, count: integer, ver: text, vlen: integer) -> integer;
+#c "loft_crt_upgrade_begin" "int64_t(int64_t, const char*, int64_t, int64_t, const char*, int64_t)"
+fn c_upgrade_item(uix: integer, k: integer, name: text, nlen: integer, id: integer);
+#c "loft_crt_upgrade_item" "void(int64_t, int64_t, const char*, int64_t, int64_t)"
+fn c_upgrade_owed_next() -> integer;
+#c "loft_crt_upgrade_owed_next" "int64_t(void)"
+fn c_upgrade_owed_finish() -> integer;
+#c "loft_crt_upgrade_owed_finish" "int64_t(void)"
+fn c_upgrade_owed_ref(which: integer, out: vector<integer>);
+#c "loft_crt_upgrade_owed_ref" "void(int64_t, int64_t*, int64_t)"
+fn c_upgrade_routine(tp: integer, old: integer, version: integer);
+#c "loft_crt_upgrade_routine" "void(int64_t, int64_t, int64_t)"
 fn c_image_write(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
 #c "loft_crt_image_write" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
 fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
@@ -670,6 +693,16 @@ fn c_slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, vr:
 #c "loft_crt_slot_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_log(sev: integer, m: text, mlen: integer, f: text, flen: integer, line: integer);
 #c "loft_crt_log" "void(int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
+fn c_max_download() -> integer;
+#c "loft_crt_max_download" "int64_t()"
+fn c_nap(ms: integer);
+#c "loft_crt_nap" "void(int64_t)"
+fn c_program_run(on: integer);
+#c "loft_crt_program_run" "void(int64_t)"
+fn c_had_fatal() -> integer;
+#c "loft_crt_had_fatal" "int64_t()"
+fn c_log_overflow(m: text, mlen: integer, f: text, flen: integer, line: integer);
+#c "loft_crt_log_overflow" "void(const char*, int64_t, const char*, int64_t, int64_t)"
 fn c_log_on(sev: integer, f: text, flen: integer) -> integer;
 #c "loft_crt_log_on" "int64_t(int64_t, const char*, int64_t)"
 fn c_pg_load_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
@@ -696,18 +729,18 @@ fn c_ptype_set(tp: integer, kind: integer, size: integer, elem: integer, mn: int
 #c "loft_crt_ptype_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_prefill(tp: integer, img: vector<u8>);
 #c "loft_crt_ptype_prefill" "void(int64_t, const uint8_t*, int64_t)"
-fn c_ptype_enum(tp: integer, vt: vector<integer>);
-#c "loft_crt_ptype_enum" "void(int64_t, const int64_t*, int64_t)"
+fn c_ptype_enum(tp: integer, vt: vector<integer>, dflt: integer);
+#c "loft_crt_ptype_enum" "void(int64_t, const int64_t*, int64_t, int64_t)"
 fn c_ptype_vname(tp: integer, k: integer, name: text, nlen: integer);
 #c "loft_crt_ptype_vname" "void(int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_fields(tp: integer, n: integer);
 #c "loft_crt_ptype_fields" "void(int64_t, int64_t)"
-fn c_pfield_set(tp: integer, i: integer, name: text, nlen: integer, content: integer, pos: integer, nullable: integer, skip: integer, type_tag: integer, dkind: integer, di: integer, dnum: vector<float>, ds: text, dslen: integer, target: integer);
-#c "loft_crt_pfield_set" "void(int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const double*, int64_t, const char*, int64_t, int64_t)"
+fn c_pfield_set(tp: integer, i: integer, name: text, nlen: integer, content: integer, pos: integer, nullable: integer, skip: integer, type_tag: integer, dkind: integer, di: integer, dnum: vector<float>, ds: text, dslen: integer, target: integer, range: vector<integer>);
+#c "loft_crt_pfield_set" "void(int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const double*, int64_t, const char*, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, gheld: integer, gnull: integer);
 #c "loft_crt_pfield_group" "void(int64_t, int64_t, const int64_t*, int64_t, int64_t, int64_t, int64_t)"
-fn c_record_from_text(out: vector<integer>, text: text, len: integer, tp: integer) -> integer;
-#c "loft_crt_record_from_text" "int64_t(int64_t*, int64_t, const char*, int64_t, int64_t)"
+fn c_record_from_text(out: vector<integer>, text: text, len: integer, tp: integer, checked: integer) -> integer;
+#c "loft_crt_record_from_text" "int64_t(int64_t*, int64_t, const char*, int64_t, int64_t, int64_t)"
 fn c_json_layout(v: vector<integer>);
 #c "loft_crt_json_layout" "void(const int64_t*, int64_t)"
 fn c_json_parse(out: vector<integer>, raw: text, len: integer) -> integer;
@@ -1271,6 +1304,34 @@ pub fn sidecar_add(tp: integer, hash: integer, walks: boolean, before: text, aft
   c_sidecar_add(tp, hash, if walks { 1 } else { 0 }, before, before.size(), after, after.size(), dump, dump.size(), oldest, oldest.size(), bridge, bridge.size())
 }
 
+pub fn upgrades_reset() {
+  c_upgrades_reset();
+}
+
+pub fn upgrade_begin(tp: integer, desc: text, count: integer, ver: text) -> integer {
+  c_upgrade_begin(tp, desc, desc.size(), count, ver, ver.size())
+}
+
+pub fn upgrade_item(uix: integer, k: integer, name: text, id: integer) {
+  c_upgrade_item(uix, k, name, name.size(), id);
+}
+
+pub fn upgrade_owed_next() -> integer {
+  c_upgrade_owed_next()
+}
+
+pub fn upgrade_owed_finish() -> boolean {
+  c_upgrade_owed_finish() != 0
+}
+
+pub fn upgrade_owed_ref(which: integer, out: vector<integer>) {
+  c_upgrade_owed_ref(which, out);
+}
+
+pub fn upgrade_routine(tp: integer, old: integer, version: integer) {
+  c_upgrade_routine(tp, old, version);
+}
+
 // `store_persist_copy(r, path)` with sidecar `sc`: whether the image was written.
 pub fn image_write(s: integer, r: integer, p: integer, path: text, sc: integer) -> boolean {
   c_image_write(s, r, p, path, path.size(), sc) != 0
@@ -1319,6 +1380,31 @@ pub fn slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, v
 // `log_info` … `log_fatal` (`sev` 0 … 3) through the C runtime's logger.
 pub fn log(sev: integer, m: text, f: text, line: integer) {
   c_log(sev, m, m.size(), f, f.size(), line);
+}
+
+// The most a download may hold in bytes (`LOFT_MAX_DOWNLOAD`), 0 for no limit.
+pub fn max_download() -> integer {
+  c_max_download()
+}
+
+// Nothing for `ms` milliseconds.
+pub fn nap(ms: integer) {
+  c_nap(ms);
+}
+
+// Is a program run, rather than a test?  A production run then logs a fault and goes on (@C66).
+pub fn program_run(on: boolean) {
+  c_program_run(if on { 1 } else { 0 });
+}
+
+// Did a production run log a fault it went on past?
+pub fn had_fatal() -> boolean {
+  c_had_fatal() != 0
+}
+
+// The record of a call too many, in a production run's log.
+pub fn log_overflow(m: text, f: text, line: integer) {
+  c_log_overflow(m, m.size(), f, f.size(), line);
 }
 
 // `__log_on(severity, file)` (`@FR-R-QuietLog`): would `log` write a record of `sev` from `f`?
@@ -1388,9 +1474,10 @@ pub fn ptype_prefill(tp: integer, img: vector<u8>) {
   c_ptype_prefill(tp, img);
 }
 
-// An enum row's variants: their record types, and their names by value from 1.
-pub fn ptype_enum(tp: integer, vt: vector<integer>, names: vector<text>) {
-  c_ptype_enum(tp, vt);
+// An enum row's variants: their record types, and their names by value from 1; `dflt` is the tag
+// it defaults to.
+pub fn ptype_enum(tp: integer, vt: vector<integer>, names: vector<text>, dflt: integer) {
+  c_ptype_enum(tp, vt, dflt);
   for k in 0..len(names) {
     c_ptype_vname(tp, k + 1, names[k] ?? "", (names[k] ?? "").size());
   }
@@ -1400,8 +1487,8 @@ pub fn ptype_fields(tp: integer, n: integer) {
   c_ptype_fields(tp, n);
 }
 
-pub fn pfield_set(tp: integer, i: integer, name: text, content: integer, pos: integer, nullable: boolean, skip: boolean, type_tag: boolean, dkind: integer, di: integer, dnum: float, ds: text, target: integer) {
-  c_pfield_set(tp, i, name, name.size(), content, pos, if nullable { 1 } else { 0 }, if skip { 1 } else { 0 }, if type_tag { 1 } else { 0 }, dkind, di, [dnum], ds, ds.size(), target);
+pub fn pfield_set(tp: integer, i: integer, name: text, content: integer, pos: integer, nullable: boolean, skip: boolean, type_tag: boolean, dkind: integer, di: integer, dnum: float, ds: text, target: integer, range: vector<integer>) {
+  c_pfield_set(tp, i, name, name.size(), content, pos, if nullable { 1 } else { 0 }, if skip { 1 } else { 0 }, if type_tag { 1 } else { 0 }, dkind, di, [dnum], ds, ds.size(), target, range);
 }
 
 pub fn pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, gheld: boolean, gnull: boolean) {
@@ -1409,8 +1496,8 @@ pub fn pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer,
 }
 
 // `t as vector<T>` / a record read from text as type `tp`: its reference in `out`.
-pub fn record_from_text(out: vector<integer>, t: text, tp: integer) {
-  c_record_from_text(out, t, t.size(), tp);
+pub fn record_from_text(out: vector<integer>, t: text, tp: integer, checked: boolean) {
+  c_record_from_text(out, t, t.size(), tp, if checked { 1 } else { 0 });
 }
 
 // The JsonValue tree's layout: sizes and field positions of the stdlib's JsonValue types.

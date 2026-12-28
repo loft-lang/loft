@@ -165,7 +165,7 @@ fn effect(cx: Ctx, n: ir::Node, facts: Facts) {
         }
       }
       w = witness_of(cx, x);
-      if w >= 0 && scope_fn::unspan(inner) is NdVar {
+      if w >= 0 && scope_fn::is_var(inner) {
         facts.known = without(facts.known, w);
         if !has(facts.tainted, w) {
           facts.tainted += [w];

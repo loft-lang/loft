@@ -104,9 +104,10 @@ remove_all() {
 }
 # The live pids, read ONCE: `/proc` exists on Linux only, and testing `/proc/<pid>` on macOS
 # called every process dead — a running `--native` program's binary included.  No listing (ps
-# failed) means no pid is known dead, so the dead-pid rule removes nothing.
+# failed) means no pid is known dead, so the dead-pid rule removes nothing.  A process that began
+# after the listing is not in it: `kill -0` asks for that one, or a running test lost its files.
 live=" $(ps -A -o pid= 2>/dev/null | tr -s ' \n' '  ') "
-is_live() { case "$live" in "  ") return 0;; *" $1 "*) return 0;; esac; return 1; }
+is_live() { case "$live" in "  ") return 0;; *" $1 "*) return 0;; esac; kill -0 "$1" 2>/dev/null; }
 # A falsify control not used for --falsify-days: the worktree through git, so the clone's
 # worktree list keeps no dangling entry.
 sweep_falsify() { # <cache dir>

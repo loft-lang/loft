@@ -4,15 +4,14 @@
 //
 // @I77, @PLN91 — Project, scaffolding, cache, documentation, and dependency-test workflow subcommands
 // for the unified self-hosted `loft` executable (`doc/claude/plans/91-self-host/cli-driver.md`
-// Step 12): `cache`, `develop`, `doc`, `build`, project `check`, and
+// Step 12): `cache`, `develop`, `build`, project `check`, and
 // `loft test --deps`.
 
-use ir;
-use lil_test_run;
 use lil_c_driver;
 use lil_manifest;
 use lil_develop;
 use lil_cache_gc;
+use lil_build_plan;
 
 pub fn run_cache(args: vector<text>) -> integer {
   key = env_variable("LOFT_BUILD_FP") ?? lil_c_driver::fnv_hex(["2026.12.0"]);
@@ -21,60 +20,6 @@ pub fn run_cache(args: vector<text>) -> integer {
 
 pub fn run_develop(args: vector<text>) -> integer {
   lil_develop::run_develop(args)
-}
-
-pub fn run_doc(args: vector<text>) -> integer {
-  target = ".";
-  out_dir = "";
-  i = 0;
-  #decreases len(args) - i
-  while i < len(args) {
-    a = args[i]!;
-    if (a == "-o" || a == "--out") && i + 1 < len(args) {
-      out_dir = args[i + 1]!;
-      i += 2;
-    } else if a == "-o" || a == "--out" {
-      eprintln("loft doc: `{a}` needs a directory");
-      return 1;
-    } else if !a.starts_with("-") {
-      target = a;
-      i += 1;
-    } else {
-      i += 1;
-    }
-  }
-  if !exists(target) {
-    eprintln("loft doc: target `{target}` not found");
-    return 1;
-  }
-  dest = if out_dir != "" { out_dir } else { "{target}/doc" };
-  if !mkdir_all(dest).ok() && !is_dir(dest) {
-    eprintln("loft doc: cannot create {dest}");
-    return 1;
-  }
-  src_dir = if exists("{target}/src") && is_dir("{target}/src") { "{target}/src" } else { target };
-  written = 0;
-  for ent in file(src_dir).files() {
-    if !ent.path.ends_with(".loft") || is_dir(ent.path) {
-      continue;
-    }
-    nm = lil_test_run::base_name(ent.path);
-    stem = nm[0..nm.size() - 5];
-    raw = file(ent.path).content() ?? "";
-    html = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{stem}</title></head><body>\n<h1>{stem}</h1>\n<pre>\n";
-    for ln in raw.split('\n') {
-      t = ln.trim();
-      if t.starts_with("///") || t.starts_with("pub ") {
-        esc = ln.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-        html += "{esc}\n";
-      }
-    }
-    html += "</pre>\n</body></html>\n";
-    _ = file("{dest}/{stem}.html").write(html);
-    written += 1;
-  }
-  println("wrote {written} documentation page(s) to {dest}");
-  0
 }
 
 pub struct ManifestInfo {
@@ -137,54 +82,26 @@ pub fn collect_dep_dirs(root_dir: text, transitive: boolean, skips: vector<text>
   out
 }
 
-// `loft build [target…]` and project-level `loft check [target…]`.
-pub fn run_project_build(std: ir::Bundle, runtime_dir: text, args: vector<text>, run_tests_too: boolean, timeout_secs: integer) -> integer {
-  entry_override = "";
+// `loft build [target…] [entry.loft]` and a project's `loft check [target…]` (`gate`): `lil_build_plan`.
+// `tool` is the loft that makes the targets, this one.
+pub fn run_project_build(args: vector<text>, gate: boolean, tool: text) -> integer {
+  entry = "";
+  asked: vector<text> = [];
+  force = false;
+  install = false;
   for a in args {
-    if !a.starts_with("-") && a.ends_with(".loft") {
-      entry_override = a;
-    }
+    if a == "--force" || a == "--fresh" { force = true; }
+    else if a == "--install" && !gate { install = true; }
+    else if a.starts_with("-") { break; }
+    else if !gate && a.to_lowercase().ends_with(".loft") { entry = a; }
+    else { asked += [a]; }
   }
-  m = read_project_manifest(".");
-  entry = if entry_override != "" { entry_override } else { m.entry };
-  if !exists(entry) {
-    eprintln("loft build: entry `{entry}` not found — run in a project dir (with a loft.toml declaring [package] entry / name), or pass a .loft file.");
+  if entry == "" { entry = read_project_manifest(".").entry; }
+  if !gate && !exists(entry) {
+    eprintln("loft build: entry `{entry}` not found — run in a project dir (with a loft.toml declaring [library] entry or [package] name), or pass a .loft file.");
     return 1;
   }
-  libs: vector<text> = [];
-  if exists("src") && is_dir("src") {
-    libs += ["src"];
-  }
-  for dp in m.dep_paths {
-    if exists("{dp}/src") {
-      libs += ["{dp}/src"];
-    } else if exists(dp) {
-      libs += [dp];
-    }
-  }
-  rep = lil_test_run::program_report(entry);
-  raw_src = file(entry).content() ?? "";
-  bases: vector<lil_test_run::TestBaseSlot> = [];
-  compiled = lil_test_run::compile_bundle_with_diags(std, std, entry, raw_src, lil_test_run::empty_ann_for(raw_src), lil_test_run::sel_for(entry), libs, ".", false, false, bases, rep);
-  rc = lil_test_run::told(rep, false);
-  if rc != 0 || compiled == null {
-    return if rc != 0 { rc } else { 1 };
-  }
-  if !run_tests_too {
-    c_out = lil_c_driver::default_native_emit_path(entry);
-    rc_e = lil_c_driver::emit_program_c_file(compiled!, lil_test_run::empty_placed_state(), runtime_dir, c_out);
-    if rc_e != 0 {
-      return rc_e;
-    }
-    built = lil_c_driver::compile_c_to_binary(c_out, runtime_dir, lil_c_driver::TIER_RELEASE, entry, libs, timeout_secs);
-    if !built.ok {
-      eprint(built.stderr);
-      return built.exit_code;
-    }
-    return lil_c_driver::write_dist(built.exe_path, entry, "dist");
-  }
-  if exists("tests") && is_dir("tests") {
-    return lil_test_run::run_pure_batch_from_std(std, ["tests"], libs, ".", false, false, false, true);
-  }
-  0
+  plan = lil_build_plan::read(file("loft.toml").content() ?? "");
+  ok = if gate { lil_build_plan::check(plan, asked, entry, tool, force) } else { lil_build_plan::build(plan, asked, entry, tool, force, install) };
+  if ok { 0 } else { 1 }
 }

@@ -474,7 +474,9 @@ impl Scopes<'_> {
     /// the `if`'s scope would release it at THAT scope's end.  The pre-init is what a local
     /// read after the `if`, or in the other arm, needs; any mention outside the arm keeps it.
     /// Judged only for a local the program declared — a compiler temp is used by lowerings
-    /// after this pass, where the count cannot see it — and bound under its own number (a
+    /// after this pass, where the count cannot see it; the holder of a call's answer the parser
+    /// declared in the arm (`Parser::declared_in_its_block`, loft#3288) is an owner like a named
+    /// one — and bound under its own number (a
     /// `var_mapping` copy is not in the body the count was taken from).  A local another
     /// variable's type depends on stays unless that variable is confined to the same arm too.
     fn confined_to_one_arm(
@@ -489,7 +491,9 @@ impl Scopes<'_> {
         let total = self.mentions.get(&v).copied().unwrap_or(0);
         if total == 0
             || self.sunk.contains(&v)
-            || function.is_compiler_generated(v)
+            || (function.is_compiler_generated(v)
+                && !(function.is_inline_ref(v)
+                    && data.type_owns_droppable_anywhere(function.tp(v))))
             || self.var_mapping.contains_key(&v)
             || self.var_mapping.values().any(|m| *m == v)
         {

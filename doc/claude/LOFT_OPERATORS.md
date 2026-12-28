@@ -242,16 +242,15 @@ The **default** is the one `has_default(T)` / `construct_default(T)` predicate t
 `text` → `""`, collection → empty, a **bare** enum → its first-defined variant, record → `S{}` with
 every field defaulted, nullable `U?` → `null`.
 
-Two things have **no default**, so `x?` on them (and the matching `S{}`) is a **compile** error (a
-static well-definedness check, fully consistent with "no *runtime* errors ever" — @C80):
+An enum's first variant is passed over when it needs the enum itself: `Tree { Node { left: Tree,
+right: Tree }, Leaf }` defaults to `Leaf`.  A record's enum field takes the enum's default as any
+other field takes its type's; `= <variant>` on the field overrules it, and a field typed `E?`
+defaults to `null`, never to the first variant.
 
-- a **bare reference / non-null `DbRef`**; and
-- a **record with a bare (non-`Optional`) enum field that has no `= expr`**. An enum's 0 *is* its
-  null value (variants are 1-based), so a non-null enum field may not silently zero-fill to it —
-  and choosing a variant as a record's default is a real decision the author must make. Fix it by
-  providing the field, giving it `= <variant>`, or typing it `E?` (which then defaults to `null`).
-  So a *bare* enum discharges to its first variant, but an enum *field inside a record* needs an
-  explicit choice before the record itself can default.
+A **bare reference / non-null `DbRef`** has **no default**, and neither has an enum none of whose
+variants ends.  So `x?` on them, or on a record that holds one, and the matching `S{}` are a
+**compile** error (a static well-definedness check, fully consistent with "no *runtime* errors
+ever" — @C80).
 
 `x?` on a value whose type cannot hold null (a non-null `u8` field, say) is an identity plus
 `warning[redundant-default-fallback]` (mirrors `redundant-coalesce` for `??`).
@@ -291,7 +290,7 @@ Rule: `@FR-E-Asgn-Discharge`, [formal/operational.md](formal/operational.md).
 **`e!` takes no default:** the value when present, a halt when absent, its message quoting
 the operand (@C160, `(N-Present)`). For a read an invariant guarantees — a table entry by its
 own index — where any default would hide a corrupt input. Written against the operand (`x!`;
-`!x` with a space is a negation), and it reaches a record whose bare-enum field has no default
+`!x` with a space is a negation), and it reaches a record with a `reference<T>` field
 and a `&T` reference, which `?` cannot:
 
 <!-- from tests/reference/null-operators.loft -->
@@ -434,12 +433,18 @@ part copied out of a parsed value or a parsed value stored into a field or an el
 variable: `f()#errors` does not parse, and a variable that is neither a record nor a vector is
 refused.  The one-step `Type.parse(text)`, the `text as T` cast and the staged
 `Type.parse(json_parse(text))` all fill it; `json_errors()` carries the same mismatches as one
-text.  A field with no default cannot be left out: a record whose bare enum field declares no
-`= <variant>` is refused by `text as T` and `T.parse(…)` (`text-parse-may-leave-a-field-unfilled`)
-— except a `JsonValue` field, which takes `JNull` (`@FR-D-Json`, STDLIB.md § JsonValue surface),
-and the checked `text as T?` answers null when the text leaves that field out, sets it to
-`null`, or names a variant the enum does not have.  Guards:
-`loft-suite/rules/types/D-NoEnumF/a-checked-parse-answers-null-for-an-enum-field-it-cannot-fill.loft`,
+text.  A field the text leaves out takes its default: an enum field its enum's first variant, a
+`JsonValue` field `JNull` (`@FR-D-Json`, STDLIB.md § JsonValue surface), an `E?` field null.  A
+record with a field that has no default is refused by `text as T` and `T.parse(…)`
+(`text-parse-may-leave-a-field-unfilled`).
+
+The checked `text as T?` answers null as soon as one value in the text does not fit (`@FR-N-Cast?`),
+at any depth: a wrong kind of value, a name the enum has no variant for, a `null` written for an
+enum field that may not be null, or no JSON at all.  `text as vector<T>?` is null for one bad row, and `text as T ?? d` answers
+`d` for the same texts.  A null holds no `#errors`: `json_errors()` says why.  A missing field that
+has a default takes it, an extra one is ignored, and `[]` is an empty vector.  Guards:
+`loft-suite/rules/types/N-Cast/3122-a-checked-cast-of-a-text-is-null-when-a-value-does-not-fit.loft`,
+`loft-suite/rules/types/D-Enum/a-checked-parse-takes-the-default-of-an-enum-field-the-text-leaves-out.loft`,
 `loft-suite/attic/scripts/a-record-errors-read-answers-for-its-own-parse.loft`,
 `loft-suite/attic/scripts/a-vector-errors-read-answers-for-its-own-parse.loft`.
 

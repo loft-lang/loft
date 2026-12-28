@@ -1,0 +1,164 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @F48 — what is a script, where its items end, and the program it becomes (`script.loft`).
+//
+// CHANNEL: the items, the verdict and the text of the program; what a script prints is for
+// `tests/data/script_*.loft`.
+// @ARGS: --lib lib/loft_syntax/src
+use script;
+
+// The items of `src`, `|` between them.
+fn items(src: text) -> text {
+  [for t in script::split_top_level(src) { t.item }].join("|")
+}
+
+fn same(got: text, want: text) { assert(got == want, "got `{got}`, not `{want}`"); }
+
+fn no_script(src: text) { assert(!script::is_script(src), "taken for a script: {src}"); }
+
+fn a_script(src: text) { assert(script::is_script(src), "not taken for a script: {src}"); }
+
+fn test_a_file_of_definitions_is_no_script() {
+  no_script("fn helper() {{ print(\"hi\") }}\n");
+  no_script("struct P {{ x: integer }}\nenum E {{ A, B }}\n");
+  no_script("fn main() {{ print(\"hi\") }}\n");
+  no_script("struct M {{ v: integer }}\noperator plus(self: M, o: M) -> M {{ M {{ v: self.v + o.v }} }}\npub fn test() {{ }}\n");
+  no_script("pub operator to_text(self: integer, spec: text) -> text {{ \"\" }}\n");
+  a_script("print(\"hi\")\n");
+}
+
+fn test_what_stands_before_or_in_a_definition_makes_no_statement() {
+  no_script("#pure\nfn f() -> integer {{ 1 }}\n");
+  no_script("#cwd\nfn main() {{ print(\"hi\") }}\n");
+  no_script("// a comment\n/* block */\nfn f() {{}}\n");
+  no_script("fn f() {{ s = \"x = 5\"; print(s) }}\n");
+  no_script("SHADOW = `\nvoid main() {{{{ x = 1; }}}}\n`;\n");
+  no_script("pub fn hi() -> text\n    return \"hi\"\n");
+}
+
+fn test_a_constant_is_a_definition_and_a_variable_is_not() {
+  no_script("DX = 20.0;\nDY = -34.6;\n");
+  no_script("STEP = [\n0, 4,\n2, 4,\n];\n");
+  no_script("MAX: integer = 10;\nfn f() -> integer {{ MAX }}\n");
+  a_script("total = 0\ntotal = total + 1\n");
+  src = "struct P {{ x: integer }}\nO = P {{ x: 3 }};\nfn test() {{}}\n";
+  same(items(src), "struct P {{ x: integer }}|O = P {{ x: 3 }};|fn test() {{}}");
+  no_script(src);
+}
+
+fn test_a_directive_of_the_file_is_no_statement_and_stays_first() {
+  no_script("#width 32\nfn test_a() {{ }}\n");
+  no_script("#width 64\nstruct S {{ a: integer }}\n");
+  no_script("#link static\nfn f() {{ }}\n");
+  no_script("#width 32;\n#package\nfn f() -> integer {{ 1 }}\n");
+  no_script("#width 32\nfn main() {{ }}\n");
+  src = "#width 32\nx = 1\nfn h() {{ }}\nprint(\"{{x}}\")\n";
+  a_script(src);
+  out = script::script_desugar(src);
+  assert(out.starts_with("#width 32\nfn h() {{ }}\nfn main() {{\n"), "{out}");
+  assert(!out.contains("main() {{\n#width"), "{out}");
+}
+
+// A word that is nearly `fn` is a fault for the compiler to name, not the start of a script.
+fn test_a_mistyped_keyword_is_no_script() {
+  no_script("funcion main() {{\n  print(\"x\");\n}}\n");
+  no_script("stru Point {{ x: integer }}\n");
+  no_script("fnn helper() {{ 1 }}\n");
+  a_script("if true {{\n  print(\"y\");\n}}\n");
+  a_script("for i in 0..3 {{\n  print(\"{{i}}\");\n}}\n");
+  a_script("total = 0;\nreturn total;\n");
+}
+
+fn test_an_else_belongs_to_the_if_before_it() {
+  same(items("if x > 2 {{ a() }} else {{ b() }}\n"), "if x > 2 {{ a() }} else {{ b() }}");
+  for src in ["if x > 2 {{\n  a()\n}}\nelse {{\n  b()\n}}\n", "if x > 2 {{ a() }} // pick\nelse {{ b() }}\n",
+      "if x > 2 {{\n a()\n}}\nelse if x > 0 {{\n b()\n}}\nelse {{\n c()\n}}\n"] {
+    assert(script::split_top_level(src).len() == 1, "one item: {items(src)}");
+  }
+  same(script::split_top_level("y = if x > 2 {{ 1 }} else {{ 0 }};\n")[0]!.item, "y = if x > 2 {{ 1 }} else {{ 0 }}");
+  same(items("if x > 2 {{ a() }}\nif x > 1 {{ b() }}\n"), "if x > 2 {{ a() }}|if x > 1 {{ b() }}");
+  same(items("if x > 2 {{ a() }}\nelsewhere = 4\n"), "if x > 2 {{ a() }}|elsewhere = 4");
+}
+
+fn test_a_statement_ends_where_its_line_is_complete() {
+  same(items("fn a() {{}}\nfn b() {{}}\nstruct S {{ x: integer }}\n"), "fn a() {{}}|fn b() {{}}|struct S {{ x: integer }}");
+  same(items("x = 1 +\n2\nprint(x)\n"), "x = 1 +\n2|print(x)");
+  same(items("v = [\n1,\n2,\n]\nprint(v)\n"), "v = [\n1,\n2,\n]|print(v)");
+}
+
+// A string ends at its own closing quote: `{{{{` opens no hole, and a string in a hole is passed whole
+// (loft#1271).  Where a string ends too early, what follows is swallowed or split.
+fn test_a_string_is_passed_whole() {
+  for word in ["\"plain\"", "\"got: {{shout(\"a\\\"b\")}}\"", "\"{{{{literal}}}} {{f(\"x\")}}\"", "\"{{f(\"}}\")}}\"", "\"esc \\\" inside\""] {
+    same(items("fn a() {{ p({word}); }}\nfn main() {{ a(); }}\n"), "fn a() {{ p({word}); }}|fn main() {{ a(); }}");
+    same(items("fn main() {{ a(); }}\nfn a() {{ p({word}); }}\n"), "fn main() {{ a(); }}|fn a() {{ p({word}); }}");
+    same(items("x = {word}\ny = \"b\"\n"), "x = {word}|y = \"b\"");
+    no_script("fn a() {{ p({word}); }}\nfn main() {{ a(); }}\n");
+  }
+}
+
+// What holds no code cuts no statement and keeps none open (loft#3174).
+// @falsified-at: 7a55ad76c — one item for every pair with a bracket or a quote, three for `';'`
+fn test_a_character_a_backtick_text_and_a_comment_are_passed_whole() {
+  for word in ["'('", "'}}'", "';'", "'\"'", "'\\''", "`a ( b; \"`", "1 /* a (; \" */", "2 // it's ("] {
+    same(items("x = {word}\ny = 2\n"), "x = {word}|y = 2");
+    same(items("SEP = {word}\n;\nfn main() {{ }}\n"), "SEP = {word}\n;|fn main() {{ }}");
+    no_script("fn is(c: character) -> boolean {{\n c == {word}\n}}\nfn main() {{ }}\n");
+  }
+  for open in ["x = \"a", "x = `a", "x = 1 /* a", "x = (", "x = 1 +", "f(1,"] {
+    assert(script::statement_incomplete(open), "{open} goes on");
+  }
+  for whole in ["x = \"a {{ b\"", "it's", "x = '\"'", "\"a\" // +"] {
+    assert(!script::statement_incomplete(whole), "{whole} is whole");
+  }
+}
+
+fn test_the_program_a_script_becomes() {
+  same(script::script_desugar("print(\"a\");\nprint(\"b\");\n"), "fn main() {{\nprint(\"a\");\nprint(\"b\");\n}}\n");
+  same(script::script_desugar("count = 0\nprint(count)\n"), "fn main() {{\ncount = 0\n;\nprint(count)\n;\n}}\n");
+  same(script::script_desugar("count = 0;\nprint(count);\n"), "fn main() {{\ncount = 0;\nprint(count);\n}}\n");
+  assert(!script::script_desugar_mapped("fn main() {{ print(\"hi\") }}\n").ok, "a program with a main");
+  assert(!script::script_desugar_mapped("fn f() {{}}\nstruct S {{ x: integer }}\n").ok, "a library");
+}
+
+// Each line of the program, with the line of the script it came from.
+fn mapped(src: text) -> text {
+  d = script::script_desugar_mapped(src);
+  lines = d.source.split('\n');
+  [for i in 0..len(d.line_map) if i < len(lines) {
+    "{d.line_map[i]!}:{lines[i]!}"
+  }].join("|")
+}
+
+fn test_a_line_of_the_program_knows_its_line_in_the_script() {
+  got = mapped("name = \"world\"\nprintt(\"hi\")\n");
+  assert(got.starts_with("1:fn main() {{|1:name = \"world\"|1:;|2:printt(\"hi\")|2:;"), got);
+  got2 = mapped("a = 1\nfn helper() {{ 1 }}\nb = 2\n");
+  assert(got2.starts_with("2:fn helper() {{ 1 }}|") && got2.contains("|3:b = 2|"), got2);
+}
+
+// No file the compiler takes as a program is a script; one that is meant to be refused, or is a
+// script by its own word, says so.
+fn sweep(dir: text) -> integer {
+  seen = 0;
+  for f in file(dir).files() {
+    at = f.path;
+    if is_dir(at) {
+      if !at.ends_with("error_messages") { seen += sweep(at); }
+    } else if at.ends_with(".loft") {
+      src = f.content() ?? "";
+      if !src.contains("@EXPECT_ERROR") && !src.contains("@EXPECT_FAIL") && !src.contains("@SCRIPT") {
+        assert(!script::is_script(src), "{at} is taken for a script");
+        seen += 1;
+      }
+    }
+  }
+  seen
+}
+
+fn test_no_program_of_the_repository_is_taken_for_a_script() {
+  top = "{source_dir()}/../..";
+  assert(sweep("{top}/default") > 5, "the standard library was read");
+  assert(sweep("{top}/tests") > 500, "the test programs were read");
+}
