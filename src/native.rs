@@ -2893,6 +2893,9 @@ pub(crate) fn dbref_to_parsed(stores: &Stores, src: &DbRef) -> crate::json::Pars
     }
 }
 
+/// 2^63: the first whole number above every `integer`.
+const INTEGER_END: f64 = 9_223_372_036_854_775_808.0;
+
 /// The digits the `JNumber` at `v`, whose value is `n`, keeps (`@FR-N-Json`).
 fn jnumber_digits<'a>(stores: &'a Stores, v: &DbRef, n: f64) -> Option<&'a str> {
     let at = u32::from(stores.position(stores.name("JNumber"), "digits"));
@@ -2942,7 +2945,7 @@ pub(crate) fn materialise_primitive_into(
         crate::json::Parsed::Digits(n, digits) => put_jnumber(stores, slot, *n, digits),
         // The least `integer` is the null: the number that lies there is held by its digits.
         crate::json::Parsed::Int(i64::MIN) => {
-            put_jnumber(stores, slot, i64::MIN as f64, &i64::MIN.to_string());
+            put_jnumber(stores, slot, -INTEGER_END, &i64::MIN.to_string());
         }
         // Integer-shaped numbers materialise as `JInteger`, holding
         // the exact i64; `as_long`/`as_integer` read it without f64 rounding.
@@ -3263,7 +3266,7 @@ fn n_as_long(stores: &mut Stores, stack: &mut DbRef) {
         match jnumber_digits(stores, &v, n) {
             Some(d) => crate::json::whole_of(d).unwrap_or(i64::MIN),
             // 2^63 and up, and anything that is no number, is no `integer`.
-            None if n.trunc().abs() < -(i64::MIN as f64) => n.trunc() as i64,
+            None if n.trunc().abs() < INTEGER_END => n.trunc() as i64,
             None => i64::MIN,
         }
     } else {
