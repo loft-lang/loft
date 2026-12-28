@@ -1824,6 +1824,10 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 list += nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
+            } else if copies_slot(e, x, sed, r) {
+              if !e.first_pass {
+                list += [el::cl(e, "OpCopyRecord", [x.code, slot_ref, kt])];
+              }
             } else {
               if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
                 return null;
@@ -2152,6 +2156,10 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           // the cure, as for any scalar.
           el::diag_error(e, closing_brace_after(e, el_ex_null::node_start(e, fe!)) + 1, "Cannot assign {el_convert::source_type_name(e, x.tp)} to field {def.name}.{fname} of type {el_convert::source_type_name(e, at)} — use 'as {el_convert::source_type_name(e, at)}' to cast explicitly");
           fc = x.code;
+        }
+        // (The first pass reads a field declared `S?` before its slot type is made.)
+        if fc == null && e.first_pass && is_nullable_wrapper(e, x.tp) && struct_ref(e, el_types::base(at)) == nullable_payload(e, el_types::struct_enum_def(x.tp)) {
+          fc = ir::NdNull;
         }
         if fc == null {
           ab2 = el_types::base(at);
@@ -2952,25 +2960,54 @@ pub fn nullable_slot_write_from(e: el::El, vars: el_vars::Vars, syn: integer, sl
   el_ir::v_if(test, ir::NdInsert { items: present }, absent)
 }
 
+// Is `x` another slot of the tagged type `syn`, copied as it lies, tag and payload?  Not where it
+// reads the record `r` under construction: that record's own slot is cleared first (`@FR-E-Asgn`).
+pub fn copies_slot(e: el::El, x: Ex, syn: integer, r: ir::Node) -> boolean {
+  root = place_root(e, r);
+  is_nullable_wrapper(e, x.tp) && el_types::struct_enum_def(x.tp) == syn && (root < 0 || !el_ir::reads_var(x.code, root))
+}
+
+// `Parser::stash_views` (`@FR-B-View`): the stash `src` of `value` views the root of a projection
+// (`a.1`, `s.h`), or what the read of a slot through its tag views.  A payload that can hold
+// itself keeps a copy of its own: its source may lie in the slot that is written.
+fn stash_views(e: el::El, vars: el_vars::Vars, src: integer, sd: integer, value: ir::Node) {
+  if e.first_pass || el_schema::on_size_cycle(e, sd) {
+    return;
+  }
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      at = if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 0 } else if nm == "OpStep" || nm == "OpStepKey" { 1 } else { -1 };
+      root = if at >= 0 && at < len(args) { place_root(e, args[at]!) } else { -1 };
+      if root >= 0 {
+        el_vars::depend(vars, src, root);
+      }
+    },
+    NdTupleGet { var } => { el_vars::depend(vars, src, var); },
+    NdBlock { block } => if block[0].name == "nullable_slot_read" {
+      for d in el_types::deps(block[0].result[0] ?? ir::TyVoid) {
+        if d >= 0 && d < len(vars.vars) {
+          el_vars::depend(vars, src, d);
+        }
+      }
+      if len(block[0].operators) > 0 {
+        match block[0].operators[0]! {
+          NdSet { var } => { el_vars::depend(vars, src, var); },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
 // `emit_nullable_slot_write` (@PLN25): `value` held in a work-ref, then written through
 // `nullable_slot_write_from`.
 pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, value: ir::Node, fresh: boolean = false) -> vector<ir::Node> {
   sd = nullable_payload(e, syn);
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
   write = nullable_slot_write_from(e, vars, syn, slot_ref, src, fresh);
-  // `@FR-B-View`: a stash of a projection (`s.h`, `v[i]`) views the projection's root.
-  if !e.first_pass {
-    match el_ir::unspan(value) {
-      NdCall { def_nr: vd, args: va } => {
-        root = if starts_with(el::def(e, vd).name, "OpGet") && len(va) > 0 { place_root(e, va[0]) } else { -1 };
-        if root >= 0 {
-          el_vars::depend(vars, src, root);
-        }
-      },
-      NdTupleGet { var: tv } => { el_vars::depend(vars, src, tv); },
-      _ => {}
-    }
-  }
+  stash_views(e, vars, src, sd, value);
   named: vector<ir::Node> = [];
   bound = name_coalesced(e, vars, value, sd, named);
   named + [el_ir::v_set(src, bound), write]
@@ -4975,6 +5012,8 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
               out += [nullable_set_null(e, vars, sed, slot_ref)];
             } else if struct_ref(e, el_types::base(nx.tp)) == nullable_payload(e, sed) {
               out += nullable_slot_write(e, vars, sed, slot_ref, nx.code);
+            } else if copies_slot(e, nx, sed, r) {
+              out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
             } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
               return null;
             } else {

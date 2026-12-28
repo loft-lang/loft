@@ -968,6 +968,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
       } else if struct_ref(e, el_types::base(tx.tp)) == pay {
         xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_into::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, tx.code, fresh: true) } }, elem_decl)];
+      } else if el_ex_into::copies_slot(e, tx, tsyn, ir::NdVar { n: elm }) {
+        xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { el::cl(e, "OpCopyRecord", [tx.code, ir::NdVar { n: elm }, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }]) }, elem_decl)];
       } else {
         if !el_types::is_unknown(tx.tp) {
           el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");

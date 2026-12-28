@@ -430,6 +430,13 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
   if nx_nl.tp is TyNull {
     return ex(el_ex_into::nullable_set_null(e, vars, syn, ir::NdVar { n: v }), ir::TyVoid);
   }
+  if is_nullable_wrapper(e, nx_nl.tp) {
+    rs = el_ex_into::read_through_tag(e, vars, nx_nl);
+    if rs == null {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    nx_nl = rs!;
+  }
   ex(el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, nx_nl.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid)
 }
 

@@ -229,6 +229,10 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
           if !e.first_pass {
             steps = el_ex_into::nullable_slot_write(e, vars, tsyn, tat, tx.code, fresh: true);
           }
+        } else if el_ex_into::copies_slot(e, tx, tsyn, tat) {
+          if !e.first_pass {
+            steps = [el::cl(e, "OpCopyRecord", [tx.code, tat, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }])];
+          }
         } else {
           if !el_types::is_unknown(tx.tp) {
             el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");
