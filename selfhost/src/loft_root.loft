@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — where the program finds what belongs to it: `default/`, `src/c/` and `index/`.
+#package
+
+const MOST_STEPS = 8;
+
+// The directory that holds `default/01_code.loft`: `start`, an absolute path, or the nearest one above it;
+// "" for none.  An installed loft is `<prefix>/bin/loft` and has its own in `<prefix>/share/loft`.
+pub fn above(start: text) -> text {
+  cur = start;
+  for _ in 0..MOST_STEPS {
+    if cur == "" {
+      break;
+    }
+    front = if cur == "/" { "" } else { cur };
+    if exists("{front}/share/loft/default/01_code.loft") {
+      return "{front}/share/loft";
+    }
+    if exists("{front}/default/01_code.loft") {
+      return cur;
+    }
+    if cur == "/" {
+      break;
+    }
+    at = cur.rfind("/") ?? 0;
+    cur = if at == 0 { "/" } else { cur[..at] };
+  }
+  ""
+}

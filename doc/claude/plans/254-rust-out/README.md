@@ -454,30 +454,27 @@ were run are named.
 
 ### The whole ledger
 
-All 1,478 tests inside `src/` have a property and a verdict.
+All 1,488 tests inside `src/` have a property and a verdict, and a check of every push says so
+(`probes/src_tests.py --check`): a `covered` row names a test that is there, a `made` row the Part of
+[PORT_WORK.md](PORT_WORK.md) that builds it, a `leaves` row its reason.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 436 | 83 | 22 | — |
-| Not ported: the tool must still do it | 68 | 127 | 54 | — |
-| The C runtime | 239 | 11 | 8 | — |
-| A loft program can see it | 222 | 2 | 1 | 3 |
-| The Rust alone | — | — | — | 287 |
-| **1,478** | **965** | **223** | **85** | **290** |
+| The port has a counterpart | 548 | 57 | 17 | — |
+| Not ported when it was read: the tool must still do it | 95 | 40 | 8 | 1 |
+| The C runtime | 246 | 4 | 2 | — |
+| A loft program can see it | 226 | 3 | 2 | 1 |
+| The Rust alone | 16 | — | — | 251 |
+| **1,488** | **1,131** | **104** | **29** | **253** |
 
-- **Of 1,474 tests 242 have nothing beside them yet.**  222 were covered when the ledger was
-  read; the rest came with the ports of Parts 5, 6 and 8, and with the tests of the C runtime.
+- **104 tests are still to write**, 25 of them for what the port has already (Part 8, row 29).
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
   count of tests to write, the latter in C (R17).
-- **291 rows say the port visibly does something else.**  Five were run and differ
-  ([PORT_WORK.md](PORT_WORK.md) Parts 6 and 7), three were run and are equal; the rest are
-  read, and Parts 5 and 8 list the gravest.
 - **41 of the 222 rows covered at first rest on the suite's attic**, and 14 on a `.loft` test only a
   Rust harness runs.
-- **Few rows were shown on a defect.**  The tests in `src/c/tests/` were, each on a fault planted in
-  the runtime.  Any other covered row whose note says nothing of it is a reading that a test asserts
-  the property, not a test seen to go red.
+- **Not every row was shown on a defect.**  Where one was, the note says so.  Any other covered row is a
+  reading that a test asserts the property.
 
 For the owner:
 

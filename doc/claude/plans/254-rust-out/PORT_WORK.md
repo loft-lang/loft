@@ -311,6 +311,31 @@ Open, found by reading the rows that were to leave once more against R20:
 | 17 | A program or a directory whose name on disk is not valid UTF-8 is refused with that reason; the port says `no such file` | measured |
 | 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
 | 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
+| 20 | Its own files go to `LOFT_TMPDIR`, and to a whole path whatever `TMPDIR` says; what a loft that was killed left behind is removed, and never what belongs to a process that lives | measured: `LOFT_TMPDIR` is not read |
+| 21 | A package that names a system's library in `[native] runtime-libs` is refused when that library is not there, with the advice to install it; a name of another system is passed over.  The port says it at `loft install` alone | measured |
+| 22 | Where the C declared by a `#c` binding is not that of the system's header, the message names the binding and quotes both; the port shows what the C compiler said | read |
+| 23 | `LOFT_PAGE_CACHE_BYTES` bounds the memory that a store read over HTTP takes (`REMOTE_STORES.md`) | read |
+| 24 | On Windows: a package is told from its neighbour whatever the case and the separator, `\\?\C:\work` is `C:\work`, a drive is taken only before a root, a library is linked with its `.lib`, a script runs with the bash beside Git.  On a Mac: a library carries `@rpath/<name>`.  Written for the most part; nothing runs it there | read |
+| 25 | The checks of the repository that stand in `src/`: Python reads UTF-8, the counts of what only one system can run, the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites | read |
+| 26 | What is kept between two runs: a file nobody used for long goes, one that lost its image goes, a new file takes the place of an old one whole, a header of another compiler is not read, and a unit without code never stands for one with code | read |
+| 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
+| 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 does not fit an `integer` (loft-lang/loft#3359) | read |
+
+**Row 29: there, and no test says so.**  Each needs one that goes red on the defect the ledger names:
+
+- a library's names, its aliases and its generics answer the same from the kept image as from the source; a
+  wrapper made while a library is read is found from every file; two types keep their names in a kept table;
+- the header pass declares what the whole compile ends with, over every program;
+- both passes read one text of a file that changes on disk between them, and a source held in memory is
+  compared by the path it was given;
+- a `match` over 16 integers or more is one `switch`;
+- a write into a locked store ends the program with the report, and no record is made of a type variable;
+- a clean index leaves nothing out, a release's list of functions is read, and a pair of index and signature
+  of one commit names that commit when it does not fit;
+- a field that may no longer be null is no plain hand-over, and `loft layout --accept` settles a changed
+  baseline; a sandboxed function that reaches a `#c` binding is refused without `native_ffi`;
+- no name of a type begins with a digit, which would make the key of a function unreadable.
+
 
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
 interpreted ("not found in the process") nor compiled (undefined references), and `optional-libs` was
