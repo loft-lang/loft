@@ -331,7 +331,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // (A METHOD call's record answer — `c.run().ok` — borrows nothing, and the chain goes on: it is
   // held in an inline ref (`parse_part_inner`'s hold, `.` next), as a field step's record is.)
   // (Only a CALL of a function — not `T.parse(…)`, which lowers to a cast and is held nowhere.)
-  if !e.first_pass && match e.p.nodes[re!] { SMember { call: mcall } => mcall, _ => false } && !(x.code is NdVar) && match x.tp { TyReference { dep } => len(dep) == 0, _ => false } && match el_ir::unspan(x.code) { NdCall { def_nr: mcd } => starts_with(el::def(e, mcd).name, "t_") || starts_with(el::def(e, mcd).name, "n_"), _ => false } {
+  if held_receiver(e, re!, x) {
     x = chain_hold(e, vars, x, true);
   }
   // A field of an `S?` slot is read through its tag: absent reads as the null `S?`.
@@ -905,6 +905,21 @@ fn hold_projected(vars: el_vars::Vars, x: Ex, def_nr: integer, args: vector<ir::
   read = ir::NdCall { def_nr: def_nr, args: [record] + args[1..] };
   code = match x.code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read };
   ex(code, el_types::with_deps(x.tp, [w]))
+}
+
+// Is `x`, the receiver `re` a chain reads on through, a record of its own the chain has to hold
+// (`parse_part_inner`, `.` next): the answer of a method call, or a member of a tuple literal
+// (`(made(i), 1).0.items`), which borrows nothing?
+pub fn held_receiver(e: el::El, re: integer, x: Ex) -> boolean {
+  if e.first_pass || !match x.tp { TyReference { dep } => len(dep) == 0, _ => false } {
+    return false;
+  }
+  code = el_ir::unspan(x.code);
+  match e.p.nodes[re] {
+    SMember { call } => call && match code { NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "t_") || starts_with(el::def(e, def_nr).name, "n_"), _ => false },
+    STupleGet { index: _ } => code is NdCall || code is NdBlock || code is NdIf,
+    _ => false
+  }
 }
 
 // `parse_field`'s chain hold: a record a field step reads out of something that is no variable,
@@ -2329,7 +2344,7 @@ pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, nam
     SMember { at: ra, e: rre, name: rn, args: rargs, call: rc } => if el_ex_member::is_field_step(e, re) { el_ex_member::member(e, vars, ra, rre, rn, rargs, rc, true) } else { el_ex_assign::expression(e, vars, re) },
     _ => el_ex_assign::expression(e, vars, re)
   };
-  if !e.first_pass && match e.p.nodes[re] { SMember { call: mcall } => mcall, _ => false } && !(rx.code is NdVar) && match rx.tp { TyReference { dep } => len(dep) == 0, _ => false } && match el_ir::unspan(rx.code) { NdCall { def_nr: mcd } => starts_with(el::def(e, mcd).name, "t_") || starts_with(el::def(e, mcd).name, "n_"), _ => false } {
+  if el_ex_member::held_receiver(e, re, rx) {
     rx = el_ex_member::chain_hold(e, vars, rx, true);
   }
   method_call_on(e, vars, at, rx, re, name, args)
