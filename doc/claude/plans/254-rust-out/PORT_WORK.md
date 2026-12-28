@@ -35,6 +35,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
 | 1 | [Tests that nothing runs](#10-test-programs-in-the-wrong-place) | the next pull request is red on it, and it is short |
+| 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all, and stepping back stores only what changed |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 8 | [A variable named like a temporary](#8-a-variable-named-like-a-compiler-temporary) | loft#3329: the port refuses what Rust takes |
 | 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
@@ -422,7 +423,7 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 7 | Android packaging ended before the signed package (`android.rs`) | **done**: `lil_android.loft`, `selfhost/tests/android_test.loft`, over a stand-in NDK, SDK and JDK. To do: a library whose `[native] component` is built for the device (`libloft_net`), which is refused by name; a build with a real NDK (`tests/android_target.rs`) |
 | 8 | `LOFT_PROFILE` on the port's interpreter (`profiler.rs`) | **done**: `lil_profile.loft`, `selfhost/tests/profile_test.loft`. Not carried: question 26; the arms of a `par` are not sampled |
 | 9 | `gendoc`: the site and the reference document | **done**: `selfhost/front/gendoc.loft` over `site.loft`, `site_std.loft`, `site_libs.loft`, `site_pages.loft` and `site_typst.loft`; `selfhost/tests/site_test.loft`. The 227 files it writes on this checkout are the Rust's byte for byte. The Rust stays the one that writes `doc/` until the switch: `make doc`, `scripts/` and the text of `tests/doc_hygiene.rs` name its command. Left for the prompt: the catalogue of features (`doc_catalogue.rs`, `doc_construct.rs`, `doc_site.rs`) |
-| 10 | The language server and the debug adapter: no `loft-lsp`, no `loft-dap`, no `loft debug --rpc` | **done**: `loft lsp` (`lang_server.loft` and the `lang_*` files, `selfhost/tests/lang_server_test.loft`), `loft debug --rpc` and `loft dap` (`lil_rpc.loft`, `lil_dap.loft`, `lil_wire.loft`, `selfhost/tests/debug_wire_test.loft`). Stepping back keeps a copy of the process for each stop, which Windows has no call for: it is not offered there. To do: the names `loft-lsp` and `loft-dap` for an editor that asks for a program |
+| 10 | The language server and the debug adapter: no `loft-lsp`, no `loft-dap`, no `loft debug --rpc` | **done**: `loft lsp` (`lang_server.loft` and the `lang_*` files, `selfhost/tests/lang_server_test.loft`), `loft debug --rpc` and `loft dap` (`lil_rpc.loft`, `lil_dap.loft`, `lil_wire.loft`, `selfhost/tests/debug_wire_test.loft`). To do: stepping back on Windows ([Part 13, 11](#11-every-debugging-feature-on-every-platform)), and the names `loft-lsp` and `loft-dap` for an editor that asks for a program |
 | 11 | `loft-keygen`: a key for the registry, a signature made and asked after | **done**: `selfhost/front/keygen.loft` over `lil_keygen.loft`; `selfhost/tests/keygen_test.loft`, and `integrity_test.loft` holds the signature to RFC 8032. Each tool takes the other's signature |
 | 12 | `[native] component`: the C libraries that ship beside the program (`net`, `gui`, …), and `loft-components`, which makes them. The port knew no component, so no program that uses `web`, `server` or `ssh` started on it | **done**: `lil_components.loft`, `selfhost/front/components.loft`, `selfhost/tests/components_test.loft`. The port asks for the component where the Rust runs a program that touches only what the loft itself has of it (`n_byte_at`, `n_pack_*`): one without its component does not start |
 | 13 | The port had never compiled its own standard library: its image came from the Rust. It refused `01_code.loft` at the first line, and past that lost an overload, a seek, every operator's number and every capability | **done**: `lil_library_image::made`; 630 of the 631 programs in `tests/scripts` pass on the image the port made itself (the one left is 2708). Compared field by field with the Rust's image |
@@ -597,6 +598,59 @@ Rows 1 to 6 stand on `refs/keep/next-pass`, joined from `532140acd2`.  One line 
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
 replaces the place through its link must be seen; the bind itself is taken by the cure in
 `el_walk_replace.loft`.  Merge that ref before the next offer.
+
+### 11. Every debugging feature on every platform
+
+The owner keeps every debugging feature, on Linux, macOS and Windows alike; none is dropped with the Rust.
+Stepping back is to store what a step changed, never the whole memory again.
+
+**a. Stepping back.**  `loft_crt_keep_moment` keeps a copy of the process (`fork`), which Windows cannot do.
+The Rust (`State::snapshot_checkpoint`, `Stores::snapshot_heap`) copies every store at each step: with one
+list of a million numbers, 20 steps take 474 MB and 60 steps 1268 MB, where 58 MB does without stepping back.
+
+One design for both halves, in loft in loft first, then the same in the Rust:
+
+- **One second copy, and differences.**  Beside each store of the debugged program stands one copy, as it was
+  at the last stop.  At the next stop the two are compared in blocks of 256 bytes.  A block that differs goes
+  into the record of that step (store, place, the old bytes), and the second copy takes the new ones.  A step
+  back writes the newest record into the store and into the copy.  A trial in C compares 64 MB in 5 ms, 512 MB
+  in 35 ms, and keeps 1 KB for a step that changes four bytes.
+- **What a step can also do.**  A store that was made is released, one that was released comes back whole, one
+  that grew or shrank gets its size back, and with each its entry in the table of stores.  The registers of the
+  run (`Session.s`, `Session.ctx`: place, call stack, coroutines) are part of the record, and so is what the C
+  runtime holds for the program outside its stores: list that first.
+- **Only the program's stores.**  The debugger's own live in the same table: its breakpoints, watches and
+  history must not go back.  Say how the two are told apart before building on it.
+- **The compare is one routine in the C runtime** (`selfhost/crt/shim/`), plain C99, tested on its own: no
+  difference, the first and the last byte, a size that is no multiple of the block, a store that grew.
+- **A bound in bytes** beside the bound in steps (`LOFT_REVERSE_DEPTH`): the oldest go first.
+- Nothing is copied or compared while stepping back is off.  A store in a mapped file is refused, as today.
+  What a program did outside itself, such as a file it wrote, stays done, as today.
+
+Prove it by a program that makes, grows, shrinks and releases stores, and suspends a coroutine: step to the
+end, step back to the start, and at each stop compare all its memory with a whole copy made for the test.  On
+Linux the answers are those of the process copy too, before that is taken out.
+
+**b. The prompt on Windows.**  `loft_crt_input_columns` and `loft_crt_input_keys` answer 0 there, so
+`lil_line.loft` has no editing keys and no history, which the Rust has through `rustyline`.  The console
+calls give both (`GetConsoleScreenBufferInfo`, `SetConsoleMode`).  See whether a pause can be asked for from
+a console too: `loft_crt_input_waiting` reads a pipe only.
+
+**c. The profiler.**  `LOFT_OP_NGRAMS`, the bytes copied in `LOFT_OP_CENSUS` and `LOFT_NET_PROFILE` are ported,
+all three.
+
+Then go through the debugger, the profiler and the traces once more, on what the C runtime answers under
+`_WIN32`, and list here whatever else the port does not have there.
+
+**d. The rows that leave.**  R20 allows no loss a user can see.  Read the `leaves` rows of
+[src-ledger.tsv](src-ledger.tsv) again by that measure, and turn each that is one into `made`.  One is known:
+a directory whose name on disk is not valid UTF-8 can be read, written and listed by the Rust
+(`src/file_access/mod.rs`).
+
+**Done when** 200 steps over the list of a million numbers stay under three times the memory of the same
+session without stepping back, on both halves; `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
+stepping back pass on Linux, macOS and Windows; and no row of QUESTIONS.md or this file calls a debugging
+feature "not offered".  Hand over a, b, c and d each on its own.
 
 An issue goes by age: take the oldest one you hold first, and file what you find on the way without
 claiming it, unless the same commit cures it.
