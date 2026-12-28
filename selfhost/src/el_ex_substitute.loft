@@ -645,7 +645,9 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         }
         r0 = re_resolve_stub(e, def_nr, h, bound);
         if r0 >= 0 {
-          return ir::NdCall { def_nr: r0, args: sa[..len(el::def(e, r0).attributes)] };
+          // (An interface's default is a template of its own: its instance takes the buffer the call
+          // hands already, so nothing is cut.)
+          return ir::NdCall { def_nr: r0, args: if el::def(e, r0).def_type == el::DT_GENERIC { sa } else { sa[..len(el::def(e, r0).attributes)] } };
         }
         if el::def(e, def_nr).operator_form && key_rest(el::def(e, def_nr).name) == "#to_text" && visible_count(el::def(e, def_nr)) == 1 && len(sa) == 2 {
           return ir::NdCall { def_nr: def_nr, args: sa + [ir::NdInt { n: -2147483641 }, ir::NdInt { n: h }] };
