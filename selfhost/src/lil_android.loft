@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN106 — `--native-android`: a loft program as an Android app.  The NDK's clang builds the program's C,
+// @I68 @PLN106 — `--native-android`: a loft program as an Android app.  The NDK's clang builds the program's C,
 // the entry `android/loft_android_main.c` and the NDK's app glue into one activity library; the SDK's and
 // the JDK's tools pack that and the files the program opens as an `.apk`, and sign it.  An output that ends
 // in `.so` is the library alone, which needs the NDK only.

@@ -762,7 +762,7 @@ impl Parser {
     /// nothing of it ([`Self::arm_expectation`]), so it is asked here: `if c { a } else { "t" }`
     /// over `a: i32` read the text as a number.
     pub(super) fn misfits_named_width(sibling: &Type, arm: &Type) -> bool {
-        matches!(sibling, Type::Integer(sp) if sp.forced_size.is_some())
+        matches!(sibling.base(), Type::Integer(sp) if sp.forced_size.is_some())
             && !matches!(
                 arm.peel_link().base(),
                 Type::Integer(_)

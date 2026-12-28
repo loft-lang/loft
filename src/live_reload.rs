@@ -682,7 +682,7 @@ fn commit(
 ) -> usize {
     // The slots of the new bodies' locals, and what each releases where it ends.
     crate::scopes::check(&mut parser.data, &mut parser.database);
-    crate::typedef::sync_capture_ownership(&mut parser.data, &mut parser.database);
+    crate::typedef::sync_capture_ownership(&parser.data, &mut parser.database);
     let have = state.database.types.len();
     for new in parser.database.types.iter().skip(have) {
         state.database.types.push(new.clone());
