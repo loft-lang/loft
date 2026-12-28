@@ -3338,6 +3338,18 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (A vector local bound by `&` — `pe = &e`, the view of `e` — is written through the same way:
   // `OpClearVector(pe)`, then the literal's pushes, never a store of its own.)
   vec_link = vars.vec_links.contains(v) && el_types::base(el_vars::tp(vars, v)) is TyVector;
+  linked_keyed = match el_vars::tp(vars, v) { TyRefVar { inner: kli } => keyed_kind(el_types::base(kli)), _ => false };
+  // `@FR-B-Ref-Uniform`: `p = null` on a `&` collection empties the slot the link names and marks
+  // it absent (`nulls_a_backed_collection_local`), as `s.items = null` writes a field's.
+  if link && !declaring && (linked_vec || linked_keyed) && e.p.nodes[rhs!] is SNull {
+    slot_tp = match el_vars::tp(vars, v) { TyRefVar { inner: sli } => sli, _ => ir::TyVoid };
+    if slot_tp is TyOptional {
+      nulled = if e.first_pass { ex(ir::NdNull, ir::TyVoid) } else { null_backed_collection_local(e, vars, v, slot_tp, true) };
+      if nulled != null {
+        return nulled!;
+      }
+    }
+  }
   if (link && linked_vec || vec_link) && !declaring {
     avw = el_ex_assign_link::assign_amp_vec_write(e, vars, v, link && linked_vec, vec_link, rhs!);
     if avw != null {
@@ -3361,8 +3373,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // `@FR-B-Ref-Write`, `@PLN239` P4 S6c (`Parser::keyed_place`): a whole write through a `&`
   // keyed parameter replaces the place's contents in place (`OpReplaceKeyed`), as a `&`
-  // collection link does; `null` on `&keyed?` writes the null sentinel.
-  linked_keyed = match el_vars::tp(vars, v) { TyRefVar { inner: kli } => keyed_kind(el_types::base(kli)), _ => false };
+  // collection link does.
   if link && linked_keyed && !declaring {
     kinner = match el_vars::tp(vars, v) { TyRefVar { inner: kli2 } => kli2, _ => ir::TyVoid };
     dep_free = el_types::without_deps(el_types::base(kinner));
@@ -3372,11 +3383,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     vars.expect_node = -1;
     vars.expect = ir::TyVoid;
     if kx.tp is TyNull {
-      if !(kinner is TyOptional) {
-        el::refuse(e, "a `null` written through a `&` link to a place of this type: {type_kind(kinner)}");
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      return ex(if e.first_pass { ir::NdNull } else { el_ir::v_set(v, el::cl(e, "OpNullRefSentinel", [])) }, ir::TyVoid);
+      el::refuse(e, "a `null` written through a `&` link to a place of this type: {type_kind(kinner)}");
+      return ex(ir::NdNull, ir::TyVoid);
     }
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
@@ -4374,7 +4382,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // ABSENT (`vector_db_init` with `DbRef::ABSENT_REC`).  A `&`-linked vector or a keyed local is
   // emptied and marked ABSENT in place.  A first bind keeps the sentinel.
   if !e.first_pass && x.tp is TyNull && cur_tp is TyOptional && el_types::is_collection(el_types::base(cur_tp)) && !vars.vars[v].argument && !(declaring && !vars.annotated.contains(v)) {
-    nb = null_backed_collection_local(e, vars, v, cur_tp);
+    nb = null_backed_collection_local(e, vars, v, cur_tp, vars.amp_vectors.contains(v) || vars.vec_links.contains(v));
     if nb != null {
       return nb!;
     }
@@ -4414,7 +4422,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   ex(out_node, ir::TyVoid)
 }
 
-fn null_backed_collection_local(e: el::El, vars: el_vars::Vars, v: integer, cur_tp: ir::TypeT) -> Ex? {
+// The write of `null` to the collection `v` names, its slot of type `cur_tp`; `shared` where
+// another name reaches the same slot (a `&` link).
+fn null_backed_collection_local(e: el::El, vars: el_vars::Vars, v: integer, cur_tp: ir::TypeT, shared: boolean) -> Ex? {
   cb = el_types::base(cur_tp);
   vv = ir::NdVar { n: v };
   mark = el::cl(e, "OpSetInt4", [vv, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]);
@@ -4423,7 +4433,7 @@ fn null_backed_collection_local(e: el::El, vars: el_vars::Vars, v: integer, cur_
     kclear = el::cl(e, "OpClearKeyed", [vv, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(cb)) }]);
     return ex(el_ir::v_if(test, ir::NdNull, ir::NdInsert { items: [kclear, mark] }), ir::TyVoid);
   }
-  if vars.amp_vectors.contains(v) || vars.vec_links.contains(v) {
+  if shared {
     return ex(el_ir::v_if(test, ir::NdNull, ir::NdInsert { items: [el::cl(e, "OpClearVector", [vv]), mark] }), ir::TyVoid);
   }
   match cb {

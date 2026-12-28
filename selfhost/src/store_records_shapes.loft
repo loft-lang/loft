@@ -2092,7 +2092,8 @@ fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
 }
 
 // A call that may write back through a `&` argument (`@FR-F-ParamRef`) rebinds it where the
-// graphs do not follow: the store it named is one they cannot vouch for (`lost`).
+// graphs do not follow: the store it named is one they cannot vouch for (`lost`),
+// maybe freed from here on.
 fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
   if st.shapes.mode != SHAPES_SET || d < 0 || d >= len(r.b.data.definitions) {
     return;
@@ -2109,6 +2110,7 @@ fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
           if wv != null {
             w = wv!;
             cause = "`{callee}` replaced `{var_name(r, w)}`";
+            releases = may_write_back(r.b, r.ops.own_ops, d, a#index);
             out: vector<Graph> = [];
             for g0 in st.shapes.gs {
               g = clone_graph(g0);
@@ -2117,6 +2119,13 @@ fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
                 r.shape.lost = iset_add(r.shape.lost, g.nodes[gt]!.site);
               }
               wt = walk_node_of(r, g, w);
+              if releases && is_node_tgt(wt) {
+                nd = g.nodes[wt]!;
+                r.shape.lost = iset_add(r.shape.lost, nd.site);
+                if nd.freed == ND_LIVE {
+                  g.nodes[wt] = GraphNode { site: nd.site, freed: ND_MAYBE, slots: nd.slots, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
+                }
+              }
               if !below_walked(r, g, w, wt) {
                 replace_walked(r, g, wt, cause);
               }

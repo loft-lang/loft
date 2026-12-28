@@ -5864,6 +5864,21 @@ use a separate collection or add after the loop"
             {
                 Some(Type::Optional(Box::new(f_type.clone())))
             }
+            // A link's slot is the one it names (`@FR-B-Ref-Uniform`), so a proof that `p: &u8?`
+            // is present leaves the write `&u8?`: read as `&u8`, a step past the range took the
+            // dense `u8`'s 0 or stored the null's own code, 255.
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(slot) if matches!(**slot, Type::Optional(_))) =>
+            {
+                match f_type {
+                    Type::RefVar(read) if !matches!(**read, Type::Optional(_)) => {
+                        Some(Type::RefVar(Box::new(Type::Optional(read.clone()))))
+                    }
+                    _ => None,
+                }
+            }
             // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
             // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
             // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
@@ -5984,9 +5999,12 @@ use a separate collection or add after the loop"
         {
             #[allow(clippy::cast_possible_wrap)]
             let absent = crate::keys::DbRef::ABSENT_REC as i32;
-            let keyed = crate::parser::vectors::is_keyed(self.vars.tp(r));
-            if keyed {
-                let kt = self.vars.tp(r).clone();
+            let slot = match self.vars.tp(r).base() {
+                Type::RefVar(inner) => inner.as_ref().clone(),
+                _ => self.vars.tp(r).clone(),
+            };
+            if crate::parser::vectors::is_keyed(&slot) {
+                let kt = slot;
                 if let Some(kt) = self.keyed_known_type(&kt) {
                     let clear =
                         self.cl("OpClearKeyed", &[Value::Var(r), Value::Int(i32::from(kt))]);
@@ -6027,16 +6045,32 @@ use a separate collection or add after the loop"
         tp
     }
 
-    /// Is `code` the bind `r = null` of a nullable COLLECTION local that is not an argument
-    /// nor this variable's first bind — the shape the @C118 rewrite above replaces?
-    /// `Some(true)` when `r` is a `&`-linked vector, `Some(false)` otherwise, `None` when the
-    /// shape does not apply.
+    /// Is `code` the bind `r = null` of a nullable COLLECTION local, or of a `&` link or
+    /// parameter that names one, and not this variable's first bind — the shape the @C118
+    /// rewrite above replaces?  `Some(true)` when `r` shares its slot with another name (a
+    /// `&`-linked vector, a `&` link), `Some(false)` otherwise, `None` when the shape does not
+    /// apply.
     fn nulls_a_backed_collection_local(&self, code: &Value, r: u16) -> Option<bool> {
-        if self.first_pass
-            || r == u16::MAX
-            || self.vars.is_argument(r)
-            || !matches!(self.vars.tp(r), Type::Optional(_))
-            || !crate::parser::vectors::is_collection(self.vars.tp(r))
+        if self.first_pass || r == u16::MAX {
+            return None;
+        }
+        // `@FR-B-Ref-Uniform` — a `&` parameter or link names its caller's slot, so the null is
+        // written into that slot; the sentinel re-pointed the caller's name, whose store was
+        // then released twice, and a field handed over kept its old list.
+        // `LOFT_NO_LINK_NULL_IN_PLACE=1` writes the sentinel, as before.
+        let through_link = matches!(self.vars.tp(r).base(), Type::RefVar(_));
+        if through_link
+            && crate::env_once!(std::env::var_os("LOFT_NO_LINK_NULL_IN_PLACE").is_some())
+        {
+            return None;
+        }
+        let slot = match self.vars.tp(r).base() {
+            Type::RefVar(inner) => inner.as_ref(),
+            _ => self.vars.tp(r),
+        };
+        if (self.vars.is_argument(r) && !through_link)
+            || !matches!(slot, Type::Optional(_))
+            || !crate::parser::vectors::is_collection(slot)
         {
             return None;
         }
@@ -6051,8 +6085,10 @@ use a separate collection or add after the loop"
             return None;
         }
         Some(
-            self.amp_vector_locals
-                .contains(&(self.context, name.to_string())),
+            through_link
+                || self
+                    .amp_vector_locals
+                    .contains(&(self.context, name.to_string())),
         )
     }
 
