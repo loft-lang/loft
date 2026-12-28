@@ -942,6 +942,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: [rec] });
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
         ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+        if inner is TyOptional {
+          ls += [el::cl(e, "OpCopyRecord", [el::cl(e, "OpNullRefSentinel", []), at, ir::NdInt { n: el::def(e, sen).known_type + 16384 }])];
+        }
         ls += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       } else {
         copy = el_ex_link::record_item_copy(e, vars, elm, sen, x);
