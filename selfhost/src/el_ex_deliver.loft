@@ -1371,7 +1371,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     // (A `return` of a call beside it — `if c { return items(…); } []` — names the buffer
     // there, as Rust's exit delivering into it does.  Read off the syntax: the first pass's `if`
     // is a placeholder, and a `return` of a literal or a local names nothing.)
-    lexit = literal && value_return_syntax(e, vars.body);
+    lexit = literal && value_return_syntax(e, vars, vars.body);
     if (literal && !lexit) || (tsubj < 0 && temp_subject_any(e, vars, tail) >= 0) {
       if !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
     }
@@ -4242,14 +4242,19 @@ fn hidden_buffer_held(e: el::El, d: integer) -> boolean {
 }
 
 // Does the syntax under `i` hold a `return` of a call (`return items(…)`, `return v.keys()`)?
-// A `return` of a literal, a local or `null` names no buffer on Rust's first pass.
-fn value_return_syntax(e: el::El, i: integer) -> boolean {
+// A `return` of a literal, a local or `null` names no buffer on Rust's first pass, and neither
+// does a call through a function value, which answers a vector of its own.
+fn value_return_syntax(e: el::El, vars: el_vars::Vars, i: integer) -> boolean {
   if i < 0 {
     return false;
   }
   match e.p.nodes[i] {
     SJump { kind, e: x } => {
-      if kind == "return" && x != null && (e.p.nodes[x!] is SCall || match e.p.nodes[x!] { SMember { call } => call, _ => false }) {
+      through_value = x != null && match e.p.nodes[x!] {
+        SCall { f: cf } => cf != null && match e.p.nodes[cf!] { SName { name: cfn, member: cfm } => cfm == "" && el_vars::var(vars, cfn) >= 0, _ => false },
+        _ => false
+      };
+      if kind == "return" && x != null && !through_value && (e.p.nodes[x!] is SCall || match e.p.nodes[x!] { SMember { call } => call, _ => false }) {
         return true;
       }
     },
@@ -4258,7 +4263,7 @@ fn value_return_syntax(e: el::El, i: integer) -> boolean {
     _ => {}
   }
   for c in el_length::children(e, i) {
-    if value_return_syntax(e, c) {
+    if value_return_syntax(e, vars, c) {
       return true;
     }
   }
