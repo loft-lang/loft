@@ -71,30 +71,31 @@ lifetime leaks, and seventeen refusals or diagnostic mismatches — all cured wi
 
 ## Part 1 — The same C as Rust, byte for byte
 
-[C_DIFFERENCES.md](C_DIFFERENCES.md) has each cause still open with its smallest program.  In this order:
+Done for the checked (`emit-c` and `--form run`) C units: rows 1 to 5 of [C_DIFFERENCES.md](C_DIFFERENCES.md)
+and the corpus causes outside the excluded list below now emit byte-for-byte identical C in both forms,
+and every program that showed a cause passes both halves of the port (`lil_vm` and `cgen`) with the
+same answer:
 
-| Order | What | Smallest program |
-|---|---|---|
-| 2 | A value is held (`LOFT_HOLD`) in the one and has a hold of its own (`loft_vh`) in the other | `rules/heap/H-Stride/a-slice-pattern-reads-a-linked-element-through-its-record-id.loft` |
-| 3 | Rust makes one `__ncc`, `__vdb` and `_tupcopy` more | `rules/calls/F-Ret/153-p4-a-nullable-parameter-and-return-deliver-like-their-dense-twins.loft` |
-| 4 | The routines that show a record stand in another order, and with them every number | `rules/types/N-Store/2949-a-nullable-record-put-in-a-dense-place-or-a-keyed-collection-is-reported.loft` |
-| 5 | A name used again in a later scope with another type has its number in another order (`for y in z { … }`, then `y = R { … }`), and one program's type names lack `vector` | `rules/concurrency/C-Arms/an-arm-reads-what-is-around-it-and-keeps-copies-of-its-own.loft` |
-
-Rows 2 to 4 come from a sample of 24 programs on `980a09f3b5`: of the 20 that both write, 14 are the same
-and 6 differ, in 15 of 694 functions.  Before row 2, run the comparison over the corpus in its shards
-(`--shard K/N`, then `--merge`), and order the causes by the programs that each makes the same alone.
+- **Row 1** (items 14, 13, 1, 11): `__lift_N` return-value variable numbering (`2957`), unparked text
+  working temporaries inside `parallel` arms (`C-Arms`), whole-struct-enum update literals built in their
+  own work-ref (`2728`), and `LOFT_UNPARK_AT_RETURN` on `ValueRecord` returns (`1993`).
+- **Row 2**: linked-element slice-pattern rests read through `OpVectorRefNullable` (`loft_array_get`)
+  instead of `OpGetVectorNullable` (`H-Stride`).
+- **Row 3**: compound non-droppable vector literals in tuple literals take their owned `_tupcopy_N` copy
+  (including boxed tuple tails before `tuple_member_copy_source` unwrapping), and tuple member copies run
+  in a post-element loop after all tuple elements are elaborated (`153-p4`, `a-tuple-member`, `a-chain-exit`).
+- **Row 4**: keyed collection formatting skips `keyed_type` layout on pass 1 so `__nullable<S>` numbers
+  in schema order, and return-buffer `OpDatabase` reuse is gated on `record_fully_written_by_literal` (`2949`).
+- **Row 5**: struct literals assigned to an ended loop or scalar binding elaborate apart (`dest = None`)
+  before splitting the binding, and `cgen` registers `"vector"` in `b.types` when any compiled function
+  reads a keyed collection local (`OpVarVector`, `C-Arms`).
+- **Corpus (`3139c`)**: `elem_stride` and `vector_store` avoid pass-1 `content_type` struct layout on
+  nested vectors, and `hold_member_of_temp` wraps non-record projections off `"Object"` literals in an
+  `inline ref` work-ref (`L-CapOwn`).
 
 Not part of this: item 8 (the table of type names, with the type numbers of @PLN253), items 9
 and 10 (speed).  Item 7 (`--ship`) is built; it stays listed until the comparison has run in
 that form.
-
-```bash
-scripts/emit_compare.py --out DIR PROG.loft               # emit-c; DIR/<nr>-<program>.diff
-scripts/emit_compare.py --form run --out DIR PROG.loft    # the C that a run compiles
-```
-
-**Done when** both forms say "same" for the programs of a row, and the program that showed the
-cause runs with the same answer on both of the port's backends.
 
 ## Part 2 — The port's interpreter reports a defect when it is asked to
 

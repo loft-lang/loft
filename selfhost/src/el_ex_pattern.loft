@@ -1130,10 +1130,19 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   proj_rec = proj != null && (struct_ref(e, proj!.ft) >= 0 || el_convert::struct_enum(proj!.ft));
   proj_vec = proj != null && proj!.ft is TyVector;
   if proj == null {
-    // (A plain struct's element is the slot itself, read through no field; a type variable's
-    // stays bare at its stride marker for monomorph to wrap.)
-    gn = el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]);
-    read = el_ir::v_block([if psd >= 0 && tvs == null { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
+    // (A linked struct element dereferences its record pointer; a plain struct's is the slot
+    // itself; a type variable's stays bare at its stride marker for monomorph to wrap.)
+    elm_d = el_ex_name::elm_def(e, elm);
+    if elm_d < 0 {
+      elm_d = el::source_nr(e, 0, "reference");
+    }
+    elm_k = if elm_d >= 0 { el::def(e, elm_d).known_type } else { el_schema::NO_TYPE };
+    if elm_k != el_schema::NO_TYPE && elm_k < len(e.b.types) && e.b.types[elm_k]!.linked {
+      read = el_ir::v_block([el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: sv }, at])], elm, "Vector Index");
+    } else {
+      gn = el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]);
+      read = el_ir::v_block([if psd >= 0 && tvs == null { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
+    }
   } else {
     fr = field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
     pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));

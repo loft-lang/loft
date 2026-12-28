@@ -3642,6 +3642,20 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   if e.p.nodes[rhs!] is SStructLit {
     el_head_cells::note_assign_struct_lit_pass1(e, vars, v, written, declaring, rhs!);
+    // An ended loop or scalar binding starts from nothing (`build_into = u16::MAX`), so its
+    // literal is built apart before the binding splits.
+    if ended_bind >= 0 && ended_bind == v && (is_scalar(el_types::base(el_vars::tp(vars, v))) || el_vars::was_loop_var(vars, v)) {
+      o0 = expression(e, vars, rhs!);
+      ut = el_types::without_deps(el_types::unrewritten(o0.tp));
+      nv = split_ended_bind(e, vars, v, ut, el_ex_for::statement_end(e, at), true);
+      if !el_vars::change_var_type(e, vars, nv, ut) {
+        el_convert::refuse_retype(e, vars);
+      }
+      if nv >= 0 {
+        el_vars::set_defined(vars, nv);
+      }
+      return ex(if e.first_pass || el_ir::is_null(o0.code) { ir::NdNull } else { el_ir::v_set(nv, o0.code) }, ir::TyVoid);
+    }
     // Built in place in the local (`parse_object`): the statement is the build itself, with
     // no `Set` around it.
     vars.bind_declares = declaring;

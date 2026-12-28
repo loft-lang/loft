@@ -864,8 +864,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     demoted_buffer = vars.vars[v].argument;
   }
   // A promoted return buffer (an argument) is built into: its mint guarded to reuse a buffer
-  // the caller handed in live, and no reset.
-  if vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer {
+  // the caller handed in live, and no reset, provided a literal writes every byte of the record.
+  if !e.first_pass && vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer && record_fully_written_by_literal(e, d) {
     r = ir::NdVar { n: v };
     live = el_ir::v_if(el::cl(e, "OpRefIsNull", [r]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [r]));
     mint = ops[1] ?? ir::NdNull;
@@ -888,6 +888,32 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   staged += ops;
   literal_route(e, n, "literal_into_place=in_place(local{primed_notes(e, n, d)})");
   ex(ir::NdInsert { items: staged }, ir::TyRewritten { inner: ir::TyReference { n: d, dep: [] } })
+}
+
+// Does a literal write every byte of `td` (no inline `__nullable<S>` field)?
+fn has_inline_nullable_field(e: el::El, d: integer) -> boolean {
+  for a in el::def(e, d).attributes {
+    ed = match a.typedef[0] ?? ir::TyVoid { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+    if ed >= 0 && starts_with(el::def(e, ed).name, "__nullable<") && !el_schema::out_of_line(e, d, a#index) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn record_fully_written_by_literal(e: el::El, td: integer) -> boolean {
+  if td < 0 {
+    return false;
+  }
+  if el::def(e, td).def_type == el::DT_ENUM {
+    for x in e.b.data.definitions {
+      if x.def_type == el::DT_ENUM_VALUE && x.parent == td && has_inline_nullable_field(e, x#index) {
+        return false;
+      }
+    }
+    return true;
+  }
+  !has_inline_nullable_field(e, td)
 }
 
 // `literal_into_place`, as Rust's trace prints it at the end of a record literal written into a
