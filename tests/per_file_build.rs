@@ -1765,6 +1765,80 @@ pub fn qu(n: integer) -> text {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-BufferReturn` — a generic's instance is written into the unit that calls it, which
+/// holds no body of the generic's own file: a call in it takes no twin made from such a body, in
+/// the whole build as in a file built alone.  `b`'s unit holds `a::gen` at `float`, which calls
+/// `a::pu`.  Answer by hand: `gen(1.5, 2)` is "2" and `pu(2)`'s "a2".
+/// @falsified-at: 9c08543787 — `b`'s unit built alone differs from its cut, which calls `pu`'s
+/// `__wr` twin.
+#[test]
+fn an_instance_calls_a_function_of_its_generics_file_as_a_file_built_alone_does() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("instance_seen");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            r#"pub fn pu(n: integer) -> text {
+  seen: vector<integer> = [];
+  pin(n, seen)
+}
+fn pin(n: integer, seen: &vector<integer>) -> text {
+  if n <= 0 { return ""; }
+  seen += [n];
+  "a{n}"
+}
+pub fn gen<T>(x: T, n: integer) -> text { s = "{n}"; "{s}{pu(n)}" }
+"#,
+        ),
+        (
+            "lib/b.loft",
+            r#"use a;
+pub fn qu(n: integer) -> text {
+  s: vector<integer> = [n];
+  "{a::gen(1.5, len(s) + 1)}"
+}
+"#,
+        ),
+        (
+            "whole.loft",
+            "use b;\nfn main() {\n  println(b::qu(5));\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "2a2",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["a", "b"] {
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[("LOFT_PLACE_OVER_PARSED", "1")],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 B8) — a lone job reads a placed partner the
 /// whole build's walk reads later as unread, as the whole build does.  `p::f`'s early
 /// `return q::g(n)` calls a function on its call cycle that the whole build reads after `f`,
