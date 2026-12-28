@@ -1,0 +1,2477 @@
+=== p54_as_bool_on_a_real_false_is_false
+fn run_abf() -> boolean? {
+    json_parse("{{\"b\":false}}").field("b").as_bool()
+}
+
+pub fn test() {
+    test_value = {run_abf() == false};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_as_bool_on_jnull_is_null
+fn run_abon() -> boolean? {
+    json_null().as_bool()
+}
+
+pub fn test() {
+    test_value = {run_abon() == null};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_as_long_on_jstring_returns_null_sentinel
+fn run_alos() -> integer {
+    json_string("hi").as_long()
+}
+
+pub fn test() {
+    _ = run_alos();
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_as_long_truncates_negative_float_toward_zero
+fn run_altn() -> integer {
+    json_number(-2.7).as_long()
+}
+
+pub fn test() {
+    test_value = {run_altn()};
+    assert(
+        test_value == -2,
+        "Test failed {test_value} != -2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_as_long_truncates_positive_float_toward_zero
+fn run_altp() -> integer {
+    json_number(2.7).as_long()
+}
+
+pub fn test() {
+    test_value = {run_altp()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_as_number_on_jbool_returns_nan
+fn run_annjb() -> boolean {
+    x_annjb = json_bool(true).as_number();
+    x_annjb == null
+}
+
+pub fn test() {
+    test_value = {run_annjb()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_as_number_on_jnumber_returns_value
+fn run_annv() -> float {
+    json_number(3.5).as_number()
+}
+
+pub fn test() {
+    test_value = {run_annv()};
+    assert(
+        test_value == 3.5,
+        "Test failed {test_value} != 3.5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_as_number_on_jstring_returns_nan
+fn run_annjs() -> boolean {
+    x_annjs = json_string("hi").as_number();
+    x_annjs == null
+}
+
+pub fn test() {
+    test_value = {run_annjs()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_as_text_on_jnumber_returns_null
+fn run_aton() -> boolean {
+    t_aton = json_number(42.0).as_text();
+    t_aton == null
+}
+
+pub fn test() {
+    test_value = {run_aton()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_deep_nesting_five_levels_navigable
+fn run_pdn5() -> integer {
+    v_pdn5 = json_parse(`{{"a":{{"b":{{"c":{{"d":{{"e":42}}}}}}}}}}`);
+    v_pdn5.field("a").field("b").field("c").field("d").field("e").as_long()
+}
+
+pub fn test() {
+    test_value = {run_pdn5()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_err_context_snippet_includes_caret
+fn run_percsic() -> boolean {
+    v_percsic = json_parse("{{\"x\": 1.}}");
+    if v_percsic == v_percsic {}
+    json_errors().contains("^")
+}
+
+pub fn test() {
+    test_value = {run_percsic()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_err_path_escapes_slash_and_tilde
+fn run_perpest() -> boolean {
+    v_perpest = json_parse(`{{"a/b~c": 1.}}`);
+    if v_perpest == v_perpest {}
+    json_errors().contains("/a~1b~0c")
+}
+
+pub fn test() {
+    test_value = {run_perpest()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_err_reports_line_and_column
+fn run_perlc() -> boolean {
+    v_perlc = json_parse("{{\n  \"x\": 1.\n}}");
+    if v_perlc == v_perlc {}
+    json_errors().contains("line 2")
+}
+
+pub fn test() {
+    test_value = {run_perlc()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_err_reports_path_into_array_element
+fn run_perae() -> boolean {
+    v_perae = json_parse("[1, 2, 1.]");
+    if v_perae == v_perae {}
+    json_errors().contains("/2")
+}
+
+pub fn test() {
+    test_value = {run_perae()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_err_reports_path_into_nested_object
+fn run_perno() -> boolean {
+    v_perno = json_parse(`{{"a": {{"b": 1.}}}}`);
+    if v_perno == v_perno {}
+    json_errors().contains("/a/b")
+}
+
+pub fn test() {
+    test_value = {run_perno()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_match_jarray_binds_empty_items
+fn run_pmjbe() -> integer {
+    match json_parse("[]") {
+        JArray { items } => items.len(),
+        _ => -1
+    }
+}
+
+pub fn test() {
+    test_value = {run_pmjbe()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_match_jarray_binds_non_empty_items
+fn run_pmjba() -> integer {
+    match json_parse("[10,20,30]") {
+        JArray { items } => items.len(),
+        _ => -1
+    }
+}
+
+pub fn test() {
+    test_value = {run_pmjba()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_empty_string_returns_jnull
+fn run_pes() -> text {
+    json_parse("").kind()
+}
+
+pub fn test() {
+    test_value = {run_pes()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_garbage_input_returns_jnull
+fn run_pgi() -> text {
+    json_parse("not-json-at-all").kind()
+}
+
+pub fn test() {
+    test_value = {run_pgi()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_leading_zero_integer_is_rejected
+fn run_plz() -> text {
+    json_parse("007").kind()
+}
+
+pub fn test() {
+    test_value = {run_plz()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_negative_zero_is_accepted
+fn run_pnz() -> text {
+    json_parse("-0").kind()
+}
+
+pub fn test() {
+    test_value = {run_pnz()};
+    assert(
+        test_value == "JInteger",
+        "Test failed {test_value} != \"JInteger\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_scientific_notation_extracts_value
+fn run_psnv() -> boolean {
+    v_psnv = json_parse("1e3").as_number();
+    v_psnv > 999.0 && v_psnv < 1001.0
+}
+
+pub fn test() {
+    test_value = {run_psnv()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_scientific_notation_is_jnumber
+fn run_psn() -> text {
+    json_parse("1e10").kind()
+}
+
+pub fn test() {
+    test_value = {run_psn()};
+    assert(
+        test_value == "JNumber",
+        "Test failed {test_value} != \"JNumber\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_serialise_preserves_insertion_order
+fn run_piso() -> text {
+    v_piso = json_parse(`{{"z":1,"a":2,"m":3}}`);
+    v_piso.to_json()
+}
+
+pub fn test() {
+    test_value = {run_piso()};
+    assert(
+        test_value == "{{\"z\":1,\"a\":2,\"m\":3}}",
+        "Test failed {test_value} != \"{{\"z\":1,\"a\":2,\"m\":3}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_parse_whitespace_only_returns_jnull
+fn run_pwo() -> text {
+    json_parse("   ").kind()
+}
+
+pub fn test() {
+    test_value = {run_pwo()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_array_of_objects_field_lookup
+fn run_p4aof() -> integer {
+    v_p4aof = json_parse("[{{\"k\":1}},{{\"k\":2}}]");
+    v_p4aof.item(1).field("k").as_long()
+}
+
+pub fn test() {
+    test_value = {run_p4aof()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_array_has_jarray_kind
+fn run_p4ea() -> text {
+    v_p4ea = json_parse("[]");
+    v_p4ea.kind()
+}
+
+pub fn test() {
+    test_value = {run_p4ea()};
+    assert(
+        test_value == "JArray",
+        "Test failed {test_value} != \"JArray\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_array_item_lookup_returns_jnull
+fn run_p4eil() -> text {
+    v_p4eil = json_parse("[]");
+    v_p4eil.item(0).kind()
+}
+
+pub fn test() {
+    test_value = {run_p4eil()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_array_len_is_zero
+fn run_p4al() -> integer {
+    v_p4al = json_parse("[]");
+    v_p4al.len()
+}
+
+pub fn test() {
+    test_value = {run_p4al()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_array_pretty_matches_canonical
+fn run_p4eapc() -> boolean {
+    v_p4eapc = json_parse("[]");
+    canonical_p4eapc = v_p4eapc.to_json();
+    pretty_p4eapc = v_p4eapc.to_json_pretty();
+    canonical_p4eapc == pretty_p4eapc
+}
+
+pub fn test() {
+    test_value = {run_p4eapc()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_array_round_trips_through_to_json
+fn run_p4ar() -> text {
+    first_p4ar = json_parse("[]");
+    round_p4ar = json_parse(first_p4ar.to_json());
+    round_p4ar.kind()
+}
+
+pub fn test() {
+    test_value = {run_p4ar()};
+    assert(
+        test_value == "JArray",
+        "Test failed {test_value} != \"JArray\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_array_to_json
+fn run_p4aj() -> text {
+    v_p4aj = json_parse("[]");
+    v_p4aj.to_json()
+}
+
+pub fn test() {
+    test_value = {run_p4aj()};
+    assert(
+        test_value == "[]",
+        "Test failed {test_value} != \"[]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_object_field_lookup_returns_jnull
+fn run_p4ofl() -> text {
+    v_p4ofl = json_parse("{{}}");
+    v_p4ofl.field("k").kind()
+}
+
+pub fn test() {
+    test_value = {run_p4ofl()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_object_has_jobject_kind
+fn run_p4eo() -> text {
+    v_p4eo = json_parse("{{}}");
+    v_p4eo.kind()
+}
+
+pub fn test() {
+    test_value = {run_p4eo()};
+    assert(
+        test_value == "JObject",
+        "Test failed {test_value} != \"JObject\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_object_has_no_field
+fn run_p4oh() -> boolean {
+    v_p4oh = json_parse("{{}}");
+    v_p4oh.has_field("anything")
+}
+
+pub fn test() {
+    test_value = {run_p4oh()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_object_len_is_zero
+fn run_p4ol() -> integer {
+    v_p4ol = json_parse("{{}}");
+    v_p4ol.len()
+}
+
+pub fn test() {
+    test_value = {run_p4ol()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_object_pretty_matches_canonical
+fn run_p4eopc() -> text {
+    v_p4eopc = json_parse("{{}}");
+    v_p4eopc.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_p4eopc()};
+    assert(
+        test_value == "{{}}",
+        "Test failed {test_value} != \"{{}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_empty_object_to_json
+fn run_p4oj() -> text {
+    v_p4oj = json_parse("{{}}");
+    v_p4oj.to_json()
+}
+
+pub fn test() {
+    test_value = {run_p4oj()};
+    assert(
+        test_value == "{{}}",
+        "Test failed {test_value} != \"{{}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_field_missing_key_returns_jnull
+fn run_fmk() -> text {
+    v = json_parse("{{\"present\":1}}");
+    v.field("absent").kind()
+}
+
+pub fn test() {
+    test_value = {run_fmk()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_field_on_jstring_returns_jnull
+fn run_fjs() -> text {
+    v = json_string("hi");
+    v.field("missing").kind()
+}
+
+pub fn test() {
+    test_value = {run_fjs()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_item_negative_index_returns_jnull
+fn run_ini() -> text {
+    v = json_parse("[1,2,3]");
+    v.item(-1).kind()
+}
+
+pub fn test() {
+    test_value = {run_ini()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_item_on_jnumber_returns_jnull
+fn run_ijn() -> text {
+    v = json_number(42.0);
+    v.item(0).kind()
+}
+
+pub fn test() {
+    test_value = {run_ijn()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_item_out_of_bounds_returns_jnull
+fn run_iob() -> text {
+    v = json_parse("[1,2,3]");
+    v.item(99).kind()
+}
+
+pub fn test() {
+    test_value = {run_iob()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_len_on_jbool_is_null_sentinel
+fn run_lnb() -> integer {
+    v = json_bool(true);
+    v.len()
+}
+
+pub fn test() {
+    _ = run_lnb();
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_len_on_jnull_is_null_sentinel
+fn run_lnn() -> integer {
+    v = json_null();
+    v.len()
+}
+
+pub fn test() {
+    _ = run_lnn();
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_len_on_jnumber_is_null_sentinel
+fn run_lnnum() -> integer {
+    v = json_number(1.0);
+    v.len()
+}
+
+pub fn test() {
+    _ = run_lnnum();
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_len_on_jstring_is_null_sentinel
+fn run_lnstr() -> integer {
+    v = json_string("hello");
+    v.len()
+}
+
+pub fn test() {
+    _ = run_lnstr();
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nested_array_inner_item_value
+fn run_p4niv() -> integer {
+    v_p4niv = json_parse("[[10,20],[30,40]]");
+    v_p4niv.item(1).item(0).as_long()
+}
+
+pub fn test() {
+    test_value = {run_p4niv()};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nested_array_inner_length
+fn run_p4nil() -> integer {
+    v_p4nil = json_parse("[[1,2,3],[4,5]]");
+    v_p4nil.item(0).len()
+}
+
+pub fn test() {
+    test_value = {run_p4nil()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nested_array_materialises
+fn run_p4nm() -> text {
+    v_p4nm = json_parse("[[1,2],[3,4]]");
+    v_p4nm.kind()
+}
+
+pub fn test() {
+    test_value = {run_p4nm()};
+    assert(
+        test_value == "JArray",
+        "Test failed {test_value} != \"JArray\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nested_array_outer_length
+fn run_p4nal() -> integer {
+    v_p4nal = json_parse("[[1,2],[3,4]]");
+    v_p4nal.len()
+}
+
+pub fn test() {
+    test_value = {run_p4nal()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nested_array_to_json_text_shape
+fn run_p4narts() -> text {
+    v_p4narts = json_parse("[[1,2],[3,4]]");
+    v_p4narts.to_json()
+}
+
+pub fn test() {
+    test_value = {run_p4narts()};
+    assert(
+        test_value == "[[1,2],[3,4]]",
+        "Test failed {test_value} != \"[[1,2],[3,4]]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nested_object_chained_field
+fn run_p4nocf() -> integer {
+    v_p4nocf = json_parse("{{\"a\":{{\"b\":7}}}}");
+    v_p4nocf.field("a").field("b").as_long()
+}
+
+pub fn test() {
+    test_value = {run_p4nocf()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_array_to_json_round_trips
+fn run_p4narj() -> integer {
+    v_p4narj = json_parse("[1,2,3]");
+    round_p4narj = json_parse(v_p4narj.to_json());
+    round_p4narj.len()
+}
+
+pub fn test() {
+    test_value = {run_p4narj()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_array_to_json_text_shape
+fn run_p4nats() -> text {
+    v_p4nats = json_parse("[1,2,3]");
+    v_p4nats.to_json()
+}
+
+pub fn test() {
+    test_value = {run_p4nats()};
+    assert(
+        test_value == "[1,2,3]",
+        "Test failed {test_value} != \"[1,2,3]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_bool_array_item_kind
+fn run_p4npbk() -> text {
+    v_p4npbk = json_parse("[true,false]");
+    v_p4npbk.item(0).kind()
+}
+
+pub fn test() {
+    test_value = {run_p4npbk()};
+    assert(
+        test_value == "JBool",
+        "Test failed {test_value} != \"JBool\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_object_field_hit_returns_value
+fn run_p4oh() -> integer {
+    v_p4oH = json_parse("{{\"age\":30}}");
+    v_p4oH.field("age").as_long()
+}
+
+pub fn test() {
+    test_value = {run_p4oh()};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_object_field_miss_returns_jnull
+fn run_p4om() -> text {
+    v_p4oM = json_parse("{{\"k\":1}}");
+    v_p4oM.field("missing").kind()
+}
+
+pub fn test() {
+    test_value = {run_p4om()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_object_has_field_hit
+fn run_p4ohh() -> boolean {
+    v_p4oHh = json_parse("{{\"users\":true}}");
+    v_p4oHh.has_field("users")
+}
+
+pub fn test() {
+    test_value = {run_p4ohh()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_object_has_field_miss
+fn run_p4ohm() -> boolean {
+    v_p4oHm = json_parse("{{\"k\":1}}");
+    v_p4oHm.has_field("q")
+}
+
+pub fn test() {
+    test_value = {run_p4ohm()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_object_mixed_primitive_values
+fn run_p4omx() -> text {
+    v_p4oMx = json_parse("{{\"s\":\"hi\",\"n\":7,\"b\":true}}");
+    v_p4oMx.field("s").as_text()
+}
+
+pub fn test() {
+    test_value = {run_p4omx()};
+    assert(
+        test_value == "hi",
+        "Test failed {test_value} != \"hi\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_object_to_json_round_trips
+fn run_p4or() -> integer {
+    v_p4oR = json_parse("{{\"a\":1,\"b\":2}}");
+    round_p4oR = json_parse(v_p4oR.to_json());
+    round_p4oR.len()
+}
+
+pub fn test() {
+    test_value = {run_p4or()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_object_to_json_text_shape
+fn run_p4oj() -> text {
+    v_p4oJ = json_parse("{{\"k\":1}}");
+    v_p4oJ.to_json()
+}
+
+pub fn test() {
+    test_value = {run_p4oj()};
+    assert(
+        test_value == "{{\"k\":1}}",
+        "Test failed {test_value} != \"{{\"k\":1}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_primitive_array_has_jarray_kind
+fn run_p4npk() -> text {
+    v_p4npk = json_parse("[1,2,3]");
+    v_p4npk.kind()
+}
+
+pub fn test() {
+    test_value = {run_p4npk()};
+    assert(
+        test_value == "JArray",
+        "Test failed {test_value} != \"JArray\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_primitive_array_item_0_is_first
+fn run_p4npi0() -> integer {
+    v_p4npi0 = json_parse("[10,20,30]");
+    v_p4npi0.item(0).as_long()
+}
+
+pub fn test() {
+    test_value = {run_p4npi0()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_primitive_array_item_1_is_middle
+fn run_p4npi1() -> integer {
+    v_p4npi1 = json_parse("[10,20,30]");
+    v_p4npi1.item(1).as_long()
+}
+
+pub fn test() {
+    test_value = {run_p4npi1()};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_primitive_array_item_out_of_range_returns_jnull
+fn run_p4npior() -> text {
+    v_p4npior = json_parse("[10,20]");
+    v_p4npior.item(5).kind()
+}
+
+pub fn test() {
+    test_value = {run_p4npior()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_primitive_array_length_correct
+fn run_p4npl() -> integer {
+    v_p4npl = json_parse("[1,2,3]");
+    v_p4npl.len()
+}
+
+pub fn test() {
+    test_value = {run_p4npl()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_primitive_object_has_jobject_kind
+fn run_p4ok() -> text {
+    v_p4oK = json_parse("{{\"k\":1}}");
+    v_p4oK.kind()
+}
+
+pub fn test() {
+    test_value = {run_p4ok()};
+    assert(
+        test_value == "JObject",
+        "Test failed {test_value} != \"JObject\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_primitive_object_length_correct
+fn run_p4ol() -> integer {
+    v_p4oL = json_parse("{{\"a\":1,\"b\":2,\"c\":3}}");
+    v_p4oL.len()
+}
+
+pub fn test() {
+    test_value = {run_p4ol()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_nonempty_string_array_item_value
+fn run_p4npsi() -> text {
+    v_p4npsi = json_parse("[\"hello\",\"world\"]");
+    v_p4npsi.item(1).kind()
+}
+
+pub fn test() {
+    test_value = {run_p4npsi()};
+    assert(
+        test_value == "JString",
+        "Test failed {test_value} != \"JString\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_object_with_array_field
+fn run_p4owaf() -> integer {
+    v_p4owaf = json_parse("{{\"items\":[10,20,30]}}");
+    v_p4owaf.field("items").len()
+}
+
+pub fn test() {
+    test_value = {run_p4owaf()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p54_step4_object_with_array_to_json_text_shape
+fn run_p4owats() -> text {
+    v_p4owats = json_parse("{{\"k\":[1,2]}}");
+    v_p4owats.to_json()
+}
+
+pub fn test() {
+    test_value = {run_p4owats()};
+    assert(
+        test_value == "{{\"k\":[1,2]}}",
+        "Test failed {test_value} != \"{{\"k\":[1,2]}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_collects_all_names
+fn run_q2fcn() -> text {
+    v_q2fcn = json_parse("{{\"x\":1,\"y\":2}}");
+    out_q2fcn = "";
+    for entry in v_q2fcn.fields() { out_q2fcn += entry.name; out_q2fcn += "|"; }
+    out_q2fcn
+}
+
+pub fn test() {
+    test_value = {run_q2fcn()};
+    assert(
+        test_value == "x|y|",
+        "Test failed {test_value} != \"x|y|\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_for_loop_is_safe
+fn run_q2ffl() -> integer {
+    v_q2ffl = json_bool(true);
+    count_q2ffl = 0;
+    for _entry in v_q2ffl.fields() { count_q2ffl += 1; }
+    count_q2ffl
+}
+
+pub fn test() {
+    test_value = {run_q2ffl()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_on_jnull_is_empty
+fn run_q2fne() -> integer {
+    v_q2fne = json_null();
+    fs_q2fne = v_q2fne.fields();
+    fs_q2fne.len()
+}
+
+pub fn test() {
+    test_value = {run_q2fne()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_on_jobject_collects_multiple_entries
+fn run_q2fm() -> integer {
+    v_q2fm = json_parse("{{\"a\":1,\"b\":2,\"c\":3}}");
+    v_q2fm.fields().len()
+}
+
+pub fn test() {
+    test_value = {run_q2fm()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_on_jobject_returns_field_entries_length
+fn run_q2foe() -> integer {
+    v_q2foe = json_parse("{{\"k\":1}}");
+    v_q2foe.fields().len()
+}
+
+pub fn test() {
+    test_value = {run_q2foe()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_on_jstring_is_empty
+fn run_q2fse() -> integer {
+    v_q2fse = json_string("hi");
+    fields(v_q2fse).len()
+}
+
+pub fn test() {
+    test_value = {run_q2fse()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_preserves_container_values_array
+fn run_q2fca() -> text {
+    v_q2fca = json_parse("{{\"k\":[1,2,3]}}");
+    kind_q2fca = "";
+    for entry in v_q2fca.fields() { kind_q2fca = entry.value.kind(); }
+    kind_q2fca
+}
+
+pub fn test() {
+    test_value = {run_q2fca()};
+    assert(
+        test_value == "JArray",
+        "Test failed {test_value} != \"JArray\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_preserves_container_values_object
+fn run_q2fco() -> text {
+    v_q2fco = json_parse("{{\"k\":{{\"a\":1}}}}");
+    kind_q2fco = "";
+    for entry in v_q2fco.fields() { kind_q2fco = entry.value.kind(); }
+    kind_q2fco
+}
+
+pub fn test() {
+    test_value = {run_q2fco()};
+    assert(
+        test_value == "JObject",
+        "Test failed {test_value} != \"JObject\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_preserves_name_and_value_at_each_index
+fn run_q2fnvi() -> text {
+    v_q2fnvi = json_parse(`{{"z":1,"a":2}}`);
+    entries_q2fnvi = v_q2fnvi.fields();
+    "{entries_q2fnvi[0].name}={entries_q2fnvi[0].value.as_long()}|{entries_q2fnvi[1].name}={entries_q2fnvi[1].value.as_long()}"
+}
+
+pub fn test() {
+    test_value = {run_q2fnvi()};
+    assert(
+        test_value == "z=1|a=2",
+        "Test failed {test_value} != \"z=1|a=2\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_fields_preserves_primitive_number_values
+fn run_q2fp() -> integer {
+    v_q2fp = json_parse("{{\"k\":42}}");
+    sum_q2fp = 0;
+    for entry in v_q2fp.fields() {
+        sum_q2fp += entry.value.as_long();
+    }
+    sum_q2fp
+}
+
+pub fn test() {
+    test_value = {run_q2fp()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_full_surface_smoke_on_jobject
+fn run_q2fs() -> integer {
+    v_q2fs = json_parse("{{\"k\":1}}");
+    score_q2fs = 0;
+    if v_q2fs.kind() == "JObject" { score_q2fs += 1; }
+    if v_q2fs.has_field("k")     { score_q2fs += 1; }
+    score_q2fs += v_q2fs.keys().len();
+    score_q2fs += v_q2fs.fields().len();
+    score_q2fs
+}
+
+pub fn test() {
+    test_value = {run_q2fs()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_has_field_free_form_on_parsed_primitive
+fn run_q2hf() -> boolean {
+    v_q2hf = json_parse("42");
+    has_field(v_q2hf, "k")
+}
+
+pub fn test() {
+    test_value = {run_q2hf()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_has_field_gates_conditional_safely
+fn run_q2hg() -> integer {
+    v_q2hg = json_parse("null");
+    if v_q2hg.has_field("users") { 1 } else { 2 }
+}
+
+pub fn test() {
+    test_value = {run_q2hg()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_has_field_matches_empty_name_key
+fn run_q2hen() -> boolean {
+    v_q2hen = json_parse(`{{"":1}}`);
+    v_q2hen.has_field("") && !v_q2hen.has_field("a")
+}
+
+pub fn test() {
+    test_value = {run_q2hen()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_has_field_on_jbool_is_false
+fn run_q2hb() -> boolean {
+    v_q2hb = json_bool(true);
+    v_q2hb.has_field("value")
+}
+
+pub fn test() {
+    test_value = {run_q2hb()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_has_field_on_jnull_is_false
+fn run_q2hn() -> boolean {
+    v_q2hn = json_null();
+    v_q2hn.has_field("k")
+}
+
+pub fn test() {
+    test_value = {run_q2hn()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_has_field_on_jnumber_is_false
+fn run_q2hnum() -> boolean {
+    v_q2hnum = json_number(42.0);
+    v_q2hnum.has_field("n")
+}
+
+pub fn test() {
+    test_value = {run_q2hnum()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_has_field_on_jstring_is_false
+fn run_q2hs() -> boolean {
+    v_q2hs = json_string("hello");
+    v_q2hs.has_field("anything")
+}
+
+pub fn test() {
+    test_value = {run_q2hs()};
+    assert(
+        test_value == false,
+        "Test failed {test_value} != false"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_keys_for_loop_is_safe
+fn run_q2kfl() -> integer {
+    v_q2kfl = json_null();
+    count_q2kfl = 0;
+    for _k in v_q2kfl.keys() { count_q2kfl += 1; }
+    count_q2kfl
+}
+
+pub fn test() {
+    test_value = {run_q2kfl()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_keys_on_jbool_is_empty
+fn run_q2kbe() -> integer {
+    v_q2kbe = json_bool(true);
+    keys(v_q2kbe).len()
+}
+
+pub fn test() {
+    test_value = {run_q2kbe()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_keys_on_jnull_is_empty
+fn run_q2kne() -> integer {
+    v_q2kne = json_null();
+    ks_q2kne = v_q2kne.keys();
+    ks_q2kne.len()
+}
+
+pub fn test() {
+    test_value = {run_q2kne()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_keys_on_jobject_collects_all_names
+fn run_q2kc() -> text {
+    v_q2kc = json_parse("{{\"x\":1,\"y\":2}}");
+    out_q2kc = "";
+    for k in v_q2kc.keys() { out_q2kc += k; out_q2kc += "|"; }
+    out_q2kc
+}
+
+pub fn test() {
+    test_value = {run_q2kc()};
+    assert(
+        test_value == "x|y|",
+        "Test failed {test_value} != \"x|y|\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_keys_on_jobject_preserves_first_name
+fn run_q2kf() -> text {
+    v_q2kf = json_parse("{{\"alpha\":1,\"beta\":2}}");
+    ks_q2kf = v_q2kf.keys();
+    first_q2kf = "";
+    for k in ks_q2kf {
+        if first_q2kf == "" { first_q2kf = k; }
+    }
+    first_q2kf
+}
+
+pub fn test() {
+    test_value = {run_q2kf()};
+    assert(
+        test_value == "alpha",
+        "Test failed {test_value} != \"alpha\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_keys_on_jobject_returns_field_names_length
+fn run_q2koe() -> integer {
+    v_q2koe = json_parse("{{\"k\":1}}");
+    v_q2koe.keys().len()
+}
+
+pub fn test() {
+    test_value = {run_q2koe()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_keys_on_jobject_returns_multiple_field_names_length
+fn run_q2km() -> integer {
+    v_q2km = json_parse("{{\"a\":1,\"b\":2,\"c\":3}}");
+    v_q2km.keys().len()
+}
+
+pub fn test() {
+    test_value = {run_q2km()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_kind_of_jbool
+fn run_q2kb() -> text {
+    v_q2kb = json_bool(true);
+    v_q2kb.kind()
+}
+
+pub fn test() {
+    test_value = {run_q2kb()};
+    assert(
+        test_value == "JBool",
+        "Test failed {test_value} != \"JBool\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_kind_of_jnull_free_form
+fn run_q2kn() -> text {
+    v_q2kn = json_null();
+    kind(v_q2kn)
+}
+
+pub fn test() {
+    test_value = {run_q2kn()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_kind_of_jnull_method_form
+fn run_q2kn2() -> text {
+    v_q2kn2 = json_null();
+    v_q2kn2.kind()
+}
+
+pub fn test() {
+    test_value = {run_q2kn2()};
+    assert(
+        test_value == "JNull",
+        "Test failed {test_value} != \"JNull\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_kind_of_jnumber
+fn run_q2knum() -> text {
+    v_q2knum = json_number(42.0);
+    v_q2knum.kind()
+}
+
+pub fn test() {
+    test_value = {run_q2knum()};
+    assert(
+        test_value == "JNumber",
+        "Test failed {test_value} != \"JNumber\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_kind_of_jstring
+fn run_q2ks() -> text {
+    v_q2ks = json_string("hello");
+    v_q2ks.kind()
+}
+
+pub fn test() {
+    test_value = {run_q2ks()};
+    assert(
+        test_value == "JString",
+        "Test failed {test_value} != \"JString\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q2_kind_of_parsed_primitive
+fn run_q2kp() -> text {
+    v_q2kp = json_parse("true");
+    kind(v_q2kp)
+}
+
+pub fn test() {
+    test_value = {run_q2kp()};
+    assert(
+        test_value == "JBool",
+        "Test failed {test_value} != \"JBool\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_array_of_mixed_kinds_round_trip
+fn run_q3amkrt() -> text {
+    src_q3amkrt = json_parse("[1,true,\"x\"]");
+    text_q3amkrt = src_q3amkrt.to_json();
+    back_q3amkrt = json_parse(text_q3amkrt);
+    "{back_q3amkrt.item(0).kind()}|{back_q3amkrt.item(1).kind()}|{back_q3amkrt.item(2).kind()}"
+}
+
+pub fn test() {
+    test_value = {run_q3amkrt()};
+    assert(
+        test_value == "JInteger|JBool|JString",
+        "Test failed {test_value} != \"JInteger|JBool|JString\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_nested_object_round_trip
+fn run_q3nort() -> integer {
+    src_q3nort = json_parse("{{\"a\":1,\"b\":2,\"c\":3}}");
+    text_q3nort = src_q3nort.to_json();
+    back_q3nort = json_parse(text_q3nort);
+    sum_q3nort = 0;
+    sum_q3nort += back_q3nort.field("a").as_long();
+    sum_q3nort += back_q3nort.field("b").as_long();
+    sum_q3nort += back_q3nort.field("c").as_long();
+    sum_q3nort as integer
+}
+
+pub fn test() {
+    test_value = {run_q3nort()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_pretty_form_valid_json
+fn run_q3pfvj() -> integer {
+    src_q3pfvj = json_parse("{{\"items\":[1,2,3]}}");
+    pretty_q3pfvj = src_q3pfvj.to_json_pretty();
+    back_q3pfvj = json_parse(pretty_q3pfvj);
+    back_q3pfvj.field("items").len()
+}
+
+pub fn test() {
+    test_value = {run_q3pfvj()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_primitives_round_trip
+fn check_q3prt(s: text, expected_kind: text) -> boolean {
+    v = json_parse(s);
+    text_q3prt = v.to_json();
+    parsed_q3prt = json_parse(text_q3prt);
+    parsed_q3prt.kind() == expected_kind
+}
+fn run_q3prt() -> integer {
+    score_q3prt = 0;
+    if check_q3prt("null", "JNull") { score_q3prt += 1; }
+    if check_q3prt("true", "JBool") { score_q3prt += 1; }
+    if check_q3prt("false", "JBool") { score_q3prt += 1; }
+    if check_q3prt("42", "JInteger") { score_q3prt += 1; }
+    if check_q3prt("3.14", "JNumber") { score_q3prt += 1; }
+    if check_q3prt("\"hi\"", "JString") { score_q3prt += 1; }
+    score_q3prt
+}
+
+pub fn test() {
+    test_value = {run_q3prt()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_and_pretty_agree_on_primitive
+fn run_q3pa() -> boolean {
+    v_q3pa = json_number(2.75);
+    canonical_q3pa = v_q3pa.to_json();
+    pretty_q3pa = v_q3pa.to_json_pretty();
+    canonical_q3pa == pretty_q3pa
+}
+
+pub fn test() {
+    test_value = {run_q3pa()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_and_pretty_differ_on_nonempty_container
+fn run_q3pdc() -> boolean {
+    v_q3pdc = json_parse("[1,2]");
+    v_q3pdc.to_json() != v_q3pdc.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3pdc()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_of_jbool_false
+fn run_q3tbf() -> text {
+    v_q3tbf = json_bool(false);
+    v_q3tbf.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q3tbf()};
+    assert(
+        test_value == "false",
+        "Test failed {test_value} != \"false\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_of_jbool_true
+fn run_q3tb() -> text {
+    v_q3tb = json_bool(true);
+    v_q3tb.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q3tb()};
+    assert(
+        test_value == "true",
+        "Test failed {test_value} != \"true\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_of_jnull
+fn run_q3tn() -> text {
+    v_q3tn = json_null();
+    to_json(v_q3tn)
+}
+
+pub fn test() {
+    test_value = {run_q3tn()};
+    assert(
+        test_value == "null",
+        "Test failed {test_value} != \"null\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_of_jnumber_fractional
+fn run_q3tnf() -> text {
+    v_q3tnf = json_number(2.75);
+    v_q3tnf.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q3tnf()};
+    assert(
+        test_value == "2.75",
+        "Test failed {test_value} != \"2.75\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_of_jnumber_integer
+fn run_q3tni() -> text {
+    v_q3tni = json_number(42.0);
+    v_q3tni.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q3tni()};
+    assert(
+        test_value == "42",
+        "Test failed {test_value} != \"42\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_of_jstring_plain
+fn run_q3ts() -> text {
+    v_q3ts = json_string("hello");
+    v_q3ts.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q3ts()};
+    assert(
+        test_value == "\"hello\"",
+        "Test failed {test_value} != \"\"hello\"\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_of_nan_becomes_null
+fn run_q3tnn() -> text {
+    nan_q3 = null as float?;
+    v_q3tnn = json_number(nan_q3);
+    v_q3tnn.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q3tnn()};
+    assert(
+        test_value == "null",
+        "Test failed {test_value} != \"null\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_array_indents_elements
+fn run_q3pai() -> text {
+    v_q3pai = json_parse("[1,2,3]");
+    v_q3pai.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3pai()};
+    assert(
+        test_value == "[\n  1,\n  2,\n  3\n]",
+        "Test failed {test_value} != \"[\n  1,\n  2,\n  3\n]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_empty_array
+fn run_q3pea() -> text {
+    v_q3pea = json_parse("[]");
+    v_q3pea.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3pea()};
+    assert(
+        test_value == "[]",
+        "Test failed {test_value} != \"[]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_empty_container_inside_non_empty
+fn run_q3pein() -> text {
+    inner_q3pein: vector<JsonValue> = [];
+    outer_q3pein: vector<JsonValue> = [json_array(inner_q3pein), json_number(1.0)];
+    v_q3pein = json_array(outer_q3pein);
+    v_q3pein.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3pein()};
+    assert(
+        test_value == "[\n  [],\n  1\n]",
+        "Test failed {test_value} != \"[\n  [],\n  1\n]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_empty_object
+fn run_q3peo() -> text {
+    v_q3peo = json_parse("{{}}");
+    v_q3peo.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3peo()};
+    assert(
+        test_value == "{{}}",
+        "Test failed {test_value} != \"{{}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_free_form
+fn run_q3pf() -> text {
+    v_q3pf = json_null();
+    to_json_pretty(v_q3pf)
+}
+
+pub fn test() {
+    test_value = {run_q3pf()};
+    assert(
+        test_value == "null",
+        "Test failed {test_value} != \"null\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_nested_array_in_object
+fn run_q3pnao() -> text {
+    v_q3pnao = json_parse("{{\"k\":[1,2]}}");
+    v_q3pnao.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3pnao()};
+    assert(
+        test_value == "{{\n  \"k\": [\n    1,\n    2\n  ]\n}}",
+        "Test failed {test_value} != \"{{\n  \"k\": [\n    1,\n    2\n  ]\n}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_object_indents_fields
+fn run_q3poi() -> text {
+    v_q3poi = json_parse("{{\"a\":1,\"b\":2}}");
+    v_q3poi.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3poi()};
+    assert(
+        test_value == "{{\n  \"a\": 1,\n  \"b\": 2\n}}",
+        "Test failed {test_value} != \"{{\n  \"a\": 1,\n  \"b\": 2\n}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_of_jbool
+fn run_q3pb() -> text {
+    v_q3pb = json_bool(true);
+    v_q3pb.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3pb()};
+    assert(
+        test_value == "true",
+        "Test failed {test_value} != \"true\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_of_jnull
+fn run_q3pn() -> text {
+    v_q3pn = json_null();
+    v_q3pn.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3pn()};
+    assert(
+        test_value == "null",
+        "Test failed {test_value} != \"null\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_of_jnumber
+fn run_q3pnum() -> text {
+    v_q3pnum = json_number(42.0);
+    v_q3pnum.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3pnum()};
+    assert(
+        test_value == "42",
+        "Test failed {test_value} != \"42\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_of_jstring
+fn run_q3ps() -> text {
+    v_q3ps = json_string("hi");
+    v_q3ps.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3ps()};
+    assert(
+        test_value == "\"hi\"",
+        "Test failed {test_value} != \"\"hi\"\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_to_json_pretty_three_level_nesting
+fn run_q3p3() -> text {
+    v_q3p3 = json_parse(`{{"a":{{"b":[1]}}}}`);
+    v_q3p3.to_json_pretty()
+}
+
+pub fn test() {
+    test_value = {run_q3p3()};
+    assert(
+        test_value == "{{\n  \"a\": {{\n    \"b\": [\n      1\n    ]\n  }}\n}}",
+        "Test failed {test_value} != \"{{\n  \"a\": {{\n    \"b\": [\n      1\n    ]\n  }}\n}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q3_unicode_string_escaping
+fn run_q3use() -> text {
+    s_q3use = json_string("α β 😊");
+    s_q3use.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q3use()};
+    assert(
+        test_value == "\"α β 😊\"",
+        "Test failed {test_value} != \"\"α β 😊\"\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_constructor_keys_preserves_insertion_order
+fn run_q4kio() -> text {
+    fields_q4kio: vector<JsonField> = [
+        JsonField { name: "zebra", value: json_null() },
+        JsonField { name: "apple", value: json_null() },
+        JsonField { name: "mango", value: json_null() }
+    ];
+    obj_q4kio = json_object(fields_q4kio);
+    ks_q4kio = obj_q4kio.keys();
+    "{ks_q4kio[0]}|{ks_q4kio[1]}|{ks_q4kio[2]}"
+}
+
+pub fn test() {
+    test_value = {run_q4kio()};
+    assert(
+        test_value == "zebra|apple|mango",
+        "Test failed {test_value} != \"zebra|apple|mango\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_forward_captured_subtree_array
+fn run_q4fcsa() -> text {
+    src_q4fcsa = json_parse("[10,20,30]");
+    fields_q4fcsa: vector<JsonField> = [
+        JsonField { name: "data", value: src_q4fcsa }
+    ];
+    obj_q4fcsa = json_object(fields_q4fcsa);
+    obj_q4fcsa.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q4fcsa()};
+    assert(
+        test_value == "{{\"data\":[10,20,30]}}",
+        "Test failed {test_value} != \"{{\"data\":[10,20,30]}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_forward_captured_subtree_object
+fn run_q4fcso() -> text {
+    inner_q4fcso = json_parse("{{\"x\":1,\"y\":2}}");
+    fields_q4fcso: vector<JsonField> = [
+        JsonField { name: "point", value: inner_q4fcso }
+    ];
+    obj_q4fcso = json_object(fields_q4fcso);
+    obj_q4fcso.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q4fcso()};
+    assert(
+        test_value == "{{\"point\":{{\"x\":1,\"y\":2}}}}",
+        "Test failed {test_value} != \"{{\"point\":{{\"x\":1,\"y\":2}}}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_forward_captured_subtree_round_trip
+fn run_q4fcsr() -> integer {
+    src_q4fcsr = json_parse("[10,20,30]");
+    fields_q4fcsr: vector<JsonField> = [
+        JsonField { name: "data", value: src_q4fcsr }
+    ];
+    obj_q4fcsr = json_object(fields_q4fcsr);
+    text_q4fcsr = obj_q4fcsr.to_json();
+    back_q4fcsr = json_parse(text_q4fcsr);
+    back_q4fcsr.field("data").item(1).as_long()
+}
+
+pub fn test() {
+    test_value = {run_q4fcsr()};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_array_empty_has_zero_length
+fn run_q4ael() -> integer {
+    items_q4ael: vector<JsonValue> = [];
+    v_q4ael = json_array(items_q4ael);
+    v_q4ael.len()
+}
+
+pub fn test() {
+    test_value = {run_q4ael()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_array_empty_serialises_as_brackets
+fn run_q4aes() -> text {
+    items_q4aes: vector<JsonValue> = [];
+    v_q4aes = json_array(items_q4aes);
+    v_q4aes.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q4aes()};
+    assert(
+        test_value == "[]",
+        "Test failed {test_value} != \"[]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_array_empty_vector_returns_jarray
+fn run_q4ae() -> text {
+    items_q4ae: vector<JsonValue> = [];
+    v_q4ae = json_array(items_q4ae);
+    v_q4ae.kind()
+}
+
+pub fn test() {
+    test_value = {run_q4ae()};
+    assert(
+        test_value == "JArray",
+        "Test failed {test_value} != \"JArray\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_array_item_access_after_construction
+fn run_q4aiac() -> integer {
+    items_q4aiac: vector<JsonValue> = [
+        json_number(10.0),
+        json_number(20.0),
+        json_number(30.0)
+    ];
+    v_q4aiac = json_array(items_q4aiac);
+    v_q4aiac.item(1).as_long()
+}
+
+pub fn test() {
+    test_value = {run_q4aiac()};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_array_multi_element_round_trips
+fn run_q4amrt() -> text {
+    items_q4amrt: vector<JsonValue> = [
+        json_number(1.0),
+        json_number(2.0),
+        json_number(3.0)
+    ];
+    v_q4amrt = json_array(items_q4amrt);
+    v_q4amrt.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q4amrt()};
+    assert(
+        test_value == "[1,2,3]",
+        "Test failed {test_value} != \"[1,2,3]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_array_nested_construction
+fn run_q4anc() -> integer {
+    inner_a_q4anc: vector<JsonValue> = [json_number(1.0), json_number(2.0)];
+    inner_b_q4anc: vector<JsonValue> = [json_number(3.0), json_number(4.0)];
+    outer_q4anc: vector<JsonValue> = [
+        json_array(inner_a_q4anc),
+        json_array(inner_b_q4anc)
+    ];
+    v_q4anc = json_array(outer_q4anc);
+    v_q4anc.item(1).item(0).as_long() as integer
+}
+
+pub fn test() {
+    test_value = {run_q4anc()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_array_nonempty_input_returns_jarray
+fn run_q4ans() -> integer {
+    items_q4ans: vector<JsonValue> = [json_null()];
+    v_q4ans = json_array(items_q4ans);
+    v_q4ans.len()
+}
+
+pub fn test() {
+    test_value = {run_q4ans()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_number_nan_becomes_jnull
+fn run_q4nn3() -> integer {
+    nan_val_q4 = null as float?;
+    v_q4nn3 = json_number(nan_val_q4);
+    match v_q4nn3 { JNull => 1, _ => 0 }
+}
+
+pub fn test() {
+    test_value = {run_q4nn3()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_object_empty_has_zero_length
+fn run_q4oel() -> integer {
+    fields_q4oel: vector<JsonField> = [];
+    v_q4oel = json_object(fields_q4oel);
+    v_q4oel.len()
+}
+
+pub fn test() {
+    test_value = {run_q4oel()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_object_empty_serialises_as_braces
+fn run_q4oes() -> text {
+    fields_q4oes: vector<JsonField> = [];
+    v_q4oes = json_object(fields_q4oes);
+    v_q4oes.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q4oes()};
+    assert(
+        test_value == "{{}}",
+        "Test failed {test_value} != \"{{}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_object_empty_vector_returns_jobject
+fn run_q4oe() -> text {
+    fields_q4oe: vector<JsonField> = [];
+    v_q4oe = json_object(fields_q4oe);
+    v_q4oe.kind()
+}
+
+pub fn test() {
+    test_value = {run_q4oe()};
+    assert(
+        test_value == "JObject",
+        "Test failed {test_value} != \"JObject\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_object_multi_field_length
+fn run_q4omfl() -> integer {
+    fa_q4omfl = JsonField { name: "a", value: json_number(1.0) };
+    fb_q4omfl = JsonField { name: "b", value: json_string("x") };
+    fc_q4omfl = JsonField { name: "c", value: json_bool(true) };
+    fields_q4omfl: vector<JsonField> = [fa_q4omfl, fb_q4omfl, fc_q4omfl];
+    v_q4omfl = json_object(fields_q4omfl);
+    v_q4omfl.len()
+}
+
+pub fn test() {
+    test_value = {run_q4omfl()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_object_serialisation
+fn run_q4os() -> text {
+    f1_q4os = JsonField { name: "k", value: json_number(7.0) };
+    fields_q4os: vector<JsonField> = [f1_q4os];
+    v_q4os = json_object(fields_q4os);
+    v_q4os.to_json()
+}
+
+pub fn test() {
+    test_value = {run_q4os()};
+    assert(
+        test_value == "{{\"k\":7}}",
+        "Test failed {test_value} != \"{{\"k\":7}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_json_object_single_field_round_trips
+fn run_q4osf() -> integer {
+    f_q4osf = JsonField { name: "k", value: json_number(42.0) };
+    fields_q4osf: vector<JsonField> = [f_q4osf];
+    v_q4osf = json_object(fields_q4osf);
+    v_q4osf.field("k").as_long()
+}
+
+pub fn test() {
+    test_value = {run_q4osf()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== q4_two_json_nulls_via_match_works
+fn run_q4nn() -> integer {
+    a_q4nn = json_null();
+    b_q4nn = json_null();
+    ok_a_q4nn = match a_q4nn { JNull => 1, _ => 0 };
+    ok_b_q4nn = match b_q4nn { JNull => 1, _ => 0 };
+    ok_a_q4nn + ok_b_q4nn
+}
+
+pub fn test() {
+    test_value = {run_q4nn()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0

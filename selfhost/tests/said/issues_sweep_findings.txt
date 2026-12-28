@@ -1,0 +1,601 @@
+=== a_field_after_a_capturing_fn_field_is_written_by_name
+struct V { a: integer }
+struct H1 { f: fn(integer) -> integer, tag: integer }
+fn run() -> integer {
+    v = V { a: 3 };
+    a = H1 { f: fn(x: integer) -> integer { v.a * 10 + x }, tag: 1 };
+    a.tag = 9;
+    a.tag * 100 + a.f(1)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 931,
+        "Test failed {test_value} != 931"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_1867_a_returned_struct_keeps_its_closure_capture
+struct Counter { n: integer }
+struct K { cb: fn() -> integer }
+fn make() -> K {
+    w = Counter { n: 7 };
+    K { cb: fn() -> integer { w.n = w.n + 1; w.n } }
+}
+fn run() -> integer { k = make(); k.cb(); k.cb() * 100 + k.cb() }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 910,
+        "Test failed {test_value} != 910"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_2848_a_witnessed_captured_local_is_released_through_its_witness
+struct In { v: integer }
+struct Bx { inner: In }
+fn mk(n: integer) -> In { In { v: n } }
+fn early(base: Bx) -> integer {
+    x = mk(1);
+    f = fn() -> integer { x.v };
+    x = base.inner;
+    x.v = 9;
+    base.inner.v * 100 + f()
+}
+fn run() -> integer {
+    b = Bx { inner: In { v: 40 } };
+    early(b) * 100 + b.inner.v
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 400140,
+        "Test failed {test_value} != 400140"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_2849_a_dispatcher_over_omitted_defaults_returns_its_own_buffer
+enum XEnt { XFire { n: integer }, XIce { n: integer } }
+fn ed(e: XEnt, k: integer = 5, t: text = "d") -> text { "ent {e.n} {k} {t}" }
+fn ed(e: XIce, k: integer = 6) -> text { "ice {e.n} {k}" }
+fn run() -> text {
+    s = "";
+    for i in 0..4 {
+        y: XEnt = if i % 2 == 0 { XFire { n: i } } else { XIce { n: i } };
+        r = ed(y);
+        r += "!";
+        s += "{r}|";
+    }
+    s
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "ent 0 5 d!|ice 1 6!|ent 2 5 d!|ice 3 6!|",
+        "Test failed {test_value} != \"ent 0 5 d!|ice 1 6!|ent 2 5 d!|ice 3 6!|\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_2850_a_cursor_item_takes_no_deps_from_the_declaration
+struct Flip { n: integer, max: integer }
+pub operator next(self: Flip) -> boolean? {
+    if self.n >= self.max { return null; }
+    self.n += 1;
+    self.n % 2 == 1
+}
+struct Pairs { n: integer, max: integer }
+pub operator next(self: Pairs) -> vector<integer>? {
+    if self.n >= self.max { return null; }
+    self.n += 1;
+    [self.n, self.n * 10]
+}
+fn run() -> text {
+    st = "";
+    #ends "Flip runs out" for b in Flip { n: 0, max: 4 } { st += "{b},"; }
+    co = [for b in Flip { n: 0, max: 2 } { b }];
+    fm = "{for b in Flip { n: 0, max: 2 } { b }}";
+    pv = [for p in Pairs { n: 0, max: 3 } { len(p) + p[1] }];
+    "{st}{co}{fm}{pv}"
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "true,false,true,false,[true,false][true,false][12,22,32]",
+        "Test failed {test_value} != \"true,false,true,false,[true,false][true,false][12,22,32]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_313_closure_field_invoked_cross_fn_invoker_first
+struct Counter { n: integer }
+struct K { cb: fn(text) }
+fn fire(k: K, p: text) { k.cb(p); }
+fn fire_direct(k: K, p: text) { k.cb(p); }
+fn run() -> integer {
+    w = Counter { n: 0 };
+    k = K { cb: fn(p: text) { w.n = w.n + 1; } };
+    fire(k, "a");
+    fire_direct(k, "b");
+    w.n
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_314_scalar_shared_by_two_closures_rejected
+fn run2(a: fn(), b: fn()) { b(); a(); }
+fn test_it() {
+    t = 0;
+    run2(fn() { u = t + 1; print("u={u}"); }, fn() { t = t + 1; });
+}
+--- check 3
+Error: variable `t` is mutated through a closure and captured by 2 closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State { t: ... }` captured by all closures) at issue_314_scalar_shared_by_two_closures_rejected.loft:4:53
+=== issue_314_single_closure_accumulator_still_works
+fn run(a: fn()) { a(); a(); }
+fn run_it() -> integer {
+    t = 0;
+    run(fn() { t = t + 1; });
+    t
+}
+
+pub fn test() {
+    test_value = {run_it()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_318_local_closure_struct_passed_down_still_works
+struct Counter { n: integer }
+struct K { cb: fn(text) }
+fn fire(k: K, p: text) { k.cb(p); }
+fn run() -> integer {
+    w = Counter { n: 0 };
+    k = K { cb: fn(p: text) { w.n = w.n + 1; } };
+    fire(k, "a");
+    w.n
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_318_vector_of_closure_carrying_struct_rejected
+struct Counter { n: integer }
+struct K { cb: fn() }
+fn hold_it() {
+    w = Counter { n: 7 };
+    v: vector<K> = [K { cb: fn() { w.n = w.n + 1; } }];
+}
+--- check 3
+Error: collection of a struct type that holds a capturing closure is not supported — element copies would dangle into the constructing function's frame; keep closure holders in local variables and pass them down as arguments at issue_318_vector_of_closure_carrying_struct_rejected.loft:5:19|8
+Warning[never-read]: Variable v is never read at issue_318_vector_of_closure_carrying_struct_rejected.loft:5:7
+=== issue_323_factory_closure_reference_capture_survives_reuse
+struct Counter { n: integer }
+fn make() -> fn() -> integer {
+    w = Counter { n: 7 };
+    fn() -> integer { w.n = w.n + 1; w.n }
+}
+fn run() -> integer {
+    f = make();
+    spam1 = Counter { n: 31337 };
+    spam2 = Counter { n: 41414 };
+    a = f();
+    b = f();
+    a * 1000000 + b * 100 + (spam1.n - 31337) + (spam2.n - 41414)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 8000900,
+        "Test failed {test_value} != 8000900"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_323_in_frame_reference_capture_still_works
+struct Counter { n: integer }
+fn run() -> integer {
+    w = Counter { n: 7 };
+    f = fn() { w.n = w.n + 1; };
+    f();
+    f();
+    w.n
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 9,
+        "Test failed {test_value} != 9"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_328_reference_self_recursive_walk
+struct Node { value: integer, next: reference<Node>? }
+fn run() -> integer {
+    c = Node { value: 4, next: null };
+    b = Node { value: 2, next: c };
+    a = Node { value: 1, next: b };
+    m = a.next;
+    m.value = 20;
+    cur: Node? = a;
+    total = 0;
+    #ends "cur != null stops holding" while cur != null {
+        total = total + cur.value;
+        cur = cur.next;
+    }
+    total
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 25,
+        "Test failed {test_value} != 25"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_328_self_reassign_through_reference_field
+struct Node { value: integer, next: reference<Node>? }
+fn run() -> integer {
+    b = Node { value: 2, next: null };
+    x: Node? = Node { value: 1, next: b };
+    x = x.next;
+    x.value ?? 0
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_330_degenerate_self_assignment
+struct S { v: integer }
+fn run() -> integer {
+    x = S { v: 7 };
+    x = x;
+    x.v
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_330_self_reading_literal_reassignment
+struct S { v: integer }
+fn run() -> integer {
+    x = S { v: 7 };
+    x = S { v: x.v + 1 };
+    x.v
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 8,
+        "Test failed {test_value} != 8"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_332_nullable_narrow_field_null_roundtrip
+struct N { a: i16?, c: i32?, d: integer?, tail: integer }
+fn run() -> integer {
+    n = N { tail: 1 };
+    om = 0;
+    if n.a == null { om += 100; }
+    if n.c == null { om += 10; }
+    if n.d == null { om += 1; }
+    n.a = 5; n.c = 5; n.d = 5;
+    st = 0;
+    if n.a == 5 { st += 100; }
+    if n.c == 5 { st += 10; }
+    if n.d == 5 { st += 1; }
+    n.a = null; n.c = null; n.d = null;
+    re = 0;
+    if n.a == null { re += 100; }
+    if n.c == null { re += 10; }
+    if n.d == null { re += 1; }
+    om * 1000000 + st * 1000 + re
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 111111111,
+        "Test failed {test_value} != 111111111"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_333_undefended_div_zero_raises
+fn run() -> integer {
+    z = 0;
+    a = 5 % z ?? -1;
+    a
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == -1,
+        "Test failed {test_value} != -1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_334_not_null_byte_keeps_full_range
+struct M { full: u8, tail: integer }
+fn run() -> integer {
+    m = M { full: 255, tail: 1 };
+    m.full
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 255,
+        "Test failed {test_value} != 255"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_334_nullable_byte_field_null_roundtrip
+struct N { b: u8?, tail: integer }
+fn run() -> integer {
+    n = N { tail: 1 };
+    n.b = null;
+    if n.b == null { 1 } else { 0 }
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== mid_body_nested_call_return_value
+struct S { v: integer }
+fn mk(n: integer) -> S { s = S { v: n }; s }
+fn wrap(x: S) -> S { s = S { v: x.v + 7 }; s }
+fn nested(json: text) -> S {
+  if json == "n" { return wrap(mk(94000)); }
+  mk(94100)
+}
+fn run() -> integer { nested("n").v + nested("x").v }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 188107,
+        "Test failed {test_value} != 188107"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== one_buffer_vector_forward_caller
+fn use_pickv(json: text) -> vector<integer> { pickv(json) }
+fn pickv(json: text) -> vector<integer> {
+  if json == "" { return mkv(1); }
+  result = mkv(2);
+  if json == "bad" { return mkv(3); }
+  result
+}
+fn mkv(n: integer) -> vector<integer> { v: vector<integer> = []; v += [n]; v }
+fn run() -> integer {
+    use_pickv("")[0] + use_pickv("x")[0] + use_pickv("bad")[0]
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pass2_arity_growth_forward_caller
+struct S { v: integer }
+fn use_pick(json: text) -> S { pick(json) }
+fn pick(json: text) -> S {
+  if json == "" { return mk(71006); }
+  result = mk(71007);
+  if json == "bad" { return mk(71008); }
+  result
+}
+fn mk(n: integer) -> S { s = S { v: n }; s }
+fn run() -> integer {
+    use_pick("").v + use_pick("x").v + use_pick("bad").v
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 213021,
+        "Test failed {test_value} != 213021"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pass2_arity_growth_forward_chain
+struct S { v: integer }
+fn outer(json: text) -> S { use_pick(json) }
+fn use_pick(json: text) -> S { pick(json) }
+fn pick(json: text) -> S {
+  if json == "" { return mk(71006); }
+  result = mk(71007);
+  if json == "bad" { return mk(71008); }
+  result
+}
+fn mk(n: integer) -> S { s = S { v: n }; s }
+fn run() -> integer {
+    outer("").v + outer("x").v
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 142013,
+        "Test failed {test_value} != 142013"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pass2_arity_growth_mutual_recursion
+struct S { v: integer }
+fn mk(n: integer) -> S { s = S { v: n }; s }
+fn even_pick(n: integer) -> S {
+  if n <= 0 { return mk(92000); }
+  odd_pick(n - 1)
+}
+fn odd_pick(n: integer) -> S {
+  if n <= 0 { return mk(92001); }
+  even_pick(n - 1)
+}
+fn run() -> integer { even_pick(4).v }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 92000,
+        "Test failed {test_value} != 92000"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== pass2_arity_growth_self_recursive
+struct S { v: integer }
+fn mk(n: integer) -> S { s = S { v: n }; s }
+fn count_down(n: integer) -> S {
+  if n <= 0 { return mk(91000); }
+  if n == 99 { return mk(91099); }
+  count_down(n - 1)
+}
+fn run() -> integer { count_down(3).v }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 91000,
+        "Test failed {test_value} != 91000"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== plan53_cluster3_cross_store_vector_add
+struct Bag { data: vector<integer> }
+fn run() -> integer {
+    c1 = Bag { data: [1, 2, 3] };
+    c2 = Bag { data: [40, 50] };
+    c1.data += c2.data;
+    len(c1.data)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== plan53_cluster4_fn_ref_slot_uninit_padding
+fn double(x: integer) -> integer { x * 2 }
+fn apply(f: fn(integer) -> integer, v: integer) -> integer { f(v) }
+fn run() -> integer {
+    f = double;
+    apply(f, 7)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 14,
+        "Test failed {test_value} != 14"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== plan53_cluster5_free_text_buffer_dealloc
+fn run() -> text {
+    msg = "hello";
+    msg = "world";
+    msg
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "world",
+        "Test failed {test_value} != \"world\""
+    );
+}
+
+fn main() { test(); }
+--- run 0

@@ -1,0 +1,551 @@
+=== call_missing_fn_typed_arg_is_rejected
+fn five(a: integer, b: text, cb: fn(integer)) -> integer { cb(a); b.len() }
+fn test() { _ = five(1, "x"); }
+--- check 3
+Error: missing argument for parameter 'cb' of `five` — the call supplies too few arguments (add it, or give the parameter a default `= …`) at call_missing_fn_typed_arg_is_rejected.loft:2:30
+=== chained_coalesce_owned_text_no_double_free
+struct CccCache { items: hash<CccEntry[name]> }
+struct CccEntry { name: text, value: text }
+fn ccc_lookup(c: CccCache, k: text) -> text? { return c.items[k].value; }
+fn test() {
+    p = CccCache { items: [] }; p.items["theme"] = CccEntry { name: "theme", value: "dark" };
+    q = CccCache { items: [] }; q.items["lang"] = CccEntry { name: "lang", value: "en" };
+    // chained (left-nested), first operand a call → hits
+    a = ccc_lookup(p, "theme") ?? ccc_lookup(q, "theme") ?? "fb";
+    assert(a == "dark", "chained first hit, got '{a}'");
+    // chained, all miss → fallback
+    b = ccc_lookup(p, "x") ?? ccc_lookup(q, "y") ?? "fb";
+    assert(b == "fb", "chained fallback, got '{b}'");
+    // right-nested via parens, inner branch hits
+    d = ccc_lookup(p, "x") ?? (ccc_lookup(q, "lang") ?? "fb");
+    assert(d == "en", "right-nested, got '{d}'");
+    // inline (unbound) chained
+    assert((ccc_lookup(p, "theme") ?? ccc_lookup(q, "theme") ?? "fb") == "dark", "inline chained");
+}
+
+fn main() { test(); }
+--- run 0
+=== d2_signed_narrowing_i8_to_u8_needs_cast
+fn test() {
+    a: i8 = 100;
+    b: u8 = a;
+    assert(b == 100, "b");
+}
+--- check 3
+Error: cannot implicitly narrow i8 to u8 (may lose data) — give it a fallback with `?? <value>`, or make the destination `u8?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 255`) at d2_signed_narrowing_i8_to_u8_needs_cast.loft:3:15|13
+=== file_exists_false
+fn test() {
+    f = file("tests/scripts/no-such-file.loft");
+    assert(!f#exists, "expected exists to be false");
+}
+
+fn main() { test(); }
+--- run 0
+=== filter_integers
+fn is_even(x: integer) -> boolean { x % 2 == 0 }
+fn test() {
+    v = [1, 2, 3, 4, 5, 6];
+    r = filter(v, is_even);
+    s = 0;
+    for x in r {
+        s += x;
+    }
+    assert(s == 12, "expected 12, got {s}");
+}
+
+fn main() { test(); }
+--- run 0
+=== fn_ref_as_parameter
+fn square(n: integer) -> integer { n * n }
+fn apply(f: fn(integer) -> integer, x: integer) -> integer { f(x) }
+fn test() {
+    result = apply(square, 7);
+    assert(result == 49, "expected 49, got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== fn_ref_basic_call
+fn double(n: integer) -> integer { n * 2 }
+fn test() {
+    f = double;
+    result = f(21);
+    assert(result == 42, "expected 42, got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== fn_ref_conditional_call
+fn inc(n: integer) -> integer { n + 1 }
+fn dec(n: integer) -> integer { n - 1 }
+fn test() {
+    flag = true;
+    f = if flag { inc } else { dec };
+    result = f(41);
+    assert(result == 42, "expected 42, got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== fn_ref_two_args
+fn add(a: integer, b: integer) -> integer { a + b }
+fn test() {
+    f = add;
+    result = f(10, 32);
+    assert(result == 42, "expected 42, got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== for_loop_mutation_guard_different_field_ok
+struct Container { src: vector<integer>, dst: vector<integer> }
+fn test() {
+    db = Container { src: [1, 2, 3], dst: [] };
+    for e in db.src { db.dst += [e * 2]; };
+    assert(len(db.dst) == 3, "len: {len(db.dst)}");
+    assert(db.dst[0] == 2, "dst[0]: {db.dst[0]}");
+}
+
+fn main() { test(); }
+--- run 0
+=== h2_field_arm_vector_return_source_freed_not_leaked
+struct H2Ctx { pts: vector<integer> }
+fn h2_mk() -> H2Ctx { c = H2Ctx { pts: [] }; c.pts += [1]; c.pts += [2]; return c; }
+fn h2_get_pts() -> vector<integer> {
+    extra = "live";
+    c = h2_mk();
+    note = "{extra}";
+    if len(note) < 0 { return []; }
+    return c.pts;
+}
+enum H2Cell { Filled { items: vector<integer> }, Empty }
+fn h2_arm(e: H2Cell) -> vector<integer> { match e { Filled { items } => { items }, _ => { [] } } }
+fn test() {
+    a = h2_get_pts();
+    assert(len(a) == 2 && a[0] == 1, "struct-field vector return: len {len(a)}");
+    b = h2_arm(Filled { items: [7, 8] });
+    assert(len(b) == 2 && b[1] == 8, "enum-arm vector return: len {len(b)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== issue_437_explicit_vector_return_then_append_keeps_elements
+fn ct(v: vector<text>) -> vector<text> { o: vector<text> = []; for i in 0..len(v) { o += [ v[i] ?? "" ]; } return o; }
+fn ci(v: vector<integer>) -> vector<integer> { o: vector<integer> = []; for j in 0..len(v) { o += [ v[j] ?? 0 ]; } return o; }
+fn mk() -> vector<text> { o: vector<text> = []; o += ["A"]; return o; }
+fn idv(v: vector<text>) -> vector<text> { return v; }
+struct S { xs: vector<text>, ys: vector<text>, zs: vector<integer> }
+fn test() {
+    // fresh-local explicit return + append keeps BOTH elements (was len 1, last only)
+    a = mk(); a += ["b"]; assert(len(a) == 2, "fresh-local return then append");
+    assert((a[0] ?? "") == "A", "first (returned) element preserved, not dropped");
+    // copy-helper return + append (the #437 minimal)
+    src: vector<text> = ["title"]; xs = ct(src); xs += ["tags"];
+    assert(len(xs) == 2, "copy-helper return then append");
+    // arg return must value-copy (source untouched) yet stay appendable
+    s2: vector<text> = ["A"]; c = idv(s2); c += ["x"];
+    assert(len(c) == 2, "arg return appendable"); assert(len(s2) == 1, "arg return copies, source untouched");
+    // loop reuse must not corrupt the shared return buffer
+    total = 0; for i in 0..3 { b = mk(); b += ["e{i}"]; total = total + len(b); }
+    assert(total == 6, "loop: each iteration yields len 2");
+    // the filed symptom — three copy+append vector fields bound in one struct literal
+    ys0: vector<text> = ["Hello"]; zs0: vector<integer> = [100];
+    fxs = ct(src); fxs += ["tags"]; fys = ct(ys0); fys += ["x"]; fzs = ci(zs0); fzs += [105];
+    s = S { xs: fxs, ys: fys, zs: fzs };
+    assert(len(s.xs) == 2, "struct field xs keeps both rows");
+    assert(len(s.ys) == 2 && len(s.zs) == 2, "all struct vector fields keep both rows");
+    assert((s.zs[0] ?? 0) == 100, "first row of zs preserved");
+}
+
+fn main() { test(); }
+--- run 0
+=== lifo_store_free_three_owned_refs
+struct Point { x: integer, y: integer }
+fn test() {
+    a = Point { x: 1, y: 2 };
+    b = Point { x: 3, y: 4 };
+    c = Point { x: 5, y: 6 };
+    assert(a.x + b.x + c.x == 9, "sum x: {a.x + b.x + c.x}");
+    assert(a.y + b.y + c.y == 12, "sum y: {a.y + b.y + c.y}");
+}
+
+fn main() { test(); }
+--- run 0
+=== lifo_store_free_two_owned_refs
+struct S { val: integer }
+fn double(self: S) -> S { S { val: self.val * 2 } }
+fn test() {
+    c = S { val: 3 };
+    d = c.double();
+    assert(d.val == 6, "d.val after double: {d.val}");
+}
+
+fn main() { test(); }
+--- run 0
+=== map_integers
+fn double(x: integer) -> integer { x * 2 }
+fn test() {
+    v = [1, 2, 3, 4, 5];
+    r = map(v, double);
+    s = 0;
+    for x in r {
+        s += x;
+    }
+    assert(s == 30, "expected 30, got {s}");
+}
+
+fn main() { test(); }
+--- run 0
+=== mkdir_and_mkdir_all
+fn test() {
+    // mkdir_all creates nested path
+    assert(mkdir_all("tests/tmp_mkdir_test/sub").ok(), "mkdir_all");
+    // mkdir on existing directory returns not ok
+    assert(!mkdir("tests/tmp_mkdir_test/sub").ok(), "mkdir existing");
+    // mkdir on a new sibling
+    assert(mkdir("tests/tmp_mkdir_test/other").ok(), "mkdir sibling");
+}
+
+fn main() { test(); }
+--- run 0
+=== n10_char_cast_in_generated_code
+fn count_alpha(s: text) -> integer {
+    n = 0;
+    for c in s { if c.is_alphanumeric() { n += 1; } }
+    n
+}
+
+pub fn test() {
+    test_value = {count_alpha("a1!")};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== n2_sorted_field_content_type_registered_first
+struct Sort { nr: integer }
+struct Container { data: sorted<Sort[nr]> }
+
+pub fn test() {
+    test_value = {c = Container {}; "{c}"};
+    assert(
+        test_value == "{{data:[]}}",
+        "Test failed {test_value} != \"{{data:[]}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== n4_format_struct_enum_variant_shows_fields
+enum Op {
+    Nop,
+    Add { left: integer, right: integer }
+}
+
+pub fn test() {
+    test_value = {v = "Add {{ left: 1, right: 2 }}" as Op; "{v}"};
+    assert(
+        test_value == "Add {{left:1,right:2}}",
+        "Test failed {test_value} != \"Add {{left:1,right:2}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== n5_null_dbref_clear_vector_guard
+pub fn fill() -> vector<text> {
+    result = [];
+    result += ["aa", "bb"];
+    result
+}
+
+pub fn test() {
+    test_value = {t = fill(); "{t}"};
+    assert(
+        test_value == "[\"aa\",\"bb\"]",
+        "Test failed {test_value} != \"[\"aa\",\"bb\"]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== n8_codegen_runtime_vector_ops_exist
+fn sort_it() -> vector<integer> { v = [3, 1, 2]; sort(v); v }
+
+pub fn test() {
+    test_value = {"{sort_it()}"};
+    assert(
+        test_value == "[1,2,3]",
+        "Test failed {test_value} != \"[1,2,3]\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== n8_no_empty_pre_eval_binding
+struct Data { num: integer, values: vector<integer> }
+fn add(r: &Data = null, val: integer) {
+    if !r { r = Data { num: 0 }; }
+    r.num += val;
+    r.values += [val];
+}
+
+pub fn test() {
+    test_value = {v = Data { num: 1 }; add(v, 2); add(v, 3); "{v}"};
+    assert(
+        test_value == "{{num:6,values:[2,3]}}",
+        "Test failed {test_value} != \"{{num:6,values:[2,3]}}\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== n8_pre_eval_uses_underscore_separator
+fn inc(v: integer) -> integer { v + 1 }
+
+pub fn test() {
+    test_value = {inc(inc(0))};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== null_coalesce_fitting_int_literal_keeps_narrow_type
+fn test() {
+    bytes: vector<u8> = [10, 20, 30];
+    tb: vector<u8> = [];
+    for k in 0..3 { kb = bytes[k] ?? 0; tb += [kb]; }
+    assert(len(tb) == 3, "len 3");
+    assert((tb[0] ?? 99) == 10, "first 10");
+}
+
+fn main() { test(); }
+--- run 0
+=== null_then_reassign_integer_field
+struct S { cur: integer? }
+fn clear(self: S) { self.cur = null }
+fn test() {
+    s = S { cur: 10 };
+    s.clear();
+    assert(s.cur == null, "should be null after clear");
+    s.cur = 42;
+    assert(s.cur == 42, "should be 42 after reassign");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_1_lambda_as_argument
+fn apply(f: fn(integer) -> integer, x: integer) -> integer { f(x) }
+fn test() {
+    result = apply(fn(n: integer) -> integer { n * n }, 7);
+    assert(result == 49, "expected 49, got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_1_lambda_basic_call
+fn test() {
+    f = fn(x: integer) -> integer { x * 2 };
+    result = f(21);
+    assert(result == 42, "expected 42, got {result}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p1_1_lambda_void_body
+fn test() {
+    count = 0;
+    f = fn(x: integer) { count += x; };
+    f(10);
+    f(32);
+    assert(count == 42, "expected 42, got {count}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p91_chained_defaults_reference_earlier_args
+fn add3(a: integer, b: integer = 10, c: integer = a + b) -> integer { a + b + c }
+fn run() -> integer { add3(1) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 22,
+        "Test failed {test_value} != 22"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p91_default_identity_of_earlier_param
+fn rect(w: integer, h: integer = w) -> integer { w * h }
+fn run() -> integer { rect(4) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 16,
+        "Test failed {test_value} != 16"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p91_default_overridden_by_caller
+fn dbl(a: integer, b: integer = a * 2) -> integer { a + b }
+fn run() -> integer { dbl(3, 7) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p91_default_references_earlier_param
+fn dbl(a: integer, b: integer = a * 2) -> integer { a + b }
+fn run() -> integer { dbl(5) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== power_is_right_associative
+fn test() {
+    assert(2 ** 3 ** 2 == 512, "2**3**2 = 2**(3**2) = 512");
+    assert(2 ** 3 ** 2 ** 1 == 512, "right-assoc chain");
+    assert(2 ** 3 * 2 == 16, "** tighter than *");
+    assert(2 * 3 ** 2 == 18, "* looser than **");
+}
+
+fn main() { test(); }
+--- run 0
+=== reduce_sum
+fn add(acc: integer, x: integer) -> integer { acc + x }
+fn test() {
+    v = [1, 2, 3, 4, 5];
+    s = reduce(v, 0, add);
+    assert(s == 15, "expected 15, got {s}");
+}
+
+fn main() { test(); }
+--- run 0
+=== reloc_null_init_map_on_literal_confined_block_unreached
+fn rlm_vsum(v: vector<integer>) -> integer { s = 0; for x in v { s += x; } s }
+fn test() {
+    d = [1, 2, 3].map(|x| { x * 2 });
+    assert(rlm_vsum(d) == 12, "map on literal: {rlm_vsum(d)}");
+    evens = [1, 2, 3, 4, 5, 6].filter(|x| { x % 2 == 0 });
+    assert(rlm_vsum(evens) == 12, "filter on literal: {rlm_vsum(evens)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== set_int_field_null_direct
+struct S { cur: integer? }
+fn test() {
+    s = S { cur: 7 };
+    s.cur = null;
+    assert(s.cur == null, "expected null after direct assignment");
+}
+
+fn main() { test(); }
+--- run 0
+=== set_int_field_null_via_ref
+struct S { cur: integer? }
+fn clear(self: S) { self.cur = null }
+fn test() {
+    s = S { cur: 42 };
+    s.clear();
+    assert(s.cur == null, "expected null, got {s.cur}");
+}
+
+fn main() { test(); }
+--- run 0
+=== set_long_field_null_via_ref
+struct S { val: integer? }
+fn clear(self: S) { self.val = null }
+fn test() {
+    s = S { val: 1000000 };
+    s.clear();
+    assert(s.val == null, "expected null, got {s.val}");
+}
+
+fn main() { test(); }
+--- run 0
+=== set_multiple_scalar_fields_null
+struct S { a: integer?, b: integer? }
+fn clear(self: S) {
+    self.a = null;
+    self.b = null;
+}
+fn test() {
+    s = S { a: 1, b: 2 };
+    s.clear();
+    assert(s.a == null, "a should be null");
+    assert(s.b == null, "b should be null");
+}
+
+fn main() { test(); }
+--- run 0
+=== tret_bind_forward_ref_pass_stable
+fn mk_z(n: integer) -> text { "z{n}" }
+fn call_fnref(x: integer) -> text { return via_fnref(mk_z, x); }
+fn via_fnref(f: fn(integer) -> text, x: integer) -> text { f(x) }
+fn call_index() -> text { return via_index(); }
+fn via_index() -> text { tv: vector<text> = ["a", "b"]; return tv[0]; }
+struct TbG { fmt: fn(integer) -> text }
+fn call_method() -> text { return via_method(); }
+fn via_method() -> text { g = TbG { fmt: fn(n: integer) -> text { "m{n}" } }; g.fmt(7) }
+fn test() {
+    assert(call_fnref(5) == "z5", "fwd fn-ref call: {call_fnref(5)}");
+    assert(call_index() == "a", "fwd vector index: {call_index()}");
+    assert(call_method() == "m7", "fwd closure-field call: {call_method()}");
+}
+
+fn main() { test(); }
+--- run 0
+=== vec_add_text_field_deep_copy
+struct Item { name: text, value: integer }
+struct Bag { items: vector<Item> }
+fn test() {
+    a = Bag { items: [Item{name: "hello", value: 1}, Item{name: "world", value: 2}] };
+    b = Bag {};
+    b.items += a.items;
+    assert(b.items[0].name == "hello", "name[0]: {b.items[0].name}");
+    assert(b.items[1].name == "world", "name[1]: {b.items[1].name}");
+    assert(b.items[0].value == 1, "value[0]: {b.items[0].value}");
+    assert(b.items[1].value == 2, "value[1]: {b.items[1].value}");
+}
+
+fn main() { test(); }
+--- run 0
+=== vec_add_text_field_non_empty_dest
+struct Tag { label: text }
+struct Col { tags: vector<Tag> }
+fn test() {
+    src = Col { tags: [Tag{label: "a"}, Tag{label: "b"}] };
+    dst = Col { tags: [Tag{label: "x"}] };
+    dst.tags += src.tags;
+    assert(dst.tags[0].label == "x", "tag[0]: {dst.tags[0].label}");
+    assert(dst.tags[1].label == "a", "tag[1]: {dst.tags[1].label}");
+    assert(dst.tags[2].label == "b", "tag[2]: {dst.tags[2].label}");
+}
+
+fn main() { test(); }
+--- run 0

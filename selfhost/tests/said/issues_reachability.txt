@@ -1,0 +1,209 @@
+=== a_boxed_tuple_return_with_a_later_member_answers_as_declared_first
+fn f(k: integer) -> (integer, text, Qz) { (k, "a", Qz { q: k * 2 }) }
+fn g() -> integer { t = f(3); t.0 * 100 + len(t.1) * 10 + t.2.q }
+struct Qz { q: integer }
+
+pub fn test() {
+    test_value = {g()};
+    assert(
+        test_value == 316,
+        "Test failed {test_value} != 316"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_boxed_tuple_return_with_an_undefined_member_is_reported_when_bound
+fn f(k: integer) -> (integer, text, Hexz) { (k, "a", Hexz { q: 1 }) }
+fn g() -> integer { t = f(3); t.0 }
+--- check 3
+Error: Undefined type Hexz — did you mean 'text'? at a_boxed_tuple_return_with_an_undefined_member_is_reported_when_bound.loft:1:42
+=== a_call_reading_the_local_it_rebinds_answers_its_result
+struct Canvas { data: vector<integer>, w: integer }
+fn grow(c: const Canvas, extra: integer) -> Canvas {
+  g = Canvas { data: [], w: c.w + 1 };
+  for x in c.data { g.data += [x]; }
+  for _k in 0..extra { g.data += [c.w]; }
+  g
+}
+fn mk(t: integer) -> Canvas { Canvas { data: [t, t], w: t + 3 } }
+fn one(t: integer) -> Canvas { cv = mk(t); cv = grow(cv, 2); cv }
+fn two(t: integer) -> Canvas {
+  cv = mk(t);
+  cv = grow(cv, 2);
+  cv
+}
+fn sig(c: Canvas) -> integer { c.w * 1000 + len(c.data) * 100 + (c.data[0] ?? 9) * 10 + (c.data[3] ?? 9) }
+fn run() -> integer { sig(one(1)) * 10000 + sig(two(1)) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 54145414,
+        "Test failed {test_value} != 54145414"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_const_returning_function_makes_its_binding_read_only
+fn mk() -> const vector<u8> { [1, 2] }
+fn test() { v = mk(); v[0] = 7; }
+--- check 3
+Error: Cannot modify 'v': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = v`, a bind copies) and write the copy at a_const_returning_function_makes_its_binding_read_only.loft:2:32|23
+=== a_copy_of_foreign_data_is_writable
+fn mk() -> const vector<u8> { [1, 2] }
+fn rd(p: const vector<u8>) -> integer { p[1] }
+fn run() -> integer { v = mk(); w = v; w[0] = 9; w += [5]; v[0] * 1000 + w[0] * 100 + len(w) * 10 + rd(v) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 1932,
+        "Test failed {test_value} != 1932"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_forward_unit_variant_test_reads_a_one_name_body_before_else
+fn pick(a: Later, b: integer, c: integer) -> integer {
+  v = if a.k is KA { b } else { c };
+  v
+}
+fn chain(a: Later, b: integer, c: integer) -> integer {
+  if a.k is KA { b } else if a.k is KB { c } else { 9 }
+}
+enum K { KA, KB, KC }
+struct Later { k: K }
+fn run() -> integer {
+  pick(Later { k: KA }, 1, 2) * 10000 + pick(Later { k: KB }, 1, 2) * 1000
+    + chain(Later { k: KA }, 3, 4) * 100 + chain(Later { k: KB }, 3, 4) * 10 + chain(Later { k: KC }, 3, 4)
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 12349,
+        "Test failed {test_value} != 12349"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_guarded_wildcard_still_admits_the_arms_after_it
+fn test() {
+  r = match 7 { _ if 7 < 0 => "neg", _ if 7 > 100 => "big", 7 => "seven", _ => "other" };
+  assert(r == "seven", "a guarded _ does not close the arm list: {r}");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_local_rebound_after_its_inner_loop_is_defined_where_it_is_bound
+fn rb_sum() -> float {
+    t = 0.0;
+    for r in 0..2 {
+        near = 9.0;
+        for f in [1.0] { d = f; near = d; }
+        d = sqrt(near);
+        t += (d ?? 0.0) + (r as float) * 10.0;
+    }
+    t
+}
+fn test() {
+    assert(rb_sum() == 12.0, "1 + 0, then 1 + 10");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_loop_local_split_on_absence_alone_is_defined_where_it_is_bound
+struct SlW { p: float, q: float }
+fn sl_faces(xs: const vector<float>, inner: const vector<SlW>) -> float {
+    t = 0.0;
+    for i in 0..len(xs) {
+        bx = xs[i] ?? 0.0;
+        l = sqrt(bx * bx);
+        t += l;
+    }
+    for iw in inner {
+        l = sqrt((iw.q - iw.p) * (iw.q - iw.p));
+        t += (l ?? 0.0) * 100.0;
+    }
+    t
+}
+fn test() {
+    assert(sl_faces([1.0, 3.0], [SlW { p: 0.0, q: 2.0 }]) == 204.0, "4 + 200");
+}
+
+fn main() { test(); }
+--- run 0
+=== a_nullable_variant_into_its_enums_nullable_slot_reports_nothing
+enum Entity { Fireball { n: integer }, IceWall { n: integer } }
+struct Holder { e: Entity? }
+fn tag(e: Entity?) -> text { if e { "any {e.n}" } else { "absent" } }
+fn wider(v: i16?) -> text { if v { "v {v}" } else { "v-null" } }
+fn probe() -> text {
+  p: Fireball? = Fireball { n: 4 };
+  z: Fireball? = null;
+  l: Entity? = p;
+  h = Holder { e: p };
+  s: i8? = 3;
+  "{tag(p)}|{tag(z)}|{tag(l)}|{tag(h.e)}|{wider(s)}"
+}
+
+pub fn test() {
+    test_value = {probe()};
+    assert(
+        test_value == "any 4|absent|any 4|any 4|v 3",
+        "Test failed {test_value} != \"any 4|absent|any 4|any 4|v 3\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_reference_source_tuple_whose_member_the_declaration_refuses_is_still_refused
+enum Entity { Fireball { n: integer }, IceWall { n: integer } }
+fn bump(t: &(integer, Entity)) { t.0 = t.0 + 1; }
+fn test() { w: (integer, Entity) = (1, "x"); bump(w); print("{w.0}"); }
+--- check 3
+Error: Variable 'w' cannot change type from (integer, Entity) to (integer, text); use a new variable name or cast with 'as' at a_reference_source_tuple_whose_member_the_declaration_refuses_is_still_refused.loft:3:45|13
+=== a_store_into_an_unresolved_calls_element_reports_only_the_call
+fn run() -> float {
+    v = nope_rest(3);
+    v[0] = 2.5;
+    v[0]
+}
+--- check 3
+Error: Unknown function nope_rest at a_store_into_an_unresolved_calls_element_reports_only_the_call.loft:2:9
+=== a_tuple_return_naming_an_undefined_type_is_reported_not_a_crash
+fn f(k: integer) -> (integer, text, Hexz) { (k, "a", Hexz { q: 1 }) }
+--- check 3
+Error: Undefined type Hexz — did you mean 'text'? at a_tuple_return_naming_an_undefined_type_is_reported_not_a_crash.loft:1:42
+=== an_arm_after_a_total_wildcard_says_so_on_the_enum_path
+enum D { North, South, East }
+fn test() { r = match D.South { North => "n", _ => "other", South => "s" }; print("{r}"); }
+--- check 3
+Error: a `_` arm matches everything, so this arm can never be selected — move `_` to the end at an_arm_after_a_total_wildcard_says_so_on_the_enum_path.loft:2:66|61
+=== an_arm_after_a_total_wildcard_says_so_on_the_scalar_path
+fn test() { r = match 2 { 1 => "one", _ => "other", 2 => "two" }; print("{r}"); }
+--- check 3
+Error: a `_` arm matches everything, so this arm can never be selected — move `_` to the end at an_arm_after_a_total_wildcard_says_so_on_the_scalar_path.loft:1:54|53
+=== an_unknown_function_bound_and_answered_is_reported
+fn pp() -> integer { y = swap(pr(3.0)); y }
+--- check 3
+Error: Unknown function pr at an_unknown_function_bound_and_answered_is_reported.loft:1:31
+=== locals_assigned_from_each_other_are_followed_once
+fn two(n: integer) -> integer { y = n; x = y; y = x; y }
+fn three(n: integer) -> integer { y = n; x = y; z = x; y = z; y }
+fn run() -> integer { two(3) * 10 + three(7) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 37,
+        "Test failed {test_value} != 37"
+    );
+}
+
+fn main() { test(); }
+--- run 0
