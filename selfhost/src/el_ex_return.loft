@@ -755,6 +755,12 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
                 e.b.data.definitions[e.context].returned = [if fret is TyOptional { ir::TyOptional { inner: fdel } } else { fdel }];
               }
               fb = ir::NdVar { n: fbuf };
+              // (A member of a record a call answered: the copy is one block, `one_buffer_vec_copy`, and
+              // the `return` answers it, so the record's holder is set at the body's head.)
+              if held_root >= 0 && rfn == "OpGetField" && !(result is TyOptional) {
+                held_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [fbuf]);
+                return ex(ir::NdReturn { inner: el_ir::v_block(copy_view_into(e, fb, v.code, frow) + [fb], held_own, "one_buffer_vec_copy") }, ir::TyNever);
+              }
               return ex(ir::NdInsert { items: copy_view_into(e, fb, v.code, frow) + [ir::NdReturn { inner: fb }] }, ir::TyNever);
             }
           }
