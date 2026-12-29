@@ -648,6 +648,35 @@ pub fn records_ended_by_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   out
 }
 
+// `record * 65536 + local` for each enum with fields that a closure record of `records_ended_by_call`
+// captures: the record is gone with the call and has no owner slot for such a local, so the frame
+// keeps the store.  `LOFT_NO_ENUM_LENT_TO_CALL=1` lets the build take it from the local's witness.
+pub fn captures_lent_to_a_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  if env_variable("LOFT_NO_ENUM_LENT_TO_CALL") != null {
+    return out;
+  }
+  ended = records_ended_by_call(b, f, code);
+  if len(ended) == 0 {
+    return out;
+  }
+  w = make_cwalk(b, f);
+  cwalk(b, w, code, -1);
+  for p in w.taken {
+    record = scope_capture_builds_record(f, p / 65536);
+    // A local first given a literal has the variant itself (a definition of type 4) as its type.
+    of_an_enum = match scope_fn::base(scope_fn::tp(f, p % 65536)) {
+      TyEnum { is_ref } => is_ref,
+      TyReference { n } => b.data.definitions[n]!.def_type == 4,
+      _ => false
+    };
+    if of_an_enum && scope_fn::has(ended, record) {
+      scope_scan::set_add(out, record * 65536 + p % 65536);
+    }
+  }
+  out
+}
+
 // The record types every build of which is confined, given what is read as a value.
 fn confined(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
