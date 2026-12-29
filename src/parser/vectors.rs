@@ -6823,7 +6823,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // `vector_db`'s rebind backing, whose `OpDatabase` is likewise conditional.
             self.vars.mark_inline_ref(vec);
         }
-        if !self.first_pass && !is_var && tuple_place.is_none() && self.keyed_local(vec) {
+        if !self.first_pass
+            && !is_var
+            && !substituted
+            && tuple_place.is_none()
+            && self.keyed_local(vec)
+        {
             let keyed_tp = self.vars.tp(vec).clone();
             if let Some(kt) = self.keyed_known_type(&keyed_tp) {
                 ls.push(v_set(vec, Value::Null));

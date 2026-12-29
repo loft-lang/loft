@@ -3772,6 +3772,17 @@ use a separate collection or add after the loop"
         self.group_clear(&holders)
     }
 
+    /// `@FR-Col-Group` — the clear of the keyed place the link `var` names: of its whole group,
+    /// where the link was bound to a member of one.
+    fn keyed_place_clear(&mut self, var: u16, kt: u16) -> Value {
+        let mut ops = self.keyed_group_clear(&Value::Var(var), kt, &Type::Null);
+        if ops.len() == 1 {
+            ops.remove(0)
+        } else {
+            Value::Insert(ops)
+        }
+    }
+
     /// The group re-index that must FOLLOW a whole-vector write into a struct
     /// field: one `OpIndexGroup` per VIEW member.
     ///
@@ -9493,10 +9504,7 @@ use a separate collection or add after the loop"
             if self.keyed_place(var_nr, f_type)
                 && let Some(kt) = self.keyed_type_id(place_type(f_type))
             {
-                let clear = self.cl(
-                    "OpClearKeyed",
-                    &[Value::Var(var_nr), Value::Int(i32::from(kt))],
-                );
+                let clear = self.keyed_place_clear(var_nr, kt);
                 if matches!(f_type, Type::Optional(_)) {
                     let reset = self.cl(
                         "OpSetInt4",
@@ -9814,10 +9822,7 @@ use a separate collection or add after the loop"
             // store the local now names (`1324-a-reassigned-capture-suppresses-the-store-the-
             // record-holds`); ordered mint-then-clear so the clear lands on the FRESH store.
             let clear = if self.keyed_place(var_nr, f_type) {
-                let clear = self.cl(
-                    "OpClearKeyed",
-                    &[Value::Var(var_nr), Value::Int(i32::from(kt))],
-                );
+                let clear = self.keyed_place_clear(var_nr, kt);
                 if matches!(f_type, Type::Optional(_)) {
                     let reset = self.cl(
                         "OpSetInt4",
@@ -9875,6 +9880,23 @@ use a separate collection or add after the loop"
             if matches!(code.unspan(), Value::Var(rhs) if *rhs == var_nr) {
                 *code = Value::Insert(Vec::new());
                 return Type::Void;
+            }
+            // `@FR-Col-Group` — through a `&` link to a member of a linked group: as the same
+            // write to the field itself, which reaches the other members.
+            if self.vars.is_amp_container_link(var_nr)
+                && let Some((origin, record)) = self.resolved_group_write(var_nr)
+            {
+                #[cfg(not(feature = "wasm"))]
+                let frees = self.call_gives_away_its_store(code);
+                #[cfg(feature = "wasm")]
+                let frees = false;
+                let tp_val = i32::from(kt) | if frees { 0x8000 } else { 0 };
+                if let Some(ops) =
+                    self.keyed_field_replace(&origin, &record, kt, tp_val, code, &s_type)
+                {
+                    *code = ops;
+                    return Type::Void;
+                }
             }
             // 0x8000 high bit frees the source store after the deep copy when
             // the RHS is a fresh-storage call (`s = build()`), matching
