@@ -27,12 +27,6 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
-**All items of a list decide its type.**  `[S { n: 1 }, null]` was a `vector<S>` because of its first item:
-the `null` was stored as a record full of zeros, with a warning.  It is a `vector<S?>` now, as
-`[find(k), S { n: 1 }]` is, and the `null` reads back as absent.  The same holds for every kind of item
-and for a call that may answer nothing.  Where the list goes on to a place that takes no absent item,
-write the type (`v: vector<S> = [ … ]`) or leave the absent items out (loft#3357).
-
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
 digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` still answers the nearest `float`;
@@ -56,6 +50,13 @@ struct.  A parameter cannot be written outside either: give the answer a new nam
 function, that closure read released memory.  A choice that stayed in the function was right, and is refused with the
 rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
 `return` (#3274).
+
+**All items of a list decide its type.**  `[S { n: 1 }, null]` was a `vector<S>` because of its first item:
+the `null` was stored as a record full of zeros, with a warning.  It is a `vector<S?>` now, as
+`[find(k), S { n: 1 }]` is, and the `null` reads back as absent.  The same holds for every kind of item
+and for a call that may answer nothing.  Where the list goes on to a place that takes no absent item,
+write the type (`v: vector<S> = [ … ]`) or leave the absent items out (loft#3357).
+
 **A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
 the last closure that reads the value, and which one that is differs from run to run.  The closures read
 a value that was already released, and for a list of such values the hooks ran twice, or never.  It is an
@@ -1061,15 +1062,11 @@ is refused with a message for now: give the field where the struct is made (loft
 `held` counts `t.rs`, the second item also counted the first one when `held` takes its parameter as `const`
 (loft#3348).
 
-**A variant without fields keeps its room in a list.**  `[Ci { r: 1 }, Do {}]` stored `Do {}` as one byte
-where an element is a whole record, so it read back as nothing; `Do` without braces was right (loft#3377).
-
-**A tuple literal that is returned keeps a record that may be absent.**  In `fn first(r: R) -> (S?, integer) {
-(r.s, 1) }`, with `s: S?` a field, and with `(v[i], 1)` from a list, the answer held the record's numbers in the
-wrong places and an absent one came back as a record of zeros (loft#3358).
-
-**A null in a text sum stays null in a compiled program.**  `"a" + t + "{n}"` with `t` null answered `7`
-on `--native`: the number was written over the null (#3368).
+**Two blocks may each declare one name and capture it.**  With a `drop` on the value,
+`if c { q = Res { id: 1 }; k = fn() -> integer { q.id }; } else { q = Res { id: 2 }; k = fn() -> integer { q.id }; }`
+stopped with "a store was freed twice", or a `drop` never ran.  Each closure now holds the value of its own
+block.  In a loop, the `drop`s of a list that only one arm holds run at the end of that arm; they ran one
+pass later (#3140).
 
 **A call of a function that a text left out goes on.**  After `b = "{{\"n\":3}}" as Button;`, where `Button`
 also has a function field, `b.click()` stopped the interpreter with a memory fault or ran another function.
@@ -1082,6 +1079,16 @@ early `return` of such a tuple was refused by `--native`.  It answers what a str
 **A library's own type may have a name the standard library uses, wherever it is named.**  In a library,
 `fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
 Euler's number.  The same text as a program was accepted, and now the library is too.
+
+**A variant without fields keeps its room in a list.**  `[Ci { r: 1 }, Do {}]` stored `Do {}` as one byte
+where an element is a whole record, so it read back as nothing; `Do` without braces was right (loft#3377).
+
+**A tuple literal that is returned keeps a record that may be absent.**  In `fn first(r: R) -> (S?, integer) {
+(r.s, 1) }`, with `s: S?` a field, and with `(v[i], 1)` from a list, the answer held the record's numbers in the
+wrong places and an absent one came back as a record of zeros (loft#3358).
+
+**A null in a text sum stays null in a compiled program.**  `"a" + t + "{n}"` with `t` null answered `7`
+on `--native`: the number was written over the null (#3368).
 
 **Adding to a text field costs what is added.**  `doc.out += "line"` read the whole text, added to a
 copy of it and wrote it back, so a text built from many small additions took longer for each one.  It

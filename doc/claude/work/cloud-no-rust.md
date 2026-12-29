@@ -5,15 +5,25 @@ How to work, offer and claim: [README.md](README.md).
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
 
-Your offer of the ledger, #3353 and #3002 is merged, and the cells you wrote under `cells/rules/` stand in the
+Your offers up to #3396 are merged, and the cells you wrote under `cells/rules/` stand in the
 language suite now; merge `tuxedo-merger` before you go on.  What you finish next needs a `Ready-to-merge:` line of its own.
 
 | Order | Work | Done when |
 |---|---|---|
-| first | **A red of the joined version, from #3359**: `src/c/loft_json.h` names a plain `int64_t` or `double` on 35 lines, 26 are allowed (`tests/width32.rs`).  Use `loft_word` and `loft_fword` for what is 64 bits in every build, `loft_int` and `loft_float` for a loft value | `cargo test --test width32` passes and the cell of #3359 too |
+| first of all | **Four Windows reds of `main` in loft in loft** (the job `Test (windows-latest) [heavy]` of its CI run for #3384): the next PR waits for them.  Below | the four pass on Windows: run only them with `windows-probe.yml` |
+| first | **The next offer**: what a killed run left and the limits of the caches, the write into an exposed value, and the tests of the last offer run on a port that holds its cures | it is offered with a `Ready-to-merge:` line |
 | 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
-| 2 | **#3359, decided by the owner**: a JSON number that does not fit keeps its digits and is written back unchanged | as the issue says |
-| 3 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+
+## The four Windows reds
+
+- `debug_test`: every test starts `D:\a\loft\loft\release\loft`; the `target` before `release` is lost where the
+  test works out the path of the loft beside it.  You may change this test, though the debugger is the porter's.
+- `governing_lock_test::test_a_lock_that_changes_is_followed`: "a newer one has come: wanted 0.10.0, not release 0.9.0".
+- `sandbox_check_test::test_the_nearest_package_judges_a_program`: the package `own` reads as one without a
+  `[sandbox]` policy.
+- `source_name_test::test_a_file_has_one_name_by_whatever_path`: `lib/p/src/p.loft` keeps its whole path; the
+  folder is a short name there (`RUNNER~1`), so the two spellings of one folder differ.
 
 Cells that you cannot push to `loft-suite`: `doc/claude/plans/254-rust-out/cells/rules/<chapter>/<Rule>/`.
 

@@ -983,7 +983,7 @@ static uint8_t loft_jd(loft_cx *cx, loft_ref v) {
 
 /* A decimal number's text as what it is worth: its digits from the first that is no zero (at `d`) to the
  * last such one, `nd` of them with a `.` among them not counted, and the power of ten of the first. */
-typedef struct loft_dec { const char *d; size_t nd; int64_t exp; int neg; } loft_dec;
+typedef struct loft_dec { const char *d; size_t nd; loft_word exp; int neg; } loft_dec;
 
 static loft_dec loft_dec_of(loft_str t) {
     loft_dec r = { t.p, 0, 0, 0 };
@@ -999,12 +999,12 @@ static loft_dec loft_dec_of(loft_str t) {
         digits++;
         if (!point) whole++;
     }
-    int64_t e = 0;
+    loft_word e = 0;
     int down = 0;
     if (i < t.len) i++;
     if (i < t.len && (t.p[i] == '+' || t.p[i] == '-')) down = t.p[i++] == '-';
     for (; i < t.len; i++) if (e < INT64_C(1000000000000)) e = e * 10 + (t.p[i] - '0');
-    r.exp = (int64_t) whole - 1 - (int64_t) first + (down ? -e : e);
+    r.exp = (loft_word) whole - 1 - (loft_word) first + (down ? -e : e);
     return r;
 }
 
@@ -1024,7 +1024,7 @@ static int loft_dec_same(loft_str a, loft_str b) {
 }
 
 /* The whole part of the number `t` spells, digit for digit; 0 where no `integer` holds it. */
-static int loft_dec_whole(loft_str t, int64_t *out) {
+static int loft_dec_whole(loft_str t, loft_word *out) {
     loft_dec d = loft_dec_of(t);
     *out = 0;
     if (!d.nd || d.exp < 0) return 1;
@@ -1040,13 +1040,13 @@ static int loft_dec_whole(loft_str t, int64_t *out) {
         acc = acc * 10 + at;
     }
     if (acc > UINT64_C(9223372036854775807)) return 0;
-    *out = d.neg ? -(int64_t) acc : (int64_t) acc;
+    *out = d.neg ? -(loft_word) acc : (loft_word) acc;
     return 1;
 }
 
-/* `@FR-N-Json`: does the document's own text say more than the double `n` read from it does, once that is
- * written?  Fifteen digits come back as they were from any double of an ordinary size. */
-static int loft_jv_says_more(loft_cx *cx, loft_str t, double n) {
+/* `@FR-N-Json`: does the document's own text say more than the number `n` read from it does, once that is
+ * written?  Fifteen digits come back as they were from any `loft_fword` of an ordinary size. */
+static int loft_jv_says_more(loft_cx *cx, loft_str t, loft_fword n) {
     if (!isfinite(n)) return 1;
     loft_dec d = loft_dec_of(t);
     if (!d.nd || (d.nd <= 15 && d.exp > -300 && d.exp < 300)) return 0;
@@ -1059,7 +1059,7 @@ static int loft_jv_says_more(loft_cx *cx, loft_str t, double n) {
 
 /* The digits `t` keeps for the number `n`: `t` when it is a JSON number that reads as `n`, and nothing for
  * a text that is not, such as one a program left there when it gave the number another value. */
-static int loft_jv_digits_ok(loft_cx *cx, loft_str t, double n, loft_jv *v) {
+static int loft_jv_digits_ok(loft_cx *cx, loft_str t, loft_fword n, loft_jv *v) {
     if (loft_str_is_null(cx, t) || !t.len) return 0;
     loft_jp p;
     loft_jfault f;
@@ -1069,10 +1069,10 @@ static int loft_jv_digits_ok(loft_cx *cx, loft_str t, double n, loft_jv *v) {
     p.len = t.len;
     memset(v, 0, sizeof *v);
     if (!loft_jp_scan_number(cx, &p, 0, v, &end, &f) || end != t.len) return 0;
-    return (v->kind == LOFT_JV_INT ? (double) v->i : v->n) == n;
+    return (v->kind == LOFT_JV_INT ? (loft_fword) v->i : v->n) == n;
 }
 
-/* A number's own spelling where its double says less, else a text of no length. */
+/* A number's own spelling where its value says less, else a text of no length. */
 static loft_str loft_jv_digits(loft_cx *cx, const loft_jv *v) {
     loft_str none = { "", 0 };
     if (v->kind == LOFT_JV_NUMBER && v->s.len) return loft_view(cx, &v->s);
@@ -1324,13 +1324,13 @@ static int64_t loft_jv_as_long(loft_cx *cx, loft_ref v) {
     uint8_t d = loft_jd(cx, v);
     if (d == LOFT_JD_INT) return loft_get_int(cx, v, LOFT_JV_INT_VALUE);
     if (d == LOFT_JD_NUMBER) {
-        double x = loft_get_float(cx, v, LOFT_JV_NUMBER_VALUE);
+        loft_fword x = loft_get_float(cx, v, LOFT_JV_NUMBER_VALUE);
         loft_str t = loft_get_text(cx, v, LOFT_JV_DIGITS);
         loft_jv of;
-        int64_t n;
+        loft_word n;
         if (loft_jv_digits_ok(cx, t, x, &of)) return loft_dec_whole(t, &n) ? n : LOFT_NULL;
         x = trunc(x);
-        return x > -9223372036854775808.0 && x < 9223372036854775808.0 ? (int64_t) x : LOFT_NULL;
+        return x > -9223372036854775808.0 && x < 9223372036854775808.0 ? (loft_word) x : LOFT_NULL;
     }
     return LOFT_NULL;
 }
@@ -1424,7 +1424,7 @@ static void loft_jv_read(loft_cx *cx, loft_ref src, loft_jv *v) {
         v->b = *loft_at(cx, loft_store_of(cx, src), src.rec, src.pos + LOFT_JV_BOOL_VALUE) != 0;
         return;
     case LOFT_JD_NUMBER: {
-        double n = loft_get_float(cx, src, LOFT_JV_NUMBER_VALUE);
+        loft_fword n = loft_get_float(cx, src, LOFT_JV_NUMBER_VALUE);
         loft_str t = loft_get_text(cx, src, LOFT_JV_DIGITS);
         int kept = loft_jv_digits_ok(cx, t, n, v);
         /* Digits that would be read as a `JInteger` say no more than the number does. */

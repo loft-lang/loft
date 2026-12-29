@@ -816,14 +816,15 @@ impl Parser {
     /// Is this element type the DENSE spelling of `syn`'s payload — i.e. a value parsed
     /// against it arrives needing [`emit_nullable_slot_write`]?
     ///
-    /// `S?` (`Optional(Reference(S))`), a bare `S` and a bare `null` all answer yes; the
-    /// tagged enum itself answers NO, because such a value is already in the slot's own form
-    /// and wrapping it a second time would bury the real discriminant one payload deep.
+    /// `@FR-B-Ref-Uniform`, `@FR-C-Ref`, `@FR-L-Null-Tag`: `S?` (`Optional(Reference(S))`), a
+    /// bare `S`, a `&S` or `&S?` link, and a bare `null` all answer yes; the tagged enum
+    /// itself answers NO, because such a value is already in the slot's own form and wrapping
+    /// it a second time would bury the real discriminant one payload deep.
     pub(crate) fn needs_nullable_wrap(&self, syn: u32, src_tp: &Type) -> bool {
         let Some(struct_d) = self.nullable_payload_struct(syn) else {
             return false;
         };
-        match src_tp.base() {
+        match src_tp.peel_link() {
             Type::Reference(src_d, _) => *src_d == struct_d,
             Type::Null => true,
             _ => false,

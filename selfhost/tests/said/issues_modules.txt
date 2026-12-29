@@ -1,0 +1,152 @@
+=== forward_ref_enum_match
+fn pick() -> integer { c = Color::Green; match c { Color::Red => 0, Color::Green => 6 } }
+enum Color { Red, Green }
+fn run() -> integer { pick() }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_enum_variant_inline_field
+enum Shape { Sq { side: Cell } }
+struct Cell { n: integer }
+fn run() -> integer { s = Sq { side: Cell { n: 2 } }; match s { Sq { side } => side.n } }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_for_loop_vector_struct_field
+fn build(m: Map) -> integer { s = 0; for it in m.items { s = s + it.n; } s }
+struct Inner { n: integer }
+struct Map { items: vector<Inner> }
+fn run() -> integer { build(Map { items: [Inner { n: 5 }] }) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_inline_struct_field
+struct Box { inner: Cell }
+struct Cell { n: integer }
+fn run() -> integer { b = Box { inner: Cell { n: 4 } }; b.inner.n }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_local_annotation
+fn use3() -> integer { c: Cell = Cell { n: 3 }; c.n }
+struct Cell { n: integer }
+fn run() -> integer { use3() }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_local_vector_literal
+fn pull() -> integer { v = [Cell { n: 8 }]; v[0].n }
+struct Cell { n: integer }
+fn run() -> integer { pull() }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 8,
+        "Test failed {test_value} != 8"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_nested_inline_struct
+struct Outer { mid: Mid }
+struct Mid { inner: Cell }
+struct Cell { n: integer }
+fn run() -> integer { o = Outer { mid: Mid { inner: Cell { n: 9 } } }; o.mid.inner.n }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 9,
+        "Test failed {test_value} != 9"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_return_type
+fn make2() -> Cell { Cell { n: 2 } }
+struct Cell { n: integer }
+fn run() -> integer { make2().n }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_struct_field_type
+struct Box { inner: Cell }
+struct Cell { n: integer }
+fn run() -> integer { b = Box { inner: Cell { n: 4 } }; b.inner.n }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== forward_ref_struct_vector_index
+fn f(v: vector<Later>) -> integer { v[0].x }
+struct Later { x: integer }
+fn run() -> integer { v = [Later { x: 42 }]; f(v) }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0

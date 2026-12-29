@@ -119,7 +119,7 @@ was bound to, and its old store is freed where the graph knows it is not the val
 
 ## 10 — the language-suite cells, which land with the port
 
-Ten cells under `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`,
+Ten cells under `loft-suite/rules/`,
 one directory per rule, each falsified against main `eb6c43efab` on both backends and passing
 this tree's Rust build: `M-Absent` (2), `L-Null`, `B-Disturb` (2), `G-Arg-Share`, `M-Fixed`,
 `G-Mono`, `W-Lit`, `P-Point`.  A test lands only when both self-hosted halves pass it

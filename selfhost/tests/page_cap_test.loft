@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `LOFT_PAGE_CACHE_BYTES` bounds what a paged store read holds (@F54, REMOTE_STORES.md § Paging), for a
+// compiled program as for an interpreted one (loft#3396): below what a load needs it reads pages again, and
+// the answer is the same.  A cap of less than a page is one page; what is no byte count is no cap.
+//
+// CHANNEL: the program's answer, and the requests `LOFT_LOADER_STATS` counts.
+// @ARGS: --lib lib/process/src
+// @falsified-at: ba163d5d2 — `--native` makes 8 requests under every cap.
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+struct Load { answer: text, requests: integer }
+
+fn load(d: text, mode: text, cap: text) -> Load {
+  c: process::Command = "env LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096 LOFT_PAGE_CACHE_BYTES={cap} {process::path(beside())} --no-warnings {process::flag(mode)} {process::path("{d}/p.loft")} {process::path("{d}/words.store")}";
+  r = c.run(timeout: 300000);
+  assert(r.code == 0, "{r.stdout}{r.stderr}");
+  n = 0;
+  for l in r.stderr.split('\n') {
+    at = l.find("requests=") ?? continue;
+    n += l[at + 9..].split(' ')[0]! as integer ?? 0;
+  }
+  Load { answer: r.stdout.trim(), requests: n }
+}
+
+fn test_a_cap_is_kept_and_changes_no_answer() {
+  if !exists("/bin/sh") { return; }
+  d = "{temp_dir() ?? "."}/loft-page-cap-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/p.loft").write("struct Entry {{ name: text, n: integer }}\nfn main() {{\n  img = arguments()[0] ?? \"\";\n  w: trie<Entry[name]> = [];\n  for i in 0..5000 {{ w += [Entry {{ name: \"k{{(i * 7919) % 5000:05}}\", n: i }}]; }}\n  if !exists(img) {{ assert(store_persist_copy(w, img), \"written\"); }}\n  total = 0;\n  for p in [\"k00\", \"k01\", \"k03\", \"k04\"] {{\n    near: trie<Entry[name]> = [];\n    total += store_load_prefix(near, img, p, 200);\n    for e in near {{ total += e.n; }}\n  }}\n  println(\"{{total}}\");\n}}\n");
+  for mode in ["--interpret", "--native"] {
+    free = load(d, mode, "");
+    two = load(d, mode, "8192");
+    one = load(d, mode, "100");
+    assert(free.answer != "0" && two.answer == free.answer && one.answer == free.answer, "{mode}: {free.answer} {two.answer} {one.answer}");
+    assert(free.requests > 0 && two.requests > free.requests && one.requests > two.requests, "{mode}: {free.requests} {two.requests} {one.requests}");
+    assert(load(d, mode, "many").requests == free.requests && load(d, mode, "4096000").requests == free.requests, "{mode}: no cap, or room for all");
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

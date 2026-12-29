@@ -11,3 +11,27 @@ pub fn file_stem(path: text) -> text {
   dot = name.rfind(".") ?? -1;
   if dot > 0 { name[0..dot] } else { name }
 }
+
+// Why a file the command was given is not there.  A name that is no text reaches a program with a
+// replacement mark in it, which names no file (@FR-Path-Utf8).
+pub fn absent(path: text) -> text {
+  if path.contains("\u{FFFD}") { "\"{path}\" is not valid UTF-8, so loft cannot name it: rename the file or directory" } else { "no such file: {path}" }
+}
+
+// The directory `asked` names, else `system`, whole and never empty: an empty setting is none (a shell
+// writes one for `LOFT_TMPDIR=$TMPDIR` where the second is not set yet), and a relative one is read from the
+// working directory, for what is written there is run from another.
+pub fn scratch_from(asked: text, system: text) -> text {
+  at = if asked != "" { asked } else if system != "" { system } else { "/tmp" };
+  if at.starts_with("/") || at.contains(":") { return at; }
+  here = directory();
+  if here.ends_with("/") { "{here}{at}" } else { "{here}/{at}" }
+}
+
+/// Where loft puts what it makes for a moment: `LOFT_TMPDIR`, else the user's own directory under the
+/// system's temporary one.  It is there when this returns.
+pub fn scratch_dir() -> text {
+  at = scratch_from(env_variable("LOFT_TMPDIR") ?? "", temp_dir() ?? "");
+  _ = mkdir_all(at);
+  at
+}

@@ -121,6 +121,8 @@ pub fn first_child_field(e: el::El, d_nr: integer) -> text {
 // to the file the field holds, `OpWriteFile(OpGetField(b, …), …)`.)
 pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: Ex, place: ir::Node = ir::NdNull) -> Ex {
   vt = el_types::base(x.tp);
+  // (Written to, the file is used: what reaches the disk is read there.)
+  if f >= 0 && !e.first_pass { el_vars::add_place_read(vars, f); }
   // A cast to a sized alias in the value (`last_cast_alias`, the last to complete) writes at the
   // alias's width: its byte, short or 4-byte integer row (`database.byte` / `short`,
   // `narrow_io_part`).
@@ -304,7 +306,14 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       return krs!;
     }
     if !el_types::is_unknown(x.tp) {
-      el::refuse(e, "an index that is a range, a key list or a limit");
+      why = not_indexed(e, x.tp);
+      if why == "" {
+        el::refuse(e, "an index that is a range, a key list or a limit");
+      } else {
+        for b in lo + hi { _ = el_ex_assign::expression(e, vars, b); }
+        el::diag_error(e, at, why);
+        return ex(ir::NdNull, ir::TyNever);
+      }
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1340,6 +1349,21 @@ pub fn linked_vector(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// Why a value of type `t` takes no `[…]`; "" where it may.
+fn not_indexed(e: el::El, t: ir::TypeT) -> text {
+  bt_m = el_types::base(t);
+  td_m = match bt_m { TyReference { n: rd_m } => rd_m, TyEnum { n: ed_m } => ed_m, _ => -1 };
+  tv_m = el_types::type_var(e, bt_m);
+  if tv_m >= 0 {
+    tvn_m = el_dispatch::source_type_name(e, bt_m);
+    "generic type {tvn_m}: `[…]` belongs to the built-in collections — bound `{tvn_m}` by an interface with a method that reads an element, and call it"
+  } else if td_m >= 0 && (el::def(e, td_m).def_type == el::DT_STRUCT || el::def(e, td_m).def_type == el::DT_ENUM || el::def(e, td_m).def_type == el::DT_ENUM_VALUE) {
+    "`{el::def(e, td_m).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td_m).name}` a method that reads an element, and call it"
+  } else if bt_m is TyInteger || bt_m is TyFloat || bt_m is TySingle || bt_m is TyBoolean || bt_m is TyCharacter {
+    "a value of type {el_convert::source_type_name(e, bt_m)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
+  } else { "" }
+}
+
 #long "inherited"
 pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vector<integer>, ranged: boolean, hi: vector<integer> = [], limit: integer? = null) -> Ex {
   // (Read before the collection is: elaborating that moves the site.)
@@ -1359,17 +1383,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   // loft#2477: through a local — `x` may name a lifted call's field.
   x = lx;
   if !keyed_kind(x.tp) && !(x.tp is TyText) && !(el_types::base(x.tp) is TyVector) && !(el_types::is_unknown(x.tp) && e.first_pass) && !(x.tp is TyNever) && !keyed_slice_value(e, x.tp) {
-    bt_m = el_types::base(x.tp);
-    td_m = match bt_m { TyReference { n: rd_m } => rd_m, TyEnum { n: ed_m } => ed_m, _ => -1 };
-    tv_m = el_types::type_var(e, bt_m);
-    msg_m = if tv_m >= 0 {
-      tvn_m = el_dispatch::source_type_name(e, bt_m);
-      "generic type {tvn_m}: `[…]` belongs to the built-in collections — bound `{tvn_m}` by an interface with a method that reads an element, and call it"
-    } else if td_m >= 0 && (el::def(e, td_m).def_type == el::DT_STRUCT || el::def(e, td_m).def_type == el::DT_ENUM || el::def(e, td_m).def_type == el::DT_ENUM_VALUE) {
-      "`{el::def(e, td_m).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td_m).name}` a method that reads an element, and call it"
-    } else if bt_m is TyInteger || bt_m is TyFloat || bt_m is TySingle || bt_m is TyBoolean || bt_m is TyCharacter {
-      "a value of type {el_convert::source_type_name(e, bt_m)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
-    } else { "" };
+    msg_m = not_indexed(e, x.tp);
     if msg_m != "" {
       for mk_e in keys {
         _ = el_ex_assign::expression(e, vars, mk_e);
@@ -1688,7 +1702,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       if e.first_pass {
         continue;
       }
-      if el_d >= 0 && is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == struct_ref(e, el_types::base(kx.tp)) {
+      if el_d >= 0 && is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == struct_ref(e, el_types::peel_link(kx.tp)) {
         ksd_n = el_ex_into::nullable_payload(e, el_d);
         kx = el_ex_into::record_item(e, vars, kx, ir::TyReference { n: ksd_n, dep: [] }, it#index);
         ksome_d = el::variant_of(e, el_d, "Some");
@@ -2357,6 +2371,9 @@ pub fn constant(i: ir::Node) -> boolean {
 // coerces null to false, @C73), the result a boolean on both passes.  An operand of another type
 // is refused by name.
 pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: integer) -> Ex {
+  was_cap_ok = vars.capture_ok;
+  alias_mark = len(vars.is_aliases);
+  vars.capture_ok = false;
   a = el_ex_assign::expression(e, vars, l);
   if a.tp is TyVoid {
     el_ex_binary::no_left_value(e, l, if is_or { "||" } else { "&&" });
@@ -2365,8 +2382,17 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   // `@FR-N-Guard`: the right operand runs where the left one decided it — `a && b` where `a`
   // holds, `a || b` where it fails — and reads with what that side proves.
   facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);
+  vars.capture_ok = was_cap_ok;
   b = el_ex_assign::expression(e, vars, r);
+  vars.capture_ok = false;
   forget_facts(vars, facts);
+  if !was_cap_ok && len(vars.is_aliases) > alias_mark {
+    for lai in rev(alias_mark..len(vars.is_aliases)) {
+      lal = vars.is_aliases[lai]!;
+      el_vars::restore_name(vars, lal.name, lal.nr);
+    }
+    vars.is_aliases = vars.is_aliases[0..alias_mark];
+  }
   // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false, every
   // other value true (`@FR-E-Truthy-1`) (a vector
   // by `OpNot(OpVectorIsNull)`, even a non-optional one; a record by its reference; a text by
@@ -2646,6 +2672,12 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
         }
       },
       _ => {}
+    }
+    if match el_ir::unspan(a.code) { NdBlock { block: ofb } => ofb[0].name == "variant field", _ => false } {
+      if !e.first_pass {
+        el::diag_error(e, e.at, "this field sits at a different offset in each variant that declares it, so a `&` link through the enum cannot name one place — declare it FIRST in every variant, so they lay it out at one offset, or link it where the variant is known (`if e is V {{ x = &e.f; … }}`)");
+      }
+      return ex(ir::NdNull, a.tp);
     }
     // @PLN236 value-or-place census: a link made of a binder.
     el_vp_census::amp_operand(e, vars, a.code);

@@ -108,8 +108,12 @@ impl Scopes<'_> {
         ) {
             return None;
         }
-        let own =
-            self.record_field_pos(function, data, rec, &format!("{}__own", function.name(c)))?;
+        let own = self.record_field_pos(
+            function,
+            data,
+            rec,
+            &format!("{}__own", function.written_name(c)),
+        )?;
         let mut temps =
             super::capture_adoption::join_arm_holders(function, &self.capture_build_backing, c);
         // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
@@ -205,7 +209,7 @@ impl Scopes<'_> {
         let Type::Reference(record, _) = function.tp(rec).base() else {
             return None;
         };
-        let a = super::capture_builds::capture_slot(data, function, *record, function.name(c));
+        let a = super::capture_builds::local_slot(data, function, *record, c, "");
         if a == usize::MAX {
             return None;
         }
@@ -248,7 +252,7 @@ impl Scopes<'_> {
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
-        self.record_field_pos(function, data, rec, function.name(c))
+        self.record_field_pos(function, data, rec, function.written_name(c))
             .map(i32::from)
     }
 

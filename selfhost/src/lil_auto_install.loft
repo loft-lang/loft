@@ -56,7 +56,7 @@ fn read_index(kept: el_ask_registry::Kept, refresh: boolean, o: const lil_instal
     // (Read as it lies: it only chooses among what is installed, and whatever is still to be
     // fetched is chosen again from the verified index.)
     raw = el_ask_registry::index_text(kept, path);
-    kept.index = json_parse(raw);
+    kept.index = lil_install::usable(json_parse(raw));
     kept.have_index = lil_release::index_problem(kept.index) == "";
     if kept.have_index {
       kept.index_updated = lil_registry_cache::updated_text(raw);

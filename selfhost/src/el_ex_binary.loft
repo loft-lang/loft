@@ -92,6 +92,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if op == "&&" || op == "and" || op == "||" || op == "or" {
     return el_ex_vector::logical(e, vars, op == "||" || op == "or", l, r);
   }
+  vars.capture_ok = false;
   if op == "??" {
     return coalesce(e, vars, l, r);
   }

@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The state a per-file build keeps beside a program (@I68) serves the loft that wrote it (@FR-Art-Key):
+// one of another loft is written again, and not read.
+//
+// CHANNEL: the `@build` line of the stored headers, and what the program says.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn answer(d: text) -> text {
+  c: process::Command = "{process::path(beside())} --no-warnings --native {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 300000);
+  assert(r.code == 0, "{r.stdout}{r.stderr}");
+  r.stdout
+}
+
+fn keys(d: text) -> vector<text> {
+  at = "{d}/.loft/per-file/p/hdr";
+  [for n in list_dir(at) ?? [] if n.ends_with(".keys") { "{at}/{n}" }]
+}
+
+fn build_line(at: text) -> text {
+  for l in (file(at).content() ?? "").split('\n') { if l.starts_with("@build ") { return l; } }
+  ""
+}
+
+fn test_a_state_of_another_loft_is_written_again() {
+  d = "{temp_dir() ?? "."}/loft-per-file-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/shape.loft").write("pub struct Shape {{ pub sides: integer }}\npub fn square() -> Shape {{ Shape {{ sides: 4 }} }}\n");
+  _ = file("{d}/p.loft").write("use shape;\nfn main() {{ println(\"{{shape::square().sides}}\"); }}\n");
+  assert(answer(d) == "4\n", "the first build");
+  kept = keys(d);
+  assert(len(kept) > 0, "headers were kept");
+  own = build_line(kept[0]!);
+  assert(own.size() > "@build ".size(), "a header names the loft that wrote it");
+  // A name every loft writes tells none apart.
+  assert(own != "@build selfhost-v1", own);
+  for k in kept { _ = file(k).write((file(k).content() ?? "").replace(build_line(k), "@build another loft")); }
+  // (Another text, or the program that was built before is run again and no header is looked at.)
+  _ = file("{d}/p.loft").write("use shape;\nfn main() {{ println(\"{{shape::square().sides}} sides\"); }}\n");
+  assert(answer(d) == "4 sides\n", "the second build");
+  for k in keys(d) { assert(build_line(k) == own, "{k}: {build_line(k)}"); }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

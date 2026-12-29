@@ -109,3 +109,21 @@ fn test_a_pin_stands_within_the_range() {
   package("{d}/pkg", ">=0.5");
   gets(d, "{d}/pkg/src/s.loft", d, "0.9.0", "a pin the range no longer admits");
 }
+
+// A look at a program follows the lock that is there and leaves none behind.
+fn test_a_check_writes_no_lock() {
+  d = room();
+  package("{d}/pkg", ">=0.1");
+  script("{d}/pkg/s.loft");
+  there = "cd \"$0\" && HOME=\"$0/../home\" LOFT_HOME=\"$0/../home\" LOFT_OFFLINE=1 exec \"$1\" --check s.loft";
+  c: process::Command = "sh -c {there} {process::path("{d}/pkg")} {process::path(beside())}";
+  r = c.run(timeout: 60000);
+  assert(r.code == 0, "a look: {r.stdout}{r.stderr}");
+  assert(!exists("{d}/pkg/loft.lock") && !exists("{d}/pkg/s.loft.lock"), "and it wrote a lock");
+  lock("{d}/pkg/loft.lock", "0.4.0");
+  was = file("{d}/pkg/loft.lock").content();
+  script_2 = "use probe;\nfn main() {{ println(\"{{probe::absent()}}\"); }}\n";
+  put("{d}/pkg/s.loft", script_2);
+  r = c.run(timeout: 60000);
+  assert(r.code != 0 && file("{d}/pkg/loft.lock").content() == was, "a refused one leaves it as it was: {r.stdout}{r.stderr}");
+}

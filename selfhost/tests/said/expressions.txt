@@ -1,0 +1,1810 @@
+=== bounded_method_call_in_generic_body
+interface HasValue { fn get_value(self: Self) -> integer }
+         struct Point { x: integer }
+         fn get_value(self: Point) -> integer { self.x }
+         fn extract<T: HasValue>(v: T) -> integer { v.get_value() }
+
+pub fn test() {
+    test_value = {extract(Point{x:42})};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== bounded_mixed_type_operator
+interface Divisible { operator divided_by(self: Self, divisor: integer) -> integer }
+         fn halve<T: Divisible>(v: T, n: integer) -> integer { v / n ?? 0 }
+
+pub fn test() {
+    test_value = {halve(42, 6)};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== bounded_operator_in_generic_body
+struct Score { value: integer }
+         operator compare(self: Score, other: Score) -> Ordering { self.value <=> other.value }
+         fn pick_min<T: Ordered>(a: T, b: T) -> T { if a < b { a } else { b } }
+
+pub fn test() {
+    test_value = {pick_min(Score{value:7}, Score{value:3}).value};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== bounded_operator_self_return_type
+struct Score { value: integer }
+         operator compare(self: Score, other: Score) -> Ordering { self.value <=> other.value }
+         fn pick_max<T: Ordered>(a: T, b: T) -> T { if a < b { b } else { a } }
+
+pub fn test() {
+    test_value = {pick_max(Score{value:3}, Score{value:9}).value};
+    assert(
+        test_value == 9,
+        "Test failed {test_value} != 9"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== bounded_unary_operator
+interface Modular { operator remainder(self: Self, modulus: integer) -> integer }
+         fn mod_measure<T: Modular>(v: T, m: integer) -> integer { v % m ?? 0 }
+
+pub fn test() {
+    test_value = {mod_measure(42, 10)};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== builtin_float_satisfies_ordered
+fn pick_min<T: Ordered>(a: T, b: T) -> T { if a < b { a } else { b } }
+
+pub fn test() {
+    test_value = {pick_min(3.14, 2.72)};
+    assert(
+        test_value == 2.72,
+        "Test failed {test_value} != 2.72"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== builtin_integer_satisfies_ordered
+fn pick_min<T: Ordered>(a: T, b: T) -> T { if a < b { a } else { b } }
+
+pub fn test() {
+    test_value = {pick_min(7, 3)};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== call_frame_has_line
+fn check_line(n: integer) -> integer {
+            frames = stack_trace();
+            if len(frames) > 0 { (frames[len(frames) - 1].line ?? 0) + n - n } else { -1 + n - n }
+         }
+
+pub fn test() {
+    test_value = {check_line(0)};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== call_int_null
+fn routine(a: integer) -> integer? { if a > 2 { return null }; a+1 }
+
+pub fn test() {
+    _ = routine(5);
+}
+
+fn main() { test(); }
+--- run 0
+=== call_stack_fn_ref
+fn apply(f: fn(integer) -> integer, x: integer) -> integer { f(x) }
+         fn inc(n: integer) -> integer { n + 1 }
+
+pub fn test() {
+    test_value = {apply(inc, 41)};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== call_stack_nested_calls
+fn add(a: integer, b: integer) -> integer { a + b }
+         fn double(x: integer) -> integer { add(x, x) }
+         fn quad(x: integer) -> integer { double(double(x)) }
+
+pub fn test() {
+    test_value = {quad(3)};
+    assert(
+        test_value == 12,
+        "Test failed {test_value} != 12"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== call_stack_recursive
+fn fib(n: integer) -> integer {
+            if n <= 1 { n } else { fib(n - 1) + fib(n - 2) }
+         }
+
+pub fn test() {
+    test_value = {fib(10)};
+    assert(
+        test_value == 55,
+        "Test failed {test_value} != 55"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== call_text_null
+fn routine(a: integer) -> text? { if a > 2 { return null }; "#{a}#"}
+
+pub fn test() {
+    _ = routine(5);
+}
+
+fn main() { test(); }
+--- run 0
+=== call_with_null
+fn add(a: integer, b: integer?) -> integer? { a + b }
+
+pub fn test() {
+    _ = add(1, null);
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_after_change
+pub fn test() {
+    test_value = {x = 10; f = fn(y: integer) -> integer { x + y }; x = 99; f(5)};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_integer
+pub fn test() {
+    test_value = {x = 10; f = fn(y: integer) -> integer { x + y }; f(5)};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_multiple
+pub fn test() {
+    test_value = {a = 3; b = 7; f = fn(x: integer) -> integer { a + b + x }; f(10)};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_struct_ref
+struct Item { value: integer }
+fn test() {
+    it = Item { value: 10 };
+    add = fn(x: integer) -> integer { it.value + x };
+    assert(add(5) == 15, "expected 15, got {add(5)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_text
+fn make_greeter(prefix: text) -> fn(text) -> text {
+            fn(name: text) -> text { "{prefix} {name}" }
+         }
+
+pub fn test() {
+    test_value = {make_greeter("Hello")("world")};
+    assert(
+        test_value == "Hello world",
+        "Test failed {test_value} != \"Hello world\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_text_integer_return
+pub fn test() {
+    test_value = {prefix = "hello"; f = fn() -> integer { len(prefix) }; f()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_text_loop
+fn test() {
+    for i in 0..5 {
+        prefix = "hello";
+        f = fn(name: text) -> text { "{prefix}, {name}!" };
+        result = f("world");
+        assert(result == "hello, world!", "iter {i}: expected hello, world!, got {result}");
+    }
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_text_return
+pub fn test() {
+    test_value = {greeting = "hello"; f = fn(name: text) -> text { "{greeting}, {name}!" }; f("world")};
+    assert(
+        test_value == "hello, world!",
+        "Test failed {test_value} != \"hello, world!\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== closure_capture_vector_elem
+fn test() {
+    nums = [10, 20, 30];
+    chosen = nums[1];
+    pick = fn() -> integer { chosen };
+    assert(pick() == 20, "expected 20, got {pick()}");
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_call_helper_between_yields
+fn double(x: integer) -> integer { x * 2 }
+         fn gen() -> iterator<integer> {
+            yield double(5);
+            yield double(10);
+         }
+
+pub fn test() {
+    test_value = {total = 0; #ends "gen() runs out" for n in gen() { total += n; }; total};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_character_iterator_exhausts
+fn gen_chars() -> iterator<character> {
+           yield 'x';
+           yield 'y'
+         }
+
+pub fn test() {
+    test_value = {{
+        count = 0;
+        #ends "gen_chars() runs out" for _c in gen_chars() { count = count + 1 };
+        count
+    }};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_create_basic
+fn count() -> iterator<integer> { yield 1; yield 2; yield 3; }
+         fn first_count() -> integer {
+            gen = count();
+            gen#next
+         }
+
+pub fn test() {
+    test_value = {first_count()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_early_break_frame_freed
+fn count3() -> iterator<integer> { yield 1; yield 2; yield 3; }
+         fn take_first() -> integer {
+             #ends "count3() runs out" for v in count3() {
+                 return v;
+             }
+             0
+         }
+
+pub fn test() {
+    test_value = {take_first()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_exhausted
+fn one_val() -> iterator<integer> { yield 42; }
+         fn check() -> boolean {
+            gen = one_val();
+            gen#next;
+            gen#next;
+            exhausted(gen)
+         }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_for_loop
+fn range3() -> iterator<integer> { yield 1; yield 2; yield 3; }
+         fn sum_gen() -> integer {
+            total = 0;
+            #ends "range3() runs out" for n in range3() { total += n; }
+            total
+         }
+
+pub fn test() {
+    test_value = {sum_gen()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_frame_freed_after_exhaustion
+fn up_to_two() -> iterator<integer> { yield 1; yield 2; }
+         fn sum_many() -> integer {
+             total = 0;
+             for _ in 0..1000 { #ends "up_to_two() runs out" for n in up_to_two() { total += n; } }
+             total
+         }
+
+pub fn test() {
+    test_value = {sum_many()};
+    assert(
+        test_value == 3000,
+        "Test failed {test_value} != 3000"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_multi_text_params
+fn join_chars(a: text, b: text) -> iterator<character> {
+           for c in a { yield c };
+           for c in b { yield c }
+         }
+
+pub fn test() {
+    test_value = {{
+        count = 0;
+        #ends "the walk runs out" for _c in join_chars("he", "lo") { count = count + 1 };
+        count
+    }};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_next_sequence
+fn count() -> iterator<integer> { yield 10; yield 20; yield 30; }
+         fn sum_three() -> integer {
+            gen = count();
+            a = gen#next;
+            b = gen#next;
+            c = gen#next;
+            a + b + c
+         }
+
+pub fn test() {
+    test_value = {sum_three()};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_status_construct
+fn check(s: CoroutineStatus) -> boolean {
+               match s { Created => true, _ => false }
+           }
+
+pub fn test() {
+    test_value = {check(CoroutineStatus.Created)};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_status_ordering
+pub fn test() {
+    test_value = {CoroutineStatus.Created < CoroutineStatus.Exhausted};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_arg_dynamic_serialised
+fn gen_label(prefix: text) -> iterator<integer> {
+             yield len(prefix);
+             yield len(prefix);
+         }
+         fn sum_dynamic_lens(n: integer) -> integer {
+             total = 0;
+             #ends "the walk runs out" for v in gen_label("item {n}") { total += v; }
+             total
+         }
+
+pub fn test() {
+    test_value = {sum_dynamic_lens(3)};
+    assert(
+        test_value == 12,
+        "Test failed {test_value} != 12"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_arg_freed_at_return
+fn gen_len_twice(prefix: text) -> iterator<integer> {
+             yield len(prefix);
+             yield len(prefix);
+         }
+         fn sum_twice(n: integer) -> integer {
+             total = 0;
+             #ends "the walk runs out" for v in gen_len_twice("item {n}") { total += v; }
+             total
+         }
+
+pub fn test() {
+    test_value = {sum_twice(3)};
+    assert(
+        test_value == 12,
+        "Test failed {test_value} != 12"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_local_after_yield
+fn lazy_labels() -> iterator<integer> {
+           yield 1;
+           label = "second";
+           yield len(label)
+         }
+
+pub fn test() {
+    test_value = {{
+        total = 0;
+        #ends "lazy_labels() runs out" for v in lazy_labels() { total = total + v };
+        total
+    }};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_local_declared_after_first_yield
+fn gen_late_text() -> iterator<integer> {
+             yield 1;
+             label = "ignored";
+             yield len(label);
+         }
+         fn take_first_int() -> integer {
+             #ends "gen_late_text() runs out" for n in gen_late_text() {
+                 return n;
+             }
+             0
+         }
+
+pub fn test() {
+    test_value = {take_first_int()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_local_early_break
+fn gen_greet() -> iterator<text> {
+             greeting = "hello";
+             yield greeting;
+             greeting = "world";
+             yield greeting;
+         }
+         fn take_first_len() -> integer {
+             #ends "gen_greet() runs out" for g in gen_greet() {
+                 return len(g);
+             }
+             0
+         }
+
+pub fn test() {
+    test_value = {take_first_len()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_local_nested_block
+fn text_lens(v: vector<text>) -> iterator<integer> {
+           for item in v {
+             s = "{item}!";
+             yield len(s)
+           }
+         }
+
+pub fn test() {
+    test_value = {{
+        total = 0;
+        #ends "the walk runs out" for n in text_lens(["hi", "bye"]) { total = total + n };
+        total
+    }};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_local_survives_yield
+fn gen_words() -> iterator<text> {
+            word = "hello";
+            yield word;
+            word = "world";
+            yield word;
+         }
+         fn joined() -> text {
+            result = "";
+            #ends "gen_words() runs out" for w in gen_words() { result += w; result += " "; }
+            result
+         }
+
+pub fn test() {
+    test_value = {joined()};
+    assert(
+        test_value == "hello world ",
+        "Test failed {test_value} != \"hello world \""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_param_survives_yield
+fn gen_len(s: text) -> iterator<integer> {
+            yield len(s);
+            yield len(s);
+         }
+         fn sum_lens() -> integer {
+            total = 0;
+            #ends "the walk runs out" for n in gen_len("hello") { total += n; }
+            total
+         }
+
+pub fn test() {
+    test_value = {sum_lens()};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_text_positions_save_restore
+fn gen_ints() -> iterator<integer> { yield 1; yield 2; yield 3; }
+         fn sum_with_label(label: text) -> integer {
+             total = 0;
+             #ends "gen_ints() runs out" for n in gen_ints() { total += n; }
+             len(label) + total
+         }
+
+pub fn test() {
+    test_value = {sum_with_label("hi")};
+    assert(
+        test_value == 8,
+        "Test failed {test_value} != 8"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_yield_from
+fn inner() -> iterator<integer> { yield 10; yield 20; }
+         fn outer() -> iterator<integer> { yield 1; yield from inner(); yield 2; }
+         fn sum_all() -> integer {
+            total = 0;
+            #ends "outer() runs out" for n in outer() { total += n; }
+            total
+         }
+
+pub fn test() {
+    test_value = {sum_all()};
+    assert(
+        test_value == 33,
+        "Test failed {test_value} != 33"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_yield_from_field_text_loop
+struct Item { name: text }
+         fn yield_name_chars(it: Item) -> iterator<character> {
+           yield ' ';
+           for c in it.name { yield c }
+         }
+
+pub fn test() {
+    test_value = {{
+        count = 0;
+        #ends "yield_name_chars runs out" for _ch in yield_name_chars(Item{name: "hi"}) { count = count + 1 };
+        count
+    }};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_yield_from_range_loop
+fn yield_range() -> iterator<integer> {
+           yield 1;
+           for i in 0..3 { yield i * 10 };
+           yield 99
+         }
+
+pub fn test() {
+    test_value = {{
+        total = 0;
+        #ends "yield_range() runs out" for x in yield_range() { total = total + x };
+        total
+    }};
+    assert(
+        test_value == 130,
+        "Test failed {test_value} != 130"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_yield_from_struct_vector_loop
+struct Node { value: integer }
+         fn yield_values(ns: vector<Node>) -> iterator<integer> {
+           yield 0;
+           for n in ns { yield n.value }
+         }
+
+pub fn test() {
+    test_value = {{
+        total = 0;
+        #ends "yield_values runs out" for v in yield_values([Node{value:10}, Node{value:20}, Node{value:30}]) {
+            total = total + v
+        };
+        total
+    }};
+    assert(
+        test_value == 60,
+        "Test failed {test_value} != 60"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_yield_from_text_loop
+fn yield_chars(s: text) -> iterator<character> {
+           yield ' ';
+           for c in s { yield c }
+         }
+
+pub fn test() {
+    test_value = {{
+        count = 0;
+        #ends "the walk runs out" for _ch in yield_chars("ab") { count = count + 1 };
+        count
+    }};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== coroutine_yield_from_vector_loop
+fn yield_items(v: vector<integer>) -> iterator<integer> {
+           yield -1;
+           for e in v { yield e };
+           yield -2
+         }
+
+pub fn test() {
+    test_value = {{
+        total = 0;
+        #ends "yield_items([10, 20, 30]) runs out" for x in yield_items([10, 20, 30]) { total = total + x };
+        total
+    }};
+    assert(
+        test_value == 57,
+        "Test failed {test_value} != 57"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== expr_add_null
+pub fn test() {
+    test_value = {1 + null};
+    assert(
+        test_value == null,
+        "Test failed {test_value} != null"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== expr_zero_divide
+pub fn test() {
+    test_value = {2 / (3 - 2 - 1) ?? null};
+    assert(
+        test_value == null,
+        "Test failed {test_value} != null"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_for_loop_accumulator
+fn find_min<T: Ordered>(v: vector<T>) -> T {
+           result = v[0];
+           for i in 1..v.len() { if v[i] < result { result = v[i] } };
+           result
+         }
+
+pub fn test() {
+    test_value = {find_min([7, 3, 9, 1, 5])};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_intermediate_variable
+fn first_of<T: Ordered>(v: vector<T>) -> T {
+           result = v[0]; result
+         }
+
+pub fn test() {
+    test_value = {first_of([7, 3, 9])};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_max_on_integer_vector
+fn find_max<T: Ordered>(v: vector<T>) -> T {
+           result = v[0];
+           for i in 1..v.len() { if result < v[i] { result = v[i] } };
+           result
+         }
+
+pub fn test() {
+    test_value = {find_max([3, 9, 1, 7, 5])};
+    assert(
+        test_value == 9,
+        "Test failed {test_value} != 9"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_min_of_vector_elements
+fn smaller<T: Ordered>(v: vector<T>) -> T {
+           if v[0] < v[1] { v[0] } else { v[1] }
+         }
+
+pub fn test() {
+    test_value = {smaller([7, 3])};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_sum_on_integer_vector
+fn vec_sum3<T: Addable>(v: vector<T>, init: T) -> T {
+           v[0] + v[1] + v[2] + init
+         }
+
+pub fn test() {
+    test_value = {vec_sum3([10, 20, 12], 0)};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_sum_pair_on_floats
+fn sum_pair<T: Addable>(a: T, b: T) -> T { a + b }
+
+pub fn test() {
+    test_value = {sum_pair(1.5, 2.5)};
+    assert(
+        test_value == 4,
+        "Test failed {test_value} != 4"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_sum_pair_on_integers
+fn sum_pair<T: Addable>(a: T, b: T) -> T { a + b }
+
+pub fn test() {
+    test_value = {sum_pair(10, 32)};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_sum_with_identity
+fn vec_sum<T: Addable>(v: vector<T>, init: T) -> T {
+           result = init;
+           for i in 0..v.len() { result = result + v[i] };
+           result
+         }
+
+pub fn test() {
+    test_value = {vec_sum([10, 20, 12], 0)};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_text_returning_method
+struct Tag { label: text }
+         operator to_text(self: Tag) -> text { self.label }
+         fn show<T: Printable>(v: T) -> text { v as text }
+
+pub fn test() {
+    test_value = {show(Tag{label: "hello"})};
+    assert(
+        test_value == "hello",
+        "Test failed {test_value} != \"hello\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== generic_vector_element_access
+fn first_of<T: Ordered>(v: vector<T>) -> T { v[0] }
+
+pub fn test() {
+    test_value = {first_of([7, 3, 9])};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== if_typing
+pub fn test() {
+    test_value = {a = "12"; if a.len()>2 { null } else { "error" }};
+    assert(
+        test_value == "error",
+        "Test failed {test_value} != \"error\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== if_typing.2
+pub fn test() {
+    test_value = {a = "12"; if a.len()==2 { null } else { "error" }};
+    assert(
+        test_value == null,
+        "Test failed {test_value} != null"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== index_open_end_range
+struct Elm { nr: integer, val: integer }
+         struct Db { idx: index<Elm[nr]> }
+         fn sum_from(db: Db, lo: integer) -> integer {
+           total = 0;
+           for e in db.idx[lo..] { total = total + e.val };
+           total
+         }
+
+pub fn test() {
+    test_value = {sum_from(Db{idx:[Elm{nr:1,val:10}, Elm{nr:2,val:20}, Elm{nr:3,val:30}]}, 2)};
+    assert(
+        test_value == 50,
+        "Test failed {test_value} != 50"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== index_partial_key_match
+struct Elm { nr: integer, key: text, val: integer }
+         struct Db { idx: index<Elm[nr, -key]> }
+         fn sum_by_nr(db: Db, n: integer) -> integer {
+           total = 0;
+           for e in db.idx[n] { total = total + e.val };
+           total
+         }
+
+pub fn test() {
+    test_value = {sum_by_nr(Db{idx:[Elm{nr:1,key:"a",val:10}, Elm{nr:1,key:"b",val:20}, Elm{nr:2,key:"c",val:30}]}, 1)};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== index_reverse_range
+struct Elm { nr: integer, val: integer }
+         struct Db { idx: index<Elm[nr]> }
+         fn rev_sum(db: Db) -> integer {
+           result = 0;
+           for e in rev(db.idx[1..3]) { result = result * 100 + e.val };
+           result
+         }
+
+pub fn test() {
+    test_value = {rev_sum(Db{idx:[Elm{nr:1,val:10}, Elm{nr:2,val:20}, Elm{nr:3,val:30}]})};
+    assert(
+        test_value == 2010,
+        "Test failed {test_value} != 2010"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== map_with_capturing_closure
+fn check() -> integer {
+             factor = 3;
+             scaled = map([1, 2, 3, 4, 5], fn(x: integer) -> integer { x * factor });
+             threshold = 3;
+             big = filter([1, 2, 3, 4, 5], fn(x: integer) -> boolean { x > threshold });
+             scaled[2] + big[0]
+         }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 13,
+        "Test failed {test_value} != 13"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== not_null_element_assignment
+fn count_pair() -> (integer, integer) { (1, 2) }
+
+pub fn test() {
+    test_value = {p = count_pair(); p.0 + p.1};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== number_exponent_accepts_uppercase_e_and_plus_sign
+fn ok() -> boolean {
+           1E5 == 1e5 && 1e+5 == 1e5 && 1.5E3 == 1500.0 && 2.5e-2 == 0.025 && 1E+2 == 100.0
+         }
+
+pub fn test() {
+    test_value = {ok()};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== p324_integer_generator_with_concurrent_store_mutation_no_longer_panics
+struct Box { val: integer }
+         struct BoxList { items: vector<Box> }
+         fn count_up() -> iterator<integer> { yield 1; yield 2; yield 3; }
+         fn run_stale() -> integer {
+             lst = BoxList {};
+             lst.items += [Box { val: 0 }];
+             total = 0;
+             #ends "count_up() runs out" for n in count_up() {
+                 lst.items += [Box { val: n }];
+                 total += n;
+             }
+             total
+         }
+
+pub fn test() {
+    test_value = {run_stale()};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_light_auto_selected
+struct Num { value: integer }
+         struct NumList { items: vector<Num> }
+         fn tripled(n: const Num) -> integer { n.value * 3 }
+         fn run_par() -> integer {
+             lst = NumList {};
+             lst.items += [Num{value:1}, Num{value:2}, Num{value:3}, Num{value:4}, Num{value:5},
+                           Num{value:6}, Num{value:7}, Num{value:8}, Num{value:9}, Num{value:10}];
+             total = 0;
+             for a in lst.items par(b = tripled(a), 4) { total += b };
+             total
+         }
+
+pub fn test() {
+    test_value = {run_par()};
+    assert(
+        test_value == 165,
+        "Test failed {test_value} != 165"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== par_light_extra_args
+struct Num { value: integer }
+         struct NumList { items: vector<Num> }
+         fn scaled(n: const Num, factor: integer) -> integer { n.value * factor }
+         fn run_par() -> integer {
+             lst = NumList {};
+             lst.items += [Num { value: 2 }, Num { value: 5 }];
+             total = 0;
+             for a in lst.items par(b = scaled(a, 10), 2) { total += b };
+             total
+         }
+
+pub fn test() {
+    test_value = {run_par()};
+    assert(
+        test_value == 70,
+        "Test failed {test_value} != 70"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== parallel_for_thread_scope_results
+struct Num { value: integer }
+         struct NumList { items: vector<Num> }
+         fn doubled(n: const Num) -> integer { n.value * 2 }
+         fn run_par() -> integer {
+             lst = NumList {};
+             lst.items += [Num { value: 1 }, Num { value: 2 }, Num { value: 3 }, Num { value: 4 }, Num { value: 5 }];
+             total = 0;
+             for a in lst.items par(b = doubled(a), 2) { total += b; }
+             total
+         }
+
+pub fn test() {
+    test_value = {run_par()};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== ref_tuple_param_swap
+fn swap(pair: &(integer, integer)) {
+            tmp = pair.0;
+            pair.0 = pair.1;
+            pair.1 = tmp;
+         }
+
+pub fn test() {
+    test_value = {p = (3, 7); swap(p); p.0 * 10 + p.1};
+    assert(
+        test_value == 73,
+        "Test failed {test_value} != 73"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== ref_tuple_unused_mutation_error
+fn read_only(pair: &(integer, integer)) -> integer { pair.0 + pair.1 }
+
+pub fn test() {
+    test_value = {p = (3, 7); read_only(p)};
+    assert(
+        test_value == 10,
+        "Test failed {test_value} != 10"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Warning[needless-reference-parameter]: Parameter 'pair' does not need to be a reference at ref_tuple_unused_mutation_error.loft:1:20|14
+=== ref_tuple_written_through_a_member_link_keeps_its_ref
+fn via(pair: &(integer, integer)) { c = &pair.0; c += 1; }
+
+pub fn test() {
+    test_value = {p = (3, 7); via(p); p.0 * 10 + p.1};
+    assert(
+        test_value == 47,
+        "Test failed {test_value} != 47"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== satisfaction_check_passes_with_implementing_type
+struct Score { value: integer }
+         operator compare(self: Score, other: Score) -> Ordering { self.value <=> other.value }
+         fn pick_first<T: Ordered>(a: T, _b: T) -> T { a }
+
+pub fn test() {
+    test_value = {pick_first(Score{value:3}, Score{value:7}).value};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== sorted_nullable_lookup
+struct Elm { key: integer, val: integer }
+         struct Db { map: sorted<Elm[key]> }
+         fn lookup_val(db: Db, k: integer) -> integer {
+           if !db.map[k] { -1 } else { db.map[k].val }
+         }
+
+pub fn test() {
+    test_value = {lookup_val(Db{map:[Elm{key:1,val:10}, Elm{key:2,val:20}]}, 2)};
+    assert(
+        test_value == 20,
+        "Test failed {test_value} != 20"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== sorted_open_end_range
+struct Elm { key: integer, val: integer }
+         struct Db { map: sorted<Elm[key]> }
+         fn sum_from(db: Db, lo: integer) -> integer {
+           total = 0;
+           for e in db.map[lo..] { total = total + e.val };
+           total
+         }
+
+pub fn test() {
+    test_value = {sum_from(Db{map:[Elm{key:1,val:10}, Elm{key:2,val:20}, Elm{key:3,val:30}]}, 2)};
+    assert(
+        test_value == 50,
+        "Test failed {test_value} != 50"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== sorted_open_start_range
+struct Elm { key: integer, val: integer }
+         struct Db { map: sorted<Elm[key]> }
+         fn sum_to(db: Db, hi: integer) -> integer {
+           total = 0;
+           for e in db.map[..hi] { total = total + e.val };
+           total
+         }
+
+pub fn test() {
+    test_value = {sum_to(Db{map:[Elm{key:1,val:10}, Elm{key:2,val:20}, Elm{key:3,val:30}]}, 3)};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== sorted_range_comprehension
+struct Elm { key: integer, val: integer }
+         struct Db { map: sorted<Elm[key]> }
+         fn vals_in_range(db: Db, lo: integer, hi: integer) -> vector<integer> {
+           [for e in db.map[lo..hi] { e.val }]
+         }
+
+pub fn test() {
+    test_value = {vals_in_range(Db{map:[Elm{key:1,val:10}, Elm{key:2,val:20}, Elm{key:3,val:30}]}, 1, 3).len()};
+    assert(
+        test_value == 2,
+        "Test failed {test_value} != 2"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== sorted_range_iteration
+struct Elm { key: integer, val: integer }
+         struct Db { map: sorted<Elm[key]> }
+         fn sum_range(db: Db, lo: integer, hi: integer) -> integer {
+           total = 0;
+           for e in db.map[lo..hi] { total = total + e.val };
+           total
+         }
+
+pub fn test() {
+    test_value = {sum_range(Db{map:[Elm{key:1,val:10}, Elm{key:2,val:20}, Elm{key:3,val:30}, Elm{key:4,val:40}]}, 2, 4)};
+    assert(
+        test_value == 50,
+        "Test failed {test_value} != 50"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== sorted_reverse_range
+struct Elm { key: integer, val: integer }
+         struct Db { map: sorted<Elm[key]> }
+         fn rev_sum(db: Db) -> integer {
+           result = 0;
+           for e in rev(db.map[1..3]) { result = result * 100 + e.val };
+           result
+         }
+
+pub fn test() {
+    test_value = {rev_sum(Db{map:[Elm{key:1,val:10}, Elm{key:2,val:20}, Elm{key:3,val:30}]})};
+    assert(
+        test_value == 2010,
+        "Test failed {test_value} != 2010"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== sorted_subscript_is_key_addressed_not_positional
+struct Elm { key: integer, val: integer }
+         struct Db { map: sorted<Elm[key]> }
+         fn probe(db: Db) -> integer {
+           range_sum = 0;
+           for e in db.map[15..35] { range_sum = range_sum + e.val };
+           hit = db.map[20];
+           hit_val = if hit { hit.val } else { -1 };
+           miss = db.map[1];
+           miss_flag = if miss { 1 } else { 0 };
+           range_sum * 1000 + hit_val + miss_flag
+         }
+
+pub fn test() {
+    test_value = {probe(Db{map:[Elm{key:10,val:100}, Elm{key:20,val:200}, Elm{key:30,val:300}, Elm{key:40,val:400}]})};
+    assert(
+        test_value == 500200,
+        "Test failed {test_value} != 500200"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stack_trace_function_names
+fn check_caller_name() -> integer {
+            frames = stack_trace();
+            if len(frames) > 1 && frames[len(frames) - 2].function == "caller" { 1 } else { 0 }
+         }
+         fn caller() -> integer { check_caller_name() }
+
+pub fn test() {
+    test_value = {caller()};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stacktrace_arginfo_field
+fn get_name(info: ArgInfo) -> text { info.name }
+
+pub fn test() {
+    test_value = {get_name(ArgInfo { name: "x", type_name: "integer", value: IntVal { n: 7 } })};
+    assert(
+        test_value == "x",
+        "Test failed {test_value} != \"x\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stacktrace_argvalue_construct
+fn check_arg(v: ArgValue) -> integer {
+            match v { IntVal { n } => n, _ => -1 }
+         }
+
+pub fn test() {
+    test_value = {check_arg(IntVal { n: 42 })};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_addable_interface
+fn add_pair<T: Addable>(a: T, b: T) -> T { a + b }
+
+pub fn test() {
+    test_value = {add_pair(10, 32)};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_equatable_interface
+fn are_equal<T: Equatable>(a: T, b: T) -> boolean { a == b }
+
+pub fn test() {
+    test_value = {are_equal(42, 42)};
+    assert(
+        test_value == true,
+        "Test failed {test_value} != true"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_max_of_float
+pub fn test() {
+    test_value = {max_of([3.14, 2.72, 1.41])};
+    assert(
+        test_value == 3.14,
+        "Test failed {test_value} != 3.14"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_max_of_generic
+pub fn test() {
+    test_value = {max_of([3, 9, 1, 7])};
+    assert(
+        test_value == 9,
+        "Test failed {test_value} != 9"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_min_of_float
+pub fn test() {
+    test_value = {min_of([3.14, 2.72, 1.41])};
+    assert(
+        test_value == 1.41,
+        "Test failed {test_value} != 1.41"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_min_of_generic
+pub fn test() {
+    test_value = {min_of([7, 3, 9, 1, 5])};
+    assert(
+        test_value == 1,
+        "Test failed {test_value} != 1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_numeric_interface
+fn square<T: Numeric>(v: T) -> T { v * v }
+
+pub fn test() {
+    test_value = {square(6)};
+    assert(
+        test_value == 36,
+        "Test failed {test_value} != 36"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_ordered_interface
+struct Score { value: integer }
+         operator compare(self: Score, other: Score) -> Ordering { self.value <=> other.value }
+         fn pick_min<T: Ordered>(a: T, b: T) -> T { if a < b { a } else { b } }
+
+pub fn test() {
+    test_value = {pick_min(Score{value:7}, Score{value:3}).value};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_printable_interface
+struct Tag { label: text }
+         operator to_text(self: Tag) -> text { self.label }
+         fn show<T: Printable>(v: T) -> text { v as text }
+
+pub fn test() {
+    test_value = {show(Tag{label: "world"})};
+    assert(
+        test_value == "world",
+        "Test failed {test_value} != \"world\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_scalable_interface
+struct Weight { grams: integer }
+         fn scale(self: Weight, factor: integer) -> integer {
+             self.grams * factor
+         }
+         fn scaled<T: Scalable>(v: T, n: integer) -> integer { v.scale(n) }
+
+pub fn test() {
+    test_value = {scaled(Weight{grams: 21}, 2)};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== stdlib_sum_generic
+pub fn test() {
+    test_value = {sum([10, 20, 12], 0)};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== struct_enum_local_freed
+fn check() -> integer {
+             v = IntVal { n: 42 };
+             match v { IntVal { n } => n, _ => 0 }
+         }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== text_slot_reuse_sequential
+fn check() -> text {
+             a = "hello";
+             b = a + " world";
+             c = "goodbye";
+             d = c + " world";
+             d
+         }
+
+pub fn test() {
+    test_value = {check()};
+    assert(
+        test_value == "goodbye world",
+        "Test failed {test_value} != \"goodbye world\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Warning[never-read]: Variable b is never read at text_slot_reuse_sequential.loft:3:17
+=== tuple_destructure_basic
+fn pair(x: integer) -> (integer, integer) { (x, x * 2) }
+
+pub fn test() {
+    test_value = {(a, b) = pair(5); a + b};
+    assert(
+        test_value == 15,
+        "Test failed {test_value} != 15"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_element_access_three
+pub fn test() {
+    test_value = {t = (1, 2, 3); t.0 + t.1 + t.2};
+    assert(
+        test_value == 6,
+        "Test failed {test_value} != 6"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_element_assign
+pub fn test() {
+    test_value = {t = (1, 2); t.0 = 10; t.0 + t.1};
+    assert(
+        test_value == 12,
+        "Test failed {test_value} != 12"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_from_vector_elements
+fn first_two(v: vector<integer>) -> (integer, integer) { (v[0], v[1]) }
+         fn test() {
+             nums = [10, 20, 30];
+             (a, b) = first_two(nums);
+             assert(a == 10, "first");
+             assert(b == 20, "second");
+         }
+
+fn main() { test(); }
+--- run 0
+=== tuple_homogeneous_text
+fn make_pair(first: text, last: text) -> (text, text) { (first, last) }
+         fn test() {
+             (g, s) = make_pair("Hello", "World");
+             assert(g == "Hello", "first");
+             assert(s == "World", "second");
+         }
+
+fn main() { test(); }
+--- run 0
+=== tuple_literal_basic
+pub fn test() {
+    test_value = {t = (10, 20); t.0 + t.1};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_match_binding
+fn sum_pair(t: (integer, integer)) -> integer { match t { (a, b) => a + b } }
+
+pub fn test() {
+    test_value = {sum_pair((3, 4))};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_match_literal
+fn classify(t: (integer, integer)) -> integer {
+             match t {
+                 (0, 0) => 0,
+                 (1, _) => 1,
+                 _      => 99,
+             }
+         }
+
+pub fn test() {
+    test_value = {classify((2, 3))};
+    assert(
+        test_value == 99,
+        "Test failed {test_value} != 99"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_match_wildcard
+fn pick_wildcard(t: (integer, integer)) -> integer { match t { _ => 42 } }
+
+pub fn test() {
+    test_value = {pick_wildcard((1, 2))};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_parameter
+fn sum_pair(p: (integer, integer)) -> integer { p.0 + p.1 }
+
+pub fn test() {
+    test_value = {sum_pair((10, 20))};
+    assert(
+        test_value == 30,
+        "Test failed {test_value} != 30"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_store_text_fields
+struct Label { name: text }
+         fn label_pair(a: Label, b: Label) -> (text, text) { (a.name, b.name) }
+         fn test() {
+             la = Label { name: "alpha" };
+             lb = Label { name: "beta" };
+             (n1, n2) = label_pair(la, lb);
+             assert(n1 == "alpha", "first");
+             assert(n2 == "beta", "second");
+         }
+
+fn main() { test(); }
+--- run 0
+=== tuple_struct_refs
+struct Point { x: integer, y: integer }
+         fn two_points(a: Point, b: Point) -> (Point, Point) { (b, a) }
+         fn test() {
+             p1 = Point { x: 1, y: 2 };
+             p2 = Point { x: 3, y: 4 };
+             (q1, q2) = two_points(p1, p2);
+             assert(q1.x == 3, "q1.x");
+             assert(q2.x == 1, "q2.x");
+         }
+
+fn main() { test(); }
+--- run 0
+=== tuple_type_annotation
+pub fn test() {
+    test_value = {t: (integer, integer) = (3, 4); t.0 + t.1};
+    assert(
+        test_value == 7,
+        "Test failed {test_value} != 7"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_type_return
+fn pair(a: integer, b: integer) -> (integer, integer) {
+            (a, b)
+         }
+
+pub fn test() {
+    test_value = {pair(3, 7).0};
+    assert(
+        test_value == 3,
+        "Test failed {test_value} != 3"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== tuple_with_text
+fn greet(name: text) -> (integer, text) { (len(name), name) }
+
+pub fn test() {
+    test_value = {greet("hello").0};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== two_interfaces_same_operator_no_conflict
+interface Summable { operator plus(self: Self, other: Self) -> Self }
+         fn total<T: Summable>(a: T, b: T) -> T { a + b }
+
+pub fn test() {
+    test_value = {total(10, 32)};
+    assert(
+        test_value == 42,
+        "Test failed {test_value} != 42"
+    );
+}
+
+fn main() { test(); }
+--- run 0

@@ -1902,16 +1902,16 @@ pub fn nullable_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
 // `Parser::nullable_record_element`: the element a written `vector<S?>` stores a record value of type
 // `t` = `S?` in, where that is a form of its own (`@FR-L-Null-Tag`); `TyVoid` for every other value.
 pub fn nullable_record_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
-  match t {
-    TyOptional { inner } => match inner {
-      TyReference { n, dep } => {
-        if dep.contains(MARKER) || n < 0 || el::def(e, n).name.starts_with("__tuple<") {
-          return ir::TyVoid;
-        }
-        stored = nullable_element(e, ir::TyOptional { inner: ir::TyReference { n: n, dep: [] } });
-        return if stored is TyOptional { ir::TyVoid } else { stored };
-      },
-      _ => {}
+  if !(t is TyOptional || unlink(t) is TyOptional) {
+    return ir::TyVoid;
+  }
+  match peel_link(t) {
+    TyReference { n, dep } => {
+      if dep.contains(MARKER) || n < 0 || el::def(e, n).name.starts_with("__tuple<") {
+        return ir::TyVoid;
+      }
+      stored = nullable_element(e, ir::TyOptional { inner: ir::TyReference { n: n, dep: [] } });
+      return if stored is TyOptional { ir::TyVoid } else { stored };
     },
     _ => {}
   }

@@ -391,7 +391,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
         local = g.locals[i]!;
         record = g.records[i]!;
         a = g.attrs[i]!;
-        c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+        c = scope_capture_builds::captured_local(b, f, builds, local, record, a);
         stays = !record_store_leaves_frame(s, b, f, local) && !scope_fn::has(delivered, local);
         borrows = c >= 0 && scope_fn::has(builds.reassigned_after_build, c)
           && scope_fn::has(builds.join_bound_builds, local * 65536 + c)
@@ -431,7 +431,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
         every_leaves = false;
       }
     }
-    if group_is_pairwise_exclusive(b, f, code, g) || every_leaves || group_leaver_is_per_run(s, b, f, g) {
+    if group_is_pairwise_exclusive(b, f, builds, code, g) || every_leaves || group_leaver_is_per_run(s, b, f, builds, g) {
       continue;
     }
     owners = scope_arm_release::adoption_owners(s, b, f, g, held);
@@ -478,13 +478,12 @@ pub fn group_every_record_leaves(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Fu
 // single member can own (`shared_owner_slot`)?  Then every member borrows.
 pub fn shared_slot_keeps_frame_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> boolean {
   for g in capture_store_adopters(b, f, builds).groups {
-    if len(g.locals) < 2 || group_is_pairwise_exclusive(b, f, s.def_code, g) || group_every_record_leaves(s, b, f, g)
-      || group_leaver_is_per_run(s, b, f, g) || !shared_owner_slot(g, adoption_owner_index(s, b, f, g)) {
+    if len(g.locals) < 2 || group_is_pairwise_exclusive(b, f, builds, s.def_code, g) || group_every_record_leaves(s, b, f, g)
+      || group_leaver_is_per_run(s, b, f, builds, g) || !shared_owner_slot(g, adoption_owner_index(s, b, f, g)) {
       continue;
     }
     for i in 0..len(g.locals) {
-      at = scope_capture_builds::capture_name(b, f, g.records[i]!, g.attrs[i]!);
-      if slot_takes_store_of(f, builds, g.locals[i]!, at, v) {
+      if slot_takes_store_of(b, f, builds, g.locals[i]!, g.records[i]!, g.attrs[i]!, v) {
         return true;
       }
     }
@@ -1146,29 +1145,32 @@ fn detach_shared_names(b: ir::Bundle, rx: ReleaseOps, v: integer, f: ir::Functio
     if borrowed_share {
       continue;
     }
-    x = scope_fn::var(f, at.name);
-    if x < 0 || x == v || scope_fn::is_argument(f, x) {
-      continue;
-    }
-    plain_free = false;
-    read_elsewhere = false;
-    for op in rest {
-      if plain_free_of(rx, op, x) {
-        plain_free = true;
-      } else if binds::reads_var(op, x) {
-        read_elsewhere = true;
+    // Two blocks may each declare the name (loft#3140): each such local is asked, and the test the
+    // statement makes says which one the slot holds.
+    for x in 0..scope_fn::count(f) {
+      if !scope_capture_builds::goes_by(f, x, at.name) || x == v || scope_fn::is_argument(f, x) {
+        continue;
       }
+      plain_free = false;
+      read_elsewhere = false;
+      for op in rest {
+        if plain_free_of(rx, op, x) {
+          plain_free = true;
+        } else if binds::reads_var(op, x) {
+          read_elsewhere = true;
+        }
+      }
+      if !plain_free || read_elsewhere {
+        continue;
+      }
+      pos = scope_handles::position(b, kt, at.name);
+      if pos == 65535 {
+        continue;
+      }
+      slot = ir::NdCall { def_nr: rx.ops.get_dbref, args: [ir::NdVar { n: v }, ir::NdInt { n: pos }] };
+      same = ir::NdIf { cond: ir::NdCall { def_nr: rx.ops.distinct_store, args: [ir::NdVar { n: x }, slot] }, t: ir::NdNull, f: scope_fn::v_set(x, ir::NdCall { def_nr: rx.ops.null_ref_sentinel, args: [] }) };
+      out += [ir::NdIf { cond: ir::NdCall { def_nr: rx.live, args: [ir::NdVar { n: v }] }, t: same, f: ir::NdNull }];
     }
-    if !plain_free || read_elsewhere {
-      continue;
-    }
-    pos = scope_handles::position(b, kt, at.name);
-    if pos == 65535 {
-      continue;
-    }
-    slot = ir::NdCall { def_nr: rx.ops.get_dbref, args: [ir::NdVar { n: v }, ir::NdInt { n: pos }] };
-    same = ir::NdIf { cond: ir::NdCall { def_nr: rx.ops.distinct_store, args: [ir::NdVar { n: x }, slot] }, t: ir::NdNull, f: scope_fn::v_set(x, ir::NdCall { def_nr: rx.ops.null_ref_sentinel, args: [] }) };
-    out += [ir::NdIf { cond: ir::NdCall { def_nr: rx.live, args: [ir::NdVar { n: v }] }, t: same, f: ir::NdNull }];
   }
   out
 }
@@ -1443,10 +1445,10 @@ fn builds_exclusive(b: ir::Bundle, body: ir::Node, n: ir::Node, ra: integer, rb:
 
 // Are the records adopting one store
 // pairwise unable to coexist?  They hold one store, so what each captured says which value that is.
-pub fn group_is_pairwise_exclusive(b: ir::Bundle, f: ir::Function, body: ir::Node, g: Adopters) -> boolean {
+pub fn group_is_pairwise_exclusive(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, body: ir::Node, g: Adopters) -> boolean {
   of: vector<integer> = [];
   for r in g.records {
-    c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, r, g.attrs[r#index]!));
+    c = scope_capture_builds::captured_local(b, f, builds, g.locals[r#index]!, r, g.attrs[r#index]!);
     if c >= 0 && c < scope_fn::count(f) {
       of += own::depend_of(scope_fn::tp(f, c));
       of += [c];
@@ -1465,8 +1467,8 @@ pub fn group_is_pairwise_exclusive(b: ir::Bundle, f: ir::Function, body: ir::Nod
 // loft#2281: is WHICH record of the group
 // leaves the frame a fact of the run (one fn-ref bound to builds of two of its records, and that
 // fn-ref returned, or captured by a closure that leaves)?
-pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: Adopters) -> boolean {
-  if len(g.locals) < 2 || group_is_pairwise_exclusive(b, f, s.def_code, g) {
+pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, g: Adopters) -> boolean {
+  if len(g.locals) < 2 || group_is_pairwise_exclusive(b, f, builds, s.def_code, g) {
     return false;
   }
   returned = false;
@@ -1617,19 +1619,20 @@ pub fn adoption_owner_index(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   0
 }
 
-// Does the slot named `attr` of the record `local` hold the store of `v`, by name or through `v`
+// Does slot `a` of the record in `local` hold the store of `v`, by name or through `v`
 // as its backing?  A slot is looked up by its capture's name, and a pass's own copy of a value
 // bears the name of what it copies (`scope_loop_captures::copy`): the build says which of the two
 // locals it took, and a record holding the copy holds nothing of the original.
-fn slot_takes_store_of(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, local: integer, attr: text, v: integer) -> boolean {
-  named = scope_fn::var(f, attr);
+fn slot_takes_store_of(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, local: integer, record: integer, a: integer, v: integer) -> boolean {
+  nm = scope_capture_builds::capture_name(b, f, record, a);
+  named = scope_capture_builds::captured_local(b, f, builds, local, record, a);
   for p in scope_scan::list_of(builds.adopted, local) {
     c = p / 65536;
-    if c != named && scope_fn::is_skip_free(f, c) && scope_fn::name(f, c) == attr {
+    if c != named && scope_fn::is_skip_free(f, c) && scope_capture_builds::goes_by(f, c, nm) {
       return c == v;
     }
   }
-  scope_fn::name(f, v) == attr || (named >= 0 && (scope_capture_builds::may_take_backing(builds, local, named, v) || scope_capture_builds::viewed_without_a_backing(f, builds, named, v)))
+  named == v || (named >= 0 && (scope_capture_builds::may_take_backing(builds, local, named, v) || scope_capture_builds::viewed_without_a_backing(f, builds, named, v)))
 }
 
 // The closure-record locals whose cascade
@@ -1639,7 +1642,7 @@ fn slot_takes_store_of(f: ir::Function, builds: scope_capture_builds::CaptureBui
 // (`__bx_<name>`) whose record attribute keeps the argument's name: the shadow answers to it
 // (loft#2639, `LOFT_NO_SHADOW_CELL_OWNER=1` matches the shadow's own name only).
 pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> vector<integer> {
-  nm = scope_fn::name(f, v);
+  nm = scope_fn::written_name(f, v);
   pa = scope_fn::promoted_from(f, v);
   arg_name = if pa >= 0 && pa < scope_fn::count(f) && env_variable("LOFT_NO_SHADOW_CELL_OWNER") == null { scope_fn::name(f, pa) } else { "" };
   // A captured closure is held through the closure half of its fn-ref.
@@ -1648,7 +1651,7 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   held = scope_arm_release::held_closures(s, b, f, groups);
   for g in groups {
     owners: vector<integer> = [];
-    if group_is_pairwise_exclusive(b, f, s.def_code, g) || group_leaver_is_per_run(s, b, f, g)
+    if group_is_pairwise_exclusive(b, f, builds, s.def_code, g) || group_leaver_is_per_run(s, b, f, builds, g)
       || (env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") == null && group_every_record_leaves(s, b, f, g)) {
       owners = [for x in g.locals { x#index }];
     } else {
@@ -1662,7 +1665,7 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
     locals: vector<integer> = [];
     for o in owners {
       at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
-      if (clos_half != "" && clos_half == at) || (arg_name != "" && arg_name == at) || slot_takes_store_of(f, builds, g.locals[o]!, at, v) {
+      if (clos_half != "" && clos_half == at) || (arg_name != "" && arg_name == at) || slot_takes_store_of(b, f, builds, g.locals[o]!, g.records[o]!, g.attrs[o]!, v) {
         locals += [g.locals[o]!];
       }
     }
@@ -1698,18 +1701,16 @@ fn count_sets(n: ir::Node, v: integer) -> integer {
 
 // Flattened `[local, record, attr, …]`.
 pub fn per_run_capture_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> vector<integer> {
-  nm = scope_fn::name(f, v);
   groups = capture_store_adopters(b, f, builds).groups;
   for g in groups {
     matched: vector<integer> = [];
     for o in 0..len(g.locals) {
-      at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
-      av = scope_fn::var(f, at);
-      if at == nm || (av >= 0 && scope_capture_builds::may_take_backing(builds, g.locals[o]!, av, v)) {
+      av = scope_capture_builds::captured_local(b, f, builds, g.locals[o]!, g.records[o]!, g.attrs[o]!);
+      if av == v || (av >= 0 && scope_capture_builds::may_take_backing(builds, g.locals[o]!, av, v)) {
         matched += [g.locals[o]!, g.records[o]!, g.attrs[o]!];
       }
     }
-    if len(matched) > 0 && group_leaver_is_per_run(s, b, f, g) {
+    if len(matched) > 0 && group_leaver_is_per_run(s, b, f, builds, g) {
       return matched;
     }
   }
@@ -1718,9 +1719,8 @@ pub fn per_run_capture_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   u_attrs: vector<integer> = [];
   for g in groups {
     for o in 0..len(g.locals) {
-      at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
-      av = scope_fn::var(f, at);
-      if at == nm || (av >= 0 && scope_capture_builds::may_take_backing(builds, g.locals[o]!, av, v)) {
+      av = scope_capture_builds::captured_local(b, f, builds, g.locals[o]!, g.records[o]!, g.attrs[o]!);
+      if av == v || (av >= 0 && scope_capture_builds::may_take_backing(builds, g.locals[o]!, av, v)) {
         u_locals += [g.locals[o]!];
         u_records += [g.records[o]!];
         u_attrs += [g.attrs[o]!];
@@ -1729,7 +1729,7 @@ pub fn per_run_capture_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   }
   if len(u_locals) > 1 && count_sets(s.def_code, v) == 1 {
     ug = Adopters { capture: v, key: 0, locals: u_locals, records: u_records, attrs: u_attrs };
-    if group_leaver_is_per_run(s, b, f, ug) {
+    if group_leaver_is_per_run(s, b, f, builds, ug) {
       flat: vector<integer> = [];
       for o in 0..len(u_locals) {
         flat += [u_locals[o]!, u_records[o]!, u_attrs[o]!];
@@ -1787,7 +1787,7 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
         nm = scope_capture_builds::capture_name(b, f, record, a);
         hit = false;
         for p in scope_scan::list_of(builds.adopted, v) {
-          if scope_fn::name(f, p / 65536) == nm {
+          if scope_capture_builds::goes_by(f, p / 65536, nm) {
             hit = true;
           }
         }
@@ -1799,7 +1799,7 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
       // where its capture is witnessed, and leaves the cascade where nothing writes it.
       cap = scope_capture_builds::owner_slot_capture(b, record, a);
       if cap != "" {
-        c = scope_fn::var(f, cap);
+        c = scope_capture_builds::captured_local(b, f, builds, v, record, scope_capture_builds::capture_slot(b, f, record, cap));
         if c >= 0 && scope_fn::is_argument(f, c) {
           continue;
         }
@@ -1832,7 +1832,7 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
     kept: vector<Adopters> = [];
     for g in out {
       yield_to_owner_slot(b, f, builds, g, never);
-      keep_one_slot(b, f, g, never);
+      keep_one_slot(b, f, builds, g, never);
       if len(g.locals) > 0 {
         kept += [g];
       }
@@ -1873,7 +1873,7 @@ fn yield_to_owner_slot(b: ir::Bundle, f: ir::Function, builds: scope_capture_bui
 // over its hidden backing).  With only views captured, any of them keeps a store with no hooks;
 // one WITH hooks has no slot that runs them all, and the group is left as it is: such a
 // value is captured beside the views (`own::viewed_values`).
-fn keep_one_slot(b: ir::Bundle, f: ir::Function, g: Adopters, never: vector<integer>) {
+fn keep_one_slot(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, g: Adopters, never: vector<integer>) {
   if len(g.locals) < 2 || g.capture >= scope_fn::count(f) {
     return;
   }
@@ -1891,7 +1891,7 @@ fn keep_one_slot(b: ir::Bundle, f: ir::Function, g: Adopters, never: vector<inte
         if first < 0 {
           first = j;
         }
-        if keeper < 0 && holds_whole(b, f, g.capture, g.records[j]!, g.attrs[j]!) {
+        if keeper < 0 && holds_whole(b, f, builds, g.capture, w, g.records[j]!, g.attrs[j]!) {
           keeper = j;
         }
       }
@@ -1913,8 +1913,8 @@ fn keep_one_slot(b: ir::Bundle, f: ir::Function, g: Adopters, never: vector<inte
 }
 
 // Does slot `a` of `record` hold the whole value of `root`, not a place inside it?
-fn holds_whole(b: ir::Bundle, f: ir::Function, root: integer, record: integer, a: integer) -> boolean {
-  c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+fn holds_whole(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, root: integer, local: integer, record: integer, a: integer) -> boolean {
+  c = scope_capture_builds::captured_local(b, f, builds, local, record, a);
   if c == root {
     return true;
   }
@@ -1931,7 +1931,7 @@ fn holds_whole(b: ir::Bundle, f: ir::Function, root: integer, record: integer, a
 // `(NONE, record_local << 16 | a)` that groups with nothing; as `capture * 2^32 + second`.
 fn adopted_store_key(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record_local: integer, record: integer, a: integer) -> integer {
   unique = scope_fn::NONE * 4294967296 + record_local * 65536 + a % 65536;
-  capture = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+  capture = scope_capture_builds::captured_local(b, f, builds, record_local, record, a);
   if capture < 0 || (scope_fn::has(builds.rebuilt_in_loop, capture) && env_variable("LOFT_NO_LOOP_CAPTURE_GROUP") != null) {
     return unique;
   }
@@ -3082,7 +3082,7 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   if scope_fn::has(builds.pass_confined, record) {
     return false;
   }
-  v = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+  v = scope_capture_builds::captured_local_of_type(b, f, builds, record, a);
   if v < 0 || scope_fn::is_argument(f, v) {
     return false;
   }
@@ -3093,10 +3093,10 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
     reach = borrow_reach::borrow_reach(f.variables, [v]);
     // Every value has to be a capture of this record, so where none that `v` can come by is one,
     // which of them own a droppable decides nothing.
-    captured = len([for x in f.variables if x#index != v && reach[x#index]! && scope_capture_builds::attr(b, record, x.name) >= 0 { 1 }]) > 0;
+    captured = len([for x in f.variables if x#index != v && reach[x#index]! && scope_capture_builds::local_slot(b, f, record, x#index, "") >= 0 { 1 }]) > 0;
     droppable = [for x in f.variables { captured && reach[x#index]! && type_hooks::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }];
     values = if captured { own::viewed_values(f.variables, v, droppable) } else { [] };
-    if len(values) > 0 && len([for o in values if scope_capture_builds::attr(b, record, f.variables[o]!.name) < 0 { 1 }]) == 0
+    if len(values) > 0 && len([for o in values if scope_capture_builds::local_slot(b, f, record, o, "") < 0 { 1 }]) == 0
       && len([for o in values if build_leaves_out(f, builds, record, o) { 1 }]) == 0 {
       return false;
     }
@@ -3213,10 +3213,9 @@ pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_bu
   if scope_fn::has(builds.stays_beside_a_leaver, record * 65536 + c) {
     return false;
   }
-  nm = scope_fn::name(f, c);
-  a = scope_capture_builds::capture_slot(b, f, record, nm);
+  a = scope_capture_builds::local_slot(b, f, record, c, "");
   w = scope_fn::owner_witness(f, c);
-  a >= 0 && scope_capture_builds::capture_slot(b, f, record, "{nm}__own") >= 0
+  a >= 0 && scope_capture_builds::local_slot(b, f, record, c, "__own") >= 0
     && ((w >= 0 && w != scope_fn::NONE) || scope_fn::has(builds.branch_bound, c) || holds_a_copy_in_a_loop(f, builds, c) || len(join_arm_holders(f, builds, c)) > 0)
     && !record_adopts_capture(b, f, builds, record, a)
 }

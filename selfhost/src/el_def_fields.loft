@@ -1061,7 +1061,7 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
   // (No statement inside it opens a new line: the line counter stands past every line while
   // the body is read.)
   line = e.line;
-  e.line = 1073741824;
+  e.line = el::PAST_EVERY_LINE;
   key = el_definitions::parse_function(e, at, name, [], tn, body, pre_args: pre_args, made: true);
   e.line = line;
   e.context = ctx;

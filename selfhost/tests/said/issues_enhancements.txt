@@ -1,0 +1,1237 @@
+=== a_binding_const_field_rebind_is_refused
+struct H { const v: vector<integer> }
+fn test() { h = H { v: [1] }; h.v = [2]; }
+--- check 3
+Error: cannot reassign const field 'v' of struct 'H' — const fields are write-once-at-construction at a_binding_const_field_rebind_is_refused.loft:2:41|31
+=== a_closure_built_by_a_branch_arm_draws_no_unread_warning
+struct Arm73 { a: integer }
+fn run() -> integer {
+    e = Arm73 { a: 2 };
+    p = e.a > 1;
+    g: fn() -> integer = if p { fn() -> integer { 3 + e.a } } else { fn() -> integer { 5 + e.a } };
+    g()
+}
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 5,
+        "Test failed {test_value} != 5"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_composed_const_field_refuses_an_element_write
+struct H { const v: const vector<integer> }
+fn test() { h = H { v: [1] }; h.v[0] = 5; }
+--- check 3
+Error: Cannot modify value-const field 'H.v'; its value is read-only at a_composed_const_field_refuses_an_element_write.loft:2:42|31
+=== a_composed_const_field_refuses_its_append
+struct H { const v: const vector<integer> }
+fn test() { h = H { v: [1] }; h.v += [2]; }
+--- check 3
+Error: cannot mutate value-const field 'v' of struct 'H' — its value is read-only (rebind with '=' to re-point, or drop 'const') at a_composed_const_field_refuses_its_append.loft:2:42|31
+=== a_composed_const_field_refuses_its_rebind
+struct H { const v: const vector<integer> }
+fn test() { h = H { v: [1] }; h.v = [2]; }
+--- check 3
+Error: cannot reassign const field 'v' of struct 'H' — const fields are write-once-at-construction at a_composed_const_field_refuses_its_rebind.loft:2:41|31
+=== a_generic_called_with_too_many_arguments_is_named_as_written
+fn gen<T>(a: T) -> T { a }
+fn test() { gen(8, 1); }
+--- check 3
+Error: Too many parameters for gen at a_generic_called_with_too_many_arguments_is_named_as_written.loft:2:23
+=== a_link_only_read_leaves_the_amp_parameter_unmodified
+fn twice(p: &integer) -> integer {
+    c = &p;
+    d = &c;
+    d * 2
+}
+fn test() { x = 3; assert(twice(x) == 6, "read through the link"); }
+
+fn main() { test(); }
+--- run 0
+=== a_link_only_read_leaves_the_amp_parameter_unmodified.2
+fn twice(p: &integer) -> integer {
+    p * 2
+}
+fn test() { }
+--- check 3
+Error: Parameter 'p' has & but is never modified; remove the & at a_link_only_read_leaves_the_amp_parameter_unmodified.2.loft:1:13|10
+=== a_link_to_a_value_const_scalar_field_is_refused
+struct H { v: const integer }
+fn test() { h = H { v: 1 }; c = &h.v; c = 7; assert(h.v == 1, "h"); }
+--- check 3
+Error: Cannot modify 'c': it is a view of value-const field 'H.v', whose value is read-only; remove 'const' there, or copy what you change into a local at a_link_to_a_value_const_scalar_field_is_refused.loft:2:44|39
+=== a_member_of_a_linked_tuple_is_a_place
+fn via(p: &(integer, integer)) -> integer { c = &p.0; c += 5; p.1 = c; p.1 }
+fn run() -> integer { t = (250, 1); r = via(t); r * 1000000 + t.0 * 1000 + t.1 }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 255255255,
+        "Test failed {test_value} != 255255255"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_method_after_a_plain_function_on_its_nullable_receiver_is_refused
+struct P { x: integer }
+fn m(p: P?) -> integer { 2 }
+fn m(self: P) -> integer { 1 }
+fn test() { }
+--- check 3
+Error: Cannot redefine 'm' (already defined at a_method_after_a_plain_function_on_its_nullable_receiver_is_refused.loft:2:15) — a name has one body per receiver type, and `x.m(…)` and `m(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one at a_method_after_a_plain_function_on_its_nullable_receiver_is_refused.loft:3:17|15
+=== a_narrow_step_that_ends_a_body_is_advised
+fn step(p: &u8) { p += 1; }
+fn run() -> integer { b: u8 = 255; step(b); b }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 0,
+        "Test failed {test_value} != 0"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Advice[narrow-fallback]: a step past `0..255` takes this type's default, `0` — nothing here says which values the step may produce at a_narrow_step_that_ends_a_body_is_advised.loft:1:26
+=== a_narrow_tuple_member_link_writes_the_member
+fn nb(p: &u8) { p += 1; }
+fn run() -> integer { n: (u8, integer) = (5, 1); nb(n.0); c = &n.0; c += 10; m = n; m.0 * 1000 + n.0 * 10 + n.1 }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == 16161,
+        "Test failed {test_value} != 16161"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+Advice[narrow-fallback]: a step past `0..255` takes this type's default, `0` — nothing here says which values the step may produce at a_narrow_tuple_member_link_writes_the_member.loft:1:24
+Advice[narrow-fallback]: a step past `0..255` takes this type's default, `0` — nothing here says which values the step may produce at a_narrow_tuple_member_link_writes_the_member.loft:2:77
+=== a_plain_function_on_the_nullable_receiver_of_a_method_is_refused
+struct P { x: integer }
+fn m(self: P) -> integer { 1 }
+fn m(p: P?) -> integer { 2 }
+fn test() { }
+--- check 3
+Error: Cannot redefine 'm' (already defined at a_plain_function_on_the_nullable_receiver_of_a_method_is_refused.loft:2:17) — a name has one body per receiver type, and `x.m(…)` and `m(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one at a_plain_function_on_the_nullable_receiver_of_a_method_is_refused.loft:3:15|13
+=== a_text_tuple_member_link_writes_the_member
+fn tb(p: &text) { p += "!"; }
+fn own(t: (text, integer)) -> text { tb(t.0); t.0 }
+fn run() -> text { s = ("a", 1); tb(s.0); c = &s.0; c += "?"; "{s.0}/{own(s)}/{s.0}" }
+
+pub fn test() {
+    test_value = {run()};
+    assert(
+        test_value == "a!?/a!?!/a!?",
+        "Test failed {test_value} != \"a!?/a!?!/a!?\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== a_value_const_enum_field_rebind_is_refused
+enum Col { Red, Green }
+struct H { v: const Col }
+fn test() { h = H { v: Col.Red }; h.v = Col.Green; assert(h.v == Col.Red, "h"); }
+--- check 3
+Error: cannot mutate value-const field 'v' of struct 'H' — its value is read-only (rebind with '=' to re-point, or drop 'const') at a_value_const_enum_field_rebind_is_refused.loft:3:51|35
+=== a_value_const_text_field_append_is_refused
+struct H { v: const text }
+fn test() { h = H { v: "a" }; h.v += "z"; assert(h.v == "a", "h"); }
+--- check 3
+Error: cannot mutate value-const field 'v' of struct 'H' — its value is read-only (rebind with '=' to re-point, or drop 'const') at a_value_const_text_field_append_is_refused.loft:2:41|31
+=== dead_assignment_reads_a_record_update_as_one_write
+struct DuU { hp: integer, x: integer }
+enum DuN { DuL { v: integer }, DuB { op: integer, l: integer } }
+fn test() {
+    u = DuU { hp: 1, x: 2 };
+    w = DuU { hp: 3, x: 4 };
+    assert(w.hp == 3, "read before the update");
+    w = DuU { hp: 5, ..u };
+    n = DuB { op: 1, l: 2 };
+    m: DuN = DuL { v: 4 };
+    assert(m is DuL, "read before the variant update");
+    m = DuB { l: 7, ..n };
+    assert(w.hp == 5 && w.x == 2 && m is DuB, "the updates");
+}
+
+fn main() { test(); }
+--- run 0
+=== dead_assignment_reads_match_arms_as_alternatives
+struct DaS { k: integer }
+fn da_bool(c: boolean) -> integer { acc = 0; match c { true => { acc = 1; }, false => { acc = 2; } } acc }
+fn da_int(c: integer) -> integer { acc = 0; match c { 1 => { acc = 3; }, _ => { acc = 4; } } acc }
+fn da_struct(s: DaS) -> integer { acc = 0; match s { DaS { k: 1 } => { acc = 5; }, _ => { acc = 6; } } acc }
+fn test() {
+    assert(da_bool(true) + da_bool(false) == 3, "bool");
+    assert(da_int(1) + da_int(2) == 7, "int");
+    assert(da_struct(DaS { k: 1 }) + da_struct(DaS { k: 2 }) == 11, "struct");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_bitwise_not
+pub fn test() {
+    test_value = {~0};
+    assert(
+        test_value == -1,
+        "Test failed {test_value} != -1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_bitwise_not_clear_bit
+pub fn test() {
+    test_value = {(32 | 64) & ~32};
+    assert(
+        test_value == 64,
+        "Test failed {test_value} != 64"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_break_value_in_void_function_errors
+fn test() {
+    for i in 0..10 {
+        if i == 5 { break i; }
+    }
+}
+--- check 3
+Error: `break <value>` requires a non-void function — the value is returned from the enclosing function at enhancement_break_value_in_void_function_errors.loft:3:29|21
+=== enhancement_is_capture_in_loop
+enum Shape {
+    Circle { radius: float },
+    Rect { width: float, height: float }
+}
+fn test() {
+    items: vector<Shape> = [Circle { radius: 1.0 }, Rect { width: 2.0, height: 3.0 }, Circle { radius: 4.0 }];
+    total = 0.0;
+    for it in items {
+        if it is Circle { radius } {
+            total += radius;
+        }
+    }
+    assert(total == 5.0, "sum of radii");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_is_capture_multiple_fields_else
+enum Shape {
+    Circle { radius: float },
+    Rect { width: float, height: float }
+}
+fn test() {
+    s = Rect { width: 5.0, height: 10.0 };
+    area = 0.0;
+    if s is Rect { width, height } {
+        area = width * height;
+    } else {
+        area = -1.0;
+    }
+    assert(area == 50.0, "captured both");
+    c = Circle { radius: 2.0 };
+    if c is Rect { width, height } {
+        area = width * height;
+    } else {
+        area = -1.0;
+    }
+    assert(area == -1.0, "else taken");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_is_capture_scope_isolation
+enum Shape {
+    Circle { radius: float },
+    Rect { width: float, height: float }
+}
+fn test() {
+    s = Circle { radius: 99.0 };
+    radius = 1.0;
+    if s is Rect { width, height } {
+        radius = width;
+    }
+    assert(radius == 1.0, "outer radius unchanged");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_is_capture_single_field
+enum Shape {
+    Circle { radius: float },
+    Rect { width: float, height: float }
+}
+fn test() {
+    s = Circle { radius: 3.14 };
+    result = 0.0;
+    if s is Circle { radius } {
+        result = radius;
+    }
+    assert(result == 3.14, "captured radius");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_is_plain_enum
+enum Dir { North, South, East, West }
+fn test() {
+    d = Dir.North;
+    assert(d is North, "is North");
+    assert(!(d is South), "not South");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_is_struct_enum_in_loop
+enum Shape {
+    Circle { radius: float },
+    Rect { width: float, height: float }
+}
+fn test() {
+    items: vector<Shape> = [Circle { radius: 1.0 }, Rect { width: 2.0, height: 3.0 }, Circle { radius: 4.0 }];
+    count = 0;
+    for it in items { if it is Circle { count = count + 1; } }
+    assert(count == 2, "2 circles");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_map_filter_on_ref_vector
+fn process(items: &vector<integer>) {
+    items += [99];
+    d = items.map(|x| { x * 2 });
+    assert(d[0] == 2, "mapped");
+}
+fn test() {
+    v = [1, 2, 3];
+    process(v);
+    assert(len(v) == 4, "appended");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_op_extension_existing_ops_unaffected
+pub fn test() {
+    test_value = {~0};
+    assert(
+        test_value == -1,
+        "Test failed {test_value} != -1"
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_ref_vector_loop_mutation_detected
+struct Item { val: integer }
+fn double_all(items: &vector<Item>) {
+    for it in items { it.val = it.val * 2; }
+}
+fn test() {
+    v: vector<Item> = [Item { val: 5 }];
+    double_all(v);
+    assert(v[0].val == 10, "doubled");
+}
+
+fn main() { test(); }
+--- run 0
+=== enhancement_ref_vector_readonly_loop_still_flags
+struct Item { val: integer }
+fn sum_vals(items: &vector<Item>) -> integer {
+    total = 0;
+    for it in items { total = total + it.val; }
+    total
+}
+fn test() { }
+--- check 3
+Error: Parameter 'items' has & but is never modified; remove the & at enhancement_ref_vector_readonly_loop_still_flags.loft:2:20|13
+=== nullable_receiver_field_null_check_no_warning
+struct NRF { name: text }
+fn test() {
+    s: NRF? = null;
+    if s.name == null { assert(true, "reachable"); }
+}
+
+fn main() { test(); }
+--- run 0
+=== p155_segv_undo_redo_midassert
+struct H { m: integer }
+struct Elm { prev: H }
+struct Ct { items: vector<H> }
+struct Ss { undo: vector<Elm>, redo: vector<Elm> }
+fn read_at(c: Ct, idx: integer) -> H { c.items[idx] ?? H {} }
+fn test() {
+    c = Ct { items: [H{}, H{}, H{}, H{}, H{}, H{}] };
+    s = Ss { undo: [], redo: [] };
+    h = read_at(c, 2);
+    s.undo += [Elm { prev: h }];
+    nh = H {}; nh.m = 77; c.items[2] = nh;
+    e = s.undo[0];
+    cur = read_at(c, 2);
+    s.redo += [Elm { prev: cur }];
+    c.items[2] = e.prev;
+    assert(read_at(c, 2).m == 0, "reverted");
+    re = s.redo[0];
+    c.items[2] = re.prev;
+    assert(read_at(c, 2).m == 77, "reapplied");
+}
+
+fn main() { test(); }
+--- run 0
+=== p158_trailing_comma_enum_variant
+enum K {
+    Alpha { x: integer, y: integer, },
+    Beta { z: integer }
+}
+fn test() {
+    a = Alpha { x: 1, y: 2 };
+    match a { Alpha { x, y } => assert(x + y == 3, "sum"), Beta => 0 };
+}
+
+fn main() { test(); }
+--- run 0
+=== p159_struct_enum_json_roundtrip
+enum Shape {
+    Circle { radius: float },
+    Rect { width: float, height: float }
+}
+fn test() {
+    c = Circle { radius: 3.14 };
+    j = "{c:j}";
+    p = Shape.parse(j);
+    r = match p { Circle { radius } => radius, Rect => 0.0 };
+    assert(r == 3.14, "circle rt");
+    rect = Rect { width: 5.0, height: 10.0 };
+    j2 = "{rect:j}";
+    p2 = Shape.parse(j2);
+    r2 = match p2 { Circle => 0.0, Rect { width, height } => width * height };
+    assert(r2 == 50.0, "rect rt");
+}
+
+fn main() { test(); }
+--- run 0
+=== p160_nested_field_vec_element_as_ref_param
+struct Inner { val: integer }
+struct Outer { items: vector<Inner> }
+fn set_val(inner: Inner, v: integer) { inner.val = v; }
+fn test() {
+    o = Outer { items: [Inner { val: 0 }, Inner { val: 0 }] };
+    set_val(o.items[1], 99);
+    assert(o.items[1].val == 99, "got {o.items[1].val}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p160_vec_element_as_ref_param
+struct S { x: integer }
+fn modify(s: S, val: integer) { s.x = val; }
+fn test() {
+    items: vector<S> = [S { x: 0 }, S { x: 10 }];
+    modify(items[1], 42);
+    assert(items[1].x == 42, "got {items[1].x}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p161_for_over_ref_vector
+struct Item { val: integer }
+fn add_item(items: &vector<Item>, v: integer) {
+    items += [Item { val: v }];
+}
+fn test() {
+    v: vector<Item> = [];
+    add_item(v, 42);
+    assert(len(v) == 1, "len {len(v)}");
+    assert(v[0].val == 42, "val {v[0].val}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p162_return_match_struct_enum_native
+enum GShape {
+    GCircle { radius: float },
+    GRect { width: float, height: float }
+}
+fn garea(s: GShape) -> float {
+    match s {
+        GCircle { radius } if radius > 0.0 => 3.14 * radius * radius,
+        GCircle { radius } => 0.0,
+        GRect { width, height } => width * height
+    }
+}
+fn test() {
+    assert(garea(GCircle { radius: 2.0 }) > 12.0, "circle area");
+    assert(garea(GCircle { radius: -1.0 }) == 0.0, "negative radius");
+    assert(garea(GRect { width: 3.0, height: 4.0 }) == 12.0, "rect area");
+}
+
+fn main() { test(); }
+--- run 0
+=== p164_trailing_comma_enum_variant_list
+enum P164Kind {
+    P164Alpha { x: integer },
+    P164Beta { y: integer },
+}
+fn test() {
+    a = P164Alpha { x: 1 };
+    assert(a is P164Alpha, "alpha");
+    b = P164Beta { y: 2 };
+    assert(b is P164Beta, "beta");
+}
+
+fn main() { test(); }
+--- run 0
+=== p164_trailing_comma_plain_enum
+enum P164Dir {
+    P164North,
+    P164East,
+    P164South,
+    P164West,
+}
+fn test() {
+    d = P164Dir.P164North;
+    assert(d is P164North, "north");
+}
+
+fn main() { test(); }
+--- run 0
+=== p165_enum_annotation_with_variant_rhs
+enum P165Kind {
+    P165Alpha { x: integer },
+    P165Beta { y: integer }
+}
+fn take_kind(k: P165Kind) -> boolean { k is P165Alpha }
+fn test() {
+    // Annotated LHS with variant RHS (the P165 shape).
+    k1: P165Kind = P165Alpha { x: 1 };
+    assert(take_kind(k1), "annotated alpha");
+    // Annotated LHS with the OTHER variant — also accepted.
+    k2: P165Kind = P165Beta { y: 2 };
+    assert(!take_kind(k2), "annotated beta");
+}
+
+fn main() { test(); }
+--- run 0
+=== p167_trailing_comma_function_call_multiline
+fn p167_mix(r: integer, g: integer, b: integer) -> integer {
+    (r * 65536) + (g * 256) + b
+}
+fn test() {
+    c = p167_mix(
+        10,
+        20,
+        30,
+    );
+    assert(c == 10 * 65536 + 20 * 256 + 30, "multiline trailing comma");
+}
+
+fn main() { test(); }
+--- run 0
+=== p167_trailing_comma_function_call_positional
+fn p167_add3(a: integer, b: integer, c: integer) -> integer { a + b + c }
+fn test() {
+    r = p167_add3(1, 2, 3,);
+    assert(r == 6, "trailing comma positional");
+}
+
+fn main() { test(); }
+--- run 0
+=== p170_placeholder_conditional_then_reassign
+struct P170CBag { val: integer }
+fn p170c_bump(b: P170CBag) { b.val = b.val + 1; }
+fn test() {
+    p170c_v: vector<P170CBag> = [P170CBag { val: 5 }];
+    p170c_x = P170CBag { val: 0 };
+    p170c_x = p170c_v[0];
+    p170c_bump(p170c_x);
+    // `@FR-B-Copy`: the reassign took the element's value (5, not the placeholder's 0).
+    assert(p170c_x.val == 6 && p170c_v[0].val == 5, "bumped the element's copy");
+}
+
+fn main() { test(); }
+--- run 0
+Warning[dead-assignment]: Dead assignment — 'p170c_x' is overwritten before being read at p170_placeholder_conditional_then_reassign.loft:5:35
+=== p170_struct_placeholder_then_vec_elem_reassign
+struct P170Bag { items: vector<integer> }
+fn p170_mutate_bag(b: P170Bag, v: integer) { b.items += [v]; }
+fn test() {
+    p170_bs: vector<P170Bag> = [];
+    p170_x = P170Bag {};
+    p170_bs += [P170Bag {}];
+    p170_x = p170_bs[len(p170_bs) - 1] ?? P170Bag {};
+    p170_mutate_bag(p170_x, 1);
+    // `@FR-B-Copy`: the reassign took the element's value, so the call writes that copy.
+    assert(len(p170_x.items) == 1 && len(p170_bs[0].items) == 0, "the reassign bound the element's copy");
+}
+
+fn main() { test(); }
+--- run 0
+Warning[dead-assignment]: Dead assignment — 'p170_x' is overwritten before being read at p170_struct_placeholder_then_vec_elem_reassign.loft:5:25
+=== p175_vector_of_text_constant_populates
+pub P175_INTS: vector<integer> = [10, 20, 30];
+pub P175_TEXTS: vector<text> = ["aa", "bb", "cc"];
+fn test() {
+    assert(len(P175_INTS) == 3, "int vec len");
+    assert(P175_INTS[0] == 10, "int vec [0]");
+    assert(len(P175_TEXTS) == 3, "text vec len = {len(P175_TEXTS)}");
+    assert(P175_TEXTS[0] == "aa", "text vec [0]");
+    assert(P175_TEXTS[2] == "cc", "text vec [2]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p176_recursive_self_call_terminates
+struct P176Rec { val: integer }
+fn p176_bump(n: P176Rec, depth: integer) {
+    n.val = n.val + 1;
+    if depth > 0 { p176_bump(n, depth - 1); }
+}
+fn test() {
+    n = P176Rec { val: 0 };
+    p176_bump(n, 3);
+    assert(n.val == 4, "expected 4 got {n.val}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p176_ref_param_method_style_mutation
+struct P176Box { items: vector<integer> }
+fn p176_add(self: P176Box, x: integer) { self.items += [x]; }
+fn p176_caller(b: P176Box) { p176_add(b, 1); }
+fn test() {
+    bx = P176Box { items: [] };
+    p176_caller(bx);
+    assert(len(bx.items) == 1, "expected 1 got {len(bx.items)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p176_transitive_forwarding_three_levels
+struct P176Tx { val: integer }
+fn p176_inner(self: P176Tx)   { self.val = self.val + 1; }
+fn p176_mid(self: P176Tx)     { p176_inner(self); }
+fn p176_outer(b: P176Tx)     { p176_mid(b); }
+fn test() {
+    b = P176Tx { val: 0 };
+    p176_outer(b);
+    assert(b.val == 1, "expected 1 got {b.val}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p178_is_capture_slot_alias
+enum P178Ui { P178UhToolButton { tb_id: integer } }
+struct P178Tools { ft_cur: integer }
+fn p178_hit() -> P178Ui { P178UhToolButton { tb_id: 2 } }
+fn p178_router(dummy: integer, tools: P178Tools) -> P178Ui {
+    _ = dummy;
+    rc = p178_hit();
+    if rc is P178UhToolButton { tb_id } {
+        tools.ft_cur = tb_id;
+    }
+    rc
+}
+fn test() {
+    ft = P178Tools { ft_cur: 0 };
+    _ = p178_router(99, ft);
+    assert(ft.ft_cur == 2, "captured was {ft.ft_cur} (expected 2)");
+}
+
+fn main() { test(); }
+--- run 0
+=== p179_ref_field_arg_corrupts_sibling
+struct P179Inner { pin_n: integer }
+struct P179Outer { po_x: P179Inner, po_q: integer }
+fn p179_int_ref(n: integer, r: P179Inner) { r.pin_n = n; }
+fn test() {
+    o = P179Outer { po_x: P179Inner { pin_n: 0 }, po_q: 0 };
+    p179_int_ref(42, o.po_x);
+    assert(o.po_x.pin_n == 42, "int+&field: expected 42, got {o.po_x.pin_n}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p180_int_widens_to_long_field
+struct P180Long { n: integer }
+fn test() {
+    p = P180Long { n: 0 };
+    p.n = 42;
+    assert(p.n == 42, "expected 42 got {p.n}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p180_single_literal_into_float_field
+struct P180Box { a: float, b: integer }
+fn test() {
+    p = P180Box { a: 1.0, b: 42 };
+    p.a = 1.2f;
+    // f32 1.2 widened to f64 is not exactly 1.2; allow a tolerance
+    // that covers the unavoidable precision loss.
+    assert(p.a > 1.19 && p.a < 1.21, "expected ~1.2 got {p.a}");
+    assert(p.b == 42, "b untouched, got {p.b}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p181_inline_field_access_format_string
+struct P181Inner { n: integer }
+struct P181Container { items: vector<P181Inner> }
+struct P181Holder { c: P181Container, sentinel: integer }
+fn p181_first_inner(c: P181Container) -> P181Inner {
+    c.items[0]
+}
+fn test() {
+    h = P181Holder {
+        c: P181Container { items: [P181Inner { n: 1 }] },
+        sentinel: 42,
+    };
+    assert(p181_first_inner(h.c).n == 1,
+           "inline; got {p181_first_inner(h.c).n}");
+    assert(h.sentinel == 42, "sentinel preserved; got {h.sentinel}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p184_hash_sorted_narrow_key_field
+struct P184Row { rid: u32, name: text }
+struct P184HashDb { rows: hash<P184Row[rid]> }
+struct P184SortedDb { rows: sorted<P184Row[rid]> }
+fn test() {
+    h = P184HashDb { rows: [] };
+    h.rows += [P184Row { rid: 42, name: "forty-two" }];
+    h.rows += [P184Row { rid: 7, name: "seven" }];
+    assert(h.rows[42].name == "forty-two", "hash[42]");
+    assert(h.rows[7].name == "seven", "hash[7]");
+    s = P184SortedDb { rows: [] };
+    s.rows += [P184Row { rid: 3, name: "three" }];
+    s.rows += [P184Row { rid: 1, name: "one" }];
+    s.rows += [P184Row { rid: 2, name: "two" }];
+    assert(s.rows[1].name == "one", "sorted[1]");
+    assert(s.rows[2].name == "two", "sorted[2]");
+    assert(s.rows[3].name == "three", "sorted[3]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p184_vector_i32_local_narrow_read
+fn test() {
+    result: vector<i32> = [];
+    result += [1 as i32, 2 as i32, 3 as i32];
+    assert(result[0] == 1, "r[0] expected 1, got {result[0]}");
+    assert(result[1] == 2, "r[1] expected 2, got {result[1]}");
+    assert(result[2] == 3, "r[2] expected 3, got {result[2]}");
+    assert(len(result) == 3, "len");
+}
+
+fn main() { test(); }
+--- run 0
+=== p184_vector_i32_narrow_read
+struct P184Box { v: vector<i32> }
+fn test() {
+    b = P184Box { v: [] };
+    b.v += [1 as i32, 2 as i32, 3 as i32];
+    assert(b.v[0] == 1, "v[0] expected 1, got {b.v[0]}");
+    assert(b.v[1] == 2, "v[1] expected 2, got {b.v[1]}");
+    assert(b.v[2] == 3, "v[2] expected 3, got {b.v[2]}");
+    assert(len(b.v) == 3, "len expected 3, got {len(b.v)}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p184_vector_i32_return_narrow_read
+fn make_i32_vec() -> vector<i32> {
+    result: vector<i32> = [];
+    result += [10 as i32, 20 as i32, 30 as i32];
+    result
+}
+fn test() {
+    v = make_i32_vec();
+    assert(v[0] == 10, "v[0]");
+    assert(v[1] == 20, "v[1]");
+    assert(v[2] == 30, "v[2]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p184_vector_integer_wide_control
+struct P184WideBox { v: vector<integer> }
+fn test() {
+    b = P184WideBox { v: [] };
+    b.v += [1, 2, 3];
+    assert(b.v[0] == 1, "v[0] expected 1, got {b.v[0]}");
+    assert(b.v[1] == 2, "v[1] expected 2, got {b.v[1]}");
+    assert(b.v[2] == 3, "v[2] expected 3, got {b.v[2]}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p184_vector_u16_round_trip
+struct P184U16Box { v: vector<u16> }
+fn test() {
+    b = P184U16Box { v: [] };
+    b.v += [1 as u16, 2 as u16, 300 as u16, 65000 as u16];
+    assert(b.v[0] == 1, "v[0]");
+    assert(b.v[1] == 2, "v[1]");
+    assert(b.v[2] == 300, "v[2]");
+    assert(b.v[3] == 65000, "v[3]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p184_vector_u8_narrow_read
+struct P184U8Box { v: vector<u8> }
+fn test() {
+    b = P184U8Box { v: [] };
+    b.v += [1 as u8, 2 as u8, 255 as u8];
+    assert(b.v[0] == 1, "v[0]");
+    assert(b.v[1] == 2, "v[1]");
+    assert(b.v[2] == 255, "v[2]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p186_struct_typed_block_expressions
+struct P04Sb { sb_a: integer, sb_b: integer }
+fn p04_mkbox(n: integer) -> P04Sb { P04Sb { sb_a: n, sb_b: n * 2 } }
+fn test() {
+    b1 = { P04Sb { sb_a: 3, sb_b: 4 } };
+    assert(b1.sb_a == 3 and b1.sb_b == 4, "b1");
+    b2 = { n = 5; P04Sb { sb_a: n, sb_b: n + 1 } };
+    assert(b2.sb_a == 5 and b2.sb_b == 6, "b2");
+    b3 = { p04_mkbox(7) };
+    assert(b3.sb_a == 7 and b3.sb_b == 14, "b3");
+    cond = true;
+    b4 = if cond { P04Sb { sb_a: 1, sb_b: 2 } } else { P04Sb { sb_a: 0, sb_b: 0 } };
+    assert(b4.sb_a == 1 and b4.sb_b == 2, "b4");
+}
+
+fn main() { test(); }
+--- run 0
+=== p187_struct_scalar_field_corrupted_after_sibling_vector_alloc
+struct P187Canvas {
+    width: integer,
+    height: integer,
+    data: vector<integer>
+}
+fn p187_canvas() -> P187Canvas {
+    result = P187Canvas { width: 128, height: 160 };
+    result.data = [for _ in 0..10 { 0 }];
+    result
+}
+fn touch(self: P187Canvas) {
+    self.data[0] = 42;
+}
+fn p187_build() -> P187Canvas {
+    at = p187_canvas();
+    at.touch();
+    at
+}
+fn p187_alloc_local_vec() -> integer {
+    a = [0.0f, 0.0f];
+    a.len()
+}
+fn test() {
+    atlas = p187_build();
+    _unused = p187_alloc_local_vec();
+    assert(atlas.width == 128, "width={atlas.width}, expected 128");
+    assert(atlas.height == 160, "height={atlas.height}, expected 160");
+    assert(atlas.data.len() == 10, "data.len={atlas.data.len()}, expected 10");
+}
+
+fn main() { test(); }
+--- run 0
+=== p277_local_hash_pluseq_multi_literal
+struct Row { id: integer, name: text }
+fn test() {
+    h: hash<Row[id]> = [];
+    h += [Row{id: 1, name: "one"},
+          Row{id: 7, name: "seven"},
+          Row{id: 42, name: "forty-two"}];
+    assert(len(h) == 3, "three entries");
+    assert(h[1].name  == "one",       "h[1]");
+    assert(h[7].name  == "seven",     "h[7]");
+    assert(h[42].name == "forty-two", "h[42]");
+}
+
+fn main() { test(); }
+--- run 0
+=== p277_local_index_pluseq_multi_literal
+struct Score { player: text, value: integer }
+fn test() {
+    ix: index<Score[player]> = [];
+    ix += [Score{player: "a", value: 10},
+           Score{player: "b", value: 20},
+           Score{player: "c", value: 30}];
+    assert(len(ix) == 3, "three entries");
+}
+
+fn main() { test(); }
+--- run 0
+=== p277_local_sorted_mixed_scalar_and_literal
+struct TagSlot { name: text, count: integer }
+fn test() {
+    s: sorted<TagSlot[name]> = [];
+    // Scalar `+= elem` (P188 path) — must still work.
+    s += TagSlot{name: "alpha", count: 1};
+    // Literal `+= [...]` (P277 path).
+    s += [TagSlot{name: "beta", count: 2}, TagSlot{name: "gamma", count: 3}];
+    // Another scalar — paths interleave.
+    s += TagSlot{name: "delta", count: 4};
+    assert(len(s) == 4, "four entries from interleaved scalar + literal");
+    assert(s["alpha"].count == 1, "alpha");
+    assert(s["beta"].count  == 2, "beta");
+    assert(s["gamma"].count == 3, "gamma");
+    assert(s["delta"].count == 4, "delta");
+}
+
+fn main() { test(); }
+--- run 0
+=== p277_local_sorted_pluseq_empty_literal
+struct TagSlot { name: text, count: integer }
+fn test() {
+    s: sorted<TagSlot[name]> = [];
+    s += [TagSlot{name: "a", count: 1}];
+    s += [];
+    s += [TagSlot{name: "b", count: 2}];
+    assert(len(s) == 2, "empty append is no-op");
+}
+
+fn main() { test(); }
+--- run 0
+=== p277_local_sorted_pluseq_multi_literal
+struct TagSlot { name: text, count: integer }
+fn test() {
+    s: sorted<TagSlot[name]> = [];
+    s += [TagSlot{name: "zeta", count: 1},
+          TagSlot{name: "alpha", count: 5},
+          TagSlot{name: "mike", count: 3}];
+    assert(len(s) == 3, "three elements");
+    // sorted by name ascending — iterate and collect in order.
+    out: vector<text> = [];
+    for t in s { out += [t.name]; }
+    assert(out[0] == "alpha", "first = alpha");
+    assert(out[1] == "mike",  "middle = mike");
+    assert(out[2] == "zeta",  "last = zeta");
+}
+
+fn main() { test(); }
+--- run 0
+=== p277_local_sorted_pluseq_single_literal
+struct TagSlot { name: text, count: integer }
+fn test() {
+    s: sorted<TagSlot[name]> = [];
+    s += [TagSlot{name: "alpha", count: 1}];
+    assert(len(s) == 1, "len == 1");
+    assert(s["alpha"].count == 1, "alpha lookup");
+}
+
+fn main() { test(); }
+--- run 0
+=== p279_forward_fn_via_intermediate_local
+struct R { name: text }
+fn test() {
+    out: vector<R> = [];
+    line = "x#tag";
+    nl = line.len();
+    name = "";
+    lh = 0;
+    while lh < nl {
+        if line.byte_at(lh) == 35 {
+            name = line[lh + 1..nl];
+            break;
+        }
+        lh = lh + 1;
+    }
+    a_esc = json_escape(name);
+    out += [R{name: a_esc}];
+    assert(len(out) == 1, "loop + if-reassign + forward-fn + struct works");
+    assert(out[0].name == "tag", "correct slice + forward-fn");
+}
+fn json_escape(s: text) -> text { s }
+
+fn main() { test(); }
+--- run 0
+Warning[text-slice-char-bound]: a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text at p279_forward_fn_via_intermediate_local.loft:10:36|33
+=== p279_forward_text_fn_into_struct_field
+struct R { name: text }
+fn test() {
+    out: vector<R> = [];
+    s = forward_fn("hello");
+    out += [R{name: s}];
+    assert(len(out) == 1, "struct constructed");
+    assert(out[0].name == "hello", "forward-fn text reached struct field");
+}
+fn forward_fn(s: text) -> text { s }
+
+fn main() { test(); }
+--- run 0
+=== p281_forward_fn_in_println_format
+fn test() {
+    out = "len={shorten(\"hello world\").len()}";
+    assert(out == "len=5", "format interp with forward fn + .len() works");
+}
+fn shorten(s: text) -> text {
+    sp = s.find(" ");
+    if sp == null { s } else { s[0..sp] }
+}
+
+fn main() { test(); }
+--- run 0
+=== p281_forward_fn_slice_on_text_return
+fn test() {
+    s = forward("hello world");
+    sp = s.find(" ");
+    if sp != null {
+        first = s[0..sp];
+        assert(first == "hello", "slice on forward-text-fn result works");
+    }
+}
+fn forward(s: text) -> text {
+    s
+}
+
+fn main() { test(); }
+--- run 0
+=== p281_forward_text_returning_fn_method_chain
+fn test() {
+    s = helper("foo.loft");
+    assert(s.len() == 3, "forward text fn + .len() on receiver works");
+}
+fn helper(s: text) -> text {
+    i = s.find(".");
+    if i == null { s } else { s[0..i] }
+}
+
+fn main() { test(); }
+--- run 0
+=== p281_forward_text_returning_fn_method_with_args
+fn test() {
+    s = upper("abc");
+    n = s.find("BC");
+    assert(n == 1, "forward fn + .find(arg) returns position 1");
+}
+fn upper(s: text) -> text {
+    out = "";
+    for c in s { out = out + (c as integer - 32) as character; }
+    out
+}
+
+fn main() { test(); }
+--- run 0
+=== p281_mutual_forward_text_fns
+fn test() {
+    s = first("hello");
+    assert(s.len() == 5, "first + second + len chain works");
+}
+fn first(s: text) -> text {
+    second(s)
+}
+fn second(s: text) -> text {
+    s
+}
+
+fn main() { test(); }
+--- run 0
+=== p284_vector_float_iteration_terminates
+fn test() {
+    v: vector<float> = [1.0, 2.0, 3.0];
+    sum = 0.0;
+    count = 0;
+    for f in v {
+        sum = sum + f;
+        count = count + 1;
+        if count > 100 { return; }
+    }
+    assert(count == 3, "loop terminates after 3 elements");
+    assert(sum > 5.9 && sum < 6.1, "sum approximately 6.0");
+    sv: vector<single> = [1.0f, 2.0f, 3.0f];
+    sc = 0;
+    for _ in sv {
+        sc = sc + 1;
+        if sc > 100 { return; }
+    }
+    assert(sc == 3, "single iteration terminates after 3 elements");
+}
+
+fn main() { test(); }
+--- run 0
+=== p285_genuine_redundant_check_still_warns
+struct P285G { level: u8 }
+fn test() {
+    g = P285G{level: 3};
+    if g.level == null { assert(false, "unreachable"); }
+}
+
+fn main() { test(); }
+--- run 0
+Warning[redundant-null-check]: Redundant null check — 'level' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read) at p285_genuine_redundant_check_still_warns.loft:4:25|16
+=== p285_hash_lookup_null_no_spurious_warning
+struct P285Ent { name: text, v: integer }
+struct P285Box { items: hash<P285Ent[name]> }
+fn test() {
+    b = P285Box{items: []};
+    b.items += [P285Ent{name: "x", v: 9}];
+    key = P285Ent{name: "x", v: 0};
+    miss = P285Ent{name: "y", v: 0};
+    found = 0;
+    if b.items[key.name] == null { found = -1; } else { found = b.items[key.name].v; }
+    if b.items[miss.name] != null { found = found + 100; }
+    assert(found == 9, "present + absent membership tests resolve correctly");
+}
+
+fn main() { test(); }
+--- run 0
+=== p292_vector_reassign_from_loop_local
+fn test() {
+    v: vector<integer> = [];
+    v += [10];
+    for i in 0..3 {
+        new_v: vector<integer> = [];
+        for j in 0..len(v) { new_v += [v[j]]; }
+        new_v += [i];
+        v = new_v;
+    }
+    assert(len(v) == 4, "v has 4 elements after 3 iters of (copy + append)");
+    assert(v[0] == 10, "v[0] = 10 (initial)");
+    assert(v[1] == 0,  "v[1] = 0 (iter 0)");
+    assert(v[2] == 1,  "v[2] = 1 (iter 1)");
+    assert(v[3] == 2,  "v[3] = 2 (iter 2)");
+}
+
+fn main() { test(); }
+--- run 0
+=== p293_narrow_key_hash_lookup
+struct P293Row { rid: i32, name: text }
+struct P293Db { rows: hash<P293Row[rid]> }
+fn test() {
+    h = P293Db { rows: [] };
+    h.rows += [P293Row { rid: 42, name: "forty-two" }];
+    h.rows += [P293Row { rid: 7, name: "seven" }];
+    h.rows += [P293Row { rid: 100, name: "hundred" }];
+    found42 = h.rows[42];
+    found7  = h.rows[7];
+    foundX  = h.rows[100];
+    miss    = h.rows[999];
+    assert(found42 != null, "42 present");
+    assert(found7  != null, "7 present");
+    assert(foundX  != null, "100 present");
+    assert(miss    == null, "999 absent");
+    assert(found42.name == "forty-two", "hash[42] value");
+    assert(found7.name  == "seven",     "hash[7] value");
+    assert(foundX.name  == "hundred",   "hash[100] value");
+}
+
+fn main() { test(); }
+--- run 0
+=== p295_hash_index_reassign
+struct H { k: text, v: integer }
+struct I { n: integer }
+fn test() {
+    h: hash<H[k]> = [];
+    h += [H{k: "a", v: 1}];
+    nh: hash<H[k]> = [];
+    nh += [H{k: "a", v: 1}];
+    nh += [H{k: "b", v: 2}];
+    h = nh;
+    assert(len(h) == 2, "hash reassign len");
+    assert(h["b"].v == 2, "hash reassign lookup");
+
+    ix: index<I[n]> = [];
+    ix += [I{n: 5}];
+    nx: index<I[n]> = [];
+    nx += [I{n: 3}];
+    nx += [I{n: 7}];
+    ix = nx;
+    assert(len(ix) == 2, "index reassign len");
+}
+
+fn main() { test(); }
+--- run 0
+=== p295_sorted_reassign_from_loop_local
+struct Item { k: integer }
+fn test() {
+    s: sorted<Item[k]> = [];
+    s += [Item{k: 100}];
+    for i in 1..5 {
+        ns: sorted<Item[k]> = [];
+        for it in s { ns += [Item{k: it.k}]; }
+        ns += [Item{k: i}];
+        s = ns;
+    }
+    out = "";
+    for it in s { out += "{it.k} "; }
+    assert(out == "1 2 3 4 100 ", "sorted rebuild: {out}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p300_hash_return_assign_typed
+struct R { ck: integer, v: integer }
+fn mk() -> hash<R[ck]> { h: hash<R[ck]> = []; h += [R{ck: 5, v: 9}]; h }
+fn test() {
+    x: hash<R[ck]> = mk();
+    assert(len(x) == 1, "len 1");
+    assert(x[5].v == 9, "key 5 -> 9");
+}
+
+fn main() { test(); }
+--- run 0
+=== p300_hash_return_assign_untyped
+struct R { ck: integer, v: integer }
+fn mk() -> hash<R[ck]> { h: hash<R[ck]> = []; h += [R{ck: 5, v: 9}]; h }
+fn test() {
+    x = mk();
+    assert(len(x) == 1, "len 1");
+    assert(x[5].v == 9, "key 5 -> 9");
+}
+
+fn main() { test(); }
+--- run 0
+=== p300_index_return_assign
+struct IRec { n: integer }
+fn build() -> index<IRec[n]> { ix: index<IRec[n]> = []; ix += [IRec{n: 7}]; ix += [IRec{n: 3}]; ix }
+fn test() {
+    x = build();
+    assert(len(x) == 2, "len 2");
+}
+
+fn main() { test(); }
+--- run 0
+=== p300_sorted_return_assign
+struct Item { k: integer }
+fn build() -> sorted<Item[k]> { s: sorted<Item[k]> = []; s += [Item{k: 3}]; s += [Item{k: 1}]; s += [Item{k: 2}]; s }
+fn test() {
+    x = build();
+    assert(len(x) == 3, "len 3");
+    out = "";
+    for it in x { out += "{it.k} "; }
+    assert(out == "1 2 3 ", "ordered: {out}");
+}
+
+fn main() { test(); }
+--- run 0
+=== p300_var_rhs_alias_first
+struct R { ck: integer, v: integer }
+fn build() -> hash<R[ck]> { h: hash<R[ck]> = []; h += [R{ck: 1, v: 10}]; h += [R{ck: 2, v: 20}]; h }
+fn test() {
+    ns: hash<R[ck]> = build();
+    x = ns;
+    assert(len(x) == 2, "x len 2");
+    assert(len(ns) == 2, "ns still readable");
+    assert(x[1].v == 10 && ns[2].v == 20, "both independent");
+}
+
+fn main() { test(); }
+--- run 0

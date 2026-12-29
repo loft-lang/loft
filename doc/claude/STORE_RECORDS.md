@@ -312,6 +312,8 @@ The copy of a tuple a destructure or a tuple pattern reads (`(a, c) = t`) names,
 that borrows from `t`, the store `t`'s member names, so a read of `a` after `t.0` was replaced is
 reported too (`LOFT_RECORDS_NO_TUPLE_VIEW=1` leaves those members unfollowed; cell
 `B-Copy/3090-…` with `LOFT_NO_TUPLE_NAME_PLACE=1`).
+A tuple held out of a tuple (`_tuphold_1 = s.0`) names the stores `s.0` names, joined, and so does
+each heap member read off it.
 The append that builds through a tuple member (`t.1 += [x]`) holds the member in an accumulator
 and writes it back only where the member was absent; that put fills, so it ends no view and the
 accumulator is not copied (`LOFT_NO_ABSENT_FILL=1` reads it as a reassignment, and the append is
