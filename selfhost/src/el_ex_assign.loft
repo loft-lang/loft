@@ -609,7 +609,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               cast = el_convert::dn4_cast(e, vars, tk.taken!, ir::TyInteger { spec: wide_spec() }, to);
               l = l[..fit_at] + [el_ir::v_set(vars.fit_var, cast), tk.node] + l[fit_at + 1..];
             }
-          } else if len(fit_bounds) == 3 {
+          } else if len(fit_bounds) == 3 && env_variable("LOFT_NO_NARROW_FALLBACK") == null {
             el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", fit_stmt_at, "a step past `{fit_bounds[0]!}..{fit_bounds[1]!}` takes this type's default, `{fit_bounds[2]!}` — nothing here says which values the step may produce");
           }
           vars.fit_read = [];
@@ -673,10 +673,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               fit_next = s#index + 1;
               fit_stmt_at = el::past_node(e, se ?? 0);
               fit_bounds = cfb;
-            } else if len(cfb) == 3 {
+            } else if len(cfb) == 3 && env_variable("LOFT_NO_NARROW_FALLBACK") == null {
               el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", el::past_node(e, se ?? 0), "a step past `{cfb[0]!}..{cfb[1]!}` takes this type's default, `{cfb[2]!}` — nothing here says which values the step may produce");
             }
-          } else if len(cfb) == 3 {
+          } else if len(cfb) == 3 && env_variable("LOFT_NO_NARROW_FALLBACK") == null {
             el::diag_past(e, diagnostics::DG_ADVICE, "narrow-fallback", el::past_node(e, se ?? 0), "a step past `{cfb[0]!}..{cfb[1]!}` takes this type's default, `{cfb[2]!}` — nothing here says which values the step may produce");
           }
         }
@@ -1379,6 +1379,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SChar { c } => ex(el::cl(e, "OpConvCharacterFromInt", [ir::NdInt { n: c }]), ir::TyCharacter),
     SBool { b } => ex(ir::NdBoolean { b: b }, ir::TyBoolean),
     SNull => ex(ir::NdNull, ir::TyNull),
+    SName { name } if name == el::RECORD_PARAM && e.dollar_record >= 0 => el_ex_name::record_name(e, vars),
     SName { name, member, via, made } => tuple_field_copy(e, vars, n, n == vars.tuple_raw, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into, copy_into: if n == vars.copy_into { vars.assign_target } else { -1 }, via: via, made: made)),
     // `@FR-E-Asgn`: an assignment answers
     // no value, so a second assignment operator is refused at it; the assignment is still read.
@@ -1683,7 +1684,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if e.dollar_record >= 0 {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.dollar_record, dep: [] });
       }
-      if e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) {
+      if e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE || el::def(e, e.context).def_type == el::DT_ENUM_VALUE) {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.context, dep: [] });
       }
       el::refuse(e, "an expression form: {syn_kind(e, n)}");

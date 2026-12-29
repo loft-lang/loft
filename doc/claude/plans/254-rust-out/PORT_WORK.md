@@ -32,8 +32,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 2 | Programs the port refuses or takes and the Rust does not: `G-Mono/3216-…` and `N-List/3357-…` ("a text expected, a Ref found"); `selfhost/tests/type_names_test.loft` ("a tuple with a member of this type: TyReference"); `G-Default/an-interface-method-carries-a-default-body`; `ts[i] ?? return` over a tuple (refused in `el_ex_binary.loft`, `coalesce_jump`: no arm takes a tuple); a list of tuples that hold a record; a list in a template bound to a variant; `l[0] += [mk()]`; a `return` in a short lambda, which the port accepts; functions written free, one for each variant, that answer a struct enum or an optional record (loft#3434, `null_ret` in `el_dispatch.loft`) | both halves answer the same, with a cell for each form that has none |
-| 3 | Part 8, rows 33 and 34: the switches the port does not read | a test for each switch |
+| 2 | The emitted C of the ten programs of the last row: `emit_compare.py` finds 80 of their 613 shared functions different, and `type_names_test.loft` is not compared yet (it needs its `--lib` flags).  Sort the differences by cause and cure each cause once, the largest first | `emit_compare.py` answers `same` for all ten, or a cause that is another row here is named |
 | 4 | Part 8, rows 31 and 32: a store that shrank is written together, and the notice of a newer release | a test for each |
 | 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |

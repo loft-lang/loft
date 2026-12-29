@@ -55,13 +55,13 @@ pub(crate) struct FieldSinks {
     /// loft#926 — collection fields this literal gives RECORDS to, as opposed to the
     /// `field: []` that every construction of a linked group writes.  Only a member
     /// actually handed records can surprise the author about which set they landed in,
-    /// so this, not `found_fields`, is what the advice counts.
+    /// so this, not `found_fields`, is what the advice counts — and what a member's fill
+    /// asks for the records already in its group.
     filled_collections: HashSet<String>,
     /// loft#1266 — the VECTOR members this literal filled in bulk, each owing its linked
     /// group's other members an `OpIndexGroup`.  Deferred to the end of `parse_object`
-    /// rather than emitted at the field, because the answer depends on which OTHER members
-    /// the literal fills — and a member later in the same literal is not known yet when an
-    /// earlier one is handled.
+    /// rather than emitted at the field: a member later in the same literal may file records
+    /// of its own, and the walk is to find those too.
     group_fills: Vec<Value>,
     /// loft#1574 — a collection member of a literal rebuilt into a whole local reads that local,
     /// or runs code that must precede the release the rebuild makes: the literal is parsed
@@ -1015,6 +1015,25 @@ impl Parser {
         // each instance (`Parser::TV_FIELD`, bound by `bind_instance_code`).
         // Inside the function a `$`-reading default was lowered into, `$` is that function's
         // first parameter (`dollar_record`), which IS `Var(0)` there too.
+        // A lambda in that function captures the parameter, as it does any other.
+        let in_lambda = name == "$" && self.in_lambda_body();
+        if in_lambda && self.init_field_tracking {
+            self.init_reads_record = true;
+            // (Read in place, a lambda has no record to take a field's type from.)
+            self.default_reads_later = true;
+        }
+        if in_lambda && let Some(record) = self.dollar_record {
+            let tp = self.parse_var_inner(code, Self::RECORD_PARAM, parent_tp, name_pos);
+            if self.init_field_tracking {
+                self.init_dollar_uses += 1;
+                self.init_captured_record = Some(code.clone());
+            }
+            // (Taken as its enum, a generic enum's variant is still the variant `$` names.)
+            return match tp.base() {
+                Type::Enum(_, true, deps) => Type::Reference(record, deps.clone()),
+                _ => tp,
+            };
+        }
         if name == "$"
             && let Some(record) = self.dollar_record
         {
@@ -7587,7 +7606,9 @@ impl Parser {
             self.check_visibility("literal-field", td_nr, nr);
         }
         if nr == usize::MAX {
-            if let Some(s) = self.suggest_field_name(td_nr, &field) {
+            if self.default_awaits_field_of(td_nr) {
+                self.default_reads_later = true;
+            } else if let Some(s) = self.suggest_field_name(td_nr, &field) {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -7634,11 +7655,9 @@ impl Parser {
             // loft#926 — is this collection field being given records, or is it the
             // `field: []` that constructing a linked group writes for every member?  An
             // empty literal is exactly two tokens, so the question is answered by looking
-            // at them and putting the cursor straight back.  Scoped to a collection field
-            // with the advice enabled, so no other parse meets the lookahead.
-            if crate::keys::linked_group_lint_enabled()
-                && Self::collection_element(&td_base).is_some()
-            {
+            // at them and putting the cursor straight back.  Scoped to a collection field,
+            // so no other parse meets the lookahead.
+            if Self::collection_element(&td_base).is_some() {
                 let before = self.lexer.link();
                 let empty = self.lexer.has_token("[") && self.lexer.has_token("]");
                 self.lexer.revert(before);
@@ -8092,6 +8111,7 @@ impl Parser {
                     sinks.hoists.push(v_set(own, view));
                 }
             }
+            let shared = self.group_given(td_nr, &field, &sinks.filled_collections);
             // `@FR-L-CapOwn` — a literal written into a place the program reads (`s.h = H { f: … }`)
             // replaces the closures that place held, as `s.h.f = …` does.
             let displaces = std::mem::replace(&mut self.fn_field_displaces, sinks.projection_place);
@@ -8102,7 +8122,7 @@ impl Parser {
                 &field,
                 &mut value,
                 &exp_tp,
-                Some(&value_at),
+                (Some(&value_at), shared),
             );
             self.fn_field_displaces = displaces;
             if let Some(bulk) = bulk {
@@ -8610,36 +8630,59 @@ impl Parser {
         inst
     }
 
+    /// Field `a` of `d` where it was declared: an instance's is its template's, by name — a
+    /// template also holds its methods, and one may stand between two fields.
+    fn declared_field(&self, d: u32, a: usize) -> (u32, usize) {
+        let def = self.data.def(d);
+        // A variant of a generic enum's instance: the variant of that name in the template.
+        let template = if def.def_type() == DefType::EnumValue && def.parent != u32::MAX {
+            self.data
+                .variant_of(self.data.def(def.parent).instance_of, def.name())
+        } else {
+            def.instance_of
+        };
+        if template == u32::MAX {
+            return (d, a);
+        }
+        match self
+            .data
+            .attr(template, &self.data.def(d).attributes()[a].name)
+        {
+            usize::MAX => (d, a),
+            at => (template, at),
+        }
+    }
+
+    /// The `assert(…)` on field `a` of `d`, bound to `d`.  An instance runs its TEMPLATE's:
+    /// the copy `instance_def` took can predate the template's pass-2 parse, which is when a
+    /// field check is stored.
+    pub(crate) fn field_check(&mut self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        let code = self.data.def(owner).attributes()[a].check.clone();
+        self.bind_instance_code(code, d)
+    }
+
+    /// The stored default of field `a` of `d`, bound to `d`: an instance reads its TEMPLATE's, as
+    /// [`Parser::field_check`] does, since what it calls may be declared below the struct.
+    pub(crate) fn field_default_code(&mut self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        let code = self.data.attr_value(owner, a);
+        let code = self.bind_instance_code(code, d);
+        let own = self.record_param_type(d);
+        self.instance_default(code, &[own])
+    }
+
+    /// The message of that check, read where [`Parser::field_check`] reads the check.
+    pub(crate) fn field_check_message(&self, d: u32, a: usize) -> Value {
+        let (owner, a) = self.declared_field(d, a);
+        self.data.def(owner).attributes()[a].check_message.clone()
+    }
+
     /// Bind code a generic struct's declaration lowered — a field `assert`, a stored default
     /// that reads the record — to its instance `d` (@PLN165): each field read the template
     /// deferred (`Parser::TV_FIELD` naming the template, whose positions depend on the
     /// arguments) becomes the instance's own read, as its twin's declaration lowered it.
     /// Any other definition's code is returned as it is.
-    /// The `assert(…)` on field `a` of `d`, bound to `d`.  An instance runs its TEMPLATE's:
-    /// the copy `instance_def` took can predate the template's pass-2 parse, which is when a
-    /// field check is stored.
-    pub(crate) fn field_check(&mut self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
-        let code = self.data.def(owner).attributes()[a].check.clone();
-        self.bind_instance_code(code, d)
-    }
-
-    /// The message of that check, read where [`Parser::field_check`] reads the check.
-    pub(crate) fn field_check_message(&self, d: u32, a: usize) -> Value {
-        let template = self.data.def(d).instance_of;
-        let owner = if template != u32::MAX && a < self.data.def(template).attributes().len() {
-            template
-        } else {
-            d
-        };
-        self.data.def(owner).attributes()[a].check_message.clone()
-    }
-
     pub(crate) fn bind_instance_code(&mut self, mut code: Value, d: u32) -> Value {
         let template = self.data.def(d).instance_of;
         if template == u32::MAX || code == Value::Null {
@@ -8651,7 +8694,9 @@ impl Parser {
                 && let [Value::Int(open), Value::Int(f_nr), receiver] = &bl.operators[..]
                 && *open as u32 == template
             {
-                let (f_nr, receiver) = (*f_nr as usize, receiver.clone());
+                // (By name, as `declared_field`: the template's methods stand among its fields.)
+                let name = self.data.attr_name(template, *f_nr as usize);
+                let (f_nr, receiver) = (self.data.attr(d, &name), receiver.clone());
                 *v = self.get_field(d, f_nr, receiver);
             }
         });
@@ -9316,22 +9361,24 @@ impl Parser {
             self.object_init(&mut list, td_nr, 0, code, &found_fields, &primed);
             // loft#1266 — the linked-group maintenance a bulk vector fill skips, emitted
             // once the whole body is read and AFTER `object_init`, which is the last thing
-            // that can write a member's header.  A member this literal filled itself is
-            // skipped: it owns its records, and indexing the group's into it releases them
-            // out from under the member that holds them (measured on the loft#889 shape,
-            // where only `LOFT_POISON=1` shows the read landing on freed bytes).
+            // that can write a member's header.
             let fills = std::mem::take(&mut sinks.group_fills);
-            let skip: std::collections::HashSet<u16> = sinks
-                .filled_collections
-                .iter()
-                .map(|f| self.field_position(td_nr, f))
-                .collect();
-            self.group_keyed_member_writes(&mut list, code, td_nr, &skip);
+            self.group_keyed_member_writes(&mut list, code, td_nr);
             if !fills.is_empty() {
                 let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
+                // A second member the literal gives records to has filed them in this one's
+                // views already: those forget them, and the walk of the vector finds them all.
+                let handed: HashSet<u16> = sinks
+                    .filled_collections
+                    .iter()
+                    .map(|f| self.field_position(td_nr, f))
+                    .collect();
                 for to in &fills {
-                    let ops = self.keyed_sibling_view_fills(to, &parent_ty, &skip);
-                    list.extend(ops);
+                    let holders = self.group_holders(to, Some(&parent_ty));
+                    if self.group_filled_twice(&holders, &handed) {
+                        list.extend(self.group_sibling_resets(&holders));
+                    }
+                    list.extend(self.group_sibling_fills(&holders));
                 }
             }
             // emit all field constraint checks after construction completes.
@@ -10297,14 +10344,32 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Default-Field` — the record of type `d` that stands `pos` bytes into `code`: what `$`
+    /// names in the defaults of a struct field that was itself left out.
+    fn record_at(&mut self, d: u32, code: &Value, pos: u16) -> Value {
+        if pos == 0 {
+            return code.clone();
+        }
+        let kt = Value::Int(i32::from(self.data.def(d).known_type()));
+        self.cl(
+            "OpGetField",
+            &[code.clone(), Value::Int(i32::from(pos)), kt],
+        )
+    }
+
     /// Recursively replace `Value::Var(0)` (the record placeholder used in field default
     /// expressions) with the actual record reference from the calling context.
     pub(crate) fn replace_record_ref(mut val: Value, record: &Value) -> Value {
-        val.map_nodes(&mut |n| {
+        // What was put in is not walked again: `record` is an expression of the CALLER's frame,
+        // where variable 0 is a variable of its own.
+        fn put(n: &mut Value, record: &Value) {
             if matches!(n, Value::Var(0)) {
                 *n = record.clone();
+            } else {
+                n.for_each_child_mut(&mut |c| put(c, record));
             }
-        });
+        }
+        put(&mut val, record);
         val
     }
 
@@ -10398,18 +10463,10 @@ impl Parser {
     /// of a linked group reaches the group's other members (`@FR-Col-Group`): the member's
     /// `OpReplaceKeyed` becomes the group's fill ([`Parser::keyed_group_fill`]).
     ///
-    /// Only where that member is the one the literal gives records to.  A literal filling
-    /// several members hands each its own records, and those members are left as written —
-    /// the rule the vector member's fill follows (`skip`, loft#1266), and the shape
-    /// `linked-group-double-fill` advises on.  Run once the body is read, because which
-    /// members the literal fills is not known before.
-    fn group_keyed_member_writes(
-        &mut self,
-        list: &mut [Value],
-        code: &Value,
-        td_nr: u32,
-        filled: &HashSet<u16>,
-    ) {
+    /// A literal filling several members hands each its own records, and all of them are the
+    /// group's (`linked-group-double-fill` advises on the shape).  Run once the body is read,
+    /// ahead of the vector members' re-index, which walks what these filed.
+    fn group_keyed_member_writes(&mut self, list: &mut [Value], code: &Value, td_nr: u32) {
         if self.first_pass {
             return;
         }
@@ -10435,12 +10492,7 @@ impl Parser {
                 continue;
             };
             let off = *off as u16;
-            let members = self.database.keyed_group_members(struct_tp, off);
-            if members.is_empty()
-                || members
-                    .iter()
-                    .any(|(o, _, _)| *o != off && filled.contains(o))
-            {
+            if self.database.keyed_group_members(struct_tp, off).is_empty() {
                 continue;
             }
             let kt = (*tp_val & 0x7FFF) as u16;
@@ -10776,8 +10828,7 @@ impl Parser {
             // OpDatabase/set_default_value.  The Reference-recursion / to_default paths
             // below would write inner-struct field defaults over the inline enum bytes
             // and corrupt the record; "absent" is exactly discriminant 0, so skip it.
-            let default = self.data.attr_value(td_nr, aid);
-            let mut default = self.bind_instance_code(default, td_nr);
+            let mut default = self.field_default_code(td_nr, aid);
             let tagged = match tp.base() {
                 Type::Enum(e, true, _) if self.data.def(*e).name.starts_with("__nullable<") => {
                     Some(*e)
@@ -10962,9 +11013,11 @@ impl Parser {
                 // freed at scope end (NOT skip_free, unlike the `s = Idle`
                 // assignment case where the LHS owns the store directly).
                 let fresh = self.vars.work_refs(&tp, &mut self.lexer);
-                default = Self::rehome_variant_default(default, own, fresh, code);
+                let record = self.record_at(td_nr, code, pos);
+                default = Self::rehome_variant_default(default, own, fresh, &record);
             } else {
-                default = Self::replace_record_ref(default, code);
+                let record = self.record_at(td_nr, code, pos);
+                default = Self::replace_record_ref(default, &record);
             }
             // loft#698 — a default that CALLS something (the function a default needing a
             // temporary is lowered into, or a plain `= mk()`) is stored with its user
@@ -11088,7 +11141,7 @@ impl Parser {
         field: &str,
         value: &mut Value,
         exp_tp: &Type,
-        value_at: Option<&Position>,
+        (value_at, shared): (Option<&Position>, bool),
     ) -> Option<Value> {
         let nr = self.data.attr(td_nr, field);
         let td = self.data.attr_type(td_nr, nr);
@@ -11284,7 +11337,10 @@ impl Parser {
                     // what leaves it absent.
                     // A callee one of whose exits answers a constant or a parameter is placed
                     // too, its answer copied in when it is not the field (`place_answer_copy`).
+                    // A field that holds the records another member of its group was given
+                    // (`shared`) is appended to: a callee starts its buffer empty.
                     if whole == "OpAppendVector"
+                        && !shared
                         && let Some((vr, foreign)) = self.place_buffer_of(&field_ref, value)
                     {
                         self.vars.mark_inline_ref(vr);
@@ -11315,10 +11371,8 @@ impl Parser {
                     // of a group that is simply empty.  The assignment and append spellings
                     // gained this in loft#1152; the constructor is their sibling.
                     //
-                    // Recorded rather than emitted, because which siblings are owed it is not
-                    // decidable here: a member the SAME literal fills owns its own records and
-                    // must be left alone, and a member later in the literal has not been seen
-                    // yet.  `parse_object` knows both once the body is read.
+                    // Recorded rather than emitted: a member later in the literal may add records
+                    // to the vector, and one walk at the end indexes them all.
                     return Some(field_ref);
                 }
                 list.push(value.clone());
@@ -11381,18 +11435,8 @@ impl Parser {
                     ));
                 } else {
                     let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                    let (parent, parent_tp_id, field_nr) =
-                        self.fill_keyed_site(&field_ref, &parent_ty, kt);
-                    list.push(self.cl(
-                        "OpFillKeyed",
-                        &[
-                            parent,
-                            value.clone(),
-                            Value::Int(tp_val),
-                            Value::Int(i32::from(parent_tp_id)),
-                            Value::Int(i32::from(field_nr)),
-                        ],
-                    ));
+                    let fill = self.fill_keyed_op(&field_ref, &parent_ty, kt, tp_val, value, 0);
+                    list.push(fill);
                 }
             } else {
                 list.push(value.clone());

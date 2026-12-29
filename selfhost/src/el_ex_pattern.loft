@@ -2414,6 +2414,20 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   vars.is_neg_bindings = [];
   vars.is_neg_captures = [];
   _ = start_loop(e, vars);
+  if !e.first_pass && env_variable("LOFT_NO_CONSTANT_CONDITION") == null {
+    eff_w = if !(c0.tp is TyOptional) && (el_ir::unspan(c0.code) is NdIter) {
+      match c0.tp { TyIterator { step } => ir::TyVector { inner: step, dep: [] }, _ => c0.tp }
+    } else {
+      c0.tp
+    };
+    if !(eff_w is TyOptional) && (eff_w is TyVector || eff_w is TyHash || eff_w is TySorted || eff_w is TyIndex) {
+      shown_w = match eff_w {
+        TyVector { inner } => if el_types::is_unknown(inner) { "vector" } else { el_convert::source_type_name(e, eff_w) },
+        _ => el_convert::source_type_name(e, eff_w)
+      };
+      el::diag_warn(e, "constant-condition", el_ex_null::node_start(e, cond), "a non-null `{shown_w}` is always true in a `while` condition — a heap value is falsy only when absent, and this one cannot be");
+    }
+  }
   cc = condition(e, c0, at: el_ex_null::node_start(e, cond));
   if cc == null {
     el::refuse(e, "a `while` condition that is not a boolean: {type_kind(c0.tp)}");

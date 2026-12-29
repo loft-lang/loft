@@ -19,6 +19,7 @@ port	selfhost/src/el_par.loft
 port	selfhost/src/scope_view_walk.loft
 port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_diag.loft
+port	selfhost/src/sandbox.loft
 registered	loft#1692	A nullable narrow element is read with its declared nullability in the port's shared element read.	selfhost/src/el_ex_base.loft
 registered	loft#1225	The port refuses a keyed write whose collection is no plain local, a tuple element among them (`el_ex_place`: "a keyed write into a field or a nullable keyed local").
 registered	BOTH_BACKEND_SWITCHES.md	Names the home of the `LOFT_NO_HOLE_SUBJECT_BORROWS` switch, which the port does not have.

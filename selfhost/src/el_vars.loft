@@ -168,6 +168,9 @@ pub struct LoopLast {
 pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
+  // The type of the collection walked: a field of a struct enum's value has none its place can
+  // tell, since each variant lays out its own.
+  pub coll_tp: ir::TypeT = ir::TyVoid,
   // The place the loop walks, as the program reads it.
   pub place: ir::Node = ir::NdNull,
   pub scratch_var: integer = -1,
@@ -249,6 +252,8 @@ pub struct Vars {
   pub assign_counted: boolean = false,
   pub assign_taken: boolean = false,
   pub in_par_body: boolean = false,
+  pub inferring_short_lambda: boolean = false,
+  pub invalid_short_return_tp: vector<ir::TypeT> = [],
   // The local whose use the target's route counted: the one the mention is taken back from.
   pub assign_counted_var: integer = -1,
   // The token after the assignment being lowered; -1 outside one.

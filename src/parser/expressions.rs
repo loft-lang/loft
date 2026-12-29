@@ -3710,7 +3710,7 @@ use a separate collection or add after the loop"
     /// `Value::Var` base, so a group one level down (`o.inner.by_k`) read as "not
     /// a group" and took the unsafe clear. The offset still comes from the call,
     /// because it is relative to whatever struct `parent_tp` names.
-    fn field_site(&self, to: &Value, parent_tp: &Type) -> Option<(u16, u16)> {
+    pub(super) fn field_site(&self, to: &Value, parent_tp: &Type) -> Option<(u16, u16)> {
         let Value::Call(gf_nr, gf_args) = to.unspan() else {
             return None;
         };
@@ -3726,12 +3726,6 @@ use a separate collection or add after the loop"
                 Type::Reference(d, _) => *d,
                 _ => return None,
             },
-            // An enum VARIANT's fields live in the variant's own
-            // `Parts::EnumValue`, not in the enum, so the enum's own type id names no
-            // field and every group question about a variant field answered "no group".
-            // The variant is named by the DISCRIMINANT in the guard the field read is
-            // already wrapped in.
-            Type::Enum(e, _, _) => return self.variant_field_site(*e, to, *byte_off as u16),
             _ => return None,
         };
         let struct_tp = self.data.def(d_nr).known_type();
@@ -3739,60 +3733,6 @@ use a separate collection or add after the loop"
             return None;
         }
         Some((struct_tp, *byte_off as u16))
-    }
-
-    /// [`Self::field_site`] for a field of an enum VARIANT: the variant's runtime type id
-    /// plus the byte offset, or `None` when the variant cannot be named.
-    ///
-    /// A variant field read is emitted as `OpGetField(if <disc == N> base else
-    /// OpNullRefSentinel(), off)` — the guard that makes reading the wrong variant answer
-    /// null rather than another variant's bytes. `N` is the only place the variant is
-    /// written down at this point, so it is read back out of it and mapped through the
-    /// enum's attribute order, which is where the discriminant came from.
-    ///
-    /// Unguarded shapes (an `is` / `match` binding, whose variant is already established)
-    /// yield `None` and keep the behaviour they had.
-    fn variant_field_site(&self, e_nr: u32, to: &Value, byte_off: u16) -> Option<(u16, u16)> {
-        let Value::Call(_, gf_args) = to.unspan() else {
-            return None;
-        };
-        let Value::If(test, _, _) = gf_args.first()?.unspan() else {
-            return None;
-        };
-        let Value::Call(test_nr, test_args) = test.unspan() else {
-            return None;
-        };
-        if self.data.def(*test_nr).name() != "OpEqInt" {
-            return None;
-        }
-        let Some(Value::Int(disc)) = test_args.get(1).map(Value::unspan) else {
-            return None;
-        };
-        for v in self.data.children_of(e_nr) {
-            if self.data.def_type(v) != crate::parser::DefType::EnumValue {
-                continue;
-            }
-            let vname = self.data.def(v).name().to_string();
-            let Some(idx) = self
-                .data
-                .def(e_nr)
-                .attributes()
-                .iter()
-                .position(|a| a.name == vname)
-            else {
-                continue;
-            };
-            if i32::try_from(idx).unwrap_or(-1) + 1 != *disc {
-                continue;
-            }
-            let tp = self.data.def(v).known_type();
-            return if tp == u16::MAX {
-                None
-            } else {
-                Some((tp, byte_off))
-            };
-        }
-        None
     }
 
     /// The database collection-type id behind a KEYED type — `sorted` / `hash` / `index` /
@@ -3836,103 +3776,17 @@ use a separate collection or add after the loop"
         kt: u16,
         parent_tp: &Type,
     ) -> Vec<Value> {
-        let Some((struct_tp, byte_off)) = self.field_site(to, parent_tp) else {
-            return vec![self.cl("OpClearKeyed", &[to.clone(), Value::Int(i32::from(kt))])];
-        };
-        if self
-            .database
-            .keyed_group_members(struct_tp, byte_off)
-            .is_empty()
-        {
+        let holders = self.group_holders(to, Some(parent_tp));
+        if holders.is_empty() {
             return vec![self.cl("OpClearKeyed", &[to.clone(), Value::Int(i32::from(kt))])];
         }
-        self.keyed_group_clear_at(to, struct_tp, byte_off)
-    }
-
-    /// [`Self::keyed_group_clear`] for the group member at `byte_off` of `struct_tp`.
-    fn keyed_group_clear_at(&mut self, to: &Value, struct_tp: u16, byte_off: u16) -> Vec<Value> {
-        let members = self.database.keyed_group_members(struct_tp, byte_off);
-        let mut ops = Vec::with_capacity(members.len());
-        for (off, coll_tp, is_view) in &members {
-            if !is_view {
-                continue;
-            }
-            let field = Self::field_at(to, *off, *coll_tp);
-            let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
-            ops.push(self.cl("OpClearKeyed", &[field, Value::Int(tp)]));
-        }
-        if let Some((off, coll_tp, _)) = members.iter().find(|(_, _, is_view)| !is_view) {
-            ops.push(self.clear_group_primary(to, *off, *coll_tp));
-        }
-        ops
-    }
-
-    /// Clear the member of a linked group that OWNS the records, picking the op its
-    /// kind needs: a plain `vector` primary takes `OpClearVector`, every keyed kind
-    /// takes `OpClearKeyed` (loft#898).
-    ///
-    /// A group's owner is its first vector (`Stores::mark_group_views`), or a keyed
-    /// collection where it has none — and the clear may be reached from either member's assign.
-    fn clear_group_primary(&mut self, to: &Value, off: u16, coll_tp: u16) -> Value {
-        let field = Self::field_at(to, off, coll_tp);
-        let is_plain_vector = matches!(
-            self.database.types[coll_tp as usize].parts,
-            Parts::Vector(_) | Parts::Array(_)
-        );
-        if is_plain_vector {
-            // The primary holds the group's records, so a linked one releases them
-            // (`@FR-H-Removed`): the views were reset above and name none of them any more.
-            match self.database.types[coll_tp as usize].parts {
-                Parts::Array(elem) => {
-                    let release = self.keep_none(&field, elem);
-                    let clear = self.cl("OpClearVector", std::slice::from_ref(&field));
-                    Value::Insert(vec![release, clear])
-                }
-                _ => self.cl("OpClearVector", std::slice::from_ref(&field)),
-            }
-        } else {
-            self.cl("OpClearKeyed", &[field, Value::Int(i32::from(coll_tp))])
-        }
-    }
-
-    /// The spine resets of every OTHER member of the linked group that the vector field
-    /// `to` is in (loft#898): they accompany freeing the records reached through it, and a
-    /// re-index from it.  The other members include the PRIMARY when `to` is a second vector
-    /// — it lists the same records, so its slot list goes and `to` holds them.
-    ///
-    /// Freeing the records is only half of a primary's clear: every sibling view
-    /// still holds a spine naming them, and a view left alone reports its old
-    /// length over memory that is now free. Both the keyed clear and the VECTOR
-    /// clear need this — `vector<T>` + `hash<T[k]>` is the shape DATABASE.md
-    /// documents, and there the record holder is the vector — so it lives here
-    /// rather than in either one's branch.
-    fn keyed_sibling_view_resets(&mut self, to: &Value, parent_tp: &Type) -> Vec<Value> {
-        let site = self.field_site(to, parent_tp);
-        self.keyed_sibling_view_resets_at(to, site)
-    }
-
-    /// [`Self::keyed_sibling_view_resets`] for a field site already resolved.
-    fn keyed_sibling_view_resets_at(&mut self, to: &Value, site: Option<(u16, u16)>) -> Vec<Value> {
-        let Some((struct_tp, byte_off)) = site else {
-            return Vec::new();
-        };
-        let members = self.database.keyed_group_members(struct_tp, byte_off);
-        let mut ops = Vec::new();
-        for (off, coll_tp, _) in members {
-            if off == byte_off {
-                continue;
-            }
-            let field = Self::field_at(to, off, coll_tp);
-            let tp = i32::from(coll_tp | crate::database::CLEAR_KEYED_VIEW);
-            ops.push(self.cl("OpClearKeyed", &[field, Value::Int(tp)]));
-        }
-        ops
+        self.group_clear(&holders)
     }
 
     /// The group re-index that must FOLLOW a whole-vector write into a struct
     /// field: one `OpIndexGroup` per VIEW member.
     ///
-    /// The mirror of [`Self::keyed_sibling_view_resets`], and deliberately the same SHAPE.
+    /// The mirror of [`Self::group_sibling_resets`], and deliberately the same SHAPE.
     /// `Stores::record_finish` keeps a group's members agreeing by walking `other_indexes`
     /// per record, and every route that adds records one at a time reaches it. A whole-vector
     /// write does not: `OpAppendVector` reaches `vector_add` → `vector_add_array`, which moves
@@ -3950,53 +3804,9 @@ use a separate collection or add after the loop"
     /// known at emit time, so the parser names them exactly as the clear does, while the
     /// per-RECORD loop lives inside the op, where the records exist. Naming the members here
     /// and looping there is the split loft#898 already made for the clear.
-    /// `skip` names byte offsets that must NOT be indexed: members a struct LITERAL fills
-    /// itself, which own their records and re-index nothing (loft#1266).  A statement-level
-    /// caller writes ONE member and passes an empty set — the question cannot arise there,
-    /// because only a constructor writes several members of one group at once.
-    pub(crate) fn keyed_sibling_view_fills(
-        &mut self,
-        to: &Value,
-        parent_tp: &Type,
-        skip: &std::collections::HashSet<u16>,
-    ) -> Vec<Value> {
-        let Some((struct_tp, byte_off)) = self.field_site(to, parent_tp) else {
-            return Vec::new();
-        };
-        let members = self.database.keyed_group_members(struct_tp, byte_off);
-        let mut ops = Vec::new();
-        for (off, coll_tp, _is_view) in members {
-            if skip.contains(&off) {
-                continue;
-            }
-            // ⚠ Every OTHER member, not only the views — the filter the RESET beside this
-            // one uses answers a different question. A reset may touch only views, because
-            // a view owns nothing and the primary's records are released once, by the
-            // primary. A FILL has no such asymmetry: the members that need the records are
-            // all of them, and which one happens to hold them is not the question.
-            if off == byte_off {
-                continue;
-            }
-            let field = Self::field_at(to, off, coll_tp);
-            // The struct and the primary's field, so the op can settle a repeated key across
-            // every keyed member; `u16::MAX` when no field sits at the offset,
-            // which indexes the view and settles nothing, as before.
-            let fld = self
-                .database
-                .field_index_at(struct_tp, byte_off)
-                .unwrap_or(u16::MAX);
-            ops.push(self.cl(
-                "OpIndexGroup",
-                &[
-                    to.clone(),
-                    field,
-                    Value::Int(i32::from(coll_tp)),
-                    Value::Int(i32::from(struct_tp)),
-                    Value::Int(i32::from(fld)),
-                ],
-            ));
-        }
-        ops
+    pub(crate) fn keyed_sibling_view_fills(&mut self, to: &Value, parent_tp: &Type) -> Vec<Value> {
+        let holders = self.group_holders(to, Some(parent_tp));
+        self.group_sibling_fills(&holders)
     }
 
     /// Wrap a statement that wrote a whole VECTOR VALUE into a grouped struct
@@ -4036,22 +3846,22 @@ use a separate collection or add after the loop"
         let (wrote, already_reset) = match &*code {
             Value::Insert(ls) => (
                 ls.iter().any(writes_field) || ls.iter().any(|o| fills_via_buffer(self, o)),
-                ls.iter()
-                    .any(|o| matches!(o.unspan(), Value::Call(d, _) if *d == clear_keyed_nr)),
+                ls.iter().any(|o| resets_a_member(o, clear_keyed_nr)),
             ),
             other => (writes_field(other), false),
         };
         if !wrote {
             return;
         }
-        let fills = self.keyed_sibling_view_fills(to, parent_tp, &std::collections::HashSet::new());
+        let fills = self.keyed_sibling_view_fills(to, parent_tp);
         if fills.is_empty() {
             return;
         }
         let resets = if already_reset {
             Vec::new()
         } else {
-            self.keyed_sibling_view_resets(to, parent_tp)
+            let holders = self.group_holders(to, Some(parent_tp));
+            self.group_sibling_resets(&holders)
         };
         let body = match std::mem::replace(code, Value::Null) {
             Value::Insert(ls) => ls,
@@ -4064,7 +3874,7 @@ use a separate collection or add after the loop"
     }
 
     /// `OpClearVector(to)` for a struct field, preceded by the sibling-view resets
-    /// of [`Self::keyed_sibling_view_resets`] when that vector is the record
+    /// of [`Self::group_sibling_resets`] when that vector is the record
     /// holder of a linked collection group (loft#898).
     ///
     /// Every arm of the vector-field replace goes through here, so a group whose
@@ -4218,12 +4028,12 @@ use a separate collection or add after the loop"
     }
 
     fn clear_vector_field(&mut self, to: &Value, parent_tp: &Type) -> Vec<Value> {
-        let site = self.field_site(to, parent_tp);
-        self.clear_vector_at(to, site, None)
+        let holders = self.group_holders(to, Some(parent_tp));
+        self.clear_vector_at(to, &holders, None)
     }
 
-    /// The clear of the vector at `to`, whose struct field site — when it is a field — is
-    /// `site` and whose type, when the caller has it, is `vec_tp`: the sibling views reset
+    /// The clear of the vector at `to`, whose records — when it is a field — are `holders`'
+    /// and whose type, when the caller has it, is `vec_tp`: the sibling views reset
     /// when it holds a group's records, then those records released when its element type is
     /// linked (`linked_clear_release`), then the length reset.  `v.clear()`, `clear(v)` and
     /// `v = …` empty a vector through here, so the three spellings answer alike
@@ -4231,22 +4041,16 @@ use a separate collection or add after the loop"
     pub(crate) fn clear_vector_at(
         &mut self,
         to: &Value,
-        site: Option<(u16, u16)>,
+        holders: &[super::group_holders::GroupHolder],
         vec_tp: Option<&Type>,
     ) -> Vec<Value> {
         // `@FR-Col-Group` — a clear through a second vector empties the group, as one through a
         // keyed view does: the primary releases the records.
-        if let Some((struct_tp, byte_off)) = site
-            && self
-                .database
-                .keyed_group_members(struct_tp, byte_off)
-                .iter()
-                .any(|&(off, _, is_view)| is_view && off == byte_off)
-        {
-            return self.keyed_group_clear_at(to, struct_tp, byte_off);
+        if !holders.is_empty() {
+            return self.group_clear(holders);
         }
-        let mut ops = self.keyed_sibling_view_resets_at(to, site);
-        ops.extend(self.linked_clear_release(to, site, vec_tp));
+        let mut ops = Vec::new();
+        ops.extend(self.linked_clear_release(to, vec_tp));
         ops.push(self.cl("OpClearVector", std::slice::from_ref(to)));
         ops
     }
@@ -4316,7 +4120,7 @@ use a separate collection or add after the loop"
     /// record through `Store::delete` (`@FR-H-Removed`).  `None` for any other type.
     fn referenced_local_clear(&mut self, to: &Value, f_type: &Type) -> Option<Vec<Value>> {
         if matches!(f_type.base(), Type::Vector(_, _)) {
-            return Some(self.clear_vector_at(to, None, Some(f_type)));
+            return Some(self.clear_vector_at(to, &[], Some(f_type)));
         }
         let kt = self.keyed_type_id(f_type)?;
         Some(vec![self.cl(
@@ -4330,47 +4134,37 @@ use a separate collection or add after the loop"
     /// length reset `OpClearVector` performs would strand those records in the store — still
     /// claimed, and still read through a stored reference that named one.  Keeping the range
     /// `[0, 0)` sends every record through `Store::delete`, which leaves the mark the
-    /// reference reads as null.  A field resolves through its struct (`site`): a group's VIEW
-    /// holds no records of its own and releases nothing.  Anything else — a local, an element
-    /// of an outer vector — resolves through its type, `vec_tp` or the local's.  `None` for
+    /// reference reads as null.  For a place that is no record's field ([`Self::group_clear`] has
+    /// those) — a local, an element of an outer vector — by its type, `vec_tp` or the local's.  `None` for
     /// an inline element type, whose elements die with the length reset.
     pub(crate) fn linked_clear_release(
         &mut self,
         to: &Value,
-        site: Option<(u16, u16)>,
         vec_tp: Option<&Type>,
     ) -> Option<Value> {
         if self.first_pass {
             return None;
         }
-        // A site that names no struct field — an element of an outer vector reads as
-        // `OpGetField(element, 0)` — resolves through the type like any other place.
-        let field_site = site.filter(|&(st, off)| self.database.field_index_at(st, off).is_some());
-        let elem = if let Some((struct_tp, byte_off)) = field_site {
-            self.database.clear_releases_records(struct_tp, byte_off)?
-        } else {
-            let tp = match (vec_tp, to.unspan()) {
-                (Some(tp), _) => tp.clone(),
-                (None, Value::Var(v)) => self.vars.tp(*v).clone(),
-                _ => return None,
-            };
-            let Type::Vector(content, _) = tp.peel_link().base() else {
-                return None;
-            };
-            let content = content.as_ref().clone();
-            let elem = self
-                .data
-                .vector_element_type(&content, &mut self.database)?;
-            if !self.database.is_linked(elem) {
-                return None;
-            }
-            elem
+        let tp = match (vec_tp, to.unspan()) {
+            (Some(tp), _) => tp.clone(),
+            (None, Value::Var(v)) => self.vars.tp(*v).clone(),
+            _ => return None,
         };
+        let Type::Vector(content, _) = tp.peel_link().base() else {
+            return None;
+        };
+        let content = content.as_ref().clone();
+        let elem = self
+            .data
+            .vector_element_type(&content, &mut self.database)?;
+        if !self.database.is_linked(elem) {
+            return None;
+        }
         Some(self.keep_none(to, elem))
     }
 
     /// `OpKeepVectorRange(to, elem, 0, 0)`: every element released, the length zero.
-    fn keep_none(&mut self, to: &Value, elem: u16) -> Value {
+    pub(super) fn keep_none(&mut self, to: &Value, elem: u16) -> Value {
         self.cl(
             "OpKeepVectorRange",
             &[
@@ -4690,37 +4484,6 @@ use a separate collection or add after the loop"
         }
         ops
     }
-
-    /// `to` — an `OpGetField(var, off, struct_tp)` read — re-aimed at the sibling
-    /// field at byte offset `off`. Rebuilt by swapping the offset in the SAME call
-    /// so the base expression, its variable and the struct type all stay whatever
-    /// the original site resolved them to.
-    /// loft#1159 — name the keyed field `to` the way `OpFillKeyed` needs it: the owning
-    /// struct ref, its type id, and the FIELD INDEX.
-    ///
-    /// The bulk fill places each record through `Stores::record_finish`, the same chokepoint
-    /// the element-wise `+= [r]` spelling reaches, and that walk maintains a linked
-    /// collection group only when it is given the field the write is spelled through — a
-    /// field NUMBER, which a field ref (an `OpGetField` naming a byte offset) does not carry.
-    /// Falling back to `(to, kt, u16::MAX)` is the lone-collection convention: the parent IS
-    /// the collection and there are no siblings to maintain, which is exactly right wherever
-    /// the site cannot be resolved.
-    pub(crate) fn fill_keyed_site(
-        &mut self,
-        to: &Value,
-        parent_tp: &Type,
-        kt: u16,
-    ) -> (Value, u16, u16) {
-        if let Some((struct_tp, byte_off)) = self.field_site(to, parent_tp)
-            && let Value::Call(_, args) = to.unspan()
-            && let Some(parent) = args.first()
-            && let Some(idx) = self.database.field_index_at(struct_tp, byte_off)
-        {
-            return (parent.clone(), struct_tp, idx);
-        }
-        (to.clone(), kt, u16::MAX)
-    }
-
     /// The write of a whole KEYED value `src` into the keyed struct field `to`
     /// when that field is a member of a linked group; `None` for any other destination,
     /// which keeps its `OpReplaceKeyed`.
@@ -4739,30 +4502,12 @@ use a separate collection or add after the loop"
         tp_val: i32,
         src: &Value,
     ) -> Option<Value> {
-        let (struct_tp, byte_off) = self.field_site(to, parent_tp)?;
-        if self
-            .database
-            .keyed_group_members(struct_tp, byte_off)
-            .is_empty()
-        {
+        if !self.in_group(&self.group_holders(to, Some(parent_tp))) {
             return None;
         }
-        let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(to, parent_tp, kt);
-        if field_nr == u16::MAX {
-            return None;
-        }
-        let flagged = i32::from(parent_tp_id | crate::database::FILL_KEYED_SOURCE);
-        Some(self.cl(
-            "OpFillKeyed",
-            &[
-                parent,
-                src.clone(),
-                // No source-free bit: the scope pass releases a call's result itself.
-                Value::Int(tp_val & 0x7FFF),
-                Value::Int(flagged),
-                Value::Int(i32::from(field_nr)),
-            ],
-        ))
+        // No source-free bit: the scope pass releases a call's result itself.
+        let flag = crate::database::FILL_KEYED_SOURCE;
+        Some(self.fill_keyed_op(to, parent_tp, kt, tp_val & 0x7FFF, src, flag))
     }
 
     /// The source of a whole-collection write into a keyed struct field, read BEFORE the
@@ -4839,17 +4584,7 @@ use a separate collection or add after the loop"
         let fill = if keyed {
             self.keyed_group_fill(to, parent_tp, kt, tp_val, &src)?
         } else {
-            let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(to, parent_tp, kt);
-            self.cl(
-                "OpFillKeyed",
-                &[
-                    parent,
-                    src,
-                    Value::Int(tp_val),
-                    Value::Int(i32::from(parent_tp_id)),
-                    Value::Int(i32::from(field_nr)),
-                ],
-            )
+            self.fill_keyed_op(to, parent_tp, kt, tp_val, &src, 0)
         };
         ops.extend(self.keyed_group_clear(to, kt, parent_tp));
         ops.push(fill);
@@ -6510,21 +6245,21 @@ use a separate collection or add after the loop"
                 };
                 // A capture has no owning struct: it is the collection the fill names, as
                 // the literal's capture arm below has it.
-                let (parent, parent_tp_id, field_nr) = if captured_keyed {
-                    (to.clone(), kt, u16::MAX)
+                let fill = if captured_keyed {
+                    self.cl(
+                        "OpFillKeyed",
+                        &[
+                            to.clone(),
+                            src,
+                            Value::Int(i32::from(kt)),
+                            Value::Int(i32::from(kt)),
+                            Value::Int(i32::from(u16::MAX)),
+                        ],
+                    )
                 } else {
-                    self.fill_keyed_site(to, &lhs_parent_tp, kt)
+                    self.fill_keyed_op(to, &lhs_parent_tp, kt, i32::from(kt), &src, 0)
                 };
-                *code = Value::Insert(vec![self.cl(
-                    "OpFillKeyed",
-                    &[
-                        parent,
-                        src,
-                        Value::Int(i32::from(kt)),
-                        Value::Int(i32::from(parent_tp_id)),
-                        Value::Int(i32::from(field_nr)),
-                    ],
-                )]);
+                *code = Value::Insert(vec![fill]);
                 return Type::Void;
             }
             // Every item is parsed into ONE element variable and the items are built by ONE
@@ -7286,6 +7021,9 @@ use a separate collection or add after the loop"
         // and a write through either was invisible to the other.  From an EMPTY collection
         // that reads as "the alias drops every append", which is what it was
         // filed as; `len` through the ALIAS is what says the append landed somewhere.
+        if op == "=" && self.amp_pending {
+            self.note_link(var_nr, code);
+        }
         let amp_collection_bind =
             op == "=" && self.amp_pending && crate::parser::vectors::is_collection(amp_source);
         // The VECTOR half needs one thing more, which is why it stays a separate fact: its
@@ -9145,18 +8883,8 @@ use a separate collection or add after the loop"
                     #[cfg(feature = "wasm")]
                     let tp_val = i32::from(kt);
                     let src = code.clone();
-                    let (parent, parent_tp_id, field_nr) =
-                        self.fill_keyed_site(to, &lhs_parent_tp, kt);
-                    *code = Value::Insert(vec![self.cl(
-                        "OpFillKeyed",
-                        &[
-                            parent,
-                            src,
-                            Value::Int(tp_val),
-                            Value::Int(i32::from(parent_tp_id)),
-                            Value::Int(i32::from(field_nr)),
-                        ],
-                    )]);
+                    let fill = self.fill_keyed_op(to, &lhs_parent_tp, kt, tp_val, &src, 0);
+                    *code = Value::Insert(vec![fill]);
                     return Type::Void;
                 }
                 // Pass 1 emits nothing and still CLAIMS the statement — pass 1's IR is
@@ -10531,17 +10259,8 @@ use a separate collection or add after the loop"
             #[cfg(feature = "wasm")]
             let tp_val = i32::from(kt);
             let src = code.clone();
-            let (parent, parent_tp_id, field_nr) = self.fill_keyed_site(to, &lhs_parent_tp, kt);
-            *code = Value::Insert(vec![self.cl(
-                "OpFillKeyed",
-                &[
-                    parent,
-                    src,
-                    Value::Int(tp_val),
-                    Value::Int(i32::from(parent_tp_id)),
-                    Value::Int(i32::from(field_nr)),
-                ],
-            )]);
+            let fill = self.fill_keyed_op(to, &lhs_parent_tp, kt, tp_val, &src, 0);
+            *code = Value::Insert(vec![fill]);
             return Type::Void;
         }
         // P192 follow-up: `field += elem` for keyed-collection fields
@@ -10785,6 +10504,177 @@ use a separate collection or add after the loop"
         self.data.nullable_element(&mut self.lexer, elem)
     }
 
+    /// `@FR-Cap-Write` — a sandboxed function writes the place `code` with `op`, by whatever form:
+    /// an assignment, a compound one, or a member of an unpacked tuple.  Who owns the place
+    /// decides (`@FR-Cap-Own`); a write to the host's is recorded for the admission, under the
+    /// field's right where one is named and as a raw write otherwise.
+    fn judge_written_place(&mut self, code: &Value, op: &str) {
+        if !self.in_sandbox || self.first_pass {
+            return;
+        }
+        if let Value::Var(v) = code.unspan() {
+            // `r = &…` names a place and writes none (`note_link`).
+            let binds_link = op == "=" && self.lexer.peek_token("&");
+            if !binds_link && self.whole_write_is_host_owned(*v, op) {
+                let pos = *self.lexer.peek_pos();
+                self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+            }
+            return;
+        }
+        // @PLN86 2.4 — a NON-`Var` LHS here is a field/index target
+        // (`e.health = v` / `v[i] = v`).  Ownership-aware: a write to the
+        // script's OWN data (a local of a script-defined struct type) is
+        // fine — a mod must manage the entities it creates; only a write to
+        // HOST data (a parameter, or any host-library struct/vector — the
+        // type catches aliasing like `x = player; x.health = …`) is the
+        // invariant-breaking raw write we reject.  Bare locals and struct
+        // construction never route here.  Keyed by def (idempotent).
+        if self.raw_write_is_host_owned(code) {
+            let pos = *self.lexer.peek_pos();
+            // @PLN86 F5 — a ONE-LEVEL struct field write whose field carries an
+            // `#update` link is gated PER-FIELD (admission admits iff the token is
+            // granted).  A write to a field with NO update link, an index write, a
+            // nested field, or a stale stash falls through to the coarse 2.4 reject
+            // (a host field is read-only by default).  Field access uses
+            // type-specific ops (not just `OpGetField`), so we identify the write by
+            // the stash `field()` set, VERIFIED against the base var's struct type —
+            // a base that is not a `Var` of the stash's struct never qualifies.
+            let target = self.last_field_target.take();
+            let resolved = target.and_then(|(sd, field, read_count)| {
+                let base_var = match code.unspan() {
+                    Value::Call(_, args) => match args.first().map(Value::unspan) {
+                        Some(Value::Var(r)) => Some(*r),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let base_ok = base_var.is_some_and(
+                    |r| matches!(self.vars.tp(r), Type::Reference(bsd, _) if *bsd == sd),
+                );
+                if !base_ok {
+                    return None;
+                }
+                let has = |right: &str| {
+                    self.member_access
+                        .get(&(sd, field.clone()))
+                        .is_some_and(|l| l.iter().any(|t| t.ends_with(right)))
+                };
+                // @PLN86 F6 — a `+=` to an `#append`-linked field is an APPEND
+                // (grow the collection); otherwise an `#update`-linked write is
+                // an UPDATE (F5).  Neither → the coarse 2.4 reject.
+                // `@FR-Cap-Write`: `r = append ⟹ m : collection` — a scalar `+=`
+                // changes the value in place, an UPDATE, whatever link it carries
+                // (`@FR-Cap-Write`: `m.sc += 1` is no append).
+                let collection = {
+                    let a = self.data.attr(sd, &field);
+                    a != usize::MAX
+                        && matches!(
+                            self.data.attr_type(sd, a).base(),
+                            Type::Vector(..)
+                                | Type::Hash(..)
+                                | Type::Sorted(..)
+                                | Type::Index(..)
+                                | Type::Radix(..)
+                                | Type::Trie(..)
+                        )
+                };
+                if op == "+=" && collection && has("#append") {
+                    Some((sd, field, read_count, true))
+                } else if has("#update") {
+                    Some((sd, field, read_count, false))
+                } else {
+                    None
+                }
+            });
+            if let Some((sd, field, read_count, is_append)) = resolved {
+                let ctx = self.context;
+                // un-record the spurious F4 read this field's LHS logged — a
+                // write is not a read (resolves the F4 read/update overlap).
+                if read_count > 0
+                    && let Some(v) = self.sandbox_field_reads.get_mut(&ctx)
+                {
+                    let n = v.len().saturating_sub(read_count);
+                    v.truncate(n);
+                }
+                let map = if is_append {
+                    &mut self.sandbox_field_appends
+                } else {
+                    &mut self.sandbox_field_updates
+                };
+                map.entry(ctx).or_default().push((sd, field, pos));
+            } else {
+                self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+            }
+        }
+    }
+
+    /// Does writing the variable `v` as a whole, or appending to it, change the host's data
+    /// (`@FR-Cap-Own`)?  A `&` parameter is the caller's variable, and a link made to a place of
+    /// the host's is that place, so every write of them is.  Any other local is the script's to
+    /// assign; an append to one goes into the collection it holds, which may be a parameter's.
+    fn whole_write_is_host_owned(&self, v: u16, op: &str) -> bool {
+        let args = self.given_params();
+        if args.contains(&v) && matches!(self.vars.tp(v).base(), Type::RefVar(_)) {
+            return true;
+        }
+        if self
+            .sandbox_links
+            .iter()
+            .any(|&(d, l, _)| d == self.context && l == v)
+        {
+            return self.root_aliases_argument(v, &args);
+        }
+        op == "+="
+            && super::vectors::is_collection(self.vars.tp(v).peel_link())
+            && self.root_aliases_argument(v, &args)
+    }
+
+    /// `v` was bound with `&` to `place`: remember the variable it lies in, `u16::MAX` where no
+    /// variable names it (`@FR-Cap-Own`), as a link to a number carries no record of what it
+    /// names.  Noted on both passes: in a loop a write through the link may stand before the
+    /// bind that makes it.
+    fn note_link(&mut self, v: u16, place: &Value) {
+        if !self.in_sandbox || v == u16::MAX {
+            return;
+        }
+        match Self::root_of_place(place) {
+            Some(root) => {
+                self.sandbox_links.insert((self.context, v, root));
+            }
+            None if !self.first_pass => {
+                self.sandbox_links.insert((self.context, v, u16::MAX));
+            }
+            None => {}
+        }
+    }
+
+    /// The variable `place` lies in.
+    fn root_of_place(place: &Value) -> Option<u16> {
+        match place.unspan() {
+            Value::TupleGet(t, _) => Some(*t),
+            other => lhs_root_var(other),
+        }
+    }
+
+    /// The parameters the function's caller hands its data in: every one but the buffer the
+    /// compiler adds for the answer, which holds what the function builds.
+    fn given_params(&self) -> Vec<u16> {
+        let attributes = &self.data.def(self.context).attributes;
+        let mut args = self.vars.arguments();
+        args.retain(|&v| {
+            let name = self.vars.name(v);
+            !attributes.iter().any(|a| a.hidden && a.name == name)
+        });
+        args
+    }
+
+    /// Does `place` lie in a parameter, or in what a link or a view of one names?  One that names
+    /// no variable counts as the host's.
+    pub(crate) fn place_is_the_hosts(&self, place: &Value) -> bool {
+        Self::root_of_place(place)
+            .is_none_or(|r| self.root_aliases_argument(r, &self.given_params()))
+    }
+
     /// @PLN86 2.4 — does this field/index write LHS target HOST data (reject) vs
     /// the script's OWN data (allow)?  HOST when the base root is a PARAMETER, or
     /// its type is anything but a script-defined struct — a host-library struct
@@ -10801,7 +10691,7 @@ use a separate collection or add after the loop"
         };
         // A PARAMETER root is host data — `v[i] = …` / `e.f = …` on a parameter mutates the
         // CALLER's value (proven: `fn f(v){ v[0]=99 }` leaves the caller's `orig[0]==99`).
-        let args = self.vars.arguments();
+        let args = self.given_params();
         if args.contains(&root) {
             return true;
         }
@@ -10835,7 +10725,9 @@ use a separate collection or add after the loop"
             // reaches an argument.  Follow the dep CHAIN: a vector whose deps reach a parameter
             // is host; a genuinely-owned one is script.
             Type::Vector(..) => self.root_aliases_argument(root, &args),
-            // A `&`/`RefVar` borrow, a scalar, or an unresolvable base → host, conservatively.
+            // A link to a place of the script's own data is that data.
+            Type::RefVar(_) => self.root_aliases_argument(root, &args),
+            // A scalar or an unresolvable base → host, conservatively.
             _ => true,
         }
     }
@@ -10852,12 +10744,16 @@ use a separate collection or add after the loop"
                 continue;
             }
             seen.push(v);
-            if args.contains(&v) {
+            if v == u16::MAX || args.contains(&v) {
                 return true;
             }
-            for d in self.vars.tp(v).depend() {
-                stack.push(d);
-            }
+            stack.extend(self.vars.tp(v).depend());
+            stack.extend(
+                self.sandbox_links
+                    .iter()
+                    .filter(|&&(d, l, _)| d == self.context && l == v)
+                    .map(|&(_, _, root)| root),
+            );
         }
         false
     }
@@ -11274,6 +11170,7 @@ use a separate collection or add after the loop"
             {
                 self.vars.defined(v);
             }
+            self.judge_written_place(&to, "=");
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
             self.refuse_binder_assign(&to, &member_at, alias_mark);
             self.preset_rhs = Some((read, elem_tp));
@@ -12462,6 +12359,7 @@ use a separate collection or add after the loop"
                 && !vars.iter().all(|v| matches!(v, Value::Var(_)))
                 && let Some((host_ref, first_pos)) = leaf_tuple_lhs(&vars[0])
             {
+                self.judge_written_place(&vars[0], "=");
                 if !self.first_pass {
                     self.refuse_looked_up_key_write(&vars[0]);
                 }
@@ -12524,6 +12422,7 @@ use a separate collection or add after the loop"
             }
             // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
             for nr in &var_nrs {
+                self.judge_written_place(&Value::Var(*nr), "=");
                 self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos, alias_mark);
                 if !self.first_pass
                     && crate::vp_census::on()
@@ -12972,6 +12871,8 @@ use a separate collection or add after the loop"
             // value parameter its own copy, so writing the callee's copy is exactly right
             // and the caller's tuple is untouched either way.
             let mut lhs = lhs;
+            // A by-value tuple is the callee's own copy; one behind a link is the caller's.
+            self.judge_written_place(&Value::Var(lhs.root), "=");
             if let Some(shadow) = self.promote_written_tuple_param(lhs.root) {
                 lhs.root = shadow;
             }
@@ -13143,120 +13044,7 @@ use a separate collection or add after the loop"
                 {
                     self.vars.defined(*v_nr);
                 }
-                // `@FR-Cap-Write` — an APPEND to a collection the caller owns, spelled on a
-                // bare variable: the parameter itself (`v += […]`) or a `&` alias of one of its
-                // fields (`r = &w.xs; r += […]`).  Neither reaches the field/index check below,
-                // which keys on a non-`Var` place, so both grew host data with no grant
-                // (`@FR-Cap-Write`).  No field is named here to look a grant up on, so it is the raw
-                // write the field path falls back to — append to the field itself, where its
-                // `#append` link is read.
-                if self.in_sandbox
-                    && !self.first_pass
-                    && op == "+="
-                    && let Value::Var(v) = code.unspan()
-                    && matches!(
-                        self.vars.tp(*v).base(),
-                        Type::Vector(..)
-                            | Type::Hash(..)
-                            | Type::Sorted(..)
-                            | Type::Index(..)
-                            | Type::Radix(..)
-                            | Type::Trie(..)
-                    )
-                    && self.root_aliases_argument(*v, &self.vars.arguments())
-                {
-                    let pos = *self.lexer.peek_pos();
-                    self.sandbox_raw_writes.entry(self.context).or_insert(pos);
-                }
-                // @PLN86 2.4 — a NON-`Var` LHS here is a field/index target
-                // (`e.health = v` / `v[i] = v`).  Ownership-aware: a write to the
-                // script's OWN data (a local of a script-defined struct type) is
-                // fine — a mod must manage the entities it creates; only a write to
-                // HOST data (a parameter, or any host-library struct/vector — the
-                // type catches aliasing like `x = player; x.health = …`) is the
-                // invariant-breaking raw write we reject.  Bare locals and struct
-                // construction never route here.  Keyed by def (idempotent).
-                if self.in_sandbox
-                    && !self.first_pass
-                    && !matches!(code.unspan(), Value::Var(_))
-                    && self.raw_write_is_host_owned(code)
-                {
-                    let pos = *self.lexer.peek_pos();
-                    // @PLN86 F5 — a ONE-LEVEL struct field write whose field carries an
-                    // `#update` link is gated PER-FIELD (admission admits iff the token is
-                    // granted).  A write to a field with NO update link, an index write, a
-                    // nested field, or a stale stash falls through to the coarse 2.4 reject
-                    // (a host field is read-only by default).  Field access uses
-                    // type-specific ops (not just `OpGetField`), so we identify the write by
-                    // the stash `field()` set, VERIFIED against the base var's struct type —
-                    // a base that is not a `Var` of the stash's struct never qualifies.
-                    let target = self.last_field_target.take();
-                    let resolved = target.and_then(|(sd, field, read_count)| {
-                        let base_var = match code.unspan() {
-                            Value::Call(_, args) => match args.first().map(Value::unspan) {
-                                Some(Value::Var(r)) => Some(*r),
-                                _ => None,
-                            },
-                            _ => None,
-                        };
-                        let base_ok = base_var.is_some_and(
-                            |r| matches!(self.vars.tp(r), Type::Reference(bsd, _) if *bsd == sd),
-                        );
-                        if !base_ok {
-                            return None;
-                        }
-                        let has = |right: &str| {
-                            self.member_access
-                                .get(&(sd, field.clone()))
-                                .is_some_and(|l| l.iter().any(|t| t.ends_with(right)))
-                        };
-                        // @PLN86 F6 — a `+=` to an `#append`-linked field is an APPEND
-                        // (grow the collection); otherwise an `#update`-linked write is
-                        // an UPDATE (F5).  Neither → the coarse 2.4 reject.
-                        // `@FR-Cap-Write`: `r = append ⟹ m : collection` — a scalar `+=`
-                        // changes the value in place, an UPDATE, whatever link it carries
-                        // (`@FR-Cap-Write`: `m.sc += 1` is no append).
-                        let collection = {
-                            let a = self.data.attr(sd, &field);
-                            a != usize::MAX
-                                && matches!(
-                                    self.data.attr_type(sd, a).base(),
-                                    Type::Vector(..)
-                                        | Type::Hash(..)
-                                        | Type::Sorted(..)
-                                        | Type::Index(..)
-                                        | Type::Radix(..)
-                                        | Type::Trie(..)
-                                )
-                        };
-                        if op == "+=" && collection && has("#append") {
-                            Some((sd, field, read_count, true))
-                        } else if has("#update") {
-                            Some((sd, field, read_count, false))
-                        } else {
-                            None
-                        }
-                    });
-                    if let Some((sd, field, read_count, is_append)) = resolved {
-                        let ctx = self.context;
-                        // un-record the spurious F4 read this field's LHS logged — a
-                        // write is not a read (resolves the F4 read/update overlap).
-                        if read_count > 0
-                            && let Some(v) = self.sandbox_field_reads.get_mut(&ctx)
-                        {
-                            let n = v.len().saturating_sub(read_count);
-                            v.truncate(n);
-                        }
-                        let map = if is_append {
-                            &mut self.sandbox_field_appends
-                        } else {
-                            &mut self.sandbox_field_updates
-                        };
-                        map.entry(ctx).or_default().push((sd, field, pos));
-                    } else {
-                        self.sandbox_raw_writes.entry(self.context).or_insert(pos);
-                    }
-                }
+                self.judge_written_place(code, op);
                 // loft#1205 — `P? op= e` / `P? = e`.  A `?` discharges a READ: on an
                 // assignment place it says what to read when `P` is null, it does not make
                 // the discharge itself the destination.  The LHS parse lowered it to the
@@ -15796,11 +15584,7 @@ use a separate collection or add after the loop"
             && !self.first_pass
             && var_nr != u16::MAX
             && self.vars.is_argument(var_nr)
-            && {
-                let def = self.data.def(self.context);
-                def.hidden_return_buffer_attr()
-                    .is_some_and(|a| def.attributes[a].name == self.vars.name(var_nr))
-            }
+            && self.return_buffer().is_some_and(|(_, v)| v == var_nr)
             && mints_its_value()
             && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFER_ARG_REFILL").is_some());
         // Through `base()` at both levels (`@FR-N-Shape`): a link to a `vector<T>?` is a link to
@@ -17280,6 +17064,19 @@ fn place_type(tp: &Type) -> &Type {
     match tp.base() {
         Type::RefVar(inner) => inner,
         _ => tp,
+    }
+}
+
+/// Does the statement `op` clear a member of a linked group: an `OpClearKeyed`, or one under the
+/// tag test that picks the variant ([`Parser::group_clear`])?
+fn resets_a_member(op: &Value, clear_keyed: u32) -> bool {
+    match op.unspan() {
+        Value::Call(d, _) => *d == clear_keyed,
+        Value::If(_, then, other) => {
+            resets_a_member(then, clear_keyed) || resets_a_member(other, clear_keyed)
+        }
+        Value::Insert(ops) => ops.iter().any(|o| resets_a_member(o, clear_keyed)),
+        _ => false,
     }
 }
 

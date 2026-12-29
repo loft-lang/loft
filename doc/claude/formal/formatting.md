@@ -244,7 +244,8 @@ carry is the identity of the original variable: read back, a `$refs` target is a
 result, shared by every reference to it, not the record in `other` it was written from.
 Two consequences of writing the collection's list form: a pointer into a keyed collection is the
 element's position in key order, and a group of collections over one element type
-(collections.md `Col-Group`) is written, and pointed into, through its first member.
+(collections.md `Col-Group`) is written, and pointed into, through the member that owns its records:
+its first vector, or its first member where it has none.
 
 ### A float as text, and text as a float
 

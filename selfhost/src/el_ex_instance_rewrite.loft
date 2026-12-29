@@ -73,7 +73,7 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) && !(b is TyEnum) {
     return false;
   }
-  el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple || b is TyFunction
+  el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && (struct_ref(e, b) >= 0 || match b { TyReference { n: vdn } => vdn > 0 && el::def(e, vdn).def_type == el::DT_ENUM_VALUE && len(el::def(e, vdn).attributes) > 0, _ => false })) || b is TyVector || b is TyTuple || b is TyFunction
 }
 
 // `Parser::nullable_element_binding`: is `t` an element whose null asks for more than its value's own
@@ -245,8 +245,22 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
 }
 
 // `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
-pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) -> ir::Node {
+pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src_in: ir::Node) -> ir::Node {
   zero = ir::NdInt { n: 0 };
+  src = if calls(e, el_ir::unspan(src_in), "OpNullRefSentinel") {
+    match el_types::base(t) {
+      TyInteger { spec: _ } => el::cl(e, "OpConvIntFromNull", []),
+      TyFloat => el::cl(e, "OpConvFloatFromNull", []),
+      TySingle => el::cl(e, "OpConvSingleFromNull", []),
+      TyBoolean => el::cl(e, "OpConvBoolFromNull", []),
+      TyCharacter => el::cl(e, "OpConvCharacterFromNull", []),
+      TyFunction { args: _ } => zero,
+      TyEnum { n: en } => el::cl(e, "OpConvEnumFromNull", [ir::NdInt { n: el::def(e, en).known_type }]),
+      _ => el::cl(e, "OpConvTextFromNull", [])
+    }
+  } else {
+    src_in
+  };
   match el_types::base(t) {
     TyInteger { spec } => {
       if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {

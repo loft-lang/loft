@@ -1,0 +1,224 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN254 Part 8 rows 33 and 34 — each per-diagnostic opt-out switch (`LOFT_NO_API_ADVICE`,
+// `LOFT_NO_CONSTANT_CONDITION`, `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`,
+// `LOFT_NO_LOST_TEMP_WRITE`, `LOFT_NO_NARROW_FALLBACK`, `LOFT_NO_VARIANT_FIELD`) silences its
+// own diagnostic while leaving the others active (`DIAGNOSTICS.md`, `@FR-R-Escape`,
+// `@FR-E-Truthy-1`, `@FR-B-Copy`), `LOFT_LIB_ORDER` logs each switch between libraries, and
+// `LOFT_REQUIRE_NATIVE` refuses an interpreted library or failed native build.
+// @ARGS: --lib lib/process/src
+
+use process;
+
+struct RunRes {
+  code: integer,
+  out: text,
+  err: text,
+}
+
+fn repo_root() -> text {
+  if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  }
+}
+
+fn clean_py(extra_py: text) -> text {
+  py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ("
+    + "'LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', "
+    + "'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS', 'LOFT_NO_API_ADVICE', 'LOFT_NO_CONSTANT_CONDITION', "
+    + "'LOFT_NO_DEAD_STORES', 'LOFT_NO_HINT_NOT_NULL', 'LOFT_NO_LOST_TEMP_WRITE', "
+    + "'LOFT_NO_NARROW_FALLBACK', 'LOFT_NO_VARIANT_FIELD', 'LOFT_LIB_ORDER', "
+    + "'LOFT_REQUIRE_NATIVE', 'LOFT_FORCE_NATIVE_BUILD_FAIL')]; ";
+  "{py_plain}{extra_py}sys.exit(subprocess.call(sys.argv[1:]))"
+}
+
+fn run_check_one(driver: text, extra_py: text, src: text) -> RunRes {
+  py_run = clean_py(extra_py);
+  c: process::Command = "python3 -c {py_run} python3 {process::path(driver)} --local-tools --check --errors=compact {process::path(src)}";
+  r = c.run(timeout: 180000);
+  RunRes { code: r.code, out: r.stdout, err: r.stderr }
+}
+
+fn run_mode_with_lib(driver: text, extra_py: text, mode: text, lib_dir: text, src: text) -> RunRes {
+  py_run = clean_py(extra_py);
+  c: process::Command = if lib_dir == "" {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools {process::flag(mode)} {process::path(src)}"
+  } else {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools {process::flag(mode)} --lib {process::path(lib_dir)} {process::path(src)}"
+  };
+  r = c.run(timeout: 180000);
+  RunRes { code: r.code, out: r.stdout, err: r.stderr }
+}
+
+const ALL_SEVEN_PROG =
+  "struct Item {{ x: integer not null }}\n"
+  + "struct Bag {{ items: vector<Item>, title: text }}\n"
+  + "struct Decoded {{ label: text, nums: vector<integer> }}\n"
+  + "enum Shape {{ Circle {{ radius: integer }}, Point {{ tag: integer }} }}\n"
+  + "pub fn bag_items(b: Bag) -> vector<Item> {{ b.items }}\n"
+  + "fn decode_bag(xs: vector<integer>) -> Decoded {{ Decoded {{ label: \"d{{xs[0] ?? 0}}\", nums: [1, 2] }} }}\n"
+  + "pub fn bag_count(xs: vector<integer>) -> integer {{ len(decode_bag(xs).nums) }}\n"
+  + "fn first_item(b: Bag) -> Item {{ b.items[0]! }}\n"
+  + "fn bump_item(it: Item, d: integer) {{ it.x += d; }}\n"
+  + "fn inspect_all(b: Bag, s: Shape) -> integer {{\n"
+  + "  xs = [1, 2];\n"
+  + "  acc = 0;\n"
+  + "  if xs {{ acc += 1; }}\n"
+  + "  #ends \"breaks on the first iteration\"\n"
+  + "  while xs {{ acc += 1; break; }}\n"
+  + "  copied = b.items;\n"
+  + "  copied += [Item {{ x: 9 }}];\n"
+  + "  bump_item(first_item(b), 3);\n"
+  + "  step: u8 = 250;\n"
+  + "  step += 10;\n"
+  + "  acc + (step as integer) + (s.radius ?? 0)\n"
+  + "}}\n"
+  + "fn main() {{\n"
+  + "  b = Bag {{ items: [Item {{ x: 1 }}], title: \"ok\" }};\n"
+  + "  println(\"{{len(bag_items(b))}} {{bag_count([4])}} {{inspect_all(b, Point {{ tag: 2 }})}}\");\n"
+  + "}}\n";
+
+fn has_api_advice(s: text) -> boolean {
+  s.contains("[api-copies-collection]") && s.contains("[api-redoes-per-field]")
+}
+
+fn has_constant_cond(s: text) -> boolean {
+  s.contains("[constant-condition]") && s.contains("in a `if` condition") && s.contains("in a `while` condition")
+}
+
+fn has_dead_store(s: text) -> boolean {
+  s.contains("'copied' is mutated but its value is never read")
+}
+
+fn has_hint_not_null(s: text) -> boolean {
+  s.contains("[not-null-deprecated]")
+}
+
+fn has_lost_temp_write(s: text) -> boolean {
+  s.contains("`bump_item` writes to `it`, but the argument here is a value RETURNED by a call")
+}
+
+fn has_narrow_fallback(s: text) -> boolean {
+  s.contains("[narrow-fallback]")
+}
+
+fn has_variant_field(s: text) -> boolean {
+  s.contains("[variant-field-unchecked]")
+}
+
+#test
+fn test_each_diagnostic_switch_silences_only_its_own_warning() {
+  root = repo_root();
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  assert(exists(driver), "missing {driver}");
+  tmp = "{temp_dir() ?? \"/tmp\"}/loft-row33-{now()}-{ticks()}";
+  _ = mkdir_all(tmp);
+  src = "{tmp}/all_seven.loft";
+  _ = file(src).write(ALL_SEVEN_PROG);
+
+  base = run_check_one(driver, "", src);
+  all0 = "{base.out}\n{base.err}";
+  assert(base.code == 0, "baseline check failed ({base.code}): {all0}");
+  assert(has_api_advice(all0), "baseline missing api advice: {all0}");
+  assert(has_constant_cond(all0), "baseline missing constant-condition: {all0}");
+  assert(has_dead_store(all0), "baseline missing dead-store lost-write: {all0}");
+  assert(has_hint_not_null(all0), "baseline missing not-null-deprecated: {all0}");
+  assert(has_lost_temp_write(all0), "baseline missing temp-return lost-write: {all0}");
+  assert(has_narrow_fallback(all0), "baseline missing narrow-fallback: {all0}");
+  assert(has_variant_field(all0), "baseline missing variant-field-unchecked: {all0}");
+
+  // 1. LOFT_NO_API_ADVICE
+  r1 = run_check_one(driver, "os.environ['LOFT_NO_API_ADVICE']='1'; ", src);
+  s1 = "{r1.out}\n{r1.err}";
+  assert(r1.code == 0 && !s1.contains("[api-copies-collection]") && !s1.contains("[api-redoes-per-field]"), "LOFT_NO_API_ADVICE: {s1}");
+  assert(has_constant_cond(s1) && has_dead_store(s1) && has_hint_not_null(s1) && has_lost_temp_write(s1) && has_narrow_fallback(s1) && has_variant_field(s1), "LOFT_NO_API_ADVICE collateral: {s1}");
+
+  // 2. LOFT_NO_CONSTANT_CONDITION
+  r2 = run_check_one(driver, "os.environ['LOFT_NO_CONSTANT_CONDITION']='1'; ", src);
+  s2 = "{r2.out}\n{r2.err}";
+  assert(r2.code == 0 && !s2.contains("[constant-condition]"), "LOFT_NO_CONSTANT_CONDITION: {s2}");
+  assert(has_api_advice(s2) && has_dead_store(s2) && has_hint_not_null(s2) && has_lost_temp_write(s2) && has_narrow_fallback(s2) && has_variant_field(s2), "LOFT_NO_CONSTANT_CONDITION collateral: {s2}");
+
+  // 3. LOFT_NO_DEAD_STORES (silences dead-store copy mutation, keeps temp-return lost-write)
+  r3 = run_check_one(driver, "os.environ['LOFT_NO_DEAD_STORES']='1'; ", src);
+  s3 = "{r3.out}\n{r3.err}";
+  assert(r3.code == 0 && !has_dead_store(s3), "LOFT_NO_DEAD_STORES: {s3}");
+  assert(has_api_advice(s3) && has_constant_cond(s3) && has_hint_not_null(s3) && has_lost_temp_write(s3) && has_narrow_fallback(s3) && has_variant_field(s3), "LOFT_NO_DEAD_STORES collateral: {s3}");
+
+  // 4. LOFT_NO_HINT_NOT_NULL
+  r4 = run_check_one(driver, "os.environ['LOFT_NO_HINT_NOT_NULL']='1'; ", src);
+  s4 = "{r4.out}\n{r4.err}";
+  assert(r4.code == 0 && !has_hint_not_null(s4), "LOFT_NO_HINT_NOT_NULL: {s4}");
+  assert(has_api_advice(s4) && has_constant_cond(s4) && has_dead_store(s4) && has_lost_temp_write(s4) && has_narrow_fallback(s4) && has_variant_field(s4), "LOFT_NO_HINT_NOT_NULL collateral: {s4}");
+
+  // 5. LOFT_NO_LOST_TEMP_WRITE (silences temp-return lost-write, keeps dead-store copy mutation)
+  r5 = run_check_one(driver, "os.environ['LOFT_NO_LOST_TEMP_WRITE']='1'; ", src);
+  s5 = "{r5.out}\n{r5.err}";
+  assert(r5.code == 0 && !has_lost_temp_write(s5), "LOFT_NO_LOST_TEMP_WRITE: {s5}");
+  assert(has_api_advice(s5) && has_constant_cond(s5) && has_dead_store(s5) && has_hint_not_null(s5) && has_narrow_fallback(s5) && has_variant_field(s5), "LOFT_NO_LOST_TEMP_WRITE collateral: {s5}");
+
+  // 6. LOFT_NO_NARROW_FALLBACK
+  r6 = run_check_one(driver, "os.environ['LOFT_NO_NARROW_FALLBACK']='1'; ", src);
+  s6 = "{r6.out}\n{r6.err}";
+  assert(r6.code == 0 && !has_narrow_fallback(s6), "LOFT_NO_NARROW_FALLBACK: {s6}");
+  assert(has_api_advice(s6) && has_constant_cond(s6) && has_dead_store(s6) && has_hint_not_null(s6) && has_lost_temp_write(s6) && has_variant_field(s6), "LOFT_NO_NARROW_FALLBACK collateral: {s6}");
+
+  // 7. LOFT_NO_VARIANT_FIELD
+  r7 = run_check_one(driver, "os.environ['LOFT_NO_VARIANT_FIELD']='1'; ", src);
+  s7 = "{r7.out}\n{r7.err}";
+  assert(r7.code == 0 && !has_variant_field(s7), "LOFT_NO_VARIANT_FIELD: {s7}");
+  assert(has_api_advice(s7) && has_constant_cond(s7) && has_dead_store(s7) && has_hint_not_null(s7) && has_lost_temp_write(s7) && has_narrow_fallback(s7), "LOFT_NO_VARIANT_FIELD collateral: {s7}");
+}
+
+#test
+fn test_lib_order_and_require_native_switches() {
+  root = repo_root();
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  tmp = "{temp_dir() ?? \"/tmp\"}/loft-row34-{now()}-{ticks()}";
+  libs = "{tmp}/libs";
+  _ = mkdir_all(libs);
+  _ = file("{libs}/leaf_lib.loft").write("pub fn base_val() -> integer {{ 20 }}\n");
+  _ = file("{libs}/mid_lib.loft").write("use leaf_lib;\npub fn answer() -> integer {{ leaf_lib::base_val() + 22 }}\n");
+  main_src = "{tmp}/main.loft";
+  plain_src = "{tmp}/plain.loft";
+  _ = file(main_src).write("use mid_lib;\nfn main() {{ println(\"{{mid_lib::answer()}}\"); }}\n");
+  _ = file(plain_src).write("fn main() {{ println(\"plain 7\"); }}\n");
+
+  // 8. LOFT_LIB_ORDER: silent when unset, logs every file -> library switch in dependency order when set.
+  quiet = run_mode_with_lib(driver, "", "--check", libs, main_src);
+  assert(quiet.code == 0 && !quiet.err.contains("[liborder]"), "unexpected [liborder] when unset: {quiet.err}");
+
+  ordered = run_mode_with_lib(driver, "os.environ['LOFT_LIB_ORDER']='1'; ", "--check", libs, main_src);
+  assert(ordered.code == 0, "LOFT_LIB_ORDER --check failed: {ordered.err}");
+  i_mid = ordered.err.find("main.loft -> mid_lib.loft") ?? -1;
+  i_leaf = ordered.err.find("mid_lib.loft -> leaf_lib.loft") ?? -1;
+  assert(ordered.err.contains("[liborder] switch ") && i_mid >= 0 && i_leaf > i_mid, "expected main -> mid_lib -> leaf_lib in [liborder]: {ordered.err}");
+
+  // 9. LOFT_REQUIRE_NATIVE: default interpreted run succeeds; under LOFT_REQUIRE_NATIVE=1 an
+  // interpreted library or failed native build is refused while `--check`, standalone `--interpret`,
+  // and `--native` succeed.
+  interp_ok = run_mode_with_lib(driver, "", "--interpret", libs, main_src);
+  assert(interp_ok.code == 0 && interp_ok.out.trim() == "42", "default interpret failed: {interp_ok.out} / {interp_ok.err}");
+
+  chk_req = run_mode_with_lib(driver, "os.environ['LOFT_REQUIRE_NATIVE']='1'; ", "--check", libs, main_src);
+  assert(chk_req.code == 0 && chk_req.out.trim() == "ok", "--check must stay exempt from LOFT_REQUIRE_NATIVE: {chk_req.out} / {chk_req.err}");
+
+  plain_req = run_mode_with_lib(driver, "os.environ['LOFT_REQUIRE_NATIVE']='1'; ", "--interpret", "", plain_src);
+  assert(plain_req.code == 0 && plain_req.out.trim() == "plain 7", "standalone interpret has no library fallback: {plain_req.out} / {plain_req.err}");
+
+  interp_refused = run_mode_with_lib(driver, "os.environ['LOFT_REQUIRE_NATIVE']='1'; ", "--interpret", libs, main_src);
+  assert(interp_refused.code != 0, "LOFT_REQUIRE_NATIVE=1 must refuse interpreted library: {interp_refused.out} / {interp_refused.err}");
+  assert(!interp_refused.out.contains("42"), "refused run must not execute main: {interp_refused.out}");
+  assert(interp_refused.err.contains("LOFT_REQUIRE_NATIVE is set") && (interp_refused.err.contains("leaf_lib.loft") || interp_refused.err.contains("mid_lib.loft")), "refusal must name switch and library: {interp_refused.err}");
+
+  nat_ok = run_mode_with_lib(driver, "os.environ['LOFT_REQUIRE_NATIVE']='1'; ", "--native", libs, main_src);
+  assert(nat_ok.code == 0 && nat_ok.out.trim() == "42", "--native with library must succeed under LOFT_REQUIRE_NATIVE=1: {nat_ok.out} / {nat_ok.err}");
+
+  nat_fail = run_mode_with_lib(driver, "os.environ['LOFT_REQUIRE_NATIVE']='1'; os.environ['LOFT_FORCE_NATIVE_BUILD_FAIL']='1'; ", "--native", "", plain_src);
+  assert(nat_fail.code != 0 && !nat_fail.out.contains("plain 7") && nat_fail.err.contains("LOFT_REQUIRE_NATIVE is set"), "failed native build under LOFT_REQUIRE_NATIVE=1 must error loudly: {nat_fail.out} / {nat_fail.err}");
+}

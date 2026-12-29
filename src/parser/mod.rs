@@ -551,6 +551,9 @@ pub struct Parser {
     /// A sandboxed script may mutate host data only via allow-listed `*.write`
     /// ops, never a raw field/element assignment.  Keyed by def_nr (idempotent).
     pub(crate) sandbox_raw_writes: HashMap<u32, crate::lexer::Position>,
+    /// `@FR-Cap-Own` — in a sandboxed def, each local bound with `&` and the variable the place
+    /// lies in, `(def, link, root)`: a write of the link is a write there (`Parser::note_link`).
+    pub(crate) sandbox_links: HashSet<(u32, u16, u16)>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -1844,6 +1847,12 @@ pub struct Parser {
     /// replayed from pass 1's tree, so one reading a field is lowered into a function of its
     /// own, whose body pass 2 reads (`@FR-F-Default`).  A COUNTER, as its siblings are.
     unplaced_fields: u32,
+    /// The calls pass 1 types and leaves empty: of a generic function, which has no instance before
+    /// pass 2, and of `map`, `any` and the other loops written as a call.  `sum(v) + 3` holds nothing
+    /// where the sum will stand.  A default replayed from that tree would add to null, so one with
+    /// such a call is lowered into a function (`@FR-F-Default`, `@FR-F-Default-Field`).  Counted on
+    /// both passes; a COUNTER, as its siblings are.
+    open_calls: u32,
     /// `@FR-F-Default-Fit` — functions pass 1 read under a type with fewer parameters.  Pass 2
     /// names another function there, which a default replayed from pass 1's tree would miss.
     fitted_names: u32,
@@ -1885,6 +1894,18 @@ pub struct Parser {
     /// How many ordinals [`Parser::next_lambda_name`] has handed out: a literal read again
     /// gives back those its first read took ([`Parser::reread_literal`]).
     pub(crate) lambdas_named: u32,
+    /// How many lambdas pass 1 read in place in a default it then gave a function of its own, by
+    /// where the default starts (`Parser::minted_default_again`).
+    pub(crate) default_lambdas: HashMap<(u16, u32, u32), u32>,
+    /// The defaults of the struct or variant being read that wait for a field declared further
+    /// down (`@FR-F-Default-Field`).
+    pub(crate) late_defaults: Vec<definitions::LateDefault>,
+    /// Those of every declaration, by where each starts: where it ends, and how many lambda
+    /// ordinals pass 1 took finding it out.
+    pub(crate) late_default_ends: HashMap<(u16, u32, u32), ((u32, u32), u32)>,
+    pub(crate) reading_late_defaults: bool,
+    /// The default being read reads, through `$`, a field not declared yet.
+    pub(crate) default_reads_later: bool,
     /// `(function, line, column)` of each struct literal pass 1 read twice.
     pub(crate) reread_literals: HashSet<(u32, u32, u32)>,
     /// The single **expected type** — the `⇐` checking mode (`@FR-T-Chk`) pushed into
@@ -2199,6 +2220,9 @@ pub struct Parser {
     /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
     pub(crate) enum_number_asked: bool,
     pub(crate) init_dollar_field_reads: u32,
+    /// `@FR-F-Default-Field` — how the last `$` below a lambda in that default reads the record:
+    /// there it is a capture, where anywhere else it is `Var(0)`.
+    pub(crate) init_captured_record: Option<Value>,
     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
     /// function of its own, the struct whose record `$` is there: inside that function `$`
     /// is its first parameter, `self`.
@@ -2669,6 +2693,7 @@ mod generic_writes;
 mod generics;
 mod given_answers;
 mod given_closure;
+mod group_holders;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -2848,6 +2873,7 @@ impl Parser {
             unresolved_names: 0,
             unresolved_types: 0,
             unplaced_fields: 0,
+            open_calls: 0,
             fitted_names: 0,
             default_reads: None,
             data,
@@ -2876,6 +2902,7 @@ impl Parser {
             def_sandbox: HashMap::new(),
             sandbox_unbounded_loops: HashMap::new(),
             sandbox_raw_writes: HashMap::new(),
+            sandbox_links: HashSet::new(),
             sandbox_fn_refs: HashMap::new(),
             declared_capabilities: HashSet::new(),
             member_access: HashMap::new(),
@@ -3173,6 +3200,11 @@ impl Parser {
             fn_ref_read_attr: None,
             lambda_counters: HashMap::new(),
             lambdas_named: 0,
+            default_lambdas: HashMap::new(),
+            late_defaults: Vec::new(),
+            late_default_ends: HashMap::new(),
+            reading_late_defaults: false,
+            default_reads_later: false,
             reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,
@@ -3253,6 +3285,7 @@ impl Parser {
             init_dollar_uses: 0,
             enum_number_asked: false,
             init_dollar_field_reads: 0,
+            init_captured_record: None,
             dollar_record: None,
             upgrade_fills: false,
             in_par_body: false,
@@ -3349,6 +3382,10 @@ impl Parser {
         *code = Value::Call(op_d_nr, args);
         Some(crate::data::I64.clone())
     }
+
+    /// The parameter a field default's function takes its record in, `$` in the default.  Not
+    /// `self`: that would make it a method, and a variant's method is dispatched on the enum.
+    pub(crate) const RECORD_PARAM: &'static str = "__record";
 
     /// The `Block` name [`build_default`](Parser::build_default) stamps on an `x?`
     /// default it could not decide — the operand's type is a type VARIABLE, so the

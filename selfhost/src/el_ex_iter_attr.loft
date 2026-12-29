@@ -15,6 +15,7 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_ex_assign;
+use el_group;
 use el_ex_into;
 use el_ex_place;
 use el_ex_vector;
@@ -660,17 +661,9 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     if db_tp >= 0 && is_source_place(e, scoll) {
       rec = el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, if at >= 0 { at + 3 } else { 0 }));
       hrem = el::cl(e, "OpHashRemove", [scoll, ir::NdVar { n: rec }, ir::NdInt { n: db_tp }]);
-      hfield = match scoll { NdCall { def_nr: hfd } => el::def(e, hfd).name == "OpGetField", _ => false };
-      hsite: el_ex_object::FieldSite? = if hfield { el_ex_object::keyed_field_site(e, vars, scoll) } else { null };
-      hmembers = if hsite != null { el_ex_object::keyed_group_members(e, hsite!.tp, hsite!.off) } else { [] };
-      if len(hmembers) >= 2 {
-        hgops: vector<ir::Node> = [];
-        for hm in hmembers {
-          if hm.off != hsite!.off {
-            hgops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(scoll, hm.off, content: hm.content), ir::NdVar { n: rec }, ir::NdInt { n: hm.content + el_ex_object::CLEAR_KEYED_VIEW }])];
-          }
-        }
-        hrem = ir::NdInsert { items: hgops + [hrem] };
+      hunlinks = el_group::sibling_unlinks(e, vars, scoll, ir::NdVar { n: rec });
+      if len(hunlinks) > 0 {
+        hrem = ir::NdInsert { items: hunlinks + [hrem] };
       }
       if el_types::holds_generator(e, elem, []) {
         hrel = el_ex_frame_release::element_frame_release(e, vars, elem, ir::NdVar { n: rec });
@@ -687,7 +680,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   // slice walk, call-backed `_vector_N`, linked-group unlinks, and generator-holding elements —
   // ).
   vcu = el_ir::unspan(coll);
-  if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [vcu]) || !el_ex_name::repeatable_place(e, vcu)) {
+  if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [vcu]) || !el_group::read_again(e, vars, vcu)) {
     vcu = ir::NdVar { n: lc!.coll_var };
   }
   vct = if !(vcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, vcu))) } else { ir::TyVoid };
@@ -696,7 +689,9 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   }
   idx_nm = "{el_vars::name_of(vars, lv)}#index";
   idx = el_vars::var(vars, idx_nm, el_vars::loop_kind(vars, idx_nm));
-  if e.first_pass && !(vcu is NdNull) && (vct is TyVector || el_types::is_unknown(vct) || el_types::is_unknown(elem)) {
+  // The first pass has no field positions yet, so the collection's type is not known here: the
+  // second pass judges the removal.
+  if e.first_pass {
     if idx >= 0 {
       el_vars::in_use(vars, idx, true);
     }
@@ -705,14 +700,10 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   row = el_ex_vector::append_row(e, elem);
   if !(vcu is NdNull) && (vct is TyVector) && idx >= 0 && row >= 0 {
     el_vars::in_use(vars, idx, true);
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
     vfield = match vcu { NdCall { def_nr: vfd } => el::def(e, vfd).name == "OpGetField", _ => false };
     holds_gen = el_types::holds_generator(e, elem, []);
-    vsite: el_ex_object::FieldSite? = if vfield { el_ex_object::keyed_field_site(e, vars, vcu) } else { null };
-    vmembers = if vsite != null { el_ex_object::keyed_group_members(e, vsite!.tp, vsite!.off) } else { [] };
-    step_v = if (at >= 0 || len(vmembers) >= 2) && (vfield || len(vmembers) >= 2 || (holds_gen && !(el_types::base(elem) is TyIterator))) {
+    vgrouped = el_group::grouped(e, vars, vcu);
+    step_v = if (at >= 0 || vgrouped) && (vfield || vgrouped || (holds_gen && !(el_types::base(elem) is TyIterator))) {
       el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, if at >= 0 { at + 3 } else { 0 }))
     } else {
       lv
@@ -722,14 +713,8 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     von = if vars.reversed.contains(lv) { 64 } else { 0 };
     vrem = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: row }]);
     // A member of a linked group: the element leaves every sibling first (`@FR-Col-Group`).
-    if len(vmembers) >= 2 {
-      gops: vector<ir::Node> = [];
-      for vm in vmembers {
-        if vm.off != vsite!.off {
-          gops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(vcu, vm.off, content: vm.content), ir::NdVar { n: step_v }, ir::NdInt { n: vm.content + el_ex_object::CLEAR_KEYED_VIEW }])];
-        }
-      }
-      vrem = ir::NdInsert { items: gops + [vrem] };
+    if vgrouped {
+      vrem = ir::NdInsert { items: el_group::sibling_unlinks(e, vars, vcu, ir::NdVar { n: step_v }) + [vrem] };
     }
     if holds_gen {
       vrel: ir::Node? = null;
@@ -750,17 +735,17 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   }
   // Ordered keyed walk (`sorted`, `index`, forward or `rev(...)`).
   kcu = el_ir::unspan(coll);
-  if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [kcu]) || !el_ex_name::repeatable_place(e, kcu)) {
+  if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [kcu]) || !el_group::read_again(e, vars, kcu)) {
     kcu = ir::NdVar { n: lc!.coll_var };
   }
   kct = if !(kcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, kcu))) } else { ir::TyVoid };
   if kct is TyVoid && lc != null && lc!.coll_var >= 0 {
     kct = el_types::base(el_types::peel_link(el_vars::tp(vars, lc!.coll_var)));
   }
+  if kct is TyVoid && lc != null {
+    kct = el_types::base(el_types::peel_link(lc!.coll_tp));
+  }
   if !(kcu is NdNull) && (kct is TySorted || kct is TyIndex) {
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
     kst_nm = "{el_vars::name_of(vars, lv)}#iter_state";
     kst = el_vars::var(vars, kst_nm, el_vars::loop_kind(vars, kst_nm));
     krd = el_types::keyed_elem(kct);
@@ -772,21 +757,14 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
       karg = if (kct is TyIndex) { kkn } else { el::def(e, krd).known_type };
       krem = el::cl(e, "OpRemove", [ir::NdVar { n: kst }, kcu, ir::NdInt { n: kon }, ir::NdInt { n: karg }]);
       kfield = match kcu { NdCall { def_nr: kfd } => el::def(e, kfd).name == "OpGetField", _ => false };
-      ksite: el_ex_object::FieldSite? = if kfield { el_ex_object::keyed_field_site(e, vars, kcu) } else { null };
-      kmembers = if ksite != null { el_ex_object::keyed_group_members(e, ksite!.tp, ksite!.off) } else { [] };
-      step_rm = if (at >= 0 || len(kmembers) >= 2) && (kfield || len(kmembers) >= 2 || el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, [])) {
+      kgrouped = el_group::grouped(e, vars, kcu);
+      step_rm = if (at >= 0 || kgrouped) && (kfield || kgrouped || el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, [])) {
         el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, if at >= 0 { at + 3 } else { 0 }))
       } else {
         lv
       };
-      if len(kmembers) >= 2 {
-        kgops: vector<ir::Node> = [];
-        for km in kmembers {
-          if km.off != ksite!.off {
-            kgops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(kcu, km.off, content: km.content), ir::NdVar { n: step_rm }, ir::NdInt { n: km.content + el_ex_object::CLEAR_KEYED_VIEW }])];
-          }
-        }
-        krem = ir::NdInsert { items: kgops + [krem] };
+      if kgrouped {
+        krem = ir::NdInsert { items: el_group::sibling_unlinks(e, vars, kcu, ir::NdVar { n: step_rm }) + [krem] };
       }
       if el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, []) {
         kfrel = el_ex_frame_release::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
@@ -796,6 +774,10 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
       }
       return ex(krem, ir::TyVoid);
     }
+  }
+  // The first pass may not know the collection's type yet: a variant's field has none there.
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   el::refuse(e, "a `#remove` in a walk that is not a forward walk of a vector local");
   ex(ir::NdNull, ir::TyVoid)
