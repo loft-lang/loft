@@ -32,13 +32,14 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 2 | The emitted C of the ten programs of the last row: `emit_compare.py` finds 80 of their 613 shared functions different, and `type_names_test.loft` is not compared yet (it needs its `--lib` flags).  Sort the differences by cause and cure each cause once, the largest first | `emit_compare.py` answers `same` for all ten, or a cause that is another row here is named |
 | 4 | Part 8, rows 31 and 32: a store that shrank is written together, and the notice of a newer release | a test for each |
 | 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
 | 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
 | 8 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
 | 9 | Part 8, rows 27 and 28: the day in the version of a daily build, and the rows of a release | as the rows say |
+| 10 | Three programs the port got wrong when they were found; run each on the current base first and cure what is still wrong: a lambda that answers a copy of its record parameter (`fn(h: S) -> S { y = h; y }`) leaves a store; a generic that answers `vector<U>`, or a struct that holds one, with a variant given for `U`, is refused; `v.by_k[11] = E { … }` on a struct with two keyed members is taken where the Rust refuses it | a cell for each, right in both halves |
+| 11 | The emitted C once more, on a wider sample: 60 cells of the language suite picked by `emit_compare.py` over the chapters, sorted by cause as in the last row, each cause cured once.  The type numbers and `loft_tnames` belong to @PLN253 | the sample answers `same`, or a difference has its line in `C_DIFFERENCES.md` |
 
 The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
 the offer.  When fewer than three are left, say that too.
