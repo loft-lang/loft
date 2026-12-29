@@ -704,11 +704,13 @@ pub fn vector_row_def(e: el::El, tp: ir::TypeT, at: integer) {
   }
 }
 
-// Does a list of lists end in a record that has no row yet?
+// Does a list of lists end in a record that has no row yet?  (`S?` is stored behind its tag, whose
+// enum has a row of its own.)
 fn leaf_has_no_row(e: el::El, tp: ir::TypeT) -> boolean {
   match el_types::base(tp) {
-    TyVector { inner } => leaf_has_no_row(e, inner),
+    TyVector { inner } => leaf_has_no_row(e, el_types::list_element(e, inner)),
     TyReference { n } => n >= 0 && el::def(e, n).known_type == el_schema::NO_TYPE,
+    TyEnum { n } => n >= 0 && el::def(e, n).known_type == el_schema::NO_TYPE,
     _ => false
   }
 }
