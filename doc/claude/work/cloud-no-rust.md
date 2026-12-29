@@ -11,6 +11,8 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 | Order | Work | Done when |
 |---|---|---|
 | first | **The rest you named yourself**: the cure of `v: vector<text> not null` on the built port, and the 2 of 431 cases in which `said_parse` differs | offered with a `Ready-to-merge:` line |
+| now | **Offer what is cured**: the cures of #3438, #3447 to #3450, #3452, #3454 and #3455, each that stands in both halves with its cell, as one cut with a `Ready-to-merge:` line.  Name in it what is not checked; one that is not finished stays out | the line is on your branch |
+| after it | **#3456**, the name of a type written as a value is taken for `null`: claim it, and look at it with #3454 as one set (a value where a type stands, and the reverse) | cured in both halves with a refusal cell |
 | 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
 | 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
 

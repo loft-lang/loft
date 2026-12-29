@@ -1126,6 +1126,11 @@ in a loop, `a()` could call a closure the pass had released (#3401).
 **A closure given to a `&` parameter replaces the caller's.**  With `fn sets(l: &fn() -> integer, …) { l = …; }`, the
 closure the caller's name held before stayed in memory, or the new one was released twice (#3403).
 
+**A local given an `if` or a `match` again owns the record of the arm that ran.**
+`ft = if i == 0 { may(mk(5)) } else { ex(mk(5), mk(6)).tp }`, where `may` can answer its argument, read a record
+that was released and freed another twice; beside a local, `if c { may(a) } else { b }`, one record a program was never
+freed (loft#3128).
+
 **A tuple local answered inside another tuple is released once.**  `m = (L { n: 3 }, 2); (m, 5)` freed the
 record of `m` twice, in a plain function and in a generic one, for a record, a list, a hash or a variant (loft#3130).
 
@@ -2502,6 +2507,14 @@ variable came from a pattern.
 the table of 20,000, and every walk over it read that whole table.  The next row added now makes the table
 again at the size of what is left, and `store_reclaim` can then return the memory.  A hash whose rows come and
 go keeps its size, where its table used to double each time it filled up with removed rows (#3116).
+
+**A closure kept from an earlier pass of a loop can be replaced after the loop.**  With `if i == 0 { s = f; }`
+in a loop whose closures share a struct, writing another closure to `s` afterwards could stop the program ("a
+store was freed twice").
+
+**`null` in one branch no longer leaks what the pass before it made.**  In a loop, `h = H { f: if i == 1 { null }
+else { make(i) } }` kept the record of the pass ahead of the `null` until the program ended; so did a `match`, a
+field write and a list's element.
 
 ## 2026-12
 

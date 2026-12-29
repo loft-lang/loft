@@ -545,6 +545,12 @@ fn field_record_holds() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_FIELD_RECORD_HOLDS").is_none())
 }
 
+/// `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` — a capture freed through the struct's fn field that
+/// holds the closure is not read as a free (`Run::free_field_capture`).
+fn field_capture_free() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FIELD_CAPTURE_FREE").is_some())
+}
+
 /// `LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD=1`: a capture into a fn field's record is taken over
 /// even where the captured store holds the record's own host (the records' bisect switch).
 fn hosted_capture_hold() -> bool {
@@ -2537,6 +2543,9 @@ fn finding_lines(data: &Data, d: u32, run: &Run) -> (Vec<String>, ShapeOut) {
             run.shape.vetoes_leak(f.site)
         } else {
             run.shape.vetoes(f.kind, subject, *line)
+                || run
+                    .host_of_record(subject)
+                    .is_some_and(|host| run.shape.vetoes(f.kind, &host, *line))
         };
         if f.kind == "leak"
             && run.shape.explain

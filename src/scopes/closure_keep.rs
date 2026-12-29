@@ -425,6 +425,19 @@ impl Scopes<'_> {
             }
             releases.push((at, call("OpFreeRef", t, data)));
             releases.push((at, v_set(t, Value::Null)));
+            // It holds nothing from here, so its views name nothing either: one left on a record
+            // this pass released, or that another name releases later, would be read as a live
+            // taker by the next hand-over (`closure_keep_handover`).
+            if crate::keys::pass_end_view_reset() {
+                let mut views: Vec<u16> = self
+                    .closure_keep
+                    .kept
+                    .iter()
+                    .filter_map(|((v, _), h)| (*v == t).then_some(*h))
+                    .collect();
+                views.sort_unstable();
+                releases.extend(views.into_iter().map(|h| (at, v_set(h, Value::Null))));
+            }
         }
         releases.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         out.extend(releases.into_iter().map(|(_, release)| release));
