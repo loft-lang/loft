@@ -3082,6 +3082,12 @@ pub fn coro_stage_rem(c_rec: integer, ckind: integer, tp: integer, cs: integer, 
 fn c_test_arm(on: boolean);
 #c "loft_crt_test_arm" "void(int64_t)"
 
+fn c_fault_at() -> integer;
+#c "loft_crt_fault_at" "int64_t(void)"
+
+// The address `test_faulted` reads, for a loop that asks at every turn (`peek_i32`).
+pub fn fault_at() -> integer { c_fault_at() }
+
 fn c_test_faulted_now() -> integer;
 #c "loft_crt_test_faulted_now" "int64_t(void)"
 
@@ -3367,6 +3373,17 @@ fn c_loads(lib: text, llen: integer) -> integer;
 
 // Is the system's library `lib` there to be loaded?
 pub fn loads(lib: text) -> boolean { c_loads(lib, lib.size()) != 0 }
+
+fn c_own_pid() -> integer;
+#c "loft_crt_own_pid" "int64_t()"
+fn c_pid_alive(pid: integer) -> integer;
+#c "loft_crt_pid_alive" "int64_t(int64_t)"
+
+// The process this is.
+pub fn own_pid() -> integer { c_own_pid() }
+
+// Does process `pid` run?  A number that is no process id names none.
+pub fn pid_alive(pid: integer) -> boolean { c_pid_alive(pid) != 0 }
 
 // Close `path` to everybody else.
 pub fn close_file(path: text) -> boolean {

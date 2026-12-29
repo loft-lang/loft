@@ -150,6 +150,7 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
   } else if s.native >= 0 {
     idx = s.native;
     s.native = -1;
+    if s.stopped { return false; }
     if trace {
       eprintln("at {s.code_pos} sp {s.stack_pos} native {img.natives[idx] ?? ""}");
     }

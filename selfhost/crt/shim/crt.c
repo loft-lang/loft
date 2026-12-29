@@ -38,6 +38,9 @@
 #endif
 #define LOFT_CRT_H 1
 #include "loft_crt.h"
+/* A write into a value that `expose` pinned stops an interpreted program (`@FR-H-WriteLocked`), as it
+ * does in the verify build; a compiled one leaves it to the program. */
+#define LOFT_LOCK_CHECK 1
 /* `LOFT_STRICT_STORES` and `LOFT_POISON` on the interpreted program's stores (loft_rt.h): the shim
  * carries the checks and the run's environment says which are on.  A use after free is kept for the
  * interpreter to tell (`loft_crt_strict_take`): a position in the bytecode is all this side has. */
@@ -454,6 +457,7 @@ static inline int loft_crt_text_field_ok(loft_cx *cx, int64_t store, int64_t rec
     return 1;
 }
 
+int64_t loft_crt_fault_at(void) { return (int64_t) (uintptr_t) &loft_crt_test_faulted; }
 int64_t loft_crt_test_faulted_now(void) {
     return loft_crt_test_faulted ? 1 : 0;
 }
@@ -2296,7 +2300,7 @@ void loft_crt_lock_constant(int64_t store) {
     loft_cx *cx = &loft_main_cx;
     loft_store_t *s = &cx->stores[store];
     s->pinned = 1;
-    s->read_only = 1;
+    s->read_only = LOFT_RO_CONST;
 }
 
 /* A constant's store released by the run that built it: unpinned and writable first, as the
@@ -6300,3 +6304,28 @@ void loft_crt_unclaim(int64_t h, const char *path, int64_t plen) {
     close((int) h);
 #endif
 }
+/* The process this is, and whether `pid` is one that runs: asked before what a process left behind is
+ * thrown away.  0 and what lies past a process id name none, and are never asked: to `kill` they are a
+ * group.  One that may not be signalled runs. */
+#if defined(_WIN32)
+#include <process.h>
+int64_t loft_crt_own_pid(void) { return (int64_t) _getpid(); }
+int64_t loft_crt_pid_alive(int64_t pid) {
+    if (pid <= 0 || pid > INT64_C(0xffffffff)) return 0;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD) pid);
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+    DWORD code = 0;
+    int runs = !GetExitCodeProcess(h, &code) || code == STILL_ACTIVE;
+    CloseHandle(h);
+    return runs;
+}
+#elif defined(__wasi__)
+int64_t loft_crt_own_pid(void) { return 1; }
+int64_t loft_crt_pid_alive(int64_t pid) { (void) pid; return 1; }
+#else
+int64_t loft_crt_own_pid(void) { return (int64_t) getpid(); }
+int64_t loft_crt_pid_alive(int64_t pid) {
+    if (pid <= 0 || pid > INT32_MAX) return 0;
+    return kill((pid_t) pid, 0) == 0 || errno == EPERM;
+}
+#endif

@@ -670,6 +670,11 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
   }
   if void || rw == "str" {
     out += "        {body}\n";
+    step = rename("step", names, locals);
+    if body.contains("ip += {step};") {
+      // A jump back is where a loop looks whether the runtime stopped the program meanwhile.
+      out += "        if {step} < 0 && crt::peek_i32(fault, 0) != 0 {{ s.code_pos = ip; s.stack_pos = sp; s.depth = fd; return; }}\n";
+    }
   } else {
     nv = if rw == "bool" { "nvb" } else if rw == "f64" { "nvf" } else if rw == "f32" { "nvs" } else { "nvi" };
     out += "        {nv}: {answer_type(rw)} = {body};\n";
@@ -696,7 +701,7 @@ fn run_fn(arms: text, wide_arms: text) -> text {
   out += "#long \"generated: one arm per operator\"\n";
   out += "pub fn run(s: state::State, end: integer) {{\n";
   out += "  stk = s.stk;\n  ip = s.code_pos;\n  sp = s.stack_pos;\n  cap = s.stack_cap;\n";
-  out += "  base = crt::stack_base(stk);\n  cbase = s.code_held;\n  fbase = s.fbase;\n  fd = s.depth;\n  rp = -1;\n";
+  out += "  base = crt::stack_base(stk);\n  cbase = s.code_held;\n  fbase = s.fbase;\n  fd = s.depth;\n  rp = -1;\n  fault = crt::fault_at();\n";
   out += "  top = cap - 8;\n  safe = len(s.code) - {OPERAND_SPAN};\n";
   out += "  #ends \"the interpreted code reaches end when its entry frame returns; a stop or a native call returns from the loop\"\n";
   out += "  while ip != end {{\n    if ip >= 0 && ip <= safe && sp >= 0 && sp <= top {{\n";
