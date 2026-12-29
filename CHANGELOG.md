@@ -492,7 +492,7 @@ fields are declared, so `struct S { a: integer = $.b, b: integer = 2 }` gave `a`
 `b` had not been filled yet.  That is now an error where the struct is declared; move `b` above
 `a`.  The same holds for a read through a computed field, and for a default that passes `$`
 whole.  A field with no default can still be read from anywhere.  No library or game we checked
-has such a default.
+has such a default.  The same holds for the fields of an enum's variant.
 
 **A literal in an `if` or `while` condition is text.**  In a function that returns a type with
 `operator lit` (a `SqlText`), `if t.refusal != "" { … }` built the `""` as a `SqlText` and the
@@ -1058,6 +1058,10 @@ answers elsewhere, and a function value in it may read the record: `= { f = fn(x
 In a **generic** struct a default that builds a value from `$`, such as `text = "{$.n}"`, answered garbage,
 and `fn f<T>(v: T, w: vector<T> = [v, v])` stopped the compiler; both work (loft#3398).  A variant's default
 may read the fields before it through `$`, as a struct's may.
+
+**`$` in a default is the record that holds the field.**  With `struct A { c: integer = 2, l: integer = $.c + 1 }`
+in a field `b: A`, a literal that leaves `b` out filled `b.l` from the first field of the outer record.  And a
+computed field of a record inside the function's first variable, `h.d.twice`, stopped the compiler.
 
 **An append reads its items before the list grows.**  In `t.rs += [R { n: held(t) }, R { n: held(t) }]`, where
 `held` counts `t.rs`, the second item also counted the first one when `held` takes its parameter as `const`

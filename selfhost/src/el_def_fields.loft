@@ -175,6 +175,64 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
   }
 }
 
+// A stored default that waits for a field declared further down (`Parser::LateDefault`).
+struct LateDefault { ld_name: text, ld_tn: integer, ld_type: ir::TypeT, ld_init: integer }
+
+// Does the default at `init` read, through `$`, a field of this declaration not read yet?
+fn reads_undeclared_field(e: el::El, d: integer, init: integer, fields: vector<integer>) -> boolean {
+  names: vector<text> = [];
+  for f in fields {
+    match e.p.nodes[f] {
+      SFieldDecl { name } => { names += [name]; },
+      _ => {}
+    }
+  }
+  reads: vector<text> = [];
+  _ = dollar_field_reads(e, init, names, reads);
+  for r in reads {
+    if el_ex_base::attr_nr(el::def(e, d), r) < 0 {
+      return true;
+    }
+  }
+  false
+}
+
+// The default at `init` of field `fname`, whose type `t` is written at `tn`.
+fn stored_default(e: el::El, d: integer, fname: text, tn: integer, t: ir::TypeT, init: integer) -> ir::Node? {
+  // `parse_stored_default`: a default no construction site can replay in place is a
+  // function of its own, `n___dflt_<Struct>_<field>`, minted here on the first pass and
+  // re-read into it on the second; the stored default is the call (`default_value_fn`).
+  // (One that reads `$` is a function OF THE RECORD (`@FR-F-Default-Field`), its one
+  // parameter what `$` names inside it.  In a generic struct that is `G<T>`, and the
+  // function is a generic one: each instance's default calls its own copy,
+  // `instance_default`.)
+  // (`calls_below`, `@FR-F-Order`: a default calling a function declared below is hoisted
+  // on the first pass, whatever it answers, and the second pass follows that decision.)
+  dflt_nm = default_name(e, d, fname);
+  dflt_nr = if e.first_pass { -1 } else { el::made_nr(e, "n_{dflt_nm}") };
+  below = if e.first_pass { calls_undeclared(e, init, []) } else { dflt_nr >= 0 };
+  rec = record_in_scope(e, d);
+  // (Below a lambda `$` is written as the parameter by the first pass, `dollar_as_param`.)
+  of_record = reads_dollar(e, init) || (dflt_nr >= 0 && el::def(e, dflt_nr).attributes[0]?.name == el::RECORD_PARAM);
+  // Each instance of a generic enum lays its variants out for itself.
+  laid_out_apart = of_record && rec != d && el::def(e, d).def_type == el::DT_ENUM_VALUE;
+  if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, init, t) || builds_nullable_record(e, init, t))) {
+    // (A value of type `vector<T>` names its `T` through the record.)
+    if of_record || el_types::names_type_var(e, t) {
+      dollar_as_param(e, init, false);
+      prev_dr = e.dollar_record;
+      e.dollar_record = rec;
+      dv = hoisted_default(e, dflt_nm, tn, init, pre_args: [el_definitions::Argument { name: el::RECORD_PARAM, typedef: record_param_type(e, rec), constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
+      e.dollar_record = prev_dr;
+      dv
+    } else {
+      hoisted_default(e, dflt_nm, tn, init)
+    }
+  } else {
+    field_default_value(e, init, t)
+  }
+}
+
 // `Parser::parse_field` for each field of struct or struct variant `d`, on the first pass: an
 // attribute of its declared type, mutable, nullable only when the type is `τ?` (an integer
 // field's spec records it).  A field modifier, a default and a capture are refused by name.
@@ -182,6 +240,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
 pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
   ctx = e.context;
   e.context = d;
+  late: vector<LateDefault> = [];
   for f in fields {
     match e.p.nodes[f] {
       SFieldDecl { public, lexeme, fixed, name: fname, mods } => {
@@ -205,36 +264,13 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         fi = field_init_node(e, mods);
         dv: ir::Node? = null;
         if fi != null {
-          // `parse_stored_default`: a default no construction site can replay in place is a
-          // function of its own, `n___dflt_<Struct>_<field>`, minted here on the first pass and
-          // re-read into it on the second; the stored default is the call (`default_value_fn`).
-          // (One that reads `$` is a function OF THE RECORD (`@FR-F-Default-Field`), its one
-          // parameter what `$` names inside it.  In a generic struct that is `G<T>`, and the
-          // function is a generic one: each instance's default calls its own copy,
-          // `instance_default`.)
-          // (`calls_below`, `@FR-F-Order`: a default calling a function declared below is hoisted
-          // on the first pass, whatever it answers, and the second pass follows that decision.)
-          dflt_nm = default_name(e, d, fname);
-          dflt_nr = if e.first_pass { -1 } else { el::made_nr(e, "n_{dflt_nm}") };
-          below = if e.first_pass { calls_undeclared(e, fi!, []) } else { dflt_nr >= 0 };
-          rec = record_in_scope(e, d);
-          // (Below a lambda `$` is written as the parameter by the first pass, `dollar_as_param`.)
-          of_record = reads_dollar(e, fi!) || (dflt_nr >= 0 && el::def(e, dflt_nr).attributes[0]?.name == el::RECORD_PARAM);
-          // Each instance of a generic enum lays its variants out for itself.
-          laid_out_apart = of_record && rec != d && el::def(e, d).def_type == el::DT_ENUM_VALUE;
-          if below || laid_out_apart || (of_record && dollar_hoists(e, fi!, t!)) || (!of_record && (hoists_field_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!))) {
-            // (A value of type `vector<T>` names its `T` through the record.)
-            if of_record || el_types::names_type_var(e, t!) {
-              dollar_as_param(e, fi!, false);
-              prev_dr = e.dollar_record;
-              e.dollar_record = rec;
-              dv = hoisted_default(e, dflt_nm, tn!, fi!, pre_args: [el_definitions::Argument { name: el::RECORD_PARAM, typedef: record_param_type(e, rec), constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
-              e.dollar_record = prev_dr;
-            } else {
-              dv = hoisted_default(e, dflt_nm, tn!, fi!);
-            }
+          // `@FR-F-Default-Field` — a default that reads a field declared further down is read once
+          // every field is known, and with it that field's type (`Parser::read_late_defaults`).
+          if e.first_pass && reads_undeclared_field(e, d, fi!, fields) {
+            late += [LateDefault { ld_name: fname, ld_tn: tn!, ld_type: t!, ld_init: fi! }];
+            dv = ir::NdNull;
           } else {
-            dv = field_default_value(e, fi!, t!);
+            dv = stored_default(e, d, fname, tn!, t!, fi!);
           }
           if dv == null {
             continue;
@@ -361,6 +397,13 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         e.b.data.definitions[d].attributes += [a];
       },
       _ => {}
+    }
+  }
+  for l in late {
+    lv = stored_default(e, d, l.ld_name, l.ld_tn, l.ld_type, l.ld_init);
+    la = el_ex_base::attr_nr(el::def(e, d), l.ld_name);
+    if lv != null && la >= 0 {
+      e.b.data.definitions[d].attributes[la].value = [lv!];
     }
   }
   if !e.first_pass {
@@ -1067,9 +1110,11 @@ pub fn calls_parameter(e: el::El, n: integer, names: vector<text>) -> boolean {
   false
 }
 
+// (A `?` or `!` after a value holds it in a temporary, as `??` holds its subject.)
 fn has_coalesce(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SBin { op: cop } => { if cop == "??" { return true; } },
+    SPostfix { op: pop } => { if pop == "?" || pop == "!" { return true; } },
     _ => {}
   }
   for c in el_length::children(e, n) {

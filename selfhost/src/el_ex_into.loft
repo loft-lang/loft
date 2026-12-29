@@ -3971,6 +3971,10 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   match el_ir::unspan(at.value[0] ?? ir::NdNull) {
     NdCall { def_nr: hd, args: hda } => {
       is_dflt = el::is_default_fn(e, hd);
+      // (A template's own literal never runs: each instance lowers it again, at its own types.)
+      if is_dflt && el_types::is_open_instance(e, d) {
+        return [];
+      }
       pre_c: vector<ir::Node> = if len(hda) > 0 { [rec] } else { [] };
       pre_t: vector<ir::TypeT> = if len(hda) > 0 { [ir::TyReference { n: d, dep: [] }] } else { [] };
       // A text: the call itself, handed its work text as any text-answering call is.
