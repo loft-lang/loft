@@ -6,6 +6,8 @@
 // this module, since `ir::Bundle`'s parts are not public outside the package.
 
 use ir;
+use per_file;
+use lazy_drivers;
 
 // Return `elaborated` carrying `image`'s non-IR metadata (constants, sidecars, host facts), leaving
 // `image` untouched so a shared `std` bundle can be reused across any number of files in a batch.
@@ -24,8 +26,9 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated.reflect = image.reflect;
   elaborated.tls_lines = image.tls_lines;
   elaborated.sql_plans = image.sql_plans;
-  elaborated.lazy_drivers = image.lazy_drivers;
-  elaborated.lazy_refusal = image.lazy_refusal;
+  lazy = lazy_drivers::drivers(elaborated);
+  elaborated.lazy_drivers = lazy.list;
+  elaborated.lazy_refusal = lazy.refusal;
   elaborated.open_world = elaborated.open_world || image.open_world;
   elaborated.consts = image.consts;
   // The standard library's admitted tail self-calls (`@FR-R-TailSelf`), beside the program's own.
@@ -33,6 +36,14 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   // other compiler split off (`host_result`) would name another function here.
   elaborated.tail_self_admitted = [for x in image.tail_self_admitted if library_function(image, elaborated, x) && !has(elaborated.tail_self_admitted, x) { x }] + elaborated.tail_self_admitted;
   elaborated
+}
+
+// What the passes ask of a build whose units are compiled apart (`Data::per_file`), from the state
+// of the headers placed.
+pub fn built_apart(b: ir::Bundle, st: per_file::PlacedState) {
+  b.per_file = st.per_file;
+  b.copied_callees = [for d in st.copied_callees { d }];
+  b.package_sources = [for s in st.package_sources { s }];
 }
 
 // Is definition `d` the same function of the standard library in both bundles?
@@ -58,6 +69,14 @@ pub fn lint_snapshot(b: ir::Bundle) -> ir::Bundle {
   snap = ir::empty_bundle();
   snap.data.definitions = [for d in b.data.definitions { d }];
   snap.types = [for t in b.types { t }];
+  // What the headers say of the functions placed from them: without it a placed callee reads as a
+  // native here, and a check that asks what it does to its arguments finds nothing.
+  snap.data.answers_elsewhere = [for n in b.data.answers_elsewhere { n }];
+  snap.data.params_elsewhere = [for n in b.data.params_elsewhere { n }];
+  snap.data.facts_elsewhere = [for f in b.data.facts_elsewhere { f }];
+  snap.return_classes = [for c in b.return_classes { c }];
+  // The lints read a placed function as the scope pass and what follows it do.
+  snap.scoped = true;
   snap
 }
 

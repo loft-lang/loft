@@ -15,6 +15,7 @@
 // answers) is the `Calls` record, made per program.
 
 use ir;
+use binds;
 use loop_shape;
 use opt_non_sentinel;
 use char_walk;
@@ -81,10 +82,13 @@ struct Answer {
 pub struct Calls {
   answers: vector<Answer>,
   depth: integer,
+  // @PLN249 B10 — in a per-file build, the file of the function being written (`range::enter_home`): a callee
+  // of another file has its body in a unit compiled apart, and its range is unknown.
+  pub home: text,
 }
 
 pub fn new_calls() -> Calls {
-  Calls { answers: [], depth: 0 }
+  Calls { answers: [], depth: 0, home: "" }
 }
 
 // A walk's facts as the range analysis reads them: the loop's scope, and whether its null
@@ -612,7 +616,7 @@ fn is_return_node(n: ir::Node) -> boolean {
 // one-expression body at the call site, a longer one through its own facts under the
 // parameters' seeds, kept per callee and argument ranges.
 fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, d: integer, args: vector<ir::Node>, elem: integer, depth: integer) -> (boolean, integer, integer) {
-  if depth >= CALL_DEPTH {
+  if depth >= CALL_DEPTH || binds::out_of_home(b, c.home, d) {
     return no_rg();
   }
   def = &b.data.definitions[d]!;

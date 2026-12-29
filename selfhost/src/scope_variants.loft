@@ -36,6 +36,7 @@ use ir_ctor_literal;
 use scope_witness;
 use scope_displaced_closure;
 use scope_held_answer;
+use scope_wrapper_chains;
 use scope_capture_builds;
 use scope_closure_copy;
 
@@ -161,6 +162,8 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     caller = queue[at]!;
     at += 1;
     settle_exits(b, caller);
+    scope_wrapper_chains::call_by_name(b, caller);
+    scope_wrapper_chains::name_inner_calls(b, caller);
     lend_copies(b, ops, from, caller, queue);
     hand_over_closures(b, ops, from, caller, built, queue);
     f = b.data.definitions[caller]!.variables;
@@ -437,7 +440,7 @@ fn calls_answer(b: ir::Bundle, n: ir::Node) -> boolean {
 fn lend(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, body: ir::Node, n: ir::Node, unnamed_here: boolean) -> ir::Node {
   match n {
     NdCall { def_nr, args } => if unnamed_here && answers_fn(b, n) && wants_copy(b, ops, from, caller, f, n) {
-      out = scope_closure_copy::copied_call(b, from, f, body, def_nr, args);
+      out = scope_closure_copy::copied_call(b, from, caller, f, body, def_nr, args);
       if moved_closures(b, ops, from, caller, f, out, [], []) >= 0 {
         return out;
       }
@@ -503,7 +506,7 @@ fn moved_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, 
     NdCall { def_nr, args: a } => { g = def_nr; args = a; },
     _ => { return -1; }
   }
-  if !answers_fn(b, c) || !movable_callee(b, from, g) {
+  if !answers_fn(b, c) || !movable_callee(b, from, caller, g) {
     return -1;
   }
   attrs = b.data.definitions[g]!.attributes;
@@ -781,7 +784,7 @@ fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, n
           match scope_fn::unspan(a) {
             NdCall { def_nr: g } => {
               d = decide_copy(b, ops, from, cx.caller, cx.defs, f, -1, scope_fn::unspan(a), false);
-              if report() && movable_callee(b, from, g) {
+              if report() && movable_callee(b, from, cx.caller, g) {
                 why = if d.why != "" { d.why } else { "copied" };
                 eprintln("moved-variant\t{def_name(b, cx.caller)}\t(argument of {def_name(b, p)})\t{def_name(b, g)}\t{why}");
               }
@@ -1049,8 +1052,8 @@ fn returns_in(n: ir::Node, out: vector<ir::Node>) {
 
 // A function of this compilation with a body of its own
 // that a variant can copy.
-fn movable_callee(b: ir::Bundle, from: integer, g: integer) -> boolean {
-  if g < from || g >= len(b.data.definitions) {
+pub fn movable_callee(b: ir::Bundle, from: integer, caller: integer, g: integer) -> boolean {
+  if g < from || g >= len(b.data.definitions) || !in_reach(b, caller, g) {
     return false;
   }
   def = b.data.definitions[g]!;
@@ -1064,6 +1067,13 @@ fn movable_callee(b: ir::Bundle, from: integer, g: integer) -> boolean {
     && !def.returned_ref
     && !def.name.contains("@")
     && !has_yield(body_of(b, g))
+}
+
+// @PLN249 B16 — can `caller` take a variant of `g`?  Always, but in a per-file build only one of its own file or
+// of the standard library: a variant is written beside its callee's body, and a callee of another
+// file has its body in a unit compiled apart, which a call from here must not change.
+fn in_reach(b: ir::Bundle, caller: integer, g: integer) -> boolean {
+  !binds::out_of_home(b, binds::home_of(b, caller), g)
 }
 
 // `@FR-R-Rebind`'s callee: a dense local handed to a
@@ -1112,7 +1122,7 @@ fn decide(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, 
     NdCall { def_nr, args: a } => { g = def_nr; args = a; },
     _ => { return no("not a call"); }
   }
-  if !movable_callee(b, from, g) {
+  if !movable_callee(b, from, caller, g) {
     return no("not a user function");
   }
   fn_ref = is_fn_ref(tp(f, v));
@@ -1335,6 +1345,9 @@ fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Func
   }
   if scope_fn::is_argument(f, u) || scope_fn::is_compiler_generated(f, u) {
     return no("not an author's local");
+  }
+  if g >= 0 && !in_reach(b, cx.caller, g) {
+    return no("the callee's body is in another unit");
   }
   handed: vector<integer> = [];
   for a in args {
@@ -1971,7 +1984,7 @@ fn decide_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, def
   if v >= 0 && scope_fn::is_skip_free(f, v) {
     return no("a borrow the bind never frees");
   }
-  if !movable_callee(b, from, g) {
+  if !movable_callee(b, from, caller, g) {
     return no("not a user function");
   }
   def = b.data.definitions[g]!;
@@ -2707,7 +2720,7 @@ fn unbind_buffer(n: ir::Node, w: integer) -> ir::Node {
 
 // A definition `g`'s twin under `name`: the same body, no `pub` API, no parent.  A variant is a
 // twin (@FR-Fact-Twin) whose key — the source definition and the mask — is spelled into its name.
-fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
+pub fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[g]!];
   b.data.definitions[t].name = name;

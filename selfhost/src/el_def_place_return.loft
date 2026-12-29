@@ -331,6 +331,7 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
     cur = el::def(e, e.context).returned[0] ?? rt;
     upd = el_types::with_deps(cur, [marks[0]!]);
     e.b.data.definitions[e.context].returned = [upd];
+    e.b.data.definitions[e.context].returned_ref_param = marks[0]!;
     if el_ex_link::hands_back_slot_cell(e, e.context, upd) {
       bl.operators = [for o in bl.operators { el_ex_link::lower_slot_in_returns(e, vars, o, upd) }];
       if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {

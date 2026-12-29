@@ -400,7 +400,8 @@ fn elaborate_one_spec(
     if open_world || e.placed.per_file {
       b_for_lint.open_world = true;
     }
-    post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
+    front_bundle::built_apart(b_for_lint, e.placed);
+    post_scope_lints::bind_and_lint(e, b_for_lint, tree ?? 0, upto);
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;
       sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);

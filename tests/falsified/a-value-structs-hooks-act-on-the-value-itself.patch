@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index bd2257bdf9..b10c545f2f 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -9022,10 +9022,10 @@ impl Data {
+diff --git a/src/data/operators.rs b/src/data/operators.rs
+--- a/src/data/operators.rs
++++ b/src/data/operators.rs
+@@ -603,10 +603,10 @@ impl Data {
      /// it (`@FR-F-ParamValue`).
      #[must_use]
      pub fn is_hook_key(name: &str) -> bool {

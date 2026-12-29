@@ -32,19 +32,52 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 2 | The emitted C of the ten programs of the last row: `emit_compare.py` finds 80 of their 613 shared functions different, and `type_names_test.loft` is not compared yet (it needs its `--lib` flags).  Sort the differences by cause and cure each cause once, the largest first | `emit_compare.py` answers `same` for all ten, or a cause that is another row here is named |
-| 4 | Part 8, rows 31 and 32: a store that shrank is written together, and the notice of a newer release | a test for each |
+| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): 23 of them, in four groups | each passes interpreted and compiled |
+| 2 | A load by key refuses a record whose stored null needs a calculated default, as the Rust does (`store_load_key` and the others that read a part of a file; `CHANGELOG.md` "A load by key says when it cannot compute a default").  The port loads it | the Rust's test of it passes on both halves of the port |
+| 3 | A struct pattern on a field that may be absent (`match p { P { t: q } => … }` with `t: text?`) is refused by the port and taken by the Rust | a cell, right in both halves |
 | 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
 | 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
 | 8 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
 | 9 | Part 8, rows 27 and 28: the day in the version of a daily build, and the rows of a release | as the rows say |
+| 10 | Three programs the port got wrong when they were found; run each on the current base first and cure what is still wrong: a lambda that answers a copy of its record parameter (`fn(h: S) -> S { y = h; y }`) leaves a store; a generic that answers `vector<U>`, or a struct that holds one, with a variant given for `U`, is refused; `v.by_k[11] = E { … }` on a struct with two keyed members is taken where the Rust refuses it | a cell for each, right in both halves |
+| 11 | The emitted C once more, on a wider sample: 60 cells of the language suite picked by `emit_compare.py` over the chapters, sorted by cause as in the last row, each cause cured once.  The type numbers and `loft_tnames` belong to @PLN253 | the sample answers `same`, or a difference has its line in `C_DIFFERENCES.md` |
+| 12 | Three things the port accepts or refuses otherwise than the Rust: `&x[i].es` and `&x[0]!.es` are accepted; an append to a captured list whose items are no plain scalars is refused; a list written into a link to an optional hash (`b = &x.q.by_k; b = g`) is accepted | a cell for each, the same answer on both |
+| 13 | S4 of [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it): a test that names a `LOFT_*` switch on its `ARMED` line must fail with that switch on, through both halves of the port.  A list first: which switches work, which are named nowhere in the port; then the missing ones, each beside the cure it turns off | every such test fails with its switch on, or its line says why the port has nothing to turn off |
+| 14 | S6 there, the start: an empty program takes 8.7 times the Rust's processor time.  Measure it again on the base, name the three largest causes, cure them one by one | the same answers and the same C, with the time before and after in the commit text |
 
 The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
 the offer.  When fewer than three are left, say that too.
 
 `cloud-no-rust` has the rest of Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
 the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
+
+### The corpus of the base
+
+The corpus jobs on `integration-ready` name these; the next pull request is cut from there.  Run each on
+the current base first, since some may be right by then, and take the groups in this order.  Offer each
+group by itself as soon as it passes: a small offer is joined the same evening.
+
+- **A function that returns a record from a `match` that is a block** is refused ("a function returning a
+  record from something other than a literal: block match"): one cause, five programs.
+  `selfhost/tests/source_name_test.loft`, `slot_check_test.loft`, `type_names_test.loft`,
+  `free_order_test.loft`, `release_order_test.loft`.
+- **Refused or wrong in the suite**, nine programs: `F-Order/items-used-above-their-declaration-tuple-signatures-below`
+  ("a call returning a heap value other than a record"), `F-Default-Fit/3242-…` ("the stack holds 8 bytes
+  where 40 are popped"), `L-Null-Which/3358-…`, `L-OutOfLine/a-tuple-member-of-a-recursive-type-…`,
+  `N-Store/153-…` (a list set to `null` reads as length 0),
+  `G-Default/default-methods-cross-place-returns-…` (nine stores left by `test_closures_and_non_vector_reduce`),
+  `E-Place/a-write-behind-a-value-that-moves-its-list-…` (compiled half only: "local of type TyVoid"), and the
+  two package programs of `F-Surface` (`a-package-publishes-only-…`, `a-package-share-reaches-…`).
+- **Past their time limit**, eight programs: `selfhost/tests/run_test.loft`, `fill_test.loft`,
+  `debug_reverse_test.loft`, `bodies.loft`, `scope_check_test.loft`, `op_names_test.loft`,
+  `lifetime_report_test.loft`, `profile_test.loft` (which ended with exit code 1 on the base before).  The limit
+  stays; find what is slow, or cut the file in parts that each stay inside it.  `store_records_test.loft` was on
+  this list and passes now, so it is near the limit.
+- **`selfhost/tests/keygen_test.loft`** passes in the port where the Rust ends with exit code 1: say which is right.
+
+Not yours: `B-RefType-Return/3430-…` and `E-Place-Held/an-element-of-a-called-links-list-…`, whose cure is on its
+way, and `tests/scripts/2707-collection-place-return-assign-and-append.loft`, which the Rust gets wrong too.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 
@@ -331,6 +364,9 @@ Done, each with a test that is red on its fault:
 | 23 | `LOFT_PAGE_CACHE_BYTES` bounds the memory that a store read over HTTP takes, in a compiled program of either half too (loft#3396) | `selfhost/tests/page_cap_test.loft` |
 | 26 | What a run keeps goes when it lay unused for `LOFT_CACHE_TTL_HOURS`, or when it is more than `LOFT_CACHE_MAX_MB`; a sidecar without its image goes; a header that another loft wrote is not read | `selfhost/tests/kept_file_test.loft`, `selfhost/tests/per_file_state_test.loft` |
 | 35 | An interpreted write into a value that `expose` pinned stops the program; the port let it through and said nothing.  A fault of the runtime ends a loop too, and no native is called after it | `selfhost/tests/exposed_write_test.loft` |
+| 31 | A store read back whose free space is more than seven eighths is written together, in the C runtime too (`LOFT_NO_COMPACT_ON_LOAD`) | `selfhost/tests/store_compact_load_test.loft`, `src/c/tests/image.c` |
+| 32 | A pinned library behind the newest release is named once in a run, with the command that takes it (`LOFT_NO_UPGRADE_NOTICE`) | `selfhost/tests/upgrade_notice_test.loft` |
+| 33, 34 | Seven warnings can each be turned off by themselves; `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error; `LOFT_LIB_ORDER` prints each switch between libraries | `selfhost/tests/env_switches_test.loft` |
 
 Open, found by reading the rows that were to leave once more against R20:
 
@@ -344,10 +380,6 @@ Open, found by reading the rows that were to leave once more against R20:
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
 | 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
 | 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so.  An `exit(7)` in such a library ends the whole program there; the Rust's interpreter names the call that did it and the program that called fails | measured |
-| 31 | A store read back whose free space is more than seven eighths is written together (`DATABASE.md`, `LOFT_NO_COMPACT_ON_LOAD`).  The C runtime does not, so a file that shrank stays as large in memory | read |
-| 32 | A pinned library that is behind the newest release is named once in a run, with the command that takes it (`PKG_REGISTRY_RESOLUTION.md`, `LOFT_NO_UPGRADE_NOTICE`) | read |
-| 33 | A warning can be turned off by itself: `LOFT_NO_API_ADVICE`, `LOFT_NO_CONSTANT_CONDITION`, `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`, `LOFT_NO_LOST_TEMP_WRITE`, `LOFT_NO_NARROW_FALLBACK` and `LOFT_NO_VARIANT_FIELD` (`DIAGNOSTICS.md`).  The port raises the warnings and reads none of the seven | read |
-| 34 | `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error, and `LOFT_LIB_ORDER` prints each switch between libraries | read |
 
 **A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
 with `LOFT_PER_FILE=0` too, which cures the Rust.

@@ -758,9 +758,7 @@ fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
     return;
   }
   classed_ok = env_variable("LOFT_NO_CLASSED_STAND_DOWN") == null;
-  // Asked of the whole body, so only once a fn-ref with such a record is met.
-  one_holders: vector<integer> = [];
-  one_holders_known = !classed_ok;
+  one_holders: vector<integer> = if classed_ok { s.closure_keep.one_holders } else { [] };
   k = len(releases) - 1;
   #decreases k
   while k >= 0 {
@@ -800,10 +798,6 @@ fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
       } else {
         rest += [st];
       }
-    }
-    if !one_holders_known {
-      one_holders = scope_closure_keep::one_holder_records(b, f, s.def_code);
-      one_holders_known = true;
     }
     all_one_holder = classed_ok;
     for r in records {

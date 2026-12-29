@@ -221,6 +221,7 @@ pub fn borrowed_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, t
     }
   }
   w = opt_writes::new_writes(b);
+  opt_writes::set_home(b, w, d);
   for lp in loops {
     head = text_walk_head(b, lp.operators[0]) ?? continue;
     p = head.loop_var;

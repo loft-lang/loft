@@ -464,7 +464,7 @@ fn minted_expr(b: ir::Bundle, e: ir::Node, minted: vector<boolean>) -> boolean {
     return len(args) > 0 && minted_expr(b, args[0], minted);
   }
   // A user call that builds into its hidden return buffer answers that buffer.
-  if binds::has_code(callee) {
+  if !binds::native_callee(b, d) {
     at = return_buffer_attr(callee);
     return at >= 0 && at < len(args) && minted_expr(b, args[at]!, minted);
   }
@@ -484,7 +484,7 @@ fn frame_minted_locals(b: ir::Bundle, d: integer, body: ir::Node, seed: integer)
         if def_nr >= 0 && def_nr < len(b.data.definitions) {
           def = b.data.definitions[def_nr]!;
           slot_write = def.name == "OpDatabase" || def.name == "OpDatabaseNP";
-          buffer_at = if binds::has_code(def) { return_buffer_attr(def) } else { -1 };
+          buffer_at = if binds::native_callee(b, def_nr) { -1 } else { return_buffer_attr(def) };
           for a in args {
             i = a#index;
             x = loop_shape::var_of(loop_shape::unspan(a));
@@ -536,7 +536,7 @@ fn callee_writes_only_its_buffer(b: ir::Bundle, w: opt_writes::Writes, d: intege
     return false;
   }
   rb = retbuf_var(b, d);
-  if rb < 0 {
+  if rb < 0 || opt_writes::out_of_sight(b, w, d) {
     return false;
   }
   if w.buffer_guard[d]! {
@@ -557,7 +557,7 @@ fn foreign_call(b: ir::Bundle, w: opt_writes::Writes, callee: integer, args: vec
   }
   def = b.data.definitions[callee]!;
   name = def.name;
-  if binds::has_code(def) {
+  if !binds::native_callee(b, callee) {
     return opt_writes::call_writes_store(b, w, callee) && !opt_writes::in_place_only_writer(b, w, callee) && !(vd >= 0 && callee_writes_only_its_buffer(b, w, callee, args, minted));
   }
   // `OpCreateStack` of a text of the known frame, and `OpPutRef` there, write no store.
@@ -1046,6 +1046,7 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
     minted_rb = frame_minted_locals(b, d, body, rb);
   }
   w = opt_writes::new_writes(b);
+  opt_writes::set_home(b, w, d);
   none: vector<boolean> = [for _ in 0..count { false }];
   voids: vector<ir::Node> = [];
   collect_void_blocks(body, voids);
@@ -1249,6 +1250,7 @@ pub fn versioned_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, 
     }
   }
   w = opt_writes::new_writes(b);
+  opt_writes::set_home(b, w, d);
   for lp in loops {
     head = opt_text_borrow::text_walk_head(b, lp.operators[0]!) ?? continue;
     p = head.loop_var;

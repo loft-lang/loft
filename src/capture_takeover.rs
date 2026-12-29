@@ -1195,12 +1195,68 @@ fn answer_records(data: &Data, f: u32, every_exit: bool) -> Vec<u32> {
     out
 }
 
+/// `@FR-L-CapOwn` — the parameters `f` hands to a function whose closure it answers as its own:
+/// `fn nest(f) { wrap(f) }`.  Each as `(parameter of f, that function, its parameter)`; the
+/// answer holds what that function's holds.  A parameter given another value first is none: the
+/// caller's closure is not what is handed on.  `LOFT_NO_CAPTURE_HANDED_ON=1` reads none.
+pub(crate) fn handed_on(data: &Data, f: u32) -> Vec<(usize, u32, usize)> {
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_CAPTURE_HANDED_ON")) {
+        return Vec::new();
+    }
+    if let Some(fact) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_HANDED_ON) {
+        let one = |t: &str| {
+            let mut parts = t.split(':');
+            Some((
+                parts.next()?.parse().ok()?,
+                parts.next()?.strip_prefix('#')?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+            ))
+        };
+        return fact
+            .map(|t| t.split(' ').filter_map(one).collect())
+            .unwrap_or_default();
+    }
+    let def = data.def(f);
+    if !def.is_loft_defined()
+        || matches!(def.code.unspan(), Value::Null)
+        || !matches!(def.returned().base(), Type::Function(..))
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (g, args) in crate::closure_copy::answering_calls(data, f) {
+        for (q, arg) in args.iter().enumerate() {
+            let Value::Var(v) = arg.unspan() else {
+                continue;
+            };
+            if !def.variables.is_argument(*v) || crate::closure_copy::is_given(data, f, *v) {
+                continue;
+            }
+            let name = def.variables.name(*v);
+            let param = def.attributes().iter().position(|a| a.name == name);
+            if let Some(p) = param
+                && !def.attributes()[p].hidden
+                && !out.contains(&(p, g, q))
+            {
+                out.push((p, g, q));
+            }
+        }
+    }
+    out
+}
+
 /// The parameters of `f` its answered closure captures with an owner slot (`p` beside
 /// `p__own` in the closure record its callee-frame note names): what a call's answer holds of
 /// its arguments, for the store records.  One it owns (a moved variant's) is not among them: the
 /// answer owns that.  Every exit is read whatever the compiler read, so that a release emitted off
 /// the note alone is seen for what it is.
 pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
+    captured_through(data, f, &mut Vec::new())
+}
+
+/// [`captured_params`], with the functions of `asked` being answered already: one met again on the
+/// way adds nothing its other exits do not.
+fn captured_through(data: &Data, f: u32, asked: &mut Vec<u32>) -> Vec<usize> {
     if f as usize >= data.definitions.len() {
         return Vec::new();
     }
@@ -1220,6 +1276,19 @@ pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
             }
         }
     }
+    if asked.contains(&f) {
+        return out;
+    }
+    asked.push(f);
+    for (p, g, q) in handed_on(data, f) {
+        if !out.contains(&p)
+            && (p >= 64 || moved & (1 << p) == 0)
+            && captured_through(data, g, asked).contains(&q)
+        {
+            out.push(p);
+        }
+    }
+    asked.pop();
     out
 }
 
@@ -1240,6 +1309,16 @@ pub(crate) fn capturing_lambdas(data: &Data, f: u32, param: usize) -> Vec<u32> {
 /// The parameters of `f` its answered closure captures with an owner slot: `f` answers the
 /// lambda whose closure record its callee-frame note names (`Deps::callee_frame1`).
 fn factory_captures(data: &Data, database: &crate::database::Stores, f: u32) -> Vec<Capture> {
+    factory_through(data, database, f, &mut Vec::new())
+}
+
+/// [`factory_captures`], with the functions of `asked` being answered already.
+fn factory_through(
+    data: &Data,
+    database: &crate::database::Stores,
+    f: u32,
+    asked: &mut Vec<u32>,
+) -> Vec<Capture> {
     if f as usize >= data.definitions.len() {
         return Vec::new();
     }
@@ -1282,6 +1361,22 @@ fn factory_captures(data: &Data, database: &crate::database::Stores, f: u32) -> 
             }
         }
     }
+    if asked.contains(&f) {
+        return out;
+    }
+    asked.push(f);
+    for (param, g, q) in handed_on(data, f) {
+        for c in factory_through(data, database, g, asked) {
+            if c.param == q
+                && !out
+                    .iter()
+                    .any(|o| o.param == param && o.lambda == c.lambda && o.slot == c.slot)
+            {
+                out.push(Capture { param, ..c });
+            }
+        }
+    }
+    asked.pop();
     out
 }
 

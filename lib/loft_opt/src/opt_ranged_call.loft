@@ -258,7 +258,7 @@ fn prelude_fields(b: ir::Bundle, block: ir::Node, fields: vector<GuardField>) {
   opt_non_sentinel::walk(prelude, fn(n: ir::Node) {
     match n {
       NdCall { def_nr, args: _ } => {
-        if def_nr >= 0 && def_nr < len(b.data.definitions) && opt_range::is_loft_defined(b.data.definitions[def_nr]!) {
+        if binds::loft_defined(b, def_nr) {
           calls_user[0] = true;
         }
         off = 0;

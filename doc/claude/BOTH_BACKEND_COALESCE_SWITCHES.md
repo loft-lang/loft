@@ -216,15 +216,6 @@ answers the absent element itself, which still names the list it lies in: a call
 function value releases that list.  Guard
 `loft-suite/rules/layout/L-Null/an-absent-element-handed-back-names-no-store.loft`.
 
-**An explicit record return through a fn-ref parameter is copied into the buffer
-(`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value
-parameter answers a store of its own, or the capture of the closure the caller passed, never the
-buffer a record-returning function was handed: `return f(4);` copies the answer in, as the tail
-`{ f(4) }` does.  **`LOFT_NO_RETURN_FNREF_COPY=1`** hands the answer up as it stands: the caller
-frees its empty buffer and the answer is left to the run-time hand-up — the bisect step for a
-record answer only that hand-up releases
-(`loft-suite/rules/ownership/O-Buffer/an-explicit-return-through-a-fn-ref-parameter-is-copied-into-the-buffer.loft`).
-
 **A nested literal is written into its field (@PLN164 C6, `@FR-R-InPlaceLiteral`, default-ON,
 both backends, parse time):** `sc.ops += [Op { paint: Paint { … } }]` writes `Paint`'s fields
 into the element's `paint` field instead of building a store of its own and copying it —

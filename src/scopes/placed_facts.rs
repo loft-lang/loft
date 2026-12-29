@@ -82,6 +82,12 @@ pub(crate) const FACT_RETURN_CLASS: &str = "return_class";
 /// The closure records a factory's answer holds a frame of
 /// (`capture_takeover::frame_records`), each as `#<definition>`.
 pub(crate) const FACT_FRAME_RECORDS: &str = "frame_records";
+/// The parameters a function hands to one whose closure it answers as its own
+/// (`capture_takeover::handed_on`): `<parameter>:#<definition>:<its parameter>`.
+pub(crate) const FACT_HANDED_ON: &str = "handed_on";
+/// The parameters whose closure another parameter's one calls after a call
+/// (`outlived_closures::held_by`): `<parameter>:<the one that holds it>:<1 for the closure itself>`.
+pub(crate) const FACT_HELD_BY: &str = "held_by";
 /// The hidden return buffer a function writes as a literal on every exit
 /// (`place_result::callee_writes_buffer_at_every_exit`): its number.
 pub(crate) const FACT_WRITES_BUFFER: &str = "writes_buffer";
@@ -295,6 +301,26 @@ pub(crate) const FACTS: &[Fact] = &[
         }),
     },
     Fact {
+        name: FACT_HELD_BY,
+        compute: Compute::One(|cx, d| {
+            let hs: Vec<String> = super::outlived_closures::held_by(cx.data, d)
+                .into_iter()
+                .map(|h| format!("{}:{}:{}", h.closure, h.holder, u8::from(h.itself)))
+                .collect();
+            (!hs.is_empty()).then(|| hs.join(" "))
+        }),
+    },
+    Fact {
+        name: FACT_HANDED_ON,
+        compute: Compute::One(|cx, d| {
+            let rs: Vec<String> = crate::capture_takeover::handed_on(cx.data, d)
+                .into_iter()
+                .map(|(p, g, q)| format!("{p}:#{g}:{q}"))
+                .collect();
+            (!rs.is_empty()).then(|| rs.join(" "))
+        }),
+    },
+    Fact {
         name: FACT_BUFFER_COMPLETE,
         compute: Compute::One(|cx, d| {
             (cx.data.def(d).hidden_return_buffer_attr().is_some()
@@ -459,7 +485,8 @@ pub(crate) fn facts_of(cx: &mut FactCx, d: u32) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for f in FACTS {
         let answer = answer_of(cx, f, d);
-        if cx.data.parse_facts_taken {
+        // The return class is the body's as parsed, and has no other answer.
+        if cx.data.parse_facts_taken && f.name != FACT_RETURN_CLASS {
             let parsed = cx.data.parse_facts.get(&(d, f.name));
             if parsed != answer.as_ref() {
                 let p = parsed.map_or_else(|| "-".to_string(), |a| format!("={a}"));
@@ -504,6 +531,9 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) 
         }
     }
     data.parse_facts = taken;
+    // The non-null answers kept while the facts were taken are about the bodies as parsed; the
+    // final facts read the final bodies.
+    data.nn_memo = crate::data::PassAny::default();
     data.parse_facts_taken = true;
     data.parse_bodies = (0..data.definitions())
         .filter(|&d| data.body_carried(d) && *data.def(d).code() != crate::data::Value::Null)

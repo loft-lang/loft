@@ -18,6 +18,12 @@ use process;
 use lil_profile;
 use lil_sampling;
 
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
 fn shell() -> boolean {
   c: process::Command = "bash --version";
   c.run().ok
@@ -38,7 +44,7 @@ fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
 
 // The loft run in `dir` with the switches `env` and the arguments `args`.
 fn loft_in(dir: text, env: text, args: text) -> text {
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, "{program_directory()}/loft"])}";
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, beside()])}";
   r = c.run(timeout: 280000);
   "{r.stdout}{r.stderr}"
 }
@@ -412,7 +418,7 @@ fn test_a_signal_asks_for_the_report() {
   dir = here("signal");
   put("{dir}/p.loft", ENDLESS);
   put("{dir}/go.sh", "LOFT_PROFILE=1 \"$1\" --no-warnings --interpret p.loft > out 2>&1 &\nfor i in $(seq 300); do [ -f up ] && break; sleep 0.2; done\nfor i in $(seq 100); do sleep 0.2; kill -USR1 $! ; grep -q 'loft CPU profile' out && break; done\nkill -TERM $!\nwait $!\necho \"code $?\"\ncat out\n");
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && exec bash go.sh \"$2\"", "sh", dir, "{program_directory()}/loft"])}";
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && exec bash go.sh \"$2\"", "sh", dir, beside()])}";
   r = c.run(timeout: 120000);
   away(dir);
   has(r.stdout, "code 143");

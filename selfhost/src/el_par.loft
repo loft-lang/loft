@@ -463,8 +463,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
       at = extra_tps[j] ?? ir::TyVoid;
       // A store-carrying extra argument that is no local lives in a `_par_ex` frame slot across
       // the block, so a result borrowing it views a variable that outlives the body (`@FR-O-Borrow`).
-      if !el_types::is_unknown(at) && is_dbref_extra(el_types::base(at)) && !(el_ir::unspan(extras[j]!) is NdVar) {
-        kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !(starts_with(el_vars::label(vars, dep_v), "__ref_p2_") && vars.vars[dep_v]!.skip_free) { dep_v }];
+      // A record literal is the slot's own: its type names no buffer it is built in.
+      if !el_types::is_unknown(at) && extra_needs_slot(at) && !(el_ir::unspan(extras[j]!) is NdVar) {
+        literal = match el_ir::unspan(extras[j]!) { NdBlock { block } => block[0]!.name == "Object", _ => false };
+        kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !(starts_with(el_vars::label(vars, dep_v), "__ref_p2_") && (literal || vars.vars[dep_v]!.skip_free)) { dep_v }];
         ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept), el_vars::Made);
         el_vars::set_defined(vars, ex_v);
         ex_inits += [el_ir::v_set(ex_v, extras[j]!)];
@@ -503,6 +505,9 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_name(vars, result, bv);
   // The loop's name is its result: `r#continue`, `r#break`.
   el_vars::push_loop(vars, bv);
+  if !vars.loop_vars.contains(bv) {
+    vars.loop_vars += [bv];
+  }
   vars.active_values += [x.code];
   prev_par_b = vars.in_par_body;
   vars.in_par_body = true;
@@ -540,6 +545,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     return el_ex_base::Ex { code: el_ir::v_block([mcall], ir::TyVoid, "par (deferred to the monomorph)"), tp: ir::TyVoid };
   }
   if e.first_pass {
+    // (`build_parallel_for_ir` mints the row's own name on this pass too.)
+    if ln.label == " ref" && row_is_rebound(vars, b.code, bv) {
+      el_vars::set_defined(vars, el_vars::add_variable(vars, "_{result}_row{w.loop_nr}", b_tp, el_vars::Made));
+    }
     return void;
   }
   v = ir::NdVar { n: vec };
@@ -591,6 +600,17 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_ex_base::Ex { code: el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"), tp: ir::TyVoid }
 }
 
+// A row held in a store that the body gives another value: moved into a local first.
+fn row_is_rebound(vars: el_vars::Vars, body: ir::Node, bv: integer) -> boolean {
+  own_value = match el_types::base(el_vars::tp(vars, bv)) {
+    TyVector { inner: _ } => true,
+    TyReference { n: _ } => true,
+    TyEnum { n: _, is_ref } => is_ref,
+    _ => false
+  };
+  own_value && gives_value(body, bv)
+}
+
 // `@FR-C-Par`: the body, `bv` its row's value, read ONCE, where its round starts: the buffer `read`
 // reads is the topmost of its kind there, and a `par` loop inside the body stands its own on top
 // of it.  So a text row's bytes are copied: the body may write `b`, and may read it past an
@@ -603,13 +623,7 @@ fn bind_row(e: el::El, vars: el_vars::Vars, ln: Lane, body: ir::Node, bv: intege
     // body does with it is what it does with any local.
     el_vars::mark_user_named(vars, bv, "build_parallel_for_ir");
     views = if len(el_types::deps(b_tp)) == 0 { [len_var] } else { el_types::deps(b_tp) };
-    own_value = match el_types::base(el_vars::tp(vars, bv)) {
-      TyVector { inner: _ } => true,
-      TyReference { n: _ } => true,
-      TyEnum { n: _, is_ref } => is_ref,
-      _ => false
-    };
-    if own_value && gives_value(body, bv) {
+    if row_is_rebound(vars, body, bv) {
       row = el_vars::add_variable(vars, row_name, el_types::with_deps(b_tp, views), el_vars::Made);
       el_vars::set_defined(vars, row);
       el_vars::set_skip_free(vars, row, "build_parallel_for_ir");
@@ -1124,6 +1138,19 @@ fn is_dbref_extra(tp: ir::TypeT) -> boolean {
     TyVector { inner: _ } => true,
     TyEnum { n: _, is_ref } => is_ref,
     _ => el_ex_base::keyed_kind(tp)
+  }
+}
+
+// Does a context argument of this type live in a frame slot: one that carries a store, or a tuple
+// with a text or such a value among its members?
+fn extra_needs_slot(tp: ir::TypeT) -> boolean {
+  b = el_types::base(tp);
+  if is_dbref_extra(b) {
+    return true;
+  }
+  match b {
+    TyTuple { elems } => len([for m in elems if el_types::base(m) is TyText || extra_needs_slot(m) { 1 }]) > 0,
+    _ => false
   }
 }
 

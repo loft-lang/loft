@@ -9,8 +9,7 @@
 // asked of it, and the call-side refusal of `@FR-B-Ref-Reshape`.  Kept per place: its depth (the
 // composition of a caller's place reads it), the deepest depth a growth reaches, the cause and
 // whether the event is a hand-over to a function value (`ParamDisturbance`'s `at`, `cause` and
-// `opaque`, which the refusal reads); the element index and the span decide nothing either
-// reader asks.  Part of the scope and lifetime tracker (@I60).
+// `opaque`, which the refusal reads).  Part of the scope and lifetime tracker (@I60).
 
 use ir;
 use loop_shape;
@@ -61,12 +60,27 @@ fn discharged_variable(v: ir::Node) -> ir::Node {
   }
 }
 
-// A place: the root variable (-1 none), the field (`ANY` the whole variable) and how many
-// element reads the chain crosses.
+// `ElemIdx::idx` of a place no literal index is known of.
+pub const NO_IDX = -9999999999;
+
+// The LITERAL index of the element read nearest the root (`idx`, `NO_IDX` for a computed one, a
+// keyed lookup or no element read) and the field run it reads its element out of
+// (`use_analysis::root_element_index`): two places of one run and different indices are different
+// elements, the one proof that a growth of `vv[0]` spares a view of `vv[1]`.
+pub struct ElemIdx {
+  pub run: integer = ANY,
+  pub idx: integer = NO_IDX,
+}
+
+// A place: the root variable (-1 none), the field (`ANY` the whole variable), how many element
+// reads the chain crosses, the literal index of the one nearest the root, and the offset of the
+// field read nearest the root alone, not summed with the run it sits in (`g.h.c` has `off_h`).
 pub struct Place {
   pub v: integer,
   pub f: integer,
   pub depth: integer,
+  pub at: ElemIdx = ElemIdx {},
+  pub near: integer = ANY,
 }
 
 fn no_place() -> Place {
@@ -167,37 +181,66 @@ struct WalkAcc {
   in_run: boolean,
   nullable: boolean,
   call_depth: integer,
+  // The literal index of the element read walked last, and the field run walked since it.
+  root_idx: integer,
+  run_since: integer,
+  // The offset of the field read walked last.
+  near: integer,
 }
 
+// The place the walk ends at, rooted at `v`.
+fn ended(acc: WalkAcc, v: integer) -> Place {
+  Place { v: v, f: acc.field, depth: acc.elems, at: indexed(acc.run_since, acc.root_idx), near: acc.near }
+}
+
+fn indexed(run: integer, idx: integer) -> ElemIdx {
+  if idx == NO_IDX { ElemIdx {} } else { ElemIdx { run: run, idx: idx } }
+}
+
+// `use_analysis::returned_param`: the parameter a place-returning function's answer lies in.
+pub fn returned_param(d: ir::Definition) -> integer {
+  if d.returned_ref_param != own::MAX {
+    return d.returned_ref_param;
+  }
+  own::depend_of(d.returned[0] ?? ir::TyVoid)[0] ?? 0
+}
+
+// `@FR-B-RefType-Return` (`use_analysis::place_return_walk`): the outer projection chain `acc`
+// composed with the place-returning call `fn_nr(args)`: the callee's own projections of the
+// parameter it answers a place in, read off the argument handed there.
 fn place_return_place(b: ir::Bundle, fn_nr: integer, args: vector<ir::Node>, acc: WalkAcc) -> Place {
-  if acc.call_depth > 8 {
+  depth = acc.call_depth + 1;
+  if depth > 8 {
     return no_place();
   }
-  cdef = b.data.definitions[fn_nr]!;
-  rdeps = own::depend_of(cdef.returned[0] ?? ir::TyVoid);
-  p = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+  p = returned_param(b.data.definitions[fn_nr]!);
   if p < 0 || p >= len(args) {
     return no_place();
   }
   arg = peel_stack_ref(b, args[p]!);
-  cplaces: vector<Place> = [];
-  if len(cdef.code) > 0 {
-    collect_callee_places(b, cdef.code[0]!, p, acc.call_depth + 1, cplaces);
-  }
+  cplaces = callee_return_places(b, fn_nr, true, depth);
   cal_field = ANY;
+  cal_near = ANY;
   cal_elems = 0;
+  cal_at = if len(cplaces) == 1 { cplaces[0]!.at } else { ElemIdx {} };
   if len(cplaces) > 0 {
     first_f = cplaces[0]!.f;
+    first_near = cplaces[0]!.near;
     same_f = true;
+    same_near = true;
     for cp in cplaces {
       if cp.f != first_f {
         same_f = false;
+      }
+      if cp.near != first_near {
+        same_near = false;
       }
       if cp.depth > cal_elems {
         cal_elems = cp.depth;
       }
     }
     cal_field = if same_f { first_f } else { ANY };
+    cal_near = if same_near { first_near } else { ANY };
   }
   comb_elems = if cal_elems + acc.elems < 255 { cal_elems + acc.elems } else { 255 };
   comb_field = if cal_elems > 0 {
@@ -211,122 +254,237 @@ fn place_return_place(b: ir::Bundle, fn_nr: integer, args: vector<ir::Node>, acc
   } else {
     cal_field
   };
+  comb_near = if cal_near != ANY { cal_near } else if cal_elems == 0 { acc.near } else { ANY };
+  comb_at = if cal_elems > 0 { cal_at } else { indexed(add_offset(cal_field, acc.run_since), acc.root_idx) };
   dv = discharged_variable(arg);
   arg_u = if dv is NdNull { arg } else { dv };
   match arg_u {
-    NdVar { n: c } => return Place { v: c, f: comb_field, depth: comb_elems },
+    NdVar { n: c } => return Place { v: c, f: comb_field, depth: comb_elems, at: comb_at, near: comb_near },
     _ => {},
   }
-  bp = projection_walk(b, arg_u, acc.nullable, acc.call_depth + 1);
+  bp = projection_walk(b, arg_u, acc.nullable, depth + 1);
   if bp.v < 0 {
     return no_place();
   }
-  final_elems = if bp.depth + comb_elems < 255 { bp.depth + comb_elems } else { 255 };
-  final_field = if bp.depth > 0 {
-    bp.f
-  } else if bp.f == ANY {
-    comb_field
-  } else if comb_field == ANY {
-    bp.f
-  } else {
-    bp.f + comb_field
-  };
-  Place { v: bp.v, f: final_field, depth: final_elems }
+  composed(bp, Place { v: bp.v, f: comb_field, depth: comb_elems, at: comb_at, near: comb_near })
 }
 
-fn collect_callee_places(b: ir::Bundle, code: ir::Node, param_var: integer, call_depth: integer, out: vector<Place>) {
+// The place `inner` (its variable aside) names inside `base`: field runs add up to the first
+// element read, and the base's own index and nearest field come first.
+fn composed(base: Place, inner: Place) -> Place {
+  Place {
+    v: base.v,
+    f: if base.depth > 0 { base.f } else { add_offset(base.f, inner.f) },
+    depth: if base.depth + inner.depth < 255 { base.depth + inner.depth } else { 255 },
+    at: if base.depth > 0 { base.at } else { indexed(add_offset(base.f, inner.at.run), inner.at.idx) },
+    near: if base.near != ANY { base.near } else if base.depth == 0 { inner.near } else { ANY },
+  }
+}
+
+// `use_analysis::callee_return_places`: the places in its answered parameter that place-returning
+// function `d` answers, read from its header where `d` is placed from one (@PLN249).
+pub fn callee_return_places(b: ir::Bundle, d: integer, nullable: boolean, depth: integer) -> vector<Place> {
+  out: vector<Place> = [];
+  cdef = b.data.definitions[d]!;
+  p = returned_param(cdef);
+  fact = own::placed_fact(b, d, "return_places");
+  if fact != null {
+    decode_return_places(fact!, nullable, p, out);
+  } else if len(cdef.code) > 0 {
+    collect_callee_places(b, cdef.code[0]!, p, nullable, depth, out);
+  }
+  out
+}
+
+// `use_analysis::return_places_fact`: the header's `return_places` answer of function `d`, the
+// leaves without and with the nullable reads, `/`-separated, each `field,elems,idx,nearest`, taken
+// at call depth 1; null for a function that answers no place.
+pub fn return_places_fact(b: ir::Bundle, d: integer) -> text? {
+  def = b.data.definitions[d]!;
+  if !def.returned_ref || len(def.code) == 0 {
+    return null;
+  }
+  "{places_text(b, def, false)}/{places_text(b, def, true)}"
+}
+
+fn places_text(b: ir::Bundle, def: ir::Definition, nullable: boolean) -> text {
+  places: vector<Place> = [];
+  collect_callee_places(b, def.code[0]!, returned_param(def), nullable, 1, places);
+  leaves = [for p in places {
+    at = if p.at.idx == NO_IDX { "-" } else { "{p.at.run}:{p.at.idx}" };
+    "{p.f},{p.depth},{at},{p.near}"
+  }];
+  leaves.join(" ")
+}
+
+// `decode_return_places`: `return_places_fact` read back into `out`, the leaves for `nullable`.
+fn decode_return_places(fact: text, nullable: boolean, p: integer, out: vector<Place>) {
+  sides = fact.split('/');
+  side = sides[if nullable { 1 } else { 0 }] ?? "";
+  for leaf in side.split(' ') {
+    ws = leaf.split(',');
+    if len(ws) != 4 {
+      continue;
+    }
+    at = ws[2]!.split(':');
+    out += [Place {
+      v: p,
+      f: ws[0]! as integer ?? ANY,
+      depth: ws[1]! as integer ?? 0,
+      at: if len(at) == 2 { ElemIdx { run: at[0]! as integer ?? ANY, idx: at[1]! as integer ?? NO_IDX } } else { ElemIdx {} },
+      near: ws[3]! as integer ?? ANY,
+    }];
+  }
+}
+
+// The bindings a leaf is read through, the last one of a name first.
+struct Bound {
+  vars: vector<integer>,
+  vals: vector<ir::Node>,
+}
+
+fn bound_in(outer: Bound, ops: vector<ir::Node>) -> Bound {
+  inner = Bound { vars: [for v in outer.vars { v }], vals: [for v in outer.vals { v }] };
+  for op in ops {
+    match loop_shape::unspan(op) {
+      NdSet { var: sv, inner: rhs } => {
+        inner.vars += [sv];
+        inner.vals += [rhs];
+      },
+      _ => {},
+    }
+  }
+  inner
+}
+
+// The last binding of `v`, `NdNull` for none.
+fn bound_value(env: Bound, v: integer) -> ir::Node {
+  k = len(env.vars) - 1;
+  #decreases k
+  while k >= 0 {
+    if env.vars[k]! == v {
+      return env.vals[k]!;
+    }
+    k -= 1;
+  }
+  ir::NdNull
+}
+
+// The last operator of `ops` that is no line marker, `NdNull` for none.
+fn tail_of(ops: vector<ir::Node>) -> ir::Node {
+  k = len(ops) - 1;
+  #decreases k
+  while k >= 0 {
+    if !(loop_shape::unspan(ops[k]!) is NdLine) {
+      return ops[k]!;
+    }
+    k -= 1;
+  }
+  ir::NdNull
+}
+
+// `use_analysis::collect_callee_param_projections`: the place of every non-null return leaf of
+// `code` that lies in parameter `param_var`.
+fn collect_callee_places(b: ir::Bundle, code: ir::Node, param_var: integer, nullable: boolean, call_depth: integer, out: vector<Place>) {
   if call_depth > 8 {
     return;
   }
-  vars: vector<integer> = [];
-  vals: vector<ir::Node> = [];
+  env = Bound { vars: [], vals: [] };
   match loop_shape::unspan(code) {
     NdBlock { block } => {
-      ops = block[0]!.operators;
-      for op in ops {
-        match loop_shape::unspan(op) {
-          NdSet { var: sv, inner: rhs } => { vars += [sv]; vals += [rhs]; },
-          _ => {},
-        }
-      }
-      k = len(ops) - 1;
-      #decreases k
-      while k >= 0 && (loop_shape::unspan(ops[k]!) is NdLine) {
-        k -= 1;
-      }
-      if k >= 0 && !(loop_shape::unspan(ops[k]!) is NdReturn) {
-        collect_leaf_place(b, ops[k]!, param_var, vars, vals, call_depth, out);
+      env = bound_in(env, block[0]!.operators);
+      tail = tail_of(block[0]!.operators);
+      if !(loop_shape::unspan(tail) is NdReturn) {
+        collect_leaf_place(b, tail, param_var, nullable, env, call_depth, 0, out);
       }
     },
     _ => {},
   }
-  walk_return_places(b, code, param_var, vars, vals, call_depth, out);
+  walk_return_places(b, code, param_var, nullable, env, call_depth, out);
 }
 
-fn walk_return_places(b: ir::Bundle, n: ir::Node, param_var: integer, vars: vector<integer>, vals: vector<ir::Node>, call_depth: integer, out: vector<Place>) {
-  match n { NdSpan { inner } => { walk_return_places(b, inner, param_var, vars, vals, call_depth, out); return; }, _ => {} }
+fn walk_return_places(b: ir::Bundle, n: ir::Node, param_var: integer, nullable: boolean, env: Bound, call_depth: integer, out: vector<Place>) {
+  match n { NdSpan { inner } => { walk_return_places(b, inner, param_var, nullable, env, call_depth, out); return; }, _ => {} }
   match n {
-    NdReturn { inner } => collect_leaf_place(b, inner, param_var, vars, vals, call_depth, out),
+    NdReturn { inner } => collect_leaf_place(b, inner, param_var, nullable, env, call_depth, 0, out),
     _ => {},
   }
   match n {
-    NdCall { args } => for kid in args { walk_return_places(b, kid, param_var, vars, vals, call_depth, out); },
-    NdCallRef { args } => for kid in args { walk_return_places(b, kid, param_var, vars, vals, call_depth, out); },
-    NdBlock { block } => for kid in block[0]!.operators { walk_return_places(b, kid, param_var, vars, vals, call_depth, out); },
-    NdLoop { block } => for kid in block[0]!.operators { walk_return_places(b, kid, param_var, vars, vals, call_depth, out); },
-    NdInsert { items } => for kid in items { walk_return_places(b, kid, param_var, vars, vals, call_depth, out); },
-    NdTuple { items } => for kid in items { walk_return_places(b, kid, param_var, vars, vals, call_depth, out); },
-    NdParallel { arms } => for kid in arms { walk_return_places(b, kid, param_var, vars, vals, call_depth, out); },
-    NdSet { inner } => { walk_return_places(b, inner, param_var, vars, vals, call_depth, out); },
-    NdReturn { inner } => { walk_return_places(b, inner, param_var, vars, vals, call_depth, out); },
-    NdDrop { inner } => { walk_return_places(b, inner, param_var, vars, vals, call_depth, out); },
-    NdYield { inner } => { walk_return_places(b, inner, param_var, vars, vals, call_depth, out); },
-    NdTuplePut { inner } => { walk_return_places(b, inner, param_var, vars, vals, call_depth, out); },
-    NdIf { cond: when, t: yes, f: no } => { walk_return_places(b, when, param_var, vars, vals, call_depth, out); walk_return_places(b, yes, param_var, vars, vals, call_depth, out); walk_return_places(b, no, param_var, vars, vals, call_depth, out); },
-    NdIter { create, next, init } => { walk_return_places(b, create, param_var, vars, vals, call_depth, out); walk_return_places(b, next, param_var, vars, vals, call_depth, out); walk_return_places(b, init, param_var, vars, vals, call_depth, out); },
+    NdCall { args } => for kid in args { walk_return_places(b, kid, param_var, nullable, env, call_depth, out); },
+    NdCallRef { args } => for kid in args { walk_return_places(b, kid, param_var, nullable, env, call_depth, out); },
+    NdBlock { block } => for kid in block[0]!.operators { walk_return_places(b, kid, param_var, nullable, env, call_depth, out); },
+    NdLoop { block } => for kid in block[0]!.operators { walk_return_places(b, kid, param_var, nullable, env, call_depth, out); },
+    NdInsert { items } => for kid in items { walk_return_places(b, kid, param_var, nullable, env, call_depth, out); },
+    NdTuple { items } => for kid in items { walk_return_places(b, kid, param_var, nullable, env, call_depth, out); },
+    NdParallel { arms } => for kid in arms { walk_return_places(b, kid, param_var, nullable, env, call_depth, out); },
+    NdSet { inner } => { walk_return_places(b, inner, param_var, nullable, env, call_depth, out); },
+    NdReturn { inner } => { walk_return_places(b, inner, param_var, nullable, env, call_depth, out); },
+    NdDrop { inner } => { walk_return_places(b, inner, param_var, nullable, env, call_depth, out); },
+    NdYield { inner } => { walk_return_places(b, inner, param_var, nullable, env, call_depth, out); },
+    NdTuplePut { inner } => { walk_return_places(b, inner, param_var, nullable, env, call_depth, out); },
+    NdIf { cond: when, t: yes, f: no } => { walk_return_places(b, when, param_var, nullable, env, call_depth, out); walk_return_places(b, yes, param_var, nullable, env, call_depth, out); walk_return_places(b, no, param_var, nullable, env, call_depth, out); },
+    NdIter { create, next, init } => { walk_return_places(b, create, param_var, nullable, env, call_depth, out); walk_return_places(b, next, param_var, nullable, env, call_depth, out); walk_return_places(b, init, param_var, nullable, env, call_depth, out); },
     _ => {}
   }
 }
 
-fn collect_leaf_place(b: ir::Bundle, val: ir::Node, param_var: integer, vars: vector<integer>, vals: vector<ir::Node>, call_depth: integer, out: vector<Place>) {
-  cur = val;
-  for _ in 0..12 {
-    u = loop_shape::unspan(cur);
-    match u {
-      NdNull => return,
-      NdIf { cond: _, t, f } => {
-        collect_leaf_place(b, t, param_var, vars, vals, call_depth, out);
-        collect_leaf_place(b, f, param_var, vars, vals, call_depth, out);
+// `use_analysis::collect_leaf_param_proj`; `step` bounds the wrappers one leaf is read through.
+fn collect_leaf_place(b: ir::Bundle, val: ir::Node, param_var: integer, nullable: boolean, env: Bound, call_depth: integer, step: integer, out: vector<Place>) {
+  if step > 12 {
+    return;
+  }
+  u = loop_shape::unspan(val);
+  match u {
+    NdNull => {},
+    NdIf { cond: _, t, f } => {
+      collect_leaf_place(b, t, param_var, nullable, env, call_depth, step + 1, out);
+      collect_leaf_place(b, f, param_var, nullable, env, call_depth, step + 1, out);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      collect_leaf_place(b, tail_of(ops), param_var, nullable, bound_in(env, ops), call_depth, step + 1, out);
+    },
+    NdInsert { items } => collect_leaf_place(b, tail_of(items), param_var, nullable, bound_in(env, items), call_depth, step + 1, out),
+    NdVar { n: v } => {
+      if v == param_var {
+        out += [Place { v: param_var, f: ANY, depth: 0 }];
+      } else {
+        collect_leaf_place(b, bound_value(env, v), param_var, nullable, env, call_depth, step + 1, out);
+      }
+    },
+    _ => {
+      // A `&` parameter, or its forward through a link.
+      forward = match u {
+        NdCall { def_nr, args } => {
+          nm = def_name(b, def_nr);
+          if len(args) > 0 && (nm == "OpVarRef" || nm == "OpGetStackRef" || nm == "OpGetSlotRef") { args[0]! } else { ir::NdNull }
+        },
+        _ => ir::NdNull,
+      };
+      if !(forward is NdNull) {
+        collect_leaf_place(b, forward, param_var, nullable, env, call_depth, step + 1, out);
         return;
-      },
-      NdVar { n: v } => {
-        if v == param_var {
-          out += [Place { v: param_var, f: ANY, depth: 0 }];
-          return;
-        }
-        k = len(vars) - 1;
-        found = false;
-        #decreases k
-        while k >= 0 {
-          if vars[k]! == v {
-            cur = vals[k]!;
-            found = true;
-            break;
-          }
-          k -= 1;
-        }
-        if !found {
-          return;
-        }
-      },
-      _ => {
-        p = projection_walk(b, u, true, call_depth);
-        if p.v == param_var {
-          out += [p];
-        }
+      }
+      p = projection_walk(b, u, nullable, call_depth + 1);
+      if p.v < 0 {
         return;
-      },
-    }
+      }
+      if p.v == param_var {
+        out += [p];
+        return;
+      }
+      bp = projection_walk(b, bound_value(env, p.v), nullable, call_depth + 1);
+      if bp.v == param_var {
+        // A leaf's own index is taken as it stands where the binding crosses no element.
+        out += [Place {
+          v: param_var,
+          f: if bp.depth > 0 { bp.f } else { add_offset(bp.f, p.f) },
+          depth: if bp.depth + p.depth < 255 { bp.depth + p.depth } else { 255 },
+          at: if bp.depth > 0 { bp.at } else { p.at },
+          near: if bp.near == ANY { p.near } else { bp.near },
+        }];
+      }
+    },
   }
 }
 
@@ -335,12 +493,26 @@ fn projection_place(b: ir::Bundle, value: ir::Node) -> Place {
   projection_walk(b, value, false, 0)
 }
 
+// `use_analysis::view_source_place_depth`: the place `value` reads, counting the two nullable
+// element reads as projections, since `v[i]` is typed `τ?` (`@FR-N-Index`); root -1 for none.
+// The depth tells a view a growth of `vv[0]` moves (`vv[0][0]`) from the element slot `a = vv[0]`
+// that re-reads the repointed handle (`@FR-B-View-Depth`).
+pub fn view_source_place(b: ir::Bundle, value: ir::Node) -> Place {
+  projection_walk(b, value, true, 0)
+}
+
+// `use_analysis::root_element_index`.
+pub fn root_element_index(b: ir::Bundle, value: ir::Node) -> ElemIdx? {
+  p = projection_walk(b, value, true, 0);
+  if p.v < 0 || p.at.idx == NO_IDX { null } else { p.at }
+}
+
 fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth: integer) -> Place {
   if call_depth > 8 {
     return no_place();
   }
   cur = value;
-  acc = WalkAcc { field: ANY, elems: 0, in_run: false, nullable: nullable, call_depth: call_depth };
+  acc = WalkAcc { field: ANY, elems: 0, in_run: false, nullable: nullable, call_depth: call_depth, root_idx: NO_IDX, run_since: ANY, near: ANY };
   slot_vars: vector<integer> = [];
   slot_reads: vector<ir::Node> = [];
   // Set by a `!` unwrap's block: the nullable element read it bound is checked non-null.
@@ -352,7 +524,7 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
       // places in, as a parameter is.
       cap = own::captured_place(b, u);
       if cap != null {
-        return Place { v: cap!.v, f: if acc.field == ANY { cap!.f } else { cap!.f + acc.field }, depth: acc.elems };
+        return Place { v: cap!.v, f: add_offset(cap!.f, acc.field), depth: acc.elems, at: indexed(add_offset(cap!.f, acc.run_since), acc.root_idx), near: if acc.near == ANY { ANY } else { cap!.f + acc.near } };
       }
     }
     match u {
@@ -373,7 +545,7 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
       NdIf { cond, t, f } => {
         sv = own::variant_check_subject(b, t, f);
         if sv != null {
-          return Place { v: sv!, f: acc.field, depth: acc.elems };
+          return ended(acc, sv!);
         }
         if binds::tag_read_payload(b, cond, t, f) {
           cur = t;
@@ -391,7 +563,7 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
           wdv = discharged_variable(wfirst);
           wnext = if wdv is NdNull { loop_shape::unspan(wfirst) } else { wdv };
           match wnext {
-            NdVar { n: c } => return if acc.elems > 0 || acc.field != ANY { Place { v: c, f: acc.field, depth: acc.elems } } else { no_place() },
+            NdVar { n: c } => return if acc.elems > 0 || acc.field != ANY { ended(acc, c) } else { no_place() },
             _ => { cur = wnext; continue; },
           }
         }
@@ -419,11 +591,16 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
           off = if len(args) > 1 { int_of(args[1]!) } else { null };
           if off != null {
             acc.field = if acc.in_run && acc.field != ANY { acc.field + off } else { off };
+            acc.run_since = add_offset(acc.run_since, off);
+            acc.near = off;
           }
           acc.in_run = true;
         } else {
           acc.elems = if acc.elems < 255 { acc.elems + 1 } else { 255 };
           acc.in_run = false;
+          // `v[i]` in its four spellings carries the index LAST; a keyed lookup has keys.
+          acc.root_idx = if nm == "OpGetRecord" { NO_IDX } else { int_of(args[len(args) - 1]!) ?? NO_IDX };
+          acc.run_since = ANY;
         }
         first = args[0]!;
         dv = discharged_variable(first);
@@ -441,7 +618,7 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
               cur = rebound;
               continue;
             }
-            return Place { v: n, f: acc.field, depth: acc.elems };
+            return ended(acc, n);
           },
           _ => { cur = next; },
         }
@@ -459,7 +636,7 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
           }
         }
         if held is NdNull {
-          return Place { v: t, f: acc.field, depth: acc.elems };
+          return ended(acc, t);
         }
         cur = held;
         continue;
@@ -582,6 +759,12 @@ const CLEARED_KEYED = 5;
 const REBUILT = 2;
 const REBUILT_KEYED = CLEARED_KEYED + REBUILT;
 
+// The entries of one forward edge (`params_map`).
+const EDGE = 8;
+
+// The entries `producers` writes per event.
+pub const RAW = 7;
+
 // `ContainerAt::merge`: past this many element reads a deepest growth is unbounded.
 const DEEPEST_BOUND = 16;
 
@@ -589,11 +772,13 @@ pub fn cause_name(c: integer) -> text {
   if c == REMOVED { "Reshaped" } else if c == GROWN { "Grown" } else if c == RELEASED { "Released" } else { "Overwritten" }
 }
 
-// `compose_param_at`'s place and depth.
-pub fn compose(base: Place, inner_f: integer, inner_depth: integer) -> Place {
+// `compose_param_at`: the place, its depth, and the literal index: the caller's when its argument
+// read an element, else the callee's read out of the composed run.
+pub fn compose(base: Place, inner_f: integer, inner_depth: integer, inner_at: ElemIdx = ElemIdx {}) -> Place {
   field = if base.depth == 0 { add_offset(base.f, inner_f) } else { base.f };
   d = base.depth + inner_depth;
-  Place { v: base.v, f: field, depth: if d > 255 { 255 } else { d } }
+  at = if base.depth > 0 { base.at } else { indexed(add_offset(base.f, inner_at.run), inner_at.idx) };
+  Place { v: base.v, f: field, depth: if d > 255 { 255 } else { d }, at: at }
 }
 
 // One disturbed place of a function: its parameter slot and field, the shallowest and the
@@ -617,6 +802,8 @@ pub struct DPlace {
   // `ParamDisturbance::cleared` — the place is cleared or given a new value: every element is
   // released, so the refusal's cure is not the index (`@FR-B-Disturb`).
   pub cleared: boolean,
+  // The literal index every event at the place used (`ContainerAt::index`).
+  pub at: ElemIdx,
   // `ParamDisturbance::replaced` — the place is a collection FIELD the body builds again
   // (`p.items = [..]`), which a capture of the field does not follow (`@FR-P-Cap-View`);
   // `p.items.clear()` empties it in place.
@@ -663,12 +850,12 @@ fn found_at(out: Found, d: integer, slot: integer, f: integer) -> integer {
 // other cause, an opaque hand-over and a growth sticking; true when anything changed.  A growth
 // moves its own container's elements and nothing a further element read reaches, so the
 // shallowest and deepest depths bound the views it ends (@C189).
-fn record(out: Found, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean, replaced: boolean, via: integer = -1) -> boolean {
+fn record(out: Found, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean, replaced: boolean, elem: ElemIdx, via: integer = -1) -> boolean {
   at = found_at(out, d, slot, f);
   if at < 0 {
     out.next += [out.head[d]!];
     out.head[d] = len(out.all);
-    out.all += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared, replaced: replaced, via: via }];
+    out.all += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared, replaced: replaced, at: elem, via: via }];
     return true;
   }
   e = out.all[at]!;
@@ -683,11 +870,13 @@ fn record(out: Found, d: integer, slot: integer, f: integer, depth: integer, dee
   ngrows = e.grows || grows;
   ncleared = e.cleared || cleared;
   nreplaced = e.replaced || replaced;
-  if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows && ncleared == e.cleared && nreplaced == e.replaced {
+  same_at = e.at.idx == elem.idx && e.at.run == elem.run;
+  nat = if same_at { e.at } else { ElemIdx {} };
+  if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows && ncleared == e.cleared && nreplaced == e.replaced && nat.idx == e.at.idx && nat.run == e.at.run {
     return false;
   }
   nvia = if via >= 0 { via } else { e.via };
-  out.all[at] = DPlace { d: d, slot: slot, f: f, depth: ndepth, deepest: ndeep, cause: ncause, opaque: nopaque, span: nspan, grows: ngrows, cleared: ncleared, replaced: nreplaced, via: nvia };
+  out.all[at] = DPlace { d: d, slot: slot, f: f, depth: ndepth, deepest: ndeep, cause: ncause, opaque: nopaque, span: nspan, grows: ngrows, cleared: ncleared, replaced: nreplaced, at: nat, via: nvia };
   true
 }
 
@@ -723,7 +912,8 @@ fn type_def_nr(t: ir::TypeT) -> integer {
   }
 }
 
-// The producers of one body (`disturbed_param_places`), into `out` as `[v, f, depth, cause, span]`.
+// The producers of one body (`disturbed_param_places`), into `out` as
+// `[v, f, depth, cause, span, run, idx]`, `RAW` entries each.
 #long "inherited"
 pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
   match n { NdSpan { inner } => { producers(b, vars, inner, out); return; }, _ => {} }
@@ -797,7 +987,7 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
                 tp = if tp > 0 { tp & 32767 } else { tp };
                 off = field_position(b, tp, fld);
                 if tp >= 0 && off >= 0 {
-                  add(out, Place { v: parent.v, f: if parent.depth == 0 { add_offset(parent.f, off) } else { parent.f }, depth: parent.depth }, GROWN);
+                  add(out, Place { v: parent.v, f: if parent.depth == 0 { add_offset(parent.f, off) } else { parent.f }, depth: parent.depth, at: parent.at }, GROWN);
                 }
               }
             }
@@ -819,17 +1009,17 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
       }
       // Released children (`released_children`, part of `reshaped_containers`).
       if (nm == "OpMoveChildRec" && len(args) > 0) {
-        add(out, named_place(b, args[0]!), REMOVED);
+        add_released(out, named_place(b, args[0]!));
       }
       if nm == "OpSetChildRec" && len(args) == 3 {
         vb = loop_shape::unspan(args[1]!);
         if (vb is NdBlock) || (vb is NdInsert) {
           p2 = named_place(b, args[0]!);
           if p2.v >= 0 {
-            add_span(out, Place { v: p2.v, f: p2.f, depth: if p2.depth < 255 { p2.depth + 1 } else { 255 } }, OVERWRITTEN, 4);
+            add_span(out, Place { v: p2.v, f: p2.f, depth: if p2.depth < 255 { p2.depth + 1 } else { 255 }, at: p2.at }, OVERWRITTEN, 4);
           }
         } else {
-          add(out, named_place(b, args[0]!), REMOVED);
+          add_released(out, named_place(b, args[0]!));
         }
       }
       // Overwrites (`overwritten_records`).
@@ -843,7 +1033,7 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
       if nm == "OpChildRecInPlace" && len(args) == 2 {
         p3 = named_place(b, args[0]!);
         if p3.v >= 0 {
-          add_span(out, Place { v: p3.v, f: p3.f, depth: if p3.depth < 255 { p3.depth + 1 } else { 255 } }, OVERWRITTEN, 4);
+          add_span(out, Place { v: p3.v, f: p3.f, depth: if p3.depth < 255 { p3.depth + 1 } else { 255 }, at: p3.at }, OVERWRITTEN, 4);
         }
       }
     },
@@ -859,7 +1049,7 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
         };
         is_stack = match loop_shape::unspan(items[1]!) { NdCall { def_nr, args: _ } => def_name(b, def_nr) == "OpCreateStack", _ => false };
         if is_stack && !(tag_arg is NdNull) {
-          add(out, named_place(b, tag_arg), REMOVED);
+          add_released(out, named_place(b, tag_arg));
         }
       }
     },
@@ -902,7 +1092,7 @@ fn variant_texts(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
   match n {
     NdCall { def_nr, args } => if len(args) == 3 && def_name(b, def_nr) == "OpSetTextReplace" && holds_a_variant(b, vars, args[0]!) {
       p = named_place(b, args[0]!);
-      add_span(out, Place { v: p.v, f: text_field(p.f, p.depth, args[1]!), depth: p.depth }, OVERWRITTEN, 4);
+      add_span(out, Place { v: p.v, f: text_field(p.f, p.depth, args[1]!), depth: p.depth, at: p.at }, OVERWRITTEN, 4);
     },
     _ => {}
   }
@@ -965,9 +1155,14 @@ fn add(out: vector<integer>, p: Place, cause: integer) {
   add_span(out, p, cause, -1);
 }
 
+// `released_children`: a release says nothing of which element it was in.
+fn add_released(out: vector<integer>, p: Place) {
+  add(out, Place { v: p.v, f: p.f, depth: p.depth }, REMOVED);
+}
+
 fn add_span(out: vector<integer>, p: Place, cause: integer, span: integer) {
   if p.v >= 0 {
-    out += [p.v, p.f, p.depth, cause, span];
+    out += [p.v, p.f, p.depth, cause, span, p.at.run, p.at.idx];
   }
 }
 
@@ -997,7 +1192,7 @@ fn mark_called(b: ir::Bundle, n: ir::Node, live: vector<boolean>, todo: vector<i
     NdInt { n: x } => x,
     _ => -1,
   };
-  if named >= 0 && named < len(live) && !live[named]! && binds::is_loft_defined(b.data.definitions[named]!) {
+  if named >= 0 && named < len(live) && !live[named]! && binds::loft_defined(b, named) {
     live[named] = true;
     todo += [named];
   }
@@ -1050,6 +1245,140 @@ fn reached_from(b: ir::Bundle, from: integer) -> vector<boolean> {
   live
 }
 
+// `ViewCause` in the order Rust's `CAUSES` numbers it on a `disturbs` line, by our own numbers.
+const CARRIED_CAUSES = [0, 1, 3, 4];
+
+// `disturbs_facts`: per function, its places as a header carries them, "" for none:
+// `slot,offset,cause,depth,deepest,index,span,opaque,grows,cleared` each (`cleared`: 1, with 2
+// added for a place built again), a `-` for an absent index or span, in the order of their places, apart by a space.
+pub fn disturbs_facts(b: ir::Bundle) -> vector<text> {
+  own_places: vector<vector<DPlace>> = [for _ in b.data.definitions { [] }];
+  for e in params_map(b, nulls: true) {
+    own_places[e.d] += [e];
+  }
+  [for es in own_places {
+    line = "";
+    ordered = [for x in es { x }];
+    ordered.sort_by(fn(x: DPlace) -> integer { x.slot * 8589934592 + x.f });
+    for e in ordered {
+      index = if e.at.idx == NO_IDX { "-" } else { "{e.at.run}:{e.at.idx}" };
+      span = if e.span < 0 { "-" } else { "{e.span}" };
+      sep = if line == "" { "" } else { " " };
+      line += "{sep}{e.slot},{e.f},{CARRIED_CAUSES[e.cause]!},{e.depth},{e.deepest},{index},{span},{bit(e.opaque)},{bit(e.grows)},{bit(e.cleared) + 2 * bit(e.replaced)}";
+    }
+    line
+  }]
+}
+
+fn bit(on: boolean) -> integer {
+  if on { 1 } else { 0 }
+}
+
+// `decode_disturbs`: the places the header line `fact` names, recorded for placed function `d`.
+// Without `nulls` it leaves out the slots a null is written into.
+fn placed_disturbs(fact: text, d: integer, nulls: boolean, out: Found, work: vector<integer>) {
+  if fact == own::ABSENT {
+    return;
+  }
+  for e in fact.split(' ') {
+    f = [for x in e.split(',') { x }];
+    if len(f) != 10 {
+      continue;
+    }
+    carried = f[2]! as integer ?? -1;
+    cause = [for c in CARRIED_CAUSES if c == carried { c#index }][0] ?? continue;
+    slot = f[0]! as integer ?? continue;
+    off = f[1]! as integer ?? continue;
+    if !nulls && slot != slot_of(slot) {
+      continue;
+    }
+    colon = f[5]!.find(":");
+    at = if colon == null { ElemIdx {} } else { ElemIdx { run: f[5]![0..colon!] as integer ?? ANY, idx: f[5]![colon! + 1..f[5]!.size()] as integer ?? NO_IDX } };
+    if record(out, d, slot, off, f[3]! as integer ?? 0, f[4]! as integer ?? 0, cause, f[7]! == "1", f[6]! as integer ?? -1, f[8]! == "1", f[9]! == "1" || f[9]! == "3", f[9]! == "2" || f[9]! == "3", at) {
+      work += [d, slot, off];
+    }
+  }
+}
+
+// The parameter of `def` an operator removes from, handed as `arg`: one declared `&`, -1 for none.
+fn removed_param(b: ir::Bundle, def: ir::Definition, arg: ir::Node) -> integer {
+  match loop_shape::unspan(peel_walk_vec(b, arg)) {
+    NdVar { n } => if ref_param(def, n) { n } else { -1 },
+    _ => -1,
+  }
+}
+
+fn ref_param(def: ir::Definition, slot: integer) -> boolean {
+  slot >= 0 && slot < len(def.attributes) && (def.attributes[slot]!.typedef[0] ?? ir::TyVoid) is TyRefVar
+}
+
+// Adds to `own_removes` the `&` parameters `def` removes from in its own body, and to `fwd`, as
+// `[callee, its slot, d, our slot]`, those it hands to another function.
+fn removes_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, own_removes: vector<integer>, fwd: vector<integer>) {
+  u = loop_shape::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      at = if nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" { 0 } else if nm == "OpRemove" { 1 } else { -1 };
+      if at >= 0 && at < len(args) {
+        p = removed_param(b, def, args[at]!);
+        if p >= 0 && !own_removes.contains(p) {
+          own_removes += [p];
+        }
+      }
+      if binds::loft_defined(b, def_nr) {
+        for a in args {
+          match peel_stack_ref(b, a) {
+            NdVar { n: slot } => if ref_param(def, slot) { fwd += [def_nr, a#index, d, slot]; },
+            _ => {},
+          }
+        }
+      }
+    },
+    _ => {},
+  }
+  for k in opt_vr_shape::kids(u) {
+    removes_walk(b, def, d, k, own_removes, fwd);
+  }
+}
+
+// `removes_facts` over `removed_params_map`: per function, the `&` parameters it removes from,
+// itself or through what it hands them to, in their order; "" for none.
+pub fn removes_facts(b: ir::Bundle) -> vector<text> {
+  removes: vector<vector<integer>> = [for _ in b.data.definitions { [] }];
+  fwd: vector<integer> = [];
+  for def in b.data.definitions {
+    d = def#index;
+    fact = own::placed_fact(b, d, "removes");
+    if fact != null {
+      if fact! != own::ABSENT {
+        removes[d] = [for x in fact!.split(' ') { x as integer ?? continue }];
+      }
+    } else if binds::is_loft_defined(def) && len(def.attributes) > 0 && len(def.code) > 0 {
+      found: vector<integer> = [];
+      removes_walk(b, def, d, def.code[0]!, found, fwd);
+      removes[d] = found;
+    }
+  }
+  grew = true;
+  #ends "a round that adds no parameter is the last"
+  while grew {
+    grew = false;
+    for callee in fwd {
+      i = callee#index;
+      if i % 4 == 0 && removes[callee]!.contains(fwd[i + 1]!) && !removes[fwd[i + 2]!]!.contains(fwd[i + 3]!) {
+        removes[fwd[i + 2]!] += [fwd[i + 3]!];
+        grew = true;
+      }
+    }
+  }
+  [for ps in removes {
+    ordered = [for x in ps { x }];
+    ordered.sort();
+    [for p in ordered { "{p}" }].join(" ")
+  }]
+}
+
 // `disturbed_params_map`: per loft function, the parameter places it disturbs, closed over the
 // call graph.  `from`: a pass that asks only about the calls made by the functions from there on
 // leaves out the functions no such call reaches.  `nulls`: with the slots a null is written into
@@ -1060,14 +1389,24 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
   live = if part { reached_from(b, from) } else { [for _ in 0..nd { true }] };
   out = Found { all: [], head: [for _ in 0..nd { -1 }], next: [] };
   work: vector<integer> = [];
-  // The forward edges `[callee, slot, caller, base_v, base_f, base_depth, …]`.
+  // The forward edges `[callee, slot, caller, base_v, base_f, base_depth, run, idx, …]`, `EDGE` each.
   fwd: vector<integer> = [];
   have_targets = false;
   targets = opt_vr_fnvalue::Targets { callee: [], caller: [], start: [], count: [], codes: [], taken: [] };
   ops = own::ops_of(b);
   for def in b.data.definitions {
     d = def#index;
-    if !live[d]! || !binds::is_loft_defined(def) {
+    if !live[d]! {
+      continue;
+    }
+    // @PLN249 B10 — a function placed from its header disturbs what its header says, already
+    // closed over what it hands on; its callers forward it as any callee's.
+    fact = own::placed_fact(b, d, "disturbs");
+    if fact != null {
+      placed_disturbs(fact!, d, nulls, out, work);
+      continue;
+    }
+    if !binds::is_loft_defined(def) {
       continue;
     }
     if len(def.attributes) > 0 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
@@ -1081,9 +1420,9 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
       // a place two events reach keeps the first one's cause unless the other is a removal.
       for cause in RECORDED {
         for r in raw {
-          if r#index % 5 == 0 && raw[r#index + 3]! == cause && visible(def, r) {
+          if r#index % RAW == 0 && raw[r#index + 3]! == cause && visible(def, r) {
             dp = raw[r#index + 2]!;
-            if record(out, d, r, raw[r#index + 1]!, dp, dp, recorded_cause(cause), false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED || cause == CLEARED + REBUILT, cause == CLEARED + REBUILT || cause == REBUILT_KEYED) {
+            if record(out, d, r, raw[r#index + 1]!, dp, dp, recorded_cause(cause), false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED || cause == CLEARED + REBUILT, cause == CLEARED + REBUILT || cause == REBUILT_KEYED, ElemIdx { run: raw[r#index + 5]!, idx: raw[r#index + 6]! }) {
               work += [d, r, raw[r#index + 1]!];
             }
           }
@@ -1093,9 +1432,9 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
         nulled: vector<integer> = [];
         nulled_slots(b, def.code[0]!, false, nulled);
         for n in nulled {
-          if n#index % 4 == 0 && visible(def, n) {
+          if n#index % 6 == 0 && visible(def, n) {
             dp = nulled[n#index + 2]!;
-            if record(out, d, n + NULLED, nulled[n#index + 1]!, dp, dp, OVERWRITTEN, false, nulled[n#index + 3]!, false, false, false) {
+            if record(out, d, n + NULLED, nulled[n#index + 1]!, dp, dp, OVERWRITTEN, false, nulled[n#index + 3]!, false, false, false, ElemIdx { run: nulled[n#index + 4]!, idx: nulled[n#index + 5]! }) {
               work += [d, n + NULLED, nulled[n#index + 1]!];
             }
           }
@@ -1116,12 +1455,12 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
     }
   }
   // Each callee's edges in the order they were found: `first` its first, `after` the next one.
-  edges = len(fwd) / 6;
+  edges = len(fwd) / EDGE;
   first: vector<integer> = [for _ in 0..nd { -1 }];
   after: vector<integer> = [for _ in 0..edges { -1 }];
   for i in rev(0..edges) {
-    after[i] = first[fwd[i * 6]!]!;
-    first[fwd[i * 6]!] = i;
+    after[i] = first[fwd[i * EDGE]!]!;
+    first[fwd[i * EDGE]!] = i;
   }
   for _ in 0..1000000 {
     n = len(work);
@@ -1142,13 +1481,13 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
     x = first[callee]!;
     #ends "an edge is followed by a later one"
     while x >= 0 {
-      if fwd[x * 6 + 1]! == slot_of(slot) {
-        caller = fwd[x * 6 + 2]!;
-        base = Place { v: fwd[x * 6 + 3]!, f: fwd[x * 6 + 4]!, depth: fwd[x * 6 + 5]! };
-        p = compose(base, inner, e.depth);
+      if fwd[x * EDGE + 1]! == slot_of(slot) {
+        caller = fwd[x * EDGE + 2]!;
+        base = Place { v: fwd[x * EDGE + 3]!, f: fwd[x * EDGE + 4]!, depth: fwd[x * EDGE + 5]!, at: ElemIdx { run: fwd[x * EDGE + 6]!, idx: fwd[x * EDGE + 7]! } };
+        p = compose(base, inner, e.depth, e.at);
         deep = base.depth + e.deepest;
         up = p.v + (slot - slot_of(slot));
-        if record(out, caller, up, p.f, p.depth, if deep > 255 { 255 } else { deep }, e.cause, e.opaque, e.span, e.grows, e.cleared, e.replaced, via: callee) {
+        if record(out, caller, up, p.f, p.depth, if deep > 255 { 255 } else { deep }, e.cause, e.opaque, e.span, e.grows, e.cleared, e.replaced, p.at, via: callee) {
           work += [caller, up, p.f];
         }
       }
@@ -1247,7 +1586,7 @@ fn released_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<
           p = named_place(b, args[0]!);
           pos = homed_payload_pos(b, kt);
           if p.v >= 0 && pos >= 0 && p.f != ANY {
-            raw += [p.v, p.f + pos, p.depth, RELEASED, -1];
+            raw += [p.v, p.f + pos, p.depth, RELEASED, -1, p.at.run, p.at.idx];
           }
         }
       }
@@ -1274,7 +1613,7 @@ fn released_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<
 }
 
 // The slots that may be null `n` writes a null into, inline payload or not:
-// `[parameter, field, depth, bytes, …]`.  A slot a value write clears first is overwritten.
+// `[parameter, field, depth, bytes, run, idx, …]`.  A slot a value write clears first is overwritten.
 fn nulled_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<integer>) {
   match n { NdSpan { inner } => { nulled_slots(b, inner, value_write, raw); return; }, _ => {} }
   match n {
@@ -1284,7 +1623,7 @@ fn nulled_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<in
         if kt >= 0 && kt < len(b.types) && b.types[kt].name.starts_with("__nullable<") {
           p = named_place(b, args[0]!);
           if p.v >= 0 {
-            raw += [p.v, p.f, p.depth, b.types[kt].size];
+            raw += [p.v, p.f, p.depth, b.types[kt].size, p.at.run, p.at.idx];
           }
         }
       }
@@ -1344,11 +1683,11 @@ fn capture_places(b: ir::Bundle, d: integer, out: Found, work: vector<integer>, 
   producers(b, cv.vars, cv.code, raw);
   for cause in RECORDED {
     for r in raw {
-      if r#index % 5 == 0 && raw[r#index + 3]! == cause {
+      if r#index % RAW == 0 && raw[r#index + 3]! == cause {
         slot = opt_vr_fnvalue::slot_of(cv, r);
         if slot >= 0 {
           dp = raw[r#index + 2]!;
-          if record(out, d, slot, raw[r#index + 1]!, dp, dp, recorded_cause(cause), false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED || cause == CLEARED + REBUILT, cause == CLEARED + REBUILT || cause == REBUILT_KEYED) {
+          if record(out, d, slot, raw[r#index + 1]!, dp, dp, recorded_cause(cause), false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED || cause == CLEARED + REBUILT, cause == CLEARED + REBUILT || cause == REBUILT_KEYED, ElemIdx { run: raw[r#index + 5]!, idx: raw[r#index + 6]! }) {
             work += [d, slot, raw[r#index + 1]!];
           }
         }
@@ -1362,12 +1701,12 @@ fn cap_fw_walk(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, d: integer, n: ir::No
   match n { NdSpan { inner } => { cap_fw_walk(b, cv, d, inner, fwd); return; }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
-      if def_nr >= 0 && def_nr < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[def_nr]!) {
+      if def_nr >= 0 && binds::loft_defined(b, def_nr) {
         for a in args {
           p = call_arg_place(b, a);
           slot = opt_vr_fnvalue::slot_of(cv, p.v);
           if slot >= 0 {
-            fwd += [def_nr, a#index, d, slot, p.f, p.depth];
+            fwd += [def_nr, a#index, d, slot, p.f, p.depth, p.at.run, p.at.idx];
           }
         }
       }
@@ -1407,7 +1746,7 @@ fn forward_args(b: ir::Bundle, f: ir::Function, t: integer, d: integer, args: ve
   for a in args {
     p = call_arg_place(b, a);
     if is_param(f, p.v) {
-      fwd += [t, a#index, d, p.v, p.f, p.depth];
+      fwd += [t, a#index, d, p.v, p.f, p.depth, p.at.run, p.at.idx];
     }
   }
 }
@@ -1418,7 +1757,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
     NdCallRef { var: fv, args } => {
       f = &def.variables;
       t0 = own::fnref_target(defs, fv);
-      target = if t0 != null && t0 >= 0 && t0 < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[t0]!) { t0 } else { -1 };
+      target = if t0 != null && t0 >= 0 && binds::loft_defined(b, t0) { t0 } else { -1 };
       handed: vector<integer> = [];
       if target < 0 && is_param(f, fv) && env_variable("LOFT_NO_FN_PARAM_TARGETS") == null {
         handed = opt_vr_fnvalue::targets(b, targets, d, fv) ?? [];
@@ -1434,7 +1773,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
             off = defs.cap_off[c#index] ?? 0;
             cvar = defs.cap_var[c#index] ?? -1;
             if is_param(f, cvar) && off >= 0 {
-              fwd += [target, opt_vr_fnvalue::CAPTURE + off / 4, d, cvar, ANY, 0];
+              fwd += [target, opt_vr_fnvalue::CAPTURE + off / 4, d, cvar, ANY, 0, ANY, NO_IDX];
             }
           }
         }
@@ -1448,7 +1787,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
           p = call_arg_place(b, a);
           if is_param(f, p.v) {
             pc = compose(p, ANY, 0);
-            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1, false, false, false) {
+            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1, false, false, false, pc.at) {
               work += [d, pc.v, pc.f];
             }
           }
@@ -1480,11 +1819,11 @@ fn fw_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, fwd: vec
   match n { NdSpan { inner } => { fw_walk(b, def, d, inner, fwd); return; }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
-      if def_nr >= 0 && def_nr < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[def_nr]!) {
+      if def_nr >= 0 && binds::loft_defined(b, def_nr) {
         for a in args {
           p = call_arg_place(b, a);
           if p.v >= 0 && p.v < len(def.variables.variables) && def.variables.variables[p.v]!.argument {
-            fwd += [def_nr, a#index, d, p.v, p.f, p.depth];
+            fwd += [def_nr, a#index, d, p.v, p.f, p.depth, p.at.run, p.at.idx];
           }
         }
       }
@@ -1573,7 +1912,7 @@ fn na_walk(b: ir::Bundle, dmap: vector<DPlace>, def: ir::Definition, n: ir::Node
         cdef = &b.data.definitions[def_nr]!;
         nm = cdef.name;
         first_is_root = len(args) > 0 && is_root(args[0]!, root);
-        if nm.starts_with("n_") && len(cdef.code) > 0 && !(cdef.code[0]! is NdNull) {
+        if nm.starts_with("n_") && !binds::native_callee(b, def_nr) {
           for a in args {
             if is_root(a, root) {
               reaches = false;

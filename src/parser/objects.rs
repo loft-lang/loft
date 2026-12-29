@@ -3,7 +3,7 @@
 
 use super::{
     AmpHead, DefType, HashSet, IntegerSpec, Level, LexItem, LexResult, Mode, OUTPUT_DEFAULT,
-    OutputState, Parser, Position, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
+    OutputState, Parser, Position, RebuildWatch, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
     diagnostic_format, to_default, v_block, v_if, v_set,
 };
 
@@ -601,6 +601,13 @@ impl Parser {
             concept: "`if` as an expression",
             concept_ref: "@F27",
         });
+    }
+
+    /// `@FR-B-Scope` — does the statement being parsed start the binding of `var`?
+    pub(crate) fn starts_binding(&self, var: u16) -> bool {
+        self.binding_starts
+            .iter()
+            .any(|(c, v, _)| (*c, *v) == (self.context, var))
     }
 
     /// `@FR-B-Scope` — a binding starts when the statement that binds it COMPLETES, so a
@@ -1378,6 +1385,7 @@ impl Parser {
             let closure_d_nr = self.data.def(self.context).closure_record();
             let fnr = self.capture_attr(self.context, closure_d_nr, name);
             *code = self.closure_capture_read(closure_d_nr, fnr);
+            *code = self.captured_link_place(name, std::mem::replace(code, Value::Null));
             // @PLN93 (#511): a collection capture's stored attr is a `Reference` DbRef,
             // but the body must see the ORIGINAL collection type (from capture_context)
             // so `h[key]` / iteration type-check — the DbRef value read via OpGetDbRef is
@@ -1715,6 +1723,7 @@ impl Parser {
                 *code = Value::Var(v_nr);
             } else {
                 *code = self.get_field(closure_d_nr, fnr, Value::Var(self.closure_param));
+                *code = self.captured_link_place(name, std::mem::replace(code, Value::Null));
                 // A collection capture's stored attr is a `Reference` DbRef, but the body
                 // must see the original collection type (from capture_context) — the value
                 // (a 12-byte DbRef read via OpGetDbRef) is exactly what a collection var is.
@@ -3378,7 +3387,7 @@ impl Parser {
     ///
     /// Takes `&mut` and rewrites nothing: `visit_constant_vars` is the exhaustive walker,
     /// and a read-only twin of it would be a second list of the same facts.
-    fn constant_carries_no_slot(code: &mut Value) -> bool {
+    pub(super) fn constant_carries_no_slot(code: &mut Value) -> bool {
         let mut sentinel = false;
         crate::parser::definitions::visit_constant_vars(code, &mut |v| {
             if *v == u16::MAX {
@@ -3688,6 +3697,7 @@ impl Parser {
             } else if self.data.def_type(d_nr) == DefType::Constant {
                 let mut const_code = self.data.def(d_nr).code().clone();
                 let const_tp = self.data.def(d_nr).returned().clone();
+                self.read_untyped_constant = self.first_pass && const_tp.has_unknown();
                 // loft#962 — a constant reached before pass 2 has re-read its own
                 // declaration still holds pass 1's answer, and pass 1 resolves names
                 // against an incomplete table.  `create_var` has no frame at file scope,
@@ -4132,6 +4142,10 @@ impl Parser {
                 // inferred: that refusal is the report, so answer "reported" and let the caller
                 // poison the value rather than add an "Unknown variable" per read (loft#2085).
                 if self.vars.is_argument(*nr) && self.vars.tp(*nr).is_unknown() {
+                    return true;
+                }
+                if self.starts_binding(*nr) {
+                    // `read-in-own-binding` named the read already.
                     return true;
                 }
                 let name = self.vars.name(*nr).to_string();
@@ -5589,13 +5603,7 @@ impl Parser {
             }
             self.vars.defined(for_var);
             let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
-            let if_step = if self.lexer.has_token("if") {
-                let mut if_expr = Value::Null;
-                self.expression(&mut if_expr);
-                if_expr
-            } else {
-                Value::Null
-            };
+            let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
             // length (`@FR-I-For`), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
@@ -5644,7 +5652,15 @@ impl Parser {
             let in_loop = self.in_loop;
             self.in_loop = true;
             let mut block = Value::Null;
+            let captures = self.take_is_captures();
+            // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+            let body_at = self.lexer.peek().position;
+            let loop_writes = self.loop_writes_begin(&body_at);
+            let filter_facts = self.assume_filter(&if_step);
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
+            self.loop_writes_end(loop_writes);
+            self.place_is_captures(captures, &mut block);
+            self.forget_facts(filter_facts);
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
             let is_coro = matches!(in_type.base(), Type::Iterator(..))
@@ -7855,11 +7871,14 @@ impl Parser {
                 // — is written through its field after the re-init, so the #330 hoist below
                 // cannot reach it: watch for the author naming the local, or a view of it,
                 // inside it (see `Parser::rebuild_watch`).
+                // Any other member runs before the re-init, so it reads the old record; but a
+                // lambda in it that captures the local holds that record on, and `@FR-L-CapRebind`
+                // moves the local to a fresh store instead of refilling the one it holds.
+                let collection_member = primed && crate::parser::vectors::is_collection(&td_base);
                 let watch = match self_read_root {
                     Some((xv, off))
-                        if primed
-                            && off == crate::use_analysis::ANY_FIELD
-                            && crate::parser::vectors::is_collection(&td_base)
+                        if off == crate::use_analysis::ANY_FIELD
+                            && (collection_member || crate::keys::caprebind_mint())
                             && (matches!(self.vars.tp(xv).base(), Type::Reference(d, _) if *d == td_nr)
                                 || self.is_variant_of_local(xv, td_nr)) =>
                     {
@@ -7867,7 +7886,13 @@ impl Parser {
                     }
                     _ => None,
                 };
-                let outer_watch = watch.map(|xv| self.arm_rebuild_watch(xv));
+                let outer_watch = watch.map(|xv| {
+                    if collection_member {
+                        self.arm_rebuild_watch(xv)
+                    } else {
+                        self.arm_capture_watch(xv)
+                    }
+                });
                 let value_pos = *self.lexer.peek_pos();
                 // An enum field primed above was zeroed: the variant literal built in it
                 // needs no reset (`variant_place_reset`).
@@ -8757,9 +8782,27 @@ impl Parser {
     /// every variable viewing its store — the set `reads_place` asks of a staged field, so the
     /// two roads agree on what reads the destination (`@FR-R-InPlaceLiteral`).  Answers the
     /// outer watch, which the caller puts back.
-    fn arm_rebuild_watch(&mut self, dest: u16) -> (Vec<u16>, bool) {
-        let mut watch: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
-        watch.push(dest);
+    fn arm_rebuild_watch(&mut self, dest: u16) -> (RebuildWatch, bool) {
+        let mut vars: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
+        vars.push(dest);
+        let watch = RebuildWatch {
+            context: self.context,
+            vars,
+            captures_only: false,
+        };
+        (
+            std::mem::replace(&mut self.rebuild_watch, watch),
+            std::mem::replace(&mut self.rebuild_watch_hit, false),
+        )
+    }
+
+    /// [`Self::arm_rebuild_watch`] for a member that only a lambda capturing `dest` declines.
+    fn arm_capture_watch(&mut self, dest: u16) -> (RebuildWatch, bool) {
+        let watch = RebuildWatch {
+            context: self.context,
+            vars: vec![dest],
+            captures_only: true,
+        };
         (
             std::mem::replace(&mut self.rebuild_watch, watch),
             std::mem::replace(&mut self.rebuild_watch_hit, false),
@@ -9363,28 +9406,8 @@ impl Parser {
             self.advise_linked_group_fill(td_nr, &sinks.filled_collections, &literal_pos);
             let primed = std::mem::take(&mut sinks.group_primed);
             self.object_init(&mut list, td_nr, 0, code, &found_fields, &primed);
-            // loft#1266 — the linked-group maintenance a bulk vector fill skips, emitted
-            // once the whole body is read and AFTER `object_init`, which is the last thing
-            // that can write a member's header.
             let fills = std::mem::take(&mut sinks.group_fills);
-            self.group_keyed_member_writes(&mut list, code, td_nr);
-            if !fills.is_empty() {
-                let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
-                // A second member the literal gives records to has filed them in this one's
-                // views already: those forget them, and the walk of the vector finds them all.
-                let handed: HashSet<u16> = sinks
-                    .filled_collections
-                    .iter()
-                    .map(|f| self.field_position(td_nr, f))
-                    .collect();
-                for to in &fills {
-                    let holders = self.group_holders(to, Some(&parent_ty));
-                    if self.group_filled_twice(&holders, &handed) {
-                        list.extend(self.group_sibling_resets(&holders));
-                    }
-                    list.extend(self.group_sibling_fills(&holders));
-                }
-            }
+            self.group_fills_owed(&mut list, code, td_nr, &fills, &sinks.filled_collections);
             // emit all field constraint checks after construction completes.
             let assert_dnr = self.data.def_nr("n_assert");
             for a_nr in 0..self.data.def(td_nr).attributes().len() {
@@ -10461,6 +10484,35 @@ impl Parser {
         // collections and always were.
         groups.retain(|(_, m)| m.len() >= 2 && m.iter().any(|x| x.keyed));
         groups
+    }
+
+    /// loft#1266 — the linked-group maintenance that a bulk vector fill skips, for a literal of `d`
+    /// built at `code` whose body gave the fields `filled`; `fills` names the places filled in bulk.
+    /// It runs once the whole body is read and after `object_init`, which is the last thing that
+    /// can write a member's header.
+    pub(super) fn group_fills_owed(
+        &mut self,
+        list: &mut Vec<Value>,
+        code: &Value,
+        d: u32,
+        fills: &[Value],
+        filled: &HashSet<String>,
+    ) {
+        self.group_keyed_member_writes(list, code, d);
+        if fills.is_empty() {
+            return;
+        }
+        let parent_ty = Type::Reference(d, crate::data::Deps::none());
+        // A second member the literal gives records to has filed them in this one's views already:
+        // those forget them, and the walk of the vector finds them all.
+        let handed: HashSet<u16> = filled.iter().map(|f| self.field_position(d, f)).collect();
+        for to in fills {
+            let holders = self.group_holders(to, Some(&parent_ty));
+            if self.group_filled_twice(&holders, &handed) {
+                list.extend(self.group_sibling_resets(&holders));
+            }
+            list.extend(self.group_sibling_fills(&holders));
+        }
     }
 
     /// A whole KEYED value a literal (or a field default) writes into a member

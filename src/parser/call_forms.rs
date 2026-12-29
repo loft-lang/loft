@@ -191,9 +191,15 @@ impl Parser {
         }
     }
 
-    /// Read a single source line from a file (or VirtFS under WASM).
+    /// Read a single source line: from the text this parse read, else from a file (or VirtFS
+    /// under WASM).  The disk comes last because a name as short as `default/01_code.loft` is
+    /// found from one working directory and not from another, and the C must not tell them apart.
     fn read_source_line(&self, file: &str, line: u32) -> String {
-        if let Some(content) = self.lexer.page_file(file) {
+        if let Some(content) = self
+            .lexer
+            .source_text(file)
+            .or_else(|| self.lexer.page_file(file))
+        {
             return content
                 .lines()
                 .nth(line as usize - 1)
@@ -727,6 +733,11 @@ impl Parser {
         }
         self.recall_vector_builtin(name, arg_aliases.first());
         self.check_call_arguments(name, val, &arg_aliases, &named_facts);
+        if matches!(name, "sort" | "sort_by")
+            && let Some(list) = types.first()
+        {
+            self.refile_after_sort(val, list);
+        }
         // Plan-07 phase 1, step 1.13 — wrap user-typed Call / CallRef
         // at the `(` token position so runtime errors inside the call
         // (panic, divide-by-zero in callee, etc.) can be reported with
@@ -1199,6 +1210,7 @@ impl Parser {
                 return self.parse_reduce(val, list, types);
             }
             "sort" if self.sort_is_special(source, types) => {
+                self.note_list_write("sort", list, types);
                 return self.parse_sort(val, list, types);
             }
             "clear"
@@ -1207,11 +1219,18 @@ impl Parser {
                     && let Some(ops) = self.vector_clear_lowering(&list[0], &types[0]) =>
             {
                 self.state_route("call:clear");
+                self.note_list_write("clear", list, types);
                 *val = Value::Insert(ops);
                 return Type::Void;
             }
-            "insert" => return self.parse_insert(val, list, types, arg_pos),
-            "reverse" => return self.parse_reverse(val, list, types),
+            "insert" => {
+                self.note_list_write("insert", list, types);
+                return self.parse_insert(val, list, types, arg_pos);
+            }
+            "reverse" => {
+                self.note_list_write("reverse", list, types);
+                return self.parse_reverse(val, list, types);
+            }
             "reserve" => return self.parse_reserve(val, list, types),
             "any" => return self.parse_any(val, list, types),
             "all" => return self.parse_all(val, list, types),

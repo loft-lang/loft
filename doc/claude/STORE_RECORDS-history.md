@@ -62,3 +62,9 @@ reads CAUGHT; the cell carries `@catches:` for it.
    assignment's arm and displaced free, the bytecode writer and the records read only that,
    and the C writer is held to it by the census gate above.  Not built: the decision as a node
    of the IR, which phase 5 needs before a writer can stop asking `bind_lowering` per site.
+
+## Many independent choices in one function
+
+Eight choices between templates inside a loop took 225 s on a dev build, each alone half a second,
+and `catches_records.py` read the time limit as CRASH.  Counting the merges of `widen` by hash
+instead of building them gave 175 s: the walk over 256 graphs is the cost, not the merge.

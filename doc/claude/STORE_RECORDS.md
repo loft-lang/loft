@@ -331,7 +331,9 @@ trailing operands) release the answer's stores except those a reference argument
 the call, as both writers compare.  A callee that writes a fresh value through a `&` argument ends the caller's old store and binds the
 argument to a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain parameter argument reports
 `wrong-end` (`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits it); a sibling argument viewing an element of a vector that argument holds,
-read by the callee after the write, is a use after its end (`LOFT_RECORDS_NO_SIBLING_WRITE_END=1`, `@FR-B-Ref-Reshape`); a write inside a
+read by the callee after the write, is a use after its end (`LOFT_RECORDS_NO_SIBLING_WRITE_END=1`, `@FR-B-Ref-Reshape`); a closure
+written through a `&` on every run leaves the one the name held with no release (`LOFT_RECORDS_NO_WRITTEN_CLOSURE=1`), and a
+struct a call puts a closure in reads it where it is read (`LOFT_RECORDS_NO_PUT_CLOSURE=1`, `@FR-L-CapOwn`); a write inside a
 branch joins the written and the kept state (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
 that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not
@@ -599,7 +601,9 @@ arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consume
 call answering a keyed collection (`f()!`) is held by a work-ref the frame releases
 (`null_coalesce_exit`); `LOFT_NO_KEYED_DISCHARGE_OWNER=1` leaves its store to no name.  A keyed member a destructure
 binds (`(a, b) = (mk(1), mk(2))`) is copied into the local's own store (`keyed_member_bind`);
-`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A discharged keyed
+`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A write through a link
+to an absent keyed collection makes the link no store (`keyed_local_materialise`);
+`LOFT_NO_LINK_WITHOUT_STORE=1` makes one, which nobody releases.  A discharged keyed
 answer of a call through a function value (`f(1)!`) is lifted as the call read inline is
 (`inline_struct_return`); `LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT=1` leaves its store to no name.  A
 captured view that is copied (`@FR-H-Materialise`) depends on the frame's buffer, and the closure's
@@ -774,6 +778,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
 - `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.  `LOFT_NO_PASS_HANDOVER` — a pass fills, or frees, what a kept or returned closure took.
 - `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
+- `LOFT_RECORDS_NO_ARGUMENT_BUILD=1` — a closure built as an argument that the answer captures counts as the bound name's own.
 - `LOFT_NO_PASS_END_VIEW_RESET` — a closure is held against the record a pass released.  `LOFT_NO_NULL_ARM_RELEASE` — a null arm in a loop drops what the last pass made.
 - `LOFT_RECORDS_NO_FIELD_CAPTURE_FREE=1` — a closure released through a struct's field keeps its captures live; `LOFT_RECORDS_NO_HOST_VETO=1` — a finding on such a closure asks the graphs under its own name only.
 - `LOFT_NO_LET_GO_ENTRY_INIT` — a let-go at the end of a statement reads a lift that no path has written (an unwritten read).
@@ -913,68 +918,8 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
-- **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
-  fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`, `LOFT_RECORDS_NO_DISPLACED_FN`) nor the closure records a tuple answer carries
-  (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
-- **Many independent choices in one function are slow to check.**  Each `if` or `match` whose
-  arms leave the frame's temps in different states doubles the heap graphs that follow it, and
-  past a few the set stays at its cap (`CAP`, 256) for the whole walk.  Eight choices between
-  templates inside a loop took 225 s on a dev build, each alone half a second, and
-  `catches_records.py` read the time limit as CRASH.  Counting the merges of `widen` by hash
-  instead of building them gave 175 s: the walk over 256 graphs is the cost, not the merge.
-  Owed: fewer graphs, by letting a temp's state go where nothing reads it any more.  Until then a
-  suite cell gives each kind of place a test function of its own.
-- **These defects owe their records and checker half** (§ Every new defect; each has its
-  compiler cure):
-  - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
-    return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
-    `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the
-    name `__retbuf`), the record of the lift the inline-return pass makes for a callee whose
-    buffer was renamed, and `@catches:` on the cell reading CAUGHT.
-  - *A first bind's stale slot on the C backend* — cell `H-FreeTwice/a-temporary-first-bound-in-
-    a-loop-takes-no-store-it-moved-on`, cure switch `LOFT_C_FIRST_KEEPS_SLOT=1`.  The sweep reads
-    CLEAN: the double free is the C writer's assumption that a first bind's slot is its own, which
-    the IR the records read does not carry.  Owed: a record of a local whose value moved on to
-    another name, or a lowering-census row for a first bind lowered into its held store.
-  - *A deferred copy taken in an exit release* — cell `R-DeferredCopy/no-deferred-copy-is-
-    taken-in-an-exit-release-after-the-local-is-dead`, cure switch `LOFT_NO_SCAFFOLD_SITE=1`.
-    The sweep reads **MISS** with `--native` (leak) and CLEAN without: the copy point is the C
-    writer's own (`@FR-R-DeferredCopy`), placed from `lease` liveness, and the IR the records
-    read is the same with the switch on.  Owed: a record of each copy point the C writer takes
-    (a store minted into the witness), or the points decided in the IR where the records read them.
-  - *Releases only the C writer makes*: `--native` reads **MISS**, the IR the records read is
-    unchanged; owed: their records.  A discarded `par` answer in its row's buffer
-    (`O-Owner/a-discarded-par-answer-…`, `LOFT_C_PAR_DISCARD_FREES_BUFFER=1`, re-free).
-  - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
-    native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
-  - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
-    `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
-    (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
-    then read the tuple's words as a reference and freed an out-of-range store.  The sweep reads
-    **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
-    pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
-    store), or the records' run moved after the passes that change what a local holds.
-  - *A first-bound local that adopts its callee's answer* — cure switch
-    `LOFT_NO_ADOPT_FIRST_BIND=1` (`BOTH_BACKEND_BUFFER_SWITCHES.md`), cells
-    `H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once`,
-    `H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on` and
-    `O-Buffer/164-a-chain-of-chains-adopts-its-callees-answer`.  With the switch on, each run
-    frees a store twice; `own_sweep.py --cell` reads **MISS**, because the records do not see
-    the copy the switch restores beside the buffer's identity-guarded free.  Owed: the record of
-    that copy and of the buffer's free, and the three rows leaving `tests/catches_records.baseline`.
-  - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
-    cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
-    - `z0`, one value dropped twice, read only under the opt-in `LOFT_RECORDS_HOOK_TWICE=1`: a
-      loop join leaves a store only maybe live, so 92 correct programs read as two drops under
-      `dropped_must` ("hooked on every path where live").  Owed: a path-sensitive hook state.
-    - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
-      file it under the call site's role, joined with pass one's freed store, and the identity
-      test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
-  - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
-    — no program here fails without the cure.  Owed: the porter's shape as a cell, its reading.
-
-- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's heap
-  should match one graph of that line's state; none matching is a fault of the graphs.  Not built.
+What the records do not see yet, defect by defect, and what each one owes:
+[STORE_RECORDS_OPEN.md](STORE_RECORDS_OPEN.md).
 
 ## Phases
 

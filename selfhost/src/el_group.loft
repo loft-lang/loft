@@ -20,6 +20,9 @@ use el_ex_member;
 use el_ex_name;
 use el_ex_vector;
 use el_walk_places;
+use el_walk_effects;
+use el_place_node;
+use el_link_records;
 
 // One record type a collection field may be read from: `tag` is the ordinal of the variant the value
 // must hold (0 where nothing is to be asked) and `value` that value; `place` is the field read, its
@@ -35,10 +38,15 @@ pub fn holders(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<Holder>
   match place {
     // A pattern's payload binding, or a `&` link: the field it was bound from.
     NdVar { n: v } => {
+      el_link_records::note_write(e, vars, v, e.at);
       for o in vars.mv_origins {
         if o == v {
           read = el_ir::unspan(vars.mv_origin_reads[o#index]!);
           od = vars.mv_origin_defs[o#index]!;
+          // (A link whose record is a struct enum's value: the variants are asked at the write.)
+          if od >= 0 && el::def(e, od).def_type == el::DT_ENUM {
+            return holders(e, vars, read);
+          }
           if od >= 0 && el::def(e, od).known_type != el_schema::NO_TYPE {
             return field_holder(e, read, el::def(e, od).known_type);
           }
@@ -48,6 +56,9 @@ pub fn holders(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<Holder>
     },
     NdBlock { block } => if len(block) > 0 && block[0]!.name == "variant field" && len(block[0]!.operators) == 1 { getter_holders(e, vars, block[0]!.operators[0]!) } else { [] },
     NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetDbRef" {
+        el_link_records::note_captured_write(e, vars, place, e.at);
+      }
       if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 {
         return [];
       }
@@ -139,6 +150,299 @@ fn getter_holders(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> vector<Hol
     _ => {}
   }
   out
+}
+
+// `Parser::hold_group_record`: hold the record that `code`, a read of a member of a linked group, takes
+// its field from: the answer reads the field through a variable, and `e.held_record` binds that
+// variable ahead of the statement.  A write through a `&` link or in a walk owes the other members, and
+// what the path named may be another record by then: an index has moved, or the link was bound again.
+// `tp` is the type of the read, whose dependencies are the record's too.  `link` is the link the read
+// is bound to, whose variable moves with it (-1 for a walk's source).  Null where nothing is held.
+pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link: integer) -> ir::Node? {
+  if e.first_pass {
+    return null;
+  }
+  hs = holders(e, vars, checked_read(code) ?? code);
+  if len([for h in hs if len(members(e, h)) >= 2 { 1 }]) == 0 {
+    return null;
+  }
+  first = hs[0]!;
+  own = first.value is NdNull;
+  record = if own { el_ir::unspan(first.base) } else { el_ir::unspan(first.value) };
+  known = held_of(vars, link);
+  if known >= 0 && record == ir::NdVar { n: known } {
+    return null;
+  }
+  def = if own { record_def(e, first.tp) } else { el_types::struct_enum_def(el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, record)))) };
+  if def < 0 {
+    return null;
+  }
+  view = if el::def(e, def).def_type == el::DT_ENUM { ir::TyEnum { n: def, is_ref: true, dep: [] } } else { ir::TyReference { n: def, dep: [] } };
+  // Bound as the place it is, never as a value: `held = r` would copy the record.
+  projection = match record { NdCall { def_nr } => projection_op(el::def(e, def_nr).name), _ => false };
+  bound = if projection { record } else { el::cl(e, "OpGetField", [record, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, def).known_type }]) };
+  view = el_ex_vector::viewing_its_holder(e, bound, el_types::with_deps(view, el_types::deps(tp)));
+  // Named after its link: it fills the slot of a closure that captures the link, and a slot is matched
+  // to its local by name (`scope_fn::holds_record_of`).
+  held = if known >= 0 && el_types::is_same(el_vars::tp(vars, known), view) {
+    known
+  } else {
+    el_vars::create_unique(vars, if link >= 0 { "held_{el_vars::name_of(vars, link)}" } else { "held" }, view)
+  };
+  el_vars::set_type(vars, held, view);
+  el_vars::set_skip_free(vars, held, "hold_group_record");
+  el_vars::set_amp_link(vars, held);
+  el_vars::set_defined(vars, held);
+  read = el_place_node::replace_place_node(e, code, record, held);
+  if link >= 0 {
+    if held != known {
+      vars.links.held += [el::HeldRecord { link: link, held: held }];
+    }
+    record_origin(vars, link, el_ir::unspan(read), def);
+    record_target(e, vars, link, held, el_schema::struct_fields(e, first.tp)[field_at(e, first.tp, first.off)]!.name);
+  }
+  e.held_record += [el_ir::v_set(held, bound)];
+  read
+}
+
+// `Parser::checked_read`: the list a checked read reads where it is present — `x.es` for `x.es!`,
+// `x.es?` and `x.es ?? []`, and the name itself where one is checked.  Null for any other value.
+pub fn checked_read(code: ir::Node) -> ir::Node? {
+  ops: vector<ir::Node> = [];
+  tail = ir::NdNull;
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      if len(block) == 0 || (block[0]!.name != "ncr" && block[0]!.name != "ncc") || len(block[0]!.operators) == 0 {
+        return null;
+      }
+      ops = block[0]!.operators;
+      tail = el_ir::unspan(ops[-1]!);
+    },
+    NdIf { cond, t, f } => { tail = ir::NdIf { cond: cond, t: t, f: f }; },
+    _ => { return null; }
+  }
+  present = match tail {
+    NdIf { cond: test, t: there, f: _ } => {
+      if !asks_whether(test, el_ir::unspan(there)) {
+        return null;
+      }
+      el_ir::unspan(there)
+    },
+    _ => tail
+  };
+  match present {
+    NdVar { n: held } => {
+      for op in ops {
+        match el_ir::unspan(op) {
+          NdSet { var, inner } => if var == held { return el_ir::unspan(inner); },
+          _ => {}
+        }
+      }
+      present
+    },
+    _ => null
+  }
+}
+
+// Does the test `n` ask one thing of `place` alone (is it null)?
+fn asks_whether(n: ir::Node, place: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr: _, args } => if len(args) == 1 && el_ir::unspan(args[0]!) == place { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if asks_whether(c, place) {
+      return true;
+    }
+  }
+  false
+}
+
+// A checked read of a member of a linked group: the field it reads (`from`), the read over the held
+// record (`code`) and the bind of that record, none for a link, which holds its own.
+pub struct Checked { pub from: el::LinkBind, pub code: ir::Node, pub ahead: vector<ir::Node> }
+
+// `Parser::hold_checked`; null for any other value.
+pub fn hold_checked(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -> Checked? {
+  read = checked_read(code);
+  if e.first_pass || read == null || !grouped(e, vars, read!) {
+    return null;
+  }
+  match read! {
+    NdVar { n: link } => {
+      for o in vars.mv_origins {
+        if o == link {
+          return Checked { from: el::LinkBind { def: vars.mv_origin_defs[o#index]!, read: vars.mv_origin_reads[o#index]!, target: -1 }, code: code, ahead: [] };
+        }
+      }
+      return null;
+    },
+    _ => {}
+  }
+  before = e.held_record;
+  e.held_record = [];
+  over = hold(e, vars, code, tp, -1);
+  binds = e.held_record;
+  e.held_record = before;
+  if over == null || len(binds) == 0 {
+    return null;
+  }
+  def = match binds[0]! {
+    NdSet { var, inner: _ } => match el_types::base(el_vars::tp(vars, var)) { TyReference { n } => n, TyEnum { n: en } => en, _ => -1 },
+    _ => -1
+  };
+  Checked { from: el::LinkBind { def: def, read: checked_read(over!)!, target: -1 }, code: over!, ahead: binds }
+}
+
+// A list opened for a write: `ahead` runs first, and `place` names the list from then on.
+pub struct Opened { pub ahead: vector<ir::Node>, pub place: ir::Node }
+
+// `Parser::open_checked` (`@FR-Col-Group`): a write to `x.es!`, `x.es?` or `x.es ?? []` owes the group
+// what a write to `x.es` owes it.  The check is made ahead of the write and `place` is a name for the
+// list it found, so the path runs once.  Any other place is answered as it is.
+pub fn open_checked(e: el::El, vars: el_vars::Vars, place: ir::Node, tp: ir::TypeT) -> Opened {
+  c = hold_checked(e, vars, place, tp);
+  if c == null {
+    return Opened { ahead: [], place: place };
+  }
+  opened = el_vars::create_unique(vars, "opened", tp);
+  el_vars::set_type(vars, opened, tp);
+  el_vars::set_skip_free(vars, opened, "open_checked");
+  el_vars::set_amp_link(vars, opened);
+  el_vars::set_defined(vars, opened);
+  record_origin(vars, opened, c!.from.read, c!.from.def);
+  Opened { ahead: c!.ahead + [el_ir::v_set(opened, c!.code)], place: ir::NdVar { n: opened } }
+}
+
+// `Parser::owed_where_present`: what a write to an opened list owes the group (`owed`), made only where
+// the list it found is the group's: one a default gave in its place shares its records with nothing.
+pub fn owed_where_present(e: el::El, vars: el_vars::Vars, place: ir::Node, owed: vector<ir::Node>) -> vector<ir::Node> {
+  at = match place { NdVar { n } => if el_vars::label(vars, n).starts_with("_opened") { n } else { -1 }, _ => -1 };
+  if at < 0 || len(owed) == 0 {
+    return owed;
+  }
+  for o in vars.mv_origins {
+    if o == at {
+      return [el_ir::v_if(el::cl(e, "OpVectorIsNull", [vars.mv_origin_reads[o#index]!]), ir::NdNull, ir::NdInsert { items: owed })];
+    }
+  }
+  owed
+}
+
+// `Parser::refile_after_sort` (`@FR-Col-Group`): `sort` and `sort_by` move what the records hold from
+// one to another, so a key stands in another record after the call: the other members are filled again
+// from the list.
+pub fn refile_after_sort(e: el::El, vars: el_vars::Vars, call: Ex) -> Ex {
+  if e.first_pass {
+    return call;
+  }
+  match el_ir::unspan(call.code) {
+    NdCall { def_nr, args } => {
+      if !el_walk_effects::is_stdlib_sort_fn(e, def_nr) || len(args) == 0 {
+        return call;
+      }
+      list_tp = match el_ir::unspan(args[0]!) {
+        NdBlock { block } => block[0]!.result[0] ?? ir::TyVoid,
+        _ => el_types::base(el_ex_place::place_type(e, vars, checked_read(args[0]!) ?? args[0]!))
+      };
+      opened = open_checked(e, vars, args[0]!, list_tp);
+      resets = sibling_resets(e, vars, el_ir::unspan(opened.place));
+      if len(resets) == 0 {
+        return call;
+      }
+      sorted = ir::NdCall { def_nr: def_nr, args: [opened.place] + args[1..] };
+      return ex(ir::NdInsert { items: opened.ahead + [sorted] + resets + sibling_fills(e, vars, el_ir::unspan(opened.place)) }, call.tp);
+    },
+    _ => {}
+  }
+  call
+}
+
+// The variable that holds the record of link `link`, -1 for none.
+pub fn held_of(vars: el_vars::Vars, link: integer) -> integer {
+  held = -1;
+  for p in vars.links.held {
+    if link >= 0 && p.link == link {
+      held = p.held;
+    }
+  }
+  held
+}
+
+// The struct or variant whose records have schema type `tp`, -1 for none.
+fn record_def(e: el::El, tp: integer) -> integer {
+  for d in e.b.data.definitions {
+    if d.known_type == tp && (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) {
+      return d#index;
+    }
+  }
+  -1
+}
+
+// Link `link` names what `bind` says from here on: the field it reads and the syntax of a write to it.
+pub fn aim(vars: el_vars::Vars, link: integer, bind: el::LinkBind) {
+  forget(vars, link);
+  if bind.def >= 0 {
+    record_origin(vars, link, bind.read, bind.def);
+  }
+  if bind.target >= 0 {
+    vars.field_links += [link];
+    vars.field_link_syn += [bind.target];
+  }
+}
+
+// Link `link` was bound to a list of which nothing is known.
+pub fn forget(vars: el_vars::Vars, link: integer) {
+  if vars.mv_origins.contains(link) {
+    kept = [for o in vars.mv_origins if o != link { o#index }];
+    vars.mv_origin_reads = [for i in kept { vars.mv_origin_reads[i]! }];
+    vars.mv_origin_defs = [for i in kept { vars.mv_origin_defs[i]! }];
+    vars.mv_origins = [for i in kept { vars.mv_origins[i]! }];
+  }
+  at = el_vars::field_link_at(vars, link);
+  if at >= 0 {
+    vars.field_links = [for f in vars.field_links if f != link { f }];
+    vars.field_link_syn = [for f in vars.field_link_syn if f#index != at { f }];
+  }
+}
+
+// `Parser::owes_a_group`: is the list `bind` names a member of a linked group?
+pub fn owes_a_group(e: el::El, bind: el::LinkBind) -> boolean {
+  if bind.def < 0 || el::def(e, bind.def).known_type == el_schema::NO_TYPE {
+    return false;
+  }
+  if bind.target >= 0 {
+    return true;
+  }
+  len([for h in field_holder(e, el_ir::unspan(bind.read), el::def(e, bind.def).known_type) if len(members(e, h)) >= 2 { 1 }]) > 0
+}
+
+// Link `link` reads its field by `read`, out of a record of `def`.
+pub fn record_origin(vars: el_vars::Vars, link: integer, read: ir::Node, def: integer) {
+  for o in vars.mv_origins {
+    if o == link {
+      vars.mv_origin_reads[o#index] = read;
+      vars.mv_origin_defs[o#index] = def;
+      return;
+    }
+  }
+  vars.mv_origins += [link];
+  vars.mv_origin_reads += [read];
+  vars.mv_origin_defs += [def];
+}
+
+// A write to link `link` is a write to the field `field` of `held` (`Vars.field_links`).
+fn record_target(e: el::El, vars: el_vars::Vars, link: integer, held: integer, field: text) {
+  e.p.nodes += [SName { at: e.at, name: el_vars::name_of(vars, held), member: "", made: el_vars::made(vars, held) }];
+  e.p.nodes += [SMember { at: e.at, e: len(e.p.nodes) - 1, name: field, args: [], call: false }];
+  target = len(e.p.nodes) - 1;
+  at = el_vars::field_link_at(vars, link);
+  if at < 0 {
+    vars.field_links += [link];
+    vars.field_link_syn += [target];
+  } else {
+    vars.field_link_syn[at] = target;
+  }
 }
 
 // May the collection place `coll` be read again without running code: a repeatable place, one with a
@@ -372,10 +676,11 @@ pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<int
 
 // `Parser::group_reindex_after_vector_write` for a `+=` of a whole vector into a grouped field
 // (`o.d += rows()`): `OpAppendVector` moves the records in bulk and files none, so every other member
-// is reset first, then filled from the whole vector.  Ungrouped, the append alone.
+// is reset, then filled from the whole vector.  (After the append, whose value may read them.)
+// Ungrouped, the append alone.
 pub fn reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, append: ir::Node) -> vector<ir::Node> {
   fills = sibling_fills(e, vars, place);
-  if len(fills) == 0 { [append] } else { sibling_resets(e, vars, place) + [append] + fills }
+  if len(fills) == 0 { [append] } else { [append] + sibling_resets(e, vars, place) + fills }
 }
 
 // `Parser::keyed_group_clear` (loft#898): the clear before a whole collection is built into the keyed
@@ -450,6 +755,10 @@ pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: 
 pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node>? {
   if e.first_pass {
     return null;
+  }
+  opened = open_checked(e, vars, place, vec_tp);
+  if len(opened.ahead) > 0 {
+    return opened.ahead + clear_vector_at(e, vars, opened.place, vec_tp);
   }
   ops = clear_vector_at(e, vars, place, vec_tp);
   if len(ops) > 1 || (match ops[0] ?? ir::NdNull { NdIf { cond: _, t: _, f: _ } => true, _ => false }) { ops } else { null }

@@ -15,7 +15,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## Notation
 
 - `Γ` — typing context (variable ⟼ type bindings).
-- `τ, σ` — types (the `Type` enum, `src/data.rs`).
+- `τ, σ` — types (the `Type` enum, `src/data/types.rs`).
 - `&τ` — a **reference type**: the type of a variable that is a live link to a τ-lvalue
   (read/write-through): a type constructor and one of the four bindings (binding.md `B-Bound`),
   introduced with its link semantics in [binding.md](binding.md).  In *this* doc it appears only
@@ -265,6 +265,8 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                    `NLong { n: v } if v != null => take(v)` needs no discharge.  The guard
                    alone proves it, not a multi-pattern arm's field tests, which hold for one
                    of its patterns; the next arm reads with nothing the guard proved;
+                 · the filter of a loop, `for x in c if t { … }`, a comprehension's and a
+                   text's too: the body runs only where t holds, so it reads with what t proves;
                  · a `for` over a range, `for k in lo..n` with `lo` a constant: the body runs
                    only where `lo <= k < n`, so with `lo >= 0` the end `n` is at least 1, and
                    with `lo >= 1` (`lo..=n` too) the counter `k` is — each a divisor proven
@@ -273,11 +275,9 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                `!v` on the side where it fails.  `t₁ && t₂` proves, where it holds, what
                each tᵢ proves where it holds, and `t₁ || t₂`, where it fails, what each
                proves where it fails: `if len(c) >= cap && t != null { t.k }` reads `t`
-               as present.  Any other compound proves nothing.  The same
-               tests feed the other facts a guard proves — an index in bounds, a divisor not
-               zero, a math operand's sign (`(N-Domain)`) — with the same polarity.  An `||` of
-               such tests in a guard is a list of them, as above; any other compound proves
-               nothing.  The
+               as present.  `!t` proves on each side what `t` proves on the other.  Any other
+               compound proves nothing.  All facts are proved alike: a variant, an index in
+               bounds, a divisor not zero, a math operand's sign (`(N-Domain)`).  The
                proof ends at the block's `}` and at any write to the place `v` names, by any
                of its names — `v` itself, a `&` link bound to it or to a link of it (either
                way: a proof made on the link ends at a write to `v`), and for a `&` parameter
@@ -287,7 +287,7 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                    store anything there;
                  · a write inside the test itself: `v != null && clear(&v)` proves nothing
                    about `v` on its then side;
-                 · a write anywhere in a loop body ends, at the loop's head, a proof made
+                 · a write anywhere in a loop's or comprehension's body ends, at its head, a proof made
                    before the loop, since the body runs again after the write.  A proof the
                    loop's own condition makes is made again each turn and holds until the
                    write;

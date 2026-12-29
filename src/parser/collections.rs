@@ -1422,6 +1422,11 @@ impl Parser {
     }
 
     pub(crate) fn keyed_field_site(&self, coll: &Value) -> Option<(u16, u16)> {
+        self.keyed_field_site_in(&self.vars, coll)
+    }
+
+    /// [`Self::keyed_field_site`] of an expression of the function whose variables are `vars`.
+    pub(crate) fn keyed_field_site_in(&self, vars: &Function, coll: &Value) -> Option<(u16, u16)> {
         let Value::Call(gf_nr, gf_args) =
             crate::use_analysis::through_null_arm(&self.data, coll).unspan()
         else {
@@ -1433,11 +1438,11 @@ impl Parser {
         let Value::Int(byte_off) = gf_args.get(1)?.unspan() else {
             return None;
         };
-        Some((self.holder_type(gf_args.first()?)?, *byte_off as u16))
+        Some((self.holder_type(vars, gf_args.first()?)?, *byte_off as u16))
     }
 
     /// The database type of the struct a field-access BASE evaluates to.
-    pub(super) fn holder_type(&self, base: &Value) -> Option<u16> {
+    pub(super) fn holder_type(&self, vars: &Function, base: &Value) -> Option<u16> {
         // An element of a `vector<S?>` is READ as `if <present> { payload } else { nullref }`
         // (loft#1367), so the walk meets an `If` where the schema names a record.  The read
         // answers as its present arm — `use_analysis::through_null_arm` is that question's one
@@ -1446,7 +1451,7 @@ impl Parser {
         // under its key.
         match crate::use_analysis::through_null_arm(&self.data, base).unspan() {
             Value::Var(v) => {
-                let d_nr = match self.vars.tp(*v).base() {
+                let d_nr = match vars.tp(*v).base() {
                     Type::Reference(d, _) => *d,
                     Type::RefVar(inner) => match inner.base() {
                         Type::Reference(d, _) => *d,
@@ -1456,6 +1461,16 @@ impl Parser {
                 };
                 let tp = self.data.def(d_nr).known_type();
                 (tp != u16::MAX).then_some(tp)
+            }
+            // A value tested as it is read (`v[0]!`, `r.q!`) or held in a tuple: its type says it.
+            Value::Block(bl) => self.record_type(&bl.result),
+            Value::TupleGet(t, i) => match vars.tp(*t).peel_link().base() {
+                Type::Tuple(elems) => self.record_type(elems.get(*i as usize)?),
+                _ => None,
+            },
+            // A call that answers a record, or a link to one.
+            Value::Call(nr, _) if !self.data.def(*nr).name().starts_with("Op") => {
+                self.record_type(self.data.def(*nr).returned())
             }
             Value::Call(nr, args) if self.data.def(*nr).name() == "OpGetField" => {
                 // The read carries the field's own type id as its third operand, which names
@@ -1468,11 +1483,21 @@ impl Parser {
                 {
                     return Some(*tp as u16);
                 }
-                let outer = self.holder_type(args.first()?)?;
+                let outer = self.holder_type(vars, args.first()?)?;
                 let Value::Int(off) = args.get(1)?.unspan() else {
                     return None;
                 };
                 self.database.field_content_at(outer, *off as u16)
+            }
+            // A record a lambda captured, read from its slot.
+            Value::Call(nr, args)
+                if self.data.def(*nr).name() == "OpGetDbRef"
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(c)) if *c == self.closure_param) =>
+            {
+                let Value::Int(off) = args.get(1)?.unspan() else {
+                    return None;
+                };
+                self.record_type(&self.captured_record_type(*off)?)
             }
             // An ELEMENT of a vector — `rooms[0].items` — is a record of the vector's element
             // type; a `vector<S?>` element is the dense `S` its payload holds.
@@ -1482,19 +1507,28 @@ impl Parser {
                     "OpVectorRef" | "OpVectorRefNullable" | "OpGetVector" | "OpGetVectorNullable"
                 ) =>
             {
-                let elem = self.vector_element_type(args.first()?)?;
+                let elem = self.vector_element_type(vars, args.first()?)?;
                 Some(self.database.key_owner(elem))
             }
             _ => None,
         }
     }
 
+    /// The schema type of the record a value of type `tp` is, if it is one.
+    fn record_type(&self, tp: &Type) -> Option<u16> {
+        let (Type::Reference(d, _) | Type::Enum(d, true, _)) = tp.peel_link().base() else {
+            return None;
+        };
+        let known = self.data.def(*d).known_type();
+        (known != u16::MAX).then_some(known)
+    }
+
     /// The database type of the ELEMENT of a vector expression — a local, or a struct field
     /// reached through [`Self::holder_type`].
-    fn vector_element_type(&self, vec: &Value) -> Option<u16> {
+    fn vector_element_type(&self, vars: &Function, vec: &Value) -> Option<u16> {
         match crate::use_analysis::through_null_arm(&self.data, vec).unspan() {
             Value::Var(v) => {
-                let Type::Vector(inner, _) = self.vars.tp(*v).base() else {
+                let Type::Vector(inner, _) = vars.tp(*v).base() else {
                     return None;
                 };
                 let d = self.data.type_def_nr(inner.base());
@@ -1505,7 +1539,7 @@ impl Parser {
                 (tp != u16::MAX).then_some(tp)
             }
             Value::Call(nr, args) if self.data.def(*nr).name() == "OpGetField" => {
-                let vec_tp = self.holder_type(vec)?;
+                let vec_tp = self.holder_type(vars, vec)?;
                 let _ = (nr, args);
                 let elem = self.database.content(vec_tp);
                 (elem != u16::MAX).then_some(elem)
@@ -1973,35 +2007,9 @@ impl Parser {
         {
             let db_tp = *db_tp;
             let coll = get_args[0].clone();
-            // Multi-index guard: a keyed STRUCT FIELD cross-linked with a
-            // sibling index (two+ keyed fields sharing an element type,
-            // auto-linked in types.rs) can't be maintained by `OpSetKeyed`
-            // (it lacks the struct + field context to update the siblings).
-            // Detect it and fall through to the update-only `copy_ref` below
-            // (which keeps the shared record consistent — no insert, no
-            // corruption — the update-only behaviour for that case).
-            let mut multi_index = false;
-            if let Value::Call(gf_nr, gf_args) = coll.unspan()
-                && self.data.def(*gf_nr).name() == "OpGetField"
-                && let Some(Value::Int(byte_off)) = gf_args.get(1)
-                && let Value::Var(sv) = gf_args[0].unspan()
-            {
-                let d_nr = match self.vars.tp(*sv) {
-                    Type::Reference(d, _) => *d,
-                    Type::RefVar(inner) => match &**inner {
-                        Type::Reference(d, _) => *d,
-                        _ => u32::MAX,
-                    },
-                    _ => u32::MAX,
-                };
-                if d_nr != u32::MAX {
-                    let struct_tp = self.data.def(d_nr).known_type();
-                    multi_index = self
-                        .database
-                        .keyed_field_is_linked(struct_tp, *byte_off as u16);
-                }
-            }
-            if multi_index {
+            // Multi-index guard: `OpSetKeyed` lacks the struct and the field, so it cannot file the
+            // record in the other members of a linked group, whatever path names the member.
+            if self.in_group(&self.group_holders(&coll, None)) {
                 // `coll[key] = value` on a multi-indexed field would desync
                 // the sibling indexes (OpSetKeyed) or `copy_block` into a
                 // null lookup on an insert-miss (copy_ref) — both corrupt.
@@ -3683,6 +3691,13 @@ use #count instead"
             if held != u16::MAX && self.ir_has_user_call(&coll) {
                 coll = Value::Var(held);
             }
+            // `@FR-I-For` — a walk of `l ?? []` that removes is over `l` and not over a copy of it.
+            if let Value::Var(walked) = coll
+                && self.vars.is_iteration_source(walked)
+                && matches!(self.vars.tp(walked), Type::Vector(..))
+            {
+                self.vars.set_amp_link(walked);
+            }
             // `@FR-G-Hold` — the element's generator frames go with it (`element_holds_frames`):
             // a handle element is the loop variable's value, a record element its reference.
             // The handle is read out of the element's slot rather than off the loop variable:
@@ -3717,7 +3732,9 @@ use #count instead"
                     Value::Int(i32::from(self.vars.loop_db_tp(index_var))),
                 ],
             );
-            let group_elem = if self.keyed_field_site(&coll).is_some() {
+            let group_elem = if self.keyed_field_site(&coll).is_some()
+                || !self.group_holders(&coll, None).is_empty()
+            {
                 self.vars.ensure_loop_step_var(index_var, &mut self.lexer)
             } else {
                 index_var
@@ -5013,21 +5030,7 @@ use #count instead"
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
             None => Vec::new(),
         };
-        let mut if_step = if self.lexer.has_token("if") {
-            let mut if_expr = Value::Null;
-            let at = self.lexer.peek().position;
-            let tp = self.expression(&mut if_expr);
-            // The filter is a CONDITION, and it took the expression raw: a store there
-            // (`for x in r if n = x`) read a corrupt stack reference and panicked the
-            // interpreter, and a comprehension's filter answered wrong on the same
-            // spelling.  Routed through the one condition coercion so it is refused
-            // where `if` and `while` refuse it (@C130), and a heap handle is read as
-            // present-or-absent here as it is there.
-            self.convert_condition_at(&mut if_expr, &tp, Some(&at));
-            if_expr
-        } else {
-            Value::Null
-        };
+        let mut if_step = self.loop_filter();
         let mut create_iter = expr;
         let slice_spec = crate::parser::convert::slice_iter_ivar(&create_iter)
             .and_then(|iv| self.slice_cursors.remove(&(self.context, iv)));
@@ -5221,7 +5224,7 @@ use #count instead"
     /// `??` holds (`maybe(1)!.l`) is in that record's store, and its type names no holder: the
     /// holder is read off the value, or the local would free the store beside it (`@FR-B-View`,
     /// `@FR-H-FreeTwice`).
-    fn viewing_its_holder(&self, value: &Value, tp: Type) -> Type {
+    pub(super) fn viewing_its_holder(&self, value: &Value, tp: Type) -> Type {
         let projection = matches!(value.unspan(), Value::Call(d, _)
             if crate::use_analysis::is_projection_op(&self.data, *d));
         if !projection || !tp.depend().is_empty() {
@@ -5877,6 +5880,32 @@ use #count instead"
             if let Some(walk) = self.literal_walk(&mut expr, &in_type, &id) {
                 in_type = walk;
             }
+            let is_par = matches!(&self.lexer.peek().has, LexItem::Identifier(kw) if kw == "par");
+            // `@FR-Col-Group` — a removal in the walk owes the other members of the group.
+            // (What a call answers is the walk's own: no other member of it is read again.)
+            // The list a checked source reads: the walk's own local stands for it.
+            let (checked_place, checked_held) = match self.hold_checked(&mut expr, &in_type) {
+                Some((origin, held)) if !is_par => (Some(origin), held),
+                _ => (None, None),
+            };
+            let held_record = if checked_place.is_some() {
+                checked_held
+            } else if is_par
+                || Self::is_source_place(&expr, &self.data)
+                // @FR-O-Proxy asks alloc — a source no local holds is a fresh value of the walk
+                || self
+                    .viewing_its_holder(&expr, in_type.without_deps())
+                    .depend()
+                    .is_empty()
+            {
+                None
+            } else {
+                self.hold_group_record(&mut expr, &in_type, u16::MAX)
+            };
+            let walked_read = match &checked_place {
+                Some((read, _)) => read.clone(),
+                None => expr.clone(),
+            };
             let mut fill = Value::Null;
             // For vector loops, the iterator runs on a unique temp copy so that the loop
             // variable does not alias the user-visible collection.  Record the original
@@ -5921,7 +5950,6 @@ use #count instead"
             // Set to the `hash_scratch` var for on=4 (Hash/Radix) iteration, so the
             // loop epilogue can free a read-only source's DEDICATED scratch store
             // (`OpFreeScratch`, a no-op when co-located).  u16::MAX = not on=4.
-            let is_par = matches!(&self.lexer.peek().has, LexItem::Identifier(kw) if kw == "par");
             let walk_src = if is_par {
                 None
             } else {
@@ -5948,6 +5976,9 @@ use #count instead"
             };
             if matches!(in_type, Type::Vector(_, _)) {
                 let vec_var = self.create_unique("vector", &in_type);
+                if let Some(read) = checked_place {
+                    self.vars.mv_field_origin.insert(vec_var, read);
+                }
                 // The loop iterates THIS temp — see `Function::iteration_source`.
                 self.vars.set_iteration_source(vec_var);
                 // On the second pass in_type may carry __vdb_N dependencies that
@@ -5973,6 +6004,19 @@ use #count instead"
                 // source temp as a vector's is; a variable or a pure projection reads the same
                 // place each step and is left as it is.
                 fill = self.hold_loop_source(&mut expr, &mut in_type);
+            }
+            if let Some(held) = held_record {
+                if let (Value::Var(walked), Value::Set(record, _)) = (expr.unspan(), &held) {
+                    let record_tp = self.vars.tp(*record).clone();
+                    self.vars
+                        .mv_field_origin
+                        .insert(*walked, (walked_read, record_tp));
+                }
+                fill = if fill == Value::Null {
+                    held
+                } else {
+                    Value::Insert(vec![held, fill])
+                };
             }
             // Optional parallel clause: par(result=worker(elem), threads)
             if let LexItem::Identifier(kw) = &self.lexer.peek().has.clone()
@@ -6288,7 +6332,11 @@ use #count instead"
             // at its start, the range's own facts included.
             let loop_writes = self.loop_writes_begin(&for_pos);
             let errors_before_body = self.lexer.diagnostics().error_count();
+            let captures = self.take_is_captures();
+            let filter_facts = self.assume_filter(&if_step);
             self.parse_block("for", &mut block, &Type::Void);
+            self.place_is_captures(captures, &mut block);
+            self.forget_facts(filter_facts);
             self.loop_writes_end(loop_writes);
             // `@FR-F-Ends` — a body that is refused is not the program that would run: its walk
             // gets no verdict (the refusal names the cure).
@@ -10024,6 +10072,9 @@ use #count instead"
         // `insert(w, 0, 2)` on a `vector<float>` the integer's bits, and `insert(b, 0, 300)`
         // on a `vector<u8>` a silent 0.  A monomorph lowers a template's site with the element
         // already its type (`TV_INSERT` passes the vector alone).
+        let mut opened = list.to_vec();
+        let mut steps_ahead = self.open_checked(&mut opened[0], &types[0]);
+        let list = opened.as_slice();
         let mut elem = list[2].clone();
         let elem_given = types.get(2).cloned().unwrap_or_else(|| elm_tp.clone());
         if !self.convert_store(
@@ -10085,8 +10136,10 @@ use #count instead"
         // (and so its key) are written — the relink an element write through the group does
         // (`group_elem_write`, loft#1670).
         let holders = self.group_holders(&list[0], None);
-        steps.extend(self.group_relink(&holders, &Value::Var(tmp)));
-        *val = v_block(steps, Type::Void, "insert");
+        let owed = self.group_relink(&holders, &Value::Var(tmp));
+        steps.extend(self.owed_where_present(&list[0], owed));
+        steps_ahead.append(&mut steps);
+        *val = v_block(steps_ahead, Type::Void, "insert");
         Type::Void
     }
 

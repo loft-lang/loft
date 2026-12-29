@@ -1915,7 +1915,7 @@ pub(crate) fn body_grows(
 }
 
 /// The growth ops [`grown_containers`] counts.
-fn is_growth_op(name: &str) -> bool {
+pub(super) fn is_growth_op(name: &str) -> bool {
     name.starts_with("OpPush")
         || matches!(
             name,

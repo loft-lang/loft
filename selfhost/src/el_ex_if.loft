@@ -44,6 +44,7 @@ use el_ex_tuple;
 use el_ex_format;
 use el_ex_text_return;
 use el_ex_substitute;
+use el_link_records;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -282,6 +283,43 @@ pub fn capture_list_took_body(e: el::El, last_vd: integer, cond: integer, then: 
   true
 }
 
+// The fields an `is not V { f }` binds are for the `else` of an `if`, or for what follows it
+// (`@FR-E-Is`): a loop has neither, so in the condition `cond` of one they are refused.
+pub fn refuse_negated_captures(e: el::El, vars: el_vars::Vars, cond: integer) {
+  if len(vars.is_neg_captures) > 0 && !e.first_pass {
+    names = [for c in vars.is_neg_captures { c.name }].join(", ");
+    at = e.p.nodes[cond].at;
+    for k in at..el::past_node(e, cond) {
+      if e.p.src[k] is LBrace {
+        at = k;
+        break;
+      }
+    }
+    el::diag_error(e, at, "`is not … {{ {names} }}` field capture is only supported in an `if` statement");
+  }
+  vars.is_neg_bindings = [];
+  vars.is_neg_captures = [];
+}
+
+// `@FR-E-Is` — the body a condition guards opens with the reads of the fields the condition binds,
+// and their names end with it.
+pub fn place_captures(vars: el_vars::Vars, bindings: vector<ir::Node>, aliases: vector<el_vars::CaptureAlias>, b: Ex) -> Ex {
+  if len(bindings) > 0 {
+    match b.code {
+      NdBlock { block } => {
+        bl = block[0]!;
+        bl.operators = bindings + bl.operators;
+        b.code = ir::NdBlock { block: [bl] };
+      },
+      _ => {}
+    }
+  }
+  for al in aliases {
+    el_vars::restore_name(vars, al.name, al.nr);
+  }
+  b
+}
+
 pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, other: integer?, expected: ir::TypeT, chain_expected: ir::TypeT = ir::TyUnknown { n: 0 }) -> Ex {
   is_stmt = vars.stmt_pending;
   vars.stmt_pending = false;
@@ -292,6 +330,15 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   vars.enum_hint = prev_eh;
   vars.stmt_construct = prev_stmt;
   r
+}
+
+// `@FR-L-Null`, `@FR-G-Mono` — the null of a type variable, a block named `stamp` that each
+// instance answers at its own type; null for any other type.
+fn open_null(e: el::El, t: ir::TypeT, stamp: text) -> ir::Node? {
+  if el_types::type_var(e, el_types::base(t)) < 0 {
+    return null;
+  }
+  el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(t), stamp)
 }
 
 #long "inherited"
@@ -366,29 +413,20 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   arm_expect(e, vars, then, expected);
   writes = el_vars::set_writes_aside(vars);
+  // The binds that reach the arms, and what each arm leaves (`Vars.links`).
+  links = vars.links.binds;
+  vars.links.left = links;
   t = if capture_list_took_body(e, is_vd, cond, then) {
     ex(el_ir::v_block([], ir::TyNever, "empty block"), ir::TyNever)
   } else {
     el_ex_assign::parse_block(e, vars, then, "if", chain_expected)
   };
+  true_links = el_link_records::take_left(vars);
   el_vars::put_writes_back(vars, writes);
   vars.enum_hint = then_prev_eh;
   vars.expect_node = kn;
   vars.expect = kt;
-  // The captures' bindings open the then-block; their names end with it.
-  if len(bindings) > 0 {
-    match t.code {
-      NdBlock { block } => {
-        bl = block[0]!;
-        bl.operators = bindings + bl.operators;
-        t.code = ir::NdBlock { block: [bl] };
-      },
-      _ => {}
-    }
-  }
-  for al in aliases {
-    el_vars::restore_name(vars, al.name, al.nr);
-  }
+  t = place_captures(vars, bindings, aliases, t);
   forget_facts(vars, facts);
   // An untyped `[]` arm where the bind's target names the vector is built in its place.
   if el_types::base(expected) is TyVector && el_ex_literal::syntax_tail_empty(e, then) {
@@ -452,6 +490,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     vars.enum_hint = else_eh;
   }
   else_writes = el_vars::set_writes_aside(vars);
+  el_link_records::set_binds(vars, links);
   // (An `else if` is read as the `if` it is — under a keyed expectation, handed it: its own arms
   // build the collection.)
   f = if e.p.nodes[other!] is SIf {
@@ -481,6 +520,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     vars.expect = kt;
     fb
   };
+  el_link_records::join(vars, true_links, if e.p.nodes[other!] is SIf { vars.links.binds } else { el_link_records::take_left(vars) });
   el_vars::put_writes_back(vars, else_writes);
   vars.enum_hint = else_prev_eh;
   if len(neg_bindings) > 0 {
@@ -529,6 +569,12 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   // loft#1682 (`tuple_join_open`) & `@FR-C-Var` (`@FR-C-Tuple`): tuple arms with a `null` member
   // or sibling enum-variant members join member by member (`join_tuple_arms`), each tail converted.
+  // Beside a call's record the join is a record, which the then arm is built into (loft#3480).
+  record_else = if open_tuple_arm(e, t.tp) { join_record_beside_open(e, vars, t.tp, f) } else { null };
+  if record_else != null {
+    first = arm_into_record(e, vars, t, record_else!.tp);
+    return ex(el_ir::v_if(c.code, first.code, record_else!.code), joined_record(e, record_else!.tp, first));
+  }
   tuple_open = open_tuple(t.tp) || open_tuple(f.tp);
   tuple_diff = el_types::base(t.tp) is TyTuple && el_types::base(f.tp) is TyTuple && !el_types::is_equal(e, el_types::without_deps(t.tp), el_types::without_deps(f.tp));
   jt_tup = if tuple_open || tuple_diff { join_tuple_arms(e, t.tp, f.tp) } else { null };
@@ -599,7 +645,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
     // The `null` arm answers the else's TYPED null — a collection's the reference sentinel —
     // never a bare null, which pushes nothing for the join to read (loft#936).
-    nv = arm_null(e, el_types::base(f.tp));
+    nv = open_null(e, f.tp, "tvnullvalue") ?? el_convert::null_of(e, el_types::base(f.tp));
     // (A struct enum's null is the reference sentinel, as a record's is: `if t == null { null }
     // else { t }` over `t: Ty?`.)
     if nv == null && el_convert::struct_enum(el_types::base(f.tp)) {
@@ -645,7 +691,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // `@FR-C-Never`: a then arm that never finishes answers nothing, so it takes the else's type
   // (`true_type = false_type`, its block re-typed).
   // Both arms never finishing is no exception: the null still goes behind the then arm's.
-  if t.tp is TyNever {
+  if t.tp is TyNever && !el_types::is_unknown(chain_expected) && !(chain_expected is TyVoid) && !ends_in_halt(e, t.code) {
+    // An `else if` arm that leaves is read against the type the arms before it named, and takes
+    // that type as it stands: nothing goes behind its `return`.
+    t = ex(block_typed(t.code, chain_expected), chain_expected);
+  } else if t.tp is TyNever {
     // The halt — or the construct of its own that never finishes, a `match` whose every arm
     // leaves (`then_never`) — stays, and the sibling's null goes behind it.
     hv = if f.tp is TyNever || f.tp is TyNull { ir::NdNull } else { halt_null(e, f.tp) ?? ir::NdNull };
@@ -762,7 +812,10 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if e.first_pass {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
-    fbo = retail_null(e, f.code, arm_null(e, t.tp) ?? el::cl(e, "OpNullRefSentinel", []), t.tp);
+    // (A type variable's null waits for its binding, as a converted `null` does.)
+    sent = el::cl(e, "OpNullRefSentinel", []);
+    open = el_types::type_var(e, el_types::base(t.tp)) >= 0;
+    fbo = retail_null(e, f.code, if open { el_ir::v_block([sent], el_types::without_deps(t.tp), "tvnull") } else { sent }, t.tp);
     if fbo != null {
       return ex(el_ir::v_if(c.code, t.code, fbo!), t.tp);
     }
@@ -777,7 +830,12 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
     // A bare `null` else beside a named-width then arm (read against nothing, `arm_expectation`)
     // answers that width's typed null (loft#2066).
-    nl = if vector_null || enum_rec_null { el::cl(e, "OpNullRefSentinel", []) } else { arm_null(e, t.tp) };
+    // (A type variable's null waits for its binding: an `integer` has no reference sentinel.)
+    nl = if vector_null || enum_rec_null {
+      el::cl(e, "OpNullRefSentinel", [])
+    } else {
+      open_null(e, t.tp, "tvnull") ?? el_convert::null_of(e, t.tp)
+    };
     // A record arm's dep on a store it mints (a literal's `__ref_p2_N`) is its ownership
     // marker, not a borrow (`arm_join_type`, loft#978): the arms are typed without it.
     tt = t.tp;
@@ -1306,16 +1364,6 @@ pub fn retail(code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
   }
 }
 
-// The null a `null` arm answers beside an arm of type `t`.  Over a type variable which null that is
-// waits for its binding (`TV_NULL_BLOCK`, `@FR-L-Null` with `@FR-G-Mono`).
-fn arm_null(e: el::El, t: ir::TypeT) -> ir::Node? {
-  b = el_types::base(t);
-  if b is TyReference && el_types::type_var(e, b) >= 0 {
-    return el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], ir::TyOptional { inner: el_types::without_deps(b) }, "tvnull");
-  }
-  el_convert::null_of(e, b)
-}
-
 fn append_or_retail_null(e: el::El, code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
   if tail == null {
     return null;
@@ -1500,6 +1548,66 @@ pub fn convert_arm_tail(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::Type
     _ => {}
   }
   convert_tuple_nulls(e, code, from, to)
+}
+
+// `convert_arm_tail` where the join is a tuple's record: the arm `x` built into a record of its own,
+// which its type borrows (`arm_boxed_tuple`).
+pub fn arm_into_record(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
+  match x.code {
+    NdBlock { block } => {
+      bl = block[0];
+      now = to;
+      if len(bl.operators) > 0 && !(el_ir::unspan(el_ir::last(bl.operators)) is NdReturn) {
+        last = arm_into_record(e, vars, ex(bl.operators[-1]!, x.tp), to);
+        bl.operators[-1] = last.code;
+        now = last.tp;
+      }
+      bl.result = [now];
+      return ex(ir::NdBlock { block: [bl] }, now);
+    },
+    NdSpan { inner } => {
+      within = arm_into_record(e, vars, ex(inner, x.tp), to);
+      return ex(el_ir::respan(x.code, within.code), within.tp);
+    },
+    _ => {}
+  }
+  el_ex_tuple::arm_boxed_tuple(e, vars, x.code, x.tp, to) ?? ex(x.code, to)
+}
+
+// The join `to` of a tuple's records with what the arm `x`, built into a record, borrows
+// (`joined_deps` over `arm_join_type`).
+pub fn joined_record(e: el::El, to: ir::TypeT, x: Ex) -> ir::TypeT {
+  joined = el_types::deps(to);
+  for d in outside_deps(e, x.code, el_types::deps(x.tp)) {
+    if !joined.contains(d) {
+      joined += [d];
+    }
+  }
+  el_types::with_deps(to, joined)
+}
+
+// port: fn join_record_beside_open
+// `@FR-T-Record`, `@FR-N-Join` (loft#3480) — an arm that answers a tuple as its record (a call's)
+// beside arms that left a member open (`(null, 5)`): the join is the record of the joined members,
+// which the arms before it are built into (`arm_into_record`), and so is this one where its own
+// members are narrower.  Null where the arm is no such record or the members do not join.
+pub fn join_record_beside_open(e: el::El, vars: el_vars::Vars, open: ir::TypeT, arm: Ex) -> Ex? {
+  own_d = el_ex_tuple::record_tuple_def(e, arm.tp);
+  if own_d < 0 {
+    return null;
+  }
+  members = el_ex_tuple::tuple_hint_type(e, arm.tp);
+  left = match el_types::base(open) { TyTuple { elems } => elems, _ => return null };
+  have = match members { TyTuple { elems } => elems, _ => return null };
+  if el_ex_tuple::members_go_whole(e, left, have) && !el_ex_tuple::tuple_misfit(e, vars, arm.tp, open) {
+    return arm;
+  }
+  joined = join_tuple_arms(e, open, members) ?? return null;
+  record = match joined { TyTuple { elems } => el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]), _ => return null };
+  if record < 0 || record == own_d {
+    return arm;
+  }
+  arm_into_record(e, vars, arm, ir::TyReference { n: record, dep: [] })
 }
 
 fn convert_tuple_nulls(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::TypeT) -> ir::Node {

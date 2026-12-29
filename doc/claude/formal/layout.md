@@ -19,7 +19,7 @@ motivated it), #399 (narrow-int storage).
 > same frame and the same record bytes as the store in memory — so `layout(τ)` is a single
 > relation, and its rules hold equally for the bytes in RAM and the bytes on disk.  An image is a
 > rebuilt copy of one value rather than the live store's bytes; what it holds beside the records,
-> and what a reader of one may rely on, is [structures.md](structures.md). `layout` is computed once, in `src/data.rs`
+> and what a reader of one may rely on, is [structures.md](structures.md). `layout` is computed once, in `src/data/layout.rs`
 > (`element_size` / `element_align` / `element_offsets`) and `Stores::finish` (struct positions);
 > **both backends read the same offsets from the one type table** — a divergence is a bug, not a
 > second layout.
@@ -74,7 +74,7 @@ layout contract (which pins field/enum identity + order, not byte encoding).
 ```
   (L-Total)   layout(τ) is a TOTAL function of the finished type τ AND the program it is part
               of: in one program every registered type has exactly one (size, align,
-              offset-vector), computed in src/data.rs + Stores::finish.  BOTH backends
+              offset-vector), computed in src/data/layout.rs + Stores::finish.  BOTH backends
               (interpreter store, native DbRef ABI) read these SAME offsets — a backend that
               computes a different offset is a bug (D-op-1), not a second layout.  The program
               chooses between layouts in two places, each the smallest layout its use admits:

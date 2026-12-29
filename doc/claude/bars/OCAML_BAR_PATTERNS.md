@@ -44,7 +44,7 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C13 alternation inside a pattern | **PASS** | `1 \| 2` lists two alternatives in a field, a tuple element and a slice element | `shipped` | `(P-Position)`, `(P-Alt)` |
 | C14 a name bound twice | **PASS** | refused, naming the name and the cure (a guard `if a == b`), at every depth and in every form of binding, `(P-Linear)` | — | — |
 | C15 an arm no value reaches | PARTIAL | a repeated enum variant is `warning[unreachable-match-arm]`, and an arm after a catch-all is refused; a repeated scalar literal (`1 => …, 1 => …`) and a literal inside an earlier range (`0..10 => …, 5 => …`) are not reported | `low` | `(M-Wild)` |
-| C16 exhaustive over a tuple | **PASS** | the missing value is named, as OCaml names it (*"no arm of this `match` is sure to take `(A, B)`"*), the match is `integer?`, and a store into an `integer` is reported; a plain struct with a tested field the same. Rust refuses it | `shipped` | `(M-Total)` |
+| C16 exhaustive over a tuple | **PASS** | refused as Rust refuses it, with the missing value named (*"missing: (A, B)"*); a plain struct with a tested field compiles with advice and is `integer?` | `shipped` | `(M-Total)` |
 | C16b a tuple covered by its arms | **PASS** | arms that together name every enum and boolean value need no `_`, and the match is not nullable | `shipped` | `(M-Total)` |
 | C17 nested option | **PASS** | the three arms cover the type and answer `two 7`, `one`, `zero`; one left out is named (*"missing: Some { o: Nope }"*) | `shipped` | `(M-Total)` |
 | C18 some fields of a record | **PASS** | a field the pattern does not name is not tested, in a variant and in a plain struct. Rust's marker, `Rect { h, .. }`, is a parse error (*"Expect token }"*) | `floor` | `(M-Variant)`, `(P-Point)` |
@@ -63,7 +63,7 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C29 a pattern in a parameter | FAIL | `fn add((a, b): (integer, integer))` is *"Expect attribute"* and a lambda's `\|(a, b)\|` is *"Expect token \|"*; the tuple is taken apart in the body | `low` | — |
 | C30 loop while a pattern matches | **PASS** | `while cur is Cell { v, rest } { … }` | `floor` | [LOFT_CONTROL.md § `is`](../LOFT_CONTROL.md#is-variant-check) |
 | C31 a binding test in a guard | FAIL | refused: *"`{ v }` after `is Val` is the field-capture list, not the body — a block has to follow it"*; a guard takes a test that binds nothing | `low` | — |
-| C32 an integer range covered | FAIL | runs and answers right, with `advice[match-scalar-hole]` and a `text?` type: two ranges that are every `u8` are not seen to be | `low` | `(M-Total)` |
+| C32 an integer range covered | FAIL | refused, *"missing: any value the arms do not name"*: two ranges that are every `u8` are not seen to be; `_` as the last arm in place of the second range works | `low` | `(M-Total)` |
 | C33 a literal test in `is` | FAIL | `if a is Val { v: 3 }` is *"Expect token ;"*; `is` takes names to bind and no test | `low` | — |
 
 **Score (C9–C33, capability, both backends):** 19 pass · 2 partial · 8 fail, of
@@ -320,12 +320,10 @@ fn main() { f(Leaf); }
 ### C7_scalar_match_hole_is_diagnosed
 
 OCaml refuses to be silent: a non-exhaustive match is a warning by default.
-loft documents that a scalar match selecting no arm answers null and "the
-compiler will not remind you". A *warning* (not an error — null-flow is a
-deliberate design) that names the hole satisfies this entry.
+loft refuses it as well, and `_ => null` says that the hole is meant.
 
 ```
-# bar: refuse "may select no arm"
+# bar: refuse "is not exhaustive"
 fn main() {
   k = match 7 {
     1 => "one",
@@ -463,7 +461,7 @@ fn main() { assert(f(5) == 1, "5 is taken by the range above it"); }
 Rust refuses this match: *"non-exhaustive patterns: `(E::A, E::B)` and `(E::B, E::A)` not covered"*. OCaml's warning 8 names `(A, B)`.
 
 ```
-// @BAR: pass
+// @BAR: refuse "missing: (A, B)"
 enum E { A, B }
 fn pair(x: E, y: E) -> integer? { match (x, y) { (A, A) => 1, (B, B) => 2 } }
 fn main() { assert(pair(A, A) == 1 and pair(A, B) == null, "the arms leave (A, B) and (B, A) out"); }

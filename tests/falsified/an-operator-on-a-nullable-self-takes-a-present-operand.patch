@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index 33e59bc305..f1839d678b 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -12518,11 +12518,7 @@ impl Data {
+diff --git a/src/data/functions.rs b/src/data/functions.rs
+--- a/src/data/functions.rs
++++ b/src/data/functions.rs
+@@ -1751,11 +1751,7 @@ impl Data {
          // (`(N-Intro)`), and a `τ?` one falls back to `self: τ`.
          let base = self.key_type_name(type_nr);
          let sig = Self::sig_type_name(&base, tp);

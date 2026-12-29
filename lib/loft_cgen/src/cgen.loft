@@ -56,6 +56,8 @@ use lower;
 pub struct Unit {
   pub code: text,
   pub refused: text,
+  // The functions a per-file unit leaves out, for the headers of their files.
+  pub left_out: vector<cgen_unit::LeftOut>,
 }
 
 // Expected runtime failure substrings for one test function (`fn_name == ""` for a file-level
@@ -343,7 +345,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     file_names: [],
     tids: cgen_names::type_idents_for(b, placed),
     cycles: [for _ in 0..len(b.data.definitions) { 0 }],
-    cids: cgen_names::const_idents(b),
+    cids: cgen_names::const_idents(b, placed),
     dv: opt_decode_view::no_plan(),
     ps: opt_decode_structure::no_plan(),
     split_units: split,
@@ -436,6 +438,19 @@ pub fn const_ident(x: Cx, d: integer) -> text {
 // The part of a C name that stands for type `tp` (`Cx::type_ident`).
 pub fn type_ident(x: Cx, tp: integer) -> text {
   x.tids[tp] ?? "{tp}"
+}
+
+// Does the unit that writes function `site` see `target`'s body (`Cx::body_seen`)?  Always, but in
+// a split build, whose units are compiled apart: there only a callee of the same file.  A twin or
+// a rewrite that reads what the callee's body does is taken only where this holds, so a unit's
+// text never depends on another file's bodies (`@PLN249` B8).  A function each unit holds a copy
+// of (`cgen_unit::copied`), such as a generic's instance, stands in units that have no body of its
+// own file's functions: it sees only the bodies copied along with it.
+pub fn body_seen(x: Cx, site: integer, target: integer) -> boolean {
+  if !x.split_units {
+    return true;
+  }
+  x.b.data.definitions[site]!.position.file == x.b.data.definitions[target]!.position.file && (!cgen_unit::copied(x, site) || cgen_unit::copied(x, target))
 }
 
 // `@PLN249` A7 (`Cx::type_number`): in a split build, code names `loft_tp_<ident>` defined by the
@@ -574,94 +589,8 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
 }
 
-// `OpVarVector` over a keyed collection local registers `"vector"` (`PtVector(65535)`) in
-// `b.types` during bytecode lowering when no earlier vector created it.
-fn reads_keyed_var_node(vars: vector<ir::Variable>, n: ir::Node) -> boolean {
-  match n {
-    NdVar { n: v } => {
-      if v < 0 || v >= len(vars) {
-        return false;
-      }
-      vt = vars[v]!.type_def[0] ?? ir::TyVoid;
-      if vt is TyRefVar {
-        return false;
-      }
-      bt = binds::base(vt);
-      bt is TySorted || bt is TyHash || bt is TyIndex || bt is TyRadix || bt is TyTrie
-    },
-    NdSpan { pos: _, inner } => reads_keyed_var_node(vars, inner),
-    NdCall { def_nr: _, args } => {
-      for a in args { if reads_keyed_var_node(vars, a) { return true; } }
-      false
-    },
-    NdCallRef { var: _, args } => {
-      for a in args { if reads_keyed_var_node(vars, a) { return true; } }
-      false
-    },
-    NdBlock { block } => {
-      for bl in block {
-        for op in bl.operators { if reads_keyed_var_node(vars, op) { return true; } }
-      }
-      false
-    },
-    NdLoop { block } => {
-      for bl in block {
-        for op in bl.operators { if reads_keyed_var_node(vars, op) { return true; } }
-      }
-      false
-    },
-    NdInsert { items } => {
-      for it in items { if reads_keyed_var_node(vars, it) { return true; } }
-      false
-    },
-    NdSet { var: _, inner } => reads_keyed_var_node(vars, inner),
-    NdReturn { inner } => reads_keyed_var_node(vars, inner),
-    NdDrop { inner } => reads_keyed_var_node(vars, inner),
-    NdYield { inner } => reads_keyed_var_node(vars, inner),
-    NdTuplePut { var: _, idx: _, inner } => reads_keyed_var_node(vars, inner),
-    NdIf { cond, t, f } => reads_keyed_var_node(vars, cond) || reads_keyed_var_node(vars, t) || reads_keyed_var_node(vars, f),
-    NdIter { var: _, create, next, init } => reads_keyed_var_node(vars, create) || reads_keyed_var_node(vars, next) || reads_keyed_var_node(vars, init),
-    NdTuple { items } => {
-      for it in items { if reads_keyed_var_node(vars, it) { return true; } }
-      false
-    },
-    NdParallel { arms } => {
-      for arm in arms { if reads_keyed_var_node(vars, arm) { return true; } }
-      false
-    },
-    _ => false,
-  }
-}
-
-fn note_keyed_var_vector_type(b: ir::Bundle) {
-  for t in b.types {
-    if t.name == "vector" {
-      return;
-    }
-  }
-  for def in b.data.definitions {
-    if def.def_type != 1 || cgen_names::is_operator(b, def#index) || len(def.code) == 0 {
-      continue;
-    }
-    if reads_keyed_var_node(def.variables.variables, def.code[0]!) {
-      b.types += [ir::DbType {
-        name: "vector",
-        parts: [ir::PtVector { content: 65535 }],
-        keys: [],
-        complex: true,
-        linked: false,
-        size: 4,
-        align: 4,
-        field_groups: [],
-      }];
-      return;
-    }
-  }
-}
-
 pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, ship: boolean = false) -> Unit {
   cgen_clibs::bind_twins(b);
-  note_keyed_var_vector_type(b);
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
   if main == null {
@@ -747,7 +676,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     anchor = if load::program_relative(b) { 1 } else { 0 };
     unit += entry(b.target, anchor, call);
     tidied = cgen_tidy::drop_unnamed_keeping(unit, cgen_tidy::RUNTIME_END, keep);
-    return Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "" };
+    return Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "", left_out: a.left_out };
   }
   decls = "";
   bodies = "";
@@ -824,7 +753,6 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
 
 pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
   cgen_clibs::bind_twins(b);
-  note_keyed_var_vector_type(b);
   split = !ir::shipped_units() && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   keep: vector<text> = [];
@@ -878,7 +806,7 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
   main_body += "    if (!failed) loft_leak_report(cx);\n    return failed ? 1 : 0;\n}}\n";
   full = "{out}\n{wrappers}{main_body}";
   tidied = cgen_tidy::drop_unnamed_keeping(full, cgen_tidy::RUNTIME_END, keep);
-  Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "" }
+  Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "", left_out: a.left_out }
 }
 
 // One function body's line of the `bodies` layer.

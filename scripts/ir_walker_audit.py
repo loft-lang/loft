@@ -9,7 +9,7 @@
 # This asks the two questions that live one level up, over the IR tree itself:
 #
 #   walkers   Who hand-rolls `Value`'s tree shape?  `Value::for_each_child` is the
-#             keystone (data.rs) — its match is exhaustive on purpose, "so a new `Value`
+#             keystone (data/value.rs) — its match is exhaustive on purpose, "so a new `Value`
 #             variant forces a decision here and every walker inherits the edge".  A
 #             walker that recurses by its own match does NOT inherit it: when a variant
 #             is added, or an existing one is reached by a new route, that walker goes
@@ -80,7 +80,7 @@
 #             shape by naming `Type` variants answers for `τ` and not for `τ?` — the value
 #             takes the catch-all and nothing says so (loft#1106).  Classifies every body
 #             that discriminates on a `Type` variant (sees through · descends via the
-#             keystone · opaque) and, for each opaque verb in `data.rs`, lists which callers
+#             keystone · opaque) and, for each opaque verb of the data model, lists which callers
 #             peel the receiver with `.base()` first.  Disagreement between two callers of
 #             ONE verb is the shape that bites.
 #
@@ -110,7 +110,13 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
-DATA_RS = os.path.join(SRC, "data.rs")
+VALUE_RS = os.path.join(SRC, "data", "value.rs")
+
+
+def in_data_model(path):
+    """Is `path` the IR data model itself, `src/data.rs` or a file under `src/data/`?"""
+    return os.path.relpath(path, SRC).replace(os.sep, "/").startswith(("data.rs", "data/"))
+
 
 FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+([a-z_][a-z0-9_]*)")
 VARIANT = re.compile(r"\bValue::([A-Za-z_][A-Za-z0-9_]*)")
@@ -130,7 +136,7 @@ def rel(path):
 def value_variants():
     """The `Value` variant names, read from the enum itself."""
     out, inside = [], False
-    for line in open(DATA_RS, encoding="utf-8"):
+    for line in open(VALUE_RS, encoding="utf-8"):
         if line.startswith("pub enum Value"):
             inside = True
             continue
@@ -169,7 +175,7 @@ CATCHALL = re.compile(r"^\s*(?:_|other|rest)\s*(?:if\b[^=]*)?=>", re.M)
 def audit_walkers():
     hand, keyed, exhaustive = [], 0, 0
     for path in rust_files():
-        if os.path.basename(path) == "data.rs":
+        if in_data_model(path):
             continue  # the keystone's own home
         for name, start, body in functions(path):
             variants = set(VARIANT.findall(body))
@@ -230,7 +236,7 @@ BINDING_PAT = re.compile(r"(?:^|\W)(?:if\s+let|while\s+let|let)\s+(?:Some\()?Val
 
 
 def ir_value_variants():
-    """The variant names of the IR `Value` enum, read from `src/data.rs`.
+    """The variant names of the IR `Value` enum, read from `src/data/value.rs`.
 
     `Value` is not one type in this crate: `host::Value` is a separate enum for the
     host-call ABI (`Void` / `Bool` / `Int` / …) and has NO `Span` variant, so a site
@@ -238,7 +244,7 @@ def ir_value_variants():
     as unpeeled `Span` hazards — four of them did — and the total is quoted as open
     work, so an over-count is a bill someone pays in review.
     """
-    src = open(os.path.join(ROOT, "src", "data.rs"), encoding="utf-8").read()
+    src = open(VALUE_RS, encoding="utf-8").read()
     start = src.index("pub enum Value {")
     depth, i = 0, src.index("{", start)
     end = i
@@ -364,9 +370,9 @@ def audit_unspan():
     total, handled, rows = 0, 0, []
     # The serializers walk a node they were handed by kind, not by pattern-matching a
     # shape they expect, so `Span` is a variant to them like any other.
-    skip = ("data.rs", "ir_schema.rs", "ir_store.rs", "ir_read.rs", "ir_node.rs")
+    skip = ("ir_schema.rs", "ir_store.rs", "ir_read.rs", "ir_node.rs")
     for path in rust_files():
-        if os.path.basename(path).endswith(skip):
+        if in_data_model(path) or os.path.basename(path).endswith(skip):
             continue
         regions = test_regions(path)
         for name, start, body in functions(path):
@@ -539,16 +545,16 @@ def audit_dead():
 # CHILD-BEARING set is its complement — derived from the keystone rather than listed
 # here, because a new variant must not silently join the wrong side of it.
 def for_each_child_start(src):
-    """Where `Value::for_each_child` begins in data.rs, whatever lifetimes its signature
+    """Where `Value::for_each_child` begins in data/value.rs, whatever lifetimes its signature
     carries (`<'a>(&'a self, … FnMut(&'a Value))` reads the same as the elided form)."""
     m = re.search(r"pub fn for_each_child(?:<'a>)?\(&(?:'a )?self, f: &mut impl FnMut\(&(?:'a )?Value\)\)", src)
     if not m:
-        raise SystemExit("Value::for_each_child not found in data.rs — `reach` cannot derive its child set")
+        raise SystemExit("Value::for_each_child not found in data/value.rs — `reach` cannot derive its child set")
     return m.start()
 
 
 def child_bearing_variants():
-    src = open(DATA_RS, encoding="utf-8").read()
+    src = open(VALUE_RS, encoding="utf-8").read()
     i = for_each_child_start(src)
     j = src.index("// Leaves — no child expressions.", i)
     end = src.index("\n        }\n", j)
@@ -568,7 +574,7 @@ def pass_through_variants():
     means the subtree underneath is not entered and a verdict about it is issued anyway.
     All four walkers that turned out to be wrong the same way were missing one of these.
     """
-    src = open(DATA_RS, encoding="utf-8").read()
+    src = open(VALUE_RS, encoding="utf-8").read()
     i = for_each_child_start(src)
     j = src.index("// Leaves \u2014 no child expressions.", i)
     out = set()
@@ -750,7 +756,7 @@ def audit_reach():
     defs, bodies, edges, reached, called, nroots = call_graph()
     rows = []
     for path in rust_files():
-        if os.path.basename(path) == "data.rs":
+        if in_data_model(path):
             continue  # the keystone's own home
         regions = test_regions(path)
         for name, start, body in functions(path):
@@ -1033,7 +1039,7 @@ def classify_optional(code, former=None):
 
 
 def type_verbs():
-    """The `Type` VERBS in `data.rs`: methods in an `impl … Type` block, and free
+    """The `Type` VERBS of the data model: methods in an `impl … Type` block, and free
     functions taking a `&Type`.
 
     The filter is what keeps the caller table about the shape question.  Without it the
@@ -1041,31 +1047,32 @@ def type_verbs():
     name two variants — beside `heap_dep`, and a reader has no way to tell which rows are
     the subject.
     """
-    path = os.path.join(SRC, "data.rs")
-    lines = open(path, encoding="utf-8").read().split("\n")
-    impl_for_type, out = False, {}
-    for i, line in enumerate(lines, 1):
-        if line.startswith("impl"):
-            impl_for_type = bool(re.match(r"impl(?:<[^>]*>)?\s+(?:[\w:]+(?:<[^>]*>)?\s+for\s+)?Type\b", line))
-        elif line.startswith("}"):
-            # A column-0 close ENDS the block.  Without this every free function
-            # between `impl Type` and the next `impl` inherited the flag, and two
-            # unit tests in the `mod tests` between them read as `Type` verbs.
-            impl_for_type = False
-        m = RUST_FN.match(line)
-        if not m:
-            continue
-        if impl_for_type and not line.startswith(" "):
-            continue  # a free fn textually inside the impl's range is not a method
-        sig = line
-        j = i - 1
-        while "{" not in sig and j + 1 < len(lines):
-            j += 1
-            sig += lines[j]
-        takes_type = re.search(r":\s*&(?:mut\s+)?\[?Type\b", sig) is not None
-        takes_self = re.search(r"\(\s*&(?:mut\s+)?self\b", sig) is not None
-        if (impl_for_type and takes_self) or takes_type:
-            out[m.group(1)] = f"{rel(path)}:{i}"
+    out = {}
+    for path in filter(in_data_model, rust_files()):
+        lines = open(path, encoding="utf-8").read().split("\n")
+        impl_for_type = False
+        for i, line in enumerate(lines, 1):
+            if line.startswith("impl"):
+                impl_for_type = bool(re.match(r"impl(?:<[^>]*>)?\s+(?:[\w:]+(?:<[^>]*>)?\s+for\s+)?Type\b", line))
+            elif line.startswith("}"):
+                # A column-0 close ENDS the block.  Without this every free function
+                # between `impl Type` and the next `impl` inherited the flag, and two
+                # unit tests in the `mod tests` between them read as `Type` verbs.
+                impl_for_type = False
+            m = RUST_FN.match(line)
+            if not m:
+                continue
+            if impl_for_type and not line.startswith(" "):
+                continue  # a free fn textually inside the impl's range is not a method
+            sig = line
+            j = i - 1
+            while "{" not in sig and j + 1 < len(lines):
+                j += 1
+                sig += lines[j]
+            takes_type = re.search(r":\s*&(?:mut\s+)?\[?Type\b", sig) is not None
+            takes_self = re.search(r"\(\s*&(?:mut\s+)?self\b", sig) is not None
+            if (impl_for_type and takes_self) or takes_type:
+                out[m.group(1)] = f"{rel(path)}:{i}"
     return out
 
 
@@ -1347,7 +1354,7 @@ def audit_optional(former=None):
     Two halves.  The FUNCTION half classifies every body that discriminates on a `Type`
     variant: sees through (peels, or carries an `Optional` arm) · descends via the `Type`
     keystone · opaque.  The CALLER half is the list the function half cannot give — for
-    each opaque verb defined in `data.rs`, who peels the receiver before asking and who
+    each opaque verb of the data model, who peels the receiver before asking and who
     does not.  Disagreement between two callers of ONE opaque verb is the shape that bites.
 
     The UNIT of the second half is the shape TEST, not the function.  A body that peels
@@ -1372,7 +1379,7 @@ def audit_optional(former=None):
             verdict = classify_optional(code, former)
             if variants:
                 rows.append((f"{rel(path)}:{start}", name, verdict, len(variants)))
-                if verdict == "opaque" and os.path.basename(path) == "data.rs" and name in on_type:
+                if verdict == "opaque" and in_data_model(path) and name in on_type:
                     verbs[name] = f"{rel(path)}:{start}"
             # NOT gated on `variants`: the function unit's three regexes want a `Type::X`
             # followed by `=>`, `|` or a `let`, and a tuple pattern
@@ -1396,7 +1403,7 @@ def audit_optional(former=None):
     opaque_functions = seen - sees - desc
     print(f"  opaque to a wrapped shape                  : {opaque_functions}")
     print()
-    print("  callers of an OPAQUE `data.rs` verb — does the receiver peel first?")
+    print("  callers of an OPAQUE data-model verb — does the receiver peel first?")
     print(f"  {'verb':<22}{'peeled':>7}{'bare':>6}   bare call sites")
     src = {p: code_only_positioned(open(p, encoding="utf-8").read()) for p in rust_files()}
     for verb, where in sorted(verbs.items()):
@@ -1455,7 +1462,7 @@ def audit_optional(former=None):
     print(f"  hand-spelled LISTS (3+ variants) whose homes DISAGREE : {len(dis)}")
     print(f"    bare tests inside them                             : {sum(len(v[False]) for v in dis.values())}")
     print("  Read a disagreement as a claim that two homes answer one question differently.")
-    print("  A `data.rs` VERB in this list is not a hit on its own: `is_dbref` / `is_scalar`")
+    print("  A data-model VERB in this list is not a hit on its own: `is_dbref` / `is_scalar`")
     print("  are layout predicates over a bare `Type` by design, with the peel at the caller")
     print("  (`ref_tuple_element_ok` is `is_scalar(tp.base())`) — read those through the")
     print("  caller table above instead.")

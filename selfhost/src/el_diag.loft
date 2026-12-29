@@ -26,6 +26,8 @@ use el_def_fields;
 use el_default;
 use el_ex_base;
 use el_registry_hint;
+use el_dispatch;
+use el_schema;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
@@ -1756,17 +1758,6 @@ fn walk_fn_syn_diags(
       if !call && infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
         el::diag_error(cx, at, "Tuple element access requires a numeric index, got `.{mname}`");
       }
-      if call && (mname == "clear" || mname == "remove") && recv != null {
-        match cx.p.nodes[recv!]! {
-          SName { name: rnm } => {
-            ci = find_const_bind(st.consts, rnm);
-            if ci >= 0 {
-              emit_const_modify_err(cx, at, st.consts[ci]!, in_closure: st.lambda_live_floor > 0 && !is_live_in_current_fn(st, st.consts[ci]!.name));
-            }
-          }
-          _ => {}
-        }
-      }
       if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, st); }
       for a in args {
         walk_call_arg_diag(cx, b, def, a, is_gen, st);
@@ -2936,14 +2927,12 @@ pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_sy
   }
 }
 
-pub fn report_scalar_or_text_constant_refusal(e: el::El, at: integer, name: text, tp: ir::TypeT, slot: boolean, kind_nm: text) {
+pub fn report_scalar_or_text_constant_refusal(e: el::El, at: integer, name: text, tp: ir::TypeT) {
   fn_name = name.to_lowercase();
-  if el_types::base(tp) is TyText && slot {
+  if el_types::base(tp) is TyText {
     el::diag_error(e, at, "text constant '{name}' is assembled in a way that cannot be pasted at a use site — a constant is inlined at every reference, and this initialiser builds its value across more than one buffer.  Use a zero-argument function instead: `fn {fn_name}() -> text {{ … }}`, then call `{fn_name}()`");
-  } else if slot {
-    el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
   } else {
-    el::refuse(e, "a constant of this kind: {kind_nm}");
+    el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
   }
 }
 
@@ -3417,7 +3406,10 @@ fn peel_caller_value_root(e: el::El, n: ir::Node) -> integer {
 
 fn const_place_of(e: el::El, vars: el_vars::Vars, arg_node: ir::Node) -> text {
   frz = el_ex_base::frozen_field_origin(e, vars, arg_node, true);
-  if frz != "" && !frz.starts_with("closure:") {
+  if frz.starts_with("closure:") {
+    return "'{frz[size("closure:")..size(frz)]}', which the closure captured read-only,";
+  }
+  if frz != "" {
     return frz;
   }
   rv = el_ex_base::const_view_root(e, arg_node, true);
@@ -3444,6 +3436,96 @@ fn const_what_of(vars: el_vars::Vars, arg_node: ir::Node, place: text) -> text {
   place
 }
 
+fn const_to_plain(e: el::El, what: text, vis_idx: integer, param_part: text, callee: text, arg_at: integer) {
+  el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {vis_idx + 1}{param_part} of `{callee}`, which is not `const`: its value is read-only, and a plain parameter names the caller's value — declare the parameter `const` if `{callee}` only reads it, or pass a local copy");
+  diagnostics::fix_last(e.diags, "declare parameter{param_part} of `{callee}` `const`", "`{callee}` only reads that parameter", "const parameters · @F18");
+}
+
+// The library functions that write the list they are called on, and nothing else of the caller's.
+pub fn writes_its_list(name: text) -> boolean {
+  name == "clear" || name == "insert" || name == "remove" || name == "reverse" || name == "sort" || name == "sort_by"
+}
+
+// `Parser::note_list_write`: a library function that writes the vector it is called on, lowered in
+// place instead of called — `insert`, `remove`, `reverse`, `sort`, and the `clear` of a vector whose
+// records others name.  No argument is bound to its declared `self`, so what the binding asks is asked
+// here, and every such lowering asks it: may a `const` list be handed to it (`@C124`), and is the list
+// a sandboxed function's to change (`@FR-Cap-Write`).
+pub fn note_list_write(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp: ir::TypeT, at: integer) {
+  if e.first_pass || !(el_types::base(el_types::peel_link(tp)) is TyVector) {
+    return;
+  }
+  list_written(e, vars, callee, list, tp);
+  place = const_place_of(e, vars, list);
+  if place != "" {
+    const_to_plain(e, const_what_of(vars, list, place), 0, " `self`", callee, el::past_call(e, at));
+  }
+}
+
+// `Parser::note_list_call`: the function `d` is called with `list` first.  A generic one of the
+// library is an instance registered under the caller's source (the `sort` of a list of records), and
+// keeps its template's position.
+pub fn note_list_call(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node, tp: ir::TypeT) {
+  if !e.sandboxed || e.first_pass {
+    return;
+  }
+  if el::def(e, d).source != 0 && !(el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) {
+    return;
+  }
+  callee = el_dispatch::original_name(el::def(e, d).name);
+  if writes_its_list(callee) {
+    list_written(e, vars, callee, list, tp);
+  }
+}
+
+fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp: ir::TypeT) {
+  if !e.sandboxed || e.context < 0 {
+    return;
+  }
+  holder = "";
+  field = "";
+  root = -1;
+  whole = true;
+  cur = el_ir::unspan(list);
+  #ends "each step goes to the first operand of a node, and the tree is finite"
+  while true {
+    match cur {
+      NdVar { n: v } => { root = v; break; },
+      NdCall { def_nr, args } => {
+        // What a function answers is no part of a variable, whatever it was given.
+        if len(args) == 0 || !el::is_operator(el::def(e, def_nr)) {
+          break;
+        }
+        from = el_ir::unspan(args[0]!);
+        if whole && el::def(e, def_nr).name == "OpGetField" && len(args) > 1 {
+          sd = match from { NdVar { n: hv } => match el_types::base(el_vars::tp(vars, hv)) { TyReference { n: hsd } => hsd, _ => -1 }, _ => -1 };
+          off = match el_ir::unspan(args[1]!) { NdInt { n: ov } => ov, _ => -1 };
+          if sd >= 0 {
+            holder = el::def(e, sd).name;
+            for a in el::def(e, sd).attributes {
+              if field == "" && el_schema::field_position(e, el::def(e, sd).known_type, a.name) == off {
+                field = a.name;
+              }
+            }
+          }
+        }
+        whole = false;
+        cur = from;
+      },
+      _ => break
+    }
+  }
+  e.list_writes += [el::ListWrite {
+    d: e.context,
+    callee: callee,
+    root: if root < 0 { "" } else { el_vars::name_of(vars, root) },
+    whole: whole,
+    holder: holder,
+    field: field,
+    held: [for v in el_types::deps(tp) if v >= 0 && v < len(vars.vars) { el_vars::name_of(vars, v) }]
+  }];
+}
+
 // `@FR-G-Default` / `@C124`: refuse passing a `const` heap or link value to a non-`const` / `&` parameter.
 pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, vis_idx: integer, a: ir::Attribute, arg_node: ir::Node, arg_at: integer) {
   if e.first_pass || a.hidden || a.value_const {
@@ -3468,8 +3550,7 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   if is_link {
     el::diag_error(e, arg_at, "Cannot pass {what} to the `&` parameter {vis_idx + 1} of `{callee}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{callee}` only reads it");
   } else {
-    el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {vis_idx + 1}{param_part} of `{callee}`, which is not `const`: its value is read-only, and a plain parameter names the caller's value — declare the parameter `const` if `{callee}` only reads it, or pass a local copy");
-    diagnostics::fix_last(e.diags, "declare parameter{param_part} of `{callee}` `const`", "`{callee}` only reads that parameter", "const parameters · @F18");
+    const_to_plain(e, what, vis_idx, param_part, callee, arg_at);
   }
 }
 

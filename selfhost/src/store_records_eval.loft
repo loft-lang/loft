@@ -91,7 +91,7 @@ fn find_var_idx(f: ir::Function, nm: text) -> integer {
 }
 
 pub fn is_void_release(r: Run, op: ir::Node) -> boolean {
-  own::is_release_statement(r.b, op)
+  own::is_release_statement(r.b, op) || own::is_release_guard(r.b, op)
 }
 
 // The statement a value answers through its blocks: a block's last statement that is not a void
@@ -264,7 +264,7 @@ pub fn statement_like(r: Run, op: ir::Node) -> boolean {
     NdLine { n: _ } => true,
     NdCall { def_nr: _, args: _ } => is_void_call(r, op) || is_void_release(r, op),
     NdIf { cond: _, t, f } => {
-      statement_like(r, t) && (statement_like(r, f) || (binds::unspan_node(f) is NdNull))
+      is_void_release(r, op) || (statement_like(r, t) && (statement_like(r, f) || (binds::unspan_node(f) is NdNull)))
     }
     _ => false,
   }
@@ -1499,6 +1499,15 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
     old_ks_now = stores_of(old_now);
     cp = if in_place && len(old_ks_now) == 1 && len(old_now) == 1 {
       Val { pts: old_now, corr: old_ks_now }
+    } else if in_place && len(old_ks_now) > 1 && len(old_ks_now) == len(old_now) {
+      // Whichever store `x` holds on this path takes the value, and none is left.
+      read_var(s, x)
+    } else if in_place && len(old_ks_now) > 0 && len(old_ks_now) + 1 == len(old_now) && pts_has(old_now, pt_null()) {
+      // A path that gave `x` nothing yet (`if a { r = mk(5); }  if b { r = lent(g); }`) takes a
+      // store of its own, and the others the one `x` holds there.
+      kept = read_var(s, x);
+      made = copied_store(r, s, node, node_nid);
+      Val { pts: pts_union(made.pts, [for kp in kept.pts if kp.kind != PT_NULL { kp }]), corr: iset_union(made.corr, kept.corr) }
     } else {
       copied_store(r, s, node, node_nid)
     };
@@ -1673,6 +1682,14 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
       value
     };
     bind_var(r, s, x, bound);
+    // A tuple's null init is its members': a later pass of a loop finds none of what the pass
+    // before left in them.
+    if arm.arm == "first-tuple-null" {
+      held = [for m in members_of(s, x) { m.v }];
+      for mk in held {
+        bind_var(r, s, mk, val_null());
+      }
+    }
     return StepOut { st: s, val: val_null() };
   }
   reassign_var(r, node, node_nid, x, val, val_nid, st)

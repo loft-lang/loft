@@ -1147,6 +1147,11 @@ def _tool_stage_envs(cenv):
     vm_env = dict(tool_env)
     if "LOFT_MEMORY_LIMIT" in cenv:
         vm_env["LOFT_CRT_MEMORY_LIMIT"] = cenv["LOFT_MEMORY_LIMIT"]
+    if HARNESS_LOFT:
+        # `lil_vm` has no `loft` beside it, and needs one to write the compiled bodies of a shim it
+        # builds.  Without them the shim in the package's `native-auto` carries none, for every later
+        # program too.
+        vm_env["LOFT_SELFHOST_LOFT"] = os.path.abspath(HARNESS_LOFT)
     return tool_env, vm_env
 
 

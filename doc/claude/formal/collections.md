@@ -104,7 +104,7 @@ asked from the `hash`, `sorted` and `index` arms of the type parser;
 `loft-suite/rules/collections/Col-Key/a-key-field-is-an-immutable-value.loft` and
 `…-a-struct-key-field-is-refused.loft`.
 
-*Anchors:* `Type::{Vector,Hash,Sorted,Index,Radix,Trie}` (src/data.rs); DATABASE.md:693,:704; spatial
+*Anchors:* `Type::{Vector,Hash,Sorted,Index,Radix,Trie}` (src/data/types.rs); DATABASE.md:693,:704; spatial
 surface loft-suite/attic/scripts/48-spatial-construct-free.loft; trie `Parts::Trie` (database/mod.rs:194) + @PLN134. **To decide when writing:** which formers
 live here vs in types.md's former list (recommend: types.md gains the one-line formers; collections.md
 owns their *operations + order*).
@@ -627,7 +627,11 @@ growth step on append and on insert, exact reservations, a smaller reservation k
                 any member leaves every member, by any write route — the element-level writes
                 through the vector member included (v[i] = e, v[i] = null, v.remove(i),
                 e#remove), where a replaced record keeps its identity and is indexed again
-                under the key it now carries.  Membership is a fact about the PAIR — not about
+                under the key it now carries, and sort and sort_by, after which every member
+                finds each record under its key.  A list read through `!`, `?` or `?? d` is the
+                member where it is present; what a default gave in its place is of no group.
+                coll[key] = e on a keyed member is refused by every path that names it: write
+                coll += [e].  Membership is a fact about the PAIR — not about
                 declaration order, not about which member is written first, and not about
                 whether a MEMBER itself is nullable (hash<E[k]>? is a collection over E in
                 that struct, so it is a member).
@@ -645,6 +649,12 @@ growth step on append and on insert, exact reservations, a smaller reservation k
                 A collection field of a struct enum's value is in the group of the VARIANT the
                 value is: a write reaches that variant's members, and nothing of a variant that
                 keeps the collection without a group.
+                A write through a `&` link (binding.md B-Ref-Alias) to a member is such a
+                route, whatever path the link was bound by, and the group is that of the
+                record the path named AT THE BIND.  Where the binds that reach the write name
+                lists of two structs, and one of them is in a group, which members are owed is
+                not known: the write is REFUSED, and stands in the block that binds the link
+                or goes through a link of its own.  A read through that link stays free.
                 The struct is written as text, compared, hashed and pointed into ($ref) through
                 the member that owns the records, and the text may name any member when it is read.
                 Membership is the whole SET, not a pair: *at least one of THEM* is a question

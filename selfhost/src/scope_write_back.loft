@@ -286,7 +286,7 @@ pub fn note_tail_binds(wb: WBState, b: ir::Bundle, target: integer, rhs: ir::Nod
   for tail in tails {
     match scope_fn::unspan(tail) {
       NdCall { def_nr, args } => {
-        if own::is_projection_op(b, def_nr) && len(args) > 0 {
+        if own::is_store_view_op(b, def_nr) && len(args) > 0 {
           base = match scope_fn::unspan(args[0]!) { NdVar { n: bv } => bv, _ => -1 };
           if base >= 0 {
             for p in wb.pending {
@@ -542,7 +542,7 @@ fn walk_container_reads_dfs(b: ir::Bundle, f: ir::Function, env: WBEnv, n: ir::N
   match n {
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
-      is_proj = own::is_projection_op(b, def_nr);
+      is_proj = own::is_store_view_op(b, def_nr);
       if nm.starts_with("OpGet") && !is_proj && len(args) >= 2 {
         off = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
         if off >= 0 && element_like(b, f, env, args[0]!, v, p) {
@@ -568,7 +568,7 @@ fn walk_container_reads_dfs(b: ir::Bundle, f: ir::Function, env: WBEnv, n: ir::N
         vu = scope_fn::unspan(val);
         match vu {
           NdCall { def_nr, args } => {
-            if own::is_projection_op(b, def_nr) && len(args) > 0 {
+            if own::is_store_view_op(b, def_nr) && len(args) > 0 {
               cv = match scope_fn::unspan(args[0]!) { NdVar { n: c } => c, _ => -1 };
               if cv >= 0 && p.aliases.contains(cv) {
                 val_seq = seq;

@@ -811,6 +811,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t80, "store_facts", t5);
     db.field(t80, "test_mark", t4);
     db.field(t80, "made", t4);
+    db.field(t80, "returned_ref_param", 0);
     let t134 = db.vector(t76);
     let _ = t134; // may be unused
     let t135 = db.vector(t79);
@@ -1058,6 +1059,16 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t112, "consts", vec_consts);
     let vec_tail_self_admitted = db.vector(t0);
     db.field(t112, "tail_self_admitted", vec_tail_self_admitted);
+    db.field(t112, "per_file", t4);
+    let vec_copied_callees = db.vector(t0);
+    db.field(t112, "copied_callees", vec_copied_callees);
+    let vec_package_sources = db.vector(t0);
+    db.field(t112, "package_sources", vec_package_sources);
+    let vec_return_classes = db.vector(t0);
+    db.field(t112, "return_classes", vec_return_classes);
+    let vec_parsed_classes = db.vector(t0);
+    db.field(t112, "parsed_classes", vec_parsed_classes);
+    db.field(t112, "scoped", t4);
     db.field(t112, "target", 0);
     let t145 = db.vector(t111);
     let _ = t145; // may be unused

@@ -519,6 +519,11 @@ impl Parser {
             && self.lexer.peek_token("(")
             && let Some(ops) = self.vector_clear_lowering(code, &t)
         {
+            self.note_list_write(
+                "clear",
+                std::slice::from_ref(code),
+                std::slice::from_ref(&t),
+            );
             self.lexer.token("(");
             self.lexer.token(")");
             *code = Value::Insert(ops);
@@ -1793,11 +1798,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         if self.first_pass {
             return None;
         }
-        let holders = self.group_holders(place, None);
-        if !self.in_group(&holders) && self.linked_clear_release(place, Some(vec_tp)).is_none() {
+        let mut place = place.clone();
+        let mut ops = self.open_checked(&mut place, vec_tp);
+        let holders = self.group_holders(&place, None);
+        if !self.in_group(&holders) && self.linked_clear_release(&place, Some(vec_tp)).is_none() {
             return None;
         }
-        Some(self.clear_vector_at(place, &holders, Some(vec_tp)))
+        ops.extend(self.clear_vector_at(&place, &holders, Some(vec_tp)));
+        Some(ops)
     }
 
     /// `v.remove(i)` — answers whether `i` named an element.  On the vector member of a
@@ -1828,11 +1836,17 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             };
             self.lexer.token("(");
             let (tps, ls) = self.parse_parameters();
+            self.note_list_write(
+                "remove",
+                std::slice::from_ref(code),
+                std::slice::from_ref(vec_tp),
+            );
             let mut cd = ls[0].clone();
             // validate types
             if tps.len() != 1 || !self.convert(&mut cd, &tps[0], &crate::data::I32) {
                 diagnostic!(self.lexer, Level::Error, "Invalid index in remove");
             }
+            let opened = self.open_checked(code, vec_tp);
             let elem = self.cl("OpVectorRef", &[code.clone(), cd.clone()]);
             // Typed as the element PLACE resolves — deps included — so the temporary that
             // binds it is a borrow of the vector on both backends; without the deps the
@@ -1850,6 +1864,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 };
                 p.cl("OpRemoveVector", &[coll.clone(), Value::Int(e_tp), idx])
             }) {
+                let ops = [opened, ops].concat();
                 *code = v_block(ops, Type::Boolean, "group_elem_remove");
             } else if !self.first_pass
                 && self.data.type_holds_generator(&elem_tp)
@@ -4503,7 +4518,13 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // One naming a visible parameter is dropped: the bind copies what a borrowing callee
             // answers (`@FR-O-Move`), and read as a caller variable it made the work-ref look
             // borrowed, so the copy had no owner (loft#2376).
+            // A `-> &T` call IS the place its body returns (`@FR-B-RefType-Return`), and that place
+            // lives in one argument: the read borrows what holds the argument, as a path through it
+            // does, and copies nothing.  An argument no variable holds is a temporary, copied below.
             let def = self.data.def(*d_nr);
+            if let Some(holder) = self.link_answer_holder(def, args) {
+                return Some(holder);
+            }
             let buffers: Vec<u16> = def
                 .returned()
                 .depend()
@@ -4535,6 +4556,38 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             return None;
         }
         Some(self.bind_inline_container(code, typedef))
+    }
+
+    /// The variable that holds the place a call of `def`, a `-> &T` function, answers
+    /// (`@FR-B-RefType-Return`): the root of the argument the place lives in, through further such
+    /// calls.  `None` for any other call, and where the argument is a temporary.
+    /// `LOFT_NO_LINK_IN_PLACE=1` answers `None`, and the read takes a copy of the record.
+    fn link_answer_holder(&self, def: &crate::data::Definition, args: &[Value]) -> Option<u16> {
+        if !def.returned_ref || !crate::keys::link_in_place_enabled() {
+            return None;
+        }
+        let mut lives_in = def.returned().depend().into_iter().filter(|&a| {
+            def.attributes()
+                .get(a as usize)
+                .is_some_and(|at| !at.hidden)
+        });
+        let (Some(at), None) = (lives_in.next(), lives_in.next()) else {
+            return None;
+        };
+        self.link_argument_root(args.get(at as usize)?)
+    }
+
+    fn link_argument_root(&self, v: &Value) -> Option<u16> {
+        if let Value::Call(d, args) = v.unspan() {
+            let def = self.data.def(*d);
+            if def.returned_ref {
+                return self.link_answer_holder(def, args);
+            }
+            if def.name() == "OpCreateStack" || crate::use_analysis::names_a_place(&self.data, *d) {
+                return self.link_argument_root(args.first()?);
+            }
+        }
+        self.held_place_root(v)
     }
 
     /// The innermost base of a chain of field projections, when `code` IS such a chain

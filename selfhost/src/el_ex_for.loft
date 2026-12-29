@@ -54,6 +54,10 @@ pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> E
   }
   idx = loop_index(e, vars, h.id);
   prelude += [el_ir::v_set(idx, ir::NdInt { n: -1 })];
+  // (The vector walk's counter is declared too, `_#index`: a named loop's is the same variable.)
+  if h.id == "_" {
+    _ = el_vars::index_variable(vars, h.id, count_type(e));
+  }
   lv = loop_var(vars, h.src_id, h.id, lit.elem);
   el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
@@ -62,7 +66,7 @@ pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> E
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -546,7 +550,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   cnt = el_vars::pop_loop(vars);
@@ -653,7 +657,7 @@ pub fn unroll_fields_blocks(e: el::El, vars: el_vars::Vars, sd: integer, lv: int
   if len(blocks) == 0 { ir::NdNull } else { el_ir::v_block(blocks, ir::TyVoid, "field_iter") }
 }
 
-pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
+pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, binds: vector<el_types::TypeBinding>) -> ir::Node {
   u = el_ir::unspan(n);
   match u {
     NdBlock { block } => {
@@ -665,15 +669,20 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: in
               holder = match el_ir::unspan(args[1]!) { NdInt { n: hv } => hv, _ => -1 };
               lv = match el_ir::unspan(args[2]!) { NdInt { n: lvn } => lvn, _ => -1 };
               if lv >= 0 {
+                // The walk inside this one first: its records are made once, and every copy of this
+                // walk's body fills the same ones.
+                inner = resolve_pending_fields(e, vars, args[4]!, binds);
+                bound_at = -1;
+                for tb in binds { if tb.holder == holder { bound_at = tb#index; } }
                 sd = -1;
-                if holder == h {
-                  sd = match el_types::base(el_types::peel_link(bound)) { TyReference { n: sdn } => sdn, _ => -1 };
+                if bound_at >= 0 {
+                  sd = match el_types::base(el_types::peel_link(binds[bound_at]!.bound)) { TyReference { n: sdn } => sdn, _ => -1 };
                 } else if el_types::is_open_instance(e, holder) {
-                  closed = el_types::close_open(e, ir::TyReference { n: holder, dep: [] }, [el_types::TypeBinding { holder: h, bound: bound }]);
+                  closed = el_types::close_open(e, ir::TyReference { n: holder, dep: [] }, binds);
                   csd = match closed { TyReference { n: csdn } => csdn, _ => holder };
                   if el_types::is_open_instance(e, csd) {
                     if csd != holder {
-                      return el_ir::respan(n, el_ir::v_block([ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483641 }, ir::NdInt { n: csd }, ir::NdInt { n: lv }, args[3]!, args[4]!] }], ir::TyVoid, "field_iter"));
+                      return el_ir::respan(n, el_ir::v_block([ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483641 }, ir::NdInt { n: csd }, ir::NdInt { n: lv }, args[3]!, inner] }], ir::TyVoid, "field_iter"));
                     }
                   } else {
                     sd = csd;
@@ -684,18 +693,19 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: in
                     el_schema::lay_out_late(e, sd);
                   }
                   before = len(vars.vars);
-                  unrolled = unroll_fields_blocks(e, vars, sd, lv, args[3]!, args[4]!);
+                  unrolled = unroll_fields_blocks(e, vars, sd, lv, args[3]!, inner);
                   for vi in before..len(vars.vars) {
                     vars.vars[vi].uses = 0;
                   }
-                  return el_ir::respan(n, unrolled);
+                  // (The unrolled walk stands inside the block that deferred it.)
+                  return el_ir::respan(n, el_ir::v_block([unrolled], ir::TyVoid, "field_iter"));
                 }
                 if !e.first_pass {
                   sv_f = match el_ir::unspan(args[3]!) { NdVar { n: svn } => svn, _ => -1 };
                   concrete_f = if sv_f >= 0 && sv_f < len(vars.vars) {
                     el_types::peel_link(el_vars::tp(vars, sv_f))
                   } else {
-                    el_types::peel_link(el_ex_substitute::bind_holders(e, ir::TyReference { n: holder, dep: [] }, [h], [bound]))
+                    el_types::peel_link(el_types::close_open(e, ir::TyReference { n: holder, dep: [] }, binds))
                   };
                   el::diag_error(e, -1, "#fields requires a struct variable, got {el_convert::source_type_name(e, concrete_f)}");
                 }
@@ -706,16 +716,16 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: in
           _ => {}
         }
       }
-      bl.operators = [for op in bl.operators { resolve_pending_fields(e, vars, op, h, bound) }];
+      bl.operators = [for op in bl.operators { resolve_pending_fields(e, vars, op, binds) }];
       return el_ir::respan(n, ir::NdBlock { block: [bl] });
     },
-    NdIf { cond, t, f } => return el_ir::respan(n, ir::NdIf { cond: resolve_pending_fields(e, vars, cond, h, bound), t: resolve_pending_fields(e, vars, t, h, bound), f: resolve_pending_fields(e, vars, f, h, bound) }),
+    NdIf { cond, t, f } => return el_ir::respan(n, ir::NdIf { cond: resolve_pending_fields(e, vars, cond, binds), t: resolve_pending_fields(e, vars, t, binds), f: resolve_pending_fields(e, vars, f, binds) }),
     NdLoop { block } => {
       lb = block[0]!;
-      lb.operators = [for op in lb.operators { resolve_pending_fields(e, vars, op, h, bound) }];
+      lb.operators = [for op in lb.operators { resolve_pending_fields(e, vars, op, binds) }];
       return el_ir::respan(n, ir::NdLoop { block: [lb] });
     },
-    NdInsert { items } => return el_ir::respan(n, ir::NdInsert { items: [for op in items { resolve_pending_fields(e, vars, op, h, bound) }] }),
+    NdInsert { items } => return el_ir::respan(n, ir::NdInsert { items: [for op in items { resolve_pending_fields(e, vars, op, binds) }] }),
     _ => return n
   }
 }
@@ -794,7 +804,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   cnt = el_vars::pop_loop(vars);
@@ -820,21 +830,55 @@ pub fn loop_index(e: el::El, vars: el_vars::Vars, id: text, named: boolean = fal
   idx
 }
 
-// A `for … if cond` filter: the iteration continues where the condition does not hold.
+// The name a loop's other variables start with (`x#iter_state`, `x#at`): its counter's, without
+// the `#index`.
+pub fn loop_base(vars: el_vars::Vars, idx: integer) -> text {
+  nm = el_vars::name_of(vars, idx);
+  if nm.ends_with("#index") { nm[0..len(nm) - 6] } else { nm }
+}
+
+// The filter of a loop, `for x in c if t { … }`: the iteration continues where the condition does
+// not hold.  It is a CONDITION, read as `if` and `while` read theirs (@C130); the fields an `is V { f }` in
+// it binds are the body's, and wait for `loop_body`.
 pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node? {
+  vars.last_is_vd = -1;
   if filter == null {
     return null;
   }
+  vars.capture_ok = true;
   c = el_ex_assign::expression(e, vars, filter!);
-  if c.tp is TyVoid {
-    _ = el_ex_pattern::condition(e, c, at: el_ex_null::node_start(e, filter!));
-    return el_ir::v_if(ir::NdBoolean { b: false }, ir::NdNull, ir::NdContinue { n: 0 });
-  }
-  if !el_types::is_unknown(c.tp) && !(c.tp is TyBoolean) {
+  vars.capture_ok = false;
+  el_ex_if::refuse_negated_captures(e, vars, filter!);
+  t = el_ex_pattern::condition(e, c, at: el_ex_null::node_start(e, filter!));
+  if t == null {
     el::refuse(e, "a `for` filter that is not a boolean: {type_kind(c.tp)}");
     return null;
   }
-  el_ir::v_if(c.code, ir::NdNull, ir::NdContinue { n: 0 })
+  el_ir::v_if(t!.code, ir::NdNull, ir::NdContinue { n: 0 })
+}
+
+// The body of a loop whose filter `loop_filter` read: it runs only where the filter holds, so it
+// opens with the fields the filter binds (`@FR-E-Is`), and their names end with it; and it is read
+// with what the filter proves (`@FR-N-Guard`), as the then branch of an `if` is.  `step` is the
+// answer of `loop_filter`.
+pub fn loop_body(e: el::El, vars: el_vars::Vars, filter: integer?, step: ir::Node?, body: integer, expected: ir::TypeT) -> Ex {
+  is_vd = vars.last_is_vd;
+  vars.last_is_vd = -1;
+  bindings = vars.is_bindings;
+  aliases = vars.is_aliases;
+  vars.is_bindings = [];
+  vars.is_aliases = [];
+  facts = match step ?? ir::NdNull {
+    NdIf { cond } => el_ex_proof::assume_condition(e, vars, cond, true),
+    _ => el_ex_proof::fact_mark(vars)
+  };
+  b = if filter != null && el_ex_if::capture_list_took_body(e, is_vd, filter!, body) {
+    ex(el_ir::v_block([], ir::TyNever, "empty block"), ir::TyNever)
+  } else {
+    el_ex_assign::parse_block(e, vars, body, "for", expected)
+  };
+  forget_facts(vars, facts);
+  el_ex_if::place_captures(vars, bindings, aliases, b)
 }
 
 // ── vectors ───────────────────────────────────────────────

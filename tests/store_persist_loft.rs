@@ -2563,9 +2563,7 @@ fn compaction_is_correct_for_every_collection_kind_it_accepts() {
             let verdict = read
                 .lines()
                 .find(|l| l.starts_with("store_load: "))
-                .unwrap_or_else(|| {
-                    panic!("{backend}/{kind}: the loader gave no verdict:\n{read}")
-                });
+                .unwrap_or_else(|| panic!("{backend}/{kind}: the loader gave no verdict:\n{read}"));
             assert!(
                 admitted(verdict),
                 "{backend}/{kind}: the loader must admit the kind — a compaction or \

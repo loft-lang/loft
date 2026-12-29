@@ -18,6 +18,7 @@ use scope_capture_adoption;
 use scope_closure_keep;
 use ir_pass_tree;
 use scope_drops;
+use scope_scan_set;
 use scope_text_replace;
 use own;
 use store_records_unbuilt;
@@ -262,6 +263,9 @@ fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan
     op_child_rec: scope_fn::def_nr(b, "OpChildRec")
   };
   rebound_walk(code, code, f, ops, rebound, rb);
+  // (By the captured local's number: the releases are written in the order of these lists.)
+  rb.slots.sort_by(fn(x: CapSlots) -> integer { x.c });
+  rb.backings.sort_by(fn(x: CapBackings) -> integer { x.c });
   // loft#2961 — a record in a struct that stays ends with the struct and borrows as well: its slot
   // lies in the struct's store, which may be gone where the let-go point asks.
   confined_types = scope_closure_keep::pass_confined_records(b, f, code) + scope_capture_adoption::staying_records(b, f, code);
@@ -333,6 +337,20 @@ fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_sc
         }
       }
     },
+    // A `&` link to a member of a group reads its list from a record held for it, whose own bind
+    // names what the link is in.
+    NdSet { var: h, inner: rhs } if !scope_fn::has(rebound, h) => {
+      link = scope_fn::holds_record_of(f, h);
+      bb = if link == "" { -1 } else { built_backing(rhs, ops.database, ops.get_field) };
+      if bb >= 0 {
+        for c in rebound {
+          if scope_fn::name(f, c) == link {
+            add_cap_backing(rb.backings, c, bb);
+            break;
+          }
+        }
+      }
+    },
     NdSet { var: c, inner: rhs } => if scope_fn::has(rebound, c) {
       bb = built_backing(rhs, ops.database, ops.get_field);
       bk = bb;
@@ -344,7 +362,7 @@ fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_sc
           -1
         };
       }
-      if bk >= 0 {
+      if bk >= 0 && scope_fn::holds_record_of(f, bk) == "" {
         add_cap_backing(rb.backings, c, bk);
       }
       if !backed && !scope_fn::has(rb.unbacked, c) {
@@ -1094,7 +1112,7 @@ fn host_scopes_walk(b: ir::Bundle, n: ir::Node, held: vector<BackingSlotLocal>, 
     NdSet { var: w, inner: rhs } => if len([for h in held if h.s.record == w { 1 }]) > 0 {
       match scope_fn::unspan(rhs) {
         NdCall { def_nr: d, args } => if b.data.definitions[d]!.name == "OpChildRec" && len(args) > 0 {
-          host = scope_text_replace::place_root(b, args[0]!);
+          host = scope_scan_set::place_root_var(b, args[0]!);
           if host >= 0 {
             at = [for x in out if x.record == w { x#index }];
             entry = HostScope { record: w, scope: f.variables[host]!.scope };

@@ -355,6 +355,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  (DESIGN_DECISIONS @C115: the copy is what (L-CapScalar) requires).  A SHARED
                  pointee is the caller's own record, so replacing it whole from inside the
                  closure (`p = S { … }`) reaches the caller exactly as a field write does.
+                 A LOCAL link to a list or a keyed collection is captured the same way: the
+                 closure reads and writes the list the link names at the build, and where that
+                 list is a member of a linked group the capture is the record it is a field
+                 of, so a write reaches the other members (collections.md Col-Group).
   (L-CapLink)    capturing a LOCAL link to a scalar (`q = &s`, `q = &o.a`, `q = &v[i]!`)
                  captures the VALUE it reads at creation (L-CapScalar): the link does not go
                  into the closure.  A WRITE through it from the closure — `q = v`, `q ⊕= v`, a
@@ -527,13 +531,12 @@ with the closure's environment in scope.
 
 **OPEN: 3.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929, loft#3002, loft#3403)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name <!-- doc-lint: ok -->
+- **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name <!-- doc-lint: ok -->
   stands for a closure the frame wrote and one a call made.
   A name given both in statements (`f = fn() { r.a }; if c { f =
   made(2); }`) has one owner, the name.  Open there: `f` is returned and the frame reads `r` after the `if` (read
   after free), or `r` is given another value after the build (freed twice).  In `f = made(1); if c { f = fn() {
   r.a }; }` the hook of `r` runs ahead of that of the closure `f` holds, where `(H-Drop)` says the reverse.
-  A closure a callee writes to its `&` parameter has no settled owner either (loft#3403). <!-- doc-lint: ok -->
   In a loop (loft#3002), a value that one closure writes, where a second closure over it is built in the <!-- doc-lint: ok -->
   opposite arm of a branch, or the struct is moved after the loop: a store leaks for each pass.
   A local that a branch gives either a call's closure or a lambda over a

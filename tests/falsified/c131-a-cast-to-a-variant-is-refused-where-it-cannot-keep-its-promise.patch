@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index db596cc61..ac1d1ccb0 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -8347,7 +8347,7 @@ impl Data {
+diff --git a/src/data/fields.rs b/src/data/fields.rs
+--- a/src/data/fields.rs
++++ b/src/data/fields.rs
+@@ -1228,7 +1228,7 @@ impl Data {
                  // A struct-enum VARIANT is a record like a struct and defaults the same way,
                  // `(D-Rec)` over its payload fields (its discriminant attribute carries its own
                  // value); other non-struct refs default fine.

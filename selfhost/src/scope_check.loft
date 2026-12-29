@@ -12,6 +12,7 @@
 // `scope_wrapper`, the intervals and slots are `scope.loft`'s.
 
 use ir;
+use el_ir;
 use scope_call_writes;
 use scope_displaced_closure;
 use scope_pass_handover;
@@ -81,12 +82,14 @@ use scope_loop_captures;
 use scope_value_names;
 use scope_replaced_builds;
 use scope_wrapped_builds;
+use scope_wrapper_chains;
 use scope_loop_names;
 use scope_arm_bodies;
 use scope_arm_binds;
 use scope_capture_binds;
 use scope_tuple_binds;
 use scope_held_answer;
+use scope_held_places;
 use store_records;
 use call_groups;
 
@@ -101,6 +104,7 @@ pub fn check(b: ir::Bundle, from: integer, observes_entries: boolean = false) ->
 pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Intervals>, observes_entries: boolean = false) -> vector<text> {
   refused: vector<text> = [];
   all_reasons = (env_variable("LOFT_SCOPE_ALL_REASONS") ?? "0") != "0";
+  b.scoped = true;
   ops = scope_scan::ops_of(b);
   iops = scope::ops_of(b);
   empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, iops);
@@ -112,6 +116,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
   // rewrite of this pass, and the variants are checked with the rest (they come after `from`).
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
+  own::pin_return_classes(b, from);
   scope_variants::fill_value_bodies(b, from);
   scope_variants::rewrite_program(b, from);
   // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
@@ -194,6 +199,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN164 C3 — the callee half of `@FR-B-Disturb`, built once over the parser's bodies as the
   // pre-loop rewrites left them.
   ops.disturbed = scope_view_walk::disturbed_params(b);
+  ops.disturbs = [for _ in b.data.definitions { false }];
+  for p in ops.disturbed {
+    ops.disturbs[p.d] = true;
+  }
   ops.cw_done = scope_call_writes::memo_done(b);
   ops.cw_mask = scope_call_writes::memo_mask(b);
   vw = scope_view_walk::new_walker(b, ops.disturbed);
@@ -231,12 +240,16 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       // A join copied into a container gives its bare call arms an owner before any analysis.
       vars = scope_fn::copy_function(d.variables);
+      // `@FR-E-Place` — a held place something moves is addressed where it is used.
+      placed = scope_held_places::address_where_used(b, d.code[0]!, vars, ops.disturbs);
       // `@FR-L-CapOne` — each captured value of a rebound fn local has a name of its own.
-      named = scope_value_names::one_name_per_value(b, d.code[0]!, vars);
+      named = scope_value_names::one_name_per_value(b, placed, vars);
       // `@FR-L-CapOwn` — a closure written in a wrapping call has a name to move to.
       wrapped = scope_wrapped_builds::name_each(b, named, vars);
+      // …and one a call makes over a closure another call made has a name beside that one's.
+      chained = scope_wrapper_chains::name_each(b, wrapped, vars);
       // `@FR-L-CapOwn` — a closure built in a loop owns a copy of a plain closure it captures.
-      copied = scope_capture_copy::own_copy_per_build(b, wrapped, vars, ops);
+      copied = scope_capture_copy::own_copy_per_build(b, chained, vars, ops);
       // …and of a value from outside its pass, where nobody can tell the copy (loft#3010).
       apart = scope_loop_captures::own_copy_per_build(b, copied, vars, vw, d_nr, ops.cw_done, ops.cw_mask);
       // `@FR-L-CapOwn` — a captured vector copied out of its container has a backing.
@@ -324,7 +337,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
           ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, cmap, late, sunk, installed);
           installed = ph.code;
           why = ph.why;
-          for c in confined {
+          for c in scope_confinement::in_use_order(confined, ph.code, len(ph.function.variables)) {
             ph.code = scope_confinement::relocate_null_init(ph.code, c.vdb, c.block);
           }
         }
@@ -389,16 +402,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       code = scope_literal_append::rewrite(b, d, code, ph.function);
       // `@FR-R-ReturnField`.
       code = scope_return_field::rewrite(b, d, code, ph.function);
-      // `@FR-R-Const`'s one refused case, asked before `rebind_place` puts the body in place.
-      cf = scope_const_fn::refusal(b, d_nr);
-      if cf != "" {
-        refused += ["{d.name}: {cf}"];
-        refused_nrs += [d_nr];
-        continue;
-      }
       // `@FR-R-Rebind` (after `return_field`, refused above where it would fire), on the body as
       // it stands: the oracle it asks reads the definition's own code.
-      if scope_rebind_place::has_candidate(b, code) {
+      if scope_rebind_place::has_site(b, d, code) {
         parse_code: vector<ir::Node> = [for c in d.code { c }];
         parse_fn = scope_fn::copy_function(d.variables);
         b.data.definitions[d_nr].variables = ph.function;
@@ -466,10 +472,25 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   }
   // …and its result clause (`host_result::rewrite_program`): split local, `place`,
   // `adopt_and_release`, and re-lay out the frame.
-  for hd in 0..len(b.data.definitions) {
-    if hd >= from && (settled[hd] ?? false) && scope_host_result::rewrite_one(b, hd) {
-      relayout_host_result(b, hd, ivs_out);
+  handed = scope_host_result::handed_a_store(b);
+  for hd in from..len(b.data.definitions) {
+    if !(settled[hd] ?? false) {
+      continue;
     }
+    hs = scope_host_result::rewrite_one(b, hd, handed);
+    if hs < 0 {
+      continue;
+    }
+    if hs != hd {
+      for _ in len(settled)..len(b.data.definitions) {
+        settled += [true];
+      }
+      for _ in len(ivs_out)..len(b.data.definitions) {
+        ivs_out += [empty_iv];
+      }
+      relayout_host_result(b, hs, ivs_out);
+    }
+    relayout_host_result(b, hd, ivs_out);
   }
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
   // last of its names to let go, decided by store identity at each let-go point.
@@ -528,6 +549,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
+  own::unpin_return_classes(b, from);
   if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
     store_records::populate_store_facts(b, from, settled);
   }

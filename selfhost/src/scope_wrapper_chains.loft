@@ -1,0 +1,772 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn` (loft#3401) — a closure a call makes over a closure another call made over `x`.
+//
+// `f = made(i); if i == 1 { b = wrap(f); a = wrap(b) }` in a loop, `a` from outside it: `a` holds
+// `b`'s closure and that one holds `f`'s.  The end of `f` hands its closure on by the name `b`
+// (`scope_closure_keep::made_over_dead`), so `b` lives as long as `f` does.  Two shapes break that,
+// and both are made the one that holds: the name of a call written inside the other
+// (`wrap(wrap(f))`) is a statement of the pass (`name_inner_calls`, `splice`), and a name the text
+// gives a block inside the one of `f` is declared ahead of that block (`beside`).  Where a loop
+// stands between the two, a later pass gives `b` another closure while `a` may keep an earlier one:
+// such a program is refused (`crossed`, `@C211`).  `LOFT_NO_WRAPPER_CHAIN_NAMES=1` leaves the names
+// as the text has them.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use ir_pass_tree;
+use scope_wrapped_builds;
+use scope_value_names;
+use scope_mixed_names;
+use scope_kept_closure;
+use scope_closure_copy;
+
+// What the name of a closure a call answers inside another call begins with (`scope_held_answer`).
+const HANDED_BACK = "handed back ";
+
+// The name of a closure a call made over the local `value`.
+pub struct Pair { name: integer, value: integer }
+
+fn off() -> boolean {
+  env_variable("LOFT_NO_WRAPPER_CHAIN_NAMES") != null
+}
+
+fn is_closure(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < scope_fn::count(f) && (scope_fn::base(scope_fn::tp(f, v)) is TyFunction)
+}
+
+// The locals the closure that the call `value` answers was made over.
+fn made_over(b: ir::Bundle, value: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match scope_fn::unspan(value) {
+    NdCall { def_nr, args } => for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
+      match scope_fn::unspan(args[p] ?? ir::NdNull) {
+        NdVar { n: x } => { out += [x]; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+// Each name a loop of `code` gives a closure a call made over a local, with that local.
+pub fn over(b: ir::Bundle, code: ir::Node) -> vector<Pair> {
+  found: vector<Pair> = [];
+  note_over(b, code, false, found);
+  ordered(found)
+}
+
+// `found` in the order of its names, so that what is named after them is the same in every build.
+fn ordered(found: vector<Pair>) -> vector<Pair> {
+  out: vector<Pair> = [];
+  #ends "each round takes one pair out of `found`"
+  while len(found) > 0 {
+    low = 0;
+    for p in found {
+      l = found[low]!;
+      if p.name < l.name || (p.name == l.name && p.value < l.value) {
+        low = p#index;
+      }
+    }
+    out += [found[low]!];
+    found.remove(low);
+  }
+  out
+}
+
+fn note_over(b: ir::Bundle, n: ir::Node, looped: boolean, out: vector<Pair>) {
+  if looped {
+    match n {
+      NdSet { var, inner } => for x in made_over(b, inner) {
+        if len([for p in out if p.name == var && p.value == x { 1 }]) == 0 {
+          out += [Pair { name: var, value: x }];
+        }
+      },
+      _ => {}
+    }
+  }
+  inside = looped || n is NdLoop;
+  for c in scope_fn::children(n) {
+    note_over(b, c, inside, out);
+  }
+}
+
+// The records built in a loop pass for a closure a call makes another over, which a name from
+// outside the pass keeps or the function answers, where what they captured does not stay with the
+// frame (`scope_mixed_names::frame_builds`): as one kept itself, each owns a copy of what the pass
+// did not make.
+pub fn kept_under_a_wrapper(b: ir::Bundle, body: scope_kept_closure::Body, code: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  borrows = scope_mixed_names::frame_builds(b, f, code);
+  for s in body.sets {
+    if len(s.loops) == 0 {
+      continue;
+    }
+    record = scope_wrapped_builds::build_record(b, s.rhs);
+    if record >= 0 && !scope_fn::has(borrows, record) && kept(b, body, s.var, s.loops, f).keeper >= 0 {
+      scope_scan::set_add(out, record);
+    }
+  }
+  out
+}
+
+// The arguments of a call its closure is not made over; `ok` where it is made over one.
+pub struct Beside { ok: boolean, args: vector<ir::Node> }
+
+pub fn beside_what_it_wraps(b: ir::Bundle, value: ir::Node) -> Beside {
+  out = Beside { ok: len(made_over(b, value)) > 0, args: [] };
+  if !out.ok {
+    return out;
+  }
+  match scope_fn::unspan(value) {
+    NdCall { def_nr, args } => {
+      wrapped = scope_wrapped_builds::wrapped_params(b, def_nr);
+      for a in args {
+        if !(scope_fn::has(wrapped, a#index) && scope_fn::is_var(a)) {
+          out.args += [a];
+        }
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+// ---- Ahead of the moved variants ----------------------------------------------------------------
+
+// `w = wrap; a = w(f)` in a loop: a call through a name that holds one function on every run is a
+// call of that function, which tells what its closure is made over.  Only where the function takes
+// no more than the text gives it.  `LOFT_NO_NAMED_WRAPPER_CALL=1` leaves the call as it is.
+pub fn call_by_name(b: ir::Bundle, d_nr: integer) {
+  def = b.data.definitions[d_nr]!;
+  if env_variable("LOFT_NO_NAMED_WRAPPER_CALL") != null || def.def_type != 1 || len(def.code) == 0 {
+    return;
+  }
+  code = def.code[0]!;
+  // `(name, function)` in pairs.
+  target: vector<integer> = [];
+  note_targets(b, code, code, def.variables, target);
+  if len(target) > 0 {
+    named = by_name(code, false, target);
+    b.data.definitions[d_nr].code = [named];
+  }
+}
+
+fn note_targets(b: ir::Bundle, n: ir::Node, code: ir::Node, f: ir::Function, target: vector<integer>) {
+  match n {
+    NdSet { inner } => match scope_fn::unspan(inner) {
+      NdCallRef { var, args } => if target_of(target, var) < 0 {
+        g = scope_closure_copy::known_target(f, code, var);
+        if g >= 0 && len(b.data.definitions[g]!.attributes) == len(args) && len(scope_wrapped_builds::wrapped_params(b, g)) > 0 {
+          target += [var, g];
+        }
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    note_targets(b, c, code, f, target);
+  }
+}
+
+fn target_of(target: vector<integer>, v: integer) -> integer {
+  for i in 0..len(target) / 2 {
+    if target[2 * i]! == v {
+      return target[2 * i + 1]!;
+    }
+  }
+  -1
+}
+
+fn by_name(n: ir::Node, looped: boolean, target: vector<integer>) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  inside = looped || n is NdLoop;
+  out = [for c in kids { by_name(c, inside, target) }];
+  if looped && n is NdSet {
+    out = [direct(out[0]!, target)];
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// The call `n` through a name of `target` as a call of that function.
+fn direct(n: ir::Node, target: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { inner } => ir_pass_tree::with_children(n, [direct(inner, target)]),
+    NdCallRef { var, args } => {
+      g = target_of(target, var);
+      if g >= 0 { ir::NdCall { def_nr: g, args: args } } else { n }
+    },
+    _ => n
+  }
+}
+
+// Give the inner call of `a = wrap(over(p))` in a loop a name in the statement before it, where `p`
+// is a local record or collection: its end asks the name.  Runs ahead of the choice of a moved
+// variant, which would hand the unnamed closure to `wrap`.  Only where the call is the first
+// argument that is no constant: a call may change what a later one reads.
+pub fn name_inner_calls(b: ir::Bundle, d_nr: integer) {
+  def = b.data.definitions[d_nr]!;
+  if off() || def.def_type != 1 || len(def.code) == 0 || !any_over_a_place(b, def.code[0]!, def.variables) {
+    return;
+  }
+  named = name_in_lists(b, def.code[0]!, false, b.data.definitions[d_nr]!.variables);
+  b.data.definitions[d_nr].code = [named];
+}
+
+fn any_over_a_place(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
+  if over_a_place(b, n, f) >= 0 {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if any_over_a_place(b, c, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// The argument of the call `n` that `name_inner_calls` names, -1 for none.
+fn over_a_place(b: ir::Bundle, n: ir::Node, f: ir::Function) -> integer {
+  match n {
+    NdCall { def_nr, args } => {
+      at = -1;
+      for a in args {
+        constant = match scope_fn::unspan(a) { NdInt => true, NdBoolean => true, _ => false };
+        if !constant {
+          at = a#index;
+          break;
+        }
+      }
+      if at < 0 || !scope_fn::has(scope_wrapped_builds::wrapped_params(b, def_nr), at) {
+        return -1;
+      }
+      for x in made_over(b, args[at]!) {
+        if !scope_fn::is_argument(f, x) && !is_closure(f, x) {
+          return at;
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn name_in_lists(b: ir::Bundle, n: ir::Node, looped: boolean, f: ir::Function) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  inside = looped || n is NdLoop;
+  is_list = match n { NdBlock => true, NdLoop => true, _ => false };
+  out: vector<ir::Node> = [];
+  for c in kids {
+    if inside && is_list {
+      ahead: vector<ir::Node> = [];
+      done = name_inner(b, c, ahead, f);
+      for a in ahead {
+        out += [name_in_lists(b, a, inside, f)];
+      }
+      out += [name_in_lists(b, done, inside, f)];
+    } else {
+      out += [name_in_lists(b, c, inside, f)];
+    }
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// Statement `n`, with the inner call of what it assigns named in `ahead`.
+fn name_inner(b: ir::Bundle, n: ir::Node, ahead: vector<ir::Node>, f: ir::Function) -> ir::Node {
+  match n {
+    NdSpan { inner } => ir_pass_tree::with_children(n, [name_inner(b, inner, ahead, f)]),
+    NdSet { inner } => ir_pass_tree::with_children(n, [name_argument(b, inner, ahead, f)]),
+    _ => n
+  }
+}
+
+fn name_argument(b: ir::Bundle, n: ir::Node, ahead: vector<ir::Node>, f: ir::Function) -> ir::Node {
+  match n {
+    NdSpan { inner } => { return ir_pass_tree::with_children(n, [name_argument(b, inner, ahead, f)]); },
+    _ => {}
+  }
+  at = over_a_place(b, n, f);
+  if at < 0 {
+    return n;
+  }
+  args = scope_fn::children(n);
+  of = match scope_fn::unspan(args[at]!) {
+    NdCall { def_nr } => scope_fn::without_deps(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid),
+    _ => { return n; }
+  };
+  t = scope_fn::add_temp_var(f, "{HANDED_BACK}{scope_fn::count(f)}", of);
+  ahead += [ir::NdSet { var: t, inner: args[at]! }];
+  ir_pass_tree::with_children(n, [for a in args { if a#index == at { ir::NdVar { n: t } } else { a } }])
+}
+
+// ---- The names of the chain ---------------------------------------------------------------------
+
+// The names of `code` that end up as the chain above needs them.
+pub fn name_each(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  if off() {
+    return code;
+  }
+  out = first_names(b, code, f);
+  for v in chained(b, out, f) {
+    out = scope_value_names::one_name_per_wrapped(b, out, v, f);
+  }
+  declare_beside(b, out, f)
+}
+
+// The locals in a loop that hold a closure a call made over another local, and are handed to such a
+// call themselves.
+fn chained(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  pairs = over(b, code);
+  out: vector<integer> = [];
+  for p in pairs {
+    if p.value != p.name && !scope_fn::is_argument(f, p.value) && !scope_fn::is_argument(f, p.name) && len([for q in pairs if q.value == p.name { 1 }]) > 0 {
+      scope_scan::set_add(out, p.name);
+    }
+  }
+  out
+}
+
+// How often a local is given a value, and the one name it was last given, -1 for any other value.
+struct Bound { var: integer, count: integer, of: integer }
+
+// Read a second name of a closure (`c = f; a = wrap(c)`) as the first: both are bound once, so they
+// are one closure wherever `c` is read, and the end of `f` asks the names made over `f`.
+fn first_names(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  binds: vector<Bound> = [];
+  handed: vector<integer> = [];
+  note_binds(b, code, binds, handed);
+  // `(name, first name)` in pairs.
+  of: vector<integer> = [];
+  for c in handed {
+    if scope_fn::is_argument(f, c) || !is_closure(f, c) {
+      continue;
+    }
+    at = c;
+    y = earlier_name(binds, at, f);
+    #ends "each step goes to the name `at` was given, bound once, and a name cannot be given itself"
+    while y >= 0 {
+      at = y;
+      y = earlier_name(binds, at, f);
+    }
+    if at != c {
+      of += [c, at];
+    }
+  }
+  if len(of) == 0 { code } else { read_first(b, code, false, of) }
+}
+
+// The closure name `v` was given, where both are bound once; -1 for none.
+fn earlier_name(binds: vector<Bound>, v: integer, f: ir::Function) -> integer {
+  y = given_once(binds, v);
+  if y < 0 || scope_fn::is_argument(f, y) || !is_closure(f, y) || times(binds, y) != 1 { -1 } else { y }
+}
+
+fn note_binds(b: ir::Bundle, n: ir::Node, binds: vector<Bound>, handed: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if !scope_fn::is_null(inner) {
+      of = match scope_fn::unspan(inner) { NdVar { n: y } => if y == var { -1 } else { y }, _ => -1 };
+      known = false;
+      for s in binds {
+        if s.var == var {
+          s.count += 1;
+          s.of = of;
+          known = true;
+        }
+      }
+      if !known {
+        binds += [Bound { var: var, count: 1, of: of }];
+      }
+    },
+    _ => {}
+  }
+  for x in made_over(b, n) {
+    scope_scan::set_add(handed, x);
+  }
+  for c in scope_fn::children(n) {
+    note_binds(b, c, binds, handed);
+  }
+}
+
+fn times(binds: vector<Bound>, v: integer) -> integer {
+  for s in binds {
+    if s.var == v {
+      return s.count;
+    }
+  }
+  0
+}
+
+fn given_once(binds: vector<Bound>, v: integer) -> integer {
+  for s in binds {
+    if s.var == v && s.count == 1 {
+      return s.of;
+    }
+  }
+  -1
+}
+
+fn read_first(b: ir::Bundle, n: ir::Node, looped: boolean, of: vector<integer>) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  inside = looped || n is NdLoop;
+  wrapped = match n { NdCall { def_nr } => if looped { scope_wrapped_builds::wrapped_params(b, def_nr) } else { [] }, _ => [] };
+  out: vector<ir::Node> = [];
+  for c in kids {
+    first = if scope_fn::has(wrapped, c#index) { match scope_fn::unspan(c) { NdVar { n: x } => target_of(of, x), _ => -1 } } else { -1 };
+    out += [if first >= 0 { ir::NdVar { n: first } } else { read_first(b, c, inside, of) }];
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// Declare each such name beside the value its closure was made over, where a block of that value's
+// loop pass holds the name.
+fn declare_beside(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  made: vector<Pair> = [];
+  values: vector<integer> = [];
+  note_made(b, code, f, made, values);
+  made = [for p in ordered(made) if scope_fn::has(values, p.name) { p }];
+  out = code;
+  if len([for p in made if scope_fn::name(f, p.name).starts_with(HANDED_BACK) { 1 }]) > 0 {
+    out = splice(out, false, f);
+  }
+  // The name of a longer chain follows the one it was made over: outermost value first.
+  again = true;
+  #ends "a name declared beside its value is bound there, so no round declares it twice"
+  while again {
+    again = false;
+    for p in [for q in made { q }] {
+      st = Declared { done: false, apart: [] };
+      out = beside(out, false, p.name, p.value, f, st);
+      again = again || st.done;
+      for own in st.apart {
+        for q in [for r in made { r }] {
+          if q.name == p.name {
+            made += [Pair { name: own, value: q.value }];
+          }
+          if q.value == p.name {
+            made += [Pair { name: q.name, value: own }];
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+fn note_made(b: ir::Bundle, n: ir::Node, f: ir::Function, made: vector<Pair>, values: vector<integer>) {
+  match n {
+    NdSet { var, inner } => for x in made_over(b, inner) {
+      scope_scan::set_add(values, x);
+      if x != var && !scope_fn::is_argument(f, var) && !scope_fn::is_argument(f, x) && len([for p in made if p.name == var && p.value == x { 1 }]) == 0 {
+        made += [Pair { name: var, value: x }];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    note_made(b, c, f, made, values);
+  }
+}
+
+// Put the statements that name such a call and use it in the list of the loop pass they stand in: as
+// a group of their own they give the name no place in the pass.
+fn splice(n: ir::Node, looped: boolean, f: ir::Function) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  inside = looped || n is NdLoop;
+  is_list = match n { NdBlock => true, NdLoop => true, _ => false };
+  out: vector<ir::Node> = [];
+  for c in kids {
+    u = scope_fn::unspan(c);
+    if inside && is_list && u is NdInsert && names_one(u, f) {
+      for o in scope_fn::children(u) {
+        out += [splice(o, inside, f)];
+      }
+    } else {
+      out += [splice(c, inside, f)];
+    }
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+fn names_one(n: ir::Node, f: ir::Function) -> boolean {
+  for o in scope_fn::children(n) {
+    match scope_fn::unspan(o) {
+      NdSet { var } => if scope_fn::name(f, var).starts_with(HANDED_BACK) { return true; },
+      _ => {}
+    }
+  }
+  false
+}
+
+// Was a name declared, and the names given to the blocks behind it.
+struct Declared { done: boolean, apart: vector<integer> }
+
+fn sets_var(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) { NdSet { var } => var == v, _ => false }
+}
+
+// In the list of a loop pass that binds `x`: is `v` first bound in a block of a later statement?
+// Then it is declared ahead of that statement.  A block after it that binds `v` has a local of that
+// name, and gets one here too.
+fn beside(n: ir::Node, looped: boolean, v: integer, x: integer, f: ir::Function, st: Declared) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 || st.done {
+    return n;
+  }
+  inside = looped || n is NdLoop;
+  is_list = match n { NdBlock => true, NdLoop => true, _ => false };
+  from = -1;
+  if inside && is_list {
+    for c in kids {
+      if sets_var(c, x) {
+        from = c#index;
+        break;
+      }
+    }
+  }
+  if from < 0 {
+    return ir_pass_tree::with_children(n, [for c in kids { beside(c, inside, v, x, f, st) }]);
+  }
+  at = -1;
+  for c in kids {
+    if scope_fn::names_var(c, v) {
+      at = c#index;
+      break;
+    }
+  }
+  if at <= from || sets_var(kids[at]!, v) || !in_a_block(kids[at]!, v) {
+    return n;
+  }
+  if len([for o in kids if o#index > at && scope_fn::names_var(o, v) && !in_a_block(o, v) { 1 }]) > 0 {
+    return n;
+  }
+  out = [for i in 0..at { kids[i]! }];
+  out += [ir::NdSet { var: v, inner: ir::NdNull }];
+  out += [kids[at]!];
+  for i in at + 1..len(kids) {
+    later = kids[i]!;
+    if scope_fn::names_var(later, v) {
+      own = scope_fn::add_temp_var(f, "__fbeside_{scope_fn::count(f)}", scope_fn::tp(f, v));
+      later = rename(later, v, own);
+      st.apart += [own];
+    }
+    out += [later];
+  }
+  st.done = true;
+  ir_pass_tree::with_children(n, out)
+}
+
+fn rename(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  kids = [for c in scope_fn::children(n) { rename(c, from, to) }];
+  match n {
+    NdSet { var } if var == from => ir::NdSet { var: to, inner: kids[0]! },
+    NdVar { n: x } if x == from => ir::NdVar { n: to },
+    NdCallRef { var } if var == from => ir::NdCallRef { var: to, args: kids },
+    NdFnRefDnr { n: x } if x == from => ir::NdFnRefDnr { n: to },
+    _ => if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, kids) }
+  }
+}
+
+// Is `v` a name of a block in `n`, with no loop around that block: set first by the statement that
+// begins its use?
+fn in_a_block(n: ir::Node, v: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  if u is NdLoop {
+    return false;
+  }
+  if u is NdBlock {
+    for o in scope_fn::children(u) {
+      if scope_fn::names_var(o, v) {
+        return match scope_fn::unspan(o) {
+          NdSet { var, inner } if var == v => !scope_fn::names_var(inner, v),
+          _ => in_a_block(o, v)
+        };
+      }
+    }
+    return false;
+  }
+  held = false;
+  for c in scope_fn::children(u) {
+    if scope_fn::names_var(c, v) {
+      held = true;
+      if !in_a_block(c, v) {
+        return false;
+      }
+    }
+  }
+  held
+}
+
+// ---- What is refused ----------------------------------------------------------------------------
+
+// A chain a loop stands in: `keeper`, from outside the pass of `value`, takes on `line` a closure made
+// over `name`'s, which an inner loop makes over `value`'s.  `name` is -1 where the text writes one
+// call inside the other.
+pub struct Crossed { keeper: integer, name: integer, value: integer, line: integer }
+
+// `@C218` — a name of a chain that a block or an inner loop gives another closure after `keeper`,
+// from outside the loop, took one made over it: which of the two it names at the end of the pass is
+// a fact of the run.
+pub struct Rebound { keeper: integer, name: integer, line: integer }
+
+// The locals the closure `value` answers was made over through a call written inside it.
+fn made_over_inside(b: ir::Bundle, value: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match scope_fn::unspan(value) {
+    NdCall { def_nr, args } => for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
+      if p < len(args) {
+        out += made_over(b, args[p]!);
+        out += made_over_inside(b, args[p]!);
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+// The chains of `body` that no name shows whole at the end of the value they begin with.
+pub fn crossed(b: ir::Bundle, body: scope_kept_closure::Body, f: ir::Function) -> vector<Crossed> {
+  out: vector<Crossed> = [];
+  for s in body.sets {
+    plain = made_over(b, s.rhs);
+    all = [for x in plain { x }];
+    all += made_over_inside(b, s.rhs);
+    for x in all {
+      home = scope_kept_closure::first_bind(body, x, f);
+      if home < 0 || scope_fn::is_argument(f, x) {
+        continue;
+      }
+      pass = body.sets[home]!.loops;
+      if len(pass) == 0 || len(s.loops) <= len(pass) || !starts_with(s.loops, pass) {
+        continue;
+      }
+      found = if x#index >= len(plain) && outside(body, s.var, pass, f) {
+        Crossed { keeper: s.var, name: -1, value: x, line: s.line }
+      } else {
+        k = kept(b, body, s.var, pass, f);
+        Crossed { keeper: k.keeper, name: s.var, value: x, line: k.line }
+      };
+      if found.keeper >= 0 && len([for c in out if c.line == found.line && c.keeper == found.keeper { 1 }]) == 0 {
+        out += [found];
+      }
+    }
+  }
+  out
+}
+
+// The names of `body`, the walk of `code`, that such a bind leaves open.
+pub fn rebound(b: ir::Bundle, code: ir::Node, body: scope_kept_closure::Body, f: ir::Function) -> vector<Rebound> {
+  out: vector<Rebound> = [];
+  for s in body.sets {
+    for x in made_over(b, s.rhs) {
+      home = scope_kept_closure::first_bind(body, x, f);
+      if home < 0 || x == s.var || scope_fn::is_argument(f, x) || len([for r in out if r.name == s.var { 1 }]) > 0 {
+        continue;
+      }
+      pass = body.sets[home]!.loops;
+      k = if len(pass) == 0 { Kept { keeper: -1 } } else { kept(b, body, s.var, pass, f) };
+      if k.keeper < 0 {
+        continue;
+      }
+      taken = -1;
+      for t in body.sets {
+        if scope_fn::has(made_over(b, t.rhs), s.var) || scope_fn::has(made_over_inside(b, t.rhs), s.var) {
+          taken = t#index;
+          break;
+        }
+      }
+      nested: vector<boolean> = [];
+      binds_in_a_block(code, s.var, false, nested);
+      nth = 0;
+      for t in body.sets {
+        if t.var != s.var {
+          continue;
+        }
+        if taken >= 0 && t#index > taken && (nested[nth] ?? false) {
+          out += [Rebound { keeper: k.keeper, name: s.var, line: t.line }];
+          break;
+        }
+        nth += 1;
+      }
+    }
+  }
+  out
+}
+
+// For each bind of `v` in `n`, in the order of the text: does it stand in a block of a statement
+// behind one that binds `v`, in the same list?
+fn binds_in_a_block(n: ir::Node, v: integer, open: boolean, out: vector<boolean>) {
+  u = scope_fn::unspan(n);
+  if sets_var(u, v) {
+    out += [open];
+  }
+  is_list = match u { NdBlock => true, NdLoop => true, _ => false };
+  bound = false;
+  for c in scope_fn::children(u) {
+    here = is_list && sets_var(c, v);
+    binds_in_a_block(c, v, open || (bound && !here), out);
+    bound = bound || here;
+  }
+}
+
+fn starts_with(loops: vector<integer>, pass: vector<integer>) -> boolean {
+  if len(loops) < len(pass) {
+    return false;
+  }
+  for l in pass {
+    if loops[l#index]! != l {
+      return false;
+    }
+  }
+  true
+}
+
+// Is `t` from outside the loops `pass`?
+fn outside(body: scope_kept_closure::Body, t: integer, pass: vector<integer>, f: ir::Function) -> boolean {
+  if scope_fn::is_argument(f, t) {
+    return true;
+  }
+  first = scope_kept_closure::first_bind(body, t, f);
+  first >= 0 && !starts_with(body.sets[first]!.loops, pass)
+}
+
+struct Kept { keeper: integer, line: integer }
+
+// The name from outside the loops `pass` that takes a closure made over the one in `v`, directly or
+// by another of them, and the line; -1 for none.
+fn kept(b: ir::Bundle, body: scope_kept_closure::Body, v: integer, pass: vector<integer>, f: ir::Function) -> Kept {
+  chain = [v];
+  next = 0;
+  #ends "a name joins the chain once, and `next` steps through it"
+  while next < len(chain) {
+    from = chain[next]!;
+    next += 1;
+    for s in body.sets {
+      copy = from != v && match scope_fn::unspan(s.rhs) { NdVar { n: y } => y == from, _ => false };
+      if !starts_with(s.loops, pass) || !(copy || scope_fn::has(made_over(b, s.rhs), from) || scope_fn::has(made_over_inside(b, s.rhs), from)) {
+        continue;
+      }
+      if outside(body, s.var, pass, f) {
+        return Kept { keeper: s.var, line: s.line };
+      }
+      scope_scan::set_add(chain, s.var);
+    }
+  }
+  Kept { keeper: -1 }
+}

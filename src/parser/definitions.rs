@@ -2458,12 +2458,14 @@ impl Parser {
             // refusal too, and that message names the limitation better than this
             // one would. This covers what is left: a constant whose VALUE is a
             // scalar but whose initialiser needs a temporary to compute it.
-            if !self.first_pass
-                && !matches!(
-                    tp.base(),
-                    Type::Text(_) | Type::Vector(_, _) | Type::Reference(_, _)
-                )
-            {
+            // A variant with fields (`A { n: 3 }`) is a Reference too, and no struct: nothing
+            // above answers for it, and pasted it read `null` at every use.
+            let answered_above = match tp.base() {
+                Type::Text(_) | Type::Vector(_, _) => true,
+                Type::Reference(d, _) => self.data.def(*d).def_type() == DefType::Struct,
+                _ => false,
+            };
+            if !self.first_pass && !answered_above {
                 let mut carries_a_slot = false;
                 let mut probe = val.clone();
                 let accounted = visit_constant_vars(&mut probe, &mut |_| carries_a_slot = true);
@@ -2508,7 +2510,10 @@ impl Parser {
                     });
                 }
             }
-            self.untyped_constant = self.sweeping_headers() && tp.has_unknown();
+            // A declared type says nothing of the value: `const K: fn(integer) -> integer = f;`
+            // above `fn f` has its type and no value yet.
+            self.untyped_constant = self.sweeping_headers()
+                && (tp.has_unknown() || Self::constant_carries_no_slot(&mut val));
             if self.first_pass && !self.sweeping_bodies() {
                 // detect a name collision before calling `add_def`,
                 // which would otherwise panic with `Dual definition of <name>`.
@@ -5334,7 +5339,7 @@ impl Parser {
                     // one is read where no local can live: `{ q = 4; q }` lost `q`.
                     let stopped = self.lexer.diagnostics().mark() != said;
                     if mint && !matches!(typedef.base(), Type::RefVar(_)) {
-                        self.lexer.rewind_diagnostics(said);
+                        self.lexer.rewind_diagnostics_to_reread(said);
                         self.note_default_lambdas(&dpos, named_before);
                     }
                     // `@FR-F-Order` — the body sweep reads a signature the header sweep declared:
@@ -5378,6 +5383,7 @@ impl Parser {
                             });
                         self.lexer.revert(value_start);
                         t = self.default_value_fn(&dflt_fn, &params, &typedef, call_args);
+                        self.lexer.drop_repeated_diagnostics(said);
                     }
                     t
                 } else {
@@ -10018,10 +10024,11 @@ impl Parser {
             self.minted_default_nr(&dflt_fn, params) != u32::MAX
         };
         if mint {
-            self.lexer.rewind_diagnostics(said);
+            self.lexer.rewind_diagnostics_to_reread(said);
             self.note_default_lambdas(&start, named_before);
             self.lexer.revert(value_start);
             *value = self.hoist_stored_default(&dflt_fn, record, record_nr, takes_record, a_type);
+            self.lexer.drop_repeated_diagnostics(said);
             self.record_default_sources(d_nr, a_name);
         } else {
             // A tuple's member read off the record is read where the field is filled, and the

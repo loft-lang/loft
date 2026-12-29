@@ -44,6 +44,14 @@ pub fn written_name(f: ir::Function, v: integer) -> text {
   spelled(name(f, v))
 }
 
+// `Function::holds_record_of`: the own name of the `&` link whose record local `v` holds
+// (`el_group::hold`), empty for any other.
+pub fn holds_record_of(f: ir::Function, v: integer) -> text {
+  nm = fn_label(f, v);
+  cut = nm.rfind("_") ?? 0;
+  if !nm.starts_with("_held_") || cut <= 6 { "" } else { nm[6..cut] }
+}
+
 pub fn spelled(nm: text) -> text {
   h = nm.rfind("#");
   if h == null || h! == 0 {
@@ -67,6 +75,10 @@ pub fn spelled(nm: text) -> text {
 // `Function::shown_name`: the written name, and for the result of a `par` loop the name its
 // clause gives it.  For a message only.
 pub fn shown_name(f: ir::Function, v: integer) -> text {
+  link = holds_record_of(f, v);
+  if link != "" {
+    return spelled(link);
+  }
   nm = written_name(f, v);
   // (The row counts as named by the program, so its label is empty.)
   if f.variables[v]?.user_named ?? false { par_row_name(nm) } else { nm }
@@ -481,7 +493,7 @@ pub fn native_writes(b: ir::Bundle, c: integer, i: integer) -> boolean {
     return false;
   }
   d = b.data.definitions[c]!;
-  if d.name.starts_with("Op") || (len(d.code) > 0 && !(d.code[0]! is NdNull)) {
+  if d.name.starts_with("Op") || !binds::native_callee(b, c) {
     return false;
   }
   at = d.attributes[i] ?? return false;
@@ -741,6 +753,16 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
 pub fn def_nr(b: ir::Bundle, nm: text) -> integer {
   for d in b.data.definitions {
     if d.name == nm && !d.made {
+      return d#index;
+    }
+  }
+  -1
+}
+
+// `Data::made_nr`: the definition the compiler made under the name `nm`, -1 for none.
+pub fn made_nr(b: ir::Bundle, nm: text) -> integer {
+  for d in b.data.definitions {
+    if d.name == nm && d.made {
       return d#index;
     }
   }

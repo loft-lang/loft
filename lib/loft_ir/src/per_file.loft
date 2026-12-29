@@ -225,10 +225,92 @@ pub struct PlacedState {
   // The functions a body other files' units copy names (`Data::copied_callees`): private or not,
   // another unit calls them.
   pub copied_callees: vector<integer>,
+  // The `walk_effects` line of each function here, by definition number, "" for none: found as
+  // the parse ends (`el_walk_effects::header_texts`), written with the header.
+  pub walk_effects: vector<text>,
+  // The `compound` line of each function here, likewise (`el_headers::note_copied_callees`).
+  pub compound: vector<text>,
+  // Each closure record's attribute that shares a captured vector (`El::shared_vecs`), written with
+  // the header of the record's file.
+  pub shared: vector<SharedAttr>,
+  // The types files name from their importers (`El::importer_types`), for the header's `@reaches`.
+  pub importer_types: vector<ImporterUse>,
+  // By definition number: does an importer of its file receive it (`Data::passes_on`)?  A definition
+  // made after the parse has no entry.
+  pub passed_on: vector<boolean>,
+  // By definition number, for the header's `@mentions` and `@declared`: where the item of a
+  // function the walk ranked starts and the names its body mentions (`<line> <column> <names>`, ""
+  // for none), and how many parameters it had before its body was read, -1 where that is not known.
+  // A placed function has the second from its own header.
+  pub marks: vector<text>,
+  pub declared: vector<integer>,
+  // How long the front end was at work on each file, in microseconds, where a build's times are asked
+  // for (`work_on`); no header and no sidecar holds it.
+  pub file_costs: vector<FileCost>,
+  cost_file: text,
+  cost_since: integer,
   pub late_text: vector<LateText>,
   // No stage file holds these: a header the middle tool writes has a template's body with the
   // buffers in its calls, which answers the same and numbers an instance's variables otherwise.
   pub templates_before: vector<TemplateBody>,
+}
+
+pub struct FileCost {
+  pub file: text,
+  pub us: integer
+}
+
+// The front end turns to `file` ("" for none), and the time since the last turn is the one before it.
+// Answers that one, which a file read in the middle of it hands back at its end.
+pub fn work_on(st: PlacedState, file: text) -> text {
+  asked = env_variable("LOFT_BUILD_TIMES") ?? "";
+  if asked == "" || asked == "0" {
+    return "";
+  }
+  t = ticks() as integer;
+  was = st.cost_file;
+  if was != "" {
+    known = false;
+    for c in st.file_costs {
+      if c.file == was {
+        c.us += t - st.cost_since;
+        known = true;
+        break;
+      }
+    }
+    if !known {
+      st.file_costs += [FileCost { file: was, us: t - st.cost_since }];
+    }
+  }
+  st.cost_file = file;
+  st.cost_since = t;
+  was
+}
+
+// How many parameters function `d` had before its body was read, null where that is not known.
+pub fn declared_count(st: PlacedState, d: integer) -> integer? {
+  n = st.declared[d] ?? -1;
+  if n < 0 { null } else { n }
+}
+
+pub fn set_declared(st: PlacedState, d: integer, n: integer) {
+  #decreases d + 1 - len(st.declared)
+  while len(st.declared) <= d {
+    st.declared += [-1];
+  }
+  st.declared[d] = n;
+}
+
+// File `source` names type `def` of a file that uses it.
+pub struct ImporterUse {
+  pub source: integer,
+  pub def: integer
+}
+
+pub struct SharedAttr {
+  pub rec: integer,
+  pub name: text,
+  pub tp: ir::TypeT
 }
 
 // `LateText::encode`: `<round> <place> <borrowed parameter>…`, "" for a function that has none.
@@ -312,6 +394,16 @@ pub fn empty_placed_state() -> PlacedState {
     link_homes: [],
     ref_targets: [],
     copied_callees: [],
+    walk_effects: [],
+    compound: [],
+    shared: [],
+    importer_types: [],
+    passed_on: [],
+    marks: [],
+    declared: [],
+    file_costs: [],
+    cost_file: "",
+    cost_since: 0,
     late_text: [],
     templates_before: [],
   }
@@ -519,10 +611,36 @@ pub fn is_made_for_calls(def: ir::Definition) -> boolean {
   is_instance(def) || def.synthetic == "lambda_instance" || (def.name.starts_with("n_") && def.name.find("@st") != null)
 }
 
-// A function's copy for one call shape (`n_two@st1`, `rewrite@cp4`): its origin's header does not
-// hold it, and a program that calls that shape makes its own.
+// A function's copy a pass made (`n_two@st1`, `rewrite@cp4`, `n_keep@mv1`): its origin's header
+// does not hold it, and a program that needs it makes its own.  An instance's `@` names its
+// template's library.
 pub fn is_call_twin(def: ir::Definition) -> boolean {
-  def.def_type == 1 && (def.name.find("@st") != null || def.name.find("@cp") != null)
+  def.def_type == 1 && !is_instance(def) && def.name.find("@") != null
+}
+
+// `Twins::origin_of`: the function the file declares that `d` is a copy of, or `d` itself.
+pub fn origin_of(b: ir::Bundle, d: integer) -> integer {
+  def = b.data.definitions[d] ?? return d;
+  if !is_call_twin(def) {
+    return d;
+  }
+  at = def.name.find("@")!;
+  name = def.name[..at];
+  for o in b.data.definitions {
+    if o.name == name && o.source == def.source {
+      return o#index;
+    }
+  }
+  d
+}
+
+// Is `d` the cascade of a vector: made where the program holds one, and declared by no file?
+pub fn is_vector_cascade(b: ir::Bundle, d: integer) -> boolean {
+  if !is_synthesized_cascade(b, d) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  len(def.attributes) > 0 && unwrapped(def.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyVector
 }
 
 // `Data::is_synthesized_cascade`: a drop or copy cascade the compiler wrote.

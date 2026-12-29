@@ -655,7 +655,9 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         }
         r0 = re_resolve_stub(e, def_nr, h, bound);
         if r0 >= 0 {
-          return ir::NdCall { def_nr: r0, args: sa[..len(el::def(e, r0).attributes)] };
+          // (An interface's default is a template of its own: its instance takes the buffer the call
+          // hands already, so nothing is cut.)
+          return ir::NdCall { def_nr: r0, args: if el::def(e, r0).def_type == el::DT_GENERIC { sa } else { sa[..len(el::def(e, r0).attributes)] } };
         }
         if el::def(e, def_nr).operator_form && key_rest(el::def(e, def_nr).name) == "#to_text" && visible_count(el::def(e, def_nr)) == 1 && len(sa) == 2 {
           return ir::NdCall { def_nr: def_nr, args: sa + [ir::NdInt { n: -2147483641 }, ir::NdInt { n: h }] };
@@ -791,7 +793,9 @@ pub fn retarget_trim(n: ir::Node, from: integer, to: integer, max_args: integer,
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_trim(inner, from, to, max_args, dropped) },
     NdCall { def_nr, args } => {
       ra = retarget_all_trim(args, from, to, max_args, dropped);
-      if def_nr == from && max_args >= 0 && len(ra) > max_args {
+      // (A plain buffer variable is retired; a text's `default ref` block stays, which the
+      // instance takes once its body is filled.)
+      if def_nr == from && max_args >= 0 && len(ra) > max_args && len([for xa in ra[max_args..len(ra)] if !(el_ir::unspan(xa) is NdVar) { 1 }]) == 0 {
         for da in ra[max_args..len(ra)] {
           match el_ir::unspan(da) {
             NdVar { n: bv } => if !dropped.contains(bv) { dropped += [bv]; },
