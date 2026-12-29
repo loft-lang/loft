@@ -3363,6 +3363,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (A record literal written through the link is built into it — `parse_object` with the link
     // as `dest` — so on the first pass a field literal's element temp borrows the link: `["s"]`.)
     x = if e.first_pass && !is_senum && el_ex_into::literal_of(e, rhs!, link_rd) { el_ex_assign_link::link_literal_first_pass(e, vars, v, link_rd, rhs!) } else { expression(e, vars, rhs!) };
+    // `@FR-L-Null-Which`: a tagged slot (`h.f`, `f: T?`) is read through its tag, as at a bind.
+    if op == "=" && is_nullable_wrapper(e, x.tp) && el_ex_into::nullable_payload(e, el_types::struct_enum_def(el_types::base(x.tp))) == link_rd {
+      slot_deps = el_types::deps(x.tp);
+      through = el_ex_slot::read_through_tag(e, vars, x);
+      if through == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      x = ex(through!.code, el_types::with_deps(through!.tp, slot_deps));
+    }
     if el_types::base(x.tp) is TyTuple && starts_with(el::def(e, link_rd).name, "__tuple<") {
       return el_ex_tuple::write_tuple_link(e, vars, v, link_rd, x, rhs!);
     }
