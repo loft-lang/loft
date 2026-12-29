@@ -174,21 +174,24 @@ pub fn base_name(f: text) -> text {
 // Resolve a `--lib` or `--project` directory from `@ARGS` / CLI against the invocation directory,
 // falling back to the language-suite root when `f` lies inside `<suite>/rules/...` (`elab_gate.py`).
 fn resolve_dir_for(f: text, raw: text) -> text {
-  if raw == "" || raw.starts_with("/") || exists(raw) {
+  if raw == "" || raw.starts_with("/") {
     return raw;
+  }
+  if exists(raw) {
+    return el::absolute(raw);
   }
   rules_at = f.find("/rules/") ?? -1;
   if rules_at > 0 {
     suite_cand = "{f[0..rules_at]}/{raw}";
     if exists(suite_cand) {
-      return suite_cand;
+      return el::absolute(suite_cand);
     }
   }
   fdir = parent_dir(f);
   if fdir != "" {
     rel_cand = "{fdir}/{raw}";
     if exists(rel_cand) {
-      return rel_cand;
+      return el::absolute(rel_cand);
     }
   }
   raw

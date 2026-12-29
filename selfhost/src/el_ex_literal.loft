@@ -982,6 +982,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     },
     _ => -1
   };
+  open_key = e.context * 16777216 + n;
+  was_unknown_decl = el_types::is_unknown(elem_decl);
+  had_unknown_p1 = false;
+  settled = false;
   for it in items {
     if e.p.nodes[it] is SRepeat {
       el::refuse(e, "a repeated vector item");
@@ -989,7 +993,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     if lwd >= 0 {
       if e.first_pass && !(e.p.nodes[it] is SNull) {
-        _ = el_ex_into::out_of_line_set(e, vars, ir::NdNull, 65535, lwd, it);
+        if struct_literal_def(e, it) == lwd {
+          match e.p.nodes[it] {
+            SStructLit { fields: lwfs0 } => {
+              name_fields(e, lwd, lwfs0);
+              first_pass_fields(e, vars, lwd, lwfs0, holder: elm);
+            },
+            _ => {}
+          }
+        } else {
+          _ = el_ex_into::out_of_line_set(e, vars, ir::NdNull, 65535, lwd, it);
+        }
       }
       xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
       rec_at += [-1];
@@ -1011,9 +1025,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
       tx = el_ex_assign::expression(e, vars, it);
-      if tx.tp is TyNull {
+      if e.first_pass && el_types::is_unknown(tx.tp) {
+        had_unknown_p1 = true;
         xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
-      } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
+      } else if tx.tp is TyNull {
+        xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
+      } else if el_types::struct_enum_def(el_types::base(el_types::peel_link(tx.tp))) == tsyn {
+        xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { el::cl(e, "OpCopyRecord", [tx.code, ir::NdVar { n: elm }, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }]) }, elem_decl)];
+      } else if struct_ref(e, el_types::base(el_types::peel_link(tx.tp))) == pay {
         xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, tx.code, fresh: true) } }, elem_decl)];
       } else {
         if !el_types::is_unknown(tx.tp) {
@@ -1060,7 +1079,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // library has not (`vector<i16>` beside the library's `vector<integer>`), and a vector
       // element's: the middle literal of a three-deep one.)
       ninner = match el_types::base(xs[-1]!.tp) { TyVector { inner: ni } => ni, _ => ir::TyVoid };
-      if e.first_pass && el_ex_place::vec_lit_len(e, it) > 0 && el_types::elem_name(e, ninner) != "" && (ninner is TyVector || struct_ref(e, ninner) >= 0 || match ninner { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || el_types::uint4(nsp), _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ninner), ninner) {
+      if e.first_pass && el_ex_place::vec_lit_len(e, it) > 0 && ninner is TyTuple {
+        ntok_t = match e.p.nodes[it] { SVecLit { at: nat_t } => nat_t, _ => 0 };
+        nte = match ninner { TyTuple { elems: nte0 } => nte0, _ => [] };
+        if len(nte) > 0 {
+          _ = el_types::tuple_def(e, [for ntm in nte { el_types::without_deps(ntm) }], el::pos_at(e, closing_bracket(e, ntok_t)));
+        }
+      }
+      if e.first_pass && el_ex_place::vec_lit_len(e, it) > 0 && el_types::elem_name(e, ninner) != "" && (ninner is TyVector || struct_ref(e, ninner) >= 0 || ninner is TyEnum || ninner is TyTuple || match ninner { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || el_types::uint4(nsp), _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ninner), ninner) {
         ntok = match e.p.nodes[it] { SVecLit { at: nat } => nat, _ => 0 };
         // (A declared outer vector's own definitions stand first: Rust registers them where the
         // declaration is read, before the literal's items.)
@@ -1124,6 +1150,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       vars.lambda_node = keep_ln;
       vars.lambda_hint = keep_lh.tp;
     }
+    if e.first_pass && len(xs) > 0 && el_types::is_unknown(xs[-1]!.tp) {
+      had_unknown_p1 = true;
+    }
     // `@FR-L-Null-Tag`: nothing declares the element and the first item is an `S?` — the
     // element is the tagged slot from here on, this item written into it as the later ones are.
     if len(xs) == 1 && tsyn < 0 && el_types::is_unknown(elem_decl) {
@@ -1135,20 +1164,34 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         xs[0] = ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, xs[0]!.code, fresh: true) } }, elem_decl);
       }
     }
+    if len(xs) > 1 && tsyn < 0 && lwd < 0 && !append && !had_unknown_p1 && (el_types::is_unknown(elem_decl) || (!e.first_pass && e.open_lists.contains(open_key))) {
+      slot_mid = el_types::inferred_element(e, absent_element(e, xs));
+      if is_nullable_wrapper(e, slot_mid) {
+        if !absent_items(e, vars, slot_mid, elm, items[..len(xs)], xs) {
+          return refused_build();
+        }
+        tsyn = el_types::struct_enum_def(slot_mid);
+        recs = [];
+        rec_at = [for _ in xs { -1 }];
+        if v >= 0 && !el_types::is_unknown(elem_decl) {
+          el_vars::set_var_type(vars, v, ir::TyVector { inner: slot_mid, dep: el_types::deps(el_vars::tp(vars, v)) });
+        }
+        elem_decl = slot_mid;
+        settled = true;
+      }
+    }
   }
   // `@FR-N-List`: nothing declares the element and one of the items may be absent — the element is
   // the type the items have together, made optional, and each item goes in as it does in a list
   // declared so.  A first pass that did not know an item's type leaves the list open: the type the
   // local took from that pass was not written by anybody.
-  open_key = e.context * 16777216 + n;
   if e.first_pass {
     // (A literal read again with its element declared is open no more.)
     e.open_lists = [for ok in e.open_lists if ok != open_key { ok }];
-    if !append && el_types::is_unknown(elem_decl) && len([for x in xs if el_types::is_unknown(x.tp) { 1 }]) > 0 {
+    if !append && was_unknown_decl && (had_unknown_p1 || len([for x in xs if el_types::is_unknown(x.tp) { 1 }]) > 0) {
       e.open_lists += [open_key];
     }
   }
-  settled = false;
   if tsyn < 0 && lwd < 0 && !append && (el_types::is_unknown(elem_decl) || (!e.first_pass && e.open_lists.contains(open_key))) {
     slot_n = el_types::inferred_element(e, absent_element(e, xs));
     if !(slot_n is TyVoid) {
@@ -2321,9 +2364,20 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         lw_last = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [w]), ir::NdInt { n: 1 }]);
         lw_slot = el::cl(e, "OpGetVector", [w, ir::NdInt { n: 4 }, lw_last]);
         lw_field = el::cl(e, "OpGetField", [lw_slot, ir::NdInt { n: 0 }, ir::NdInt { n: lkt }]);
-        lw_set = el_ex_into::out_of_line_set(e, vars, lw_field, lkt, lwd, it);
-        if lw_set != null {
-          ls += [lw_set!];
+        if struct_literal_def(e, it) == lwd {
+          el_vars::set_var_type(vars, elm, ir::TyReference { n: lwd, dep: [v] });
+          lw_fs = match e.p.nodes[it] { SStructLit { fields: lwfs } => lwfs, _ => [] };
+          name_fields(e, lwd, lw_fs);
+          lw_fl = el_ex_into::fields_at(e, vars, elm, ir::NdVar { n: elm }, lwd, lw_fs);
+          if lw_fl == null {
+            return refused_build();
+          }
+          ls += [el_ir::v_set(elm, el::cl(e, "OpChildRecInPlace", [lw_field, ir::NdInt { n: lkt }]))] + lw_fl!;
+        } else {
+          lw_set = el_ex_into::out_of_line_set(e, vars, lw_field, lkt, lwd, it);
+          if lw_set != null {
+            ls += [lw_set!];
+          }
         }
       }
     }

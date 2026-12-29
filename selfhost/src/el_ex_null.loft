@@ -1879,7 +1879,7 @@ pub fn discharged_at_record_jump(e: el::El, vars: el_vars::Vars, x: Ex, jump: ir
           if e.first_pass {
             return ex(ir::NdNull, el_types::base(x.tp));
           }
-          read = el_ex_binary::nullable_getter(e, el_ir::unspan(place));
+          read = el_ir::unspan(place);
           check = el_ex_operator::record_tuple_not_null(e, vars, held, td);
           if check == null {
             return null;
@@ -1909,7 +1909,7 @@ fn discharged_at_record(e: el::El, vars: el_vars::Vars, x: Ex, shown: text, at: 
           if td < 0 || len(el_types::deps(ct)) == 0 {
             return null;
           }
-          read = el_ex_binary::nullable_getter(e, el_ir::unspan(place));
+          read = el_ir::unspan(place);
           held = el_vars::create_unique(vars, "ncr", ct);
           el_vars::set_var_type(vars, held, ct);
           check = el_ex_operator::record_tuple_not_null(e, vars, held, td);
@@ -2040,7 +2040,30 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems
     return null;
   }
   ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true);
-  if ub == null { null } else { ex(el_ir::respan(code, ub!.code), ub!.tp) }
+  if ub == null {
+    return null;
+  }
+  utp = ub!.tp;
+  match ub!.code {
+    NdBlock { block: ubb } => if len(ubb) > 0 && ubb[0].name == "tuple_unbox" && len(ubb[0].operators) > 0 {
+      match ubb[0].operators[0]! {
+        NdSet { var: utmp } => {
+          cdeps = el_types::deps(el_vars::tp(vars, utmp));
+          if len(cdeps) > 0 {
+            match utp {
+              TyTuple { elems: ues } => {
+                utp = ir::TyTuple { elems: [for um in ues { if el_types::deps(um) == [utmp] { el_types::with_deps(um, cdeps) } else { um } }] };
+              },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  ex(el_ir::respan(code, ub!.code), utp)
 }
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.
