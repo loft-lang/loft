@@ -823,6 +823,10 @@ pub fn c_call_native(self: state::State, idx: integer) {
   bits = if answer == "t" { 66 } else if ret == "v" { 0 } else if ret == "f64" { 65 } else if ret == "f32" { 33 } else { ret[1..ret.size()] as integer ?? 64 };
   self.lio[0] = 0;
   v = crt::c_call(self.stk, self.stack_pos, sym, args, bits, ret.starts_with("s"), idx, self.lio);
+  if (self.lio[0] ?? -1) == -2 {
+    at = self.place();
+    crt::crash_end("  in C:     `{sym}`, or what it called\n  at:       {at.path}:{at.line}\n{self.call_chain()}");
+  }
   if (self.lio[0] ?? -1) < 0 {
     self.stop("`#c` symbol '{sym}' not found — it is not in this process and no loaded library exports it. If it comes from an `[c] optional-libs` library, that library is not installed: ask `c_library_available(\"<soname>\")` before calling. Otherwise declare the library it comes from, or check the spelling");
     return;

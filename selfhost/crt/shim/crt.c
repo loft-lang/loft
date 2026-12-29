@@ -1788,6 +1788,122 @@ static void *loft_crt_c_sym(loft_cx *cx, const char *sym) {
     }
     return p;
 }
+/* A program that ends by a signal says where it was (`loft_crt_crash_arm`), on the error stream and in a file
+ * of its own.  What the handler itself may do is little, so out of a function of a C library it goes back to
+ * the call that entered it: that one tells the rest in loft and ends the program (`loft_crt_crash_end`).
+ * Windows has no such signals and gets no report. */
+#if defined(LOFT_POSIX) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#include <pthread.h>
+#include <setjmp.h>
+#define LOFT_CRT_CRASHES 1
+static sigjmp_buf loft_crt_crash_back;
+static volatile sig_atomic_t loft_crt_crash_in, loft_crt_crash_sig;
+static pthread_t loft_crt_crash_thread;
+static char loft_crt_crash_file[4096];
+static int loft_crt_crash_fd = -1, loft_crt_crash_armed;
+
+static void loft_crt_crash_say(const char *t, size_t n) {
+    ssize_t told = write(2, t, n);
+    if (loft_crt_crash_fd >= 0) told = write(loft_crt_crash_fd, t, n);
+    (void) told;
+}
+static void loft_crt_crash_die(int sig) {
+    static const char end[] = "===\n", at[] = "  report also written to: ";
+    sigset_t one;
+    (void) sig;
+    loft_crt_crash_say(end, sizeof end - 1);
+    if (loft_crt_crash_fd >= 0) {
+        close(loft_crt_crash_fd);
+        loft_crt_crash_fd = -1;
+        loft_crt_crash_say(at, sizeof at - 1);
+        loft_crt_crash_say(loft_crt_crash_file, strlen(loft_crt_crash_file));
+        loft_crt_crash_say("\n", 1);
+    }
+    signal(loft_crt_crash_sig, SIG_DFL);
+    sigemptyset(&one);
+    sigaddset(&one, loft_crt_crash_sig);
+    pthread_sigmask(SIG_UNBLOCK, &one, 0);
+    raise(loft_crt_crash_sig);
+    _exit(128 + loft_crt_crash_sig);
+}
+static void loft_crt_crash_told(int sig) {
+    static const char head[] = "\n=== loft crash (loft) ", caught[] = " caught ===\n";
+    static const char bus[] = "  A program ends this way when it reads a part of a file mapped with `file_map` that the file no "
+                              "longer holds: the file was shortened while the vector lived.\n";
+    static const char own[] = "  at:       in loft itself, not in a function of a C library\n";
+    const char *name = sig == SIGSEGV ? "SIGSEGV" : sig == SIGBUS ? "SIGBUS" : "SIGABRT";
+    loft_crt_crash_sig = sig;
+    if (loft_crt_crash_file[0]) {
+        loft_crt_crash_fd = open(loft_crt_crash_file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    }
+    loft_crt_crash_say(head, sizeof head - 1);
+    loft_crt_crash_say(name, strlen(name));
+    loft_crt_crash_say(caught, sizeof caught - 1);
+    if (sig == SIGBUS) loft_crt_crash_say(bus, sizeof bus - 1);
+    if (loft_crt_crash_in && pthread_equal(pthread_self(), loft_crt_crash_thread)) {
+        loft_crt_crash_in = 0;
+        /* (The heap may be what broke: what cannot be told in five seconds is not.) */
+        signal(SIGALRM, loft_crt_crash_die);
+        alarm(5);
+        siglongjmp(loft_crt_crash_back, 1);
+    }
+    loft_crt_crash_say(own, sizeof own - 1);
+    loft_crt_crash_die(sig);
+}
+#endif
+
+/* Report the signal that ends this program, in the file `path` too unless that is empty. */
+void loft_crt_crash_arm(const char *path, int64_t len) {
+#if defined(LOFT_CRT_CRASHES)
+    static const int sigs[3] = { SIGSEGV, SIGABRT, SIGBUS };
+    static char other_stack[65536];
+    size_t at = 0;
+    if (loft_crt_crash_armed) return;
+    loft_crt_crash_armed = 1;
+    loft_crt_crash_thread = pthread_self();
+    /* (Whole: the program runs in the directory of its source.) */
+    if (len > 0 && path[0] != '/' && getcwd(loft_crt_crash_file, sizeof loft_crt_crash_file - 1)) {
+        at = strlen(loft_crt_crash_file);
+        loft_crt_crash_file[at++] = '/';
+    }
+    if (len > 0 && at + (size_t) len < sizeof loft_crt_crash_file) {
+        memcpy(loft_crt_crash_file + at, path, (size_t) len);
+        at += (size_t) len;
+    } else {
+        at = 0;
+    }
+    loft_crt_crash_file[at] = 0;
+    stack_t st;
+    memset(&st, 0, sizeof st);
+    st.ss_sp = other_stack;
+    st.ss_size = sizeof other_stack;
+    sigaltstack(&st, 0);
+    for (int i = 0; i < 3; i++) {
+        struct sigaction act;
+        memset(&act, 0, sizeof act);
+        act.sa_handler = loft_crt_crash_told;
+        act.sa_flags = (int) SA_RESETHAND | SA_ONSTACK;
+        sigemptyset(&act.sa_mask);
+        sigaction(sigs[i], &act, 0);
+    }
+#else
+    (void) path;
+    (void) len;
+#endif
+}
+
+/* The rest of the report: `t`, and the end of the program by the signal it got. */
+void loft_crt_crash_end(const char *t, int64_t len) {
+#if defined(LOFT_CRT_CRASHES)
+    if (!loft_crt_crash_sig) return;
+    loft_crt_crash_say(t, (size_t) len);
+    loft_crt_crash_die(loft_crt_crash_sig);
+#else
+    (void) t;
+    (void) len;
+#endif
+}
+
 int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symlen, const char *args,
                         int64_t nargs, int64_t ret_bits, int64_t ret_signed, int64_t idx, int64_t *ok,
                         int64_t okn) {
@@ -1849,6 +1965,15 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         at += 8;
     }
     int64_t r = 0;
+#if defined(LOFT_CRT_CRASHES)
+    if (loft_crt_crash_armed) {
+        if (sigsetjmp(loft_crt_crash_back, 0)) {
+            ok[0] = -2;
+            return 0;
+        }
+        loft_crt_crash_in = 1;
+    }
+#endif
     if (ret_bits == 65) {
         double dr = LOFT_CRT_CALL(double, f, c_nargs);
         memcpy(&r, &dr, 8);
@@ -1860,6 +1985,9 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
     } else {
         r = LOFT_CRT_CALL(int64_t, f, c_nargs);
     }
+#if defined(LOFT_CRT_CRASHES)
+    loft_crt_crash_in = 0;
+#endif
     /* Before the arguments' copies go: the answer may point into one. */
     if (ret_bits == 66) {
         loft_ref to;
@@ -5704,6 +5832,61 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
     if (!WIFSIGNALED(status)) return WEXITSTATUS(status);
     /* (The one signal here whose number is not the same everywhere is told as Linux's.) */
     return 256 + (WTERMSIG(status) == SIGBUS ? 7 : WTERMSIG(status));
+#endif
+}
+
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#endif
+
+/* What this program and those it starts write to the error stream goes to the file `path` until
+ * `loft_crt_errors_back`.  0 where it cannot. */
+static int loft_crt_errors_kept = -1;
+int64_t loft_crt_errors_to(const char *path, int64_t len) {
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+    (void) path;
+    (void) len;
+    return 0;
+#else
+    char at[4096];
+    if (loft_crt_errors_kept >= 0 || len <= 0 || len >= (int64_t) sizeof at) return 0;
+    memcpy(at, path, (size_t) len);
+    at[len] = 0;
+    fflush(stderr);
+#if defined(_WIN32)
+    int to = _open(at, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
+    if (to < 0) return 0;
+    loft_crt_errors_kept = _dup(2);
+    if (loft_crt_errors_kept < 0 || _dup2(to, 2) != 0) {
+#else
+    int to = open(at, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (to < 0) return 0;
+    loft_crt_errors_kept = fcntl(2, F_DUPFD_CLOEXEC, 3);
+    if (loft_crt_errors_kept < 0 || dup2(to, 2) < 0) {
+#endif
+        close(to);
+        if (loft_crt_errors_kept >= 0) close(loft_crt_errors_kept);
+        loft_crt_errors_kept = -1;
+        return 0;
+    }
+    close(to);
+    return 1;
+#endif
+}
+
+void loft_crt_errors_back(void) {
+#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    if (loft_crt_errors_kept < 0) return;
+    fflush(stderr);
+#if defined(_WIN32)
+    _dup2(loft_crt_errors_kept, 2);
+#else
+    dup2(loft_crt_errors_kept, 2);
+#endif
+    close(loft_crt_errors_kept);
+    loft_crt_errors_kept = -1;
 #endif
 }
 

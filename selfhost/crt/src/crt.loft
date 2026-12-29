@@ -3185,6 +3185,27 @@ pub fn foreground(words: vector<text>, ms: integer = 0) -> integer {
   c_foreground(all, all.size(), ms)
 }
 
+fn c_crash_arm(path: text, plen: integer);
+#c "loft_crt_crash_arm" "void(const char*, int64_t)"
+fn c_crash_end(said: text, slen: integer);
+#c "loft_crt_crash_end" "void(const char*, int64_t)"
+
+// Report the signal that ends this program from now on, in the file `path` too unless that is "".
+pub fn crash_arm(path: text) { c_crash_arm(path, path.size()); }
+
+// End a program that got such a signal in a C function (`c_call` left -2), with `said` in its report.
+pub fn crash_end(said: text) { c_crash_end(said, said.size()); }
+
+fn c_errors_to(path: text, plen: integer) -> integer;
+#c "loft_crt_errors_to" "int64_t(const char*, int64_t)"
+
+// What this program and those it starts write to the error stream goes to the file `path` until
+// `errors_back`; false where it cannot.
+pub fn errors_to(path: text) -> boolean { c_errors_to(path, path.size()) != 0 }
+
+pub fn errors_back();
+#c "loft_crt_errors_back" "void(void)"
+
 fn c_error_is_terminal() -> integer;
 #c "loft_crt_error_is_terminal" "int64_t(void)"
 

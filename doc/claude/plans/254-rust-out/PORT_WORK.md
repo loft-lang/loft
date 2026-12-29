@@ -298,6 +298,7 @@ Done, each with a test that is red on its fault:
 | 11 | The lifetime report knows a re-mint through a key | `selfhost/tests/lifetime_report_test.loft` |
 | 5 | A diagnostic says what to write instead, at the place it stands, and `loft fix` applies those edits alone; it guessed its own from the message.  On every program of the comparison: 74 fixes the same, none the Rust's alone, 2 the port's alone.  Codes the port does not raise bring none (`view-copied`, `walk-or-write` and 20 more) | `selfhost/tests/diagnostics_text_test.loft`; `probes/diag_compare.py --fixes` |
 | 6 | A fault that ends an interpreted program is shown with its source line and the calls that led there; a call too many names the function it was for, and what to write instead (`lil_fault`) | `tests/error_messages/cases/` 17–28: the 11 that compile give the Rust's text |
+| 16 | An interpreted program that ends by a signal in a C function of a package says which signal, which function, the source line and the calls that led there, and keeps that in a file (`LOFT_CRASH_FILE`).  The Rust names the nearest line it wrote down, which can be one of the standard library.  A fault in loft itself is told without a line | `selfhost/tests/crash_report_test.loft` |
 | 17 | A program or a directory whose name on disk is not valid UTF-8 is refused with that reason | `selfhost/tests/source_files_test.loft` |
 | 20 | Its own files go to `LOFT_TMPDIR`, and to a whole path whatever `TMPDIR` says.  A name of what lives a moment ends in its process, and the next loft that makes one drops those whose process is gone (`scratch`) | `selfhost/tests/file_name_test.loft`, `selfhost/tests/scratch_test.loft` |
 | 21 | A system's library that a component needs (`[native] runtime-libs`) and that is not there is told with the advice to install it, before the component is looked for | `selfhost/tests/components_test.loft` |
@@ -310,12 +311,11 @@ Open, found by reading the rows that were to leave once more against R20:
 
 | Row | What the Rust has | State |
 |---|---|---|
-| 16 | An interpreted program that ends by a signal is reported: the function, the operator and the source line it was at, and the report is kept in a file (`LOFT_CRASH_FILE`, `src/crash_report.rs`).  The port names the signal of a compiled program alone | read |
 | 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
 | 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
 | 24 | On Windows: a package is told from its neighbour whatever the case and the separator, `\\?\C:\work` is `C:\work`, a drive is taken only before a root, a library is linked with its `.lib`, a script runs with the bash beside Git.  On a Mac: a library carries `@rpath/<name>`.  Written for the most part; nothing runs it there | read |
 | 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer, the reviewed list of operations that write, the times of the suites.  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
-| 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand); a new file that takes the place of an old one does so whole, which no test says | read |
+| 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand) | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
 | 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
 | 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so | read |
@@ -411,7 +411,6 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | Order | What is missing | Seen |
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
-| 9 | Under `--native` a test that leaves a store behind is neither told nor, with `LOFT_LEAK_CHECK=1`, failed: the driver does not ask the compiled test and does not read what it writes on stderr.  The interpreter runner does both (`lil_test_leaks`) | read |
 | 10 | 116 programs of `selfhost/tests/said/owed.txt`: ten the port accepts and the Rust refuses, five it cannot build, 24 warnings too many, and other words for the rest.  `cloud-no-rust` works on them | measured |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both

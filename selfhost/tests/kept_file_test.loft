@@ -172,3 +172,23 @@ fn test_the_least_used_go_until_the_rest_fits() {
   c: process::Command = "rm -rf {process::path(d)}";
   _ = c.run();
 }
+
+// A kept file is never written again in its place, where a program may still run from it: the one of an earlier
+// build stays as it is, and one that is not to be trusted goes and leaves its room to a new file.
+#test
+fn test_a_kept_file_is_never_written_in_its_place() {
+  if !has_modes() { return; }
+  d = room();
+  for n in ["one", "two"] { _ = file("{d}/{n}").write(n); }
+  assert(lil_kept_file::keep("{d}/one", "{d}/kept", "a"), "the first");
+  held: process::Command = "ln {process::path("{d}/kept")} {process::path("{d}/runs")}";
+  assert(held.run().ok, "a program that runs");
+  assert(lil_kept_file::keep("{d}/two", "{d}/kept", "b"), "the second");
+  assert(file("{d}/kept").content() == "one" && file("{d}/runs").content() == "one", "the name stands for what is in it");
+  mode("{d}/kept", "666");
+  assert(lil_kept_file::keep("{d}/two", "{d}/kept", "c"), "one that others can write");
+  assert(file("{d}/kept").content() == "two" && file("{d}/runs").content() == "one", "{file("{d}/runs").content()}");
+  assert((list_dir(d) ?? []).filter(|n| { n.ends_with(".tmp") }).len() == 0, "nothing is left of the writing");
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}

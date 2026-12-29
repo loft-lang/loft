@@ -103,3 +103,15 @@ fn test_a_contract_is_a_window_of_whole_numbers() {
   same(contract(">=3, <=1", 0), "{bad} '>=3, <=1': contradictory contract range in '>=3, <=1' (lower bound 3 exceeds upper bound 1)");
   for r in ["1.5", "garbage", ">=1,"] { assert(contract(r, 1).starts_with("{bad} '{r}': "), "{r}: {contract(r, 1)}"); }
 }
+
+// This loft's own version is a release (`2026.12.0`) or the build of a day (`2026.12.20261212`), the version
+// a package may ask for by its month, and what the tool says when it is asked.
+fn test_the_running_version_is_a_release_or_the_build_of_a_day() {
+  v = loft_version::LOFT_VERSION;
+  p = v.split('.');
+  assert(len(p) == 3 && len([for n in p if n as integer? == null { 1 }]) == 0, v);
+  patch = p[2] ?? "";
+  assert(patch.size() < 4 || (patch.size() == 8 && patch.starts_with(p[0] ?? "")), v);
+  assert(loft_version::floor_problem("p", ">={p[0]!}.{p[1]!}.0", v) == "", "a floor at its own month");
+  assert(loft_version::floor_problem("p", ">={(p[0]! as integer? ?? 0) + 1}.1", v) != "", "and none at next year's");
+}
