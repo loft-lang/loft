@@ -13,6 +13,7 @@
 use ir;
 use type_hooks;
 use scope_fn;
+use scope_held_places;
 use scope_scan;
 use binds;
 use scope_pure;
@@ -30,6 +31,8 @@ use ir_fill_loop;
 use scope_place_result;
 use held;
 use scope_displaced_closure;
+use ir_pass_tree;
+use scope_pure_reuse;
 
 
 // The type of the value a node answers, where the node says it: a variable, a call, a call
@@ -840,6 +843,13 @@ fn lift_arm_tails_into(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home: 
     _ => return n
   }
   src = match n { NdVar { n: x } => x, _ => -1 };
+  // `@FR-I-For`, `@FR-Col-Group` — a name for the list itself takes no copy of it.
+  if src >= 0 && bound != scope_fn::NONE && bound >= 0 && f.variables[bound]!.amp_link && scope_fn::base(scope_fn::tp(f, bound)) is TyVector {
+    if is_discharge_hoist(f, src) {
+      lf.viewed += [src];
+    }
+    return n;
+  }
   ab = arm_bind(s, b, n, bound, f);
   if src >= 0 && is_discharge_hoist(f, src) && scope_fn::is_dbref(scope_fn::base(scope_fn::tp(f, src)))
     && (ab.kind == 0 || !scope_fn::is_captured(f, bound)) {
@@ -1050,7 +1060,7 @@ fn is_place_projection(nm: text) -> boolean {
 }
 
 // The ops that change a vector's elements or its length (`VECTOR_MUTATORS`).
-fn is_vector_mutator(nm: text) -> boolean {
+pub fn is_vector_mutator(nm: text) -> boolean {
   nm == "OpClearVector" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector"
     || nm == "OpInsertVector" || nm == "OpAppendVector" || nm == "OpSliceVector" || nm == "OpAdoptVector"
     || nm == "OpReplaceVector" || nm == "OpMoveVector" || nm == "OpPreAllocVector" || nm == "OpReserveVector"
@@ -1713,31 +1723,6 @@ fn reads_no_state(s: scope_scan::Scopes, b: ir::Bundle, operand: ir::Node, hoist
   }
 }
 
-// A scalar or a text, null for anything else.
-fn operand_value_type(b: ir::Bundle, operand: ir::Node, f: ir::Function) -> ir::TypeT? {
-  tp = ir::TyVoid;
-  match scope_fn::unspan(operand) {
-    NdCall { def_nr } => { tp = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid; },
-    NdVar { n } => { tp = scope_fn::tp(f, n); },
-    NdBlock { block } => { tp = block[0].result[0] ?? ir::TyVoid; },
-    NdIf { t } => { return operand_value_type(b, t, f); },
-    NdInsert { items } => {
-      if len(items) == 0 {
-        return null;
-      }
-      return operand_value_type(b, items[len(items) - 1]!, f);
-    },
-    _ => { return null; }
-  }
-  if scope_buffers::is_scalar(tp) {
-    return scope_fn::without_deps(tp);
-  }
-  if scope_fn::is_text(tp) {
-    return ir::TyText { dep: [] };
-  }
-  null
-}
-
 // `@FR-E-Left` for a record operand that is no
 // place (a literal or an update built in its work-ref, an `if`, a `match`, a block, a `??`):
 // bound ahead of a later operand's hoisted call, typed as a VIEW of what it answers, so it is
@@ -1778,66 +1763,6 @@ fn operand_raw_type(b: ir::Bundle, operand: ir::Node, f: ir::Function) -> ir::Ty
   }
 }
 
-// Runs a call of a loft function or through a fn-ref.
-fn runs_a_call(b: ir::Bundle, n0: ir::Node) -> boolean {
-  n = scope_fn::unspan(n0);
-  match n {
-    NdCall { def_nr } => if !def_name(b, def_nr).starts_with("Op") { return true; },
-    NdCallRef => { return true; },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    if runs_a_call(b, c) {
-      return true;
-    }
-  }
-  false
-}
-
-// Each index of a projection chain that runs a call is
-// evaluated into a temp first; the place is rebuilt over the temps.  With `every`, each index
-// that is no literal is lifted.
-fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, preamble: vector<ir::Node>, f: ir::Function, every: boolean) -> ir::Node {
-  match place {
-    NdSpan { pos, inner } => {
-      r = lift_place_indices(s, b, inner, preamble, f, every);
-      return ir::NdSpan { pos: pos, inner: r };
-    },
-    _ => {}
-  }
-  d = -1;
-  args: vector<ir::Node> = [];
-  match place {
-    NdCall { def_nr, args: a } => {
-      d = def_nr;
-      args = a;
-    },
-    _ => { return place; }
-  }
-  if !own::is_projection_op(b, d) {
-    return place;
-  }
-  out: vector<ir::Node> = [];
-  for a in args {
-    if a#index == 0 {
-      r = lift_place_indices(s, b, a, preamble, f, every);
-      out += [r];
-      continue;
-    }
-    if runs_a_call(b, a) || every && !is_literal(a) {
-      tp = operand_value_type(b, a, f);
-      if tp != null {
-        tmp = scope_scan::new_lift_var(s, f, tp!);
-        preamble += [scope_fn::v_set(tmp, a)];
-        out += [ir::NdVar { n: tmp }];
-        continue;
-      }
-    }
-    out += [a];
-  }
-  ir::NdCall { def_nr: d, args: out }
-}
-
 // A temp that holds an operand's value where it was evaluated ahead of its call.  It is
 // released at its scope's end on every path, so its slot is initialised in the prologue as the
 // other lifts' are (loft#2600).
@@ -1868,12 +1793,6 @@ fn place_root(b: ir::Bundle, place: ir::Node) -> integer {
     },
     _ => -1
   }
-}
-
-// A literal operand: its value is the same wherever it is evaluated.
-fn is_literal(n: ir::Node) -> boolean {
-  x = scope_fn::unspan(n);
-  x is NdNull || x is NdInt || x is NdLong || x is NdFloat || x is NdSingle || x is NdBoolean || x is NdEnum || x is NdText
 }
 
 // Does `n` bind `v` anywhere inside it — a `Set(v, …)`, at any depth?
@@ -1912,18 +1831,65 @@ fn lift_rebound_place(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
   if !bound {
     return;
   }
-  ls[0] = lift_place_indices(s, b, ls[0]!, preamble, f, true);
+  ls[0] = scope_held_places::lift_indices(s, b, ls[0]!, preamble, f, true);
   for k in 1..len(ls) {
-    if is_literal(ls[k]!) {
+    if scope_held_places::is_literal(ls[k]!) {
       continue;
     }
-    tp = operand_value_type(b, ls[k]!, f);
+    tp = scope_held_places::operand_value_type(b, ls[k]!, f);
     if tp == null {
       continue;
     }
     tmp = new_value_lift(s, f, tp!);
     preamble += [scope_fn::v_set(tmp, ls[k]!)];
     ls[k] = ir::NdVar { n: tmp };
+  }
+}
+
+// `@FR-E-Place` — the address of an operand that is a path through a list's element is taken after
+// every operand has run: up to the last operand that may move a list, each index of a path and each
+// other value is evaluated into a temp, in source order.  `LOFT_NO_MOVED_PLACE_LIFT=1` leaves every
+// path where it stands.
+fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
+  first = -1;
+  for o in ls {
+    if first < 0 && scope_held_places::lies_in_a_list(b, o) {
+      first = o#index;
+    }
+  }
+  if first < 0 {
+    return;
+  }
+  last = -1;
+  for k in first + 1..len(ls) {
+    if scope_held_places::may_move_a_list(b, ls[k]!, s.ops.disturbs) {
+      last = k;
+    }
+  }
+  if last < 0 || env_variable("LOFT_NO_MOVED_PLACE_LIFT") != null {
+    return;
+  }
+  for k in 0..last + 1 {
+    if scope_held_places::lies_in_a_list(b, ls[k]!) {
+      ls[k] = scope_held_places::lift_indices(s, b, ls[k]!, preamble, f, true);
+    } else if !scope_held_places::is_literal(ls[k]!) {
+      tp = scope_held_places::operand_value_type(b, ls[k]!, f);
+      if tp != null {
+        tmp = new_value_lift(s, f, tp!);
+        preamble += [scope_fn::v_set(tmp, ls[k]!)];
+        ls[k] = ir::NdVar { n: tmp };
+        continue;
+      }
+      // A value built in a buffer this frame owns, by a call or by a literal: the temp names it,
+      // and the buffer's own release stays the only one.
+      heap = built_value_type(b, ls[k]!);
+      if heap != null {
+        tmp = scope_scan::new_lift_var(s, f, heap!);
+        f.variables[tmp].skip_free = true;
+        preamble += [scope_fn::v_set(tmp, ls[k]!)];
+        ls[k] = ir::NdVar { n: tmp };
+      }
+    }
   }
 }
 
@@ -2265,12 +2231,12 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
           continue;
         }
         kept[j] = true;
-        tp = operand_value_type(b, ls[j]!, f);
+        tp = scope_held_places::operand_value_type(b, ls[j]!, f);
         if tp == null {
           tp = built_operand_view_type(b, ls[j]!, f);
         }
         if tp == null {
-          r = lift_place_indices(s, b, ls[j]!, preamble, f, false);
+          r = scope_held_places::lift_indices(s, b, ls[j]!, preamble, f, false);
           ls[j] = r;
           continue;
         }
@@ -2535,33 +2501,20 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     // operand may write is copied into a `__lift_N` first.
     cn = def_name(b, outer_call);
     if !is_place && len(ls) >= 3 && env_variable("LOFT_NO_COPY_WRITTEN_VECTOR") == null && (cn == "OpGetVector" || cn == "OpGetVectorNullable" || cn == "OpVectorRef" || cn == "OpVectorRefNullable") {
-      match scope_fn::unspan(ls[0]!) {
-        NdVar { n: x } => {
-          vtp0 = match scope_fn::tp(f, x) { TyRefVar { inner: rvi } => rvi, _ => scope_fn::tp(f, x) };
-          match scope_fn::base(vtp0) {
-            TyVector { inner: velem } => {
-              wrote = false;
-              for later in ls[1..] {
-                if writes_vector(b, later, x) {
-                  wrote = true;
-                }
-              }
-              if wrote {
-                ek = ir_fill_loop::vector_element_type(b, velem);
-                if ek >= 0 && ek != 65535 {
-                  vfield = copy_vector_into_lift(s, b, ir::NdVar { n: x }, velem, ir::NdInt { n: ek }, preamble, f);
-                  if vfield != null {
-                    ls[0] = vfield!;
-                  }
-                }
-              }
-            },
-            _ => {}
+      velem = written_vector(s, b, ls, f);
+      if velem != null {
+        ek = ir_fill_loop::vector_element_type(b, velem!);
+        if ek >= 0 && ek != 65535 {
+          vfield = copy_vector_into_lift(s, b, ls[0]!, velem!, ir::NdInt { n: ek }, preamble, f);
+          if vfield != null {
+            ls[0] = vfield!;
           }
-        },
-        _ => {}
+        }
       }
     }
+  }
+  if len(ls) == len(args) {
+    lift_moved_places(s, b, preamble, ls, f);
   }
   // loft#2319 — a lift whose store this call consumes is read back as null after it.
   if len(s.consumed_lifts) > consumed_from {
@@ -2572,6 +2525,73 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     s.consumed_lifts.clear();
     s.consumed_lifts += rest;
   }
+}
+
+// port: built_value_type — the type of a heap value an operand builds where it stands: a call's
+// answer, a literal or a block's last value, or a choice of them.  Null for a variable or a path.
+fn built_value_type(b: ir::Bundle, operand: ir::Node) -> ir::TypeT? {
+  match scope_fn::unspan(operand) {
+    NdBlock { block } => {
+      t = block[0]!.result[0] ?? ir::TyVoid;
+      match scope_fn::base(t) {
+        TyVector => t,
+        TyReference => t,
+        TyEnum { is_ref } => if is_ref { t } else { null },
+        _ => null
+      }
+    },
+    NdInsert { items } => if len(items) == 0 { null } else { built_value_type(b, items[len(items) - 1]!) },
+    NdIf { t: yes, f: no } => {
+      a = built_value_type(b, yes);
+      c = built_value_type(b, no);
+      if a == null {
+        return c;
+      }
+      if c == null {
+        return a;
+      }
+      deps = scope_fn::depend(a!);
+      for v in scope_fn::depend(c!) {
+        if !scope_fn::has(deps, v) {
+          deps += [v];
+        }
+      }
+      ir_pass_tree::with_deps(a!, deps)
+    },
+    _ => heap_call_return(b, operand)
+  }
+}
+
+// The element type of the vector `ls` reads an element of, where a later operand may write it: a
+// variable's, or one a `-> &T` call with an effect of its own reaches.  That call runs once, where
+// it stands, so what it reached is read before the index moves it (`@FR-E-Place`).
+fn written_vector(s: scope_scan::Scopes, b: ir::Bundle, ls: vector<ir::Node>, f: ir::Function) -> ir::TypeT? {
+  match scope_fn::unspan(ls[0]!) {
+    NdVar { n: x } => {
+      link = match scope_fn::tp(f, x) { TyRefVar { inner } => inner, _ => scope_fn::tp(f, x) };
+      match scope_fn::base(link) {
+        TyVector { inner } => for later in ls[1..] {
+          if writes_vector(b, later, x) {
+            return inner;
+          }
+        },
+        _ => {}
+      }
+    },
+    NdCall { args } => if len(args) == 3 && env_variable("LOFT_NO_MOVED_PLACE_LIFT") == null && scope_held_places::starts_at_an_acting_call(b, ls[0]!) {
+      moves = false;
+      for later in ls[1..] {
+        if scope_held_places::may_move_a_list(b, later, s.ops.disturbs) {
+          moves = true;
+        }
+      }
+      if moves {
+        return match args[2]! { NdInt { n: row } => scope_held_places::element_of(b, row), _ => null };
+      }
+    },
+    _ => {}
+  }
+  null
 }
 
 // An inline generator handle is held by nothing but

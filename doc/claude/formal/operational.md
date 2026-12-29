@@ -110,6 +110,53 @@ field of the element and an element handed to a record parameter address `v` its
 first bisect step for a wrong answer where one expression both reads and writes a text or a
 vector.  Guards: `loft-suite/rules/operational/E-Left/`.
 
+### A place is addressed when its operands have run
+
+```
+  (E-Place)  a PLACE `p` — a path with an element step in it (`e.f[i].g`, with `!` or `?` on a
+             step), or a call of a `-> &τ` function — that is an operand of a form, or its left side:
+                 1. the sub-expressions that address `p` (each index and key, each argument of the
+                    call) are reduced to values where `p` is written, in order, each ONCE;
+                 2. the other operands of the form are reduced, by (E-Left);
+                 3. the ADDRESS of `p` is taken over the values of step 1, in the store as step 2
+                    left it, and read or written.
+             A `-> &τ` call whose body has an effect of its own is reduced whole in step 1.
+  (E-Place-Held)  an element of a list in what a `-> &τ` call answers (`def(e, n).l[i]`), handed
+             as argument `a` to a function that moves or replaces a list of the same holder:
+                 the function only reads `a`   ⟹   `a` is the element as it was at the call
+                 the function writes `a`       ⟹   refused, where `a` is used after the move
+             A name bound to such an element is the element as it was at the bind; a loop over a
+             slice of such a list, whose body moves it, walks the list as it was.
+```
+
+**In words.** `e.defs[1]!.list[grow(e)]` finds the element after `grow` has run: when `grow` adds
+to `e.defs` and the list moves, the path still names element 1. A write is the same:
+`e.defs[1]!.list += [grow(e)]` adds to the element where it now lies. `def(e, 1).list[grow(e)]`,
+with `fn def(e: E, n: integer) -> &D { e.defs[n]! }`, is that path under a name
+((B-RefType-Return), binding.md) and answers alike.
+
+A path differs here from a VARIABLE, whose contents are its value: `v[set(v)]` reads the list `v`
+held before `set` ran ((E-Left)), and `e.v[set(e)]` reads the one `e.v` holds after it.
+
+A function that counts, or adds the element it answers, has an effect that may neither run twice
+nor move behind a later operand. Its call runs in its turn, and an index that may move the list
+reads the elements the call reached before it.
+
+An element handed to a function is held while that function runs, and no address taken before it
+survives the list's move. `f(e, def(e, 0).list[1]!)`, with `f` growing the list, gives `f` a copy
+when it only reads the element. A write to a copy would be lost, so a function that writes the
+element after the move is refused, as (B-Ref-Reshape) refuses the path written out.
+
+Enforced by `scopes::args::lift_moved_places` for the operands of a call, by
+`scopes::link_keep` for an element handed to a function or walked by a slice, by
+`scopes::held_places` for a place the lowering holds in a name of its own, and by
+`Parser::link_answer_holder`, which reads through the place instead of a copy.
+`LOFT_NO_MOVED_PLACE_LIFT=1` takes every address where the path is written, and
+`LOFT_NO_LINK_IN_PLACE=1` copies the record a called link answers, and `LOFT_NO_LINK_KEEP=1`
+hands every such element over in place
+([the switches](../BOTH_BACKEND_PLACE_SWITCHES.md)). Oracles: `loft-suite/rules/operational/E-Place/`,
+`loft-suite/rules/binding/B-RefType-Return/3430-a-list-field-of-a-called-link-is-the-callers-own.loft`.
+
 ### An operand is reduced once
 
 ```
@@ -634,13 +681,17 @@ drift apart; verified both backends —
 
 ## Deviations
 
-**OPEN: 2.**
+**OPEN: 3.**
 - **D-op-1** — there is no shared operational semantics — the interpreter is the spec.  Not
   resolvable in a release: two implementations, and nothing links them into one executable
   semantics outside the tests that run both; @PLN89's differential oracle narrows it, and each
   divergence it catches is filed on its own.
 - **D-op-2** — interpreter/native divergences are test-caught, not definition-caught.  Not
   resolvable in a release, for D-op-1's reason.
+- **D-op-28** — (E-Place-Held), an element of a NESTED list the called function lets grow by a path
+  with a `!` (`e.defs[0]!.list += […]`).  Handed as a written-out path (`e.defs[0]!.list[1]!`) it is
+  read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
+  it, the write is lost instead of refused; issue #3482 holds the repro.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

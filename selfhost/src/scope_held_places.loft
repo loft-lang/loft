@@ -1,0 +1,497 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Place` — a place the parser holds in a name of its own while something moves it.
+//
+// `e.defs[1]!.list += [grow(e)]` binds `__place_1` to the element once (`@FR-E-Asgn-Compound`),
+// then runs `grow`, then writes through the name.  Where `grow` moves `e.defs`, the name still
+// points at the old record and the write is lost.  Such a place is taken apart: its indices are
+// evaluated once, where the name was bound, and each use of the name becomes the path again, so
+// the address is taken where it is used.  `scope_args::scan_args` orders the operands of each such
+// use (`lift_moved_places`), with the questions asked here.  `LOFT_NO_MOVED_PLACE_LIFT=1` keeps
+// the name.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use binds;
+use own;
+use scope_args;
+use ir_pass_tree;
+use scope_buffers;
+use scope_fn;
+use scope_pure;
+use scope_pure_reuse;
+use scope_scan;
+
+struct Held { v: integer, path: ir::Node }
+
+pub fn address_where_used(b: ir::Bundle, code: ir::Node, f: ir::Function, disturbs: vector<boolean>) -> ir::Node {
+  some = false;
+  for v in 0..scope_fn::count(f) {
+    if holds_a_place(f, v) {
+      some = true;
+    }
+  }
+  if !some || env_variable("LOFT_NO_MOVED_PLACE_LIFT") != null {
+    return code;
+  }
+  reads = [for _ in 0..scope_fn::count(f) { 0 }];
+  count_reads(code, reads);
+  if !any_moved(b, code, f, disturbs, reads) {
+    return code;
+  }
+  in_lists(b, code, f, disturbs, reads)
+}
+
+// Has a statement list in `n` a held place to take apart?  Most bodies have none and stay as they are.
+fn any_moved(b: ir::Bundle, n: ir::Node, f: ir::Function, disturbs: vector<boolean>, reads: vector<integer>) -> boolean {
+  kids = scope_fn::children(n);
+  if n is NdBlock || n is NdLoop || n is NdInsert {
+    for at in 0..len(kids) {
+      held = held_place(b, kids[at]!, f);
+      if held != null && moved_before_its_last_use(b, kids, at, held!.v, held!.path, disturbs, reads) {
+        return true;
+      }
+    }
+  }
+  for c in kids {
+    if any_moved(b, c, f, disturbs, reads) {
+      return true;
+    }
+  }
+  false
+}
+
+fn count_reads(n: ir::Node, reads: vector<integer>) {
+  match n {
+    NdVar { n: v } => if v < len(reads) { reads[v] += 1; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    count_reads(c, reads);
+  }
+}
+
+// `n` with every statement list in it treated, an outer list before the lists its statements hold.
+fn in_lists(b: ir::Bundle, n: ir::Node, f: ir::Function, disturbs: vector<boolean>, reads: vector<integer>) -> ir::Node {
+  out = match n {
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = one_list(b, bl.operators, f, disturbs, reads);
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = one_list(b, bl.operators, f, disturbs, reads);
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: one_list(b, items, f, disturbs, reads) },
+    _ => n
+  };
+  ir_pass_tree::with_children(out, [for c in scope_fn::children(out) { in_lists(b, c, f, disturbs, reads) }])
+}
+
+fn one_list(b: ir::Bundle, list: vector<ir::Node>, f: ir::Function, disturbs: vector<boolean>, reads: vector<integer>) -> vector<ir::Node> {
+  ops: vector<ir::Node> = [for o in list { o }];
+  at = 0;
+  #ends "each turn passes a statement or takes one apart into its indices, which hold no place"
+  while at < len(ops) {
+    held = held_place(b, ops[at]!, f);
+    if held == null || !moved_before_its_last_use(b, ops, at, held!.v, held!.path, disturbs, reads) {
+      at += 1;
+      continue;
+    }
+    indices: vector<ir::Node> = [];
+    path = lift_indices(null, b, held!.path, indices, f, true);
+    v = held!.v;
+    next: vector<ir::Node> = [for o in ops[..at] { o }];
+    for o in indices {
+      next += [o];
+    }
+    for o in ops[at + 1..] {
+      next += [with_path(o, v, path)];
+    }
+    at += len(indices);
+    ops = next;
+  }
+  ops
+}
+
+fn with_path(n: ir::Node, v: integer, path: ir::Node) -> ir::Node {
+  match n {
+    NdVar { n: x } => if x == v { return path; },
+    _ => {}
+  }
+  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { with_path(c, v, path) }])
+}
+
+// A name the parser holds a write place in: a `__place_N`, or the `__vplace_N` a list that a `-> &T`
+// call answers is written through.
+fn holds_a_place(f: ir::Function, v: integer) -> boolean {
+  scope_fn::is_place_temp(f, v) || scope_fn::is_compiler_generated(f, v) && scope_fn::fn_label(f, v).starts_with("__vplace_")
+}
+
+// The place name a statement binds and the path through a list it binds it to.
+fn held_place(b: ir::Bundle, op: ir::Node, f: ir::Function) -> Held? {
+  match scope_fn::unspan(op) {
+    NdSet { var, inner } => if holds_a_place(f, var) && lies_in_a_list(b, inner) {
+      return Held { v: var, path: inner };
+    },
+    _ => {}
+  }
+  null
+}
+
+// Is `v` used only after `ops[at]`, with something that may move a list up to its last use, and
+// nothing there that gives a variable `path` starts at another value?
+fn moved_before_its_last_use(b: ir::Bundle, ops: vector<ir::Node>, at: integer, v: integer, path: ir::Node, disturbs: vector<boolean>, reads: vector<integer>) -> boolean {
+  last = -1;
+  uses = 0;
+  for k in at + 1..len(ops) {
+    n = uses_of(ops[k]!, v);
+    if n > 0 {
+      last = k;
+      uses += n;
+    }
+  }
+  if last < 0 || uses != reads[v] {
+    return false;
+  }
+  moved = false;
+  for k in at + 1..last + 1 {
+    if rebinds(ops[k]!, v, path) {
+      return false;
+    }
+    if !moved && may_move_a_list(b, ops[k]!, disturbs) {
+      moved = true;
+    }
+  }
+  moved
+}
+
+pub fn uses_of(n: ir::Node, v: integer) -> integer {
+  match n {
+    NdVar { n: x } => if x == v { return 1; },
+    _ => {}
+  }
+  total = 0;
+  for c in scope_fn::children(n) {
+    total += uses_of(c, v);
+  }
+  total
+}
+
+fn rebinds(n: ir::Node, v: integer, path: ir::Node) -> boolean {
+  match n {
+    NdSet { var } => if var == v || is_heap_root(path, var) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if rebinds(c, v, path) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `v` the variable `path` starts at?  Its indices are evaluated before, so only the root's value
+// still matters.
+fn is_heap_root(path: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(path) {
+    NdVar { n } => n == v,
+    NdCall { args } => len(args) > 0 && is_heap_root(args[0]!, v),
+    NdBlock { block } => {
+      if len(block[0]!.operators) == 0 {
+        return false;
+      }
+      match scope_fn::unspan(block[0]!.operators[0]!) { NdSet { inner } => is_heap_root(inner, v), _ => false }
+    },
+    _ => false
+  }
+}
+
+// port: lift_indices — the indices of `place` evaluated into temps, their binds added to `before` in
+// source order: each one that runs a call and, with `every`, each one that is no literal.  Answers
+// the place over the temps.  `s` homes the temps when the scan asks; the pass before it has none.
+pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean) -> ir::Node {
+  match place {
+    NdSpan { pos, inner } => {
+      r = lift_indices(s, b, inner, before, f, every);
+      return ir::NdSpan { pos: pos, inner: r };
+    },
+    // `v[i()]!` holds its element in a name of its own first; the index is in that bind.
+    NdBlock { block } => {
+      if !holds_an_element(b, block[0]!) {
+        return place;
+      }
+      bl = block[0]!;
+      bl.operators[0] = lift_in_bind(s, b, bl.operators[0]!, before, f, every);
+      return ir::NdBlock { block: [bl] };
+    },
+    _ => {}
+  }
+  d = -1;
+  args: vector<ir::Node> = [];
+  match place {
+    NdCall { def_nr, args: a } => {
+      d = def_nr;
+      args = a;
+    },
+    _ => { return place; }
+  }
+  // The arguments of a `-> &T` call address the place it answers (`@FR-B-RefType-Return`).
+  if !names_a_place(b, d) && !place_call_repeats(b, d) {
+    return place;
+  }
+  out: vector<ir::Node> = [];
+  for a in args {
+    if a#index == 0 {
+      out += [lift_indices(s, b, a, before, f, every)];
+      continue;
+    }
+    if runs_a_call(b, a) || every && !is_literal(a) {
+      tp = operand_value_type(b, a, f);
+      if tp != null {
+        tmp = if s == null {
+          scope_fn::add_temp_var(f, "__at_{scope_fn::count(f)}", tp!)
+        } else {
+          scope_scan::new_lift_var(s!, f, tp!)
+        };
+        before += [scope_fn::v_set(tmp, a)];
+        out += [ir::NdVar { n: tmp }];
+        continue;
+      }
+    }
+    out += [a];
+  }
+  ir::NdCall { def_nr: d, args: out }
+}
+
+fn lift_in_bind(s: scope_scan::Scopes?, b: ir::Bundle, op: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => {
+      r = lift_in_bind(s, b, inner, before, f, every);
+      ir::NdSpan { pos: pos, inner: r }
+    },
+    NdSet { var, inner } => {
+      r = lift_indices(s, b, inner, before, f, every);
+      scope_fn::v_set(var, r)
+    },
+    _ => op
+  }
+}
+
+// port: names_a_place — the projections, and the nullable element reads a `!` or `??` lowers to.
+pub fn names_a_place(b: ir::Bundle, d: integer) -> boolean {
+  own::is_projection_op(b, d) || def_name(b, d) == "OpGetVectorNullable" || def_name(b, d) == "OpVectorRefNullable"
+}
+
+// port: lies_in_a_list — does the address of `place` lie in a list's record: a path with an
+// element step in it, the `!` or `?` of one, or the place a `-> &T` call answers?
+pub fn lies_in_a_list(b: ir::Bundle, place: ir::Node) -> boolean {
+  match place {
+    NdSpan { inner } => lies_in_a_list(b, inner),
+    NdCall { def_nr: d, args } => {
+      if b.data.definitions[d]!.returned_ref {
+        return place_call_repeats(b, d);
+      }
+      if !names_a_place(b, d) {
+        return false;
+      }
+      field = def_name(b, d) == "OpGetField" || def_name(b, d) == "OpRefFromChildRec";
+      !field || (len(args) > 0 && lies_in_a_list(b, args[0]!))
+    },
+    NdBlock { block } => holds_an_element(b, block[0]!)
+      && match scope_fn::unspan(block[0]!.operators[0]!) { NdSet { inner: held } => lies_in_a_list(b, held), _ => false },
+    _ => false
+  }
+}
+
+// port: place_call_repeats — is `d` a `-> &T` function whose call may stand where its place is used?
+// It answers the same place then as where it was written, and running it has no other effect.  One
+// with an effect of its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
+pub fn place_call_repeats(b: ir::Bundle, d: integer) -> boolean {
+  b.data.definitions[d]!.returned_ref && only_reads(b, d, 0)
+}
+
+fn only_reads(b: ir::Bundle, d: integer, depth: integer) -> boolean {
+  if depth > 6 || !ir_pass_tree::has_body(b.data.definitions[d]!) {
+    return false;
+  }
+  !acts(b, b.data.definitions[d]!.code[0]!, scope_pure::params(b.data.definitions[d]!), depth)
+}
+
+fn acts(b: ir::Bundle, n: ir::Node, ps: vector<integer>, depth: integer) -> boolean {
+  match n {
+    NdCallRef => { return true; },
+    NdYield => { return true; },
+    NdCall { def_nr: d, args } => {
+      nm = def_name(b, d);
+      if !(nm == "n_panic" || scope_pure::reads_only(nm) || scope_pure_reuse::pure_native(b, d)) {
+        if !nm.starts_with("Op") {
+          if !only_reads(b, d, depth + 1) {
+            return true;
+          }
+        } else {
+          t = scope_pure::text_write_target(nm);
+          if t < 0 || scope_pure::writes_param(b, args, t, ps) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if acts(b, c, ps, depth) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the path `place` start at a `-> &T` call that has an effect of its own?
+pub fn starts_at_an_acting_call(b: ir::Bundle, place: ir::Node) -> boolean {
+  match scope_fn::unspan(place) {
+    NdCall { def_nr: d, args } => {
+      if b.data.definitions[d]!.returned_ref {
+        return !place_call_repeats(b, d);
+      }
+      names_a_place(b, d) && len(args) > 0 && starts_at_an_acting_call(b, args[0]!)
+    },
+    _ => false
+  }
+}
+
+// The element type of the vector type at database row `row`, null for any other row.
+pub fn element_of(b: ir::Bundle, row: integer) -> ir::TypeT? {
+  for d in b.data.definitions {
+    if d.known_type == row && d.def_type != 1 {
+      match d.returned[0] ?? ir::TyVoid {
+        TyVector { inner } => { return inner; },
+        _ => {}
+      }
+    }
+  }
+  null
+}
+
+// port: held_element — does `bl` start by binding the element a `!` (`ncr`) or a `?` (`ncc`) reads?
+// A `?? d` whose default runs a call is no such read, as that call has a turn of its own.
+fn holds_an_element(b: ir::Bundle, bl: ir::Block) -> boolean {
+  if len(bl.operators) == 0 || !(scope_fn::unspan(bl.operators[0]!) is NdSet) {
+    return false;
+  }
+  if bl.name == "ncr" {
+    return true;
+  }
+  if bl.name != "ncc" {
+    return false;
+  }
+  for op in bl.operators[1..] {
+    if runs_a_call(b, op) {
+      return false;
+    }
+  }
+  true
+}
+
+// port: may_move_a_list — may evaluating `n` move the elements of a list: a call through a
+// function value, a loft function that disturbs what a parameter reaches, a native handed a heap
+// value it may write, or an operator that reshapes a list?
+pub fn may_move_a_list(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) -> boolean {
+  match n {
+    NdCallRef => { return true; },
+    NdCall { def_nr: d } => {
+      nm = def_name(b, d);
+      moves = if nm.starts_with("Op") {
+        scope_args::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
+      } else if ir_pass_tree::has_body(b.data.definitions[d]!) {
+        disturbs[d] ?? true
+      } else {
+        !scope_pure_reuse::pure_native(b, d) && writes_a_heap_parameter(b, d)
+      };
+      if moves {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if may_move_a_list(b, c, disturbs) {
+      return true;
+    }
+  }
+  false
+}
+
+// Has native `d` a parameter that is a heap value it may write?
+fn writes_a_heap_parameter(b: ir::Bundle, d: integer) -> boolean {
+  for a in b.data.definitions[d]!.attributes {
+    if !a.constant && !own::is_scalar(a.typedef[0] ?? ir::TyVoid) && !(scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyText) {
+      return true;
+    }
+  }
+  false
+}
+
+// The growth ops (`is_growth_op`).
+pub fn is_growth_op(nm: text) -> boolean {
+  nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpFillKeyed" || nm == "OpPreAllocVector"
+    || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed"
+}
+
+// Runs a call of a loft function or through a fn-ref.
+pub fn runs_a_call(b: ir::Bundle, n0: ir::Node) -> boolean {
+  n = scope_fn::unspan(n0);
+  match n {
+    NdCall { def_nr } => if !def_name(b, def_nr).starts_with("Op") { return true; },
+    NdCallRef => { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if runs_a_call(b, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// A scalar or a text, null for anything else.
+pub fn operand_value_type(b: ir::Bundle, operand: ir::Node, f: ir::Function) -> ir::TypeT? {
+  tp = ir::TyVoid;
+  match scope_fn::unspan(operand) {
+    NdCall { def_nr } => { tp = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid; },
+    NdVar { n } => { tp = scope_fn::tp(f, n); },
+    NdBlock { block } => { tp = block[0].result[0] ?? ir::TyVoid; },
+    NdIf { t } => { return operand_value_type(b, t, f); },
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return null;
+      }
+      return operand_value_type(b, items[len(items) - 1]!, f);
+    },
+    NdCallRef { var: callee } => match scope_fn::base(scope_fn::tp(f, callee)) {
+      TyFunction { result } => { tp = result; },
+      _ => { return null; }
+    },
+    _ => { return null; }
+  }
+  if scope_buffers::is_scalar(tp) {
+    return scope_fn::without_deps(tp);
+  }
+  if scope_fn::is_text(tp) {
+    return ir::TyText { dep: [] };
+  }
+  null
+}
+
+// A literal operand: its value is the same wherever it is evaluated.
+pub fn is_literal(n: ir::Node) -> boolean {
+  x = scope_fn::unspan(n);
+  x is NdNull || x is NdInt || x is NdLong || x is NdFloat || x is NdSingle || x is NdBoolean || x is NdEnum || x is NdText
+}
+
+fn def_name(b: ir::Bundle, d: integer) -> text {
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
+}

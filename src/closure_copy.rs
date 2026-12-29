@@ -119,6 +119,13 @@ pub(crate) fn gives(data: &Data, g: u32, asked: &mut HashSet<u32>) -> Gives {
     for a in answers(data, g) {
         value_gives(data, &d.variables, d.code(), a, asked, &mut seen, &mut out);
     }
+    // The places of the arguments: a twin that dropped a parameter keeps the variables' numbers.
+    for p in &mut out.params {
+        let name = d.variables.name(*p);
+        if let Some(at) = d.attributes().iter().position(|a| a.name == name) {
+            *p = u16::try_from(at).unwrap_or(*p);
+        }
+    }
     out
 }
 

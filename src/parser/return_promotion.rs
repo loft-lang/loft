@@ -2157,19 +2157,13 @@ impl Parser {
                     //
                     // loft#1977 — and a stored `reference<T>` read, whose record no frame owns.
                     //
-                    // `@FR-O-Buffer` — and a call through a fn-ref PARAMETER: it answers a
-                    // store of its own (or the caller's closure's capture), never the buffer
-                    // this function was handed.  The tail selector copies it (loft#1185's
-                    // leg); returned bare here, the caller freed its empty buffer and only
-                    // the run-time hand-up released the answer.
+                    // A call through a fn-ref PARAMETER is none of them: it answers a store of
+                    // its own, handed up as it stands, and the caller releases what it is
+                    // handed (`@FR-O-Opaque`).
                     if self.return_projects_into_local(&v)
                         || self.return_copies_a_leasing_value(&v)
                         || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                         || self.return_reads_a_stored_reference(&v)
-                        || (Self::tail_calls_a_fnref_parameter(&v, &self.vars)
-                            && !crate::env_once!(
-                                std::env::var_os("LOFT_NO_RETURN_FNREF_COPY").is_some()
-                            ))
                     {
                         // The returned expression points INTO something this
                         // function frees — a field of an inline call's temporary

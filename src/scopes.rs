@@ -110,6 +110,7 @@ mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
 pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
+pub(crate) use outlived_closures::held_by;
 pub(crate) use wrapper_chains::{call_by_name, name_inner_calls};
 pub(crate) use written_answers::bind_written;
 mod disturbance;
@@ -124,6 +125,9 @@ mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
 mod held_answer;
+mod held_places;
+mod link_keep;
+pub(crate) use link_keep::{by_place, rewrite_program as keep_called_links};
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
@@ -147,6 +151,7 @@ mod placed_facts;
 mod returned_build;
 pub(crate) use placed_facts::*;
 pub use placed_facts::{FactHooks, snapshot_parse_facts};
+mod outlived_closures;
 mod par_writes;
 mod phase;
 pub(crate) mod places;
@@ -788,6 +793,9 @@ struct Scopes<'s> {
     /// reaches that one call and no call inside it.  Set over a branch, a block or a `return` it
     /// goes to the value that node answers (`scan_inner`), and to nothing else in it.
     place_operand: bool,
+    /// The places of its parameters each function disturbs, closed over the call graph
+    /// (`disturbed_params_map`), as `lift_moved_places` asks it of a call.
+    disturbed: Option<&'s DisturbedParams>,
     /// loft#854 — the whole-function half of the ownership oracle, computed once
     /// for `d_nr` instead of once per question.
     ///
@@ -1080,6 +1088,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        held_places::address_where_used(&mut orig_code, &mut orig_vars, data, disturbed);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         wrapped_builds::name_each(&mut orig_code, &mut orig_vars, data);
         wrapper_chains::name_each(&mut orig_code, &mut orig_vars, data);

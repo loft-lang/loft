@@ -311,6 +311,7 @@ pub(super) fn run_scan_phase(
         free_transferred: HashSet::default(),
         consumed_lifts: Vec::new(),
         place_operand: false,
+        disturbed,
         fn_defs: None,
         witness_reach: HashMap::default(),
         written_out: Vec::new(),

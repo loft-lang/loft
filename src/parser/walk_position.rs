@@ -4200,7 +4200,7 @@ fn display_vec_name(vars: &Function, root: u16) -> &str {
     vars.written_name(root)
 }
 
-fn is_stdlib_sort_fn(data: &Data, d_nr: u32) -> bool {
+pub(super) fn is_stdlib_sort_fn(data: &Data, d_nr: u32) -> bool {
     let def = data.def(d_nr);
     matches!(def.def_type, DefType::Function)
         && def.position.file.as_str().ends_with("01_code.loft")

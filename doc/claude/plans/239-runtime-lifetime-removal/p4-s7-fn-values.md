@@ -323,11 +323,11 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    is `first_of(f) -> Pt { return f(4); }`.  The tail `{ f(4) }` copies a call through a fn-ref
    parameter into the buffer (loft#1185's leg); the explicit `return` asked four reasons to copy
    and lacked that fifth, so it handed the callee's own store up and the caller freed its empty
-   buffer (`LOFT_NO_RETURN_FNREF_COPY`).  Its matrix found that the copy of a `-> S?` answer
+   buffer.  (That copy is gone again: the caller releases what such a call answers.)  Its matrix found that the copy of a `-> S?` answer
    through a function value was untested on the tail already, so a miss was a record of
    defaults (loft#2951, silent, on main): the return-source bind knew a direct call answering
    `S?` and not the same call through a value (`LOFT_NO_RET_CALL_TEST`).  Guards
-   `O-Buffer/an-explicit-return-through-a-fn-ref-parameter-…` (the sentinel; the live-store
+   `O-Opaque/an-explicit-return-through-a-fn-ref-parameter-…` (the sentinel; the live-store
    counts once M11 is gone) and `N-Road/2951-…` (falsified against the head).  **B over the
    suite: 1 → 0**, 2473 cells.
    *4c, the attic.*  Over the rules and the attic together (3673 cells) the effect sentinel

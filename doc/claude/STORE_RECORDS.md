@@ -332,7 +332,8 @@ the call, as both writers compare.  A callee that writes a fresh value through a
 argument to a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain parameter argument reports
 `wrong-end` (`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits it); a sibling argument viewing an element of a vector that argument holds,
 read by the callee after the write, is a use after its end (`LOFT_RECORDS_NO_SIBLING_WRITE_END=1`, `@FR-B-Ref-Reshape`); a closure
-written through a `&` on every run leaves the one the name held with no release (`LOFT_RECORDS_NO_WRITTEN_CLOSURE=1`); a write inside a
+written through a `&` on every run leaves the one the name held with no release (`LOFT_RECORDS_NO_WRITTEN_CLOSURE=1`), and a
+struct a call puts a closure in reads it where it is read (`LOFT_RECORDS_NO_PUT_CLOSURE=1`, `@FR-L-CapOwn`); a write inside a
 branch joins the written and the kept state (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
 that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not
@@ -917,69 +918,8 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
-- **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
-  fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`, `LOFT_RECORDS_NO_DISPLACED_FN`) nor the closure records a tuple answer carries
-  (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
-- **Many independent choices in one function are slow to check.**  Each `if` or `match` whose
-  arms leave the frame's temps in different states doubles the heap graphs that follow it, and
-  past a few the set stays at its cap (`CAP`, 256) for the whole walk, which is the cost, not the
-  merge of the graphs ([measured](STORE_RECORDS-history.md#many-independent-choices-in-one-function)).
-  Owed: fewer graphs, by letting a temp's state go where nothing reads it any more.  Until then a
-  suite cell gives each kind of place a test function of its own.
-- **These defects owe their records and checker half** (§ Every new defect; each has its
-  compiler cure):
-  - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
-    return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
-    `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the
-    name `__retbuf`), the record of the lift the inline-return pass makes for a callee whose
-    buffer was renamed, and `@catches:` on the cell reading CAUGHT.
-  - *A first bind's stale slot on the C backend* — cell `H-FreeTwice/a-temporary-first-bound-in-
-    a-loop-takes-no-store-it-moved-on`, cure switch `LOFT_C_FIRST_KEEPS_SLOT=1`.  The sweep reads
-    CLEAN: the double free is the C writer's assumption that a first bind's slot is its own, which
-    the IR the records read does not carry.  Owed: a record of a local whose value moved on to
-    another name, or a lowering-census row for a first bind lowered into its held store.
-  - *A deferred copy taken in an exit release* — cell `R-DeferredCopy/no-deferred-copy-is-
-    taken-in-an-exit-release-after-the-local-is-dead`, cure switch `LOFT_NO_SCAFFOLD_SITE=1`.
-    The sweep reads **MISS** with `--native` (leak) and CLEAN without: the copy point is the C
-    writer's own (`@FR-R-DeferredCopy`), placed from `lease` liveness, and the IR the records
-    read is the same with the switch on.  Owed: a record of each copy point the C writer takes
-    (a store minted into the witness), or the points decided in the IR where the records read them.
-  - *Releases only the C writer makes*: `--native` reads **MISS**, the IR the records read is
-    unchanged; owed: their records.  A discarded `par` answer in its row's buffer
-    (`O-Owner/a-discarded-par-answer-…`, `LOFT_C_PAR_DISCARD_FREES_BUFFER=1`, re-free).
-  - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
-    native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
-  - *A `!` read's temp refilled out of itself, in a loop* — cell `O-Witness/3457-…`, cure switch
-    `LOFT_NO_CHECKED_READ_TAIL=1`: **MISS** (use after free, interpreter).  Owed: a use that is
-    past its store's end from the second pass on only.
-  - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
-    `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
-    (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
-    then read the tuple's words as a reference and freed an out-of-range store.  The sweep reads
-    **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
-    pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
-    store), or the records' run moved after the passes that change what a local holds.
-  - *A first-bound local that adopts its callee's answer* — cure switch
-    `LOFT_NO_ADOPT_FIRST_BIND=1` (`BOTH_BACKEND_BUFFER_SWITCHES.md`), cells
-    `H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once`,
-    `H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on` and
-    `O-Buffer/164-a-chain-of-chains-adopts-its-callees-answer`.  With the switch on, each run
-    frees a store twice; `own_sweep.py --cell` reads **MISS**, because the records do not see
-    the copy the switch restores beside the buffer's identity-guarded free.  Owed: the record of
-    that copy and of the buffer's free, and the three rows leaving `tests/catches_records.baseline`.
-  - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
-    cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
-    - `z0`, one value dropped twice, read only under the opt-in `LOFT_RECORDS_HOOK_TWICE=1`: a
-      loop join leaves a store only maybe live, so 92 correct programs read as two drops under
-      `dropped_must` ("hooked on every path where live").  Owed: a path-sensitive hook state.
-    - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
-      file it under the call site's role, joined with pass one's freed store, and the identity
-      test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
-  - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
-    — no program here fails without the cure.  Owed: the porter's shape as a cell, its reading.
-
-- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's heap
-  should match one graph of that line's state; none matching is a fault of the graphs.  Not built.
+What the records do not see yet, defect by defect, and what each one owes:
+[STORE_RECORDS_OPEN.md](STORE_RECORDS_OPEN.md).
 
 ## Phases
 
