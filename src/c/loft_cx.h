@@ -416,6 +416,11 @@ struct loft_cx {
     size_t uo_at;
     loft_ref uo_from;
     int uo_scratch;
+    /* a read whose computed defaults are owed (`loft_parse.h`, src/database/owed.rs) */
+    uint8_t uo_reading;
+    struct loft_uread *uo_read;
+    struct loft_uouter *uo_outer;
+    loft_ref uo_parsed;
     /* the frame a decode region's spans read (`@FR-R-DecodeView`, `loft_dv_text`), named by the
      * region's root for the length of its call */
     loft_ref dv_frame;

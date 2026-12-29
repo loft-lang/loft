@@ -8,6 +8,7 @@
 // `el_ex_bind` (what a bind to a local lowers to beside the `Set`).
 use el_fitted_functions;
 use el_fn_sources;
+use el_given_closure;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -71,6 +72,7 @@ use el_loop_walk;
 use el_ex_copy;
 use el_ex_deliver;
 use el_expressions;
+use el_ex_slot;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -857,14 +859,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `convert`'s tagged arm (`@FR-L-Null-Tag`, `@FR-L-Null-Which`): a `__nullable<S>` tail of a
   // non-slot return (`-> S?`, `-> S`, `-> &S`) is read through its tag, absence the reference null sentinel.
   if context == "return from block" && len(l) > 0 && is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(t)) {
-    rx = el_ex_into::read_through_tag(e, vars, ex(l[-1] ?? ir::NdNull, t));
+    rx = el_ex_slot::read_through_tag(e, vars, ex(l[-1] ?? ir::NdNull, t));
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     l = l[..-1] + [rx!.code];
     t = rx!.tp;
   } else if context == "return from block" && len(l) > 0 && (t is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(result) {
-    esnode = el_ex_into::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
+    esnode = el_ex_slot::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
     l = l[..-1] + [esnode];
   }
   converted = false;
@@ -1103,6 +1105,15 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           el::refuse(e, "a value block answering a record it builds from something other than a local");
         }
       }
+    }
+  }
+  // The TUPLE half: `{ w = (L { … }, 5); w }` hands on a copy of a local the block ends
+  // (`@FR-B-Copy`), or what takes it releases the member beside the work-ref it was built in.
+  if context != "return from block" && !e.first_pass && len(l) > 1 && el_types::base(t) is TyTuple {
+    handed = el_ex_tuple::block_local_copied(e, vars, l, t);
+    if handed != null {
+      l[-1] = handed!.code;
+      t = handed!.tp;
     }
   }
   // A value block whose tail is a text local the block defines answers a borrow of that local,
@@ -2099,9 +2110,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
     el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
     if op == "=" {
-      r.code = el_fn_sources::name_arm_closures(e, vars, fsv, r.code);
-      el_fn_sources::name_displaced_closure(e, vars, fsv, r.code);
-      el_fn_sources::note_bind(e, vars, fsv, r.code);
+      r.code = el_given_closure::bind_closure(e, vars, fsv, r.code);
     }
   } else if op == "=" && vars.closure_made {
     el_fn_sources::note_closure(vars, fsv);
@@ -2584,7 +2593,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // A compound assignment to a field of a `?` read (`v[0]?.k += x`): Rust binds the place once
   // (`__place_N`) and reads and writes through it — not carried.
   if op != "=" && rhs != null {
-    match e.p.nodes[target] {
+    match e.p.nodes[el_ex_bind::written_field(e, target)] {
       SMember { e: cme, call } => {
         // `@PLN102 F2`, `@FR-E-Asgn-Compound`: the place's addressing reduces EXACTLY ONCE.
         // Where the record the field is of is reached through a call — an index that calls
@@ -2850,7 +2859,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           pre_ops += [el_ir::v_set(snap, ir::NdTuple { items: sitems })];
           tx = ex(rename_reads(tx.code, tvar, snap), tx.tp);
         }
-        if op == "=" && (struct_ref(e, el_types::base(mt)) >= 0 || el_types::struct_enum_def(el_types::base(mt)) >= 0) {
+        if op == "=" && (el_ex_tuple::built_record(e, el_types::base(mt)) >= 0 || el_types::struct_enum_def(el_types::base(mt)) >= 0) {
           trm = assign_tuple_record_member(e, vars, tvar, tix, mt, tx, rhs!, pre_ops);
           if trm != null {
             return trm!;
@@ -3859,7 +3868,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el_vars::mark_copy_bound(vars, v, "parse_assign_op_inner");
   }
   if op == "=" {
-    ux = el_ex_tuple::unbox_tuple_element(e, vars, x);
+    ux = el_ex_tuple::unbox_tuple_element(e, vars, x, bind: true);
     if ux != null {
       x = ux!;
     }
@@ -3869,13 +3878,18 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // the `__tuple<…>` record) is unboxed at the bind, at the destination's members; a local that
   // is itself linked keeps the record.
   if op == "=" && v >= 0 && !amp_rhs {
+    // A local first bound to the record a call answers and then to a tuple is the tuple: pass 2
+    // reads the record into it (loft#3379).
+    if e.first_pass {
+      el_ex_tuple::settle_as_tuple(e, vars, v, x.tp);
+    }
     x = el_ex_tuple::unbox_tuple_bind(e, vars, v, x);
   }
   // `@FR-L-Null-Which`: a local spells `S?` as the pointer, so a tagged slot (a field, a vector
   // element) bound to one is read through its tag here, on both passes; a `&` keeps the slot.
   if op == "=" && is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
     kept_deps = el_types::deps(x.tp);
-    rx = el_ex_into::read_through_tag(e, vars, x);
+    rx = el_ex_slot::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3884,7 +3898,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1 met it
   // as a variable, whose type is the record's.
   if op == "=" && amp_rhs && v >= 0 && is_nullable_wrapper(e, x.tp) {
-    hx = el_ex_into::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
+    hx = el_ex_slot::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
     x = ex(hx.code, if hx.tp is TyOptional { el_types::base(hx.tp) } else { hx.tp });
   }
   if op == "=" && !amp_rhs && v >= 0 && amp_live && el_ex_assign_link::refuse_other_variant(e, el_types::base(el_vars::tp(vars, v)), x.tp) {
@@ -3893,7 +3907,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (…and a struct enum's `E?` field slot bound to a local is the pointer too,
   // `read_through_enum_slot`.)
   if op == "=" && !is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
-    snode = el_ex_into::enum_slot_read(e, x.code, x.tp, vars);
+    snode = el_ex_slot::enum_slot_read(e, x.code, x.tp, vars);
     stp = match el_ir::unspan(snode) {
       NdBlock { block: esb } => if esb[0].name == "enum_slot_read_named" && len(el_types::deps(esb[0].result[0] ?? ir::TyVoid)) > 0 { el_types::with_deps(x.tp, el_types::deps(esb[0].result[0]!)) } else { x.tp },
       _ => x.tp
@@ -3935,6 +3949,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       if x.tp is TyVoid {
         return x;
       }
+    } else if v >= 0 && !amp_rhs {
+      bx = el_ex_tuple::tuple_bound(e, vars, x);
+      if bx == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      x = bx!;
     }
   }
   // `@FR-B-Scope`, loft#1700: a bind after the name's block ended, at a type its old binding
@@ -4763,11 +4783,13 @@ fn group_respell(e: el::El, n: ir::Node, b: integer, subj: ir::Node, kt: integer
 // copied in where it may be another's store (`tuple_member_write_copy`).  `null` for any other.
 fn assign_tuple_keyed_or_inner(e: el::El, vars: el_vars::Vars, tvar: integer, tix: integer, mt: ir::TypeT, tx: Ex, rhs: integer, pre_ops: vector<ir::Node>) -> Ex? {
   same_keyed = keyed_kind(el_types::base(mt)) && !(mt is TyOptional) && !(tx.tp is TyOptional) && el_types::is_equal(e, el_types::base(mt), el_types::peel_link(tx.tp));
-  inner_lit = mt is TyTuple && e.p.nodes[rhs] is STupleLit && el_types::is_equal(e, mt, tx.tp);
-  if !same_keyed && !inner_lit {
+  inner = mt is TyTuple && el_types::is_equal(e, mt, tx.tp);
+  if !same_keyed && !inner {
     return null;
   }
-  wc = el_ex_tuple::member_write_copy(e, vars, tx.code, mt);
+  held = match el_ir::unspan(tx.code) { NdVar { n: hv } => hv, _ => el_ex_tuple::tuple_member_base(tx.code) };
+  copied = if inner && held >= 0 { el_ex_tuple::member_owned_copy(e, vars, held, tx.code, tx.tp) } else { null };
+  wc = el_ex_tuple::member_write_copy(e, vars, if copied == null { tx.code } else { copied!.code }, mt);
   if wc == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -4785,7 +4807,7 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
     put_nr = ir::NdTuplePut { var: tvar, idx: tix, inner: if e.first_pass { ir::NdNull } else { el::cl(e, "OpNullRefSentinel", []) } };
     return ex(if len(pre_ops) == 0 { put_nr } else { ir::NdInsert { items: pre_ops + [put_nr] } }, ir::TyVoid);
   }
-  same_rec = struct_ref(e, mb) >= 0 && struct_ref(e, tb) == struct_ref(e, mb);
+  same_rec = el_ex_tuple::built_record(e, mb) >= 0 && el_ex_tuple::built_record(e, tb) == el_ex_tuple::built_record(e, mb);
   same_enm = el_types::struct_enum_def(mb) >= 0 && (el_types::struct_enum_def(tb) == el_types::struct_enum_def(mb) || match tb { TyReference { n: vd0 } => vd0 >= 0 && el::def(e, vd0).def_type == el::DT_ENUM_VALUE && el::def(e, vd0).parent == el_types::struct_enum_def(mb), _ => false });
   if (!same_rec && !same_enm) || (!(mt is TyOptional) && (tx.tp is TyOptional)) {
     return null;

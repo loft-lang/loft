@@ -1,6 +1,7 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+use super::variant_types::TypePlace;
 use super::{
     Argument, DefType, FieldTable, Function, HashMap, HashSet, IntegerSpec, Level, Link, Parser,
     Position, ToString, Type, Value, complete_definition, diagnostic_format, is_camel, is_lower,
@@ -5091,6 +5092,7 @@ impl Parser {
                     constant = true;
                     const_pos = (at_const.line, at_const.pos);
                 }
+                self.type_place = TypePlace::Variant;
                 if let Some(tp) = self.parse_type_full(self.data.def_nr(fn_name), false) {
                     // @PLN25 E2/E3 — a `vector<Struct>` PARAM is already rewritten by
                     // the vector-type-resolution chokepoint (`sub_type` `vector` arm),
@@ -5554,6 +5556,7 @@ impl Parser {
                     crate::data::ConstParams::LIMIT
                 );
             }
+            self.type_place = TypePlace::Variant;
             if let Some(tp) = self.parse_type_full(d_nr, false) {
                 args.push(if is_ref { self.ref_var_type(tp) } else { tp });
                 consts.push(is_const);
@@ -5819,9 +5822,11 @@ impl Parser {
                 _ => {}
             }
         }
+        let place = std::mem::take(&mut self.type_place);
+        let at = self.lexer.name_pos();
         let t = self.parse_type_inner(on_d, type_name, returned);
         self.type_fact = self.own_fact.take().unwrap_or_default();
-        let t = t?;
+        let t = self.whole_enum(type_name, at, place, t?);
         // @PLN125 arc A step A2b — `Self.X`, an interface's ASSOCIATED TYPE used in one
         // of its own method signatures:
         //
@@ -6187,11 +6192,8 @@ impl Parser {
                         Type::Enum(_, false, _)
                     ) {
                         let enum_name = self.data.def(parent).name.clone();
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "'{type_name}' is a value of the plain enum '{enum_name}', not a type — nothing ever has type '{type_name}', so it cannot be a parameter, field or result type; take a '{enum_name}' and 'match' on its value"
-                        );
+                        let msg = Self::plain_value_type(type_name, &enum_name);
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
                     }
                 }
                 Some(Type::Reference(tp_nr, crate::data::Deps::unknown(dep)))
@@ -6307,6 +6309,7 @@ impl Parser {
 
     pub(crate) fn parse_type_full(&mut self, on_d: u32, returned: bool) -> Option<Type> {
         self.refuse_link_type();
+        let place = std::mem::take(&mut self.type_place);
         if self.lexer.has_token("(") {
             // Tuple type: (T1, T2, ...)
             let mut types = Vec::new();
@@ -6394,6 +6397,7 @@ impl Parser {
             self.type_fact = AliasFact::Plain;
             Some(tp)
         } else if let Some(id) = self.lexer.has_identifier() {
+            self.type_place = place;
             self.parse_type(on_d, &id, returned)
         } else {
             None
@@ -6621,6 +6625,7 @@ impl Parser {
             let element_is_template =
                 dn != u32::MAX && self.data.def_type(dn) == DefType::TypeTemplate;
             self.forward_template_args = false;
+            self.type_place = Self::type_place_in(type_name);
             if let Some(tp) = self.parse_type(on_d, &sub_name, false) {
                 // `reference<B<T>>` naming a generic struct declared BELOW: its arguments were
                 // read and set aside (`skip_forward_type_args`), so on this pass the pointer
@@ -9806,6 +9811,18 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Default-Field` — give each function field whose default names a function declared
+    /// below that function, before a body above the type is read against it.
+    pub(super) fn settle_named_defaults(&mut self) {
+        for (d_nr, field, source, name) in std::mem::take(&mut self.named_below) {
+            let f = self.data.source_nr(source, &name);
+            let a = self.data.attr(d_nr, &field);
+            if f != u32::MAX && a != usize::MAX && self.data.def_type(f) == DefType::Function {
+                self.data.set_attr_value(d_nr, a, Value::Int(f as i32));
+            }
+        }
+    }
+
     pub(crate) fn parse_stored_default(
         &mut self,
         d_nr: u32,
@@ -10050,7 +10067,23 @@ impl Parser {
             || self.lexer.diagnostics().mark() != said
             || !default_replayable_in_place(value, site)
             || self.calls_an_unread_text_body(value);
-        let mint = if self.declares() {
+        // `@FR-F-Default-Field` — a function field's default that only NAMES a function declared
+        // below builds nothing: the walk that knows the name reads it as that function, and this
+        // one has no value to give yet.  Minted, it was a call that answers a function, which a
+        // field cannot tell from one that answers a closure.
+        let names_one_below = forward_reference
+            && matches!(a_type.base(), Type::Function(..))
+            && matches!(value.unspan(), Value::Var(_))
+            && !reads_record;
+        let mint = if names_one_below {
+            if let Value::Var(v) = value.unspan() {
+                let named = format!("n_{}", self.vars.name(*v));
+                self.named_below
+                    .push((d_nr, a_name.clone(), self.data.source, named));
+            }
+            *value = Value::Null;
+            false
+        } else if self.declares() {
             checked_narrow || calls_below || builds
         } else {
             self.minted_default_nr(&dflt_fn, params) != u32::MAX
@@ -10909,6 +10942,7 @@ impl Parser {
     pub(crate) fn synth_drop_cascades(&mut self) {
         // The parse unit is finished: what every fn field holds is known from here on.
         self.data.fn_fields_settled = self.data.definitions();
+        self.name_functions();
         // `(H-Copy-Lease)`'s cascades are independent of the drop ones and can exist in a program
         // that declares no `OpDrop`, so they are made before the drop pass's early return.
         self.synth_copy_cascades();
@@ -11105,6 +11139,13 @@ impl Parser {
     /// default reads `$` as a constructor's does.  A constant default needs none: the store
     /// layer writes it directly (`Stores::write_absent_value`).
     pub(crate) fn synth_upgrade_fills(&mut self) {
+        for (d_nr, a_nr) in self.computed_defaults() {
+            self.synth_upgrade_fill(d_nr, a_nr);
+        }
+    }
+
+    /// Every field whose declared default the program computes, by definition and attribute.
+    fn computed_defaults(&self) -> Vec<(u32, usize)> {
         let mut todo: Vec<(u32, usize)> = Vec::new();
         for d_nr in 0..self.data.definitions() {
             // An instance whose arguments still name a type variable is never a record a store
@@ -11125,9 +11166,7 @@ impl Parser {
                 todo.push((d_nr, a_nr));
             }
         }
-        for (d_nr, a_nr) in todo {
-            self.synth_upgrade_fill(d_nr, a_nr);
-        }
+        todo
     }
 
     /// One fill function — see [`Self::synth_upgrade_fills`].
@@ -11336,6 +11375,14 @@ impl Parser {
     /// ([`Self::synth_upgrade_fills`]) and then finishes the call (`Stores::owed_finish`).
     /// A program that calls none of them gets no drain.
     fn synth_upgrade_drain(&mut self) {
+        // A default whose value the first pass could not read yet (`P.parse(…)`) was laid out as a
+        // field with none.
+        for (d_nr, a_nr) in self.computed_defaults() {
+            let tp = self.data.def(d_nr).known_type();
+            let name = self.data.attr_name(d_nr, a_nr);
+            self.database.set_field_computed(tp, &name);
+        }
+        self.read_ahead();
         let loads: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| {
                 self.data.def_type(d) == DefType::Function
@@ -11346,9 +11393,12 @@ impl Parser {
             return;
         }
         let mut drain = self.data.made_nr("n___upgrade_drain");
-        let callers: Vec<u32> = (0..self.data.definitions())
-            .filter(|&d| d != drain && Self::calls_unwrapped(&self.data.def(d).code, &loads, drain))
-            .collect();
+        let find = |data: &crate::data::Data, drain: u32| -> Vec<u32> {
+            (0..data.definitions())
+                .filter(|&d| d != drain && Self::calls_unwrapped(&data.def(d).code, &loads, drain))
+                .collect()
+        };
+        let mut callers = find(&self.data, drain);
         // A function placed from a header has no code here: its file says whether it calls a
         // loader (`headers::Header::loads`), and its own build wraps the call.
         if callers.is_empty() && !self.data.loads_elsewhere {
@@ -11357,7 +11407,10 @@ impl Parser {
         if drain == u32::MAX {
             self.synth_upgrade_fills();
             self.synth_upgrade_routines();
+            // A default may itself read a text or load a store.
+            self.read_ahead();
             drain = self.synth_drain_fn();
+            callers = find(&self.data, drain);
         }
         let mut register = self.data.made_nr("n___upgrade_register");
         if register == u32::MAX {
@@ -11369,6 +11422,78 @@ impl Parser {
             Self::wrap_loads(&mut code, &loads, drain, register);
             self.data.definitions[d as usize].code = code;
         }
+    }
+
+    /// `@FR-F-Default-Field` — `text as T` and `T.parse(…)` where the text can leave out a field
+    /// whose default the program computes: the read becomes a call the drain wraps, as a
+    /// `store_load` is, and the cast answers the record it made
+    /// (`Stores::parse_ahead`, `Stores::take_parsed`).
+    ///
+    /// ```text
+    /// OpCastVectorFromText(if store_parse_ahead(t, <T>, checked) { "" } else { "" }, <T>, checked + 2)
+    /// ```
+    fn read_ahead(&mut self) {
+        let (cast, json) = (
+            self.data.def_nr("OpCastVectorFromText"),
+            self.data.def_nr("n_struct_from_jsonvalue"),
+        );
+        if !self.database.any_computed() {
+            return;
+        }
+        let asked = std::cell::RefCell::new(HashMap::new());
+        let database = &self.database;
+        let leaves = |t: u16| {
+            *asked
+                .borrow_mut()
+                .entry(t)
+                .or_insert_with(|| database.leaves_computed(t))
+        };
+        let ahead = [
+            self.data.def_nr("n_store_parse_ahead"),
+            self.data.def_nr("n_store_parse_ahead_json"),
+        ];
+        let owes = |v: &Value| match v {
+            Value::Call(d, args) if *d == cast || *d == json => {
+                matches!(args.get(1).map(Value::unspan), Some(Value::Int(t))
+                    if u16::try_from(*t).is_ok_and(leaves))
+                    && !matches!(args.get(2).map(Value::unspan), Some(Value::Int(c)) if c & 2 != 0)
+            }
+            _ => false,
+        };
+        for d in 0..self.data.definitions() as usize {
+            if !self.data.definitions[d].code.any_node(&mut |v| owes(v)) {
+                continue;
+            }
+            let mut code = std::mem::replace(&mut self.data.definitions[d].code, Value::Null);
+            Self::cast_after_read(&mut code, &owes, cast, ahead);
+            self.data.definitions[d].code = code;
+        }
+    }
+
+    fn cast_after_read(v: &mut Value, owes: &impl Fn(&Value) -> bool, cast: u32, ahead: [u32; 2]) {
+        v.for_each_child_mut(&mut |c| Self::cast_after_read(c, owes, cast, ahead));
+        if !owes(v) {
+            return;
+        }
+        let Value::Call(d, args) = v else { return };
+        let mut args = std::mem::take(args);
+        let tp = args[1].clone();
+        let checked = matches!(args.get(2).map(Value::unspan), Some(Value::Int(1)));
+        let read = if *d == cast {
+            args[2] = Value::Boolean(checked);
+            Value::Call(ahead[0], args)
+        } else {
+            Value::Call(ahead[1], args)
+        };
+        let none = || Value::Text(String::new());
+        *v = Value::Call(
+            cast,
+            vec![
+                v_if(read, none(), none()),
+                tp,
+                Value::Int(2 + i32::from(checked)),
+            ],
+        );
     }
 
     /// Does `v` call one of `loads` outside a `drain` call?

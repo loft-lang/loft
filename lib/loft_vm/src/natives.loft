@@ -264,6 +264,8 @@ pub fn native_handler(name: text) -> integer {
     "t_9JsonValue_item" => N_JV + 8,
     "t_9JsonValue_keys" => N_JV + 9,
     "n_struct_from_jsonvalue" => N_JV + 10,
+    "n_store_parse_ahead_json" => N_JV + 11,
+    "n_store_parse_ahead" => N_JV + 12,
     "t_9JsonValue_len" => N_JV + 20,
     "t_9JsonValue_as_long" => N_JV + 21,
     "t_9JsonValue_as_bool" => N_JV + 22,
@@ -675,6 +677,26 @@ fn call_jv(w: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector
     } else {
       set(stk, sp, jn);
     }
+    return sp + 8;
+  }
+  if w == 11 || w == 12 {
+    // A read whose computed defaults the drain fills: a JsonValue or a text, its type, and for a
+    // text whether a misfit answers null.
+    strict = 0;
+    if w == 12 {
+      strict = if get_bool(stk, sp - 8) { 65536 } else { 0 };
+      sp -= 8;
+    }
+    atp = get(stk, sp - 8) ?? 0;
+    sp -= 24;
+    ptypes::prepare(img.types, atp, ptold);
+    if w == 12 {
+      crt::jv_ref(w, io, NULL_STORE, 0, 0, crt::stack_str(stk, sp) ?? "", atp + strict, 0.0);
+    } else {
+      crt::slot_ref(io, stk, sp);
+      crt::jv_ref(w, io, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, "", atp, 0.0);
+    }
+    set_bool(stk, sp, true);
     return sp + 8;
   }
   // A reference answer.

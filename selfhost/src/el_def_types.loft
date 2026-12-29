@@ -1015,7 +1015,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
           e.context = saved_ctx;
           return;
         }
-        t = el_types::parse_type(e, tp!);
+        t = el_types::variant_or_type(e, tp!);
         if t == null || (amp && t! is TyTuple) {
           e.type_vars = saved_tvs;
           e.context = saved_ctx;

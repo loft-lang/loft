@@ -7158,3 +7158,49 @@ fn a_file_that_names_a_module_only_the_program_loads_is_built_after_that_module_
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// A placed file's declarations name the files it reaches without a `use`: `S` of `a` lists the
+/// method `extra` that `b` declares, and `twice` calls it.  A job for `u`, which uses only `a`,
+/// places `b` beside it (`@reaches`, `Parser::reachable_headers`), so an edit of `u` is built from
+/// the headers as they stand (loft#3411).  By hand: `twice` is `(4 + 1) * 2` = 10, `extra` 5,
+/// and `three` 10 + 3; the edit makes it 10 + 5.
+/// @falsified-at ba163d5d27: the second build is refused, `Unknown field S.extra` in `a`.
+#[test]
+fn a_file_is_placed_with_the_files_its_types_methods_come_from() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("reached");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "pub struct S { pub n: integer }\n\npub fn twice(self: S) -> integer {\n  self.extra() * 2\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\n\npub fn extra(self: a::S) -> integer {\n  self.n + 1\n}\n",
+        ),
+        (
+            "lib/u.loft",
+            "use a;\n\npub fn three(s: a::S) -> integer {\n  s.twice() + 3\n}\n",
+        ),
+        (
+            "main.loft",
+            "use a;\nuse b;\nuse u;\n\nfn main() {\n  s = a::S { n: 4 };\n  println(\"{s.twice()} {s.extra()} {u::three(s)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "10 5 13");
+    edit(&dir, "lib/u.loft", "+ 3", "+ 5");
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, "10 5 15");
+    assert_eq!(moved.fronts, ["lib/u.loft"]);
+    assert_eq!(
+        moved.job_parsed,
+        Vec::<String>::new(),
+        "`a` and `b` are placed"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

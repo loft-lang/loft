@@ -332,6 +332,7 @@ pub(super) fn run_scan_phase(
     for a in function.arguments() {
         scopes.var_scope.insert(a, 0);
     }
+    super::tuple_members::settle_rebound_tuples(orig_code, &mut function, data);
     // `@FR-B-Disturb`'s materialise buffers, made before the scan for the reason the witnesses
     // below are: the scan places each exit's frees as it reaches it, so a buffer made later —
     // at the bind — is missing from every exit before that bind (`Scopes::materialise_buffers`).

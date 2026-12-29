@@ -25,6 +25,8 @@
 #define LOFT_P_CHILD 16
 #define LOFT_P_OTHER 17
 #define LOFT_P_KEYED 18
+/* The slot of a function value: a text names the function (`@FR-D-Function`). */
+#define LOFT_P_FN 19
 /* The `keyed` of a linked vector's slot list (`Parts::Array`): its records are its own. */
 #define LOFT_P_ARRAY 6
 
@@ -88,7 +90,124 @@ typedef struct {
     uint8_t some;                /* a `__nullable<S>`'s `Some` value; 0 for any other enum */
     uint16_t payload_tp, payload_pos; /* the `Some` variant's `payload` field */
     uint8_t refs;                /* a value of it can hold a stored reference (`@FR-F-Read-Ref`) */
+    uint8_t owes;                /* a value of it can hold a field with a computed default */
 } loft_ptype;
+
+/* ── What a load of another layout or a read of a text owes the program's drain (`Owed`,
+ * src/database/upgrade.rs, src/database/owed.rs) ── */
+typedef struct loft_uowe { loft_ref rec; int64_t key; loft_ref old; } loft_uowe;
+/* What a read left for the end of its drain: the record, its type table and its errors. */
+typedef struct loft_uread { loft_ref into; const loft_ptype *tab; loft_text *errs; size_t n; } loft_uread;
+/* The list of a drain that waits for one inside it. */
+typedef struct loft_uouter {
+    loft_uowe *uo;
+    size_t n, cap, at;
+    loft_ref from;
+    int scratch;
+    loft_uread *read;
+    struct loft_uouter *outer;
+} loft_uouter;
+/* An owed entry nothing is done for: the text gave its field a value after all. */
+#define LOFT_UO_DROPPED (-1)
+
+static void loft_uo_push(loft_cx *cx, loft_ref rec, int64_t key, loft_ref old) {
+    if (cx->uo_n == cx->uo_cap) {
+        cx->uo_cap = cx->uo_cap ? cx->uo_cap * 2 : 32;
+        cx->uo = (loft_uowe *) realloc(cx->uo, cx->uo_cap * sizeof *cx->uo);
+        if (!cx->uo) { fputs("loft: out of memory\n", stderr); abort(); }
+    }
+    loft_uowe o = { rec, key, old };
+    cx->uo[cx->uo_n++] = o;
+}
+
+/* `reset_owed`: forget what a drain still owed, releasing the routines' scratch store. */
+static void loft_uo_reset(loft_cx *cx) {
+    cx->uo_n = 0;
+    cx->uo_at = 0;
+    cx->uo_from = loft_ref_null(cx);
+    if (cx->uo_scratch >= 0) loft_store_drop(cx, (uint16_t) cx->uo_scratch);
+    cx->uo_scratch = -1;
+}
+
+/* `begin_owed`: a list of its own for a call that can owe.  A list the drain is walking stands by
+ * until this one is finished: the call is made by a fill or a routine of it. */
+static void loft_uo_begin(loft_cx *cx) {
+    if (cx->uo_at > 0) {
+        loft_uouter *o = (loft_uouter *) malloc(sizeof *o);
+        if (!o) { fputs("loft: out of memory\n", stderr); abort(); }
+        o->uo = cx->uo;
+        o->n = cx->uo_n;
+        o->cap = cx->uo_cap;
+        o->at = cx->uo_at;
+        o->from = cx->uo_from;
+        o->scratch = cx->uo_scratch;
+        o->read = cx->uo_read;
+        o->outer = cx->uo_outer;
+        cx->uo_outer = o;
+        cx->uo = 0;
+        cx->uo_cap = 0;
+        cx->uo_scratch = -1;
+    }
+    loft_uo_reset(cx);
+    cx->uo_read = 0;
+}
+
+/* `owed_key` / `routine_key`: the key a drain matches an owed fill by. */
+static int64_t loft_uo_key(loft_cx *cx, uint16_t tp, uint16_t field) {
+    (void) cx;
+    return ((int64_t) tp << 16) | field;
+}
+/* `file_key`: the key of an entry the drain files into field `field` of a record of type `tp`. */
+static int64_t loft_uo_file_key(loft_cx *cx, uint16_t tp, uint16_t field) { return -2 - loft_uo_key(cx, tp, field); }
+
+static void loft_uo_file(loft_cx *cx, loft_ref rec, int64_t key, loft_ref to);
+
+static int64_t loft_store_upgrade_owed_next(loft_cx *cx) {
+    while (cx->uo_at < cx->uo_n) {
+        loft_uowe o = cx->uo[cx->uo_at++];
+        if (o.key >= 0) return o.key;
+        if (o.key != LOFT_UO_DROPPED) loft_uo_file(cx, o.rec, o.key, o.old);
+    }
+    return -1;
+}
+
+static loft_ref loft_store_upgrade_owed_record(loft_cx *cx) {
+    return cx->uo_at > 0 && cx->uo_at <= cx->uo_n ? cx->uo[cx->uo_at - 1].rec : loft_ref_null(cx);
+}
+
+static loft_ref loft_store_upgrade_owed_old(loft_cx *cx) {
+    return cx->uo_at > 0 && cx->uo_at <= cx->uo_n ? cx->uo[cx->uo_at - 1].old : loft_ref_null(cx);
+}
+
+static loft_ref loft_store_upgrade_owed_from(loft_cx *cx) { return cx->uo_from; }
+
+static uint8_t loft_store_upgrade_owed_finish(loft_cx *cx) {
+    loft_uo_reset(cx);
+    loft_uread *r = cx->uo_read;
+    if (r) {
+        /* What the read said stays said: a fill may have read a text of its own. */
+        loft_jerr_clear(cx);
+        for (size_t i = 0; i < r->n; i++) loft_jerr_take(cx, r->errs[i]);
+        cx->uo_parsed = r->into;
+        cx->uo_read = 0;
+        free(r->errs);
+        free(r);
+    }
+    if (cx->uo_outer) {
+        loft_uouter *o = cx->uo_outer;
+        free(cx->uo);
+        cx->uo = o->uo;
+        cx->uo_n = o->n;
+        cx->uo_cap = o->cap;
+        cx->uo_at = o->at;
+        cx->uo_from = o->from;
+        cx->uo_scratch = o->scratch;
+        cx->uo_read = o->read;
+        cx->uo_outer = o->outer;
+        free(o);
+    }
+    return 1;
+}
 
 /* The program's type table (`loft_types`), which a keyed collection's insert releases a
  * displaced record through; written after the runtime, beside `loft_ptypes`. */
@@ -96,7 +215,12 @@ static const loft_tdesc *loft_parse_types(loft_cx *cx);
 
 /* `WalkErr`: the offset an error reports and its path, segments in the order they were put in
  * front (the innermost first). */
-typedef struct { size_t at; loft_text *seg; size_t n, cap; } loft_werr;
+typedef struct {
+    size_t at;
+    loft_text *seg;
+    size_t n, cap;
+    loft_text why; /* what the value should have been, where its place alone does not say it */
+} loft_werr;
 typedef struct { loft_werr *e; size_t n, cap; } loft_werrs;
 
 static loft_werr *loft_werrs_push(loft_cx *cx, loft_werrs *l, size_t at) {
@@ -133,6 +257,7 @@ static void loft_werrs_free(loft_cx *cx, loft_werrs *l) {
     for (size_t i = 0; i < l->n; i++) {
         for (size_t k = 0; k < l->e[i].n; k++) loft_text_free(cx, &l->e[i].seg[k]);
         free(l->e[i].seg);
+        loft_text_free(cx, &l->e[i].why);
     }
     free(l->e);
     memset(l, 0, sizeof *l);
@@ -150,6 +275,10 @@ static void loft_walk_err_text(loft_cx *cx, loft_text *out, const uint8_t *text,
         const loft_text *s = &e->seg[k - 1];
         if (k < e->n && !(s->len && s->p[0] == '[')) loft_push_char(cx, out, '.');
         loft_push(cx, out, s->p, s->len);
+    }
+    if (e->why.len) {
+        loft_push_cstr(cx, out, ": ");
+        loft_push(cx, out, e->why.p, e->why.len);
     }
 }
 
@@ -221,6 +350,12 @@ static int loft_pw_declared(loft_cx *cx, loft_pw *w, uint16_t rec_tp, uint16_t f
         return 0;
     const loft_pfield *f = &w->P[rec_tp].fields[field];
     if (LOFT_PD_KIND(f->dkind) == LOFT_PD_NONE) return 0;
+    /* A function's default is its number: the declaration names it, and may name one that a text
+     * cannot. */
+    if (w->P[f->content].kind == LOFT_P_FN) {
+        loft_p_u32(cx, slot, (uint32_t) f->di);
+        return 1;
+    }
     loft_jv v;
     memset(&v, 0, sizeof v);
     switch (LOFT_PD_KIND(f->dkind)) {
@@ -311,6 +446,7 @@ static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, 
         return;
     }
     case LOFT_P_NINTRAW: loft_p_u32(cx, rec, t->nullable ? 0xFFFFFFFFu : 0); return;
+    case LOFT_P_FN: loft_p_u32(cx, rec, 0); return;
     case LOFT_P_RECORD:
         if (t->zero_default) {
             memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, t->size);
@@ -375,7 +511,8 @@ static void loft_pw_absent(loft_cx *cx, loft_pw *w, uint16_t tp, uint16_t rec_tp
     }
     /* `@FR-D-Enum`: a non-null field of an enum that has no default has no value to take; the
      * parse made none. */
-    if (!nullable && !w->unfilled && tp != 0xFFFF && w->P[tp].kind == LOFT_P_ENUM && w->P[tp].strict_enum && !w->P[tp].dflt)
+    if (!nullable && !w->unfilled
+        && !(cx->uo_reading && field != 0xFFFF && (w->P[rec_tp].fields[field].dkind & LOFT_PD_COMPUTED)) && tp != 0xFFFF && w->P[tp].kind == LOFT_P_ENUM && w->P[tp].strict_enum && !w->P[tp].dflt)
         w->unfilled = w->P[rec_tp].fields[field].name;
     if (field == 0xFFFF) loft_pw_absent_element(cx, w, tp, slot);
     else loft_pw_default(cx, w, tp, nullable, 1, slot);
@@ -396,15 +533,89 @@ static int loft_pw_group_found(const loft_ptype *t, uint16_t f, const uint8_t *f
     return 0;
 }
 
+/* `owe_whole`: the value of type `tp` at `to` was given its default as a whole, so the computed
+ * ones in it are owed: a record's, those of the variant an enum holds, and of a value held out of
+ * line.  A field's own comes after those of the value in it. */
+static void loft_pw_owe_whole(loft_cx *cx, const loft_pw *w, uint16_t tp, loft_ref to) {
+    if (!cx->uo_reading || tp == 0xFFFF || !w->P[tp].owes) return;
+    const loft_ptype *t = &w->P[tp];
+    loft_store_t *s = loft_store_of(cx, to);
+    if (t->kind == LOFT_P_CHILD) {
+        loft_ref child = to;
+        child.rec = loft_u32(cx, s, to.rec, to.pos);
+        child.pos = 8;
+        if (child.rec != 0 && child.rec != 0xFFFFFFFF) loft_pw_owe_whole(cx, w, t->elem, child);
+    } else if (t->kind == LOFT_P_ENUM) {
+        uint8_t tag = *loft_at(cx, s, to.rec, to.pos);
+        if (tag != 0 && tag <= t->n) loft_pw_owe_whole(cx, w, t->vtypes[tag - 1], to);
+    } else if (t->kind == LOFT_P_RECORD) {
+        for (uint16_t f = 0; f < t->n; f++) {
+            loft_ref at = to;
+            at.pos += t->fields[f].pos;
+            loft_pw_owe_whole(cx, w, t->fields[f].content, at);
+            if (t->fields[f].dkind & LOFT_PD_COMPUTED) loft_uo_push(cx, to, loft_uo_key(cx, tp, f), loft_ref_null(cx));
+        }
+    }
+}
+
+/* `owe_absent`: field `field` of the `rec_tp` at `base` was given its absent value. */
+static void loft_pw_owe_absent(loft_cx *cx, const loft_pw *w, loft_ref base, uint16_t rec_tp, uint16_t field) {
+    if (!cx->uo_reading) return;
+    const loft_pfield *f = &w->P[rec_tp].fields[field];
+    if (f->dkind & LOFT_PD_COMPUTED) {
+        loft_uo_push(cx, base, loft_uo_key(cx, rec_tp, field), loft_ref_null(cx));
+        return;
+    }
+    base.pos += f->pos;
+    loft_pw_owe_whole(cx, w, f->content, base);
+}
+
+/* `owe_absent_at`: `owe_absent` for the value `loft_pw_absent_at` wrote.  A collection field
+ * arrives with the record itself, any other with its own slot. */
+static void loft_pw_owe_absent_at(loft_cx *cx, const loft_pw *w, uint16_t tp, uint16_t rec_tp, uint16_t field, loft_ref to) {
+    if (!cx->uo_reading) return;
+    if (field == 0xFFFF || rec_tp == 0xFFFF) {
+        loft_pw_owe_whole(cx, w, tp, to);
+        return;
+    }
+    if (w->P[rec_tp].kind != LOFT_P_RECORD || field >= w->P[rec_tp].n) return;
+    if (!loft_p_coll(cx, w, tp)) to.pos -= w->P[rec_tp].fields[field].pos;
+    loft_pw_owe_absent(cx, w, to, rec_tp, field);
+}
+
+/* What each member of a record under way owes, for a name the text writes twice: the last one
+ * stands (`owed_member`). */
+typedef struct { uint16_t field; size_t from, to; } loft_uspan;
+typedef struct { loft_uspan *e; size_t n, cap; } loft_uspans;
+
+static void loft_uo_member(loft_cx *cx, loft_uspans *by, uint16_t field, size_t mark) {
+    if (!cx->uo_reading) return;
+    size_t keep = 0;
+    for (size_t i = 0; i < by->n; i++) {
+        if (by->e[i].field != field) { by->e[keep++] = by->e[i]; continue; }
+        for (size_t k = by->e[i].from; k < by->e[i].to; k++) cx->uo[k].key = LOFT_UO_DROPPED;
+    }
+    by->n = keep;
+    if (cx->uo_n <= mark) return;
+    if (by->n == by->cap) {
+        by->cap = by->cap ? by->cap * 2 : 4;
+        by->e = (loft_uspan *) realloc(by->e, by->cap * sizeof *by->e);
+        if (!by->e) { fputs("loft: out of memory\n", stderr); abort(); }
+    }
+    by->e[by->n++] = (loft_uspan) { field, mark, cx->uo_n };
+}
+
 /* `write_absent_fields`: every field of `tp` at `base` no member named (`found`, one flag per
- * field, or none at all). */
-static void loft_pw_absent_fields(loft_cx *cx, loft_pw *w, uint16_t tp, loft_ref base, const uint8_t *found) {
+ * field, or none at all).  `last`: no member is read after this, so a default the program computes
+ * is owed. */
+static void loft_pw_absent_fields(loft_cx *cx, loft_pw *w, uint16_t tp, loft_ref base, const uint8_t *found, int last) {
     const loft_ptype *t = &w->P[tp];
     for (uint16_t f = 0; f < t->n; f++) {
         if (t->fields[f].skip || (found && (found[f] || loft_pw_group_found(t, f, found)))) continue;
         loft_ref slot = base;
         slot.pos += t->fields[f].pos;
         loft_pw_absent(cx, w, t->fields[f].content, tp, f, slot);
+        if (last) loft_pw_owe_absent(cx, w, base, tp, f);
     }
 }
 
@@ -623,6 +834,48 @@ static void loft_pw_absent_element(loft_cx *cx, loft_pw *w, uint16_t tp, loft_re
     loft_pw_element(cx, w, tp, loft_pw_may_be_null(w), w->slot.field, slot);
 }
 
+/* `holds_entries`: does an entry of the collection of type `coll` lie in the collection's own
+ * record? */
+static int loft_pw_holds(const loft_pw *w, uint16_t coll) {
+    const loft_ptype *c = &w->P[coll];
+    return c->kind != LOFT_P_KEYED || c->keyed == LOFT_KEYED_SORTED || (c->keyed == LOFT_KEYED_HASH && !c->linked);
+}
+
+/* `new_entry`: the record the next entry is read into, one of its own when `staged` — the entry
+ * may need a computed field for its key, and moves when the collection grows. */
+static loft_ref loft_pw_entry(loft_cx *cx, loft_pw *w, int staged, loft_ref to, uint16_t rec_tp, uint16_t field) {
+    uint16_t coll = field == 0xFFFF ? rec_tp : w->P[rec_tp].fields[field].content;
+    if (!staged || !loft_pw_holds(w, coll)) return loft_pw_new(cx, w, to, rec_tp, field);
+    uint32_t nr = loft_claim(cx, loft_store_of(cx, to), 1 + (w->P[w->P[coll].elem].size + 7u) / 8u);
+    loft_zero_fill(cx, loft_store_of(cx, to), nr);
+    return (loft_ref) { to.store_nr, nr, 8, 0 };
+}
+
+/* `finish_entry`: the entry filed, or put off to the drain when `staged`. */
+static void loft_pw_entry_end(loft_cx *cx, loft_pw *w, int staged, loft_ref to, uint16_t rec_tp, uint16_t field, loft_ref rec) {
+    if (staged) loft_uo_push(cx, rec, loft_uo_file_key(cx, rec_tp, field), to);
+    else loft_pw_finish(cx, w, to, rec_tp, field, rec);
+}
+
+/* `file_owed`: a staged entry into the collection its key names, in the record `to`. */
+static void loft_uo_file(loft_cx *cx, loft_ref rec, int64_t key, loft_ref to) {
+    int64_t of = -2 - key;
+    uint16_t rec_tp = (uint16_t) (of >> 16), field = (uint16_t) (of & 0xFFFF);
+    loft_pw w;
+    memset(&w, 0, sizeof w);
+    w.P = cx->uo_read->tab;
+    uint16_t coll = field == 0xFFFF ? rec_tp : w.P[rec_tp].fields[field].content;
+    if (!loft_pw_holds(&w, coll)) {
+        loft_pw_finish(cx, &w, to, rec_tp, field, rec);
+        return;
+    }
+    loft_ref entry = loft_pw_new(cx, &w, to, rec_tp, field);
+    loft_store_t *s = loft_store_of(cx, to);
+    memcpy(loft_at(cx, s, entry.rec, entry.pos), loft_at(cx, s, rec.rec, rec.pos), w.P[w.P[coll].elem].size);
+    loft_pw_finish(cx, &w, to, rec_tp, field, entry);
+    loft_st_delete(cx, loft_store_of(cx, to), rec.rec);
+}
+
 /* One member or element of a tree walked one level deeper: `@FR-F-Render-Child` — past a segment
  * the walk goes on over a fresh stack (`loft_deep_call`). */
 typedef struct {
@@ -661,6 +914,7 @@ static int loft_pw_struct(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp
     uint32_t rec = to.rec == 0 ? loft_claim(cx, loft_store_of(cx, to), (t->size + 7u) / 8u) : to.rec;
     uint8_t *found = (uint8_t *) calloc(t->n ? t->n : 1, 1);
     if (!found) { fputs("loft: out of memory\n", stderr); abort(); }
+    loft_uspans by = { 0, 0, 0 };
     for (size_t m = 0; m < v->nkids; m++) {
         const loft_text *name = &v->keys[m];
         for (uint16_t f = 0; f < t->n; f++) {
@@ -671,7 +925,7 @@ static int loft_pw_struct(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp
                 target.rec = rec;
                 target.pos = fld + fd->pos;
             }
-            size_t seen = errs->n;
+            size_t seen = errs->n, owed = cx->uo_n;
             loft_pslot around = w->slot;
             w->slot = (loft_pslot) { fd, 0, 0 };
             loft_pw_nested(cx, w, &v->kids[m], fd->content, tp, f, target, v->key_offs[m], errs);
@@ -682,13 +936,16 @@ static int loft_pw_struct(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp
                 if (errs->e[k].n == 0) found[f] = 0;
                 loft_werr_front(cx, &errs->e[k], name->p, name->len);
             }
+            if (!found[f] && cx->uo_reading) cx->uo_n = owed;
+            loft_uo_member(cx, &by, f, owed);
             break;
         }
     }
     loft_ref base = to;
     base.rec = rec;
     base.pos = fld;
-    loft_pw_absent_fields(cx, w, tp, base, found);
+    loft_pw_absent_fields(cx, w, tp, base, found, 1);
+    free(by.e);
     free(found);
     return 1;
 }
@@ -718,6 +975,63 @@ static uint8_t loft_p_variant(loft_cx *cx, const loft_ptype *t, const char *name
     return 0;
 }
 
+/* `to_exact_json`: `v` as a text that reads back as the same tree, a whole double as `3.0`. */
+static void loft_jv_exact(loft_cx *cx, loft_text *out, const loft_jv *v) {
+    switch (v->kind) {
+    case LOFT_JV_BOOL: loft_push_cstr(cx, out, v->b ? "true" : "false"); return;
+    case LOFT_JV_INT: loft_push_i64(cx, out, v->i); return;
+    case LOFT_JV_NUMBER: {
+        if (v->s.len) { loft_text_append(cx, out, loft_view(cx, &v->s)); return; }
+        if (!isfinite(v->n)) { loft_push_cstr(cx, out, "null"); return; }
+        size_t from = out->len;
+        loft_push_shortest(cx, out, v->n, 0);
+        for (size_t k = from; k < out->len; k++)
+            if (out->p[k] == '.' || out->p[k] == 'e') return;
+        loft_push_cstr(cx, out, ".0");
+        return;
+    }
+    case LOFT_JV_STR: case LOFT_JV_IDENT: loft_push_json(cx, out, loft_view(cx, &v->s)); return;
+    case LOFT_JV_ARRAY: case LOFT_JV_OBJECT: {
+        int obj = v->kind == LOFT_JV_OBJECT;
+        loft_push_char(cx, out, obj ? '{' : '[');
+        for (size_t k = 0; k < v->nkids; k++) {
+            if (k) loft_push_char(cx, out, ',');
+            if (obj) {
+                loft_push_json(cx, out, loft_view(cx, &v->keys[k]));
+                loft_push_char(cx, out, ':');
+            }
+            loft_jv_exact(cx, out, &v->kids[k]);
+        }
+        loft_push_char(cx, out, obj ? '}' : ']');
+        return;
+    }
+    default: loft_push_cstr(cx, out, "null"); return;
+    }
+}
+
+/* `read_function`: the slot `to` of a function value takes the function the text names in full.
+ * Nothing else is one: the error says what the text should name. */
+static int loft_pw_function(loft_cx *cx, const loft_jv *v, uint16_t tp, const char *type, loft_ref to, size_t at, loft_werrs *errs) {
+    if (v->kind == LOFT_JV_STR)
+        for (const loft_fnname *f = loft_parse_types(cx)[tp].fns; f->name; f++)
+            if (strlen(f->name) == v->s.len && memcmp(f->name, v->s.p, v->s.len) == 0) {
+                loft_p_u32(cx, to, f->nr);
+                return 1;
+            }
+    loft_text *why = &loft_werrs_push(cx, errs, at)->why;
+    int64_t n;
+    loft_jv_exact(cx, why, v);
+    if (loft_jv_whole(cx, v, &n)) {
+        loft_push_cstr(cx, why, " is not the name of a function. Write this text again with this loft, or put the function's name there.");
+    } else {
+        /* The type as the program writes it (`Type::function_type`). */
+        loft_push_cstr(cx, why, " is not the name of a function of type `");
+        loft_push(cx, why, type, strcspn(type, "#"));
+        loft_push_cstr(cx, why, "`.");
+    }
+    return 0;
+}
+
 /* `walk_parsed_into`: tree `v` into the `tp` at `to`; each misfit in `errs`, and 0 when `v` itself
  * does not fit. */
 static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, uint16_t rec_tp, uint16_t field, loft_ref to,
@@ -725,6 +1039,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
     if (v->kind == LOFT_JV_NULL) {
         int misfit = w->checked && loft_pw_strict_enum_field(w, tp, rec_tp, field);
         loft_pw_absent_at(cx, w, tp, rec_tp, field, to);
+        loft_pw_owe_absent_at(cx, w, tp, rec_tp, field, to);
         return misfit ? LOFT_PW_MISFIT(errs, at) : 1;
     }
 #ifdef LOFT_JV_SIZE
@@ -746,8 +1061,10 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
         if (v->kind != LOFT_JV_ARRAY) return LOFT_PW_MISFIT(errs, at);
         loft_p_u32(cx, loft_p_field_ref(cx, w, to, rec_tp, field), 0);
         loft_pslot list = w->slot;
+        int staged = cx->uo_reading && w->P[t->elem].owes;
         for (size_t i = 0; i < v->nkids; i++) {
-            loft_ref res = loft_pw_new(cx, w, to, rec_tp, field);
+            loft_ref res = loft_pw_entry(cx, w, staged, to, rec_tp, field);
+            size_t owed = cx->uo_n;
             w->slot = loft_pw_elem_slot(list);
             size_t seen = errs->n;
             loft_pw_nested(cx, w, &v->kids[i], t->elem, t->elem, 0xFFFF, res, at, errs);
@@ -757,8 +1074,12 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
                 loft_werr_index(cx, &errs->e[k], i);
             }
             w->slot = loft_pw_elem_slot(list);
-            if (misfit) loft_pw_absent_element(cx, w, t->elem, res);
-            loft_pw_finish(cx, w, to, rec_tp, field, res);
+            if (misfit) {
+                loft_pw_absent_element(cx, w, t->elem, res);
+                if (cx->uo_reading) cx->uo_n = owed;
+                loft_pw_owe_whole(cx, w, t->elem, res);
+            }
+            loft_pw_entry_end(cx, w, staged, to, rec_tp, field, res);
         }
         w->slot = list;
         return 1;
@@ -784,7 +1105,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
         /* A `Type{…}` reads as its body: the schema fixes the type. */
         const loft_jv *body = v->kind == LOFT_JV_CTOR ? &v->kids[0] : v;
         if (body->kind == LOFT_JV_OBJECT && loft_pw_unfilled_record(cx, w, rec_tp, field))
-            loft_pw_absent_fields(cx, w, tp, to, 0);
+            loft_pw_absent_fields(cx, w, tp, to, 0, 0);
         return loft_pw_struct(cx, w, body, tp, to, at, errs);
     }
     case LOFT_P_ENUM: {
@@ -828,7 +1149,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
         }
         *loft_at(cx, loft_store_of(cx, to), to.rec, to.pos) = val;
         if (enum_tp != 0xFFFF && w->P[enum_tp].size > 1) {
-            loft_pw_absent_fields(cx, w, enum_tp, to, 0);
+            loft_pw_absent_fields(cx, w, enum_tp, to, 0, !payload);
             if (payload) return loft_pw_walk(cx, w, payload, enum_tp, rec_tp, field, to, at, errs);
         }
         return 1;
@@ -837,6 +1158,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
         if (!loft_jv_whole(cx, v, &n) || !loft_pw_number_fits(cx, w, t, n)) return LOFT_PW_MISFIT(errs, at);
         loft_pw_narrow(cx, t, n, to);
         return 1;
+    case LOFT_P_FN: return loft_pw_function(cx, v, tp, t->name, to, at, errs);
     default: return LOFT_PW_MISFIT(errs, at);
     }
 }
@@ -1181,8 +1503,10 @@ static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, 
     (void) tp;
     size_t idx = 0;
     loft_pslot list = w->slot;
+    int staged = cx->uo_reading && w->P[content].owes;
     while (more) {
-        loft_ref res = loft_pw_new(cx, w, to, rec_tp, field);
+        loft_ref res = loft_pw_entry(cx, w, staged, to, rec_tp, field);
+        size_t owed = cx->uo_n;
         w->slot = loft_pw_elem_slot(list);
         size_t seen = errs->n;
         /* `@FR-F-Read-Ref` — an element's position is its segment of the path. */
@@ -1210,8 +1534,12 @@ static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, 
             loft_werr_index(cx, &errs->e[k], idx);
         }
         w->slot = loft_pw_elem_slot(list);
-        if (misfit) loft_pw_absent_element(cx, w, content, res);
-        loft_pw_finish(cx, w, to, rec_tp, field, res);
+        if (misfit) {
+            loft_pw_absent_element(cx, w, content, res);
+            if (cx->uo_reading) cx->uo_n = owed;
+            loft_pw_owe_whole(cx, w, content, res);
+        }
+        loft_pw_entry_end(cx, w, staged, to, rec_tp, field, res);
         int r = loft_jp_next_item(cx, p, start, &next, f);
         if (r < 0) return 0;
         more = r;
@@ -1240,8 +1568,9 @@ typedef struct {
     size_t wrap_at;      /* where that wrapper's value starts: a misfit is reported there */
     /* the member a child is being read for */
     loft_text name;
-    size_t seen;
+    size_t seen, owed;
     uint16_t hit;
+    loft_uspans by;      /* what the members read so far owe */
     uint8_t top;         /* `@FR-F-Read-Ref`: the document's top record, which may hold `$refs` */
 } loft_pr_frame;
 
@@ -1255,7 +1584,7 @@ static void loft_pr_frame_open(loft_cx *cx, loft_pw *w, loft_pr_frame *fr, loft_
     fr->wrap = wrap;
     fr->hit = 0xFFFF;
     fr->more = loft_jp_open_object(cx, p, &fr->start);
-    if (loft_pw_unfilled_record(cx, w, rec_tp, field)) loft_pw_absent_fields(cx, w, tp, to, 0);
+    if (loft_pw_unfilled_record(cx, w, rec_tp, field)) loft_pw_absent_fields(cx, w, tp, to, 0, 0);
     const loft_ptype *t = &w->P[tp];
     fr->fld = to.rec == 0 ? 0 : to.pos;
     fr->rec = to.rec == 0 ? loft_claim(cx, loft_store_of(cx, to), (t->size + 7u) / 8u) : to.rec;
@@ -1277,6 +1606,7 @@ static uint8_t *loft_pr_found(loft_cx *cx, loft_pr_frame *fr) {
 
 static void loft_pr_frame_close(loft_cx *cx, loft_pr_frame *fr) {
     free(fr->found_heap);
+    free(fr->by.e);
     loft_text_free(cx, &fr->name);
 }
 
@@ -1316,6 +1646,8 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                 loft_werr_front(cx, &errs->e[k], fr->name.p, fr->name.len);
             }
             if (!misfit) loft_pr_found(cx, fr)[fr->hit] = 1;
+            else if (cx->uo_reading) cx->uo_n = fr->owed;
+            loft_uo_member(cx, &fr->by, fr->hit, fr->owed);
             fr->hit = 0xFFFF;
             loft_text_free(cx, &fr->name);
             loft_rd_pop(cx);
@@ -1328,7 +1660,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
             loft_ref base = fr->to;
             base.rec = fr->rec;
             base.pos = fr->fld;
-            loft_pw_absent_fields(cx, w, fr->tp, base, loft_pr_found(cx, fr));
+            loft_pw_absent_fields(cx, w, fr->tp, base, loft_pr_found(cx, fr), 1);
             int wrap = fr->wrap;
             size_t wrap_start = fr->wrap_start, wrap_at = fr->wrap_at;
             loft_pr_frame_close(cx, fr);
@@ -1391,7 +1723,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
             target.rec = fr->rec;
             target.pos = fr->fld + fd->pos;
         }
-        size_t seen = errs->n;
+        size_t seen = errs->n, owed = cx->uo_n;
         const loft_ptype *ct = &w->P[fd->content];
         /* `@FR-F-Read-Ref` — the member's name is its segment of the path. */
         loft_rd_push_raw(cx, name.p ? name.p : "", name.len);
@@ -1435,7 +1767,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                         memset(&pv, 0, sizeof pv);
                         int r = loft_jp_value(cx, p, wat, &pv, f);
                         if (r && val != 0 && body_tp != 0xFFFF && w->P[body_tp].size > 1) {
-                            loft_pw_absent_fields(cx, w, body_tp, ch, 0);
+                            loft_pw_absent_fields(cx, w, body_tp, ch, 0, 0);
                             loft_pw_walk(cx, w, &pv, body_tp, 0xFFFF, 0xFFFF, ch, key_at, errs);
                         }
                         loft_jv_free(cx, &pv);
@@ -1448,6 +1780,8 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                             loft_werr_front(cx, &errs->e[k], name.p, name.len);
                         }
                         if (!misfit) loft_pr_found(cx, fr)[hit] = 1;
+                        else if (cx->uo_reading) cx->uo_n = owed;
+                        loft_uo_member(cx, &fr->by, hit, owed);
                         loft_text_free(cx, &name);
                         loft_rd_pop(cx);
                         int nx = loft_jp_next_member(cx, p, fr->start, f);
@@ -1456,13 +1790,14 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                         continue;
                     }
                     *loft_at(cx, loft_store_of(cx, ch), ch.rec, ch.pos) = val;
-                    loft_pw_absent_fields(cx, w, body_tp, ch, 0);
+                    loft_pw_absent_fields(cx, w, body_tp, ch, 0, 0);
                     wrap = 1;
                     wrap_start = wstart;
                 }
                 if (loft_jp_too_deep(cx, p, f)) { loft_text_free(cx, &name); ok = 0; break; }
                 fr->name = name;
                 fr->seen = seen;
+                fr->owed = owed;
                 fr->hit = hit;
                 if (depth == cap) {
                     size_t got;
@@ -1491,6 +1826,8 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
             loft_werr_front(cx, &errs->e[k], name.p, name.len);
         }
         if (!misfit) loft_pr_found(cx, fr)[hit] = 1;
+        else if (cx->uo_reading) cx->uo_n = owed;
+        loft_uo_member(cx, &fr->by, hit, owed);
         loft_text_free(cx, &name);
         loft_rd_pop(cx);
         int r = loft_jp_next_member(cx, p, fr->start, f);
@@ -1540,7 +1877,7 @@ static int loft_pr_into(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, s
         } else {
             *loft_at(cx, loft_store_of(cx, to), to.rec, to.pos) = val;
             if (vt != 0xFFFF && w->P[vt].size > 1) {
-                loft_pw_absent_fields(cx, w, vt, to, 0);
+                loft_pw_absent_fields(cx, w, vt, to, 0, 0);
                 if (w->P[vt].kind == LOFT_P_RECORD && loft_jp_opening(cx, p) == LOFT_OPEN_OBJECT) {
                     ok = loft_pr_struct(cx, w, p, errs, vt, rec_tp, field, to, f);
                 } else {
@@ -1772,12 +2109,20 @@ static loft_ref loft_read_record(loft_cx *cx, const loft_ptype *P, loft_str text
          * had been read. */
         loft_free_ref(cx, into);
         into = loft_text_target(cx, &w, tp);
+        if (cx->uo_reading) cx->uo_n = 0;
+        loft_pw_owe_whole(cx, &w, tp, into);
         msgs = (loft_text *) calloc(2, sizeof *msgs);
         /* A fault of no place is the machine's, not the text's: it says what it is. */
         if (f.at == (size_t) -1) loft_push_cstr(cx, &msgs[0], f.msg);
         else loft_walk_err_text(cx, &msgs[0], b, text.len, f.at, 0);
         nmsg = 1;
     } else if (errs.n) {
+        int whole = 0;
+        for (size_t i = 0; i < errs.n; i++) whole |= errs.e[i].n == 0;
+        if (whole && cx->uo_reading) {
+            cx->uo_n = 0;
+            loft_pw_owe_whole(cx, &w, tp, into);
+        }
         msgs = (loft_text *) calloc(errs.n + 1, sizeof *msgs);
         for (size_t i = 0; i < errs.n; i++) {
 #ifdef LOFT_JV_SIZE
@@ -1827,6 +2172,36 @@ static loft_ref loft_record_from_text(loft_cx *cx, const loft_ptype *P, loft_str
     return loft_read_record(cx, P, text, tp, checked, 0);
 }
 
+/* `take_parsed`: the record the last `loft_store_parse_ahead` read, complete. */
+static loft_ref loft_take_parsed(loft_cx *cx) { return cx->uo_parsed; }
+
+/* `parse_ahead` around a read: its computed defaults go to the drain, and the record waits for the
+ * cast (`loft_take_parsed`). */
+static void loft_read_ahead_begin(loft_cx *cx) {
+    loft_uo_begin(cx);
+    cx->uo_reading = 1;
+}
+static uint8_t loft_read_ahead_end(loft_cx *cx, const loft_ptype *P, loft_ref into) {
+    cx->uo_reading = 0;
+    if (into.store_nr == 0xFFFF) cx->uo_n = 0;
+    loft_uread *r = (loft_uread *) calloc(1, sizeof *r);
+    if (!r) { fputs("loft: out of memory\n", stderr); abort(); }
+    r->into = into;
+    r->tab = P;
+    r->n = cx->jerr_n;
+    if (r->n) {
+        r->errs = (loft_text *) malloc(r->n * sizeof *r->errs);
+        if (!r->errs) { fputs("loft: out of memory\n", stderr); abort(); }
+        for (size_t i = 0; i < r->n; i++) r->errs[i] = loft_text_own(cx, loft_view(cx, &cx->jerr[i]));
+    }
+    cx->uo_read = r;
+    return 1;
+}
+static uint8_t loft_store_parse_ahead(loft_cx *cx, const loft_ptype *P, loft_str text, uint16_t tp, int checked) {
+    loft_read_ahead_begin(cx);
+    return loft_read_ahead_end(cx, P, loft_record_from_text(cx, P, text, tp, checked));
+}
+
 /* `parse_errors_vector`: the errors of the parse that built the store `of` lives in, as a
  * fresh `vector<text>`. */
 static loft_ref loft_parse_errors_of(loft_cx *cx, loft_ref of) {
@@ -1848,40 +2223,6 @@ static loft_ref loft_parse_errors_of(loft_cx *cx, loft_ref of) {
  * The tree written as JSON and read as a text, each misfit said by its record type and kinds
  * ("`U.id: expected JNumber, got JString`"): a tree has no lines.  The messages are the record's
  * `#errors`, and join `json_errors()` without clearing it. */
-
-/* `to_exact_json`: `v` as a text that reads back as the same tree, a whole double as `3.0`. */
-static void loft_jv_exact(loft_cx *cx, loft_text *out, const loft_jv *v) {
-    switch (v->kind) {
-    case LOFT_JV_BOOL: loft_push_cstr(cx, out, v->b ? "true" : "false"); return;
-    case LOFT_JV_INT: loft_push_i64(cx, out, v->i); return;
-    case LOFT_JV_NUMBER: {
-        if (v->s.len) { loft_text_append(cx, out, loft_view(cx, &v->s)); return; }
-        if (!isfinite(v->n)) { loft_push_cstr(cx, out, "null"); return; }
-        size_t from = out->len;
-        loft_push_shortest(cx, out, v->n, 0);
-        for (size_t k = from; k < out->len; k++)
-            if (out->p[k] == '.' || out->p[k] == 'e') return;
-        loft_push_cstr(cx, out, ".0");
-        return;
-    }
-    case LOFT_JV_STR: case LOFT_JV_IDENT: loft_push_json(cx, out, loft_view(cx, &v->s)); return;
-    case LOFT_JV_ARRAY: case LOFT_JV_OBJECT: {
-        int obj = v->kind == LOFT_JV_OBJECT;
-        loft_push_char(cx, out, obj ? '{' : '[');
-        for (size_t k = 0; k < v->nkids; k++) {
-            if (k) loft_push_char(cx, out, ',');
-            if (obj) {
-                loft_push_json(cx, out, loft_view(cx, &v->keys[k]));
-                loft_push_char(cx, out, ':');
-            }
-            loft_jv_exact(cx, out, &v->kids[k]);
-        }
-        loft_push_char(cx, out, obj ? '}' : ']');
-        return;
-    }
-    default: loft_push_cstr(cx, out, "null"); return;
-    }
-}
 
 /* `payload_type`: the value and the type the members of `v`, read as a `tp`, belong to. */
 static const loft_jv *loft_jv_payload(loft_cx *cx, const loft_ptype *P, const loft_jv *v, uint16_t *tp) {
@@ -1940,6 +2281,11 @@ static loft_text loft_jv_misfit(loft_cx *cx, const loft_ptype *P, const loft_jv 
         if (seg->len && seg->p[0] != '[') loft_push_char(cx, &m, '.');
         loft_push(cx, &m, seg->p, seg->len);
     }
+    if (e->why.len) {
+        loft_push_cstr(cx, &m, ": ");
+        loft_push(cx, &m, e->why.p, e->why.len);
+        return m;
+    }
     v = loft_jv_payload(cx, P, v, &tp);
     uint8_t kind = P[tp].kind;
     const char *want = kind == LOFT_P_RECORD || kind == LOFT_P_DBREF ? "JObject" : kind == LOFT_P_ENUM || kind == LOFT_P_TEXT ? "JString"
@@ -1968,6 +2314,10 @@ static loft_ref loft_struct_from_jsonvalue(loft_cx *cx, const loft_ptype *P, lof
     loft_text_free(cx, &text);
     loft_jv_free(cx, &tree);
     return r;
+}
+static uint8_t loft_store_parse_ahead_json(loft_cx *cx, const loft_ptype *P, loft_ref src, uint16_t kt) {
+    loft_read_ahead_begin(cx);
+    return loft_read_ahead_end(cx, P, loft_struct_from_jsonvalue(cx, P, src, kt));
 }
 #endif
 #endif

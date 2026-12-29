@@ -3172,3 +3172,41 @@ pub fn keep(r: R, p: text) -> boolean {{ store_persist_copy(r, p) }}
     assert!(out.contains("R.b added"), "{out}\n{err}");
     let _ = loft::file_access::remove_dir_all(&dir);
 }
+
+/// `@FR-D-Function` — a store names the functions its records hold, so a program that has other
+/// functions finds each by its name, whatever its number is there; one that is gone, or that has no
+/// name, gives the field its default, and one line says which.
+#[test]
+fn cell_a_function_is_found_by_its_name_in_another_program() {
+    let types = "struct B { n: integer, c: fn() -> text = zero }\nstruct D { l: vector<B> }\n";
+    let dir = write_store(
+        "function_names",
+        &format!(
+            "fn zero() -> text {{ \"zero\" }}\nfn aa() -> text {{ \"a\" }}\nfn bb() -> text {{ \"b\" }}\n{types}fn main() {{\n  d = D {{ l: [B {{ n: 1, c: aa }}, B {{ n: 2, c: bb }}, B {{ n: 3, c: fn() -> text {{ \"x\" }} }}] }};\n  println(\"saved {{store_persist_copy(d, \\\"a.store\\\")}}\");\n}}\n"
+        ),
+    );
+    let reader = |functions: &str| {
+        format!(
+            "{functions}{types}fn main() {{\n  d = D {{ l: [] }};\n  println(\"{{store_load(d, \\\"a.store\\\")}}\");\n  for x in d.l {{ println(\"{{x.n}} {{x.c()}}\"); }}\n}}\n"
+        )
+    };
+    let write = |text: String| loft::file_access::write(dir.join("b.loft"), text).unwrap();
+    write(reader(
+        "fn first() -> text { \"first\" }\nfn bb() -> text { \"b\" }\nfn aa() -> text { \"a\" }\nfn zero() -> text { \"zero\" }\n",
+    ));
+    reads(
+        "function_names",
+        &dir,
+        "true\n1 a\n2 b\n3 zero\n",
+        "with the functions in another order",
+    );
+    write(reader(
+        "fn bb() -> text { \"b\" }\nfn zero() -> text { \"zero\" }\n",
+    ));
+    reads(
+        "function_names",
+        &dir,
+        "true\n1 zero\n2 b\n3 zero\n",
+        "without one of them",
+    );
+}

@@ -41,6 +41,7 @@ use el_place_node;
 use el_ex_into;
 use el_ex_substitute;
 use el_ex_elsewhere;
+use el_ex_slot;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a
@@ -509,7 +510,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       pay = el_ex_into::nullable_payload(e, tsyn);
       steps: vector<ir::Node> = [];
       if el_ex_into::literal_of(e, it, pay) {
-        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, it);
+        nb = el_ex_slot::nullable_some_literal(e, vars, tsyn, it);
         if nb == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -526,7 +527,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
               el::refuse(e, "a field append whose item reads the field's record");
               return ex(ir::NdNull, ir::TyVoid);
             }
-            steps = el_ex_into::nullable_slot_write(e, vars, tsyn, at, tx.code, fresh: true);
+            steps = el_ex_slot::nullable_slot_write(e, vars, tsyn, at, tx.code, fresh: true);
           }
         } else {
           if !el_types::is_unknown(tx.tp) {
@@ -812,7 +813,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nb2 + [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       continue;
     }
-    x = el_ex_into::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index);
+    x = el_ex_slot::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index);
     // (A value typed by one of a struct enum's variants — `sh = Circle { … }` — is an item of
     // the enum's vector, and `null` or a nullable element is admitted across element types with
     // `@FR-N-Store`'s notice on non-null slots.)
@@ -1427,7 +1428,7 @@ fn keyed_field_elem_append(e: el::El, vars: el_vars::Vars, p: Ex, dest: ir::Type
   el_vars::set_skip_free(vars, elm, "parse_vector_inner");
   at = ir::NdVar { n: elm };
   if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::peel_link(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
-    steps = el_ex_into::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
+    steps = el_ex_slot::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
     return ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [holder, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + steps + [el::cl(e, "OpFinishRecord", [holder, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])] }, ir::TyVoid);
   }
   kcopy = el_ex_link::record_item_copy(e, vars, elm, el_d, x);

@@ -39,17 +39,30 @@ fn is_fn(tp: &Type) -> bool {
 pub(crate) struct Gives {
     pub(crate) own: bool,
     pub(crate) params: Vec<u16>,
+    /// One the function itself captured.
+    pub(crate) captured: bool,
+}
+
+/// The block that reads a function value out of a record: a closure's capture, or a struct's field.
+pub(crate) const FIELD_READ: &str = "fn_ref_field_read";
+
+/// Is `n` the read of a closure the lambda with variables `f` captured?
+fn reads_capture(f: &Function, n: &Value) -> bool {
+    matches!(n.unspan(), Value::Block(b) if b.name == FIELD_READ
+        && matches!(b.operators.last().map(Value::unspan), Some(Value::Call(_, args))
+            if matches!(args.first().map(Value::unspan), Some(Value::Var(v))
+                if f.is_argument(*v) && f.name(*v) == "__closure")))
 }
 
 /// The values `n` may yield, a branch arm by arm; an arm that returns yields none.
-fn arms<'a>(n: &'a Value, out: &mut Vec<&'a Value>) {
+pub(crate) fn arms<'a>(n: &'a Value, out: &mut Vec<&'a Value>) {
     let u = n.unspan();
     match u {
         Value::If(_, t, e) => {
             arms(t, out);
             arms(e, out);
         }
-        Value::Block(b) if b.name != "fn_ref_with_closure" => {
+        Value::Block(b) if b.name != "fn_ref_with_closure" && b.name != FIELD_READ => {
             if let Some(l) = b.operators.last() {
                 arms(l, out);
             }
@@ -109,7 +122,88 @@ pub(crate) fn gives(data: &Data, g: u32, asked: &mut HashSet<u32>) -> Gives {
     out
 }
 
-fn value_gives(
+/// The closure record of each lambda an exit of function `g` answers, itself or by a local's name.
+pub(crate) fn answered_records(data: &Data, g: u32) -> Vec<u32> {
+    let d = data.def(g);
+    let record_of = |l: i32| u32::try_from(l).ok().map(|l| data.def(l).closure_record());
+    let mut names = HashSet::default();
+    let mut todo = answers(data, g);
+    let mut out = Vec::new();
+    while let Some(n) = todo.pop() {
+        match n.unspan() {
+            Value::Var(v) if !d.variables.is_argument(*v) && names.insert(*v) => {
+                for x in given_to(d.code(), *v) {
+                    arms(x, &mut todo);
+                }
+            }
+            Value::FnRef(l, var, _) if *var != u16::MAX => out.extend(record_of(*l)),
+            Value::Block(b) if b.name == "fn_ref_with_closure" => {
+                if let Some(Value::FnRef(l, var, _)) = b.operators.last().map(Value::unspan)
+                    && *var != u16::MAX
+                {
+                    out.extend(record_of(*l));
+                }
+            }
+            _ => {}
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The function a call of the local `v` reaches, where every value given to `v` in `d` is that one.
+pub(crate) fn known_target(data: &Data, d: u32, v: u16) -> Option<u32> {
+    let def = data.def(d);
+    if def.variables.is_argument(v) {
+        return None;
+    }
+    let mut leaves = Vec::new();
+    for x in given_to(def.code(), v) {
+        arms(x, &mut leaves);
+    }
+    let mut found = None;
+    for l in leaves {
+        match l.unspan() {
+            Value::Null => {}
+            Value::FnRef(f, u16::MAX, _) | Value::Int(f) => {
+                let f = u32::try_from(*f).ok()?;
+                if found.is_some_and(|g| g != f) {
+                    return None;
+                }
+                found = Some(f);
+            }
+            _ => return None,
+        }
+    }
+    found
+}
+
+/// The locals and parameters whose closure the value `n` may be: a name as it stands, at the end of
+/// a block, in an arm of a branch, or handed back by a call.
+pub(crate) fn names_answered(data: &Data, n: &Value) -> Vec<u16> {
+    let mut leaves = Vec::new();
+    arms(n, &mut leaves);
+    let mut out = Vec::new();
+    for leaf in leaves {
+        match leaf.unspan() {
+            Value::Var(v) => out.push(*v),
+            Value::Call(g, args) => {
+                for p in gives(data, *g, &mut HashSet::default()).params {
+                    if let Some(a) = args.get(p as usize) {
+                        out.extend(names_answered(data, a));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+pub(crate) fn value_gives(
     data: &Data,
     f: &Function,
     body: &Value,
@@ -132,7 +226,9 @@ fn value_gives(
             }
         }
         Value::FnRef(_, var, _) => out.own |= *var != u16::MAX,
-        Value::Block(_) => out.own = true,
+        Value::Block(b) if b.name == FIELD_READ => out.captured |= reads_capture(f, n),
+        // A function value answers a closure of its own (`Parser::check_given_answers`).
+        Value::Block(_) | Value::CallRef(..) => out.own = true,
         Value::Call(g, args) => {
             let of = gives(data, *g, asked);
             out.own |= of.own;

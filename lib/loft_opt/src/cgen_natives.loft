@@ -106,6 +106,8 @@ pub fn native_c(name: text) -> text? {
     "n_parse_errors_of" => "loft_parse_errors_of",
     "n_struct_to_json" | "n_struct_to_json_pretty" => "loft_show",
     "n_struct_from_jsonvalue" => "loft_struct_from_jsonvalue",
+    "n_store_parse_ahead" => "loft_store_parse_ahead",
+    "n_store_parse_ahead_json" => "loft_store_parse_ahead_json",
     "n_json_null" => "loft_json_null",
     "n_json_bool" => "loft_json_bool",
     "n_json_number" => "loft_json_number",

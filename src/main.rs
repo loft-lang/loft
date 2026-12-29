@@ -11760,11 +11760,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             }
             return;
         }
-        let cache_dir = std::path::Path::new(&abs_file)
-            .parent()
-            .unwrap_or(std::path::Path::new("."))
-            .join(".loft")
-            .join("cache");
+        let cache_dir = native_utils::binary_cache_dir(&abs_file);
         // The program's C is whole now: the per-file state is another build's to use, and a
         // live rebuild of this program, once it runs, must not wait on it.
         drop(per_file);

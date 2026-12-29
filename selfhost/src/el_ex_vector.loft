@@ -51,6 +51,7 @@ use el_ex_walk;
 use el_ex_loop;
 use el_ex_substitute;
 use el_ex_elsewhere;
+use el_ex_slot;
 
 // The first field of record `d_nr` with no fixed width, as a path (`Self::first_unserialisable_field`),
 // or "": binary I/O writes and reads fixed-width records only.
@@ -1704,7 +1705,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       }
       if el_d >= 0 && is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == struct_ref(e, el_types::peel_link(kx.tp)) {
         ksd_n = el_ex_into::nullable_payload(e, el_d);
-        kx = el_ex_into::record_item(e, vars, kx, ir::TyReference { n: ksd_n, dep: [] }, it#index);
+        kx = el_ex_slot::record_item(e, vars, kx, ir::TyReference { n: ksd_n, dep: [] }, it#index);
         ksome_d = el::variant_of(e, el_d, "Some");
         ksome_kt = el::def(e, ksome_d).known_type;
         ks_kt = el::def(e, ksd_n).known_type;
@@ -1721,7 +1722,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
         ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: kt }, ir::NdInt { n: kpos }])];
         continue;
       }
-      kx = el_ex_into::record_item(e, vars, kx, ir::TyReference { n: el_d, dep: [] }, it#index);
+      kx = el_ex_slot::record_item(e, vars, kx, ir::TyReference { n: el_d, dep: [] }, it#index);
       if struct_ref(e, el_types::base(kx.tp)) != el_d {
         if !el_types::is_unknown(kx.tp) {
           el::diag_error(e, -1, "cannot store {el_convert::source_type_name(e, kx.tp)} elements in a vector<{el::def(e, el_d).name}>");
@@ -1742,7 +1743,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
     // `__nullable<S>` (`@FR-Col-Group`, `@FR-L-Null-Tag`): built as the present slot and copied
     // into the fresh element, as the vector member's append builds it (`parse_item`'s tagged arm).
     if el_d >= 0 && sd != el_d && is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == sd {
-      nb = el_ex_into::nullable_some_literal(e, vars, el_d, it);
+      nb = el_ex_slot::nullable_some_literal(e, vars, el_d, it);
       if nb == null {
         return null;
       }
@@ -2610,7 +2611,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     a = if amp_bang_pe >= 0 { el_ex_assign::expression(e, vars, amp_bang_pe) } else { el_ex_assign::expression(e, vars, n!) };
     if amp_bang_pe >= 0 {
       if is_nullable_wrapper(e, a.tp) {
-        ab_rx = el_ex_into::read_through_tag(e, vars, a);
+        ab_rx = el_ex_slot::read_through_tag(e, vars, a);
         if ab_rx != null {
           a = ex(ab_rx!.code, el_types::with_deps(el_types::peel_link(ab_rx!.tp), el_types::deps(a.tp)));
         }

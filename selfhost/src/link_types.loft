@@ -55,6 +55,8 @@ fn make_type(e: el::El, seed: cgen_link::LinkSeed, id: text, have: &hash<KnownTy
   kind = words[0] ?? "";
   tp = match kind {
     "vector" | "hash" | "spatial" | "trie" | "sorted" | "index" => made_collection(e, seed, kind, words, have, depth),
+    // Made with its names before (`seeded_function_types`).
+    "function" => -1,
     "struct" | "tuple" => made_record(e, seed, kind, words, have, depth),
     _ => el_schema::narrow_row(e, kind, (words[1] ?? "0") as integer? ?? 0, (words[2] ?? "") == "1")
   };

@@ -2,6 +2,7 @@ uncarried	0
 port	lib/loft_cgen/src/cgen.loft
 port	lib/loft_cgen/src/cgen_clibs.loft
 port	lib/loft_cgen/src/cgen_fn.loft
+port	lib/loft_cgen/src/cgen_scalar.loft
 port	lib/loft_cgen/src/cgen_inputs.loft
 port	lib/loft_cgen/src/cgen_names.loft
 port	lib/loft_cgen/src/cgen_store.loft

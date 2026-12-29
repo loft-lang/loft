@@ -167,6 +167,7 @@ mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
+mod wrapped_builds;
 pub(crate) use witness::{binds_a_moved_join, projection_roots, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;
@@ -1075,6 +1076,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
+        wrapped_builds::name_each(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         loop_captures::own_copy_per_build(
             &mut orig_code,

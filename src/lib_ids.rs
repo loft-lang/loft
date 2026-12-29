@@ -119,7 +119,8 @@ impl<'a> TypeNames<'a> {
     /// A name for type `tp` that no other type of the program shares, for a C identifier
     /// (@PLN249 B10b): its [`TypeNames::key`], which names a type by its layout, and what two
     /// types of one layout still differ by — a wrapper's nullable element (`main_vector<T?>`
-    /// beside `main_vector<T>`) and which stored reference (`dbref_borrow` beside `dbref`).
+    /// beside `main_vector<T>`) and which stored reference (`dbref_borrow` beside `dbref`),
+    /// and the type of the function a slot holds.
     /// A program that holds only one of such a pair names it the same, so a file's unit does
     /// not depend on which other files minted its twin.  The key itself stays as libraries
     /// look types up by it ([`HostIds`]), where a twin of the same layout is the same answer.
@@ -157,6 +158,11 @@ impl<'a> TypeNames<'a> {
             let _ = write!(out, "?{tp}");
             return;
         };
+        // The slots of function values share one layout, and are told apart by the function's type.
+        if ident && row.is_function() {
+            out.push_str(&row.name);
+            return;
+        }
         path.push(tp);
         let sub = |out: &mut String, path: &mut Vec<u16>, label: &str, c: u16, keys: &str| {
             let _ = write!(out, "{label}<");

@@ -325,28 +325,6 @@ fn struct_has_private_read_all(b: ir::Bundle, cap_info: SyntaxCapInfo, sname: te
   out
 }
 
-fn collect_called_defs(n: ir::Node, out: &vector<integer>, has_par: &boolean) {
-  match n {
-    NdCall { def_nr, args } => {
-      if !out.contains(def_nr) {
-        out += [def_nr];
-      }
-      for a in args {
-        collect_called_defs(a, out, has_par);
-      }
-    }
-    NdInt { n: v } => {
-      // Function-ref constants carry `d_nr` on `TyFunction` assignments; direct `NdCall` covers calls.
-      _ = v;
-    }
-    _ => {
-      for c in el_ir::children(n) {
-        collect_called_defs(c, out, has_par);
-      }
-    }
-  }
-}
-
 fn type_struct_names(b: ir::Bundle, tp: ir::TypeT, out: &vector<text>) {
   base_t = el_types::base(tp);
   match base_t {
@@ -1053,12 +1031,7 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
     while qi < len(queue) {
       cur_d = queue[qi]!;
       qi += 1;
-      cur_def = b.data.definitions[cur_d]!;
-      called: vector<integer> = [];
-      has_par = false;
-      if len(cur_def.code) > 0 {
-        collect_called_defs(cur_def.code[0]!, called, has_par);
-      }
+      called = sandbox_total::named_in(b, cur_d);
       for made in upgrade_names::judged_with(b, cur_d) {
         for r in sandbox_total::named_in(b, made) {
           if !called.contains(r) {
