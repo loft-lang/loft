@@ -1351,8 +1351,8 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     }
     if cv >= 0 {
       el_vars::set_captured(vars, cv, "emit_lambda_code_in");
-      vars.cap_of_w += [w];
-      vars.cap_of_v += [cv];
+      vars.cap_of.w += [w];
+      vars.cap_of.v += [cv];
     }
     if relayed {
       opos = field_position(e, e.closure_rec, oslot);

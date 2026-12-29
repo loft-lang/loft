@@ -3579,8 +3579,8 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       bl = block[0];
       // @PLN87 P2.1: each rebound heap parameter's entry store stashed in its witness — the
       // null-init a first definition, then a raw `OpPutRef` copy of the handle.
-      for p in vars.rebind_params {
-        orig = vars.rebind_origs[p#index] ?? -1;
+      for p in vars.rebind_witness.params {
+        orig = vars.rebind_witness.origs[p#index] ?? -1;
         ops: vector<ir::Node> = [el_ir::v_set(orig, ir::NdNull), el::cl(e, "OpPutRef", [ir::NdVar { n: orig }, ir::NdVar { n: p }])];
         for op in bl.operators {
           ops += [op];

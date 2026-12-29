@@ -308,10 +308,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   // The place, read as a value: its code names the record and position the write takes.
   vars.tuple_raw = eff_target;
-  keep_pts = vars.place_tuple_subject;
-  keep_pto = vars.place_tuple_opt;
-  vars.place_tuple_subject = match e.p.nodes[eff_target] { STupleGet { e: pte } => pte ?? -1, _ => -1 };
-  vars.place_tuple_opt = false;
+  keep_pts = vars.place_tuple.subject;
+  keep_pto = vars.place_tuple.opt;
+  vars.place_tuple.subject = match e.p.nodes[eff_target] { STupleGet { e: pte } => pte ?? -1, _ => -1 };
+  vars.place_tuple.opt = false;
   keep_fpa = vars.field_place_at;
   vars.field_place_at = match e.p.nodes[eff_target] { SMember { at: fpa } => fpa, _ => -1 };
   keep_fph = vars.field_place_host;
@@ -340,7 +340,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   place_host = vars.field_place_host;
   vars.field_place_at = keep_fpa;
   vars.field_place_host = keep_fph;
-  pto = vars.place_tuple_opt;
+  pto = vars.place_tuple.opt;
   // (`read_target_type`: a `#read` in the value reads the field's type.)
   vars.read_target = ex(ir::NdNull, el_types::without_deps(el_types::base(p.tp))).tp;
   // (…and a bare variant in the value resolves in the place's enum, `var_tp` of a field write:
@@ -348,8 +348,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "=" && el_types::enum_context(e, p.tp) >= 0 {
     vars.enum_hint = el_types::enum_context(e, p.tp);
   }
-  vars.place_tuple_subject = keep_pts;
-  vars.place_tuple_opt = keep_pto;
+  vars.place_tuple.subject = keep_pts;
+  vars.place_tuple.opt = keep_pto;
   // `parse_assign_op_inner` (`@FR-C-Var`, loft#2441): a field the variants lay out at different
   // offsets is read through the tag-switching getter; a write has no such route, so it is refused
   // rather than landing in another field's bytes.  (The value is not elaborated: one mistake, one error.)

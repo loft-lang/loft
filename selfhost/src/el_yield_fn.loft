@@ -156,7 +156,7 @@ pub fn yield_owned_closure(e: el::El, vars: el_vars::Vars, v: ir::Node) -> ir::N
     el_vars::set_captured(vars, o, "yield_owned_closure");
     vars.yield_copied += [c];
     builds = 0;
-    for cv in vars.cap_of_v {
+    for cv in vars.cap_of.v {
       if cv == c {
         builds += 1;
       }

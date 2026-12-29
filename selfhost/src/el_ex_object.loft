@@ -1516,8 +1516,8 @@ fn refuse_shared_capture_in_fields(e: el::El, vars: el_vars::Vars, r: ir::Node, 
     return true;
   }
   caps: vector<integer> = [];
-  for cw in vars.cap_of_w {
-    cv = vars.cap_of_v[cw#index] ?? -1;
+  for cw in vars.cap_of.w {
+    cv = vars.cap_of.v[cw#index] ?? -1;
     if cw == w && is_shared_capture(vars, cv) && !scope_fn::has(caps, cv) {
       caps += [cv];
     }

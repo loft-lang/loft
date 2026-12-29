@@ -141,6 +141,39 @@ pub struct LoopOrd {
   pub depth: integer
 }
 
+// The ids of the open loops (`open_loops`): one per open `for`, one per open `while`, and the last
+// id given.
+pub struct LoopReach {
+  pub ids: vector<integer>,
+  pub while_ids: vector<integer>,
+  pub seq: integer
+}
+
+// The ended binding the bind being read may split from per loop (loft#1145), or -1, and the ordinal
+// of the loop that binding was made in, read before this bind records it.
+pub struct LoopSplit {
+  pub old: integer,
+  pub was: integer
+}
+
+// The tuple member an assignment writes: its subject node, or -1, and whether the element may be null.
+pub struct PlaceTuple {
+  pub subject: integer,
+  pub opt: boolean
+}
+
+// The closure records built and the outer local each captured, pairwise.
+pub struct CapturePairs {
+  pub w: vector<integer>,
+  pub v: vector<integer>
+}
+
+// The rebound heap parameters and the entry witness of each, pairwise.
+pub struct RebindWitness {
+  pub params: vector<integer>,
+  pub origs: vector<integer>
+}
+
 pub struct LoopSpelling {
   pub lv: integer,
   pub name: text,
@@ -406,19 +439,13 @@ pub struct Vars {
   pub loop_ords: vector<integer> = [],
   // The open loops, each by an id no other loop of this body has (`open_loops`): one per
   // `active_loops` entry, given when something inside it first asks, and one per open `while`.
-  pub reach_ids: vector<integer> = [],
-  pub while_ids: vector<integer> = [],
-  pub reach_seq: integer = 0,
-  // The ended binding the bind being read may split from per loop (loft#1145), or -1.
-  pub loop_split_old: integer = -1,
-  // …and the ordinal of the loop that binding was made in, read before this bind records it.
-  pub loop_split_was: integer = -1,
+  pub reach: LoopReach = LoopReach { ids: [], while_ids: [], seq: 0 },
+  pub loop_split: LoopSplit = LoopSplit { old: -1, was: -1 },
   // `ended_spelling`: per open loop, the spelling to give back to its ended binding.
   pub loop_spellings: vector<LoopSpelling>,
   // The subject node of a tuple member an assignment writes (`v[i].1 += 5`): its element is
   // read dense there, the write's place.
-  pub place_tuple_subject: integer = -1,
-  pub place_tuple_opt: boolean = false,
+  pub place_tuple: PlaceTuple = PlaceTuple { subject: -1, opt: false },
   // `MemberWalk::only_read`'s answer, approximated: the tuple shadows a body writes a heap
   // member of (their seed is the copy; any other is the alias).
   pub heap_member_written: vector<integer>,
@@ -531,8 +558,7 @@ pub struct Vars {
   // `Function::rebind_orig`: each rebound heap parameter, by number, and the entry witness
   // that holds the caller's store (`ensure_rebind_witness`), pairwise — a list, so the releases
   // emitted from it come in one order on every run (loft#1685)
-  pub rebind_params: vector<integer>,
-  pub rebind_origs: vector<integer>,
+  pub rebind_witness: RebindWitness = RebindWitness { params: [], origs: [] },
   // the place the place assignment being lowered read, as parsed (`fix_place_before_value`'s `to`)
   pub last_place: vector<ir::Node>,
   // `Function::promoted_text_args`: each written text PARAMETER and the owned shadow local
@@ -546,8 +572,7 @@ pub struct Vars {
   pub clos_w: vector<integer>,
   // `Parser::closure_captures` (`@FR-L-CapTuple`): each closure record built and an outer
   // local it captured, pairwise.
-  pub cap_of_w: vector<integer>,
-  pub cap_of_v: vector<integer>,
+  pub cap_of: CapturePairs = CapturePairs { w: [], v: [] },
   // `Parser::yield_copied_captures`: each capture a yielded lambda's record took a copy of, once
   // per copy (`el_yield_fn::yield_owned_closure`).
   pub yield_copied: vector<integer>,
@@ -2032,8 +2057,8 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.inline_refs = kept.inline_refs;
   v.annotated = [];
   v.rebuilt = [];
-  v.rebind_params = [];
-  v.rebind_origs = [];
+  v.rebind_witness.params = [];
+  v.rebind_witness.origs = [];
   v.last_place = [];
   // `parse_function`'s second-pass remap: a parameter the first pass promoted reads as its
   // shadow from the first statement on, the shadow defined (it is seeded at entry).
@@ -2064,9 +2089,9 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.mint_site = -1;
   v.active_loops = [];
   v.loop_ords = [];
-  v.reach_ids = [];
-  v.while_ids = [];
-  v.reach_seq = 0;
+  v.reach.ids = [];
+  v.reach.while_ids = [];
+  v.reach.seq = 0;
   v.loop_counts = [];
   v.whiles = 0;
   v.reversed = [];
@@ -2641,9 +2666,9 @@ pub fn promote_tuple_param(v: Vars, p: integer) -> integer {
 
 // `Function::rebind_orig`: the entry witness of parameter `p` a whole rebind took, or -1.
 pub fn rebind_orig(v: Vars, p: integer) -> integer {
-  for x in v.rebind_params {
+  for x in v.rebind_witness.params {
     if x == p {
-      return v.rebind_origs[x#index] ?? -1;
+      return v.rebind_witness.origs[x#index] ?? -1;
     }
   }
   -1
@@ -2652,16 +2677,16 @@ pub fn rebind_orig(v: Vars, p: integer) -> integer {
 // `Parser::ensure_rebind_witness`: the work-ref that witnesses parameter `p`'s entry store —
 // never freed and never owning one (skip-free, inline), filled by the function's entry stash.
 pub fn rebind_witness(v: Vars, p: integer) -> integer {
-  for x in v.rebind_params {
+  for x in v.rebind_witness.params {
     if x == p {
-      return v.rebind_origs[x#index] ?? -1;
+      return v.rebind_witness.origs[x#index] ?? -1;
     }
   }
   orig = work_ref(v, tp(v, p));
   set_skip_free(v, orig, "ensure_rebind_witness");
   mark_inline(v, orig, "ensure_rebind_witness");
-  v.rebind_params += [p];
-  v.rebind_origs += [orig];
+  v.rebind_witness.params += [p];
+  v.rebind_witness.origs += [orig];
   orig
 }
 
@@ -2829,8 +2854,8 @@ pub fn stored(v: Vars) -> ir::Function {
     f.variables += [y];
   }
   // `Function::rebind_orig` is stored per variable: the witness of each rebound parameter.
-  for p in v.rebind_params {
-    f.variables[p].rebind_orig = v.rebind_origs[p#index] ?? 65535;
+  for p in v.rebind_witness.params {
+    f.variables[p].rebind_orig = v.rebind_witness.origs[p#index] ?? 65535;
   }
   // `Variable::captured`: a local a closure built in this body captures (`set_captured`).
   for c in v.captured {
@@ -2894,8 +2919,8 @@ pub fn pop_loop(v: Vars) -> integer {
     put_writes_back(v, v.loop_writes[-1]!);
     v.loop_writes = v.loop_writes[..-1];
   }
-  if len(v.reach_ids) > len(v.active_loops) {
-    v.reach_ids = v.reach_ids[..len(v.active_loops)];
+  if len(v.reach.ids) > len(v.active_loops) {
+    v.reach.ids = v.reach.ids[..len(v.active_loops)];
   }
   od = len(v.active_loops);
   oi = -1;
@@ -3088,15 +3113,15 @@ pub fn current_loop(v: Vars) -> integer {
 // The loops open here — every `for` and `while` around this point — each by an id of its own:
 // what `Function::loops_meet` reads as a loop and the loops around it.
 pub fn open_loops(v: Vars) -> vector<integer> {
-  if len(v.reach_ids) > len(v.active_loops) {
-    v.reach_ids = v.reach_ids[..len(v.active_loops)];
+  if len(v.reach.ids) > len(v.active_loops) {
+    v.reach.ids = v.reach.ids[..len(v.active_loops)];
   }
-  need = len(v.active_loops) - len(v.reach_ids);
+  need = len(v.active_loops) - len(v.reach.ids);
   for k in 0..need {
-    v.reach_ids += [v.reach_seq + k + 1];
+    v.reach.ids += [v.reach.seq + k + 1];
   }
-  v.reach_seq += need;
-  v.reach_ids + v.while_ids
+  v.reach.seq += need;
+  v.reach.ids + v.reach.while_ids
 }
 
 // `Parser::binding_loop`: the loop `nr`'s binding was last recorded in, or -1.
