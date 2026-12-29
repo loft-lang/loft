@@ -3233,6 +3233,7 @@ impl Stores {
             last_filed: None,
             evacuated: Vec::new(),
             owed: super::upgrade::Owed::default(),
+            parsed: None,
             upgrade_routines: self.upgrade_routines.clone(),
             lazy_driver_allocs: None,
             files: Vec::new(),

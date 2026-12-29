@@ -108,7 +108,7 @@ under `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` and `LOFT_NO_MOVED_VARIANT=1`.  The bis
 called through such an answer that leaks, is freed twice, or answers from a value of its own.
 Guards, in `L-CapOwn/`:
 `2929w-a-named-closure-is-copied-for-a-callee-whose-answer-nothing-names.loft`, and for what is
-never copied `tests/fixtures/2929x_closure_never_copied.loft`.
+never copied `2929x-a-closure-a-copy-would-be-told-from-is-never-copied.loft`.
 
 **`LOFT_NO_DISPLACED_CLOSURE_RELEASE=1`** (`@FR-L-CapOwn`, after the scope pass, BOTH backends)
 leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
@@ -219,6 +219,21 @@ may hold closures of different owners (`kept_closure::Body::unowned`).  Guard
 another closure captured (`kept_closure::Body::chosen_after_capture`).  Guard
 `L-CapName/3274-a-captured-closure-is-no-arm-of-a-choice-refused.loft`.
 
+**`LOFT_NO_GIVEN_ANSWER_REFUSAL=1`** (`@FR-L-CapOwn`, `@C219`, BOTH backends) accepts a function that answers a given
+closure at one exit and its own at another, one that hands a given closure back as a value, and a lambda that
+answers a closure it captured (`Parser::check_given_answers`); a call through a function value is then not taken to
+answer a closure of the caller's own.  Such an answer leaks, or is freed twice.  Guard
+`L-CapOwn/3031-a-function-answers-a-given-closure-or-its-own-refused.loft`.
+
+**`LOFT_NO_GIVEN_CLOSURE_NAME=1`** (`@FR-L-CapOwn`, the parser, BOTH backends) leaves the call `back(h)`, which always
+hands back `h`, a value without a name (`Parser::name_given_closure`), so an exit or another call that takes it
+releases it beside `h`.  **`LOFT_NO_OWN_ARM_KEEP=1`** gives `f` one value in `f = if c { f } else { made(2) }`
+(`Parser::keep_in_own_arm`), where each arm but `f`'s own is an assignment: the closure `f` held leaks.
+**`LOFT_NO_ANSWER_PER_EXIT=1`** reads what a function's answered closure captured off one of its exits
+(`capture_takeover::frame_records`), so an answer of another exit leaves its caller with a captured closure
+that is released too early.  Guard for the three:
+`L-CapOwn/3234-a-closure-handed-back-keeps-its-name-and-its-owner.loft`.
+
 **`LOFT_NO_TUPLE_FN_HOIST=1`** (`@FR-L-CapOwn`, `@FR-T-Ret`, BOTH backends) computes a tuple with a closure in it
 after the frame's releases, where a bare closure is computed ahead of them (`returns::answers_a_function`).
 **`LOFT_NO_TUPLE_ARM_DELIVERY=1`** takes an arm that answers a tuple to hand out every record of the frame, whichever
@@ -229,3 +244,17 @@ both: `L-CapOwn/3260-a-tuple-with-a-closure-in-it-is-answered-before-the-release
 (`b = wrap(f)`) once, with its release (`closure_keep::made_over_dead`).  Where a name from outside the loop keeps `b`'s
 closure, the release of `f` then finds no name that says the closure is taken over, and frees it.  Guard:
 `L-CapOwn/a-chain-of-closures-a-loop-pass-wraps-is-released-whole-or-not-at-all.loft`.
+
+**`LOFT_NO_WRAPPED_BUILD_MOVE=1`** (`@FR-L-CapOwn`, before the scope pass and in it, BOTH backends) leaves a closure
+written in a loop to the record local it is built in where a call makes another closure over it
+(`f = fn() { i + 4 }; a = wrap(f)`, or the lambda written in the call; `src/scopes/wrapped_builds.rs`).  The end of the
+pass then frees it while `a`, from outside the loop, still calls it.  With it off the closure is its name's from the
+build on, as a call's answer is.  Guard:
+`L-CapOwn/a-closure-written-in-a-loop-moves-to-the-closure-made-over-it.loft`.
+
+**`LOFT_NO_REPLACED_BUILD_LET_GO=1`** (`@FR-L-CapOwn`, `@FR-H-FreeTwice`, before the scope pass, BOTH backends) keeps
+the record local of a closure that a call's closure replaces on some paths (`f = fn() { r.a }; if c { f = made(2); }`)
+on the paths that leave `f` as it was (`src/scopes/replaced_builds.rs`).  Both then release the closure, or the function
+releases what it answered.  Guards:
+`L-CapOwn/2929y-a-closure-a-call-replaces-on-some-paths-is-the-names-on-the-others.loft`,
+`H-Drop/2929b-the-hook-of-what-a-replaced-closure-captured-runs-once.loft`.

@@ -934,7 +934,7 @@ pub(crate) fn run_tests(
         let dir = std::path::Path::new(abs_file)
             .parent()
             .unwrap_or(std::path::Path::new("."));
-        let cache = dir.join(".loft").join("cache");
+        let cache = crate::native_utils::binary_cache_dir(abs_file);
         let built = match crate::c_driver::build(
             &c,
             crate::c_driver::Tier::Check,

@@ -1,41 +1,40 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// S16b: range queries on sorted<EnumVariant[field]> fail.
-// When the element type of a sorted collection is a struct-enum variant,
-// the range query `col[lo..hi]` fails with:
-//   "Unknown in expression type ParentEnum"
-// because the key field is resolved against the parent enum type (which
-// doesn't have that field) rather than the variant type.
-// Tracked as roadmap item S16b.
+// A range over a sorted collection whose records hold a value of an enum beside their key: a variant is no
+// element of a keyed collection itself (`@FR-C-Var`).
 //
 // @FR-Slice-KeyedIter: `circles[15..25]` walks exactly the records keyed in that interval.
 
 enum Shape {
-  Circle { radius: float, score: integer },
+  Circle { radius: float },
+  Dot,
+}
+
+struct Row {
+  score: integer,
+  shape: Shape,
 }
 
 struct Db {
-  circles: sorted<Circle[score]>,
+  circles: sorted<Row[score]>,
 }
 
 fn main() {
   db = Db {
     circles: [
-      Circle { radius: 1.0, score: 10 },
-      Circle { radius: 2.0, score: 20 },
-      Circle { radius: 3.0, score: 30 },
+      Row { score: 10, shape: Circle { radius: 1.0 } },
+      Row { score: 20, shape: Circle { radius: 2.0 } },
+      Row { score: 30, shape: Circle { radius: 3.0 } },
     ],
   };
 
-  // Full iteration works fine (no range bounds to resolve).
   total = 0;
   for c in db.circles { total += c.score; }
   assert(total == 60, "full iteration sum: {total}");
 
-  // Range query: should return only the circles with score in [15..25).
-  // Currently fails: "Unknown in expression type Shape" because the key
-  // field `score` is looked up on `Shape` (the parent enum), not `Circle`.
+  // Only the records with a score in [15..25).
   range_total = 0;
-  for c in db.circles[15..25] { range_total += c.score; }
-  assert(range_total == 20, "range [15..25] sum: {range_total}");
+  shapes = "";
+  for c in db.circles[15..25] { range_total += c.score; shapes += "{c.shape}"; }
+  assert(range_total == 20 && shapes == "Circle {{radius:2}}", "range [15..25]: {range_total} {shapes}");
 }

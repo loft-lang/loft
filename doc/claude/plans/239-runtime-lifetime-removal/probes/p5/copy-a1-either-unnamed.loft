@@ -3,5 +3,5 @@
 struct P { a: integer }
 fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }
 fn same(f: fn() -> integer) -> fn() -> integer { f }
-fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { f } }
+fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { made(9) } else { fn() -> integer { f() } } }
 fn main() { f = made(4); println("{either(false, f)()} {either(true, f)()} {f()}"); }
