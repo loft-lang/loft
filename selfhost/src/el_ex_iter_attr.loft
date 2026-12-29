@@ -680,7 +680,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   // slice walk, call-backed `_vector_N`, linked-group unlinks, and generator-holding elements —
   // ).
   vcu = el_ir::unspan(coll);
-  if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [vcu]) || !el_ex_name::repeatable_place(e, vcu)) {
+  if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [vcu]) || !el_group::read_again(e, vars, vcu)) {
     vcu = ir::NdVar { n: lc!.coll_var };
   }
   vct = if !(vcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, vcu))) } else { ir::TyVoid };
@@ -736,12 +736,15 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   }
   // Ordered keyed walk (`sorted`, `index`, forward or `rev(...)`).
   kcu = el_ir::unspan(coll);
-  if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [kcu]) || !el_ex_name::repeatable_place(e, kcu)) {
+  if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [kcu]) || !el_group::read_again(e, vars, kcu)) {
     kcu = ir::NdVar { n: lc!.coll_var };
   }
   kct = if !(kcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, kcu))) } else { ir::TyVoid };
   if kct is TyVoid && lc != null && lc!.coll_var >= 0 {
     kct = el_types::base(el_types::peel_link(el_vars::tp(vars, lc!.coll_var)));
+  }
+  if kct is TyVoid && lc != null {
+    kct = el_types::base(el_types::peel_link(lc!.coll_tp));
   }
   if !(kcu is NdNull) && (kct is TySorted || kct is TyIndex) {
     if e.first_pass {
@@ -775,6 +778,10 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
       }
       return ex(krem, ir::TyVoid);
     }
+  }
+  // The first pass may not know the collection's type yet: a variant's field has none there.
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   el::refuse(e, "a `#remove` in a walk that is not a forward walk of a vector local");
   ex(ir::NdNull, ir::TyVoid)

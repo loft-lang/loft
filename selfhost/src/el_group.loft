@@ -17,6 +17,7 @@ use el_ex_object;
 use el_ex_place;
 use el_ex_append;
 use el_ex_member;
+use el_ex_name;
 use el_ex_vector;
 use el_walk_places;
 
@@ -138,6 +139,22 @@ fn getter_holders(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> vector<Hol
     _ => {}
   }
   out
+}
+
+// May the collection place `coll` be read again without running code: a repeatable place, one with a
+// variant's tag test around its record, or the reads of a field the variants keep apart?
+pub fn read_again(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> boolean {
+  if el_ex_name::repeatable_place(e, coll) {
+    return true;
+  }
+  match coll {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(tags_tested(e, args[0]!)) > 0 && read_again(e, vars, el_walk_places::through_null_arm(e, args[0]!)),
+    NdBlock { block: _ } => {
+      hs = holders(e, vars, coll);
+      len(hs) > 0 && !(hs[0]!.value is NdNull) && read_again(e, vars, hs[0]!.value)
+    },
+    _ => false
+  }
 }
 
 // The tags the guard around a variant field's receiver admits, `if <tag is one of these> { r } else
