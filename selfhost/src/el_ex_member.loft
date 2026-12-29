@@ -1814,7 +1814,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   if special == "map" || special == "filter" {
     el_ex_chain::note_callback(e, at, name, list, types);
   }
-  chain_source = !(len(types) > 0 && el_types::peel_link(first) is TyIterator) && !el_ex_generic::open_types(e, types);
+  chain_source = !(len(types) > 0 && el_types::peel_link(first) is TyIterator) && el_types::type_var(e, el_types::base(el_types::peel_link(first))) < 0 && !(len(types) > 1 && match el_types::base(types[1]!) { TyFunction { result: cfr } => el_types::names_type_var(e, cfr) && special == "map", _ => false });
   if special == "map" && chain_source {
     return el_ex_chain::map_call(e, vars, at, list, types);
   }
@@ -2598,7 +2598,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if mspecial == "map" || mspecial == "filter" {
     el_ex_chain::note_callback(e, at, name, list, types);
   }
-  mchain_source = !(el_types::peel_link(x.tp) is TyIterator) && !el_ex_generic::open_types(e, types);
+  mchain_source = !(el_types::peel_link(x.tp) is TyIterator) && el_types::type_var(e, el_types::base(el_types::peel_link(x.tp))) < 0 && !(len(types) > 1 && match el_types::base(types[1]!) { TyFunction { result: mcfr } => el_types::names_type_var(e, mcfr) && mspecial == "map", _ => false });
   if mspecial == "map" && mchain_source {
     // (A step of a chain carries the position of its `.`: the collected vector too.)
     mc = el_ex_chain::map_call(e, vars, at, list, types);

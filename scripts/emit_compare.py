@@ -70,7 +70,7 @@ TABLE = re.compile(r"(?:static |const |extern )*[\w \*]*?\b(\w+)(?:\[[^\]]*\])* 
 def step(cmd, env, timeout):
     """`(exit, processor ms, peak KiB, stderr)` of one process, by the kernel's own account."""
     with tempfile.TemporaryFile() as err:
-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, env=env)
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, env=env, cwd=ROOT)
         end = time.monotonic() + timeout
         while True:
             pid, status, use = os.wait4(p.pid, os.WNOHANG)
@@ -200,15 +200,35 @@ def parts_of(path, runtime):
     return {**{n: t for n, t in functions(lines).items() if n not in runtime}, **tables(lines)}
 
 
+def prog_flags(prog):
+    """The `--lib` and `--project` directories a program's `// @ARGS:` header names."""
+    with open(prog, encoding="utf-8", errors="replace") as f:
+        found = re.findall(r"^// @ARGS:(.*)$", f.read(), re.M)
+    joined = " ".join(found)
+    out = []
+    for flag in ("--lib", "--project"):
+        for d in re.findall(rf"{flag}[ =](\S+)", joined):
+            cand = d if os.path.isabs(d) else os.path.join(ROOT, d)
+            if not os.path.exists(cand):
+                cand = os.path.join(os.path.dirname(prog), d)
+            out += [flag, cand]
+    if "/attic/" in prog.replace("\\", "/"):
+        repo_lib = os.path.join(ROOT, "lib")
+        if os.path.isdir(repo_lib):
+            out += ["--lib", repo_lib]
+    return out
+
+
 def later_steps(prog, tools, env, timeout, t, runtime):
     """What the later tools write from Rust's own images: `[("cgen", functions), ("middle", functions)]`,
     `None` for one that did not get there."""
     image, parsed, closed, c = (os.path.join(t, n) for n in ("r.image", "r.parsed", "r.closed", "r2.c"))
     src_c = os.path.join(ROOT, "src", "c")
+    flags = prog_flags(prog)
     got = []
-    closing = [([tools["loft"], "--emit-image", os.devnull, prog], {**env, "LOFT_EMIT_PARSED": parsed}),
+    closing = [([tools["loft"], "--emit-image", os.devnull, *flags, prog], {**env, "LOFT_EMIT_PARSED": parsed}),
                ([tools["lil_middle"], "--close", parsed, closed, tools["std"]], env), ([tools["cgen"], closed, c, src_c], env)]
-    writing = [([tools["loft"], "--emit-image", image, prog], env), ([tools["cgen"], image, c, src_c], env)]
+    writing = [([tools["loft"], "--emit-image", image, *flags, prog], env), ([tools["cgen"], image, c, src_c], env)]
     for name, chain in ([("middle or cgen", closing)] if tools["form"] == "run" else [("cgen", writing), ("middle", closing)]):
         if os.path.exists(c):
             os.unlink(c)
@@ -258,7 +278,8 @@ def compare(nr, prog, tools, env, timeout, out, runtime, found):
         row["lines"] = sum(1 for _ in f)
     with tempfile.TemporaryDirectory(prefix="emit-") as t:
         r, raw, closed, c = (os.path.join(t, n) for n in ("rust.c", "raw", "closed", "loft.c"))
-        cmds = {"rust": [tools["loft"], *RUST[tools["form"]], r, prog],
+        flags = prog_flags(prog)
+        cmds = {"rust": [tools["loft"], *RUST[tools["form"]], r, *flags, prog],
                 "elab": [tools["lil_elab"], "--emit-raw", raw, prog, tools["std"]],
                 "middle": [tools["lil_middle"], "--close", raw, closed, tools["std"]],
                 "cgen": [tools["cgen"], closed, c, os.path.join(ROOT, "src", "c")]}
@@ -475,8 +496,7 @@ def main():
         tools["tier"] = "ship" if opts["ship"] else "semantics (-O1)"
         tools[t] = scratch.cached_tool(ROOT, loft, src, tenv, **opts)
     scratch.must_start(*(tools[t] for t in TOOL_OF.values()))
-    if not os.path.isfile(tools["std"]):
-        verdict_cache.ensure_std_store(ROOT, loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, tools["std"])
+    verdict_cache.ensure_std_store(ROOT, loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, tools["std"])
     if o.form == "run":
         # The image of a program that does nothing, open to be reloaded as a run's is.
         tools["std"] = os.path.join(ROOT, "target", "selfhost-tools", "std-run.store")

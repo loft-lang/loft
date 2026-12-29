@@ -956,7 +956,7 @@ pub fn null_value(e: el::El, tp: ir::TypeT) -> ir::Node? {
     return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
   }
   if rb is TyTuple {
-    return absent_tuple(e, rb);
+    return ir::NdNull;
   }
   null_of(e, rb)
 }

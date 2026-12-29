@@ -1287,8 +1287,8 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   match e.p.nodes[pn] {
     PWild => {},
     // `@FR-N-Match`: a nullable record subject's `null` arm asks its store pointer
-    // (`OpRefIsNull`) and names no field.
-    PNull => { r.conds += [el::cl(e, "OpRefIsNull", [x.code])]; },
+    // (`OpRefIsNull`) and names no field; a type variable defers to its bound type (`tvnulleq`).
+    PNull => { r.conds += [if el_types::type_var(e, el_types::base(x.tp)) >= 0 { el_ir::v_block([x.code], el_types::base(x.tp), "tvnulleq") } else { el::cl(e, "OpRefIsNull", [x.code]) }]; },
     PName { name, member, fields } => {
       if !struct_pattern_names(e, pd, name, member, e.p.nodes[pn].at) {
         r.conds += [ir::NdBoolean { b: false }];
