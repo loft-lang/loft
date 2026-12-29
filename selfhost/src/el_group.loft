@@ -20,6 +20,7 @@ use el_ex_member;
 use el_ex_name;
 use el_ex_vector;
 use el_walk_places;
+use el_walk_effects;
 use el_place_node;
 use el_link_records;
 
@@ -161,7 +162,7 @@ pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link:
   if e.first_pass {
     return null;
   }
-  hs = holders(e, vars, code);
+  hs = holders(e, vars, checked_read(code) ?? code);
   if len([for h in hs if len(members(e, h)) >= 2 { 1 }]) == 0 {
     return null;
   }
@@ -202,6 +203,159 @@ pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link:
   }
   e.held_record += [el_ir::v_set(held, bound)];
   read
+}
+
+// `Parser::checked_read`: the list a checked read reads where it is present — `x.es` for `x.es!`,
+// `x.es?` and `x.es ?? []`, and the name itself where one is checked.  Null for any other value.
+pub fn checked_read(code: ir::Node) -> ir::Node? {
+  ops: vector<ir::Node> = [];
+  tail = ir::NdNull;
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      if len(block) == 0 || (block[0]!.name != "ncr" && block[0]!.name != "ncc") || len(block[0]!.operators) == 0 {
+        return null;
+      }
+      ops = block[0]!.operators;
+      tail = el_ir::unspan(ops[-1]!);
+    },
+    NdIf { cond, t, f } => { tail = ir::NdIf { cond: cond, t: t, f: f }; },
+    _ => { return null; }
+  }
+  present = match tail {
+    NdIf { cond: test, t: there, f: _ } => {
+      if !asks_whether(test, el_ir::unspan(there)) {
+        return null;
+      }
+      el_ir::unspan(there)
+    },
+    _ => tail
+  };
+  match present {
+    NdVar { n: held } => {
+      for op in ops {
+        match el_ir::unspan(op) {
+          NdSet { var, inner } => if var == held { return el_ir::unspan(inner); },
+          _ => {}
+        }
+      }
+      present
+    },
+    _ => null
+  }
+}
+
+// Does the test `n` ask one thing of `place` alone (is it null)?
+fn asks_whether(n: ir::Node, place: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr: _, args } => if len(args) == 1 && el_ir::unspan(args[0]!) == place { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if asks_whether(c, place) {
+      return true;
+    }
+  }
+  false
+}
+
+// A checked read of a member of a linked group: the field it reads (`from`), the read over the held
+// record (`code`) and the bind of that record, none for a link, which holds its own.
+pub struct Checked { pub from: el::LinkBind, pub code: ir::Node, pub ahead: vector<ir::Node> }
+
+// `Parser::hold_checked`; null for any other value.
+pub fn hold_checked(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -> Checked? {
+  read = checked_read(code);
+  if e.first_pass || read == null || !grouped(e, vars, read!) {
+    return null;
+  }
+  match read! {
+    NdVar { n: link } => {
+      for o in vars.mv_origins {
+        if o == link {
+          return Checked { from: el::LinkBind { def: vars.mv_origin_defs[o#index]!, read: vars.mv_origin_reads[o#index]!, target: -1 }, code: code, ahead: [] };
+        }
+      }
+      return null;
+    },
+    _ => {}
+  }
+  before = e.held_record;
+  e.held_record = [];
+  over = hold(e, vars, code, tp, -1);
+  binds = e.held_record;
+  e.held_record = before;
+  if over == null || len(binds) == 0 {
+    return null;
+  }
+  def = match binds[0]! {
+    NdSet { var, inner: _ } => match el_types::base(el_vars::tp(vars, var)) { TyReference { n } => n, TyEnum { n: en } => en, _ => -1 },
+    _ => -1
+  };
+  Checked { from: el::LinkBind { def: def, read: checked_read(over!)!, target: -1 }, code: over!, ahead: binds }
+}
+
+// A list opened for a write: `ahead` runs first, and `place` names the list from then on.
+pub struct Opened { pub ahead: vector<ir::Node>, pub place: ir::Node }
+
+// `Parser::open_checked` (`@FR-Col-Group`): a write to `x.es!`, `x.es?` or `x.es ?? []` owes the group
+// what a write to `x.es` owes it.  The check is made ahead of the write and `place` is a name for the
+// list it found, so the path runs once.  Any other place is answered as it is.
+pub fn open_checked(e: el::El, vars: el_vars::Vars, place: ir::Node, tp: ir::TypeT) -> Opened {
+  c = hold_checked(e, vars, place, tp);
+  if c == null {
+    return Opened { ahead: [], place: place };
+  }
+  opened = el_vars::create_unique(vars, "opened", tp);
+  el_vars::set_type(vars, opened, tp);
+  el_vars::set_skip_free(vars, opened, "open_checked");
+  el_vars::set_amp_link(vars, opened);
+  el_vars::set_defined(vars, opened);
+  record_origin(vars, opened, c!.from.read, c!.from.def);
+  Opened { ahead: c!.ahead + [el_ir::v_set(opened, c!.code)], place: ir::NdVar { n: opened } }
+}
+
+// `Parser::owed_where_present`: what a write to an opened list owes the group (`owed`), made only where
+// the list it found is the group's: one a default gave in its place shares its records with nothing.
+pub fn owed_where_present(e: el::El, vars: el_vars::Vars, place: ir::Node, owed: vector<ir::Node>) -> vector<ir::Node> {
+  at = match place { NdVar { n } => if el_vars::label(vars, n).starts_with("_opened") { n } else { -1 }, _ => -1 };
+  if at < 0 || len(owed) == 0 {
+    return owed;
+  }
+  for o in vars.mv_origins {
+    if o == at {
+      return [el_ir::v_if(el::cl(e, "OpVectorIsNull", [vars.mv_origin_reads[o#index]!]), ir::NdNull, ir::NdInsert { items: owed })];
+    }
+  }
+  owed
+}
+
+// `Parser::refile_after_sort` (`@FR-Col-Group`): `sort` and `sort_by` move what the records hold from
+// one to another, so a key stands in another record after the call: the other members are filled again
+// from the list.
+pub fn refile_after_sort(e: el::El, vars: el_vars::Vars, call: Ex) -> Ex {
+  if e.first_pass {
+    return call;
+  }
+  match el_ir::unspan(call.code) {
+    NdCall { def_nr, args } => {
+      if !el_walk_effects::is_stdlib_sort_fn(e, def_nr) || len(args) == 0 {
+        return call;
+      }
+      list_tp = match el_ir::unspan(args[0]!) {
+        NdBlock { block } => block[0]!.result[0] ?? ir::TyVoid,
+        _ => el_types::base(el_ex_place::place_type(e, vars, checked_read(args[0]!) ?? args[0]!))
+      };
+      opened = open_checked(e, vars, args[0]!, list_tp);
+      resets = sibling_resets(e, vars, el_ir::unspan(opened.place));
+      if len(resets) == 0 {
+        return call;
+      }
+      sorted = ir::NdCall { def_nr: def_nr, args: [opened.place] + args[1..] };
+      return ex(ir::NdInsert { items: opened.ahead + [sorted] + resets + sibling_fills(e, vars, el_ir::unspan(opened.place)) }, call.tp);
+    },
+    _ => {}
+  }
+  call
 }
 
 // The variable that holds the record of link `link`, -1 for none.
@@ -522,10 +676,11 @@ pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<int
 
 // `Parser::group_reindex_after_vector_write` for a `+=` of a whole vector into a grouped field
 // (`o.d += rows()`): `OpAppendVector` moves the records in bulk and files none, so every other member
-// is reset first, then filled from the whole vector.  Ungrouped, the append alone.
+// is reset, then filled from the whole vector.  (After the append, whose value may read them.)
+// Ungrouped, the append alone.
 pub fn reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, append: ir::Node) -> vector<ir::Node> {
   fills = sibling_fills(e, vars, place);
-  if len(fills) == 0 { [append] } else { sibling_resets(e, vars, place) + [append] + fills }
+  if len(fills) == 0 { [append] } else { [append] + sibling_resets(e, vars, place) + fills }
 }
 
 // `Parser::keyed_group_clear` (loft#898): the clear before a whole collection is built into the keyed
@@ -600,6 +755,10 @@ pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: 
 pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node>? {
   if e.first_pass {
     return null;
+  }
+  opened = open_checked(e, vars, place, vec_tp);
+  if len(opened.ahead) > 0 {
+    return opened.ahead + clear_vector_at(e, vars, opened.place, vec_tp);
   }
   ops = clear_vector_at(e, vars, place, vec_tp);
   if len(ops) > 1 || (match ops[0] ?? ir::NdNull { NdIf { cond: _, t: _, f: _ } => true, _ => false }) { ops } else { null }

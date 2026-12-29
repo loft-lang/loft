@@ -682,6 +682,10 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   vcu = el_ir::unspan(coll);
   if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [vcu]) || !el_group::read_again(e, vars, vcu)) {
     vcu = ir::NdVar { n: lc!.coll_var };
+    // `@FR-I-For` — a walk of `l ?? []` that removes is over `l` and not over a copy of it.
+    if el_vars::tp(vars, lc!.coll_var) is TyVector {
+      el_vars::set_amp_link(vars, lc!.coll_var);
+    }
   }
   vct = if !(vcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, vcu))) } else { ir::TyVoid };
   if vct is TyVoid && lc != null && lc!.coll_var >= 0 {

@@ -27,6 +27,10 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
+`shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
+and left the list without the record.  Write `by_id += [item]`, which files it in both (loft#3467).
+
 **Every `match` needs an arm for every value, or a catch-all.**  An enum's always did; now a number, a
 character, a text, a boolean and a tuple do too.  Before, a value that no arm named made the match answer
 `null`, with only advice.  `match n { 1 => 10, 2 => 20 }` is refused: *"match on integer is not exhaustive —
@@ -1152,6 +1156,14 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A list and the hash beside it stay in step.**  With `struct Shop { items: vector<Item>, by_id: hash<Item[id]> }`,
+these changed `items` and not `by_id`: `insert`, `remove`, `clear` and `x#remove` on a list read through `!`, `?` or
+`?? []` (loft#3459); `items += [for …]` and `items = [for …]` (loft#3464); a list that may be absent, given a
+variable (loft#3469).  After `items.sort_by(…)` or `items.sort()` the hash found none of its keys (loft#3465).
+
+**A removal in a walk over `list ?? []` reaches the list.**  Where `list` is a local or a `&` link, the walk went over
+a copy and nothing was removed (loft#3459).
 
 **A local takes a part of its own value through a captured name.**  `match cur { Fork { kids } => { cur = kids[0]!; } … }`
 could release `cur` before the part was read: the program crashed or answered null, and in a loop a record was left
