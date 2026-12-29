@@ -1123,6 +1123,9 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
+**A list read out of a call's answer is the local's own once it is added to.**
+`w = mb(7).xs; w += [1]; w` freed a store twice (loft#3166), and `w = mt(x).a.xs` in a loop left one record behind
+per call (loft#3168); an arm of an `if`, `w = if c { mb(x).xs } else { a }`, read released memory.
 
 **A local given an `if` or a `match` again owns the record of the arm that ran.**
 `ft = if i == 0 { may(mk(5)) } else { ex(mk(5), mk(6)).tp }`, where `may` can answer its argument, read a record

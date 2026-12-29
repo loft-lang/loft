@@ -2059,7 +2059,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // (The value of an append: a branch arm answering a vector takes the append itself.)
   was_appended = vars.appended_value;
   vars.appended_value = op == "+=";
-  counts = e.first_pass && op == "=";
+  counts = e.first_pass && (op == "=" || op == "+=");
   if counts && fb_known >= 0 {
     el_ex_member::count_bind(e, fb_known);
   }
@@ -3811,7 +3811,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
   if op == "=" && v >= 0 && (!vars.vars[v].argument || el_ex_member::is_renamed_return_buffer(e, vars, v)) {
-    x = el_ex_member::name_rebound_record(e, vars, v, x);
+    x = el_ex_member::name_branch_records(e, vars, v, el_ex_member::name_rebound_record(e, vars, v, x));
   }
   // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local
   // it was renamed onto (a lambda's tail local, grown into the buffer on the first pass), from a

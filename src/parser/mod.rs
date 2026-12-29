@@ -1337,7 +1337,7 @@ pub struct Parser {
     /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
     /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
-    /// How many `=` pass 1 read into each local (function, variable) (`name_rebound_record`).
+    /// How many `=` and `+=` pass 1 read into each local (function, variable) (`name_rebound_record`).
     pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
     /// The bind of a call's record to a work-ref that the assignment being lowered reads a
     /// member of; it goes in front of that assignment (`name_rebound_record`).
