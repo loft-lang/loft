@@ -1940,6 +1940,9 @@ impl Parser {
         if self.arms_of_statement_construct && matches!(expected, Type::Void) {
             return t;
         }
+        if let Some(w) = self.box_sibling_tuple(&t, expected, arm_code) {
+            return expected.with_deps(&Deps::frame1(w));
+        }
         if !self.convert_admitting(arm_code, &t, expected) {
             self.validate_convert("match_arm", &t, expected, &at);
             self.arm_convert_reported = true;

@@ -1077,6 +1077,35 @@ impl Parser {
         }
     }
 
+    /// `@FR-T-Record`, `@FR-M-Total` — an arm that answers a tuple on the stack beside a sibling
+    /// that answers the same tuple as its record (a call's, loft#1350) is built into a record of
+    /// its own, so every arm hands on one kind of value.  Asked by an arm in braces
+    /// (`block_result`) and by one without (`parse_match_arm_body`).  Answers the work-ref that
+    /// holds the record; `None` leaves the arm as it is, a tuple of another shape above all,
+    /// which the caller refuses.
+    pub(super) fn box_sibling_tuple(
+        &mut self,
+        tp: &Type,
+        sibling: &Type,
+        arm: &mut Value,
+    ) -> Option<u16> {
+        let (Type::Tuple(elems), Type::Reference(record, _)) = (tp, sibling) else {
+            return None;
+        };
+        if self.first_pass
+            || self.data.tuple_key(elems) != self.data.def(*record).name()
+            || !super::control::tail_has_tuple_leaf(arm.unspan(), &self.vars)
+        {
+            return None;
+        }
+        let w = self
+            .vars
+            .work_refs(&Type::Reference(*record, Deps::none()), &mut self.lexer);
+        let known_type = self.data.def(*record).known_type();
+        self.rewrite_tail_tuple_with_work_ref(*record, known_type, w, arm);
+        Some(w)
+    }
+
     /// loft#1682 — one match/if arm meeting a result the arms so far left UN-PINNED (a tuple
     /// with a `null` member): the element-wise join, with this arm's tail converted to it.
     /// `None` where the result is pinned already or the shapes do not join, and the caller
