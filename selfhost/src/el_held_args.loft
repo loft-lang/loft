@@ -51,6 +51,13 @@ pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, 
     if r.held.contains(k) || t is TyUnknown || t is TyNever || !binds::reads_var(default, k) {
       continue;
     }
+    pt = el::def(e, callee).attributes[k]!.typedef[0] ?? ir::TyVoid;
+    // An untyped `[]` is the empty list of its parameter's type, built where it stands.
+    if el_ex_literal::is_empty_literal(given[k]!) && el_types::base(pt) is TyVector {
+      given[k] = el_ex_literal::empty_literal_to(e, vars, el_types::without_deps(el_types::base(pt)), elm: false);
+      t = match given[k]! { NdBlock { block } => block[0].result[0] ?? pt, _ => pt };
+      types[k] = t;
+    }
     if is_var(given[k]!) {
       later = [for k2 in k + 1..len(given) if !is_var(given[k2]!) && !same_again(e, given[k2]!) { k2 }];
       if scope_fn::is_dbref(el_types::base(t)) || len(later) == 0 {
@@ -60,7 +67,6 @@ pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, 
       continue;
     }
     // A call's tuple still in its record is read out of it first, and read there again.
-    pt = el::def(e, callee).attributes[k]!.typedef[0] ?? ir::TyVoid;
     td = el_ex_tuple::boxed_as(e, t, pt);
     if td >= 0 && !is_var(given[k]!) {
       whole = el_ex_tuple::unbox_tuple_dbref(e, vars, given[k]!, td, match el_types::base(pt) { TyTuple { elems } => elems, _ => [] });
