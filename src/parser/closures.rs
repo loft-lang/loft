@@ -1316,15 +1316,13 @@ impl Parser {
             .collect();
         for (name, tp, value_const) in attrs {
             let spelled = self.spelled_slot(lambda, &name);
-            let beside = BESIDE_A_CAPTURE
-                .iter()
-                .find_map(|end| {
-                    let capture = name.strip_suffix(end)?;
-                    let slot = self
-                        .capture_alias
-                        .get(&(lambda, self.spelled_slot(lambda, capture)))?;
-                    (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
-                });
+            let beside = BESIDE_A_CAPTURE.iter().find_map(|end| {
+                let capture = name.strip_suffix(end)?;
+                let slot = self
+                    .capture_alias
+                    .get(&(lambda, self.spelled_slot(lambda, capture)))?;
+                (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
+            });
             if let Some(slot) = &beside {
                 self.capture_alias
                     .insert((lambda, spelled.clone()), slot.clone());

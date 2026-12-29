@@ -4883,9 +4883,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 // `@FR-B-Scope` — the slot bears the variable's own name: two variables of one
                 // spelling are two captures (loft#3017).
                 let slot = self.own_slot(lambda_d_nr, name);
-                let a_nr =
-                    self.data
-                        .add_attribute(&mut self.lexer, record_d_nr, &slot, attr_tp);
+                let a_nr = self
+                    .data
+                    .add_attribute(&mut self.lexer, record_d_nr, &slot, attr_tp);
                 self.note_shared_vector(record_d_nr, &slot, tp);
                 // loft#1869, `@FR-L-CapHeap` — a captured fn-ref that holds a closure keeps its
                 // d_nr in the attribute and its closure RECORD beside it, a shared heap capture
@@ -9312,8 +9312,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for name in names {
             if self.captured_names.iter().any(|(n, _)| *n == name)
                 || (!self.first_pass
-                    && (record == u32::MAX
-                        || self.capture_attr(d_nr, record, &name) == usize::MAX))
+                    && (record == u32::MAX || self.capture_attr(d_nr, record, &name) == usize::MAX))
             {
                 continue;
             }

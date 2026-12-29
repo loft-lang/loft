@@ -247,7 +247,8 @@ impl Scopes<'_> {
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
-        self.record_slot_pos(function, data, rec, c, "").map(i32::from)
+        self.record_slot_pos(function, data, rec, c, "")
+            .map(i32::from)
     }
 
     /// The byte position of the slot of record local `rec` that holds capture `c`, or of the one

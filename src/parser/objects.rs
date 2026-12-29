@@ -846,12 +846,9 @@ impl Parser {
     /// Did pass 1 split the bind of the statement at `start` off to variable `v`?
     pub(crate) fn split_off_at(&self, start: &Position, v: u16) -> bool {
         !self.first_pass
-            && self
-                .split_at
-                .iter()
-                .any(|((context, line, pos, _), nr)| {
-                    *nr == v && (*context, *line, *pos) == (self.context, start.line, start.pos)
-                })
+            && self.split_at.iter().any(|((context, line, pos, _), nr)| {
+                *nr == v && (*context, *line, *pos) == (self.context, start.line, start.pos)
+            })
     }
 
     /// Pass 1, where `lambda` ends: the name of its own each captured variable has.
