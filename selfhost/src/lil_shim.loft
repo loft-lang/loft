@@ -358,9 +358,7 @@ pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_
   if (env_variable("LOFT_WIDTH") ?? "") == "32" {
     args += ["-DLOFT_WIDTH32"];
   }
-  if mac() {
-    args += ["-Wl,-install_name,@rpath/{file_name}"];
-  }
+  args += named(file_name, host());
   args += ["-o", "{at}/{file_name}"] + sources;
   if crt::windows() {
     args += ["-static-libgcc", "-lws2_32", "-lcrypt32", "-ladvapi32"];
@@ -376,6 +374,13 @@ pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_
   }
   clear(at);
   if exists(to) { to } else { "" }
+}
+
+// What tells the linker the name a library is looked up by.  On a Mac it records the path it was given, which
+// is where the library was built and not where it is moved to; there it is `@rpath/<file name>` instead, and
+// whoever links against it says where to look.  Elsewhere the file's own name is what counts.
+pub fn named(file_name: text, system: text) -> vector<text> {
+  if system == "Darwin" { ["-Wl,-install_name,@rpath/{file_name}"] } else { [] }
 }
 
 // The declared name of a `[c]` library, then the same library as this host spells it: a manifest

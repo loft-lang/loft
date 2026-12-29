@@ -118,6 +118,12 @@ fn test_a_library_is_spelled_as_the_host_does() {
   assert(lil_shim::spellings("winsqlite3.dll", "Darwin") == ["winsqlite3.dll"], "a name of its own");
 }
 
+// A Mac's library records the path it was linked at, which is a directory that is gone when it is used.
+fn test_a_library_is_looked_up_by_its_last_name() {
+  assert(lil_shim::named("libone_shim_ab.dylib", "Darwin") == ["-Wl,-install_name,@rpath/libone_shim_ab.dylib"], "on a Mac");
+  for h in ["Linux", "Windows"] { assert(len(lil_shim::named("one", h)) == 0, "nothing on {h}"); }
+}
+
 fn test_a_library_beside_its_package_is_found() {
   p = place("beside");
   here = lil_shim::host_spellings("../libtypes.so.2");

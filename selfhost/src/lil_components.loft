@@ -165,7 +165,7 @@ pub fn build(name: text, out_dir: text) -> text {
   if !mkdir_all(stage).ok() { return "cannot create {stage}"; }
   // (An undeclared function would only be missed where the library is opened.)
   args = ["-O2", "-fPIC", "-shared", "-fvisibility=hidden", "-Werror=implicit-function-declaration", "-I{runtime}", "-I{lil_shim::abi_dir(runtime)}", "-o", "{stage}/{lib}"];
-  if lil_shim::mac() { args += ["-Wl,-install_name,@rpath/{lib}"]; }
+  args += lil_shim::named(lib, lil_shim::host());
   args += ["{runtime}/{NET[0]!}", tls];
   // The archive's own symbols stay inside the library.
   if lil_shim::mac() {
