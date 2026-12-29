@@ -519,6 +519,11 @@ impl Parser {
             && self.lexer.peek_token("(")
             && let Some(ops) = self.vector_clear_lowering(code, &t)
         {
+            self.note_list_write(
+                "clear",
+                std::slice::from_ref(code),
+                std::slice::from_ref(&t),
+            );
             self.lexer.token("(");
             self.lexer.token(")");
             *code = Value::Insert(ops);
@@ -1828,6 +1833,11 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             };
             self.lexer.token("(");
             let (tps, ls) = self.parse_parameters();
+            self.note_list_write(
+                "remove",
+                std::slice::from_ref(code),
+                std::slice::from_ref(vec_tp),
+            );
             let mut cd = ls[0].clone();
             // validate types
             if tps.len() != 1 || !self.convert(&mut cd, &tps[0], &crate::data::I32) {
