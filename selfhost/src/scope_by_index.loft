@@ -40,6 +40,7 @@ use opt_vr_disturb;
 use scope_reshape_refusals;
 use scope_pure_reuse;
 use scope_view_walk;
+use scope_link_keep;
 
 // The origin tag of a by-index form.
 const WHY = "a by-index form (@PLN236 C13 step 2)";
@@ -815,11 +816,12 @@ fn restore(n: ir::Node, form: integer, left: vector<ir::Node>, at: Counter) -> i
   ir_pass_tree::with_children(n, [for c in kids { restore(c, form, left, at) }])
 }
 
-// The by-index forms, the re-aim (@C191) and the withdrawal of a form the re-aim could not make
+// The copies of a called link's elements whose list moves (`@FR-E-Place-Held`), the by-index forms, the re-aim (@C191) and the withdrawal of a form the re-aim could not make
 // follow its link, in Rust's order (`Parser::check_reshape_under_reference`); before the
 // withdrawal, the copies of the captures whose place gets a new value (`@FR-P-Cap-View`).
 // @C191: a `&` element link is bound again after each append it follows, before any refusal reads the body.
 pub fn rewrite_with_link_reaims(b: ir::Bundle, std_end: integer) {
+  scope_link_keep::rewrite_program(b, std_end);
   forms = rewrite_program(b, std_end);
   scope_view_walk::rewrite_link_reaims(b, std_end);
   scope_view_walk::rewrite_capture_keeps(b, std_end);
