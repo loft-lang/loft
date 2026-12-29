@@ -13,7 +13,7 @@
 // An update goes upwards only.  A registry rolled back, by mistake or by somebody, must not walk a user
 // onto a release an advisory covers.
 
-use file_name;
+use scratch;
 use crt;
 use process;
 use lil_advisory;
@@ -127,15 +127,6 @@ fn holds_link(dir: text) -> boolean {
     if is_symlink(p) || (is_dir(p) && holds_link(p)) { return true; }
   }
   false
-}
-
-pub fn remove_tree(dir: text) {
-  for n in list_dir(dir) ?? [] {
-    if n == "." || n == ".." { continue; }
-    p = "{dir}/{n}";
-    if is_dir(p) && !is_symlink(p) { remove_tree(p); } else { _ = delete(p); }
-  }
-  _ = rmdir(dir);
 }
 
 // A directory nobody else can write in.  One that is there already belongs to whoever made it, who could
@@ -350,7 +341,7 @@ pub fn apply_bundle(root: text, staged: text, loaded: text, force: boolean, keys
       if !move(m.kept, m.to).ok() { lost += ["{m.kept} is {m.to}"]; }
     }
     if len(lost) == 0 {
-      remove_tree(aside);
+      scratch::remove_tree(aside);
       out.problem = "{why} — the installation was restored";
     } else {
       // (The old files stay, for they are the only ones.)
@@ -358,7 +349,7 @@ pub fn apply_bundle(root: text, staged: text, loaded: text, force: boolean, keys
     }
     return out;
   }
-  remove_tree(aside);
+  scratch::remove_tree(aside);
   out.files = own.files;
   out
 }
@@ -531,7 +522,7 @@ pub fn run(args: const vector<text>, version: text, root: text, loaded: text, tr
         println("            url     {new.url}\n            sha256  {new.sha256}\n\n--dry-run: nothing was changed.");
         return 0;
       }
-      tmp = "{file_name::scratch_dir()}/loft-self-update-{new.version}-{now()}-{ticks()}";
+      tmp = scratch::place("self-update-{new.version}");
       staged = fetch_bundle(new.url, new.sha256, tmp);
       rc = 1;
       if staged.problem != "" {
@@ -539,7 +530,7 @@ pub fn run(args: const vector<text>, version: text, root: text, loaded: text, tr
       } else {
         rc = install_staged(Install { staged: staged.dir, label: new.version, released: true, unsigned: o.allow_unsigned, dry_run: false, force: force }, root, loaded, given.keys);
       }
-      remove_tree(tmp);
+      scratch::remove_tree(tmp);
       return rc;
     }
   }

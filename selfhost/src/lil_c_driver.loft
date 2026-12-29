@@ -13,6 +13,7 @@ use ir;
 use per_file;
 use c_args;
 use c_refusal;
+use scratch;
 use cgen;
 use cgen_clibs;
 use cgen_bodies;
@@ -465,7 +466,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       _ = delete("{split_dir}/u_{idx}.c");
     }
     _ = rmdir(split_dir);
-    if !no_cache { lil_kept_file::bound(ucache_dir, "unit-", ".o", lil_kept_file::UNITS, kept); }
+    if !no_cache { lil_kept_file::bound(ucache_dir, "unit-", ".o", lil_kept_file::UNITS, true, kept); }
   } else {
     cargs = if msvc {
       c_args::msvc_args(flags + incs) + [c_path] + shims + libs + ["/Fe{tmp_exe}"]
@@ -492,7 +493,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   }
   if lil_kept_file::keep(tmp_exe, cached, tmp_tag) {
     _ = delete(tmp_exe);
-    lil_kept_file::bound(cdir, "native-c-", exe_ext, lil_kept_file::PROGRAMS, [cached.basename()]);
+    lil_kept_file::bound(cdir, "native-c-", exe_ext, lil_kept_file::PROGRAMS, true, [cached.basename()]);
     return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0, opens: opens };
   }
   BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0, opens: opens }
@@ -597,7 +598,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
     return 2;
   }
-  tmp_base = "{file_name::scratch_dir()}/loft-lil-native-tests-{ticks()}";
+  tmp_base = scratch::place("native-tests");
   _ = mkdir_all(tmp_base);
   bases: vector<lil_test_run::TestBaseSlot> = [];
   total_pass = 0;

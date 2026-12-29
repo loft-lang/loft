@@ -181,8 +181,8 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   }
   if keeps {
     _ = load::save(fresh!, cached_store);
-    lil_kept_file::bound(cdir, "loft-lil-std-", ".store", lil_kept_file::IMAGES, [cached_store.basename()]);
-    lil_kept_file::bound(cdir, "loft-lil-std-", "-w32.store", lil_kept_file::IMAGES, [cached_store.basename()]);
+    lil_kept_file::bound(cdir, "loft-lil-std-", ".store", lil_kept_file::IMAGES, false, [cached_store.basename()]);
+    lil_kept_file::bound(cdir, "loft-lil-std-", "-w32.store", lil_kept_file::IMAGES, false, [cached_store.basename()]);
   }
   err_code = 0;
   fresh

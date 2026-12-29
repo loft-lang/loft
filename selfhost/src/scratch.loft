@@ -1,0 +1,60 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — what a loft makes for a moment, and what one that was killed left there.
+//
+// A loft that ends removes what it made; one stopped from outside cannot.  So each such name ends in the
+// process it belongs to, and the next loft that makes one first drops those whose process is gone.
+
+use crt;
+use file_name;
+
+HEAD = "loft-made-";
+
+// The process that `name` belongs to, -1 for none: `loft-made-<what>-<stamp>-<pid>`, with or without one
+// extension.  Any other name is not ours, one that merely ends in digits too.
+pub fn owner(name: text) -> integer {
+  if !name.starts_with(HEAD) { return -1; }
+  parts = name[HEAD.size()..].split('-');
+  if len(parts) < 3 || !digits(parts[len(parts) - 2]!) { return -1; }
+  last = parts[len(parts) - 1]!;
+  dot = last.find(".") ?? last.size();
+  if dot + 1 < last.size() && last[dot + 1..].contains(".") { return -1; }
+  pid = last[..dot];
+  if digits(pid) { (pid as integer?) ?? -1 } else { -1 }
+}
+
+fn digits(t: text) -> boolean {
+  for c in t { if c < '0' || c > '9' { return false; } }
+  t != ""
+}
+
+pub fn remove_tree(dir: text) {
+  for n in list_dir(dir) ?? [] {
+    if n == "." || n == ".." { continue; }
+    p = "{dir}/{n}";
+    if is_dir(p) && !is_symlink(p) { remove_tree(p); } else { _ = delete(p); }
+  }
+  _ = rmdir(dir);
+}
+
+/// Drops from `dir` what lofts that no longer run left there, and answers how many things that were.
+pub fn reclaim(dir: text) -> integer {
+  gone = 0;
+  for n in list_dir(dir) ?? [] {
+    pid = owner(n);
+    if pid < 0 || pid == crt::own_pid() || crt::pid_alive(pid) { continue; }
+    p = "{dir}/{n}";
+    if is_dir(p) && !is_symlink(p) { remove_tree(p); } else { _ = delete(p); }
+    if !exists(p) { gone += 1; }
+  }
+  gone
+}
+
+/// A name of this process's own for something that lives a moment.  Nothing stands there yet.
+pub fn place(what: text) -> text {
+  dir = file_name::scratch_dir();
+  _ = reclaim(dir);
+  "{dir}/{HEAD}{what}-{now()}{ticks()}-{crt::own_pid()}"
+}

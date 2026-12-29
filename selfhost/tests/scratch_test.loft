@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a loft makes for a moment (@I90, `scratch`): a name ends in the process it belongs to, and what is
+// dropped is only what a process that no longer runs left there.
+//
+// CHANNEL: what still stands in a directory after `reclaim`, and which process a name is read as.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+use process;
+use crt;
+use scratch;
+
+// (4294967294 is past every process id; 1 runs, and may not be signalled by a user.)
+fn test_a_process_runs_or_does_not_and_a_group_is_never_asked() {
+  assert(crt::pid_alive(crt::own_pid()) && crt::pid_alive(1), "this process and the first");
+  for no in [0, -1, -crt::own_pid(), 4294967294, 99999999999] { assert(!crt::pid_alive(no), "{no}"); }
+}
+
+fn test_a_name_is_of_a_process_only_in_its_whole_shape() {
+  for c in [("loft-made-armed-17-1644", 1644), ("loft-made-self-update-2026.12.0-17-1644", 1644), ("loft-made-wasm_probe-17-1644.c", 1644),
+            ("loft-made-discard_slot_795", -1), ("loft-made-armed-notapid", -1), ("loft-made-armed-17-notapid", -1),
+            ("loft-made-armed-17-1644.a.b", -1), ("loft-made-17-1644", -1), ("made-armed-17-1644", -1), ("loft-made-armed-17-", -1)] {
+    assert(scratch::owner(c.0) == c.1, "{c.0}: {scratch::owner(c.0)}");
+  }
+}
+
+fn test_only_what_a_dead_process_left_is_dropped() {
+  d = scratch::place("scratch-test");
+  _ = mkdir_all("{d}/loft-made-armed-17-4294967294/deep");
+  _ = file("{d}/loft-made-armed-17-4294967294/deep/t.c").write("left");
+  _ = file("{d}/loft-made-serve-17-4294967294.out").write("left");
+  kept = ["loft-made-armed-17-{crt::own_pid()}", "loft-made-serve-17-1.out", "loft-made-probe_4294967294.c", "loft_native_4294967294.rs", "theirs-17-4294967294"];
+  for k in kept { _ = file("{d}/{k}").write("mine"); }
+  // What a link points at is another's, also where the link itself is dropped.
+  _ = mkdir_all("{d}/other");
+  _ = file("{d}/other/kept").write("other");
+  link: process::Command = "ln -s {process::path("{d}/other")} {process::path("{d}/loft-made-link-17-4294967294")}";
+  linked = link.run().code == 0;
+  gone = scratch::reclaim(d);
+  assert(gone == if linked { 3 } else { 2 }, "{gone} dropped");
+  for k in kept { assert(exists("{d}/{k}"), "{k} is kept"); }
+  assert(exists("{d}/other/kept") && !exists("{d}/loft-made-armed-17-4294967294") && !exists("{d}/loft-made-serve-17-4294967294.out"), "what stands");
+  assert(scratch::reclaim(d) == 0, "nothing is left to drop");
+  scratch::remove_tree(d);
+  assert(!exists(d), "the whole of it is gone");
+}
+
+fn test_the_next_place_drops_what_a_killed_one_left() {
+  first = scratch::place("scratch-next");
+  at = first[..(first.rfind("-") ?? 0)];
+  _ = mkdir_all("{at}-4294967294");
+  second = scratch::place("scratch-next");
+  assert(!exists("{at}-4294967294") && first != second, "{at}");
+}
