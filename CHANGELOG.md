@@ -1100,6 +1100,15 @@ left the caller's record as it was, and `s = t` with an absent `t` wrote a recor
 and for a local link alike.  A call that answers its own argument, `s = same(t)`, was released twice there
 (loft#3415).
 
+**`ts[i]!` takes a tuple with a function in it out of its list.**  In a function with no answer of its own the
+interpreter stopped with "`ts[0]` is null" for an element that was there.
+
+**The prompt keeps a value that a function answered as an enum.**  After `v = mk(1)` with `fn mk(n: integer) -> Shape`,
+`loft repl` ran `mk(1)` again at every use of `v`.  It keeps the value now, and shows a variant with fields as loft
+reads it, `Shape::Circle {radius:1.5}`; the debugger shows it the same way.
+
+**A program may name a function of its own `swap_world`.**  `--native` refused the program with "a boolean expected".
+
 **A closure kept from a loop reads its own value where another closure of the pass reads it too.**  After
 `f = fn() { a.n + i }; g = fn() { a.n + 10 + i }; s = if i % 2 == 0 { f } else { g };` in a loop, `s` read a
 value that was already released, and answered with whatever took its place.  Now it keeps its own copy

@@ -5317,7 +5317,14 @@ impl Parser {
             // `@FR-T-Absent` — a function value is its number and its closure half, and it is
             // there when the number is.  No `OpConv*FromX → Boolean` takes one, so the generic
             // arm below handed the whole value back and its number was read as a boolean's byte.
-            self.cl("OpConvBoolFromInt", std::slice::from_ref(src))
+            // One read off a record is asked for its number alone: the pair is wider than the
+            // operator takes, and the stack kept the rest.
+            let number = match src.unspan() {
+                Value::Block(b) if b.name == "fn_ref_field_read" => b.operators.first(),
+                _ => None,
+            };
+            let number = number.unwrap_or(src).clone();
+            self.cl("OpConvBoolFromInt", &[number])
         } else {
             let mut nc = src.clone();
             // @FR-N-Store admits a null TEST: this reads whether the value is absent, it

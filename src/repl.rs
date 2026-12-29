@@ -3071,6 +3071,21 @@ impl ReplSession {
         self.paused.as_deref_mut().and_then(State::take_watch_hit)
     }
 
+    /// [`base_type_name`] of `show` as an answer, a field or a variable declares it: a struct
+    /// enum's variant is of its enum there (`@FR-C-Var`), and only a parameter may ask for one.
+    fn declared_type_name(&self, show: &str) -> String {
+        let name = base_type_name(show);
+        let (bare, opt) = name
+            .strip_suffix('?')
+            .map_or((name.as_str(), ""), |b| (b, "?"));
+        let data = &self.parser.data;
+        let d = data.def_nr(bare);
+        if d == u32::MAX || data.def_type(d) != crate::data::DefType::EnumValue {
+            return name;
+        }
+        format!("{}{opt}", data.def(data.def(d).parent).name())
+    }
+
     /// Loft-source type name of a **heap** frame local at the current pause
     /// (struct / vector / struct-enum / collection — a `DbRef` slot), or `None`
     /// when not paused or the local is inline / unknown.  Routes the whole-value edit.
@@ -3093,6 +3108,7 @@ impl ReplSession {
         let live_top = self.paused.as_deref()?.database.high_water();
         let next = self.counter + 1;
         let name = format!("replmain_{next}");
+        let ty = self.declared_type_name(ty);
         let src = format!("fn {name}() -> {ty} {{\n{lit}\n}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
@@ -3458,7 +3474,7 @@ impl ReplSession {
         // the base name — two facts, two reads.
         let shown = self.infer_frame_type(&sig, &seed, expr)?;
         let nullable = shown.ends_with('?');
-        let ret = base_type_name(&shown);
+        let ret = self.declared_type_name(&shown);
         // A **scalar** result rides the frame base and is read straight back.
         if is_scalar_type_name(&ret) && !nullable {
             return self.eval_frame_build_run(&sig, &seed, expr, &ret, &arg_names, json);
@@ -3976,10 +3992,9 @@ impl ReplSession {
                     let untyped = declared.is_none()
                         && lit == "null"
                         && !self.bound_var_names().iter().any(|n| n == var);
-                    let of_value = untyped
-                        .then(|| self.infer_type(rhs))
-                        .flatten()
-                        .map(|ty| format!("{}?", base_type_name(&ty).trim_end_matches('?')));
+                    let of_value = untyped.then(|| self.infer_type(rhs)).flatten().map(|ty| {
+                        format!("{}?", self.declared_type_name(&ty).trim_end_matches('?'))
+                    });
                     let var_typed = declared
                         .or(of_value.as_ref())
                         .map_or_else(|| var.to_string(), |ty| format!("{var}: {ty}"));
@@ -4263,11 +4278,11 @@ impl ReplSession {
             let Some(tp) = self.infer_type(n) else {
                 return self.unsnapshotable(input, &names);
             };
-            fields.push(format!("f{i}: {}", base_type_name(&tp)));
+            fields.push(format!("f{i}: {}", self.declared_type_name(&tp)));
         }
         let value_tp = self
             .infer_type(input)
-            .map(|t| base_type_name(&t))
+            .map(|t| self.declared_type_name(&t))
             .filter(|t| !t.is_empty() && t != "void");
         if let Some(t) = &value_tp {
             fields.push(format!("v: {t}"));
@@ -4383,7 +4398,7 @@ impl ReplSession {
         let Some(ty_show) = self.infer_type(rhs) else {
             return Capture::Skip;
         };
-        let ty = base_type_name(&ty_show);
+        let ty = self.declared_type_name(&ty_show);
         // Returning a `text` or `text?` directly from a synthetic entry fn and
         // reading `Str` off the stack is unsound when the value borrows a local
         // `String` freed on teardown (`+` concat, interpolation, `text[self]`
