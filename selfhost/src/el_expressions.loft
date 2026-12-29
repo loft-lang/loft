@@ -856,9 +856,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (`Rename`), the others keep their own (`SkipJoinArm`).)
   boxed_call_arms = btd >= 0 && btail_syn >= 0 && (e.p.nodes[btail_syn] is SIf || e.p.nodes[btail_syn] is SMatch) && arms_call_for(e, btail_syn, btd);
   // (And so is a local that holds such a record, a `match` or an `if` over calls bound to it: the
-  // buffer is renamed onto the local.)
+  // buffer is renamed onto the local, which the second pass meets as that hidden parameter.)
   boxed_local_tail = btd >= 0 && match body_tail(code) {
-    NdVar { n: blv } => !vars.vars[blv].argument && el_ex_tuple::record_tuple_def(e, el_vars::tp(vars, blv)) == btd,
+    NdVar { n: blv } => (!vars.vars[blv].argument || hidden_param(e, vars, blv)) && el_ex_tuple::record_tuple_def(e, el_vars::tp(vars, blv)) == btd,
     _ => false
   };
   if boxed_call_tail || boxed_call_arms || boxed_local_tail {
