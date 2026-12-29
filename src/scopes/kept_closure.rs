@@ -413,13 +413,20 @@ pub(super) fn kept_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusa
 }
 
 /// Are `a` and `b` one name to the reader of a chain of closures?  A closure bound in another block
-/// has a variable of its own (`@FR-B-Scope`), and `@FR-L-CapOnce` asks for a name of its own too.
+/// has a variable of its own (`@FR-B-Scope`), and `@FR-L-CapOnce` asks for a name of its own too, but
+/// not of two closures that each hold a record of their own: which one a name stands for is plain.
 fn one_name(vars: &Function, a: u16, b: u16) -> bool {
     let (of_a, of_b) = (vars.tp(a).base(), vars.tp(b).base());
     a == b
         || matches!(of_a, Type::Function(..))
             && of_a.is_equal(of_b)
             && vars.written_name(a) == vars.written_name(b)
+            && !apart(&of_a.depend(), &of_b.depend())
+}
+
+/// Do both name a base, and none in common?
+fn apart(a: &[u16], b: &[u16]) -> bool {
+    !a.is_empty() && !b.is_empty() && !a.iter().any(|d| b.contains(d))
 }
 
 /// Is `v` a local of the compiler's own?  No program writes a name with a space in it (`arm closure

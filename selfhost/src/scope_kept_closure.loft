@@ -150,9 +150,15 @@ fn spelled(f: ir::Function, v: integer) -> text {
 }
 
 // Are `a` and `b` one name to the reader of a chain of closures?  A closure bound in another block
-// has a variable of its own (`@FR-B-Scope`), and `@FR-L-CapOnce` asks for a name of its own too.
+// has a variable of its own (`@FR-B-Scope`), and `@FR-L-CapOnce` asks for a name of its own too, but
+// not of two closures that each hold a record of their own: which one a name stands for is plain.
 fn one_name(f: ir::Function, a: integer, b: integer) -> boolean {
-  a == b || scope_fn::written_name(f, a) == scope_fn::written_name(f, b) && scope_fn::same_signature(scope_fn::tp(f, a), scope_fn::tp(f, b))
+  a == b || scope_fn::written_name(f, a) == scope_fn::written_name(f, b) && scope_fn::same_signature(scope_fn::tp(f, a), scope_fn::tp(f, b)) && !apart(scope_fn::deps(f, a), scope_fn::deps(f, b))
+}
+
+// Do both name a base, and none in common?
+fn apart(a: vector<integer>, b: vector<integer>) -> boolean {
+  len(a) > 0 && len(b) > 0 && len([for d in a if b.contains(d) { d }]) == 0
 }
 
 // The assignments that give the name `x` a value, as their places in `body.sets`.
