@@ -32,6 +32,13 @@ error: `part_list` is declared by more than one module here — cons::catalogue:
   |                                   ^
 
 error: aborting due to 1 previous error
+--- or
+error: `part_list` is declared by more than one module here — cons::catalogue::part_list and dep::catalogue::part_list. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::catalogue as m;` then `m::part_list`), or import the other one by name so only one `part_list` is in scope
+  --> ambig/cons/src/main.loft:3:%%
+  |
+3 | fn main() { println("{part_list()}"); }
+%%^
+error: aborting due to 1 previous error
 --- file ambig2/cons/loft.toml
 [package]
 name = "cons"
@@ -114,6 +121,20 @@ error[unknown-function]: Unknown function b_only — did you mean 'a_only'?
 2 | fn main() { println("{b_only()}") }
   |                       ^
 
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- or
+advice[module-name-shadowed]: module 'catalogue' is declared by two files — 'dir_b/catalogue.loft' and 'dir_a/catalogue.loft' — and a module's file name is shared across the whole dependency graph, so this `use` binds the second one. Rename one file and its `use` if you meant the other
+  --> dir_b/bare.loft:1:%%
+  |
+1 | use catalogue::*;
+%%^
+error[unknown-function]: Unknown function b_only — did you mean 'a_only'?
+  --> dir_b/bare.loft:2:%%
+  |
+2 | fn main() { println("{b_only()}") }
+%%^
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 
 error: aborting due to 1 previous error

@@ -1180,7 +1180,22 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return 1;
     }
     prog_cwd = b_nat!.cwd;
-    rc_emit = lil_c_driver::emit_program_c_file(b_nat!, placed_nat, rt_dir, c_tmp);
+    not_carried = "";
+    rc_emit = lil_c_driver::write_program_c(b_nat!, placed_nat, rt_dir, c_tmp, not_carried);
+    if not_carried != "" {
+      // `@C102`: asked for native code, or for a build, the refusal is the answer; any other run interprets,
+      // saying why in a source checkout and in silence from a release.
+      why = lil_c_driver::refusal(not_carried);
+      if native_requested || ship_build || has_dist_dir || lil_c_driver::native_required() || per_file::headers_dir() != "" {
+        eprintln("loft: {why}");
+        return 2;
+      }
+      if root != "" && exists("{root}/selfhost/front/loft.loft") {
+        eprintln("loft: {why}; running interpreted instead.");
+      }
+      // (This build told the program's warnings.)
+      return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, true, false);
+    }
     if rc_emit != 0 {
       return rc_emit;
     }

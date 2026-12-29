@@ -223,6 +223,7 @@ pub fn fix_last(d: Diagnostics, title: text, condition: text, door: text) {
   if d.last_dropped || len(d.entries) == 0 {
     return;
   }
+  if [for f in d.entries[-1]!.fixes { f.title }].contains(title) { return; }
   d.entries[-1]!.fixes += [Fix { title: title, condition: condition, door: door }];
 }
 

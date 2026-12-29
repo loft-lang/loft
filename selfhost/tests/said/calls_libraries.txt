@@ -1,0 +1,119 @@
+=== a_forward_construction_is_not_refused_for_another_librarys_private_type
+--- root 0 LOFT_NO_CACHE=1 --interpret --lib tests/lib tests/lib/fwdpriv_ab_main.loft
+7 18
+--- root 0 LOFT_NO_CACHE=1 --interpret --lib tests/lib tests/lib/fwdpriv_ba_main.loft
+7 18
+--- root 0 LOFT_NO_CACHE=1 --native-c --lib tests/lib tests/lib/fwdpriv_ab_main.loft
+7 18
+--- root 0 LOFT_NO_CACHE=1 --native-c --lib tests/lib tests/lib/fwdpriv_ba_main.loft
+7 18
+--- root 3 LOFT_NO_CACHE=1 --interpret --lib tests/lib tests/lib/fwdpriv_ac_main.loft
+error: type 'W' is private — declare it `pub` to construct it outside its library
+  --> %%tests/lib/fwdpriv_c.loft:3:%%
+  |
+3 |   w = W { a: 1 };
+%%^
+
+error: aborting due to 1 previous error
+=== a_library_s_bounded_generic_does_not_swallow_a_same_named_struct
+--- file lib/tvboundlib.loft
+pub fn render<T: Printable>(v: T) -> text { "<{v}>" }
+--- file main.loft
+use tvboundlib::*;
+struct T { z: integer }
+fn main() { println("[{T{z:9}}] {render(4)}"); }
+--- loft 0 --interpret --lib <d>/lib <d>/main.loft
+[{z:9}] <4>
+=== issue1080_a_module_reached_by_two_names_is_loaded_once
+--- root 0 LOFT_ERRORS=compact --interpret --lib tests/lib/issue1080_pkg/src tests/lib/issue1080_main.loft
+flat=7 inside=8
+--- root 0 LOFT_ERRORS=compact --native --lib tests/lib/issue1080_pkg/src tests/lib/issue1080_main.loft
+flat=7 inside=8
+=== issue940_the_lint_has_an_opt_out
+--- root 0 LOFT_ERRORS=compact LOFT_NO_SHADOWED_BY_METHOD=1 --interpret --lib tests/lib tests/lib/issue940_main.loft
+bare=0 qualified=10 private=1 free=903 own=8
+=== pln102_c98_a_local_may_shadow_a_library_function
+--- root 0 LOFT_ERRORS=compact --interpret --lib tests/lib tests/lib/issue852_main.loft
+turn=42 call=200 other=300
+--- root 0 LOFT_ERRORS=compact --native --lib tests/lib tests/lib/issue852_main.loft
+turn=42 call=200 other=300
+=== two_libraries_bounded_generics_leave_a_consumer_s_own_type_alone
+--- file lib/holdera.loft
+pub fn show_a<T: Printable>(v: T) -> text { "A<{v}>" }
+--- file lib/holderb.loft
+pub fn show_b<T: Equatable>(a: T, b: T) -> boolean { a != b }
+--- file main.loft
+use holdera::*;
+use holderb::*;
+struct T { z: integer }
+fn same_z(self: T, other: T) -> boolean { self.z == other.z }
+operator to_text(self: T) -> text { "T<{self.z}>" }
+fn main() {
+t1 = T { z: 1 };
+t2 = T { z: 2 };
+println("[{t1}] {show_a(4)} {show_b(1,2)} {t1 == t2} {t1 as text} {t1.same_z(t2)}");
+}
+--- loft 0 --interpret --lib <d>/lib <d>/main.loft
+[T<1>] A<4> true false T<1> false
+=== a_type_trigger_loads_the_library_with_nothing_naming_it
+--- file loft.toml
+[package]
+name = "trig"
+version = "0.1.0"
+
+[dependencies]
+process = { path = "<loft>/lib/process" }
+--- file p.loft
+fn main() {
+  w = "a b";
+  c: Command = "printf %s|{w}|";
+  r = c.run();
+  println("{r.ok} {r.stdout}");
+}
+--- loft 0 --interpret <d>/p.loft
+true |a b|
+--- loft 0 --native <d>/p.loft
+true |a b|
+=== spawns_sh::a_started_program_and_its_tree_compiled
+--- loft 0 LOFT_POISON_HOST= --native --lib <loft>/lib <loft>/lib/process/tests/start.loft
+ok
+=== spawns_sh::a_started_program_and_its_tree_interpreted
+--- loft 0 LOFT_POISON_HOST= --interpret --lib <loft>/lib <loft>/lib/process/tests/start.loft
+ok
+=== spawns_sh::a_started_program_and_its_tree_under_the_emulated_windows_host
+--- loft 0 LOFT_POISON_HOST=windows --interpret --lib <loft>/lib <loft>/lib/process/tests/start.loft
+ok
+--- loft 0 LOFT_POISON_HOST=windows --native --lib <loft>/lib <loft>/lib/process/tests/start.loft
+ok
+--- loft 0 LOFT_POISON_HOST=windows --interpret --lib <loft>/lib <loft>/lib/process/tests/../tests-unix/tree.loft
+ok
+=== spawns_sh::a_stop_takes_the_tree_compiled
+--- loft 0 LOFT_POISON_HOST= --native --lib <loft>/lib <loft>/lib/process/tests/../tests-unix/tree.loft
+ok
+=== spawns_sh::a_stop_takes_the_tree_interpreted
+--- loft 0 LOFT_POISON_HOST= --interpret --lib <loft>/lib <loft>/lib/process/tests/../tests-unix/tree.loft
+ok
+=== spawns_sh::forgotten_programs_are_let_go_of_compiled
+--- loft 0 LOFT_POISON_HOST= --native --lib <loft>/lib <loft>/lib/process/tests/../tests-unix/many.loft
+ok
+=== spawns_sh::forgotten_programs_are_let_go_of_interpreted
+--- loft 0 LOFT_POISON_HOST= --interpret --lib <loft>/lib <loft>/lib/process/tests/../tests-unix/many.loft
+ok
+=== spawns_sh::lines_stream_as_they_arrive_compiled
+--- loft 0 LOFT_POISON_HOST= --native --lib <loft>/lib <loft>/lib/process/tests/lines.loft
+ok
+=== spawns_sh::lines_stream_as_they_arrive_interpreted
+--- loft 0 LOFT_POISON_HOST= --interpret --lib <loft>/lib <loft>/lib/process/tests/lines.loft
+ok
+=== spawns_sh::no_stream_is_left_without_a_reader_compiled
+--- loft 0 LOFT_POISON_HOST= --native --lib <loft>/lib <loft>/lib/process/tests/run.loft
+ok
+=== spawns_sh::no_stream_is_left_without_a_reader_interpreted
+--- loft 0 LOFT_POISON_HOST= --interpret --lib <loft>/lib <loft>/lib/process/tests/run.loft
+ok
+=== the_composition_matrix_holds_compiled
+--- loft 0 LOFT_POISON_HOST= --native --lib <loft>/lib <loft>/lib/process/tests/command.loft
+ok
+=== the_composition_matrix_holds_interpreted
+--- loft 0 LOFT_POISON_HOST= --interpret --lib <loft>/lib <loft>/lib/process/tests/command.loft
+ok

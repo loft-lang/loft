@@ -16,6 +16,13 @@ fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
   |                    ^
 
 error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
+  --> tests/lib/package_version_test_main.loft:2:%%
+  |
+2 | use testpkg_future;
+%%^
+error: aborting due to 1 previous error
 === a_package_for_a_later_loft_met_beside_another
 --- root 3 --check --lib tests/lib tests/lib/package_version_order_test_main.loft
 fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
@@ -31,6 +38,13 @@ fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
   |                    ^
 
 error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
+  --> tests/lib/testpkg_uses_future/src/testpkg_uses_future.loft:1:%%
+  |
+1 | use testpkg_future;
+%%^
+error: aborting due to 1 previous error
 === a_package_that_is_absent
 --- root 3 --check --lib tests/lib tests/lib/package_absent_test_main.loft
 error: Library 'no_such_package_anywhere' not found — searched lib/, lib_dirs, and sibling packages
@@ -39,6 +53,13 @@ error: Library 'no_such_package_anywhere' not found — searched lib/, lib_dirs,
 1 | use no_such_package_anywhere;
   |                              ^
 
+error: aborting due to 1 previous error
+--- or
+error: Library 'no_such_package_anywhere' not found — searched lib/, lib_dirs, and sibling packages
+  --> tests/lib/package_absent_test_main.loft:1:%%
+  |
+1 | use no_such_package_anywhere;
+%%^
 error: aborting due to 1 previous error
 === a_version_requirement_that_is_none
 --- root 3 --check --lib tests/lib tests/lib/package_badconstraint_test_main.loft
@@ -55,6 +76,13 @@ fatal: Package 'testpkg_badconstraint' has an invalid loft version requirement '
   |                           ^
 
 error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_badconstraint' has an invalid loft version requirement '^0.9': unsupported version constraint '^0.9' — use >=, <=, >, <, =, or a comma-separated range
+  --> tests/lib/package_badconstraint_test_main.loft:3:%%
+  |
+3 | use testpkg_badconstraint;
+%%^
+error: aborting due to 1 previous error
 === a_package_for_an_earlier_loft
 --- root 3 --check --lib tests/lib tests/lib/package_upperbound_test_main.loft
 fatal: Package 'testpkg_upperbound' requires loft <=0.1 but interpreter is %%
@@ -70,6 +98,13 @@ fatal: Package 'testpkg_upperbound' requires loft <=0.1 but interpreter is %%
   |                        ^
 
 error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_upperbound' requires loft <=0.1 but interpreter is %%
+  --> tests/lib/package_upperbound_test_main.loft:3:%%
+  |
+3 | use testpkg_upperbound;
+%%^
+error: aborting due to 1 previous error
 === a_package_for_a_later_contract
 --- root 3 --check --lib tests/lib tests/lib/package_contract_future_test_main.loft
 fatal: Package 'testpkg_contract_future' requires loft contract >= 1 but this loft is contract 0
@@ -85,6 +120,13 @@ fatal: Package 'testpkg_contract_future' requires loft contract >= 1 but this lo
   |                             ^
 
 error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_contract_future' requires loft contract >= 1 but this loft is contract 0
+  --> tests/lib/package_contract_future_test_main.loft:3:%%
+  |
+3 | use testpkg_contract_future;
+%%^
+error: aborting due to 1 previous error
 === a_package_for_this_contract
 --- root 0 --check --lib tests/lib tests/lib/package_contract_ok_test_main.loft
 ok

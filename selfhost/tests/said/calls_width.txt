@@ -425,13 +425,13 @@ warning: a nullable `i32?` is stored into the index of the non-null type `intege
 4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
   |                                                           ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after)
   --> heldint32/main.loft:10:13
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
    |             ^
 
-warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `i32?` (`?` takes the type's default — only when that default is the answer)
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`
   --> heldint32/main.loft:10:59|56
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
@@ -476,13 +476,13 @@ warning: a nullable `integer?` is stored into the index of the non-null type `in
 4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
   |                                                           ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after)
   --> heldint64/main.loft:10:13
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
    |             ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`
   --> heldint64/main.loft:10:59|56
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
@@ -527,13 +527,13 @@ warning: a nullable `i32?` is stored into the index of the non-null type `intege
 4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
   |                                                           ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after)
   --> heldnat32/main.loft:10:13
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
    |             ^
 
-warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `i32?` (`?` takes the type's default — only when that default is the answer)
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`
   --> heldnat32/main.loft:10:59|56
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
@@ -578,13 +578,13 @@ warning: a nullable `integer?` is stored into the index of the non-null type `in
 4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
   |                                                           ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after)
   --> heldnat64/main.loft:10:13
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
    |             ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`
   --> heldnat64/main.loft:10:59|56
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
@@ -625,13 +625,13 @@ warning: a nullable `i32?` is stored into the index of the non-null type `intege
 4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
   |                                                           ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after)
   --> held-c32/main.loft:10:13
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
    |             ^
 
-warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `i32?` (`?` takes the type's default — only when that default is the answer)
+warning: a nullable `i32?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`
   --> held-c32/main.loft:10:59|56
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
@@ -672,13 +672,13 @@ warning: a nullable `integer?` is stored into the index of the non-null type `in
 4 | fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
   |                                                           ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after), or declare the index `integer?`
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `j` is `integer?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `j` here (`if j == null { … }` makes it `integer` after)
   --> held-c64/main.loft:10:13
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
    |             ^
 
-warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the index `integer?` (`?` takes the type's default — only when that default is the answer)
+warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`
   --> held-c64/main.loft:10:59|56
    |
 10 |     s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);

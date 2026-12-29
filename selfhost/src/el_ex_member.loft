@@ -323,11 +323,12 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   };
   match el_types::base(rt) {
     TyReference { n } => { d = n; },
-    TyUnknown { n: _ } => {
+    TyUnknown { n: stub } => {
       if e.first_pass {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      el::diag_error(e, at, "Field of unknown variable");
+      // (A type that was told to be undefined is the whole complaint.)
+      if !e.speculative.contains(stub) { el::diag_error(e, at, "Field of unknown variable"); }
       return ex(ir::NdNull, ir::TyNever);
     },
     TyNever => {

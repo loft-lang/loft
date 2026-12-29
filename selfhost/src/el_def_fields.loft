@@ -80,7 +80,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
         e.b.data.definitions[td].position = tpos;
         e.adopted += [td];
       } else if td >= 0 {
-        el::refuse(e, "a struct over an existing name");
+        el_diag::clash_with(e, "struct", name, at, td);
         return;
       } else {
         td = el::add_def(e, name, tpos, el::DT_STRUCT);
@@ -153,7 +153,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
       e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
       e.adopted += [d];
     } else if d >= 0 {
-      el::refuse(e, "a struct over an existing name");
+      el_diag::clash_with(e, "struct", name, at, d);
       return;
     } else {
       d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_STRUCT);

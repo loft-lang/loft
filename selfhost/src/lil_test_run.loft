@@ -14,6 +14,7 @@
 // with store-watermark isolation, leak checks, `@EXPECT_FAIL`, `@IGNORE`, and
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
+use lil_c_driver;
 use lil_exit;
 use file_name;
 use lex;
@@ -1861,7 +1862,7 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
       "; no [sandbox] policy — admission not exercised"
     };
     file_word = if len(specs) == 1 { "file" } else { "files" };
-    scope_note = "[ran on the interpreter only — native not exercised: loft test --native{adm_note}]";
+    scope_note = "[ran on the interpreter only — native not exercised: {lil_c_driver::why_not_native()}{adm_note}]";
     if files_failed == 0 && total_fail == 0 {
       println("test result: ok. {total_pass} passed; {len(specs)} {file_word}  {scope_note}");
     } else {

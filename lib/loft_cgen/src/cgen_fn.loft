@@ -3958,6 +3958,11 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   if d.c_symbol != "" || len(d.code) == 0 || d.code[0] == NdNull {
     return Written { text: "", refused: "a function without a loft body" };
   }
+  // `LOFT_C_REFUSE=<fn>`: the writer refuses the function of that name, so that the fall back to interpreting is
+  // tested with a refusal that no later cure takes away.
+  if (env_variable("LOFT_C_REFUSE") ?? "") == cgen_names::original_name(d) {
+    return Written { text: "", refused: "refused on request (LOFT_C_REFUSE)" };
+  }
   why = "";
   shapes = cgen_types::variable_shapes(d, why) ?? return Written { text: "", refused: why };
   // The unit numbers a tuple struct when a shape first names it (`Cx::tuple_id` under

@@ -1030,6 +1030,14 @@ fn type_conflict(e: el::El, kind: text, name: text, at: integer) {
   el::error_past(e, el::name_tok(e, at, name) + 1, "{kind} '{name}' conflicts with {article} {first_kind} of the same name already defined at {p.file}:{p.line}:{p.pos} — pick a different name");
 }
 
+// The declaration of `name` at token `at`, whose name definition `d` of another file holds here already.
+pub fn clash_with(e: el::El, kind: text, name: text, at: integer, d: integer) {
+  p = el::def(e, d).position;
+  held = el::def(e, d).def_type;
+  first = if held == el::DT_ENUM { "an enum" } else if held == el::DT_STRUCT { "a struct" } else if held == el::DT_TYPE_TEMPLATE { "a type template" } else if held == el::DT_INTERFACE { "an interface" } else if held == el::DT_CONSTANT { "a constant" } else if held == el::DT_ENUM_VALUE { "an enum variant" } else { "a type" };
+  el::error_past(e, el::name_tok(e, at, name) + 1, "{kind} '{name}' conflicts with {first} of the same name already defined at {p.file}:{p.line}:{p.pos} — pick a different name");
+}
+
 fn check_amp_operand(cx: el::El, at: integer, inner: integer?, st: SynDiagState) {
   _ = st;
   if inner != null && !is_addressable_syn(cx.p, inner) {
@@ -2456,17 +2464,13 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
       return;
     }
   }
-  // `Data::import_cure`'s first rung (`@C98`): a bare `use lib;` of a library that passes the
-  // name on brings in only the `lib::` qualifier.
-  q = if is_var { "" } else { bare_use_provider(e, name) };
-  if q != "" {
-    el::diag_error(e, at, "Unknown function {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`");
-    return;
-  }
-  // (Its second rung: a library in between that uses the name without passing it on.)
-  hic = if is_var { "" } else { hidden_import_cure(e, "Unknown function", name) };
-  if hic != "" {
-    el::diag_error(e, at, hic);
+  // `Data::import_cure` (`@C98`): a name that does not resolve because of how it was imported.
+  cure = if is_var { "" } else {
+    boundary = importer_boundary_note(e, e.source, "n_{name}");
+    if boundary != "" { boundary } else { import_cure(e, "Unknown function", name) }
+  };
+  if cure != "" {
+    el::diag_error(e, at, cure);
     return;
   }
   other = false;
@@ -2505,10 +2509,8 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
 }
 
 // `typedef::actual_types_deferred`'s report of a type nothing declared: the import cure, the
-// cross-language alias, the nearest declared type name, else "Undefined type".  The rungs this
-// port does not take — another library passing the name on (`hidden_import_provider`,
-// `unimported_provider`) and the registry's packages — keep the refusal (false); true where it
-// was reported, the stub then skipped by every later sweep.
+// cross-language alias, the nearest declared type name, else "Undefined type".  True: it was
+// reported, and every later sweep skips the stub.
 // loft#826 / @C98 (`release_unseen_stub` with `importer_boundary_note`): stub `d` names a type
 // declared by a file that `use`s the stub's own file — an import runs the other way, so the
 // name is reported at the stub with the import cure.  Asked first of an undefined type, and of
@@ -2529,13 +2531,9 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
   if boundary_stub(e, d) {
     return true;
   }
-  q = bare_use_provider(e, name);
-  msg = if q != "" { "Undefined type {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`" } else { "" };
+  msg = import_cure(e, "Undefined type", name);
   if msg == "" {
     for x in e.b.data.definitions {
-      if x.name == name && x.source != el::def(e, d).source && x.def_type != el::DT_UNKNOWN && x.pub_visible {
-        return false;
-      }
       // `@FR-G-Gen-Scope`: a header's type variable holds no name, so its spelling outside
       // every header that declares it reaches here as undefined.
       if (x.name == name || x.name.starts_with("{name}#")) && el_types::is_type_var_placeholder(e, x#index) {
@@ -2690,7 +2688,45 @@ pub fn import_cure(e: el::El, what: text, name: text) -> text {
   if q != "" {
     return "{what} {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`";
   }
-  hidden_import_cure(e, what, name)
+  hidden = hidden_import_cure(e, what, name);
+  if hidden != "" { return hidden; }
+  u = unimported_provider(e, what, name);
+  if u == "" { return ""; }
+  "{what} {name} — it is in `{u}`, which nothing this file imports passes on: import it with `use {u}::({name});` or `use {u}::*;`, or write `{u}::{name}` after `use {u};`"
+}
+
+// `Data::unimported_provider` (loft#1769): the qualifier of a library that is loaded and passes `name` on, where
+// nothing this file imports does; "" for none, or where two pass on definitions that differ.  Of two that pass on
+// the same one, a facade goes before the file that declares it.
+fn unimported_provider(e: el::El, what: text, name: text) -> text {
+  types = what.contains("type") || what.contains("Type") || what.contains("enum");
+  function = what.contains("function");
+  found = -1;
+  best = "";
+  declares = true;
+  for u in e.use_names {
+    if u.source == e.source || u.source == el::STD_SOURCE || u.name == "" || u.name == "std" || u.name.contains("::") || el::get_source(e, u.name) != u.source { continue; }
+    d = el::exported(e, u.source, if function { "n_{name}" } else { name });
+    if d < 0 { continue; }
+    kind = el::def(e, d).def_type;
+    fits = if types {
+      kind == el::DT_STRUCT || kind == el::DT_ENUM || kind == el::DT_TYPE || kind == el::DT_TYPE_TEMPLATE || kind == el::DT_INTERFACE
+    } else if function {
+      kind == el::DT_FUNCTION || kind == el::DT_DYNAMIC || kind == el::DT_GENERIC
+    } else {
+      kind == el::DT_CONSTANT
+    };
+    if !fits { continue; }
+    if found >= 0 && found != d { return ""; }
+    found = d;
+    own = u.source == el::def(e, d).source;
+    nearer = if own != declares { !own } else { best == "" || len(u.name) < len(best) || (len(u.name) == len(best) && u.name < best) };
+    if best == "" || nearer {
+      best = u.name;
+      declares = own;
+    }
+  }
+  best
 }
 
 // `Data::hidden_import_cure` with `writable_qualifier`: `q` is writable when it is one
@@ -2790,6 +2826,12 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
     if d.name.starts_with("t_") && d.name.ends_with("_{name}") {
       other = true;
     }
+  }
+  boundary = importer_boundary_note(e, e.source, name);
+  cure = if boundary != "" { boundary } else { import_cure(e, "Unknown variable", name) };
+  if cure != "" {
+    el::diag_error(e, e.at, cure);
+    return;
   }
   if other {
     el::refuse(e, "a name that is not a variable: {kind}");
@@ -3941,9 +3983,28 @@ pub fn check_qualifier_reach(e: el::El) {
       continue;
     }
     said += [key];
-    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", reach_refusal(q.name), q.file, q.line, q.pos);
+    own = own_module(e, q.from, q.name);
+    // (A `use self::` that binds nothing was told where it stands.)
+    if own && e.ambiguity_reported.contains("self-binds-nothing\t{q.from}\t{q.name}") { continue; }
+    told = if own { own_module_refusal(e, q.name) } else { reach_refusal(q.name) };
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", told, q.file, q.line, q.pos);
   }
   e.qualifier_reach = [];
+}
+
+// Is `name` a module of the package that source `from` is a file of, which that file binds with `use self::`?
+fn own_module(e: el::El, from: integer, name: text) -> boolean {
+  for u in e.use_names {
+    if u.name.ends_with("::{name}") && len([for pi in e.applied_imports if pi.for_source == from && pi.lib_source == u.source { 1 }]) > 0 { return true; }
+  }
+  false
+}
+
+// loft#1043: the module is bound and its names are reached bare; the qualifier alone is withheld.
+fn own_module_refusal(e: el::El, name: text) -> text {
+  pkg = "";
+  for u in e.use_names { if u.name.ends_with("::{name}") { pkg = u.name[..size(u.name) - size(name) - 2]; } }
+  "`{name}` is this package's own module, bound by `use self::{name};` — it has no `{name}::` qualifier.\n  The short qualifier is ONE slot shared by every package in the graph, and staying out of it is what `use self::` is for — so it is withheld on purpose, not missing.\n  fix: drop the qualifier (`use self::{name};` already imports its names bare), or bind one with `use self::{name} as <alias>;` and write `<alias>::`.\n  note: an alias DOES take the shared slot, so choose a name no other package would — `{pkg}_{name}` rather than `{name}`."
 }
 
 // The `@FR-F-Reach` refusal of qualifier `name`, with its cure.

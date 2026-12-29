@@ -594,7 +594,7 @@ pub fn run_cli_tests(
   scope = if native_mode {
     "[ran on native only — the interpreter not exercised: loft test{adm_note}]"
   } else {
-    "[ran on the interpreter only — native not exercised: loft test --native{adm_note}]"
+    "[ran on the interpreter only — native not exercised: {lil_c_driver::why_not_native()}{adm_note}]"
   };
   if files_failed == 0 && total_fail == 0 {
     println("\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");

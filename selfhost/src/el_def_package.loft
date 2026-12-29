@@ -185,13 +185,17 @@ fn use_decl(e: el::El, it: integer) {
   root = package_root(e.file);
   pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
   if own {
-    if pkg == "" || (!star && len(names) == 0 && alias == "") {
-      el::refuse(e, "a `use self::` of a package's own module");
+    if !public && !star && len(names) == 0 && alias == "" {
+      // `@C98`: a bare `use` binds a qualifier alone, and a package's own module has none (loft#976).
+      tell_once(e, use_at, "self-binds-nothing\t{e.source}\t{lib}", "`use self::{lib};` binds nothing — a bare `use` brings in only a qualifier, and a package's own module has none.  Write `use self::{lib}::*;` for its names, `use self::{lib}::(…);` for some, or `use self::{lib} as <alias>;` for a qualifier");
+    }
+    if pkg == "" {
+      tell_once(e, use_at, "self-of-no-package\t{e.source}\t{lib}", "`use self::{lib}` needs a package: no `loft.toml` declaring `[package] name` was found above this file. Add one, or write `use {lib};` to take the module by its shared name");
       return;
     }
     own_mod = own_module_file(e, lib, root);
     if own_mod == "" {
-      el::refuse(e, "a `use self::` of a package's own module");
+      tell_once(e, use_at, "self-not-there\t{e.source}\t{lib}", "package '{pkg}' has no module '{lib}' — expected '{lib}.loft' beside this file (or in its `lib/`)");
       return;
     }
     key = "{pkg}::{lib}";
@@ -253,14 +257,12 @@ fn use_decl(e: el::El, it: integer) {
     use_end = el::past_node(e, it) - 1;
     road = library_road(e, lib, use_end: if use_end >= use_at { use_end } else { use_at });
     if road.entry == "" {
-      // (The first pass walks a file twice, its headers and its bodies: told by the first of them.)
       missing = "library-not-found\t{e.source}\t{lib}";
       if e.ambiguity_reported.contains(missing) { return; }
-      e.ambiguity_reported += [missing];
       for d in [for f in e.flag_lib_dirs { f }] + [for l in e.lib_dirs { l }] + [root] {
         if d != "" { tell_faults(e, "{d}/{lib}/loft.toml"); }
       }
-      el::diag_error(e, use_at, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
+      tell_once(e, use_at, missing, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
       return;
     }
     if refused_by_its_floor(e, lib, road.entry, use_at) {
@@ -290,6 +292,14 @@ fn use_decl(e: el::El, it: integer) {
     }
   }
   e.pending += [el::PendingImport { for_source: e.source, lib_source: src, star: star, names: imports, public: public }];
+}
+
+// The error `msg` of a `use`, `key` telling it from every other: the first pass walks a file twice, its headers
+// and its bodies, and the first of them tells it.
+fn tell_once(e: el::El, at: integer, key: text, msg: text) {
+  if e.ambiguity_reported.contains(key) { return; }
+  e.ambiguity_reported += [key];
+  el::diag_error(e, at, msg);
 }
 
 // The source the file `f` was already loaded as, by its canonical path, or -1: one file is

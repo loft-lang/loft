@@ -81,7 +81,18 @@ fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 20); }
 fn test_what_an_author_is_told() { called::holds("calls_authors", 13); }
 
 // A name another file declares: declared again here, imports away, or behind a bare `use`.
-fn test_what_is_said_of_a_name_of_another_file() { called::holds("calls_names", 8); }
+fn test_what_is_said_of_a_name_of_another_file() { called::holds("calls_names", 9); }
+
+// The code a run ends with, and what is said where a part it needs is not there: a C compiler, a library's native
+// code, a construct the C writer refuses.
+fn test_how_a_run_ends() { called::holds("calls_exits", 30); }
+
+// Imports across several libraries, and the process library.
+fn test_what_programs_over_libraries_answer() { called::holds("calls_libraries", 20); }
+
+// Rules of the language with a program each: foreign stores, one subject read once, what a lease refuses, writes
+// where a value is exposed, an element held by its key, and how a library's entry is declared.
+fn test_what_the_rules_make_of_a_program() { called::holds("calls_language", 19); }
 
 // One program for each code that a diagnostic carries: what is said with `--explain`, and the rewrites `loft fix` offers.
 fn test_what_each_code_says_and_offers() { called::part_holds("calls_codes", 93, 0, 2); }

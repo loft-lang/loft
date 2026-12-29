@@ -261,6 +261,13 @@ error: import multiple names with parentheses: `use self::tools::(a, b, …)`
   |                           ^
 
 error: aborting due to 2 previous errors
+--- or
+error: import multiple names with parentheses: `use self::tools::(a, b, …)`
+  --> pkg/src/pkg.loft:1:%%
+  |
+1 | use self::tools::one, two;
+%%^
+error: aborting due to 1 previous error
 === use_self_that_binds_nothing
 --- file pkg/loft.toml
 [package]
@@ -359,6 +366,13 @@ error: Unknown library 'nosuchlib'
 1 | pub fn n() -> integer { nosuchlib::count() }
   |                                          ^
 
+error: aborting due to 1 previous error
+--- or
+error: Unknown library 'nosuchlib'
+  --> qpkg/src/qpkg.loft:1:%%
+  |
+1 | pub fn n() -> integer { nosuchlib::count() }
+%%^
 error: aborting due to 1 previous error
 === a_test_named_after_its_module
 --- file modpkg/loft.toml

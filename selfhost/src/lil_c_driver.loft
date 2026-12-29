@@ -60,16 +60,18 @@ pub fn has_c_compiler() -> boolean {
 
 // Why there is no C compiler to build with, and what to install, said for this system
 // (`platform::c_host_toolchain_cure`).
-pub fn no_compiler() -> text {
-  cc = cc_program();
-  cure = if crt::windows() {
+pub fn no_compiler() -> text { "the C backend needs a C compiler and `{cc_name()}` could not be run; {compiler_cure()}" }
+
+fn cc_name() -> text { cc = cc_program(); if cc == "" { "cc" } else { cc } }
+
+fn compiler_cure() -> text {
+  if crt::windows() {
     "install Visual Studio's Build Tools (the C++ workload, whose `cl` loft finds by itself) or MinGW-w64 gcc, or name a compiler in LOFT_CC"
   } else if lil_shim::host() == "Darwin" {
     "install the Xcode command-line tools (`xcode-select --install`)"
   } else {
     "install one (Debian/Ubuntu: `apt install build-essential`), or name it in LOFT_CC"
-  };
-  "the C backend needs a C compiler and `{if cc == "" { "cc" } else { cc }}` could not be run; {cure}"
+  }
 }
 
 // `LOFT_REQUIRE_NATIVE`: a run that would be interpreted where compiled code was meant is an error.
@@ -77,21 +79,20 @@ pub fn native_required() -> boolean { env_on("LOFT_REQUIRE_NATIVE") }
 
 // `@C102` — the native toolchain summary line printed second by `loft --version`.
 pub fn native_toolchain() -> text {
+  compiler() ?? "no C compiler (`{cc_name()}` could not be run), so native builds are unavailable; {compiler_cure()}"
+}
+
+// What `loft test` says of the backend it did not run: how to ask for it, or why it can not be asked for.
+pub fn why_not_native() -> text { if compiler() == null { native_toolchain() } else { "loft test --native" } }
+
+// The first line the C compiler tells of itself, its name where it tells nothing, null where it does not run.
+fn compiler() -> text? {
   cc = cc_program();
-  if cc == "" {
-    return "none (interpreting)";
-  }
-  flag = if is_msvc(cc) { "/?" } else { "--version" };
-  r = make_cmd(cc, [flag]).run(timeout: 5000);
-  if r.code < 0 || r.code == 127 {
-    return "none ({cc} unavailable)";
-  }
-  txt = if r.stdout.trim() != "" { r.stdout } else { r.stderr };
-  for ln in txt.split('\n') {
-    s = ln.trim();
-    if s != "" {
-      return "{cc} ({s})";
-    }
+  if cc == "" { return null; }
+  r = make_cmd(cc, [if is_msvc(cc) { "/?" } else { "--version" }]).run(timeout: 5000);
+  if r.code < 0 || r.code == 127 { return null; }
+  for ln in (if r.stdout.trim() != "" { r.stdout } else { r.stderr }).split('\n') {
+    if ln.trim() != "" { return ln.trim(); }
   }
   cc
 }
@@ -262,6 +263,19 @@ fn resolve_c_library_facts(b: ir::Bundle) {
 }
 
 pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text) -> integer {
+  not_carried = "";
+  code = write_program_c(b, st, runtime_dir, out_c, not_carried);
+  if not_carried != "" { eprintln("cgen: not carried: {not_carried}"); }
+  code
+}
+
+// What is said of a program that the C writer refused for `why`, as `Refusal::message` says it.
+pub fn refusal(why: text) -> text { "the C backend does not carry this program yet: {if why.starts_with("n_") { why[2..] } else { why }}" }
+
+// The C of the program in `out_c`: 0 written, 2 for a fault that is told here, 3 for a construct that the writer
+// does not carry, `not_carried` then naming the function and the construct: whether that ends the run is the
+// caller's to say.
+pub fn write_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text, not_carried: &text) -> integer {
   resolve_c_library_facts(b);
   if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
     b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
@@ -282,7 +296,12 @@ pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir
       eprintln("loft: {contract}");
       return 2;
     }
-    eprintln("cgen: not carried: {unit.refused}");
+    lost = lil_components::unserved_call(b);
+    if lost != "" {
+      eprintln("loft: {lost}");
+      return 2;
+    }
+    not_carried = unit.refused;
     return 3;
   }
   out_dir = lil_test_run::parent_dir(out_c);

@@ -326,8 +326,9 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
       e.adopted += [d];
       return d;
     }
-    if d >= 0 && el::def(e, d).source == e.source {
-      el::refuse(e, "a constant over an existing name");
+    // (One of the standard library's is shadowed.)
+    if d >= 0 && el::def(e, d).def_type != el::DT_UNKNOWN && !el::prelude_shadowed(e, name) {
+      el_diag::clash_with(e, "constant", name, at, d);
       return -1;
     }
     d = el::add_def(e, name, el::pos_at(e, semi), el::DT_CONSTANT);
@@ -350,7 +351,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
       e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
       e.adopted += [d];
     } else if d >= 0 {
-      el::refuse(e, "a type alias over an existing name");
+      el_diag::clash_with(e, "type", name, at, d);
       return;
     } else {
       d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_TYPE);
@@ -447,7 +448,7 @@ pub fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, va
     e.b.data.definitions[d].position = dpos;
     e.adopted += [d];
   } else if e.first_pass {
-    el::refuse(e, "an enum over an existing name");
+    el_diag::clash_with(e, "enum", name, at, d);
     return;
   }
   if e.first_pass {

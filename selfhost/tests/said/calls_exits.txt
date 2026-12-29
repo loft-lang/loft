@@ -1,0 +1,560 @@
+=== a_constant_handed_to_a_writing_parameter_is_copied_for_the_call
+--- file constparam.loft
+NUMS: vector<integer> = [1, 2];
+fn grow(v: vector<integer>) -> integer { v += [3]; len(v) }
+fn main() { n = grow(NUMS); print("grew {n} kept {len(NUMS)}\n"); }
+--- loft 0 --interpret <d>/constparam.loft
+grew 3 kept 2
+--- loft 0 --native <d>/constparam.loft
+grew 3 kept 2
+=== a_match_over_an_iterator_stops_at_max_lookahead
+--- file endless.loft
+fn nums() -> iterator<integer> { i = 0; while true { yield i; i = i + 1; } }
+fn main() { r = match nums() { [a, b, ..] => a + b, _ => -1 }; print("matched {r}\n"); }
+--- file upto10.loft
+enum Tok { V { n: integer }, W { m: integer } }
+fn upto(k: integer) -> iterator<Tok> { for i in 0..k { yield V { n: i }; } }
+fn main() { r = match upto(10) { [(xs: V)*] => len(xs), _ => -1 }; print("matched {r}\n"); }
+--- file upto11.loft
+enum Tok { V { n: integer }, W { m: integer } }
+fn upto(k: integer) -> iterator<Tok> { for i in 0..k { yield V { n: i }; } }
+fn main() { r = match upto(11) { [(xs: V)*] => len(xs), _ => -1 }; print("matched {r}\n"); }
+--- loft 1 LOFT_MAX_LOOKAHEAD=10 --interpret <d>/endless.loft
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> endless.loft:1:41
+  |
+1 | fn nums() -> iterator<integer> { i = 0; while true { yield i; i = i + 1; } }
+  |                                         ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: panic: a `match` over an iterator read more than 10 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD
+  --> endless.loft:2:1
+  |
+2 | fn main() { r = match nums() { [a, b, ..] => a + b, _ => -1 }; print("matched {r}\n"); }
+  | ^
+--- loft 0 LOFT_MAX_LOOKAHEAD=10 --interpret <d>/upto10.loft
+matched 10
+--- loft 1 LOFT_MAX_LOOKAHEAD=10 --interpret <d>/upto11.loft
+error: panic: a `match` over an iterator read more than 10 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD
+  --> upto11.loft:3:1
+  |
+3 | fn main() { r = match upto(11) { [(xs: V)*] => len(xs), _ => -1 }; print("matched {r}\n"); }
+  | ^
+--- loft 0 LOFT_MAX_LOOKAHEAD=0 --interpret <d>/upto11.loft
+matched 11
+--- loft 1 LOFT_MAX_LOOKAHEAD=10 --native <d>/endless.loft
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> endless.loft:1:41
+  |
+1 | fn nums() -> iterator<integer> { i = 0; while true { yield i; i = i + 1; } }
+  |                                         ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: panic: a `match` over an iterator read more than 10 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD
+  --> endless.loft:2:1
+  |
+2 | fn main() { r = match nums() { [a, b, ..] => a + b, _ => -1 }; print("matched {r}\n"); }
+  | ^
+--- loft 0 LOFT_MAX_LOOKAHEAD=10 --native <d>/upto10.loft
+matched 10
+--- loft 1 LOFT_MAX_LOOKAHEAD=10 --native <d>/upto11.loft
+error: panic: a `match` over an iterator read more than 10 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD
+  --> upto11.loft:3:1
+  |
+3 | fn main() { r = match upto(11) { [(xs: V)*] => len(xs), _ => -1 }; print("matched {r}\n"); }
+  | ^
+--- loft 0 LOFT_MAX_LOOKAHEAD=0 --native <d>/upto11.loft
+matched 11
+=== a_subcommand_answers_help_with_its_usage
+--- loft 0 fmt --help
+usage: loft fmt [--check|--write] <file|dir…>   (`-` = stdin→stdout)
+--- loft 1 fmt --no-such-option
+loft fmt: unknown option `--no-such-option`
+--- loft 0 fix --help
+usage: loft fix [--apply] <file…>
+--- loft 1 fix --no-such-option
+loft fix: unknown option `--no-such-option`
+=== an_exit_ends_the_program_where_it_is_called_on_both_backends
+--- file p.loft
+fn main() { println("line-a"); print("partial-b"); exit(3); println("never"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+line-a
+partial-b
+--- file p.loft
+struct R { tag: text }
+operator drop(self: R) { println("drop {self.tag}"); }
+fn inner(n: integer) { q = R { tag: "inner" }; if n > 2 { exit(5); } println("q {q.tag}"); }
+fn main() { r = R { tag: "outer" }; for i in 0..5 { inner(i); } println("after {r.tag}"); }
+--- loft 5 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+q inner
+drop inner
+q inner
+drop inner
+q inner
+drop inner
+--- file p.loft
+fn main() { println("w"); exit(300); }
+--- loft 44 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+w
+--- file p.loft
+fn main() { exit(-1); }
+--- loft 255 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+--- file p.loft
+fn find(v: vector<integer>, x: integer) -> integer? { for e in v { if e == x { return e; } } null }
+fn main() { v = [10, 20, 30]; a = find(v, 20) ?? exit(2); println("a+1={a + 1}"); b = find(v, 99) ?? exit(7); println("never {b}"); }
+--- loft 7 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+a+1=21
+--- file p.loft
+fn work(x: integer) -> integer { if x == 3 { exit(8); } x * 10 }
+fn main() { v = [1, 2, 3, 4, 5, 6]; t = 0; for a in v par(b = work(a), 2) { t += b; } println("t {t}"); }
+--- loft 8 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+--- file p.loft
+fn gen(n: integer) -> iterator<integer> { for i in 0..n { if i == 2 { exit(9); } yield i; } }
+fn main() { for x in gen(5) { println("got {x}"); } println("never"); }
+--- loft 9 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+got 0
+got 1
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> p.loft:2:13
+  |
+2 | fn main() { for x in gen(5) { println("got {x}"); } println("never"); }
+  |             ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file p.loft
+fn main() { k = 11; f = fn(x: integer) -> integer { if x > 1 { exit(k); } x }; println("f0 {f(0)}"); println("f5 {f(5)}"); }
+--- loft 11 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+f0 0
+--- file p.loft
+struct R { tag: text }
+operator drop(self: R) { println("drop {self.tag}"); if self.tag == "a" { exit(19); } }
+fn main() { a = R { tag: "a" }; b = R { tag: "b" }; println("end {a.tag}{b.tag}"); }
+--- loft 19 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+end ab
+drop b
+drop a
+--- file p.loft
+fn main() { f = file("<d>/written.txt"); for i in 0..20000 { _ = f.write("line {i}\n"); } exit(3); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+--- file p.loft
+struct R { tag: text }
+operator drop(self: R) { println("drop {self.tag}"); }
+fn main() { r = R { tag: "r1" }; println("before {r.tag}"); exit(4); }
+--- gone written.txt
+--- loft 4 LOFT_NO_CACHE=1 --production --interpret <d>/p.loft
+before r1
+--- file p.loft
+struct R { tag: text }
+operator drop(self: R) { println("drop {self.tag}"); }
+fn inner() { q = R { tag: "inner" }; println("q {q.tag}"); }
+fn main() { r = R { tag: "outer" }; inner(); println("end {r.tag}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+q inner
+drop inner
+end outer
+drop outer
+--- file p.loft
+fn main() { println("line-a"); print("partial-b"); exit(3); println("never"); }
+--- loft 3 LOFT_NO_CACHE=1 --native <d>/p.loft
+line-a
+partial-b
+--- file p.loft
+struct R { tag: text }
+operator drop(self: R) { println("drop {self.tag}"); }
+fn inner(n: integer) { q = R { tag: "inner" }; if n > 2 { exit(5); } println("q {q.tag}"); }
+fn main() { r = R { tag: "outer" }; for i in 0..5 { inner(i); } println("after {r.tag}"); }
+--- loft 5 LOFT_NO_CACHE=1 --native <d>/p.loft
+q inner
+drop inner
+q inner
+drop inner
+q inner
+drop inner
+--- file p.loft
+fn main() { println("w"); exit(300); }
+--- loft 44 LOFT_NO_CACHE=1 --native <d>/p.loft
+w
+--- file p.loft
+fn main() { exit(-1); }
+--- loft 255 LOFT_NO_CACHE=1 --native <d>/p.loft
+--- file p.loft
+fn find(v: vector<integer>, x: integer) -> integer? { for e in v { if e == x { return e; } } null }
+fn main() { v = [10, 20, 30]; a = find(v, 20) ?? exit(2); println("a+1={a + 1}"); b = find(v, 99) ?? exit(7); println("never {b}"); }
+--- loft 7 LOFT_NO_CACHE=1 --native <d>/p.loft
+a+1=21
+--- file p.loft
+fn work(x: integer) -> integer { if x == 3 { exit(8); } x * 10 }
+fn main() { v = [1, 2, 3, 4, 5, 6]; t = 0; for a in v par(b = work(a), 2) { t += b; } println("t {t}"); }
+--- loft 8 LOFT_NO_CACHE=1 --native <d>/p.loft
+--- file p.loft
+fn gen(n: integer) -> iterator<integer> { for i in 0..n { if i == 2 { exit(9); } yield i; } }
+fn main() { for x in gen(5) { println("got {x}"); } println("never"); }
+--- loft 9 LOFT_NO_CACHE=1 --native <d>/p.loft
+got 0
+got 1
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> p.loft:2:13
+  |
+2 | fn main() { for x in gen(5) { println("got {x}"); } println("never"); }
+  |             ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file p.loft
+fn main() { k = 11; f = fn(x: integer) -> integer { if x > 1 { exit(k); } x }; println("f0 {f(0)}"); println("f5 {f(5)}"); }
+--- loft 11 LOFT_NO_CACHE=1 --native <d>/p.loft
+f0 0
+--- file p.loft
+struct R { tag: text }
+operator drop(self: R) { println("drop {self.tag}"); if self.tag == "a" { exit(19); } }
+fn main() { a = R { tag: "a" }; b = R { tag: "b" }; println("end {a.tag}{b.tag}"); }
+--- loft 19 LOFT_NO_CACHE=1 --native <d>/p.loft
+end ab
+drop b
+drop a
+--- file p.loft
+fn main() { f = file("<d>/written.txt"); for i in 0..20000 { _ = f.write("line {i}\n"); } exit(3); }
+--- loft 3 LOFT_NO_CACHE=1 --native <d>/p.loft
+--- file p.loft
+struct R { tag: text }
+operator drop(self: R) { println("drop {self.tag}"); }
+fn main() { r = R { tag: "r1" }; println("before {r.tag}"); exit(4); }
+--- gone written.txt
+--- loft 4 LOFT_NO_CACHE=1 --production --native <d>/p.loft
+before r1
+--- file p.loft
+struct R { tag: text }
+operator drop(self: R) { println("drop {self.tag}"); }
+fn inner() { q = R { tag: "inner" }; println("q {q.tag}"); }
+fn main() { r = R { tag: "outer" }; inner(); println("end {r.tag}"); }
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/p.loft
+q inner
+drop inner
+end outer
+drop outer
+=== an_exit_in_a_test_names_its_code_on_both_backends
+--- file exits.loft
+fn deep(n: integer) { if n > 0 { exit(n) } }
+fn test_two() { exit(2); }
+fn test_zero() { exit(0); }
+fn test_neg() { exit(-1); }
+fn test_nested() { deep(7); }
+fn test_ok() { assert(true, "fine"); }
+--- loft 1 --tests <d>/exits.loft
+  FAIL  exits.loft::test_two  —  exit(2)
+  FAIL  exits.loft::test_zero  —  exit(0)
+  FAIL  exits.loft::test_neg  —  exit(-1)
+  FAIL  exits.loft::test_nested  —  exit(7)
+  FAIL  exits.loft  (4 failed, 1 passed)
+
+test result: FAILED. 4 failed; 1 passed; 5 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 1 --tests --native <d>/exits.loft
+  FAIL  exits.loft::test_two  —  exit(2)
+  FAIL  exits.loft::test_zero  —  exit(0)
+  FAIL  exits.loft::test_neg  —  exit(-1)
+  FAIL  exits.loft::test_nested  —  exit(7)
+  FAIL  exits.loft  (4 failed, 1 passed)
+
+test result: FAILED. 4 failed; 1 passed; 5 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: exit(2)
+FAIL test_two
+error: exit(0)
+FAIL test_zero
+error: exit(-1)
+FAIL test_neg
+error: exit(7)
+FAIL test_nested
+=== batch_flags_without_source_file_exit_two_instead_of_repl
+--- file p.loft
+fn main() {}
+--- loft 2 --emit-image <d>/out.store
+loft: `--emit-image` needs a `.loft` source file (`loft --emit-image … <file.loft>`)
+--- loft 2 --emit-run-image <d>/out.run
+loft: `--emit-run-image` needs a `.loft` source file (`loft --emit-run-image … <file.loft>`)
+--- loft 2 --emit-c <d>/out.c
+loft: `--emit-c` needs a `.loft` source file (`loft --emit-c … <file.loft>`)
+--- loft 2 --emit-c
+loft: --emit-c needs the path to write the C unit to
+--- loft 2 --check
+loft: `--check` needs a `.loft` source file (`loft --check … <file.loft>`)
+--- loft 2 --dump
+loft: `--dump` needs a `.loft` source file (`loft --dump … <file.loft>`)
+--- loft 2 --introspect
+loft: `--introspect` needs a `.loft` source file (`loft --introspect … <file.loft>`)
+--- loft 2 --native
+loft: `--native` needs a `.loft` source file (`loft --native … <file.loft>`)
+--- loft 2 --native-c
+loft: `--native-c` needs a `.loft` source file (`loft --native-c … <file.loft>`)
+--- loft 2 --ship
+loft: `--ship` needs a `.loft` source file (`loft --ship … <file.loft>`)
+--- file p.loft
+fn main() {}
+--- loft 2 --emit-image <d>/p.loft
+loft: --emit-image needs an output image path before `p.loft`
+--- loft 2 --emit-image <d>/out.store --emit-run-image <d>/out.run <d>/p.loft
+loft: `--emit-image` and `--emit-run-image` write different compiler stages; run them one at a time
+=== div_by_literal_constant_no_warning
+--- file safe.loft
+fn calc(x: float, c: integer) -> float {
+  a = x / 2.0;
+  b = x / 0.75;
+  d = c / 2;
+  e = x / 3;
+  x + a + b + (d as float) + e
+}
+fn main() { println("{calc(10.0, 10)}"); }
+--- loft 0 --interpret <d>/safe.loft
+36.66666666666667
+--- file unsafe.loft
+fn main() { c = 10; y = 2; d = c / y; println("{d}"); }
+--- loft 0 --interpret <d>/unsafe.loft
+5
+=== ijoin_multiply_assigned_widens_native
+--- loft 0 --native <loft>/tests/scripts/433-ijoin-multiply-assigned.loft
+ok
+=== introspect_diff_against_baseline
+--- file demo.loft
+fn main() { println("hello") }
+--- loft 0 --introspect --show-types <d>/demo.loft
+
+\=== types ===
+--- file baseline.txt
+
+\=== types ===
+--- loft 0 --introspect --show-types --diff <d>/baseline.txt <d>/demo.loft
+--- file demo.loft
+fn add(a: integer) -> integer { a + 1 }
+fn main() { println("hello") }
+--- loft 1 --introspect --show-types --diff <d>/baseline.txt <d>/demo.loft
+\--- baseline.txt	2026-12-29 %% +0000
++++ %%	2026-12-29 %% +0000
+@@ -1,2 +1,7 @@
+ 
+ === types ===
++fn n_add -> integer:
++  #    arg  name                     type [deps]
++  ----------------------------------------------------------------------
++  0    arg  a                        integer
++
+=== introspect_show_types_renders_deps
+--- file introspect_types_demo.loft
+struct A { v: (text, text) }
+fn first() -> text {
+  a = A { v: ("hello", "world") };
+  a.v.0
+}
+fn main() { println("{first()}") }
+--- loft 0 --introspect --show-types <d>/introspect_types_demo.loft
+
+\=== types ===
+fn n_first -> text["a"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         a                        ref(A)
+  1    arg  ___tret_1                &text
+
+fn n_main -> void:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         __work_1                 text
+  1         __work_c1                text
+
+=== issue684_subcommand_still_works_as_first_positional
+--- loft 1 layout
+loft layout: usage: loft layout <accept|check> <file> | upgrade <file> <store>…
+=== issue684_subcommand_word_is_a_program_argument
+--- file issue684_subcommand_arg.loft
+fn main() { for a in arguments() { println(a) } }
+--- loft 0 --interpret <d>/issue684_subcommand_arg.loft hello world
+hello
+world
+--- loft 0 --interpret <d>/issue684_subcommand_arg.loft hello layout
+hello
+layout
+--- loft 0 --interpret <d>/issue684_subcommand_arg.loft test build install fmt
+test
+build
+install
+fmt
+--- loft 0 --interpret <d>/issue684_subcommand_arg.loft -- --lib layout
+--lib
+layout
+=== issue_333_div_zero_null_continues
+--- file i333.loft
+fn main() {
+  z = 0;
+  a = 5 / z;
+  print("reached a={a}");
+}
+--- loft 0 --interpret <d>/i333.loft
+reached a=null
+--- loft 0 --native <d>/i333.loft
+reached a=null
+=== p131_arguments_returns_only_script_args
+--- file p131_arguments_content.loft
+fn main() { for a in arguments() { println(a) } }
+--- loft 0 --interpret <d>/p131_arguments_content.loft --mode glb extra
+--mode
+glb
+extra
+=== p131_cli_explicit_dashdash_separator
+--- file p131_sep_test.loft
+fn main() { println("ran"); }
+--- loft 0 --interpret <d>/p131_sep_test.loft -- --mode glb
+ran
+=== p131_cli_forwards_script_dashdash_arg
+--- file p131_args_test.loft
+fn main() { println("ran"); }
+--- loft 0 --interpret <d>/p131_args_test.loft --mode glb
+ran
+=== p168_arguments_empty_when_no_script_args
+--- file p168_args_empty.loft
+fn main() {
+  a = arguments();
+  println("count={len(a)}");
+  for s in a { println("  [{s#index}] {s}"); }
+}
+--- loft 0 --interpret <d>/p168_args_empty.loft
+count=0
+=== p169_lambda_suggestion_mentions_omitting_return_type
+--- file p169_lambda_types.loft
+fn main() {
+  _ = |x: integer| { x * 2 };
+}
+--- loft 3 --interpret <d>/p169_lambda_types.loft
+error: Type annotations are not allowed in |x| lambdas — use fn(x: <type>) { ... } instead (add `-> <ret>` only for non-void returns; `-> void` is not a valid type)
+  --> p169_lambda_types.loft:2:18|10
+  |
+2 |   _ = |x: integer| { x * 2 };
+%%^
+
+error: aborting due to 1 previous error
+=== ship_builds_the_program_and_is_refused_where_nothing_is_built
+--- file p.loft
+fn main() {
+  t = 0;
+  for x in 0..1000 { t = (t * 31 + x) % 1000003; }
+  println("{t}");
+}
+--- loft 0 --ship <d>/p.loft
+729977
+--- loft 2 --ship --interpret <d>/p.loft
+loft: --ship: --interpret runs the program without building it; drop one of the two
+--- loft 2 --interpret --ship <d>/p.loft
+loft: --ship: --interpret runs the program without building it; drop one of the two
+--- loft 2 --ship --emit-c <d>/p.c <d>/p.loft
+loft: --ship: --emit-c writes C source only; compile it with your C compiler's release flags
+--- loft 2 --ship --tests <d>/p.loft
+loft: --ship: tests run on the checked build; --ship builds the program you ship
+--- loft 2 --ship --debug <d>/p.loft
+loft: --ship: a shipped page has no debug channel; drop --debug
+--- loft 2 --native-release <d>/p.loft
+unknown option: --native-release
+usage: loft [options] <file>
+Try `loft --help` for more information.
+=== tail_capture_lifted_arg_compiles_native
+--- loft 0 --native <loft>/tests/scripts/tail-capture-lifted-arg.loft
+ok
+=== tests_runner_expect_fail_still_passes
+--- file p367_expectfail.loft
+// @EXPECT_FAIL: boom
+fn test_intentional() { assert(false, "boom"); }
+--- loft 0 --tests <d>/p367_expectfail.loft
+  ok    p367_expectfail.loft  (1 fn: test_intentional)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== tests_runner_fails_on_assert_and_fault
+--- file p367_fault.loft
+fn test_bad_assert() { assert(false, "boom"); }
+fn test_panic() { panic("kapow"); }
+fn test_ok() { assert(1 == 1, "fine"); }
+--- loft 1 --tests <d>/p367_fault.loft
+  FAIL  p367_fault.loft::test_bad_assert  —  assertion failed: boom
+  FAIL  p367_fault.loft::test_panic  —  panic: kapow
+  FAIL  p367_fault.loft  (2 failed, 1 passed)
+
+test result: FAILED. 2 failed; 1 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== verify_self_exits_two_when_it_verified_nothing
+--- loft 2 verify-self
+%%: not a release bundle — nothing to check against
+=== warning_only_program_exits_zero
+--- loft 0 --interpret <loft>/tests/scripts/46-caveats.loft
+caveats: all ok
+advice[superseded-call]: `sum_of` is superseded — use `sum` (the old form keeps working)
+  --> %%tests/scripts/46-caveats.loft:22:10
+   |
+22 |   assert(sum_of(nums) == 14, "P3: sum_of works");
+   |          ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_called_native_with_no_implementation_stops_the_program_at_startup
+--- file called.loft
+use noimpl::*;
+fn main() {
+  println("started");
+  println(hash_b64("ab"));
+}
+--- file noimpl/loft.toml
+[package]
+name = "noimpl"
+version = "0.1.0"
+
+[library]
+entry = "src/noimpl.loft"
+--- file noimpl/src/noimpl.loft
+pub fn hash_b64(data: text) -> text;
+#native
+--- loft 1 LOFT_NO_CACHE=1 --interpret <d>/called.loft --lib <d>/noimpl
+loft: no native library provides 1 #native function(s) of 'noimpl' (n_hash_b64), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+loft: this program calls `hash_b64` with no implementation — its library's native code did not load (see the note above, which says what to install or rebuild).  Refusing to start rather than stop partway through.
+--- file uncalled.loft
+use noimpl::*;
+fn main() {
+  println("fine");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/uncalled.loft --lib <d>/noimpl
+fine
+loft: no native library provides 1 #native function(s) of 'noimpl' (n_hash_b64), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+=== a_missing_c_compiler_falls_back_to_the_interpreter_unless_native_is_required
+--- dir empty
+--- file p.loft
+fn main() { println("answer {6 * 7}"); }
+--- loft 0 LOFT_CC=loft-no-such-c-compiler LOFT_NO_CACHE=1 --native <d>/p.loft
+answer 42
+loft: the C backend needs a C compiler and `loft-no-such-c-compiler` could not be run%%; %%; running interpreted instead.
+--- loft 3 LOFT_CC=loft-no-such-c-compiler LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --native <d>/p.loft
+loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (the C backend needs a C compiler and `loft-no-such-c-compiler` could not be run%%; %%); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.
+=== a_missing_c_compiler_is_named_where_the_developer_looks
+--- dir empty
+--- file suite/t.loft
+fn main() { assert(40 + 2 == 42, "sum"); }
+--- loft 0 LOFT_CC=loft-no-such-c-compiler LOFT_NO_CACHE=1 --version
+loft %%
+native: no C compiler (`loft-no-such-c-compiler` could not be run), so native builds are unavailable; %%
+--- loft 0 LOFT_CC=loft-no-such-c-compiler LOFT_NO_CACHE=1 --tests <d>/suite
+  ok    suite/t.loft  (1 fn: main)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: no C compiler (`loft-no-such-c-compiler` could not be run), so native builds are unavailable; %%; no [sandbox] policy — admission not exercised]
+=== a_refused_program_run_in_a_checkout_says_why_it_interprets
+--- file p.loft
+fn main() { println("answer {6 * 7}"); }
+--- loft 0 LOFT_C_REFUSE=main LOFT_NO_CACHE=1 <d>/p.loft
+answer 42
+loft: the C backend does not carry this program yet: main: refused on request (LOFT_C_REFUSE); running interpreted instead.
+=== a_refused_program_stops_where_native_was_asked_for
+--- file p.loft
+fn main() { println("answer {6 * 7}"); }
+--- loft 2 LOFT_C_REFUSE=main LOFT_NO_CACHE=1 --native <d>/p.loft
+loft: the C backend does not carry this program yet: main: refused on request (LOFT_C_REFUSE)
+--- loft 2 LOFT_C_REFUSE=main LOFT_NO_CACHE=1 --ship <d>/p.loft
+loft: the C backend does not carry this program yet: main: refused on request (LOFT_C_REFUSE)
+--- loft 2 LOFT_C_REFUSE=main LOFT_NO_CACHE=1 --ship --out dist <d>/p.loft
+loft: the C backend does not carry this program yet: main: refused on request (LOFT_C_REFUSE)
+=== unresolved_native_warns_at_load_not_at_call
+--- file unresolved_native.loft
+pub fn ghost_fn(x: integer) -> integer;
+#native "loft_ghost_nonexistent_symbol"
+
+fn main() { print("ran fine"); }
+--- loft 0 --interpret <d>/unresolved_native.loft
+ran fine
+loft: no native library provides 1 #native function(s) of '<unknown library>' (loft_ghost_nonexistent_symbol), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.

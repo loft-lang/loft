@@ -241,3 +241,29 @@ use fac;
 fn main() { t: fac::Thing = mk(); println("{t.a}"); }
 --- loft 3 --check --errors=compact q.loft
 Error: Undefined type fac::Thing — `fac` declares no type `Thing` at q.loft:3:%%
+=== a_file_that_names_what_its_importer_declares
+--- file helper.loft
+pub fn go() -> integer { make() }
+--- file kinds.loft
+pub fn t(x: Shape) -> integer { x.n }
+--- file top.loft
+pub fn c() -> integer { TOP }
+--- file m1.loft
+use helper::*;
+fn make() -> integer { 3 }
+fn main() { println("{go()}"); }
+--- loft 3 --check --errors=compact m1.loft
+Error: `make` is declared in m1.loft:2, which `use`s this file — a `use` imports the used file's names into the file that used it, never the other way round.  Move `make` into a file that BOTH `use`, and `use` it here. at helper.loft:1:%%
+--- file m2.loft
+use kinds::*;
+struct Shape { n: integer }
+fn main() { println("{t(Shape { n: 1 })}"); }
+--- loft 0 --check --errors=compact m2.loft
+ok
+--- file m3.loft
+use top::*;
+TOP = 3;
+fn main() { println("{c()}"); }
+--- loft 3 --check --errors=compact m3.loft
+Error: `TOP` is declared in m3.loft:2, which `use`s this file — a `use` imports the used file's names into the file that used it, never the other way round.  Move `TOP` into a file that BOTH `use`, and `use` it here. at top.loft:1:%%
+Advice[upper-case-local]: Variable 'TOP' is UPPER_CASE — that style is reserved for constants at top.loft:1:%%

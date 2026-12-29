@@ -13,6 +13,7 @@
 use ir;
 use component_rows;
 use opt_names;
+use native_names;
 use crt;
 use lil_shim;
 use lil_host;
@@ -20,6 +21,9 @@ use lil_manifest;
 use lil_tls;
 
 STAMP = ".loft-ffi-abi";
+
+// How many functions a library is named with that nothing provides.
+SHOWN = 6;
 
 // The components loft knows how to build.
 pub const NAMES = ["net"];
@@ -122,7 +126,52 @@ pub fn load(b: ir::Bundle) -> text {
     net = path("net");
     crt::tls(net, if net == "" { missing("net") } else { "" });
   }
-  if lost { refusal(b) } else { "" }
+  if lost {
+    why = refusal(b);
+    if why != "" { return why; }
+  }
+  unserved_call(b)
+}
+
+// The definitions of a library or of the program whose `#native` nothing carries: neither loft itself nor a
+// component.
+fn unserved(b: ir::Bundle) -> vector<integer> {
+  carried = native_names::stdlib_names();
+  [for d in b.data.definitions if d.native != "" && d.source != 0 && (d.code[0] ?? ir::NdNull) is NdNull && d.c_sig == "" && component_rows::row_of(b, d#index) < 0 && !carried.contains(d.native) { d#index }]
+}
+
+/// Tell of each library whose native functions nothing carries, and answer why program `b` can not run:
+/// it calls one of them.  "" where it calls none, and runs.
+pub fn unserved_call(b: ir::Bundle) -> text {
+  lost = unserved(b);
+  if len(lost) == 0 { return ""; }
+  owners: vector<text> = [];
+  for d in lost {
+    o = lil_shim::package_of(b.data.definitions[d]!.position.file);
+    if !owners.contains(o) { owners += [o]; }
+  }
+  for o in owners {
+    whose = if o == "" { "" } else { lil_manifest::read(file("{o}/loft.toml").content() ?? "").name };
+    names = sorted_names([for d in lost if lil_shim::package_of(b.data.definitions[d]!.position.file) == o { b.data.definitions[d]!.native }]);
+    more = if len(names) > SHOWN { ", +{len(names) - SHOWN} more" } else { "" };
+    eprintln("loft: no native library provides {len(names)} #native function(s) of '{if whose == "" { "<unknown library>" } else { whose }}' ({names[..min(SHOWN, len(names))].join(", ")}{more}), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.");
+  }
+  roots = [for d in b.data.definitions if d.name == "n_main" { d#index }];
+  if len(roots) == 0 { return ""; }
+  reached = opt_names::reachable_functions(b, roots);
+  calls = sorted_names([for d in lost if reached[d] ?? false { b.data.definitions[d]!.native }]);
+  if len(calls) == 0 { return ""; }
+  named = [for c in calls { if c.starts_with("n_") { c[2..] } else { c } }];
+  "this program calls `{named.join("`, `")}` with no implementation — its library's native code did not load (see the note above, which says what to install or rebuild).  Refusing to start rather than stop partway through."
+}
+
+struct Named { name: text }
+
+// Each name once, in the order of the alphabet.
+fn sorted_names(names: const vector<text>) -> vector<text> {
+  all: sorted<Named[name]> = [];
+  for n in names { all += [Named { name: n }]; }
+  [for n in all { n.name }]
 }
 
 // What `main` calls that nothing implements, "" for nothing.

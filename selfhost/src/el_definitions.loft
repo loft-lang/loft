@@ -598,7 +598,8 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
 // `Parser::resolve_deferred_unknowns`' cases (b) and (c) for another file's stub (loft#826,
 // @C98): a stub a file of a `use` cycle left while its partner was still loading is judged once
 // every import is applied again — one its file's imports now bind to a declared type is no
-// error, and the rest get only the boundary note, which is certain.
+// error, and the rest are undefined, in a library's file as in the program's own.  (A file built by itself knows
+// of others by their headers alone: there only the boundary note is certain.)
 fn judge_cycle_stubs(e: el::El) {
   if e.default {
     return;
@@ -614,7 +615,15 @@ fn judge_cycle_stubs(e: el::El) {
       rewrite_unknown_refs(e, d, bound);
       continue;
     }
-    _ = el_diag::boundary_stub(e, d);
+    if e.first_pass && df_src != el::STD_SOURCE && !e.placed.per_file && !e.adopted.contains(d) {
+      // Every file is read: what nothing declares here, nothing declares.
+      stood = e.source;
+      e.source = df_src;
+      _ = el_diag::undefined_type(e, d);
+      e.source = stood;
+    } else {
+      _ = el_diag::boundary_stub(e, d);
+    }
   }
 }
 
