@@ -32,7 +32,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 4 | Part 8, rows 31 and 32: a store that shrank is written together, and the notice of a newer release | a test for each |
 | 5 | Part 8, row 30: a library that runs in a process of its own, or on another machine | the programs of `PLACEMENT.md` answer as on the Rust |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
 | 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
