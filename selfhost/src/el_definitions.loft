@@ -1213,7 +1213,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // default is the "built nothing" marker, the parameter's own slot — `Var(<index>)`.)
           empty_amp = amp && match e.p.nodes[init!] { SVecLit { items: dvi } => len(dvi) == 0, _ => false };
           method = len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both");
-          own_nm = if method { match el_types::base(arguments[0].typedef) { TyReference { n: on0 } => el::def(e, on0).name, TyEnum { n: on0 } => el::def(e, on0).name, _ => "" } } else { "" };
+          own_nr = if method { el_ex_substitute::type_def_nr(e, el_types::peel_link(arguments[0].typedef)) } else { -1 };
+          own_nm = if own_nr >= 0 { el::def(e, own_nr).name } else { "" };
           dflt_owner = if own_nm != "" { "{own_nm}_" } else { "" };
           dflt_nm = "__dflt_{dflt_owner}{name}_{an}";
           tuple_hoist = el_types::base(t!) is TyTuple && (!method || own_nm != "");

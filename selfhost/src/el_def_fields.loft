@@ -424,8 +424,18 @@ fn field_fills(e: el::El, d: integer, fields: vector<integer>) -> vector<FieldFi
   out
 }
 
+// Is node `n` the record `$`?  Below a lambda the first pass wrote it as the parameter
+// (`dollar_as_param`).
+fn is_dollar(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SDollar => true,
+    SName { name } => name == el::RECORD_PARAM,
+    _ => false
+  }
+}
+
 fn dollar_count(e: el::El, n: integer) -> integer {
-  c = if e.p.nodes[n] is SDollar { 1 } else { 0 };
+  c = if is_dollar(e, n) { 1 } else { 0 };
   for k in el_length::children(e, n) {
     c += dollar_count(e, k);
   }
@@ -438,7 +448,7 @@ fn dollar_field_reads(e: el::El, n: integer, names: vector<text>, reads: &vector
   c = 0;
   match e.p.nodes[n] {
     SMember { e: me, name: fname, call } => {
-      if !call && me != null && e.p.nodes[me!] is SDollar && names.contains(fname) {
+      if !call && me != null && is_dollar(e, me!) && names.contains(fname) {
         c = 1;
         if !reads.contains(fname) {
           reads += [fname];
@@ -872,6 +882,8 @@ fn record_in_scope(e: el::El, d: integer) -> integer {
   }
   name = def.name;
   open = el_types::instance_def(e, template, own);
+  // (The fields declared above the default are the record's already.)
+  el_types::catch_up_open_instance(e, template, open, [for tv in el::def(e, template).type_params { el_types::TypeBinding { holder: tv, bound: own[tv#index]! } }]);
   at = if open >= 0 && variant { el::variant_of(e, open, name) } else { open };
   if at < 0 { d } else { at }
 }
@@ -1308,7 +1320,8 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
   for hm in have {
     hb = el_types::base(hm);
     nested_tup = hb is TyTuple && hm#index < len(want) && (el_types::base(want[hm#index]!) is TyTuple) && hm#index < len(items) && (el_ir::unspan(items[hm#index]!) is NdTuple);
-    if !(el_convert::plain_scalar(hb) || el_convert::plain_enum(hb) || hb is TyText || nested_tup) {
+    // (A member of a type variable is read off the record, and each instance reads its own.)
+    if !(el_convert::plain_scalar(hb) || el_convert::plain_enum(hb) || hb is TyText || nested_tup || el_types::type_var(e, hb) >= 0) {
       el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
       return if e.first_pass { ir::NdNull } else { null };
     }
@@ -1330,7 +1343,7 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
   for it in items {
     wt = el_types::base(want[it#index]!);
     ht = have[it#index]!;
-    if wt is TyText && el_types::base(ht) is TyText {
+    if wt is TyText && el_types::base(ht) is TyText || (el_types::type_var(e, wt) >= 0 && el_types::type_var(e, wt) == el_types::type_var(e, el_types::base(ht))) {
       out += [it];
       continue;
     }

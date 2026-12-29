@@ -835,18 +835,16 @@ impl Parser {
         // Inside the function a `$`-reading default was lowered into, `$` is that function's
         // first parameter (`dollar_record`), which IS `Var(0)` there too.
         // A lambda in that function captures the parameter, as it does any other.
-        let in_lambda = name == "$"
-            && self.context != u32::MAX
-            && self
-                .data
-                .def(self.context)
-                .label()
-                .starts_with("n___lambda_");
+        let in_lambda = name == "$" && self.in_lambda_body();
         if in_lambda && self.init_field_tracking {
             self.init_reads_record = true;
         }
         if in_lambda && let Some(record) = self.dollar_record {
             let tp = self.parse_var_inner(code, Self::RECORD_PARAM, parent_tp, name_pos);
+            if self.init_field_tracking {
+                self.init_dollar_uses += 1;
+                self.init_captured_record = Some(code.clone());
+            }
             // (Taken as its enum, a generic enum's variant is still the variant `$` names.)
             return match tp.base() {
                 Type::Enum(_, true, deps) => Type::Reference(record, deps.clone()),
@@ -10158,17 +10156,25 @@ impl Parser {
             return code.clone();
         }
         let kt = Value::Int(i32::from(self.data.def(d).known_type()));
-        self.cl("OpGetField", &[code.clone(), Value::Int(i32::from(pos)), kt])
+        self.cl(
+            "OpGetField",
+            &[code.clone(), Value::Int(i32::from(pos)), kt],
+        )
     }
 
     /// Recursively replace `Value::Var(0)` (the record placeholder used in field default
     /// expressions) with the actual record reference from the calling context.
     pub(crate) fn replace_record_ref(mut val: Value, record: &Value) -> Value {
-        val.map_nodes(&mut |n| {
+        // What was put in is not walked again: `record` is an expression of the CALLER's frame,
+        // where variable 0 is a variable of its own.
+        fn put(n: &mut Value, record: &Value) {
             if matches!(n, Value::Var(0)) {
                 *n = record.clone();
+            } else {
+                n.for_each_child_mut(&mut |c| put(c, record));
             }
-        });
+        }
+        put(&mut val, record);
         val
     }
 

@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Default-Field — DEFAULTS FILL IN DECLARATION ORDER, so a default reads no field filled after it:
+// also when the read stands inside a lambda, and when the fields are a variant's.  Each declaration
+// below is refused at the field whose default reads too early; the shapes that stay are in `test_…`
+// of `3398-a-variants-default-reads-its-fields.loft`.
+//
+// @falsified-at: 96ac7e869 — the control reports other errors, or none, at these lines
+// CHANNEL: the expectations.
+
+// Inside a lambda.
+// @EXPECT_ERROR: the default of `la` reads `lb`, whose own default is declared below it
+struct Lambda33 { la: vector<integer> = [1, 2].map(|x| { x * $.lb }), lb: integer = 4 }
+
+// Inside a lambda of a generic struct.
+// @EXPECT_ERROR: the default of `ga` reads `gb`, whose own default is declared below it
+struct Generic33<T> { gx: T, ga: vector<integer> = [1, 2].map(|x| { x * $.gb }), gb: integer = 4 }
+
+// A variant's field.
+enum Variant33 {
+  Unit33,
+  // @EXPECT_ERROR: the default of `va` reads `vb`, whose own default is declared below it
+  Full33 { va: integer = $.vb, vb: integer = 4 }
+}
+
+// A variant's field that reads itself.
+enum Itself33 {
+  // @EXPECT_ERROR: circular init dependency: sa -> sa
+  Self33 { sa: integer = $.sa },
+  Rest33
+}

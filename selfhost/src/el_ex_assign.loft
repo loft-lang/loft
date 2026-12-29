@@ -1651,7 +1651,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if e.dollar_record >= 0 {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.dollar_record, dep: [] });
       }
-      if e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) {
+      if e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE || el::def(e, e.context).def_type == el::DT_ENUM_VALUE) {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.context, dep: [] });
       }
       el::refuse(e, "an expression form: {syn_kind(e, n)}");

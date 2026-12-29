@@ -3210,7 +3210,7 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k];
     kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
-    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_"), _ => false };
+    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && el::is_default_fn(e, hdn), _ => false };
     kempty = ka != null && !ka!.hidden && kv is NdNull;
     if ka == null || ka!.hidden {
       return false;
@@ -3225,7 +3225,7 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k]!;
     kv = el_ir::unspan(ka.value[0] ?? ir::NdNull);
-    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") { hdn } else { -1 }, _ => -1 };
+    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && el::is_default_fn(e, hdn) { hdn } else { -1 }, _ => -1 };
     if khd >= 0 {
       khc = el_ex_call::call_args(e, vars, khd, [], []);
       list += [if khc == null { ir::NdNull } else { khc!.code }];

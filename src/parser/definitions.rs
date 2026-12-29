@@ -46,6 +46,14 @@ struct FieldFill {
     whole: bool,
 }
 
+/// `@FR-F-Default-Field` — the fields of one declaration, a struct's or a variant's, in order.
+#[derive(Default)]
+struct FieldFills {
+    /// The names a stored default reads, with the place of the field: `check_circular_init`.
+    init_deps: Vec<(String, Vec<String>, Position)>,
+    fills: Vec<FieldFill>,
+}
+
 impl Parser {
     /// A keyed collection whose key field is the wrong TYPE for its kind is refused at
     /// DECLARATION, naming the kind that does key on it (`@FR-Col-Spatial`, `@FR-Col-Trie`).
@@ -1061,6 +1069,7 @@ impl Parser {
                 // Each variant field's NAME with its position, for a diagnostic about the
                 // SHAPE of the declaration — see `advise_group_apart`.
                 let mut field_at: Vec<(String, crate::lexer::Position)> = Vec::new();
+                let mut fills = FieldFills::default();
                 loop {
                     // @PLN35 — `#lexeme` marks the field carrying this token variant's surface
                     // text, so a bare literal in a slice pattern (`[ "fn", … ]`) matches against
@@ -1099,7 +1108,7 @@ impl Parser {
                     }
                     self.lexer.token(":");
                     field_at.push((a_name.clone(), field_pos));
-                    self.parse_field(v_nr, &a_name);
+                    self.parse_ordered_field(v_nr, &a_name, field_pos, &mut fills);
                     if is_lexeme {
                         let idx = self.data.attr(v_nr, &a_name);
                         if idx != usize::MAX {
@@ -1128,6 +1137,7 @@ impl Parser {
                 self.link_shared_nullable_views(v_nr);
                 self.advise_group_apart(v_nr, &field_at);
                 self.advise_group_same_key(v_nr, &field_at);
+                self.check_field_fills(&fills);
             } else if self.first_pass {
                 self.data
                     .set_returned(v_nr, Type::Enum(d_nr, false, crate::data::Deps::none()));
@@ -7450,17 +7460,10 @@ impl Parser {
             self.data.value_structs.insert(d_nr);
         }
         self.lexer.token("{");
-        // #91: collect init field dependency info for circular detection, each with the
-        // position of the field NAME.  The check can only run once every field is known,
-        // by which time the construct — and `report_pos` with it — is at the closing `}`;
-        // a struct has many fields and "somewhere in this struct" is not an answer.
-        let mut init_deps: Vec<(String, Vec<String>, crate::lexer::Position)> = Vec::new();
         // Each field's NAME with the position it starts at — what a diagnostic about the
         // SHAPE of the declaration has to point at.
         let mut field_at: Vec<(String, crate::lexer::Position)> = Vec::new();
-        // `@FR-F-Default-Field`: every field in declaration order, with what fills it and the
-        // fields its expression reads through `$` (`check_default_order`).
-        let mut fills: Vec<FieldFill> = Vec::new();
+        let mut fills = FieldFills::default();
         loop {
             // @PLN187 (C140) — a field is private to its file; `pub` shows it.
             let is_pub = self.lexer.has_token("pub");
@@ -7484,9 +7487,6 @@ impl Parser {
                 );
             }
             self.lexer.token(":");
-            self.init_field_deps.clear();
-            self.init_dollar_uses = 0;
-            self.init_dollar_field_reads = 0;
             field_at.push((a_name.clone(), field_pos));
             // `crate::limits`: a struct holds at most 300 fields.
             if field_at.len() == self.data.limits.count as usize + 1 && self.first_pass {
@@ -7500,36 +7500,13 @@ impl Parser {
                     ),
                 );
             }
-            self.parse_field(d_nr, &a_name);
+            self.parse_ordered_field(d_nr, &a_name, field_pos, &mut fills);
             if is_pub {
                 self.mark_pub_field(d_nr, &a_name);
             }
             if is_const {
                 self.mark_const_field(d_nr, &a_name);
             }
-            let a = self.data.attr(d_nr, &a_name);
-            let fill = if a == usize::MAX {
-                Fill::Written
-            } else {
-                let at = &self.data.def(d_nr).attributes()[a];
-                if at.constant {
-                    Fill::Computed
-                } else if at.init || at.value != Value::Null {
-                    Fill::Default
-                } else {
-                    Fill::Written
-                }
-            };
-            if !self.init_field_deps.is_empty() && fill != Fill::Computed {
-                init_deps.push((a_name.clone(), self.init_field_deps.clone(), field_pos));
-            }
-            fills.push(FieldFill {
-                name: a_name.clone(),
-                at: field_pos,
-                fill,
-                reads: self.init_field_deps.clone(),
-                whole: self.init_dollar_uses > self.init_dollar_field_reads,
-            });
             if !self.lexer.has_token(",") || self.lexer.peek_token("}") {
                 break;
             }
@@ -7549,11 +7526,7 @@ impl Parser {
         self.link_shared_nullable_views(d_nr);
         self.advise_group_apart(d_nr, &field_at);
         self.advise_group_same_key(d_nr, &field_at);
-        // #91: check for circular init dependencies (second pass, all fields known).
-        if !self.first_pass {
-            let circular = self.check_circular_init(&init_deps);
-            self.check_default_order(&fills, &circular);
-        }
+        self.check_field_fills(&fills);
         self.context = context;
         self.cur_type_vars.clear();
         true
@@ -9121,6 +9094,54 @@ impl Parser {
             ("remainder", 2) => Some(("OpRem", false)),
             ("negate", 1) => Some(("OpMin", false)),
             _ => None,
+        }
+    }
+
+    /// `parse_field`, noting in `fills` what fills the field and the fields its expression reads
+    /// through `$`.
+    fn parse_ordered_field(
+        &mut self,
+        d_nr: u32,
+        a_name: &String,
+        at: Position,
+        fills: &mut FieldFills,
+    ) {
+        self.init_field_deps.clear();
+        self.init_dollar_uses = 0;
+        self.init_dollar_field_reads = 0;
+        self.parse_field(d_nr, a_name);
+        let a = self.data.attr(d_nr, a_name);
+        let fill = if a == usize::MAX {
+            Fill::Written
+        } else {
+            let attr = &self.data.def(d_nr).attributes()[a];
+            if attr.constant {
+                Fill::Computed
+            } else if attr.init || attr.value != Value::Null {
+                Fill::Default
+            } else {
+                Fill::Written
+            }
+        };
+        let reads = self.init_field_deps.clone();
+        if !reads.is_empty() && fill != Fill::Computed {
+            fills.init_deps.push((a_name.clone(), reads.clone(), at));
+        }
+        fills.fills.push(FieldFill {
+            name: a_name.clone(),
+            at,
+            fill,
+            reads,
+            whole: self.init_dollar_uses > self.init_dollar_field_reads,
+        });
+    }
+
+    /// The order and the cycles of a declaration's defaults (`@FR-F-Default-Field`): asked on the
+    /// second pass, when every field is known, and said at the field, not at the closing `}`.
+    fn check_field_fills(&mut self, fills: &FieldFills) {
+        if !self.first_pass {
+            let circular = self.check_circular_init(&fills.init_deps);
+            self.check_default_order(&fills.fills, &circular);
         }
     }
 

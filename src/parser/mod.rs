@@ -2181,6 +2181,9 @@ pub struct Parser {
     /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
     pub(crate) enum_number_asked: bool,
     pub(crate) init_dollar_field_reads: u32,
+    /// `@FR-F-Default-Field` — how the last `$` below a lambda in that default reads the record:
+    /// there it is a capture, where anywhere else it is `Var(0)`.
+    pub(crate) init_captured_record: Option<Value>,
     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
     /// function of its own, the struct whose record `$` is there: inside that function `$`
     /// is its first parameter, `self`.
@@ -3221,6 +3224,7 @@ impl Parser {
             init_dollar_uses: 0,
             enum_number_asked: false,
             init_dollar_field_reads: 0,
+            init_captured_record: None,
             dollar_record: None,
             upgrade_fills: false,
             in_par_body: false,

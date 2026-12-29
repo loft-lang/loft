@@ -1596,6 +1596,20 @@ pub fn made_nr(el: El, name: text) -> integer {
   d
 }
 
+// Is definition `d` the function a default became (`n___dflt_<Struct>_<field>`), or an instance of
+// one?  An instance is not marked as made: its template, which its name ends in, is.
+pub fn is_default_fn(el: El, d: integer) -> boolean {
+  df = def(el, d);
+  if ir::def_label(df).contains("___dflt_") {
+    return true;
+  }
+  if !starts_with(df.name, "i_") || !df.name.contains("___dflt_") {
+    return false;
+  }
+  at = df.name.find("_n___dflt_") ?? df.name.find("_t_") ?? return false;
+  made_nr(el, df.name[at + 1..]) >= 0
+}
+
 // C23-R7 — `Data::add_made_def`: `add_def` for a definition the compiler makes.
 pub fn add_made_def(el: El, name: text, position: ir::Position, def_type: integer) -> integer {
   outer = el.minting_made;
