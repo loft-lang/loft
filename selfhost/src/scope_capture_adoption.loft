@@ -1259,7 +1259,13 @@ pub fn arm_value_delivers_record(b: ir::Bundle, leaf: ir::Node, r: integer, f: i
 pub fn free_record_in_omitting_arms(b: ir::Bundle, op: ir::Node, r: integer, f: ir::Function, tp: ir::TypeT, release: scope_arm_release::ArmRelease) -> ir::Node {
   match op {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
-    NdReturn { inner } => ir::NdReturn { inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
+    // `@FR-H-FreeTwice` — an explicit `return` was swept by its own `free_vars`, which put this
+    // release before its value already.  `LOFT_NO_RETURN_ARM_SWEPT_ONCE=1` releases it twice.
+    NdReturn { inner } => if env_variable("LOFT_NO_RETURN_ARM_SWEPT_ONCE") == null {
+      op
+    } else {
+      ir::NdReturn { inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) }
+    },
     NdDrop { inner } => ir::NdDrop { inner: free_record_in_omitting_arms(b, inner, r, f, tp, release) },
     NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: free_record_in_omitting_arms(b, t, r, f, tp, release), f: free_record_in_omitting_arms(b, e, r, f, tp, release) },
     NdBlock { block } => {

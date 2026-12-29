@@ -13638,14 +13638,14 @@ use a separate collection or add after the loop"
                         && assigned_fn_ref(code, var_nr) == Some(lambda);
                     self.vars.note_fn_lambda(var_nr, held.then_some(lambda));
                     if op == "=" {
-                        self.name_arm_closures(code, var_nr);
+                        self.bind_given_closure(code);
+                        if !self.keeps_in_own_arm(code, var_nr) {
+                            self.name_arm_closures(code, var_nr);
+                        }
                     }
-                    let mut given = crate::variables::FnSources::default();
-                    assigned_fn_sources(code, var_nr, &self.data, &mut given);
-                    if op == "=" {
-                        self.name_displaced_closure(var_nr, &given);
+                    if !(op == "=" && self.keep_in_own_arm(code, var_nr)) {
+                        self.note_assigned_closure(code, var_nr, op == "=");
                     }
-                    self.vars.note_fn_sources(var_nr, given);
                 }
                 self.last_closure_lambda = u32::MAX;
                 // `@FR-B-Ref-Lvalue` — `x = &E!` links the place `E` and then halts where it is
@@ -16512,6 +16512,30 @@ use a separate collection or add after the loop"
             },
         );
         value.renumber_frame_var(w, name);
+    }
+
+    /// Is `code` an assignment [`Self::keep_in_own_arm`] writes arm by arm?  Not where `var` may hold
+    /// the closure of another name: an arm's release of what it held would release that one's.
+    pub(super) fn keeps_in_own_arm(&self, code: &Value, var: u16) -> bool {
+        let mut given = crate::variables::FnSources::default();
+        assigned_fn_sources(code, var, &self.data, &mut given);
+        super::given_closure::has_own_arm(code, var)
+            && given.named.iter().all(|&n| n == var)
+            && !self.vars.is_argument(var)
+            && self
+                .vars
+                .fn_sources(var)
+                .is_some_and(|s| s.named.is_empty())
+    }
+
+    /// Note what the assignment `code` gives the fn local `var` (`bind`: by `=`).
+    pub(super) fn note_assigned_closure(&mut self, code: &Value, var: u16, bind: bool) {
+        let mut given = crate::variables::FnSources::default();
+        assigned_fn_sources(code, var, &self.data, &mut given);
+        if bind {
+            self.name_displaced_closure(var, &given);
+        }
+        self.vars.note_fn_sources(var, given);
     }
 
     /// `@FR-L-CapOne` — `fwd = made(1); if c { fwd = oth; }`: from here on `fwd` may hold either

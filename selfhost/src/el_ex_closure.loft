@@ -5,6 +5,7 @@
 // closure record it captures into (`closure_value`), and what the body writes or reads of the
 // names it captures (`writes_a_name`, `captured_names`, `reads_view_of`).
 // A part of `el_ex_assign`.
+use el_given_answers;
 use el_fn_sources;
 use el_held_defaults;
 use el_ex_base::*;
@@ -2122,6 +2123,7 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
 // `LOFT_NO_VECTOR_VALUE_BODY=1`.  It is placed `at` the site that makes the value: the token
 // after the value, where the Rust parser's lexer stands when it calls `value_body`.
 pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
+  el_given_answers::note_function_value(e, d, at);
   def = el::def(e, d);
   if e.first_pass || env_variable("LOFT_NO_VALUE_BODY") != null {
     return d;

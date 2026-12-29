@@ -128,8 +128,18 @@ fn name_handed_back(data: &mut Data, d_nr: u32) {
 
 /// [`hands_back`], and no closure of the frame captured what `call` is handed.
 fn to_name(call: &Value, vars: &Function, data: &Data) -> bool {
+    let captured =
+        |a: &Value| a.any_node(&mut |n| matches!(n, Value::Var(v) if vars.is_captured(*v)));
     hands_back(call, vars, data)
-        && !call.any_node(&mut |n| matches!(n, Value::Var(v) if vars.is_captured(*v)))
+        && match call.unspan() {
+            Value::Call(_, args) => !args.iter().any(|a| !is_literal(a) && captured(a)),
+            n => !captured(n),
+        }
+}
+
+/// Is `a` a closure written in place?  What it captured is not handed on by its name.
+fn is_literal(a: &Value) -> bool {
+    matches!(a.unspan(), Value::Block(b) if b.name == "fn_ref_with_closure")
 }
 
 /// Give each closure a call makes for the call a fn local takes the answer of a name.
@@ -172,7 +182,8 @@ fn name_made_for_locals(data: &mut Data, d_nr: u32) {
 }
 
 /// Which arguments of `call` are themselves calls that answer a function value, and are lent to
-/// `call`: one it takes over is released there.
+/// `call`: one it takes over is released there.  A closure written in place beside one of them is
+/// named with it, the callee answering either (`larger(fn() { p() }, made(1))`).
 fn made_args(call: &Value, vars: &Function, data: &Data) -> Vec<bool> {
     let made = |a: &Value| match a.unspan() {
         Value::Call(f, _) => matches!(data.def(*f).returned().base(), Type::Function(..)),
@@ -181,11 +192,14 @@ fn made_args(call: &Value, vars: &Function, data: &Data) -> Vec<bool> {
         _ => false,
     };
     match call.unspan() {
-        Value::Call(f, args) => args
-            .iter()
-            .enumerate()
-            .map(|(i, a)| made(a) && !super::displaced_closure::takes_closure(data, *f, i))
-            .collect(),
+        Value::Call(f, args) => {
+            let takes = |i: usize| super::displaced_closure::takes_closure(data, *f, i);
+            let beside = args.iter().enumerate().any(|(i, a)| made(a) && !takes(i));
+            args.iter()
+                .enumerate()
+                .map(|(i, a)| (made(a) || beside && is_literal(a)) && !takes(i))
+                .collect()
+        }
         Value::CallRef(_, args) => args.iter().map(made).collect(),
         _ => Vec::new(),
     }
@@ -322,7 +336,9 @@ pub(crate) fn hands_back(call: &Value, vars: &Function, data: &Data) -> bool {
                     .enumerate()
                     .any(|(i, a)| !super::displaced_closure::takes_closure(data, *f, i) && lends(a))
         }
-        Value::CallRef(_, args) => args.iter().any(lends),
+        Value::CallRef(_, args) => {
+            crate::keys::given_answer_refusal_off() && args.iter().any(lends)
+        }
         _ => false,
     }
 }

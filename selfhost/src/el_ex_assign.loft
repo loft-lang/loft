@@ -8,6 +8,7 @@
 // `el_ex_bind` (what a bind to a local lowers to beside the `Set`).
 use el_fitted_functions;
 use el_fn_sources;
+use el_given_closure;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -2099,9 +2100,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
     el_fn_sources::note_assign_closure(e, vars, op, fsv, rhs);
     if op == "=" {
-      r.code = el_fn_sources::name_arm_closures(e, vars, fsv, r.code);
-      el_fn_sources::name_displaced_closure(e, vars, fsv, r.code);
-      el_fn_sources::note_bind(e, vars, fsv, r.code);
+      r.code = el_given_closure::bind_closure(e, vars, fsv, r.code);
     }
   } else if op == "=" && vars.closure_made {
     el_fn_sources::note_closure(vars, fsv);

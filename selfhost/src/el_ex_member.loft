@@ -58,6 +58,7 @@ use el_auto_use;
 use el_ex_proof;
 use ir_pass_tree;
 use scope_displaced_closure;
+use scope_closure_copy;
 use scope_variants;
 use el_ex_substitute;
 use el_ex_slot;
@@ -3329,6 +3330,10 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
 // `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
 // one but at a parameter the callee owns?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
 pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
+  through = scope_fn::value_call(call);
+  if through >= 0 {
+    return !scope_closure_copy::given_answer_refusal_off() && through < len(vars.vars) && scope_displaced_closure::answers_a_function(el_vars::tp(vars, through));
+  }
   match el_ir::unspan(call) {
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);

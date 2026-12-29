@@ -1499,7 +1499,8 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                     }
                 }
                 Value::CallRef(_, args)
-                    if !crate::keys::hand_back_name_off()
+                    if crate::keys::given_answer_refusal_off()
+                        && !crate::keys::hand_back_name_off()
                         && args.iter().any(|a| lends_closure(a, keep, data)) =>
                 {
                     *shared = true;
@@ -1518,6 +1519,8 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                             Value::Var(x) if keep.holders.contains(x) => *shared = true,
                             Value::Block(b) if b.name == "fn_ref_with_closure" => {}
                             Value::Null | Value::Int(_) => {}
+                            // An arm that is a call handed a closure hands that one back.
+                            Value::Call(..) if lends_closure(t, keep, data) => *shared = true,
                             _ => {
                                 foreign.insert(*h);
                             }
@@ -3074,7 +3077,10 @@ pub(super) fn only_calls_argument(data: &Data, callee: u32, arg: usize) -> bool 
     let Type::Function(_, answer, ..) = p.typedef.base() else {
         return false;
     };
-    if type_may_carry_fnref(answer, data, &mut HashSet::default()) {
+    // A function value answers no closure it was handed or holds (`Parser::check_given_answers`).
+    let its_own =
+        matches!(answer.base(), Type::Function(..)) && !crate::keys::given_answer_refusal_off();
+    if !its_own && type_may_carry_fnref(answer, data, &mut HashSet::default()) {
         return false;
     }
     let walk = confinement_walk(data, def.variables());
@@ -3144,7 +3150,9 @@ fn lends_closure(a: &Value, keep: &ClosureKeep, data: &Data) -> bool {
             matches!(data.def(*d).returned().base(), Type::Function(..))
                 && args.iter().any(|a| lends_closure(a, keep, data))
         }
-        Value::CallRef(_, args) if wide => args.iter().any(|a| lends_closure(a, keep, data)),
+        Value::CallRef(_, args) if wide && crate::keys::given_answer_refusal_off() => {
+            args.iter().any(|a| lends_closure(a, keep, data))
+        }
         _ => false,
     }
 }

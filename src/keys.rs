@@ -4015,6 +4015,13 @@ pub fn held_answer_in_place() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HELD_ANSWER_IN_PLACE"))
 }
 
+/// `LOFT_NO_GIVEN_ANSWER_REFUSAL=1` accepts a function that answers a given closure at one exit and
+/// its own at another, and one that hands a given closure back as a function value; a call through a
+/// function value is then not read as answering a closure of the caller's own (`@FR-L-CapOwn`).
+pub fn given_answer_refusal_off() -> bool {
+    crate::env_once!(env_set("LOFT_NO_GIVEN_ANSWER_REFUSAL"))
+}
+
 /// `LOFT_NO_MOVED_ARM_STORE=1` — a local that takes a `??` leaves the literal in the arm beside it to
 /// that literal's own buffer, and still borrows from the temps it took (`@FR-H-Move`).
 pub fn moved_arm_store_off() -> bool {
