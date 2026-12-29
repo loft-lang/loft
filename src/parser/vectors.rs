@@ -7164,12 +7164,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// the mint is idempotent and a keyed local filled inside a loop keeps its records.
     ///
     /// An ARGUMENT is excluded: its store is the caller's, and the caller gives a null one
-    /// its slot before the call (`null_local_slot`, @C118).
+    /// its slot before the call (`null_local_slot`, @C118).  So is a `&` link, which owns no store
+    /// (`@FR-B-Ref-Repoint`): the write goes to the place it names.
     pub(crate) fn keyed_local_materialise(&mut self, vec: u16) -> Option<Value> {
         if self.first_pass
             || !self.keyed_local(vec)
             || !self.vars.tp(vec).peel_optional().1
             || self.vars.is_argument(vec)
+            || self.vars.is_amp_container_link(vec)
         {
             return None;
         }

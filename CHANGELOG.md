@@ -1120,7 +1120,10 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 `l = &town.shops[0].items`, or any other path longer than one field, did not: `by_id` missed what `l` added
 and kept what `l` removed.  The same went for a link that a closure captured, for an element written past a
 `!`, and for a link bound to one list and then to another, where the write went by the last bind in the text
-(loft#3428, loft#3453).
+(loft#3428, loft#3453).  `b = &shop.by_id; b = []` left the released records in `items` (loft#3468).
+
+**A write through a link to an absent hash fills it.**  With `h: hash<E[k]>?` absent in `p`, `l = &p.h; l += [e]`
+and `l[4] = e` made a hash that only `l` saw, and `p.h` stayed absent (loft#3472).
 
 **A write to a list inside an enum value keeps its index in step.**  With `Open { es: vector<E>, by_k: hash<E[k]> }`,
 `v.es[0] = e`, `v.es.remove(0)`, `v.es.insert(0, e)` and `v.es = [e]` changed the list and not the

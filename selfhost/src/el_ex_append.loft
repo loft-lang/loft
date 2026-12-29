@@ -1853,7 +1853,8 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
     x = ex(staged!, x.tp);
   }
   kset = el::cl(e, "OpSetKeyed", [ir::NdVar { n: coll_v }, x.code] + args[1..]);
-  if !e.first_pass && (el_vars::tp(vars, coll_v) is TyOptional) {
+  // (A link owns no store: the write goes to the place it names.)
+  if !e.first_pass && (el_vars::tp(vars, coll_v) is TyOptional) && !vars.amp_keyed.contains(coll_v) {
     kguard = el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: coll_v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: coll_v }, args[1]!]), ir::NdNull);
     return ex(ir::NdInsert { items: [kguard, kset] }, ir::TyVoid);
   }
