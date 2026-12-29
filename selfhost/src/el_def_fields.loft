@@ -220,12 +220,21 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           sn = el::def(e, d).name;
           own_body = len(e.type_vars) == 0 || !el_types::names_type_var(e, t!);
           below = if e.first_pass { calls_undeclared(e, fi!, []) } else { el::made_nr(e, "n___dflt_{sn}_{fname}") >= 0 || el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0 };
-          if reads_dollar(e, fi!) && (below || dollar_hoists(e, fi!, t!)) && own_body {
+          // (Below a lambda `$` is written as the parameter by the first pass, see `dollar_as_self`.)
+          of_record = reads_dollar(e, fi!) || (!e.first_pass && el::made_nr(e, "t_{len(sn)}{sn}___dflt_{sn}_{fname}") >= 0);
+          if of_record && len(e.type_vars) > 0 && (below || dollar_hoists(e, fi!, t!)) {
+            // One function serves every instance, and each lays its fields out for itself.
+            if !e.first_pass {
+              el::diag_error(e, leftmost_token(e, fi!), "in a generic struct the default of `{fname}` cannot build a value from `$` — give `{fname}` where the struct is made");
+            }
+            dv = ir::NdNull;
+          } else if of_record && (below || dollar_hoists(e, fi!, t!)) && own_body {
+            dollar_as_self(e, fi!, false);
             prev_dr = e.dollar_record;
             e.dollar_record = d;
             dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [el_definitions::Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
             e.dollar_record = prev_dr;
-          } else if (below || hoists_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!)) && !reads_dollar(e, fi!) && own_body {
+          } else if (below || hoists_default(e, fi!, t!) || builds_nullable_record(e, fi!, t!)) && !of_record && own_body {
             dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!);
           } else {
             dv = field_default_value(e, fi!, t!);
@@ -678,7 +687,12 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   }
   // (A tuple default that builds a value — a member with a text hole, a branch, a match, a call
   // answering the tuple — is hoisted; a tuple of plain values is replayed in place.)
-  if el_types::base(t) is TyTuple && (builds_tuple_member(e, init) || e.p.nodes[init] is SCall || e.p.nodes[init] is SIf || e.p.nodes[init] is SMatch) {
+  if el_types::base(t) is TyTuple && (builds_value(e, init) || e.p.nodes[init] is SCall) {
+    return true;
+  }
+  // (A number, a truth value or a plain variant read off a value that is built on the way:
+  // `P { n: 3 }.n`, `sum([1, 2])`, `{ q = 4; q }`.  What is built has no place in the field.)
+  if (el_convert::plain_scalar(el_types::base(t)) || el_convert::plain_enum(el_types::base(t))) && (builds_value(e, init) || passes_variant(e, init)) {
     return true;
   }
   // (A `??` holds its subject in a temporary, which no construction site can replay: Rust
@@ -836,18 +850,41 @@ fn dollar_hoists(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   el_types::base(t) is TyText && !(e.p.nodes[init] is SMember || e.p.nodes[init] is SName || e.p.nodes[init] is SDollar)
 }
 
-// A tuple literal one of whose members builds a value (`("v{k}", k)`).
-fn builds_tuple_member(e: el::El, n: integer) -> boolean {
+// Does the syntax under `n` hand a bare variant to a call (`area(Dot)`)?  One of an enum with
+// fields is a record that is built for the call.
+fn passes_variant(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
-    STupleLit { at: _ } => {
-      for c in el_length::children(e, n) {
-        if builds_value(e, c) {
+    SCall { args } => {
+      for a in args {
+        vn = match e.p.nodes[a] { SName { name } => name, _ => "" };
+        // (A constant, or a variant of an enum without fields, is a number and stays in place.)
+        if (vn[0] ?? ' ').is_uppercase() && len([for d in e.b.data.definitions if d.name == vn && (d.def_type == el::DT_CONSTANT || (d.def_type == el::DT_ENUM_VALUE && d.parent >= 0 && el_types::struct_enum_def(el::def(e, d.parent).returned[0] ?? ir::TyVoid) < 0)) { 1 }]) == 0 {
           return true;
         }
       }
-      false
     },
-    _ => false
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if passes_variant(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Write each `$` below a lambda under `n` as `self`, the parameter it names in the default's own
+// function: the lambda captures it as it does any other (`@FR-F-Default-Field`).
+fn dollar_as_self(e: el::El, n: integer, inside: boolean) {
+  if inside {
+    if e.p.nodes[n] is SDollar { at } {
+      e.p.nodes[n] = SName { at: at, name: "self", member: "", via: "", made: false };
+      return;
+    }
+  }
+  below = inside || e.p.nodes[n] is SLambda;
+  for c in el_length::children(e, n) {
+    dollar_as_self(e, c, below);
   }
 }
 
@@ -961,10 +998,14 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
   at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
   // synthetic statement stands at token 0, which gives none.)
-  e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
-  stmt = len(e.p.nodes) - 1;
-  e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
-  body = len(e.p.nodes) - 1;
+  // (A block is the body as it stands.)
+  body = init;
+  if !(e.p.nodes[init] is SBlock) {
+    e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
+    stmt = len(e.p.nodes) - 1;
+    e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
+    body = len(e.p.nodes) - 1;
+  }
   ctx = e.context;
   tvs = e.type_vars;
   e.type_vars = [];
