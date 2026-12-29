@@ -1744,7 +1744,7 @@ fn copy_at(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::
       if contains(wanted, k) {
         match scope_fn::unspan(inner) {
           NdCall { def_nr, args } => {
-            out = scope_closure_copy::copied_call(b, from, f, body, def_nr, args);
+            out = scope_closure_copy::copied_call(b, from, caller, f, body, def_nr, args);
             if moved_closures(b, ops, from, caller, f, out, [], []) >= 0 {
               m = ir::NdSet { var: var, inner: out };
             }
