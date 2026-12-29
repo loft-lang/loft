@@ -7279,8 +7279,9 @@ impl FnWriter<'_> {
     /// copy (`OpFreeRefUnlessEntry`); this emits the same: `prior = name;` before, and the
     /// returned statement after the copy frees `prior` where the copy moved to another store.
     /// A variable that does not own its displaced store had its slot reset by
-    /// [`Self::fresh_unless_owned`], and the caller's entry buffer is never released here, so
-    /// both answer the empty statement.  `LOFT_C_ALIASED_PRIOR_KEEP=1` emits nothing.
+    /// [`Self::fresh_unless_owned`], and answers the empty statement.  A promoted return buffer's
+    /// prior store may be the one its caller handed in, which the entry witness names and the
+    /// release leaves alone (`@FR-O-Buffer`).  `LOFT_C_ALIASED_PRIOR_KEEP=1` emits nothing.
     fn release_aliased_prior(
         &mut self,
         var: u16,
@@ -7298,17 +7299,23 @@ impl FnWriter<'_> {
         self.prior_released = true;
         let prior = self.temp(CType::Ref);
         self.line(ind, &format!("{prior} = {name};"));
+        let entry = self.vars.entry_witness(var).map_or_else(String::new, |w| {
+            format!(" && {prior}.store_nr != {}.store_nr", self.var(w))
+        });
         format!(
-            " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr) loft_free_ref(cx, {prior});"
+            " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr{entry}) loft_free_ref(cx, {prior});"
         )
     }
 
-    /// Does a rebind of `var` to `x` displace a store `var` owns, and may `x` lie in it?
+    /// Does a rebind of `var` to `x` displace a store `var` owns, and may `x` lie in it?  The temp
+    /// an arm of a branch is copied into is viewed by the binding of that branch, and where that
+    /// binding is assigned elsewhere too no dep says so (`Scopes::lift_join_arm_tails`): the arm of
+    /// the next pass may read the temp's own store (`cur = match cur { C { args: a } => a[0]!, … }`).
     fn displaces_what_it_reads(&self, var: u16, x: &Value) -> bool {
         self.vars.owner_witness(var).is_none()
-            && self.vars.entry_witness(var).is_none()
             && self.vars.owns_displaced_store(var, x, self.cx.data)
-            && self.reads_a_view_of(x, var)
+            && (self.vars.label(var).starts_with("__lift_") && matches!(x.unspan(), Value::Var(_))
+                || self.reads_a_view_of(x, var))
     }
 
     /// Does `x` read a variable whose dep chain reaches `var` (or `var` itself)?  The fallback

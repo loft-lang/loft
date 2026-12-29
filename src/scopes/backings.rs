@@ -575,6 +575,18 @@ fn handed_back_arg<'v>(rhs: &'v Value, data: &Data) -> Option<&'v Value> {
     })
 }
 
+/// Is `value` a join, or a spliced list that ends in one?
+fn ends_in_join(value: &Value) -> bool {
+    match value.unspan() {
+        Value::If(..) => true,
+        Value::Insert(ops) => {
+            !crate::env_once!(std::env::var_os("LOFT_NO_HELD_ARM_BACKING").is_some())
+                && ops.last().is_some_and(ends_in_join)
+        }
+        _ => false,
+    }
+}
+
 /// The work-refs whose records a value's CONSTRUCTIONS hand to its target: every arm's when
 /// `rhs` is a branch join, and [`construction_work_ref`]'s single answer otherwise.
 ///
@@ -584,6 +596,10 @@ fn handed_back_arg<'v>(rhs: &'v Value, data: &Data) -> Option<&'v Value> {
 /// be handed off, and disarmed after the join, whichever arm ran (`@FR-O-Complete`).  An arm
 /// whose tail is not a construction — a call adopted through its own buffer, a lifted local —
 /// contributes nothing: its release is decided where that spelling is.
+///
+/// An arm that copies the answer of a call which may hand back its argument holds that answer
+/// first (`Parser::lift_borrowing_call_value`), so its copy stands behind a statement of a spliced
+/// list.  `LOFT_NO_HELD_ARM_BACKING=1` leaves the buffer of such a copy out.
 pub(super) fn construction_work_refs(rhs: &Value, function: &Function, data: &Data) -> Vec<u16> {
     match rhs.unspan() {
         Value::If(_, t, e) => {
@@ -597,13 +613,14 @@ pub(super) fn construction_work_refs(rhs: &Value, function: &Function, data: &Da
         }
         // A value block whose TAIL is a join — an arm wrapper, or a `match` lowered behind its
         // subject binding — is the same join one wrapper down.
-        Value::Block(bl)
-            if matches!(bl.operators.last().map(Value::unspan), Some(Value::If(..))) =>
-        {
+        Value::Block(bl) if bl.operators.last().is_some_and(ends_in_join) => {
             bl.operators.last().map_or_else(Vec::new, |tail| {
                 construction_work_refs(tail, function, data)
             })
         }
+        Value::Insert(ops) if ends_in_join(rhs) => ops.last().map_or_else(Vec::new, |tail| {
+            construction_work_refs(tail, function, data)
+        }),
         _ => delivered_work_ref(rhs, function, data)
             .into_iter()
             .collect(),
