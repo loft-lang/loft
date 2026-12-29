@@ -6208,7 +6208,10 @@ int64_t loft_crt_takes_files(const char *path, int64_t plen) {
     CloseHandle(h);
 #else
     snprintf(pb, sizeof pb, "%.*s/.try-%ld", (int) plen, path, (long) getpid());
-    int fd = open(pb, O_WRONLY | O_CREAT, 0600);
+    /* A file of this name is one a stopped run left, or a link another user put there: it goes, and the new
+     * one is made here or not at all. */
+    unlink(pb);
+    int fd = open(pb, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) return 0;
     close(fd);
     unlink(pb);

@@ -75,10 +75,24 @@ pub(crate) fn build_dirs(abs_file: &str) -> [std::path::PathBuf; 3] {
 /// Is `dir` there, or can it be made, and may this user put a file in it?
 pub(crate) fn takes_files(dir: &std::path::Path) -> bool {
     let probe = dir.join(format!(".try-{}", crate::file_access::scratch_tag()));
-    let taken = crate::file_access::create_dir_all(dir).is_ok()
-        && crate::file_access::write(&probe, b"").is_ok();
+    let made = crate::file_access::create_dir_all(dir).is_ok();
+    // A file of this name is one a stopped run left, or a link another user put there: it goes,
+    // and the new one is made here or not at all.
+    let _ = crate::file_access::remove_file(&probe);
+    let taken = made && crate::file_access::create_new(&probe).is_ok();
     let _ = crate::file_access::remove_file(&probe);
     taken
+}
+
+/// `at`, which lies in the `nth` of a program's [`build_dirs`], is in use: one of the user's cache
+/// is held to its limits, `.loft` beside the program is the project's own.
+pub(crate) fn note_use(at: &std::path::Path, nth: usize) {
+    let own = at
+        .ancestors()
+        .find(|d| d.parent().is_some_and(|p| p.ends_with("programs")));
+    if let (true, Some(own)) = (nth > 0, own) {
+        loft::cache_gc::bound_program_dirs(own);
+    }
 }
 
 /// Where the program `abs_file` keeps its compiled binaries and unit objects.
@@ -88,8 +102,9 @@ pub(crate) fn binary_cache_dir(abs_file: &str) -> std::path::PathBuf {
         // The build keeps its binaries there; a directory here would stay empty.
         return caches[0].clone();
     }
-    let usable = caches.iter().find(|d| takes_files(d));
-    usable.unwrap_or(&caches[0]).clone()
+    let usable = caches.iter().position(|d| takes_files(d)).unwrap_or(0);
+    note_use(&caches[usable], usable);
+    caches[usable].clone()
 }
 
 /// Return the default output path for a compiled artifact beside `script_path`.
