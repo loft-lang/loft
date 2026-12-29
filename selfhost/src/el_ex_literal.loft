@@ -305,7 +305,7 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
 fn literal_variant(e: el::El, n: integer) -> integer {
   el_ex_place::unqualify_literal(e, n);
   match e.p.nodes[n] {
-    SStructLit { name, member, via, base } => if base != null || ends_with(via, ".") { -1 } else if member == "" { el::def_nr(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { -1 },
+    SStructLit { name, member, via, base } => if base != null || ends_with(via, ".") { -1 } else if member == "" { el::def_nr(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { el::qualified_def(e, name, member) },
     _ => -1
   }
 }

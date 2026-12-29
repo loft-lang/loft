@@ -286,7 +286,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       vfs: vector<integer> = [];
       vd = -1;
       match e.p.nodes[it] {
-        SStructLit { name: vn, fields: vf } => { vfs = vf; vd = if el::variant_of(e, sen, vn) >= 0 { el::variant_of(e, sen, vn) } else { el::def_nr(e, vn) }; },
+        SStructLit { name: vn, member: vm, fields: vf } => { vfs = vf; vd = if vm == "" && el::variant_of(e, sen, vn) >= 0 { el::variant_of(e, sen, vn) } else { el::qualified_def(e, vn, vm) }; },
         _ => {}
       }
       // (`record_fields_placeable`: a variant holding a collection is built apart and copied

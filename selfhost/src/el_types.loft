@@ -572,7 +572,7 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     TyCharacter => "character",
     // (A type variable's placeholder is registered as `__typevar_<name>`: its vector definitions
     // are the ones the library — or the first template over it — made under that name.)
-    TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" },
+    TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else if el::def(e, n).def_type == el::DT_ENUM_VALUE && len(el::def(e, n).attributes) > 0 { el::def(e, n).name } else { "" },
     // (A tagged `__nullable<S>` — a `vector<S?>` element — is named as the enum it is.)
     TyEnum { n } => el::def(e, n).name,
     // A nullable struct enum is named as its enum with the `?` (`Type::name`): its elements are
@@ -1747,7 +1747,7 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     if m == "" {
       // (A type variable's placeholder is spelled as its row is registered, `__typevar_<name>`,
       // as `elem_name` spells a bare one: `vector<(__typevar_T#4, __typevar_U#1)>`.)
-      m = match t { TyReference { n } => if n >= 0 && el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
+      m = match t { TyReference { n } => if n >= 0 && (el::def(e, n).def_type == el::DT_STRUCT || (el::def(e, n).def_type == el::DT_ENUM_VALUE && len(el::def(e, n).attributes) > 0)) && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
     }
     // A narrow integer member is spelled by its range (`integer(0, 255)`), a sized integer (`i32`) as `integer`.
     if m == "" {

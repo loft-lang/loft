@@ -252,6 +252,8 @@ pub struct Vars {
   pub assign_counted: boolean = false,
   pub assign_taken: boolean = false,
   pub in_par_body: boolean = false,
+  pub inferring_short_lambda: boolean = false,
+  pub invalid_short_return_tp: vector<ir::TypeT> = [],
   // The local whose use the target's route counted: the one the mention is taken back from.
   pub assign_counted_var: integer = -1,
   // The token after the assignment being lowered; -1 outside one.
