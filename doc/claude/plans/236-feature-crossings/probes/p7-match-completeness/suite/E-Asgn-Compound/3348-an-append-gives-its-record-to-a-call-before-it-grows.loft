@@ -1,0 +1,92 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3348: THE ITEMS OF AN APPEND ARE READ BEFORE THE LIST GROWS (`@FR-E-Asgn-Compound`), also where an
+// item builds a record from a call that is given the record holding the list.  The callee reads the
+// list itself, `const` or not, so every item sees the length and the last element the list had.
+// The element is a plain record, a record that holds its own kind, a variant, a nullable record, a
+// tuple and an inner list; the list stands in a local, a parameter, a `&` parameter, a nested
+// record, an element, a capture, and is grown again in a loop.
+//
+// @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0
+// CHANNEL: the asserted values; the control's second item also counts the first.
+// ARMED: LOFT_LEAK_CHECK=1.
+
+struct R { n: integer }
+struct L { rs: vector<R> }
+struct M { l: L }
+struct Tree { v: integer, items: vector<Tree?> }
+enum E { Dot, Ci { r: integer } }
+struct Q { es: vector<E>, vs: vector<vector<integer>>, ps: vector<(integer, text)>, os: vector<R?> }
+
+fn held(l: const L) -> integer { len(l.rs) }
+fn held_plain(l: L) -> integer { len(l.rs) }
+fn held_deep(m: const M) -> integer { len(m.l.rs) }
+fn held_tree(t: const Tree) -> integer { len(t.items) }
+fn held_all(q: const Q) -> integer { len(q.es) + len(q.vs) * 10 + len(q.ps) * 100 + len(q.os) * 1000 }
+fn last(l: const L) -> integer { l.rs[-1].n? }
+fn made(l: const L) -> R { R { n: held(l) } }
+fn one() -> L { L { rs: [R { n: 1 }] } }
+fn some() -> Q { Q { es: [Dot], vs: [[9]], ps: [(1, "x")], os: [R { n: 5 }] } }
+
+fn into(t: &L) { t.rs += [R { n: held(t) }, R { n: held(t) }]; }
+fn into_plain(t: L) { t.rs += [R { n: held(t) }, R { n: held(t) }]; }
+
+#test
+fn test_a_record_item() {
+  a = one();
+  a.rs += [R { n: held(a) }, R { n: held(a) }];
+  assert("{a}" == "{{rs:[{{n:1}},{{n:1}},{{n:1}}]}}", "const: {a}");
+  b = one();
+  b.rs += [R { n: held_plain(b) }, R { n: last(b) + 1 }, R { n: b.rs[-1].n? + 5 }];
+  assert("{b}" == "{{rs:[{{n:1}},{{n:1}},{{n:2}},{{n:6}}]}}", "plain, last and in place: {b}");
+  c = one();
+  c.rs += [made(c), R { n: held(c) }, made(c)];
+  assert("{c}" == "{{rs:[{{n:1}},{{n:1}},{{n:1}},{{n:1}}]}}", "a call beside a record: {c}");
+  d = L { rs: [] };
+  d.rs += [if held(d) > 0 { R { n: 7 } } else { R { n: 8 } }, R { n: held(d) }];
+  assert("{d}" == "{{rs:[{{n:8}},{{n:0}}]}}", "a branch, into an empty list: {d}");
+}
+
+#test
+fn test_wherever_the_list_stands() {
+  a = one();
+  into(a);
+  into_plain(a);
+  assert("{a}" == "{{rs:[{{n:1}},{{n:1}},{{n:1}},{{n:3}},{{n:3}}]}}", "parameters: {a}");
+  m = M { l: one() };
+  m.l.rs += [R { n: held_deep(m) }, R { n: held(m.l) }];
+  assert("{m.l}" == "{{rs:[{{n:1}},{{n:1}},{{n:1}}]}}", "nested: {m}");
+  ls = [one(), one()];
+  ls[1].rs += [R { n: held(ls[1]?) }, R { n: held(ls[1]?) }];
+  assert(ls[0].rs.len() == 1 and ls[1].rs[2].n? == 1, "an element: {ls}");
+  k = one();
+  add = fn() { k.rs += [R { n: held(k) }, R { n: held(k) }]; };
+  add();
+  assert(k.rs.len() == 3 and k.rs[2].n? == 1, "a capture: {k}");
+  t = one();
+  for i in 0..2 { t.rs += [R { n: held(t) + i }, R { n: held(t) }]; }
+  assert("{t}" == "{{rs:[{{n:1}},{{n:1}},{{n:1}},{{n:4}},{{n:3}}]}}", "a loop: {t}");
+}
+
+#test
+fn test_every_kind_of_element() {
+  t = Tree { v: 0, items: [Tree { v: 1, items: [] }] };
+  t.items += [Tree { v: held_tree(t), items: [] }, Tree { v: held_tree(t), items: [] }];
+  assert(t.items.len() == 3 and t.items[1].v? == 1 and t.items[2].v? == 1, "its own kind: {t}");
+  q = some();
+  q.es += [Ci { r: held_all(q) }, Dot, Ci { r: held_all(q) }];
+  assert(q.es.len() == 4 and "{q.es[1]} {q.es[3]}" == "Ci {{r:1111}} Ci {{r:1111}}", "a variant: {q.es}");
+  q.vs += [[held_all(q)], [held_all(q)]];
+  assert("{q.vs}" == "[[9],[1114],[1114]]", "an inner list: {q.vs}");
+  q.ps += [(held_all(q), "b"), (held_all(q), "c")];
+  assert(q.ps[1].0 == 1134 and q.ps[2].0 == 1134 and q.ps.len() == 3, "a tuple: {q.ps[1].0} {q.ps[2].0}");
+  q.os += [R { n: held_all(q) }, null, R { n: held_all(q) }];
+  assert("{q.os}" == "[{{n:5}},{{n:1334}},null,{{n:1334}}]", "a nullable record: {q.os}");
+}
+
+fn main() {
+  test_a_record_item();
+  test_wherever_the_list_stands();
+  test_every_kind_of_element();
+}

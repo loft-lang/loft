@@ -5138,6 +5138,7 @@ impl Parser {
                     let unresolved_before = self.unresolved_names;
                     let unresolved_types_before = self.unresolved_types;
                     let unplaced_fields_before = self.unplaced_fields;
+                    let open_calls_before = self.open_calls;
                     let fitted_names_before = self.fitted_names;
                     // Parsed as a VALUE (`Null`), not into the slot `Var(arguments.len())`: no variable
                     // occupies that number while the default is parsed, so a literal building
@@ -5272,6 +5273,8 @@ impl Parser {
                     // the read is in a body, which pass 2 reads with the layout.
                     let reads_a_field =
                         self.first_pass && self.unplaced_fields != unplaced_fields_before;
+                    let calls_a_generic =
+                        self.first_pass && self.open_calls != open_calls_before;
                     let names_a_fitted_function =
                         self.first_pass && self.fitted_names != fitted_names_before;
                     let hoisted_in_pass_1 =
@@ -5303,6 +5306,7 @@ impl Parser {
                         named_a_forward_reference
                             || typed_against_a_forward_declaration
                             || reads_a_field
+                            || calls_a_generic
                             || names_a_fitted_function
                             || checked_narrow_in_pass_2
                             || unit_record_in_pass_2
@@ -9735,6 +9739,7 @@ impl Parser {
         // function of its own (`default_value_fn`).
         let value_start = self.lexer.link();
         let unresolved_before = (self.unresolved_names, self.unresolved_types);
+        let open_calls_before = self.open_calls;
         let loops_before = self.vars.loops_opened();
         let said = self.lexer.diagnostics().mark();
         let null_literal = self.lexer.peek_token("null");
@@ -9777,6 +9782,7 @@ impl Parser {
         let tp = self.expression(value);
         // A call pass 1 cannot instantiate (`= sum([1, 2])`) builds nothing it could be read off.
         let built_nothing = self.first_pass && matches!(value, Value::Null) && !null_literal;
+        let calls_open = self.open_calls != open_calls_before;
         // A loop holds its counters in variables, and pass 1 lowers a comprehension to nothing
         // `default_replayable_in_place` could read them off.
         let loops = self.vars.loops_opened() != loops_before;
@@ -9877,13 +9883,14 @@ impl Parser {
         // minted, which left the struct unread from the call on (`@FR-F-Order`).
         let builds = loops
             || built_nothing
+            || calls_open
             || self.lexer.diagnostics().mark() != said
             || !default_replayable_in_place(value, site)
             || self.calls_an_unread_text_body(value);
         // One function would serve every instance of a generic struct, and each lays its fields
         // out for itself: what reads the record is read where the instance is made, or refused.
         if self.init_reads_record && self.data.def_type(d_nr) == DefType::TypeTemplate {
-            if self.first_pass && calls_below {
+            if self.first_pass && (calls_below || calls_open) {
                 *value = Value::Null;
             }
             // An instance made above the struct has read what the first pass left: nothing, where

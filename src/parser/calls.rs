@@ -314,6 +314,7 @@ impl Parser {
                     self.predict_template_return(g_nr, name, types)
                 };
                 if !predicted.is_unknown() {
+                    self.open_calls = self.open_calls.saturating_add(1);
                     return self.wrap_predicted_place_call(code, g_nr, list, types, predicted);
                 }
             } else {
@@ -322,6 +323,9 @@ impl Parser {
                 } else {
                     self.instantiate_template(method_template, name, types)
                 };
+                if d_nr != u32::MAX {
+                    self.open_calls = self.open_calls.saturating_add(1);
+                }
                 // loft#1538 — a template refused at its declaration cannot instantiate, and
                 // the declaration already says why; "Unknown function" here would point the
                 // author at the call instead.  Answer the declared return, so the rest of the

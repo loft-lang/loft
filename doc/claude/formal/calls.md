@@ -804,7 +804,15 @@ the process: status, output, files, hooks, every depth;
 
 ## Deviations
 
-**OPEN: 0.**  The closed record is in [calls-history.md](calls-history.md).
+**OPEN: 1.**  The closed record is in [calls-history.md](calls-history.md).
+
+**D-call-38 OPEN — a generic struct's default that builds a value from `$` (`F-Default-Field`,
+loft#3398).**  `struct G<T> { v: T, n: integer = 4, s: text = "{$.n}" }` is well-formed by the rule
+and is refused: such a default is a function that takes the record, one function would serve every
+instance, and each instance lays its fields out for itself.  So is a default over `$` that calls a
+function declared below the struct, which an instance made above it would miss (`F-Order`).  A
+default over `$` that builds nothing (`$.n + 1`) and one that builds without `$` are right.  Guard:
+`F-Default-Field/a-generic-structs-default-that-builds-from-the-record-is-refused.loft`.
 
 > ⚠ **Both entries stood for three days over a fix that was already merged**, because an entry is
 > flipped by hand and nothing asked.  `rule_tags.py registers --issues` is what asks now: it reads

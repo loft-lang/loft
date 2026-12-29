@@ -1049,6 +1049,18 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 ### Bug fixes
 
+**A default may calculate its value in any way an argument may.**  A field's default that read a number off a
+record or a list it built, `c: integer = P { n: 3 }.n` or `= sum([1, 2])`, crashed (loft#3350).  A parameter's
+default that looped, `= len([for x in 0..3 { x }])`, answered 0 (loft#3351).  A default written as a block,
+`= { q = 4; q }`, did not know the names the block declares (loft#3352).  Each answers now what the same text
+answers elsewhere, and a function value in it may read the record: `= { f = fn(x: integer) -> integer { x + $.k }; f(4) }`.
+In a **generic** struct a default that builds a value from `$`, such as `text = "{$.n}"`, answered garbage.  It
+is refused with a message for now: give the field where the struct is made (loft#3398).
+
+**An append reads its items before the list grows.**  In `t.rs += [R { n: held(t) }, R { n: held(t) }]`, where
+`held` counts `t.rs`, the second item also counted the first one when `held` takes its parameter as `const`
+(loft#3348).
+
 **A variant without fields keeps its room in a list.**  `[Ci { r: 1 }, Do {}]` stored `Do {}` as one byte
 where an element is a whole record, so it read back as nothing; `Do` without braces was right (loft#3377).
 

@@ -1640,6 +1640,8 @@ impl Parser {
                         self.add_defaults(d, &mut inner, &mut inner_types);
                         if let Some(buf) = inner_types.get(args.len())
                             && !buf.is_unknown()
+                            // (A text's buffer is a `&text`; what the call answers is a text.)
+                            && !matches!(buf, Type::RefVar(_))
                         {
                             all_types[a_nr] = buf.clone();
                         }

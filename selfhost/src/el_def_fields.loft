@@ -895,8 +895,31 @@ fn dollar_as_self(e: el::El, n: integer, inside: boolean) {
   }
 }
 
+// Is node `n` a call the first pass types and leaves empty (`Parser::open_calls`): of a generic
+// function, or of `map`, `any` and the other loops written as a call?
+fn is_open_call(e: el::El, n: integer) -> boolean {
+  cn = match e.p.nodes[n] {
+    SCall { f } => if f == null { "" } else { match e.p.nodes[f!] { SName { name } => name, _ => "" } },
+    SMember { name, call } => if call { name } else { "" },
+    _ => ""
+  };
+  if cn == "" {
+    return false;
+  }
+  if cn == "map" || cn == "filter" || cn == "reduce" || cn == "any" || cn == "all" || cn == "count_if" {
+    return true;
+  }
+  written = "_{cn}";
+  for d in e.b.data.definitions {
+    if d.def_type == el::DT_GENERIC && d.name.contains(written) && el_dispatch::original_name(d.name) == cn {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn builds_value(e: el::El, n: integer) -> boolean {
-  if e.p.nodes[n] is SIf || e.p.nodes[n] is SMatch || e.p.nodes[n] is SVecLit || e.p.nodes[n] is SStructLit || e.p.nodes[n] is SComprehension || e.p.nodes[n] is SBlock {
+  if e.p.nodes[n] is SIf || e.p.nodes[n] is SMatch || e.p.nodes[n] is SVecLit || e.p.nodes[n] is SStructLit || e.p.nodes[n] is SComprehension || e.p.nodes[n] is SBlock || is_open_call(e, n) {
     return true;
   }
   // (A text with a hole builds one; a plain text literal is a constant.)

@@ -1838,6 +1838,12 @@ pub struct Parser {
     /// replayed from pass 1's tree, so one reading a field is lowered into a function of its
     /// own, whose body pass 2 reads (`@FR-F-Default`).  A COUNTER, as its siblings are.
     unplaced_fields: u32,
+    /// The calls pass 1 types and leaves empty: of a generic function, which has no instance before
+    /// pass 2, and of `map`, `any` and the other loops written as a call.  `sum(v) + 3` holds nothing
+    /// where the sum will stand.  A default replayed from that tree would add to null, so one with
+    /// such a call is lowered into a function (`@FR-F-Default`, `@FR-F-Default-Field`).  Counted on
+    /// both passes; a COUNTER, as its siblings are.
+    open_calls: u32,
     /// `@FR-F-Default-Fit` — functions pass 1 read under a type with fewer parameters.  Pass 2
     /// names another function there, which a default replayed from pass 1's tree would miss.
     fitted_names: u32,
@@ -2819,6 +2825,7 @@ impl Parser {
             unresolved_names: 0,
             unresolved_types: 0,
             unplaced_fields: 0,
+            open_calls: 0,
             fitted_names: 0,
             default_reads: None,
             data,

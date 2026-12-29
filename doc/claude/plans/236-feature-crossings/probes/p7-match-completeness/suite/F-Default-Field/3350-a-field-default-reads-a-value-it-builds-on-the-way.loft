@@ -1,0 +1,80 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3350: A FIELD'S DEFAULT MAY READ A NUMBER, A TEXT OR A VARIANT OFF A VALUE IT BUILDS ITSELF
+// (`@FR-F-Default-Field`): a record, a list, a variant with fields.  What is built has no place in the
+// field, so the default is a function of its own.  Two literals each run it, one of them an
+// element of a list, and a local of the caller and the fields beside it keep their values.
+//
+// @falsified-at: ba163d5d2 — interpret exit 101 -> 0, native-c exit 101 -> 0
+// CHANNEL: the exit code; the control stops on the first record default.
+// ARMED: LOFT_LEAK_CHECK=1.
+
+struct P { n: integer }
+enum Shape { Dot, Pin { w: integer } }
+enum Colour { Red, Green }
+
+fn of(p: P) -> integer { p.n * 10 }
+fn wide(s: Shape) -> integer { match s { Dot => 1, Pin { w } => w + 1 } }
+
+struct Built {
+  before: integer = 1,
+  read_off: integer = P { n: 3 }.n,
+  passed: integer = of(P { n: 4 }),
+  summed: integer = sum([1, 2]),
+  added: integer = sum([1, 2]) + 3,
+  none: boolean = !any([1, 2], |x| { x == 2 }),
+  float_sum: float = sum([1.0, 2.0]),
+  picked: integer = [4, 5, 6][1],
+  same: boolean = P { n: 1 } == P { n: 1 },
+  chosen: integer = if of(P { n: 1 }) > 2 { 7 } else { 8 },
+  empty_variant: integer = wide(Dot),
+  full_variant: integer = wide(Pin { w: 2 }),
+  hole: text = "{P { n: 3 }.n}!",
+  colour: Colour = if P { n: 3 }.n > 2 { Green } else { Red },
+  pair: (integer, text) = (P { n: 6 }.n, "p"),
+  after: integer = 9
+}
+
+struct OfTheRecord {
+  k: integer = 2,
+  scaled: integer = of(P { n: $.k }),
+  total: integer = sum([$.k, 3]),
+  counted: integer = [P { n: 1 }, P { n: $.k }].filter(|p| { p.n > 1 }).len(),
+  last: integer = 9
+}
+
+fn check(b: const Built) {
+  assert(b.before == 1 and b.after == 9, "the fields beside them: {b.before} {b.after}");
+  assert(b.read_off == 3 and b.passed == 40, "off a record: {b.read_off} {b.passed}");
+  assert(b.summed == 3 and b.float_sum == 3.0 and b.picked == 5, "off a list: {b.summed} {b.float_sum} {b.picked}");
+  assert(b.added == 6 and !b.none, "inside an operator: {b.added} {b.none}");
+  assert(b.same and b.chosen == 7, "a comparison and a branch: {b.same} {b.chosen}");
+  assert(b.empty_variant == 1 and b.full_variant == 3, "a variant: {b.empty_variant} {b.full_variant}");
+  assert(b.hole == "3!" and b.colour == Green, "a text and a plain variant: {b.hole} {b.colour}");
+  assert(b.pair.0 == 6 and b.pair.1 == "p", "a tuple: {b.pair.0} {b.pair.1}");
+}
+
+#test
+fn test_every_default_builds_its_value() {
+  kept = 11;
+  one = Built {};
+  many = [Built { after: 9 }, Built {}];
+  check(one);
+  for b in many { check(b); }
+  assert(kept == 11 and many.len() == 2, "the caller's own: {kept}");
+}
+
+#test
+fn test_a_default_builds_from_the_record() {
+  a = OfTheRecord {};
+  many = [OfTheRecord { k: 5 }, OfTheRecord { k: 0 }];
+  assert(a.scaled == 20 and a.total == 5 and a.counted == 1 and a.last == 9, "{a}");
+  assert(many[0].scaled == 50 and many[0].total == 8 and many[0].counted == 1, "{many[0]}");
+  assert(many[1].scaled == 0 and many[1].total == 3 and many[1].counted == 0, "{many[1]}");
+}
+
+fn main() {
+  test_every_default_builds_its_value();
+  test_a_default_builds_from_the_record();
+}

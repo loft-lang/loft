@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3352: A DEFAULT WRITTEN AS A BLOCK KNOWS THE NAMES THE BLOCK DECLARES, for a parameter
+// (`@FR-F-Default`) and for a field (`@FR-F-Default-Field`): a number, a loop's total, a text, a
+// list, a tuple, a variant, a block in a branch, and a function value the block makes and calls.  A
+// name of the block may be the name of a field, or of a local where the default is used.
+//
+// @falsified-at: ba163d5d2 — interpret exit 3 -> 0, native-c exit 3 -> 0
+// CHANNEL: the exit code; the control knows no name a block declares.
+// ARMED: LOFT_LEAK_CHECK=1.
+
+enum Shape { Dot, Pin { w: integer } }
+
+struct Fields {
+  y: integer = 1,
+  number: integer = { y = 4; y },
+  total: integer = { c = 0; for i in 0..4 { c += i; } c },
+  words: text = { t = "a"; t += "b"; t },
+  list: vector<integer> = { v = [1, 2]; v += [3]; v },
+  pair: (integer, text) = { q = 4; (q, "a") },
+  shape: Shape = { p = Pin { w: 3 }; p },
+  branch: integer = if true { q = 5; q } else { 1 },
+  called: integer = { f = fn(x: integer) -> integer { x + 2 }; f(4) },
+  last: integer = 7
+}
+
+struct OfTheRecord {
+  k: integer = 2,
+  number: integer = { u = $.k; u + 1 },
+  called: integer = { f = fn(x: integer) -> integer { x + $.k }; f(4) },
+  maybe: integer = { x: integer? = null; if $.k > 3 { x = $.k; } x ?? 9 },
+  last: integer = 7
+}
+
+fn number(c: integer = { q = 4; q }) -> integer { c }
+fn reads(k: integer, c: integer = { q = k; q * 2 }, after: integer = 7) -> integer { c * 10 + after }
+fn words(t: text = { a = "x"; a + "y" }) -> text { t }
+fn list(v: vector<integer> = { w = [1]; w += [2]; w }) -> integer { sum(v) }
+fn pair(k: integer, p: (integer, text) = { q = k; (q, "a") }) -> text { "{p.0}{p.1}" }
+
+#test
+fn test_the_fields_of_a_record() {
+  y = 11;
+  s = Fields {};
+  many = [Fields { y: 6 }, Fields {}];
+  for f in [s, many[0]?, many[1]?] {
+    assert(f.number == 4 and f.total == 6 and f.words == "ab" and f.last == 7, "{f.number} {f.total} {f.words} {f.last}");
+    assert("{f.list}" == "[1,2,3]" and f.pair.0 == 4 and f.pair.1 == "a", "{f.list} {f.pair.0}{f.pair.1}");
+    assert(f.shape is Pin and f.branch == 5 and f.called == 6, "{f.shape} {f.branch} {f.called}");
+  }
+  assert(y == 11 and s.y == 1 and many[0].y == 6, "{y} {s.y} {many[0].y}");
+}
+
+#test
+fn test_a_block_reads_the_record() {
+  a = OfTheRecord {};
+  many = [OfTheRecord { k: 5 }];
+  assert(a.number == 3 and a.called == 6 and a.maybe == 9 and a.last == 7, "{a}");
+  assert(many[0].number == 6 and many[0].called == 9 and many[0].maybe == 5, "{many[0]}");
+}
+
+#test
+fn test_the_parameters_of_a_function() {
+  q = 30;
+  assert(number() == 4 and number(5) == 5, "{number()}");
+  assert(reads(3) == 67 and reads(4, after: 1) == 81, "{reads(3)} {reads(4, after: 1)}");
+  assert(words() == "xy" and list() == 3 and pair(8) == "8a", "{words()} {list()} {pair(8)}");
+  assert(q == 30, "the caller's own: {q}");
+}
+
+fn main() {
+  test_the_fields_of_a_record();
+  test_a_block_reads_the_record();
+  test_the_parameters_of_a_function();
+}

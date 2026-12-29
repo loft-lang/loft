@@ -1,0 +1,40 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Default-Field — the default of a generic struct's field that reads the record and
+// builds a value has no layout to read it by: each instance lays its fields out for itself
+// (loft#3398 is for making it work).  It is refused where it stands, and so is a call of a function
+// declared below, which an instance made above the struct would miss.  `Fine` holds the
+// defaults that do work: a plain expression over the record, and a value built without it.  A
+// generic function over the record is refused as well, wherever the struct is used.
+//
+// @EXPECT_ERROR: in a generic struct the default of `hole` cannot build a value from `$`
+// @EXPECT_ERROR: in a generic struct the default of `list` cannot build a value from `$`
+// @EXPECT_ERROR: in a generic struct the default of `block` cannot build a value from `$`
+// @EXPECT_ERROR: in a generic struct the default of `summed` cannot build a value from `$`
+// @EXPECT_ERROR: the default of `later` reads `$` and calls a function declared below the generic struct
+//
+// @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0
+// CHANNEL: the @EXPECT_ERROR lines; the control reports the block alone and answers garbage for a hole.
+// ARMED: LOFT_LEAK_CHECK=1.
+
+fn doubled<T: Addable>(a: T) -> T { a + a }
+
+struct Fine<T> { v: T, n: integer = 4, more: integer = $.n + 1, total: integer = max_of([1, 2]) + 1, list: vector<integer> = { w = [1]; w += [2]; w } }
+struct Bad<T> {
+  v: T,
+  n: integer = 4,
+  hole: text = "{$.n}",
+  list: vector<integer> = [$.n, 1],
+  block: integer = { u = $.n; u + 1 },
+  summed: integer = 1 + doubled($.n),
+  later: integer = twice($.n)
+}
+
+fn twice(n: integer) -> integer { n * 2 }
+
+fn main() {
+  f = Fine { v: "k", n: 6 };
+  b = Bad { v: 1 };
+  println("{f.more} {f.total} {f.list} {b.hole} {b.list} {b.block} {b.summed} {b.later}");
+}
