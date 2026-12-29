@@ -2377,6 +2377,13 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
   true
 }
 
+// The type the qualifier of `Name.Variant` or `Name::Variant` names: one in scope, else on the
+// body sweep one this file's importer declares (`@FR-F-Surface`).
+pub fn qualifier_def(el: El, name: text) -> integer {
+  d = def_nr(el, name);
+  if d < 0 && el.header_sweep == 2 { bind_importer_type(el, name, el.source) } else { d }
+}
+
 // `lib::Name` (`Parser::parse_var`'s `source`): the definition `member` of the library `name`
 // names, or -1 where `name` is no library.  A bare `name` (`member` "") is the name's own
 // definition.

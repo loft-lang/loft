@@ -244,6 +244,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if el_convert::refuse_empty_vector(e, x!, result) || !(el_types::base(v.tp) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, v.tp, result, "return", el_ex_null::node_start(e, x!)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
+    if cursor_for_vector(e, v, result, x!) {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
     if !e.first_pass && el_ex_call::report_same_named_pair(e, result, v.tp, "return", el_ex_null::node_start(e, x!)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
@@ -559,6 +562,21 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if result is TyOptional && el_types::base(result) is TyVector && ((e.first_pass && (slice_syn || read_syn)) || match el_ir::unspan(v.code) { NdBlock { block: sb } => sb[0].name == "iter_vec" || sb[0].name == "reading file", _ => false }) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
+    if el_types::base(result) is TyVector && !starts_with(el::def(e, e.context).name, "n___lambda") && el_ex_deliver::returned_literals(e, x!, result is TyOptional) {
+      if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
+        if !e.owed_buffer.contains(e.context) {
+          e.owed_buffer += [e.context];
+        }
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      }
+      ends = if result is TyOptional { el_ex_deliver::absent_ends(e, v.code) } else { v.code };
+      if el_ex_deliver::deliverable_arms(e, vars, ends) {
+        in_buffer = arms_into_buffer(e, vars, ends, result);
+        if in_buffer != null {
+          return in_buffer!;
+        }
+      }
+    }
     if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || vector_buffer(e, vars) >= 0 || renamed || el::def(e, e.context).def_type == el::DT_GENERIC) {
       // `return q ?? [literal]` over a nullable vector parameter (`parse_return`'s `clear +
       // append + Return(buf)` over the `??`'s whole branch): the first pass merges the parameter
@@ -662,19 +680,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           }
           return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
         }
-        abuf2 = vector_buffer(e, vars);
-        arow2 = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-        if abuf2 >= 0 && arow2 >= 0 {
-          aba2 = attr_nr(el::def(e, e.context), "__retbuf");
-          if aba2 < 0 {
-            aba2 = attr_nr(el::def(e, e.context), el_vars::name_of(vars, abuf2));
-          }
-          if aba2 >= 0 {
-            aret2 = el::def(e, e.context).returned[0] ?? result;
-            adel2 = el_types::with_deps(el_types::without_deps(el_types::base(aret2)), [aba2]);
-            e.b.data.definitions[e.context].returned = [if aret2 is TyOptional { ir::TyOptional { inner: adel2 } } else { adel2 }];
-          }
-          return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, abuf2, arow2) }, ir::TyNever);
+        in_buffer2 = arms_into_buffer(e, vars, v.code, result);
+        if in_buffer2 != null {
+          return in_buffer2!;
         }
       }
       // A fresh literal is returned as it is; the tail's delivery copies it into the buffer.  The
@@ -2515,6 +2523,26 @@ pub fn return_buffer(e: el::El, vars: el_vars::Vars) -> integer {
     }
   }
   -1
+}
+
+// `return` of a value whose every way through can be written into the function's buffer: each is,
+// and the result borrows the buffer alone.  Null where the function has none.
+fn arms_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> Ex? {
+  buf = vector_buffer(e, vars);
+  row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  if buf < 0 || row < 0 {
+    return null;
+  }
+  ba = attr_nr(el::def(e, e.context), "__retbuf");
+  if ba < 0 {
+    ba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, buf));
+  }
+  if ba >= 0 {
+    was = el::def(e, e.context).returned[0] ?? result;
+    now = el_types::with_deps(el_types::without_deps(el_types::base(was)), [ba]);
+    e.b.data.definitions[e.context].returned = [if was is TyOptional { ir::TyOptional { inner: now } } else { now }];
+  }
+  return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, code, buf, row) }, ir::TyNever);
 }
 
 // The hidden vector buffer a function returns through — `__retbuf`, or the local the first pass

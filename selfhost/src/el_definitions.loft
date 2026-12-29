@@ -2144,6 +2144,9 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
         } else if name == "iterator" {
           e.b.data.definitions[d].rust = "{args[0] ?? ""}#{args[1] ?? ""}";
         } else if name == "native" {
+          if !e.first_pass && len(args) > 0 && (args[0] ?? "") == el::def(e, d).name {
+            el::diag_error(e, at + 2, "redundant `#native \"{args[0]!}\"` — the symbol equals the function name; write a bare `#native` instead (an explicit string is only for a symbol that differs)");
+          }
           e.b.data.definitions[d].native = if len(args) > 0 { args[0] ?? "" } else { el::def(e, d).name };
         } else if name == "c" || name == "c_twin" {
           // `parse_rust` (@PLN24): a `#c` binding IS the implementation, so it has no loft body;

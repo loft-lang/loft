@@ -418,7 +418,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       // literal copied in at the end (`one_buffer_vec_copy`); the body answers the buffer, typed
       // as borrowing a parameter an early exit hands back.
       // (A comprehension or a concatenation is built in a store of its own as a literal is.)
-      lit_tail = match tail { NdBlock { block: tb } => tb[0].name == "Vector" || tb[0].name == "Vector comprehension" || tb[0].name == "Append Vector", _ => false };
+      // (…also as the last value of a block, `{ k = 7; [k, k + 1] }`.)
+      lit_tail = match block_value(tail) { NdBlock { block: tb } => tb[0].name == "Vector" || tb[0].name == "Vector comprehension" || tb[0].name == "Append Vector", _ => false };
       allowed_nulls = el_ex_copy::null_returns_in(e, mids);
       if tail_buf < 0 && lit_tail && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 {
         if tail_store >= 0 {
@@ -1085,7 +1086,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), kps) }];
           return ir::NdBlock { block: [ob] };
         }
-        if len(ob.operators) > 0 && el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid).contains(ba) && (keep_buf_ret || match el_ir::unspan(ob.operators[-1]) { NdInsert { items: oti } => len(oti) > 0 && el_ir::unspan(oti[-1]!) == ir::NdReturn { inner: ir::NdVar { n: rb } }, _ => false }) {
+        if len(ob.operators) > 0 && el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid).contains(ba) && (keep_buf_ret || (was_return && answers_buffer(e, ob.operators[-1], rb)) || match el_ir::unspan(ob.operators[-1]) { NdInsert { items: oti } => len(oti) > 0 && el_ir::unspan(oti[-1]!) == ir::NdReturn { inner: ir::NdVar { n: rb } }, _ => false }) {
           ops_tail = el_ex_copy::returned_params(e, vars, ob.operators, rb);
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), if len(ops_tail) > 0 { ops_tail } else { [rb] }) }];
           return ir::NdBlock { block: [ob] };
@@ -3655,6 +3656,81 @@ pub fn null_arm(e: el::El, n: ir::Node) -> boolean {
     NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
     _ => false
   }
+}
+
+// The value the plain blocks of `n` end in: `n` itself where it is no such block.
+fn block_value(n: ir::Node) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => if block[0].name == "block" && len(block[0].operators) > 0 { block_value(block[0].operators[-1]!) } else { u },
+    _ => u
+  }
+}
+
+// `n` with every way through that ends in `null` ending in `OpNullRefSentinel()`.
+pub fn absent_ends(e: el::El, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: absent_ends(e, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: absent_ends(e, t), f: absent_ends(e, f) },
+    NdBlock { block } => {
+      b = block[0];
+      if len(b.operators) > 0 {
+        b.operators[-1] = absent_ends(e, b.operators[-1]!);
+      }
+      ir::NdBlock { block: [b] }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        items[len(items) - 1] = absent_ends(e, items[-1]!);
+      }
+      ir::NdInsert { items: items }
+    },
+    _ => if all_leaves_null(e, n) { el::cl(e, "OpNullRefSentinel", []) } else { n }
+  }
+}
+
+// Does every way through `n` answer the buffer `rb`, or null?
+pub fn answers_buffer(e: el::El, n: ir::Node, rb: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v == rb,
+    NdReturn { inner } => answers_buffer(e, inner, rb),
+    NdIf { t, f } => answers_buffer(e, t, rb) && answers_buffer(e, f, rb),
+    NdBlock { block } => len(block[0].operators) > 0 && answers_buffer(e, block[0].operators[-1]!, rb),
+    NdInsert { items } => len(items) > 0 && answers_buffer(e, items[-1]!, rb),
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+// A returned value whose ways through all end in a vector literal, or in `null` beside one: a
+// block (`return { k = 7; [k] }`), or, for a `vector<T>?`, an `if` or a `match` too.
+pub fn returned_literals(e: el::El, n: integer, optional: boolean) -> boolean {
+  (e.p.nodes[n] is SBlock || (optional && (e.p.nodes[n] is SIf || e.p.nodes[n] is SMatch))) && literal_ends(e, n, optional) == 1
+}
+
+// 1 where some way through `n` ends in a literal and every other in one or in `null`, 0 where all
+// end in `null`, -1 otherwise.
+fn literal_ends(e: el::El, n: integer, optional: boolean) -> integer {
+  ends: vector<integer> = [];
+  match e.p.nodes[n] {
+    SNull { at: _ } => return if optional { 0 } else { -1 },
+    SVecLit { items } => return if len(items) > 0 { 1 } else { -1 },
+    SBlock { at: _ } => {
+      t = tail_syntax(e, n);
+      return if t >= 0 && t != n { literal_ends(e, t, optional) } else { -1 };
+    },
+    SIf { then, other } => {
+      if other == null { return -1; }
+      ends = [literal_ends(e, then, optional), literal_ends(e, other!, optional)];
+    },
+    SMatch { arms } => {
+      for a in arms {
+        ends += [match e.p.nodes[a] { SArm { body } => if body == null { -1 } else { literal_ends(e, body!, optional) }, _ => -1 }];
+      }
+    },
+    _ => return -1
+  }
+  if ends.contains(-1) || len(ends) == 0 { -1 } else if ends.contains(1) { 1 } else { 0 }
 }
 
 // The same read off the syntax: an `if` whose every arm ends in a non-empty vector literal or

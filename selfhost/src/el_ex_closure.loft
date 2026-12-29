@@ -1121,7 +1121,11 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
       raw_ft = el_vars::tp(vars, el_vars::program_var(vars, c.name));
       ft = match raw_ft { TyRefVar { inner: fri } => fri, _ => raw_ft };
     }
-    e.b.data.definitions[rd].attributes += [el::attribute(c.name, ft)];
+    kept = el::attribute(c.name, ft);
+    // loft#1540: a captured value its frame may only read is read-only to the closure too.
+    read_only = el_vars::program_var(vars, c.name);
+    kept.value_const = read_only >= 0 && vars.vars[read_only].value_const && el_types::names_callers_value(c.tp);
+    e.b.data.definitions[rd].attributes += [kept];
     note_shared_vector(e, rd, c.name, c.tp);
     // (`synthesize_closure_record`, loft#1869: a captured function value keeps its closure
     // RECORD beside its number, a hidden shared pointer.)

@@ -1550,7 +1550,7 @@ pub fn present_list_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
 // A local given a value of another type (`change_var_type` said no): the program's error where the two
 // types are `apart`; a pair they leave open is the port's own refusal.
 pub fn refuse_retype(e: el::El, vars: el_vars::Vars) {
-  if vars.retype_var >= 0 && len(vars.retype_from) > 0 && len(vars.retype_to) > 0 && apart(e, vars.retype_to[0]!, vars.retype_from[0]!) {
+  if vars.retype_var >= 0 && len(vars.retype_from) > 0 && len(vars.retype_to) > 0 && (apart(e, vars.retype_to[0]!, vars.retype_from[0]!) || (el_ex_base::keyed_kind(el_types::base(vars.retype_from[0]!)) && el_types::base(vars.retype_to[0]!) is TyVector)) {
     el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, vars.retype_var)}' cannot change type from {source_type_name(e, vars.retype_from[0]!)} to {source_type_name(e, vars.retype_to[0]!)}; use a new variable name or cast with 'as'");
   } else {
     el::refuse(e, "a local that changes type: {el_ex_base::retype_note(e, vars)}");

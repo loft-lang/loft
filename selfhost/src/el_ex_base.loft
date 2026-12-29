@@ -26,6 +26,7 @@ use types;
 use el_buffer_exits;
 use own;
 use el_ex_substitute;
+use el_ex_null;
 
 // An expression's IR and type.
 pub struct Ex {
@@ -2728,6 +2729,19 @@ pub fn mark_const_view(e: el::El, vars: el_vars::Vars, view: integer, source: ir
       vars.const_view_places += [origin];
     }
   }
+}
+
+// `@FR-I-Cursor` — a function declared to answer a vector and answering a cursor: refused at the
+// value, written at `at`.  Answers whether it reported.
+pub fn cursor_for_vector(e: el::El, x: Ex, result: ir::TypeT, at: integer) -> boolean {
+  if !(el_types::base(x.tp) is TyIterator) || !(el_types::base(result) is TyVector) {
+    return false;
+  }
+  before = e.at;
+  e.at = el_ex_null::node_start(e, at);
+  told = cursor_vector_mismatch(e, x, result);
+  e.at = before;
+  told
 }
 
 // An `i32` element's own store types (`int<-2147483647,false>` and its vector), made where a

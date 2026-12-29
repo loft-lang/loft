@@ -418,6 +418,12 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         _ = el_vars::pop_loop(vars);
         return ex(el_ir::v_block([], ir::TyVoid, "par (clause not parsed)"), ir::TyVoid);
       }
+      if el_convert::plain_scalar(el_types::base(x.tp)) || el_convert::plain_enum(el_types::base(x.tp)) || struct_ref(e, el_types::base(x.tp)) >= 0 {
+        if !e.first_pass {
+          el::diag_error(e, -1, "cannot iterate over {el_convert::source_type_name(e, x.tp)}; expected vector, sorted, index, hash, text, or range");
+        }
+        return ex(ir::NdNull, ir::TyVoid);
+      }
       el::refuse(e, "a `for` over this type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }

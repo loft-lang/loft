@@ -2698,13 +2698,43 @@ pub fn suggest_type_name(e: el::El, name: text) -> text {
   diagnostics::suggest_similar_capped(name, cands)
 }
 
+struct Receiver { named: text }
+
+// The type the method key `key` (`t_<length><type>_<name>`) is declared on, or "" where it is no
+// method `name`.
+fn method_receiver(key: text, name: text) -> text {
+  if !key.starts_with("t_") || !key.ends_with("_{name}") {
+    return "";
+  }
+  i = 2;
+  #decreases size(key) - i
+  while i < size(key) && (key[i] ?? 'x').is_numeric() { i += 1; }
+  n = key[2..i] as integer? ?? 0;
+  if n > 0 && i + n < size(key) && key[i + n..] == "_{name}" { key[i..i + n] } else { "" }
+}
+
 pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) {
   sv = el::lambda_self_use(e, name);
   if sv != "" {
     el::diag_error(e, e.at, sv);
     return;
   }
-  other = name == "_";
+  if name == "_" {
+    el::diag_error(e, e.at, "`_` discards the value assigned to it — there is nothing to read back; give the value a name if you need it");
+    return;
+  }
+  on: vector<text> = [for md in e.b.data.definitions if method_receiver(md.name, name) != "" { method_receiver(md.name, name) }];
+  if len(on) > 0 && el::def_nr(e, "n_{name}") < 0 {
+    // (`method_receivers_named`: sorted, each once.)
+    seen: sorted<Receiver[named]> = [];
+    for o in on { if seen[o] == null { seen += [Receiver { named: o }]; } }
+    handed = (vars.expect_node == vars.site && el_types::base(vars.expect) is TyFunction) || (vars.lambda_node == vars.site && el_types::base(vars.lambda_hint) is TyFunction);
+    what = if handed { "pass" } else { "bind" };
+    plain = if handed { "not `self`" } else { "not `self` / `both`" };
+    el::diag_error(e, e.at, "`{name}` is a method on `{[for r in seen { r.named }].join("`, `")}`, and a method is not a function VALUE — there is nothing to {what} here. Wrap it: `|x| {{ x.{name}(…) }}`, or declare the function with a plain first-parameter name ({plain}), which makes it a free function and a usable fn-ref");
+    return;
+  }
+  other = false;
   for d in e.b.data.definitions {
     if d.def_type != el::DT_UNKNOWN && (d.name == name || d.name == "n_{name}") && d.source != e.source && d.source != el::STD_SOURCE && d.pub_visible {
       other = true;

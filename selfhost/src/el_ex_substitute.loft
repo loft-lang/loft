@@ -44,7 +44,9 @@ pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
     TyTuple { elems } => el_types::tuple_def_of(e, elems),
     TyIterator { step: _ } => el::source_nr(e, 0, "iterator"),
     // (`null` names no definition: a call it stands first in is chosen by its other arguments.)
+    // (Nor does a value already refused.)
     TyNull => -1,
+    TyNever => -1,
     _ => {
       el::refuse(e, "a call whose first argument is a collection, a tuple or a function: {type_kind(t)}");
       -1

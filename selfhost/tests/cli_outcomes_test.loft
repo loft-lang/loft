@@ -124,19 +124,20 @@ fn deep(n: integer) -> text {
   "fn f(a: ({[for _ in 0..300 { "integer" }].join(", ")}), b: integer) -> integer {{ a.1 + b }}\nfn main() {{\n  t = ({[for j in 0..300 { "{j + 1}" }].join(", ")});\n  println(\"{{{e}}}\");\n}}\n"
 }
 
-// A frame past 64 KiB is refused where it is compiled (@C149), at a lowered size here.
+// A frame past 64 KiB is refused where it is compiled (@C149), at a lowered size here.  (One local
+// past the most, not one member: a compiled program counts its locals alone.)
 // @falsified-at: 8c8904d6f — loft in loft had no limit: the program ran until a slot was outside the
 // stack, and compiled it answered.
 #test
 fn test_a_frame_past_the_most_is_refused() {
   d = room("frame");
   _ = file("{d}/fits.loft").write(wide(29, 27));
-  _ = file("{d}/over.loft").write(wide(29, 28));
+  _ = file("{d}/over.loft").write(wide(30, 28));
   holds(loft("--interpret", ["{d}/fits.loft"], set: "LOFT_FRAME_LIMIT=6540"), 0, "1160");
   for m in ["--interpret", "--native"] {
     s = loft(m, ["{d}/over.loft"], set: "LOFT_FRAME_LIMIT=6540");
     holds(s, 3, "`main` needs more than 6540 bytes of stack");
-    assert(!s.out.contains("1189"), s.out);
+    assert(!s.out.contains("1245"), s.out);
   }
   done(d);
 }

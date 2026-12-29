@@ -581,6 +581,10 @@ pub fn fields_for(e: el::El, vars: el_vars::Vars, h: ForHead, name: text) -> Ex 
   sd = if sv < 0 { -1 } else { match el_types::base(el_types::peel_link(el_vars::tp(vars, sv))) { TyReference { n } => n, _ => -1 } };
   if sd < 0 {
     if !e.first_pass {
+      if sv >= 0 && !el_types::is_unknown(el_vars::tp(vars, sv)) {
+        el::diag_error(e, -1, "#fields requires a struct variable, got {el_convert::source_type_name(e, el_vars::tp(vars, sv))}");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
       el::refuse(e, "a `#fields` walk of something other than a struct local");
     }
     return ex(ir::NdNull, ir::TyVoid);

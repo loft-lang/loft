@@ -247,6 +247,7 @@ fn use_decl(e: el::El, it: integer) {
   // loft#912 — the name is taken, but by WHICH file?
   if el::use_exists(e, lib) {
     module_name_clash(e, lib, root, use_at);
+    loaded_copy_in_range(e, lib, use_at);
   }
   if !el::use_exists(e, lib) {
     use_end = el::past_node(e, it) - 1;
@@ -704,6 +705,34 @@ fn own_module_file(e: el::El, id: text, root: text) -> text {
   ""
 }
 
+// The file `id` was loaded from, or "".
+fn loaded_file(e: el::El, id: text) -> text {
+  src = el::get_source(e, id);
+  for sf in e.source_files {
+    if sf.source == src { return el::absolute(sf.name); }
+  }
+  ""
+}
+
+// loft#1849: the copy of `id` this program loads against the range the package of the file that
+// says `use` names for it: a copy that package excludes is refused, whichever `use` loaded it.
+fn loaded_copy_in_range(e: el::El, id: text, at: integer) {
+  range = declared_range(e.file, id);
+  copy = package_root(loaded_file(e, id));
+  version = if range == "" || copy == "" { "" } else { toml_unquote(toml_raw("{copy}/loft.toml", "[package]", 0, "version")) };
+  if version == "" || semver::satisfies(version, range) {
+    return;
+  }
+  key = "copy-out-of-range\t{e.file}\t{id}";
+  if e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  name = toml_unquote(toml_raw("{package_root(e.file)}/loft.toml", "[package]", 0, "name"));
+  importer = if name != "" { name } else { e.file };
+  el::diag_error(e, at, "`{importer}` needs `{id} {range}`, and the copy of `{id}` this program loads ({copy}) is {version} — the two declarations disagree, so neither copy can stand in for the other");
+}
+
 // `Parser::module_name_clash` (loft#912, loft#949): `use <id>` here names a DIFFERENT file from
 // the one already loaded under that name — the module namespace is flat across the files a
 // program loads — so the import binds the other file.  Said out loud, naming both; the
@@ -720,13 +749,7 @@ fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
     return;
   }
   own_canonical = el::absolute(own);
-  src = el::get_source(e, id);
-  loaded = "";
-  for sf in e.source_files {
-    if sf.source == src && loaded == "" {
-      loaded = el::absolute(sf.name);
-    }
-  }
+  loaded = loaded_file(e, id);
   if loaded == "" || el::place(loaded) == el::place(own_canonical) {
     return;
   }

@@ -84,7 +84,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // variant itself, where the qualifier is no local and names the enum that holds it.
   if !call {
     qd = match e.p.nodes[re!] {
-      SName { name: en, member: em, made: emade } => if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::def_nr(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 },
+      SName { name: en, member: em, made: emade } => if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::qualifier_def(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 },
       _ => -1
     };
     vd = if qd >= 0 && el::def(e, qd).def_type == el::DT_ENUM { el::variant_of(e, qd, name) } else { -1 };
@@ -265,7 +265,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // `Enum.Value`: a plain enum's value named through its enum.
   match e.p.nodes[re!] {
     SName { name: en, member: em, made: emade } => {
-      ed = if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::def_nr(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 };
+      ed = if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::qualifier_def(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 };
       if ed >= 0 && el::def(e, ed).def_type == el::DT_ENUM && (el::def(e, ed).returned[0]) == ir::TyEnum { n: ed, is_ref: false, dep: [] } {
         a = attr_nr(el::def(e, ed), name);
         if a >= 0 {

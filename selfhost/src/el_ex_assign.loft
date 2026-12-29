@@ -849,6 +849,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if context == "return from block" && el_convert::refuse_empty_vector(e, tail_value(e, stmts), result) {
     t = ir::TyNever;
   }
+  if context == "return from block" && len(l) > 0 && cursor_for_vector(e, ex(l[-1]!, t), result, stmts[-1] ?? n) {
+    t = result;
+  }
   if context == "return from block" && t is TyNever && !(result is TyVoid) && !el_types::is_unknown(result) {
     t = result;
   }
@@ -2459,6 +2462,18 @@ fn writes_removed_lock(e: el::El, target: integer) -> boolean {
   }
 }
 
+// A value that answers nothing has nothing to bind: said here, and the local poisoned as any
+// failed binding is, so its reads add nothing.
+fn nothing_to_bind(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer, code: ir::Node) -> Ex {
+  callee = match el_ir::unspan(code) {
+    NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") { el_dispatch::original_name(el::def(e, def_nr).name) } else { "" },
+    _ => ""
+  };
+  why = if callee != "" { " — `{callee}` declares no result: give it one (`-> T`), or call it as a statement, `{callee}(…);`" } else { "" };
+  el::diag_error(e, el_ex_null::node_start(e, rhs), "`{el_vars::written_name_of(vars, v)} = …` binds nothing: the right-hand side answers no value{why}");
+  ex(ir::NdNull, ir::TyNever)
+}
+
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
   if rhs != null && var_override < 0 {
     through = assignment_through_present(e, vars, at, fixed, op, target_in, rhs!);
@@ -3805,6 +3820,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = if op == "=" { match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 } } else { -1 };
   x = expression(e, vars, rhs!);
+  if op == "=" && !e.first_pass && x.tp is TyVoid {
+    x = nothing_to_bind(e, vars, v, rhs!, x.code);
+  }
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;

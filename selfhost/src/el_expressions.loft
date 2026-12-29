@@ -757,7 +757,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // `parse_vector`'s keyed arm), which is not carried: refused by name rather than built as the
   // vector it reads as.
   if !e.first_pass && keyed_kind(el_types::base(result)) && el_types::base(b.tp) is TyVector {
-    el::refuse(e, "a vector literal answered as a keyed collection");
+    kt_syn = el_ex_deliver::tail_syntax(e, vars.body);
+    if kt_syn >= 0 && e.p.nodes[kt_syn] is SName {
+      el::diag_error(e, el_ex_null::node_start(e, kt_syn), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on return from block");
+    } else {
+      el::refuse(e, "a vector literal answered as a keyed collection");
+    }
   }
   // A struct enum's `E?` field answered at the tail leaves its slot as the pointer
   // (`read_through_enum_slot`, `@FR-L-Null-Which`): `if OpGetInt4(h, pos) == 0 nullref else …`.
