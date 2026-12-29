@@ -503,8 +503,9 @@ pub struct Parser {
     /// right-hand side is computed before the store; `@FR-R-InPlaceLiteral`: a field may read
     /// the old value through a view of the same place).  `var_usages` sets
     /// [`Self::rebuild_watch_hit`] when the author names one, and the literal is then built
-    /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`.
-    pub(crate) rebuild_watch: Vec<u16>,
+    /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`, with the function whose
+    /// variables these are: a lambda in the member numbers its own from 0 again.
+    pub(crate) rebuild_watch: (u32, Vec<u16>),
     pub(crate) rebuild_watch_hit: bool,
     /// True while parsing the LHS of a tuple destructuring — `(a, b) = expr`.
     /// The names there are BINDINGS, exactly like the `x` in `x = expr`, so a
@@ -2835,7 +2836,7 @@ impl Parser {
             inplace_hint_declined: false,
             inplace_place_declined: false,
             fresh_enum_field: false,
-            rebuild_watch: Vec::new(),
+            rebuild_watch: (u32::MAX, Vec::new()),
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
             preset_rhs: None,

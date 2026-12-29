@@ -2809,6 +2809,20 @@ pub fn lambda_take(el: El, root: text) -> integer {
   0
 }
 
+// `Parser::lambdas_named`: how many lambdas each function of the pass has made, to go back to where a
+// literal is read a second time.
+pub fn lambda_marks(el: El) -> vector<integer> {
+  [for k in el.lambda_next { k }]
+}
+
+// `Parser::reread_literal`: a literal whose first read is given up is read again, and the lambdas in
+// it are the ones the first pass made: they take the same numbers.
+pub fn lambda_rewind(el: El, marks: vector<integer>) {
+  for k in 0..len(el.lambda_next) {
+    el.lambda_next[k] = marks[k] ?? 0;
+  }
+}
+
 // `Parser::site_file` / `source_name::name` (@PLN229): the name a call site's file argument
 // gives its source, the same wherever the sources lie — a relative name as it is; a
 // standard-library file `default/<rest>`; a file beneath the program's directory

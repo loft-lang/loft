@@ -3319,6 +3319,7 @@ that variable, field or element by its own name"
                     Type::Enum(syn, true, _) if inline_copy => Some(*syn),
                     _ => None,
                 };
+                self.note_watched_read(v_nr);
                 if v_nr != u16::MAX && !inline_copy {
                     captured_var_nrs.push(v_nr);
                     *self
@@ -7576,17 +7577,33 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// Is `n` a call of a loft function given the holder of `place` — a prefix of it, `b` or
     /// `&b` for `b.ints` (`&b` lowers to `OpCreateStack(b)`)?  The callee reaches the place
     /// through it, and no read of the place stands in the caller to say so.  A call through a
-    /// function value may too ([`Self::closure_may_reach`]).
+    /// function value may too ([`Self::closure_may_reach`]), and so may one that is handed a
+    /// closure, which it can call.
     fn gives_holder_to_a_call(&self, n: &Value, place: &(u16, Vec<PlaceStep>)) -> bool {
         match n.unspan() {
             Value::Call(d, args) => {
                 !self.data.def(*d).name().starts_with("Op")
-                    && args.iter().any(|a| self.is_holder_of(a, place))
+                    && args.iter().any(|a| {
+                        self.is_holder_of(a, place)
+                            || self.is_closure_value(a) && self.closure_may_reach(place.0, true)
+                    })
             }
             Value::CallRef(_, args) => {
                 self.closure_may_reach(place.0, true)
                     || args.iter().any(|a| self.is_holder_of(a, place))
             }
+            _ => false,
+        }
+    }
+
+    /// Is `a` a function value that may carry captures: a local or parameter of a function type,
+    /// or a lambda written here with the record of what it captured?
+    fn is_closure_value(&self, a: &Value) -> bool {
+        match a.unspan() {
+            Value::Var(v) => matches!(self.vars.tp(*v).base(), Type::Function(..)),
+            Value::FnRef(_, clos, _) => *clos != u16::MAX,
+            Value::Block(b) => b.operators.last().is_some_and(|t| self.is_closure_value(t)),
+            Value::Insert(ops) => ops.last().is_some_and(|t| self.is_closure_value(t)),
             _ => false,
         }
     }

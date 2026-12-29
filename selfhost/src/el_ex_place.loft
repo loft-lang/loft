@@ -1086,9 +1086,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "decline_place:primed_reads_place");
       // (The attempt in the place is made and given up: its temporaries stay declared.)
       given_up = vars.work_ref;
+      given_up_lambdas = el::lambda_marks(e);
       given_up_p2 = vars.work_ref_p2;
       _ = el_ex_into::fields_at(e, vars, lroot, p.code, lvd, lfs);
       el_ex_into::abandon_work_refs(vars, given_up, given_up_p2);
+      el::lambda_rewind(e, given_up_lambdas);
       lx = el_ex_assign::expression(e, vars, rhs);
       if el_types::is_unknown(lx.tp) {
         return ex(ir::NdNull, ir::TyVoid);
@@ -2606,6 +2608,7 @@ fn note_place_literal(e: el::El, vars: el_vars::Vars, place: ir::Node, td: integ
 pub fn variant_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs: integer, lroot: integer, lvd: integer, lfs: vector<integer>, lit_sed: integer) -> Ex {
   rmark = vars.work_ref;
   rmark_p2 = vars.work_ref_p2;
+  vlambdas = el::lambda_marks(e);
   vouter_place = vars.lit_place;
   vouter_stage = vars.lit_stage;
   vouter_notes = vars.lit_notes;
@@ -2642,6 +2645,7 @@ pub fn variant_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs: 
       }
       rp += 1;
     }
+    el::lambda_rewind(e, vlambdas);
     rx = el_ex_assign::expression(e, vars, rhs);
     if el_types::is_unknown(rx.tp) {
       return ex(ir::NdNull, ir::TyVoid);
@@ -2745,6 +2749,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     return ex(ir::NdNull, ir::TyVoid);
   }
   rmark = vars.work_ref;
+  rmark_lambdas = el::lambda_marks(e);
   rmark_p2 = vars.work_ref_p2;
   outer_place = vars.lit_place;
   outer_lstage = vars.lit_stage;
@@ -2774,6 +2779,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   if ldecl != "" && has_proj {
     place_literal_route(e, vars, place, rhs, "decline_place:{ldecl}");
     el_ex_into::abandon_work_refs(vars, rmark, rmark_p2);
+    el::lambda_rewind(e, rmark_lambdas);
     vars.lit_place = [];
     vars.lit_root = -1;
     vars.lit_stage = [];

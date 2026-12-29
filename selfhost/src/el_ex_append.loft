@@ -1951,6 +1951,24 @@ pub fn keyed_subscript_write(e: el::El, vars: el_vars::Vars, gs: ir::Node, x_in:
   ex(kset, ir::TyVoid)
 }
 
+// port: is_closure_value — is one of `args` a function value that may carry captures: a local or
+// parameter of a function type, or a lambda written here?
+fn hands_a_closure(e: el::El, vars: el_vars::Vars, args: vector<integer>) -> boolean {
+  for a in args {
+    match e.p.nodes[a] {
+      SLambda { at: _ } => { return true; },
+      SName { name, member } => {
+        v = if member == "" { el_vars::var(vars, name) } else { -1 };
+        if v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyFunction {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
 // Is `f` what a call through a function value calls: a local, or an expression?
 fn is_value_callee(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
   if f == null {
@@ -1962,10 +1980,10 @@ fn is_value_callee(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
   }
 }
 
-// Does the syntax under `n` call a function value?
+// Does the syntax under `n` call a function value, or hand one to a call, which may call it?
 pub fn calls_value(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   match e.p.nodes[n] {
-    SCall { f } => if is_value_callee(e, vars, f) { return true; },
+    SCall { f, args } => if is_value_callee(e, vars, f) || hands_a_closure(e, vars, args) { return true; },
     _ => {}
   }
   for c in el_length::children(e, n) {

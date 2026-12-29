@@ -8519,11 +8519,11 @@ impl Parser {
     /// every variable viewing its store — the set `reads_place` asks of a staged field, so the
     /// two roads agree on what reads the destination (`@FR-R-InPlaceLiteral`).  Answers the
     /// outer watch, which the caller puts back.
-    fn arm_rebuild_watch(&mut self, dest: u16) -> (Vec<u16>, bool) {
+    fn arm_rebuild_watch(&mut self, dest: u16) -> ((u32, Vec<u16>), bool) {
         let mut watch: Vec<u16> = self.vars.store_viewers(dest).into_iter().collect();
         watch.push(dest);
         (
-            std::mem::replace(&mut self.rebuild_watch, watch),
+            std::mem::replace(&mut self.rebuild_watch, (self.context, watch)),
             std::mem::replace(&mut self.rebuild_watch_hit, false),
         )
     }

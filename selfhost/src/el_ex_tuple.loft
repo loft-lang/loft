@@ -2122,6 +2122,14 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, a
   r
 }
 
+// What the member read at `n` starts from: `q[0]` of `q[0].1`, itself where `n` reads no member.
+fn tuple_subject(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    STupleGet { e: inner } => if inner == null { n } else { tuple_subject(e, inner!) },
+    _ => n
+  }
+}
+
 // The member `index` of the tuple `te` reads.  A member read is a projection, Borrowed(BASE)
 // (`@FR-O-Oracle`): a heap member borrows the root its read projects from.  A tuple reached
 // with its `?` on — `v[i]` by a variable index, `h[k]` by a key (`@FR-Col-Lookup`) — still
@@ -2421,7 +2429,8 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
       // (`pair().1`): the tuple held in a work ref first (`tuple_tmp`).
       // (A generic's call is, on the first pass, its predicted type over no code, `pair(40).0`,
       // loft#1365: Rust's temporary-tuple arm takes the work ref there too.)
-      is_idx_p1 = e.first_pass && (el_ir::unspan(x.code) is NdNull) && (e.p.nodes[te!] is SIndex);
+      // (An element's member, and a member of that, has no code on the first pass.)
+      is_idx_p1 = e.first_pass && (el_ir::unspan(x.code) is NdNull) && (e.p.nodes[tuple_subject(e, te!)] is SIndex);
       is_tvtr = match el_ir::unspan(x.code) { NdBlock { block: tvb0 } => len(tvb0) > 0 && tvb0[0].name == "tvtupleread", _ => false };
       tcall_subj = !elem_read && !is_tvtr && !is_idx_p1;
       if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((el_types::base(mt) is TyText) || is_scalar(el_types::base(mt)) || (el_types::base(mt) is TyTuple) || (el_types::base(mt) is TyVector) || keyed_kind(el_types::base(mt)) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, el_types::base(mt)) >= 0) || el_convert::struct_enum(el_types::base(mt))) {

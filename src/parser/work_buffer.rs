@@ -787,7 +787,9 @@ pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value], fn_name:
     // captured `v`) stays where it was written (`@FR-F-Order`).
     let run = ops
         .iter()
-        .take_while(|op| matches!(op, Value::Set(r, init) if refs.contains(r) && **init == Value::Null))
+        .take_while(
+            |op| matches!(op, Value::Set(r, init) if refs.contains(r) && **init == Value::Null),
+        )
         .count();
     // The preamble inserts each init at the front, so it stands in reverse claim order.
     // A ref this pass never claimed stands by where the body first names it: its number is
