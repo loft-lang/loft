@@ -459,6 +459,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // record, has no such road, and its element would stand in the field while the call reads it.)
   apart_kind = inner is TyOptional || el_convert::struct_enum(el_types::base(inner));
   writes_fld = !e.first_pass && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && gives_to_a_writer(e, vars, it_wf, el_vars::name_of(vars, rec), place) && (apart_kind || !(e.p.nodes[it_wf] is SStructLit)) { 1 }]) > 0;
+  // (`unstaged_part_gives_holder`: a call given the field's holder reads the field itself, `const`
+  // or not, so where the items cannot all be read ahead the literal is built apart too.)
+  heap_item = !el_ex_call::scalar(el_types::base(inner)) && !(el_types::base(inner) is TyText);
+  if !writes_fld && !e.first_pass && heap_item && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && !stages_items(e, vars, rec, place, inner, items) {
+    writes_fld = len([for it_gh in items if (apart_kind || !(e.p.nodes[it_gh] is SStructLit)) && gives_holder(e, vars, it_gh, el_vars::name_of(vars, rec), place) { 1 }]) > 0;
+  }
   // (…except an item that hands the field, or the record holding it, to a function VALUE: the
   // whole literal is built apart, ahead of the clear, as `literal_part_may_write_destination`
   // has it.)
@@ -2262,7 +2268,7 @@ pub fn built_apart(e: el::El, vars: el_vars::Vars, op: text, p: Ex, rhs: integer
   if op == "+=" && e.p.nodes[rhs] is SVecLit {
     return gives_to_a_writer(e, vars, rhs, el_vars::name_of(vars, root), el_ir::unspan(p.code)) || (el_ex_elsewhere::value_reaches(vars, root, param: false) && calls_value(e, vars, rhs));
   }
-  if op != "=" {
+  if op != "=" && !(op == "+=" && e.p.nodes[rhs] is SComprehension) {
     return false;
   }
   match e.p.nodes[rhs] {
