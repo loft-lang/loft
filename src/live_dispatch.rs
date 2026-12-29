@@ -442,7 +442,7 @@ fn debug_set_bp(ctl: &mut crate::engine_host::EngineCtl, name: &str, cid: i64) -
 
 #[cfg(not(target_arch = "wasm32"))]
 fn debug_apply_bp(live: &mut Live, d: &mut DebugCx, name: &str) -> bool {
-    let d_nr = live._parser.data.def_nr(&format!("n_{name}"));
+    let d_nr = live._parser.data.entry_nr(name);
     if d_nr == u32::MAX || live.state.set_breakpoint_fn_current(d_nr).is_none() {
         return false;
     }
@@ -466,7 +466,7 @@ fn debug_reapply_bps(st: &mut State, data: &crate::data::Data) {
     st.debug = None;
     st.enable_debug();
     for name in &names {
-        let d_nr = data.def_nr(&format!("n_{name}"));
+        let d_nr = data.entry_nr(name);
         if d_nr == u32::MAX || st.set_breakpoint_fn_current(d_nr).is_none() {
             eprintln!("loft-debug: breakpoint on {name} could not re-resolve");
         }
@@ -550,7 +550,7 @@ pub fn interp_bp_pending(stores: &mut crate::database::Stores) -> bool {
 pub fn interp_take_bps(st: &mut State, data: &crate::data::Data) {
     let queued = std::mem::take(&mut crate::engine_host::debug(&mut st.database).queued);
     for name in queued {
-        let d_nr = data.def_nr(&format!("n_{name}"));
+        let d_nr = data.entry_nr(&name);
         if d_nr == u32::MAX || st.set_breakpoint_fn_current(d_nr).is_none() {
             eprintln!("loft-debug: breakpoint on {name} could not resolve");
             continue;
@@ -650,7 +650,7 @@ fn debug_pause_loop(st: &mut State, data: &crate::data::Data, hit: &crate::debug
                     // no set_flip — the fn is interpreted ALREADY if we are
                     // paused inside it; otherwise the flip lands on the next
                     // un-paused set).
-                    let d_nr = data.def_nr(&format!("n_{name}"));
+                    let d_nr = data.entry_nr(&name);
                     let ok = d_nr != u32::MAX && st.set_breakpoint_fn_current(d_nr).is_some();
                     if ok {
                         crate::engine_host::debug(&mut st.database)

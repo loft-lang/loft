@@ -366,7 +366,7 @@ impl Program {
     /// first call.
     #[must_use]
     pub fn has_fn(&self, func: &str) -> bool {
-        self.data.def_nr(&format!("n_{func}")) != u32::MAX
+        self.data.entry_nr(func) != u32::MAX
     }
 
     // The five methods below serve the Unix library-placement layer
@@ -416,7 +416,7 @@ impl Program {
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn return_delivery(&self, func: &str) -> crate::use_analysis::HeapDelivery {
-        let d_nr = self.data.def_nr(&format!("n_{func}"));
+        let d_nr = self.data.entry_nr(func);
         if d_nr == u32::MAX {
             return crate::use_analysis::HeapDelivery::NotHeap;
         }
@@ -428,7 +428,7 @@ impl Program {
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn signature(&self, func: &str) -> Option<(Vec<Type>, Type)> {
-        let d_nr = self.data.def_nr(&format!("n_{func}"));
+        let d_nr = self.data.entry_nr(func);
         if d_nr == u32::MAX {
             return None;
         }
@@ -473,7 +473,7 @@ impl Program {
         args: &[Value],
         retbuf: crate::keys::DbRef,
     ) -> Result<Value, LoftError> {
-        let d_nr = self.data.def_nr(&format!("n_{func}"));
+        let d_nr = self.data.entry_nr(func);
         if d_nr == u32::MAX {
             return Err(LoftError::UnknownFn(func.to_string()));
         }
