@@ -932,27 +932,6 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     c.type_def = [t];
     f.variables += [c];
   }
-  // A value no variable holds has a row too: what a call answers (`"{two(x)}"`), and the inner
-  // lists of a nested one (`"{vv[0]}"`).
-  if rows_known {
-    unnamed: vector<ir::TypeT> = [];
-    unnamed_types(e, tmpl.code[0] ?? ir::NdNull, h, unnamed);
-    for uv in tv.variables {
-      vector_parts(e, uv.type_def[0] ?? ir::TyVoid, h, unnamed);
-    }
-    for ut in unnamed {
-      // (A tuple over two variables went to its final row with the first of them: half bound, it
-      // is no type of the program and has no row.)
-      if len(all_hs) > 0 && h != all_hs[0] && !tuples_laid_out(e, ut) {
-        continue;
-      }
-      ur = el_schema::content_type(e, ut);
-      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, ut, left_hs, left_bounds)));
-      if ur >= 0 && uf >= 0 && ur != el::NO_TYPE && uf != el::NO_TYPE && ur != uf && !wrap_rows.contains(ur) {
-        wrap_rows += [ur, uf];
-      }
-    }
-  }
   for n in tv.names {
     f.names += [ir::NameNr { name: n.name, nr: n.nr, made: n.made }];
   }
@@ -1162,6 +1141,28 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   if rows_known && stale_row != fresh_row {
     code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row);
+  }
+  // (Asked last: asking makes a row, and the bindings' and the variables' come first.)
+  // A value no variable holds has a row too: what a call answers (`"{two(x)}"`), and the inner
+  // lists of a nested one (`"{vv[0]}"`).
+  if rows_known {
+    unnamed: vector<ir::TypeT> = [];
+    unnamed_types(e, tmpl.code[0] ?? ir::NdNull, h, unnamed);
+    for uv in tv.variables {
+      vector_parts(e, uv.type_def[0] ?? ir::TyVoid, h, unnamed);
+    }
+    for ut in unnamed {
+      // (A tuple over two variables went to its final row with the first of them: half bound, it
+      // is no type of the program and has no row.)
+      if len(all_hs) > 0 && h != all_hs[0] && !tuples_laid_out(e, ut) {
+        continue;
+      }
+      ur = el_schema::content_type(e, ut);
+      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, ut, left_hs, left_bounds)));
+      if ur >= 0 && uf >= 0 && ur != el::NO_TYPE && uf != el::NO_TYPE && ur != uf && !wrap_rows.contains(ur) {
+        wrap_rows += [ur, uf];
+      }
+    }
   }
   for wk in wrap_rows {
     if wk#index % 2 == 0 && wk != (wrap_rows[wk#index + 1] ?? wk) {
