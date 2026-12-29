@@ -630,6 +630,16 @@ pub fn source_text(e: El, f: text) -> text? {
   file(f).content()
 }
 
+// The source line at `pos`, without its line end; a file is read once for all that ask in a row.
+pub fn source_line(e: El, pos: ir::Position) -> text {
+  if e.source_of != pos.file {
+    e.source_of = pos.file;
+    e.source_lines = (source_text(e, pos.file) ?? "").split('\n');
+  }
+  line = e.source_lines[pos.line - 1] ?? "";
+  if line.ends_with("\r") { line[..-1] } else { line }
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -1031,6 +1041,9 @@ pub struct El {
   pub open_dispatch: boolean = false,
   // The text of files that are read from here and not from where they are.
   pub overlays: vector<Overlay> = [],
+  // The file `source_line` was asked about last, and its lines.
+  pub source_of: text = "",
+  pub source_lines: vector<text> = [],
   // the libraries this run loads without a `use` (`el_auto_use`)
   pub auto_use: el_triggers::AutoUse = el_triggers::AutoUse {},
   // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,

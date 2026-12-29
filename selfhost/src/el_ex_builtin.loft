@@ -401,11 +401,11 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
       line_arg = list[3];
     }
     test = list[0];
-    message = if len(list) > 1 { list[1] } else { ir::NdText { s: assert_text(call_pos) } };
+    message = if len(list) > 1 { list[1] } else { ir::NdText { s: assert_text(el::source_line(e, call_pos)) } };
     if message is NdText {
       code = el::cl(e, "n_assert", [test, message, file_arg, line_arg]);
     } else {
-      pass = el::cl(e, "n_assert", [ir::NdBoolean { b: true }, ir::NdText { s: assert_text(call_pos) }, file_arg, line_arg]);
+      pass = el::cl(e, "n_assert", [ir::NdBoolean { b: true }, ir::NdText { s: assert_text(el::source_line(e, call_pos)) }, file_arg, line_arg]);
       fail = el::cl(e, "n_assert", [ir::NdBoolean { b: false }, message, file_arg, line_arg]);
       return ex(el_ir::v_block([el_ir::v_if(test, pass, fail)], ir::TyVoid, "assert"), ir::TyVoid);
     }
@@ -420,14 +420,7 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
 // call — what follows `assert(` up to its matching `)`, a string's parentheses skipped, cut at
 // the first top-level comma.  Scanned by character: every character it looks for is ASCII, so
 // the byte scan of the Rust finds the same places.
-pub fn assert_text(pos: ir::Position) -> text {
-  src = file(pos.file).content() ?? "";
-  line = "";
-  for l in src.split('\n') {
-    if l#index == pos.line - 1 {
-      line = if l.ends_with("\r") { l[..-1] } else { l };
-    }
-  }
+fn assert_text(line: text) -> text {
   start = line.find("assert(");
   if start == null {
     return "assert failure";
