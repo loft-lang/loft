@@ -1,0 +1,554 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@C220`, `@FR-L-CapOwn` (loft#3402) — what a call puts a closure in does not outlive the closure
+// that one calls.
+//
+// `fn held(f: fn() -> integer) -> H { H { h: fn() -> integer { f() } } }`: the struct holds a closure
+// that calls `f`, and `f` stays its caller's to release.  In `if c { f = made(5); o = held(f) }` with
+// `o` from outside the block, the block's end releases it while `o.h()` still calls it.  The same
+// goes for a struct or a closure the call was given by `&`.
+//
+// The text says who releases what: a closure a call made ends with the name it is given, or with the
+// block of the call that takes it, and one written here with the pass of the loop around its name,
+// or else with the function.  A second name ends with the first, and a parameter's closure is the
+// caller's.  `LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1` withholds the refusals.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use binds;
+use scope_fn;
+use ir_pass_tree;
+use scope_closure_copy;
+use scope_wrapped_builds;
+use scope_reshape_refusals;
+
+// Parameter `closure` of a function is called by a closure that parameter `holder` holds after a call,
+// or, with `itself`, is that closure on some of its paths.
+pub struct Held { closure: integer, holder: integer, itself: boolean }
+
+// The closure a call or a build is handed: a local or parameter, or one nothing names, written there
+// (by its record) or made by a call.
+const NAME = 1;
+const RECORD = 2;
+const MADE = 3;
+
+struct Source { kind: integer, v: integer }
+
+// A block or loop of the text: its number in the body, and whether it is a loop.
+struct Around { nr: integer, looped: boolean }
+
+// A closure put where `holder` keeps it, on `line`, inside the blocks `path`; `by` is the function whose
+// call puts it there, -1 for a build.  `after` counts the assignments the text writes ahead of it.
+struct Put {
+  closure: Source,
+  holder: integer,
+  itself: boolean,
+  by: integer,
+  line: integer,
+  path: vector<Around>,
+  after: integer
+}
+
+struct Bind { var: integer, rhs: ir::Node, path: vector<Around> }
+struct Pair { from: integer, to: integer }
+
+// What one body does with its closures and with the places that hold one.
+struct Places {
+  b: ir::Bundle,
+  f: ir::Function,
+  asked: vector<integer>,
+  set_slot: integer,
+  closure_of: integer,
+  copy: integer,
+  sets: vector<Bind> = [],
+  copies: vector<Pair> = [],
+  // The closure record, and the parameter or local it captures.
+  captures: vector<Pair> = [],
+  puts: vector<Put> = [],
+  path: vector<Around> = [],
+  blocks: integer = 0,
+  line: integer
+}
+
+// The local a place lies in: `o` of `OpCreateStack(o)` and of `OpGetField(OpGetField(o, …), …)`.
+fn base(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: o } => o,
+    NdCall { args } => if len(args) == 0 { -1 } else { base(args[0]!) },
+    NdBlock { block } => if len(block[0]!.operators) == 0 { -1 } else { base(block[0]!.operators[-1]!) },
+    _ => -1
+  }
+}
+
+// The closure `n` is, by its name, by its record, or made by the call `n`; kind 0 for none.
+fn source(n: ir::Node, b: ir::Bundle) -> Source {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => Source { kind: NAME, v: x },
+    NdFnRef { var } => if var != scope_fn::NONE { Source { kind: RECORD, v: var } } else { Source { kind: 0 } },
+    NdBlock { block } => {
+      name = block[0]!.name;
+      if (name == "fn_ref_with_closure" || name == "given closure") && len(block[0]!.operators) > 0 {
+        source(block[0]!.operators[-1]!, b)
+      } else {
+        Source { kind: 0 }
+      }
+    },
+    NdCall { def_nr, args } => {
+      if !is_closure(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) {
+        return Source { kind: 0 };
+      }
+      gives = scope_closure_copy::gives(b, def_nr, []);
+      if len(gives.params) == 0 {
+        return Source { kind: if gives.own { MADE } else { 0 } };
+      }
+      // The closure it was given, under the name the caller has for it.
+      if len(gives.params) == 1 && !gives.own { source(args[gives.params[0]!] ?? ir::NdNull, b) } else { Source { kind: 0 } }
+    },
+    _ => Source { kind: 0 }
+  }
+}
+
+fn is_closure(t: ir::TypeT) -> boolean {
+  scope_fn::base(t) is TyFunction
+}
+
+fn places_of(b: ir::Bundle, d_nr: integer, asked: vector<integer>) -> Places {
+  def = b.data.definitions[d_nr]!;
+  p = Places {
+    b: b,
+    f: def.variables,
+    asked: asked,
+    set_slot: scope_fn::def_nr(b, "OpSetDbRef"),
+    closure_of: scope_fn::def_nr(b, "OpFnRefClosure"),
+    copy: scope_fn::def_nr(b, "OpCopyRecord"),
+    line: def.position.line
+  };
+  walk(p, def.code[0]!, -1);
+  p
+}
+
+fn leave(p: Places) {
+  p.path.remove(len(p.path) - 1);
+}
+
+// Read `n`, whose value is assigned to `to`.
+fn walk(p: Places, n: ir::Node, to: integer) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => {
+      p.sets += [Bind { var: var, rhs: inner, path: p.path }];
+      note_set(p, var, inner);
+      walk(p, inner, var);
+    },
+    NdBlock { block } => {
+      // A block the compiler made of a value is no scope of the text.
+      name = block[0]!.name;
+      scope = name == "block" || name == "For block" || name == "match_arm";
+      line = p.line;
+      if scope {
+        p.blocks += 1;
+        p.path += [Around { nr: p.blocks, looped: false }];
+      }
+      list(p, scope_fn::children(u), to);
+      if scope {
+        leave(p);
+      }
+      p.line = line;
+    },
+    NdLoop => {
+      p.blocks += 1;
+      p.path += [Around { nr: p.blocks, looped: true }];
+      list(p, scope_fn::children(u), -1);
+      leave(p);
+    },
+    NdInsert => list(p, scope_fn::children(u), to),
+    NdIf { cond, t, f } => {
+      walk(p, cond, -1);
+      walk(p, t, to);
+      walk(p, f, to);
+    },
+    NdCall { def_nr, args } => {
+      note_call(p, def_nr, args, to);
+      for a in args {
+        walk(p, a, -1);
+      }
+    },
+    _ => for c in scope_fn::children(u) {
+      walk(p, c, -1);
+    }
+  }
+}
+
+fn list(p: Places, ops: vector<ir::Node>, to: integer) {
+  for o in ops {
+    match scope_fn::unspan(o) {
+      NdLine { n: l } => { p.line = l; },
+      _ => {}
+    }
+    walk(p, o, if o#index + 1 == len(ops) { to } else { -1 });
+  }
+}
+
+fn put(p: Places, closure: Source, holder: integer, itself: boolean, by: integer) {
+  p.puts += [Put { closure: closure, holder: holder, itself: itself, by: by, line: p.line, path: p.path, after: len(p.sets) }];
+}
+
+// A closure given to a `&` parameter: the one a parameter holds, or one that calls it.
+fn note_set(p: Places, t: integer, rhs: ir::Node) {
+  linked = match scope_fn::tp(p.f, t) { TyRefVar { inner } => is_closure(inner), _ => false };
+  if !linked {
+    return;
+  }
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr, args } => for q in scope_wrapped_builds::wrapped_params(p.b, def_nr) {
+      c = source(args[q] ?? ir::NdNull, p.b);
+      if c.kind != 0 {
+        put(p, c, t, false, -1);
+      }
+    },
+    _ => {
+      c = source(rhs, p.b);
+      if c.kind != 0 {
+        put(p, c, t, c.kind == NAME, -1);
+      }
+    }
+  }
+}
+
+// The local a struct copy reads: named, or the buffer of the call that answers it.
+fn copied(p: Places, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => if len(block[0]!.operators) == 0 { -1 } else { copied(p, block[0]!.operators[-1]!) },
+    NdCall { def_nr, args } => {
+      at = binds::hidden_return_buffer_attr(p.b.data.definitions[def_nr]!) ?? -1;
+      if at < 0 { base(n) } else { base(args[at] ?? ir::NdNull) }
+    },
+    _ => base(n)
+  }
+}
+
+fn note_call(p: Places, g: integer, args: vector<ir::Node>, to: integer) {
+  if g == p.set_slot && len(args) > 2 && scope_fn::is_var(args[0]!) {
+    x = match scope_fn::unspan(args[2]!) {
+      NdCall { def_nr, args: of } if def_nr == p.closure_of && len(of) > 0 => match scope_fn::unspan(of[0]!) { NdVar { n: y } => y, _ => -1 },
+      _ => -1
+    };
+    if x >= 0 {
+      p.captures += [Pair { from: base(args[0]!), to: x }];
+      return;
+    }
+  }
+  if g == p.copy && len(args) > 1 {
+    from = copied(p, args[0]!);
+    place = base(args[1]!);
+    if from >= 0 && place >= 0 {
+      p.copies += [Pair { from: from, to: place }];
+      return;
+    }
+  }
+  if len([for a in args if hands_a_closure(p, a) { 1 }]) == 0 {
+    return;
+  }
+  for h in held_through(p.b, g, p.asked) {
+    c = source(args[h.closure] ?? ir::NdNull, p.b);
+    if c.kind == 0 {
+      continue;
+    }
+    lent = base(args[h.holder] ?? ir::NdNull);
+    holders: vector<integer> = [];
+    if p.b.data.definitions[g]!.attributes[h.holder]!.hidden && to >= 0 {
+      holders += [to];
+      if lent >= 0 && scope_fn::is_argument(p.f, lent) {
+        holders += [lent];
+      }
+    } else if lent >= 0 {
+      holders += [lent];
+    }
+    for t in holders {
+      // `put(a, a)`: one name before and after.
+      if !(h.itself && c.kind == NAME && c.v == t) {
+        put(p, c, t, h.itself, g);
+      }
+    }
+  }
+}
+
+fn hands_a_closure(p: Places, a: ir::Node) -> boolean {
+  c = source(a, p.b);
+  c.kind == RECORD || c.kind == MADE || (c.kind == NAME && is_closure(scope_fn::tp(p.f, c.v)))
+}
+
+// The closures a struct built here holds: the record lies in the place it was made in.
+fn built_in_place(p: Places) {
+  found: vector<Pair> = [];
+  for s in p.sets {
+    if !(scope_fn::unspan(s.rhs) is NdCall) || is_closure(scope_fn::tp(p.f, s.var)) {
+      continue;
+    }
+    host = base(s.rhs);
+    if host >= 0 {
+      found += [for c in p.captures if c.from == s.var { Pair { from: c.to, to: host } }];
+    }
+  }
+  // A closure record of its own, given to a `&` parameter.
+  for q in p.puts {
+    if q.closure.kind == RECORD {
+      found += [for c in p.captures if c.from == q.closure.v { Pair { from: c.to, to: q.holder } }];
+    }
+  }
+  for x in found {
+    put(p, Source { kind: NAME, v: x.from }, x.to, false, -1);
+  }
+}
+
+// How many values local `v` is given, and the first of them.
+struct Values { count: integer, first: ir::Node }
+
+fn values(p: Places, v: integer) -> Values {
+  out = Values { count: 0, first: ir::NdNull };
+  for s in p.sets {
+    if s.var == v && !scope_fn::is_null(s.rhs) {
+      out.count += 1;
+      if out.count == 1 {
+        out.first = s.rhs;
+      }
+    }
+  }
+  out
+}
+
+// The name `v` is a second name of, -1 where it is a first one.
+fn earlier(p: Places, v: integer) -> integer {
+  if scope_fn::is_argument(p.f, v) || scope_fn::name(p.f, v).starts_with("_mv_") {
+    return -1;
+  }
+  of = values(p, v);
+  if of.count != 1 {
+    return -1;
+  }
+  match scope_fn::unspan(of.first) { NdVar { n: y } => if y == v { -1 } else { y }, _ => -1 }
+}
+
+// The name whose closure `x` is a second name of.
+fn first_name(p: Places, x: integer) -> integer {
+  at = x;
+  y = earlier(p, at);
+  #ends "each step goes to the one name `at` was given, which the text binds ahead of it"
+  while y >= 0 {
+    at = y;
+    y = earlier(p, at);
+  }
+  at
+}
+
+// The places the struct or closure in `holder` reaches: a struct given one value is what it is copied
+// into.
+fn reached(p: Places, holder: integer) -> vector<integer> {
+  out = [holder];
+  at = 0;
+  #ends "a place joins `out` once, and `at` steps through it"
+  while at < len(out) {
+    h = out[at]!;
+    at += 1;
+    if scope_fn::is_argument(p.f, h) || (!own_name(p, h) && values(p, h).count != 1) {
+      continue;
+    }
+    next = [for c in p.copies if c.from == h { c.to }];
+    for s in p.sets {
+      match scope_fn::unspan(s.rhs) {
+        NdVar { n: y } => if y == h { next += [s.var]; },
+        _ => {}
+      }
+    }
+    for t in next {
+      if !scope_fn::has(out, t) && !scope_fn::name(p.f, t).starts_with("__disp") {
+        out += [t];
+      }
+    }
+  }
+  // A buffer of the compiler's own is no place of the text.
+  [for h in out if scope_fn::is_argument(p.f, h) || !own_name(p, h) { h }]
+}
+
+fn own_name(p: Places, v: integer) -> boolean {
+  scope_fn::name(p.f, v).starts_with("__")
+}
+
+fn begins(path: vector<Around>, with: vector<Around>) -> boolean {
+  if len(with) > len(path) {
+    return false;
+  }
+  for w in with {
+    if path[w#index]!.nr != w.nr {
+      return false;
+    }
+  }
+  true
+}
+
+// How deep in the blocks around `q` local `v` begins: 0 for a parameter, 1 for the body, -1 for one
+// not bound yet.  A block beside `q` may bind a local of the same name, which is one variable here.
+fn depth(p: Places, v: integer, q: Put) -> integer {
+  if scope_fn::is_argument(p.f, v) {
+    return 0;
+  }
+  out = -1;
+  for s in p.sets {
+    if s#index < q.after && s.var == v && begins(q.path, s.path) && (out < 0 || len(s.path) < out) {
+      out = len(s.path);
+    }
+  }
+  out
+}
+
+// The pass of the innermost loop in the first `deep` blocks around `q`, 1 for the function.
+fn pass(q: Put, deep: integer) -> integer {
+  out = 1;
+  for a in q.path {
+    if a#index < deep && a.looped {
+      out = a#index + 1;
+    }
+  }
+  out
+}
+
+// How deep in the blocks around `q` its closure ends; -1 for one this function does not release.
+fn ends_at(p: Places, q: Put) -> integer {
+  if q.closure.kind == RECORD {
+    return pass(q, len(q.path));
+  }
+  if q.closure.kind == MADE {
+    return len(q.path);
+  }
+  first = first_name(p, q.closure.v);
+  if scope_fn::is_argument(p.f, first) {
+    return -1;
+  }
+  deep = depth(p, first, q);
+  if deep < 0 {
+    return -1;
+  }
+  out = -1;
+  for s in p.sets {
+    if s#index < q.after && s.var == first {
+      c = source(s.rhs, p.b);
+      if c.kind == MADE {
+        out = max(out, deep);
+      } else if c.kind == RECORD {
+        out = max(out, pass(q, deep));
+      }
+    }
+  }
+  out
+}
+
+// The parameters of `g` that end up called by what another one holds.
+pub fn held_by(b: ir::Bundle, g: integer) -> vector<Held> {
+  held_through(b, g, [])
+}
+
+// The visible or hidden parameter variable `v` is, -1 for none.
+fn parameter(def: ir::Definition, v: integer) -> integer {
+  if scope_fn::is_argument(def.variables, v) {
+    for a in def.attributes {
+      if a.name == scope_fn::name(def.variables, v) {
+        return a#index;
+      }
+    }
+  }
+  -1
+}
+
+// `held_by`, with the functions of `asked` being answered already: one met again on the way adds
+// nothing its other calls do not.
+fn held_through(b: ir::Bundle, g: integer, asked: vector<integer>) -> vector<Held> {
+  out: vector<Held> = [];
+  def = b.data.definitions[g]!;
+  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) || scope_fn::has(asked, g) || len([for a in def.attributes if is_closure(a.typedef[0] ?? ir::TyVoid) { 1 }]) == 0 {
+    return out;
+  }
+  p = places_of(b, g, asked + [g]);
+  built_in_place(p);
+  for q in p.puts {
+    if q.closure.kind != NAME {
+      continue;
+    }
+    closure = parameter(def, first_name(p, q.closure.v));
+    if closure < 0 {
+      continue;
+    }
+    for h in reached(p, q.holder) {
+      holder = parameter(def, h);
+      if holder >= 0 && holder != closure && len([for o in out if o.closure == closure && o.holder == holder && o.itself == q.itself { 1 }]) == 0 {
+        out += [Held { closure: closure, holder: holder, itself: q.itself }];
+      }
+    }
+  }
+  out
+}
+
+// The refusals of every definition from `std_end` on.
+pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
+  out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
+  if env_variable("LOFT_NO_OUTLIVED_CLOSURE_REFUSAL") != null {
+    return out;
+  }
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    // A twin's calls are those of the function it was made from.
+    if def.def_type == 1 && len(def.code) > 0 && !def.name.contains("@") {
+      refuse_in(b, d_nr, def, out);
+    }
+  }
+  out
+}
+
+fn refuse_in(b: ir::Bundle, d_nr: integer, def: ir::Definition, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
+  p = places_of(b, d_nr, []);
+  told: vector<Pair> = [];
+  for q in p.puts {
+    // A closure given as it is, on some paths, ends with neither name.
+    ends = if q.by < 0 || q.itself { -1 } else { ends_at(p, q) };
+    if ends < 0 {
+      continue;
+    }
+    holder = -1;
+    for h in reached(p, q.holder) {
+      deep = depth(p, h, q);
+      if deep >= 0 && deep < ends {
+        holder = h;
+        break;
+      }
+    }
+    if holder >= 0 && len([for t in told if t.from == holder && t.to == q.line { 1 }]) == 0 {
+      told += [Pair { from: holder, to: q.line }];
+      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: q.line, message: message(def, q, holder) }];
+    }
+  }
+}
+
+fn spelled(f: ir::Function, v: integer) -> text {
+  name = scope_fn::name(f, v);
+  at = name.find("#") ?? len(name);
+  name[..at]
+}
+
+fn message(def: ir::Definition, q: Put, holder: integer) -> text {
+  f = def.variables;
+  h = spelled(f, holder);
+  named = q.closure.kind == NAME && !scope_fn::name(f, q.closure.v).starts_with("_");
+  x = if named { spelled(f, q.closure.v) } else { "" };
+  at = parameter(def, holder);
+  if at >= 0 {
+    keeps = if def.attributes[at]!.hidden { "what this function answers" } else { "`{h}`, which is the caller's," };
+    calls = if named { "`{x}`" } else { "a closure this line makes" };
+    return "{keeps} cannot keep a closure that calls {calls}: that one is released when this function ends — make it in the caller, beside what keeps it, and take it as a parameter (`f: fn(…)`)";
+  }
+  if named {
+    "`{h}` is from outside the block of `{x}`, so it cannot keep a closure that calls `{x}`: that one is released at the block's end — bind `{x}` first beside `{h}`, ahead of the block"
+  } else {
+    "`{h}` is from outside this block, so it cannot keep a closure that calls one made here: that one is released at the block's end — give it a name that is bound first beside `{h}`"
+  }
+}

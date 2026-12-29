@@ -1790,4 +1790,44 @@ impl Run<'_> {
             self.bind(s, *w, &Val::null());
         }
     }
+
+    /// `@FR-L-CapOwn` — a call that puts a closure it is handed in a struct: the struct
+    /// names that closure's store and does not own it.  `to` is the local the call is bound to,
+    /// where the struct is its answer.  `LOFT_RECORDS_NO_PUT_CLOSURE=1` reads the struct as naming
+    /// none.
+    pub(super) fn closures_put(&self, s: &mut State, d: u32, args: &[Value], to: Option<u16>) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PUT_CLOSURE").is_some()) {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let hands = |a: &Value| {
+            Self::tail_var(a).filter(|&v| {
+                v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::Function(..))
+            })
+        };
+        if !args.iter().any(|a| hands(a).is_some()) {
+            return;
+        }
+        for h in crate::scopes::held_by(self.data, d) {
+            let Some(f) = args.get(h.closure).and_then(hands) else {
+                continue;
+            };
+            let answered = self.data.def(d).attributes()[h.holder].hidden;
+            let holder = if answered {
+                to.or_else(|| self.holder_root(args.get(h.holder)))
+            } else {
+                match args.get(h.holder).map(Value::unspan) {
+                    Some(Value::Call(_, of)) => self.holder_root(of.first()),
+                    place => self.holder_root(place),
+                }
+            };
+            if let Some(holder) = holder {
+                let held: Pts = Self::stores_of(&Self::pts(s, f))
+                    .into_iter()
+                    .map(Pt::Store)
+                    .collect();
+                s.points.entry(holder).or_default().extend(held);
+            }
+        }
+    }
 }
