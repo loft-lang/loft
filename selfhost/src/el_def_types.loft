@@ -436,8 +436,9 @@ pub fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, va
   d = el::def_nr(e, name);
   if d < 0 {
     d = el::add_def(e, name, dpos, el::DT_ENUM);
-  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
-    // A forward reference's stub is adopted (`note_stub_adopted`).
+  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
+    // A forward reference's stub is adopted (`note_stub_adopted`), one a module this file imports
+    // left as well (loft#801).
     e.b.data.definitions[d].def_type = el::DT_ENUM;
     e.b.data.definitions[d].position = dpos;
     e.adopted += [d];
