@@ -4593,6 +4593,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 // At the SECOND closure that captures it — the one that makes the variable
                 // shared — not wherever the lexer stands when the function ends (loft#2089).
                 let at = *self.data.def(second).position();
+                let name = crate::variables::author_spelling(name);
                 diagnostic_at!(
                     self.lexer,
                     &at,

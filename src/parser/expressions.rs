@@ -7012,7 +7012,9 @@ use a separate collection or add after the loop"
             && var_nr != u16::MAX
             && ended_any == Some(var_nr)
             && !self.vars.was_loop_var(var_nr)
-            && self.vars.is_amp_link(var_nr) != self.amp_pending
+            && (self.vars.is_amp_link(var_nr) != self.amp_pending
+                // Nor is a second link the one a closure captured (loft#3017).
+                || self.amp_pending && self.captured_vars.contains(&(self.context, var_nr)))
             && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
             && !crate::keys::env_set("LOFT_NO_LINK_SPLIT");
         let (new_binding, new_binding_type);

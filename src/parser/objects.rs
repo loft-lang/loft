@@ -816,6 +816,7 @@ impl Parser {
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
         self.first_pass
             && (self.captured_vars.contains(&(self.context, old))
+                || matches!(self.vars.tp(old).base(), Type::Function(..))
                 || !self.vars.is_declared(old) && self.vars.tp(old).is_unknown())
     }
 
