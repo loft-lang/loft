@@ -849,7 +849,7 @@ fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a
         return false;
     }
     let name = super::capture_builds::capture_name(data, function, record, a);
-    let v = function.var(crate::variables::VarName::written(&name));
+    let v = function.var_by_own_name(&name);
     v != u16::MAX
         && function.is_argument(v)
         && matches!(function.tp(v).peel_link().base(), Type::Vector(..))
@@ -2403,7 +2403,7 @@ pub(super) fn owning_record_locals(
     // Both spellings of "the record took this local's store", the pair `CaptureBuilds` carries:
     // a STRUCT capture names the local outright, a COLLECTION capture names a view whose
     // backing local is this one.
-    let name = function.written_name(v).to_string();
+    let name = function.name(v).to_string();
     // A scalar ARGUMENT the closure mutates lives in a shadow cell (`__bx_<name>`,
     // `promote_boxed_scalar_arg`), and the record's attribute keeps the argument's name: the
     // shadow answers to it.  Unnamed, a run that skipped the build released the cell nowhere
@@ -3909,8 +3909,8 @@ pub(super) fn record_adopts_capture(
     if let Type::Reference(cell, _) = data.attr_type(record, a)
         && data.def(cell).label().starts_with("__cell_")
     {
-        let bound = function.var(crate::variables::VarName::written(
-            &data.attr_name(record, a),
+        let bound = function.var_by_own_name(&super::capture_builds::capture_name(
+            data, function, record, a,
         ));
         if bound != u16::MAX
             && (builds.assigned.contains(&bound)

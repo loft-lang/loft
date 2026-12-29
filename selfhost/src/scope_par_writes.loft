@@ -828,7 +828,7 @@ fn closure_written_at(b: ir::Bundle, lambda: integer, visited: &vector<Visited>)
   captures: vector<text> = [for ca in b.data.definitions[rec]!.attributes { ca.name }];
   clos_taint = bit_of(clos_attr);
   links = collect_refvar_links(def, b);
-  out: vector<text> = [for mc in def.mutated_captures if captures.contains(mc.name) { mc.name }];
+  out: vector<text> = [for cap in captures if len([for mc in def.mutated_captures if mc.name == cap || mc.name == scope_fn::spelled(cap) { 1 }]) > 0 { cap }];
   sc = ClosureWrittenScan { nested: [], every: false };
   if len(def.code) > 0 {
     walk_closure_written(b, def, links, clos_taint, visited, def.code[0]!, sc);

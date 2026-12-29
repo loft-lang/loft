@@ -568,7 +568,7 @@ fn vector_param_with_owner_slot(b: ir::Bundle, f: ir::Function, record: integer,
     return false;
   }
   // (The local the slot holds in this frame: a frame's own slot is named for it, loft#2886.)
-  v = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+  v = scope_fn::var_by_own_name(f, scope_capture_builds::capture_name(b, f, record, a));
   v >= 0 && scope_fn::is_argument(f, v) && (scope_fn::base(opt_names::peel_link(scope_fn::tp(f, v))) is TyVector)
 }
 
@@ -1642,7 +1642,7 @@ fn slot_takes_store_of(b: ir::Bundle, f: ir::Function, builds: scope_capture_bui
 // (`__bx_<name>`) whose record attribute keeps the argument's name: the shadow answers to it
 // (loft#2639, `LOFT_NO_SHADOW_CELL_OWNER=1` matches the shadow's own name only).
 pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> vector<integer> {
-  nm = scope_fn::written_name(f, v);
+  nm = scope_fn::name(f, v);
   pa = scope_fn::promoted_from(f, v);
   arg_name = if pa >= 0 && pa < scope_fn::count(f) && env_variable("LOFT_NO_SHADOW_CELL_OWNER") == null { scope_fn::name(f, pa) } else { "" };
   // A captured closure is held through the closure half of its fn-ref.
@@ -3072,9 +3072,13 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   }
   match scope_fn::base(at.typedef[0] ?? ir::TyVoid) {
     // A `__cell_<T>` boxed for this closure is the record's alone, where this frame declares the
-    // binding; a nested lambda relaying it outward has none (loft#1236).
-    TyReference { n: cell } => if cell >= 0 && ir::def_label(b.data.definitions[cell]!).starts_with("__cell_") && scope_fn::var(f, at.name) >= 0 {
-      return true;
+    // binding; a nested lambda relaying it outward has none (loft#1236), or a variable of the
+    // name that no statement of this frame assigns.
+    TyReference { n: cell } => if cell >= 0 && ir::def_label(b.data.definitions[cell]!).starts_with("__cell_") {
+      bound = scope_fn::var_by_own_name(f, scope_capture_builds::capture_name(b, f, record, a));
+      if bound >= 0 {
+        return scope_fn::has(builds.assigned, bound) || env_variable("LOFT_NO_RELAY_CAPTURE_BORROW") != null;
+      }
     },
     _ => {}
   }

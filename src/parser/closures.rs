@@ -20,6 +20,17 @@ pub(crate) const FN_FIELD_REPLACE: &str = "fn_ref_field_replace";
 pub(crate) const FN_FIELD_CURE: &str = "write the lambda inline in the struct literal or the \
      field assignment, or keep the state it needs in a field beside a plain fn";
 
+/// The endings of the slots that go with a capture's, and stand beside it.
+const BESIDE_A_CAPTURE: [&str; 3] = ["__clos", "__own", crate::data::EXIT_SLOT];
+
+/// A slot name split into the capture's and the ending that says what stands beside it.
+fn slot_ending(name: &str) -> (&str, &'static str) {
+    BESIDE_A_CAPTURE
+        .iter()
+        .find_map(|end| name.strip_suffix(end).map(|capture| (capture, *end)))
+        .unwrap_or((name, ""))
+}
+
 /// loft#1874 — for a lambda whose closure record is a fn field's UNION, the capture slots its
 /// build does NOT write: the new record is claimed with whatever bytes the store held there
 /// (C137), and its cascade reads every capture slot of the union, so each starts empty.
@@ -1304,16 +1315,17 @@ impl Parser {
             .map(|a| (a.name.clone(), a.typedef.clone(), a.value_const))
             .collect();
         for (name, tp, value_const) in attrs {
-            let beside = ["__clos", "__own", crate::data::EXIT_SLOT]
-                .iter()
-                .find_map(|end| {
-                    let capture = name.strip_suffix(end)?;
-                    let slot = self.capture_alias.get(&(lambda, capture.to_string()))?;
-                    (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
-                });
+            let spelled = self.spelled_slot(lambda, &name);
+            let beside = BESIDE_A_CAPTURE.iter().find_map(|end| {
+                let capture = name.strip_suffix(end)?;
+                let slot = self
+                    .capture_alias
+                    .get(&(lambda, self.spelled_slot(lambda, capture)))?;
+                (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
+            });
             if let Some(slot) = &beside {
                 self.capture_alias
-                    .insert((lambda, name.clone()), slot.clone());
+                    .insert((lambda, spelled.clone()), slot.clone());
                 if self.data.attr(into, slot) != usize::MAX {
                     continue;
                 }
@@ -1334,7 +1346,7 @@ impl Parser {
             } else if other_frame {
                 let fa = self.data.attr(into, &framed);
                 if fa != usize::MAX && self.data.attr_type(into, fa) == tp {
-                    self.capture_alias.insert((lambda, name.clone()), framed);
+                    self.capture_alias.insert((lambda, spelled), framed);
                     continue;
                 }
                 let alias = if fa == usize::MAX {
@@ -1342,15 +1354,13 @@ impl Parser {
                 } else {
                     format!("{name}__{lambda}")
                 };
-                self.capture_alias
-                    .insert((lambda, name.clone()), alias.clone());
+                self.capture_alias.insert((lambda, spelled), alias.clone());
                 alias
             } else if self.data.attr_type(into, at) == tp {
                 continue;
             } else {
                 let alias = format!("{name}__{lambda}");
-                self.capture_alias
-                    .insert((lambda, name.clone()), alias.clone());
+                self.capture_alias.insert((lambda, spelled), alias.clone());
                 alias
             };
             self.union_slot_frames.insert((into, slot.clone()), frame);
@@ -1370,11 +1380,32 @@ impl Parser {
     }
 
     /// The attribute of closure record `rec` that holds lambda `lambda`'s capture `name` —
-    /// `name` itself, or the alias a fn field's union record gave it (loft#1874).
+    /// the captured variable's own name, or the alias a fn field's union record gave it
+    /// (loft#1874).
     pub(crate) fn capture_attr(&self, lambda: u32, rec: u32, name: &str) -> usize {
         match self.capture_alias.get(&(lambda, name.to_string())) {
             Some(alias) => self.data.attr(rec, alias),
-            None => self.data.attr(rec, name),
+            None => self.data.attr(rec, &self.own_slot(lambda, name)),
+        }
+    }
+
+    /// The slot name of lambda `lambda`'s capture spelled `name`: the captured variable's own name
+    /// (`@FR-B-Scope`, loft#3017), which is the spelling unless that named another variable first.
+    /// `name` may carry the ending of a slot beside a capture ([`Self::merge_closure_attrs`]).
+    pub(crate) fn own_slot(&self, lambda: u32, name: &str) -> String {
+        let (capture, end) = slot_ending(name);
+        match self.captured_own_name(lambda, capture) {
+            Some(own) => format!("{own}{end}"),
+            None => name.to_string(),
+        }
+    }
+
+    /// The inverse of [`Self::own_slot`]: how lambda `lambda` spells the capture of slot `slot`.
+    pub(crate) fn spelled_slot(&self, lambda: u32, slot: &str) -> String {
+        let (own, end) = slot_ending(slot);
+        match self.captured_as(lambda, own) {
+            Some(spelled) if spelled != own => format!("{spelled}{end}"),
+            _ => slot.to_string(),
         }
     }
 

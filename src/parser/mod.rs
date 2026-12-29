@@ -1988,6 +1988,23 @@ pub struct Parser {
     /// Accumulates captured variable names and types during lambda body parsing.
     /// Reset at the start of each lambda; read after parsing to synthesize the closure record.
     pub(crate) captured_names: Vec<(String, Type)>,
+    /// `@FR-B-Scope` — the `(function, variable)` pairs a closure captured, noted on pass 1.
+    pub(crate) captured_vars: HashSet<(u32, u16)>,
+    /// `(lambda, spelling)` — the name of its own the captured variable has, where its spelling
+    /// named another variable before it (`q#300091`).
+    pub(crate) captured_own: std::collections::HashMap<(u32, String), String>,
+    /// `(function, line, column, spelling)` of a statement — the variable pass 1 gave its bind,
+    /// where the spelling had named another ([`Self::rebind_after_block`]).
+    pub(crate) split_at: std::collections::HashMap<(u32, u32, u32, String), u16>,
+    /// Where the assignment being parsed starts.
+    pub(crate) assign_at: (u32, u32),
+    /// Pass 1: `(function, variable)` → the statement that bound its name again after its block
+    /// ended, where nothing asked for a variable apart ([`Self::split_rebound_names`]).
+    pub(crate) rebound_at: std::collections::HashMap<(u32, u16), (u32, u32)>,
+    /// The same of every name the lambda being parsed may capture, by spelling, and what the
+    /// lambdas around it had ([`Self::capture_const_saved`]'s order).
+    pub(crate) capture_own: std::collections::HashMap<String, String>,
+    pub(crate) capture_own_saved: Vec<std::collections::HashMap<String, String>>,
     /// The vector locals whose value-branch bind was written out per arm
     /// (`sink_vec_bind_into_arms`), by defining function and name.  The return-promotion
     /// ladder reads "bound to a branch" off the body's `Set(v, If)`, a shape the rewrite
@@ -3172,6 +3189,13 @@ impl Parser {
             linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
+            captured_vars: HashSet::new(),
+            captured_own: std::collections::HashMap::new(),
+            split_at: std::collections::HashMap::new(),
+            assign_at: (0, 0),
+            rebound_at: std::collections::HashMap::new(),
+            capture_own: std::collections::HashMap::new(),
+            capture_own_saved: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             capture_alias: std::collections::HashMap::new(),
             own_closure_record: std::collections::HashMap::new(),
