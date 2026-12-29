@@ -15,6 +15,7 @@ use el_ir;
 use fold;
 use el_vars;
 use el_types;
+use el_variant_answers;
 use el_refhome;
 use el_read_values;
 use el_schema;
@@ -598,6 +599,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (What the body itself answers, before any delivery: a short lambda with no declared
   // result takes it, loft#945.)
   vars.tail_tp = [b.tp];
+  el_variant_answers::note_answer(e, b.tp);
   // `block_result`'s conversion of a `null` tail to the declared result: the type's own null
   // (`Parser::null_value`) — the sentinel of a record or a vector, a scalar's or a text's
   // `OpConv…FromNull` (a text then delivered through its hidden buffer, `el_tret`).
