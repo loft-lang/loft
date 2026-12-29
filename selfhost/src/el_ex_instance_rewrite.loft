@@ -718,12 +718,15 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
   } else {
     match ret_base { TyVector { inner: rve } => rve, _ => ir::TyVoid }
   };
-  owned = if listed || ret_base is TyVector { ir::TyVector { inner: elm, dep: [] } } else { ret_base };
+  // (Where only views are copied the copy is of the declared type, its `?` with it: a leaf that
+  // answers nothing leaves the copy absent.)
+  ret_whole = el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid);
+  owned = if listed { ir::TyVector { inner: elm, dep: [] } } else { ret_whole };
   ctx = e.context;
   e.context = d;
   bl = fill_return_copy(e, vars, bl, owned, yielded, views);
   e.context = ctx;
-  e.b.data.definitions[d].returned = [if (el::def(e, d).returned[0] ?? ir::TyVoid) is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+  e.b.data.definitions[d].returned = [if ret_whole is TyOptional && !(owned is TyOptional) { ir::TyOptional { inner: owned } } else { owned }];
   e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
   e.b.data.definitions[d].variables = el_vars::stored(vars);
 }
@@ -735,7 +738,7 @@ pub fn fill_return_copy(e: el::El, vars: el_vars::Vars, body: ir::Block, owned: 
   bl = body;
   copy = el_vars::create_unique(vars, "__ret_copy", owned);
   el_vars::set_defined(vars, copy);
-  rec = match owned { TyVector { inner } => el_ex_vector::append_row(e, inner), _ => -1 };
+  rec = match el_types::base(owned) { TyVector { inner } => el_ex_vector::append_row(e, inner), _ => -1 };
   ops: vector<ir::Node> = [for o0 in bl.operators { o0 }];
   for p in yielded {
     ops = copy_pass(e, vars, ops, p, yielded, copy, rec, false, owned);

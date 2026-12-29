@@ -519,7 +519,7 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
           returned_params(vars, o, o#index + 1 == k, yielded);
         }
         if len(yielded) > 0 || len([for o in bl.operators if el_ex_generic::has_view_return_leaf(e, vars, o, o#index + 1 == k) { 1 }]) > 0 {
-          bl = el_ex_instance_rewrite::fill_return_copy(e, vars, bl, el_types::without_deps(rb), yielded, true);
+          bl = el_ex_instance_rewrite::fill_return_copy(e, vars, bl, el_types::without_deps(ret), yielded, true);
         }
       } else {
         held: vector<integer> = [];
