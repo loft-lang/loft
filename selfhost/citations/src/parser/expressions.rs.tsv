@@ -50,7 +50,6 @@ registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, 
 registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_binary.loft
 registered	loft#1009	The port clamps a compound assignment's result to a narrow alias's range in `guard_compound`.	selfhost/src/el_convert.loft
 registered	loft#1023	A generic instantiated before its body exists takes the pass-2 body in the port's `has_body`.	selfhost/src/el_ex_instance.loft
-registered	loft#1266	The members a struct literal fills itself are skipped by the port's group re-index in `fields_at`.	selfhost/src/el_ex_into.loft
 registered	loft#1486	A guarded backing (an append's conditional mint) is the port's `release_guarded_backings`, not a borrow.	selfhost/src/el_vars.loft
 registered	loft#2131	The store a call arm delivers into is joined with the other arms in the port's scope pass (`lift_join_arm_tails`).	selfhost/src/scope_args.loft
 registered	loft#2306	A slice with a nullable bound is absent in the port's `slice`.	selfhost/src/el_ex_vector.loft
@@ -78,7 +77,6 @@ registered	@FR-T-Ref-Src	The port judges the tuple place a `&(…)` names where 
 registered	loft#1804	The cures a refused narrowing names, and the mask that is no cure, are the port's `narrowing_cures`.	selfhost/src/el_convert.loft
 registered	loft#1812	The checked cast offered for a nullable narrow target is in the port's `narrowing_cures`.	selfhost/src/el_convert.loft
 registered	loft#2422	A text parameter promoted to a local is the port's `promote_text_param`.	selfhost/src/el_vars.loft
-registered	DATABASE.md	The view-spine resets a primary's clear owes, the shape DATABASE.md documents, are the port's `keyed_group_clear`.	selfhost/src/el_ex_into.loft
 registered	STORE_RECORDS.md	It documents the `LOFT_*` store-record switches, which are Rust-side checks the port does not have.
 registered	loft#698	The port hoists a field default into a function of its own in `hoisted_default`, parsed as any body is.	selfhost/src/el_definitions.loft
 registered	loft#1903	The port unboxes a yielded call's tuple record before the hand-over in `yield_expr`.	selfhost/src/el_ex_loop.loft

@@ -487,19 +487,15 @@ pub fn key_contents(ts: vector<ir::DbType>, tp: integer) -> vector<integer>? {
 }
 
 // Is field `i` one a record's text and its comparison go through: a field outside every linked
-// group, or the group's first declared member (`@FR-Col-Group`).  The member that owns the
-// records may be another one (`group_owner`).  `group_written`.
+// group, or the member that owns the group's records (`@FR-Col-Group`) — its first vector, which
+// alone holds every record, or its first member where it has none: the one member the view marker
+// does not lead.  `group_written`.
 pub fn group_written(fields: const vector<ir::DbField>, i: integer) -> boolean {
-  for m in fields[i]!.other_indexes {
-    if m < i {
-      return false;
-    }
-  }
-  true
+  (fields[i]!.other_indexes[0] ?? 0) != 65535
 }
 
 // Is field `i` one a record's text shows: not the enum tag, not a `#` field, not the captures beside
-// a function field, of a linked group only the first member.  Every other field is shown, a null one
+// a function field, of a linked group only the member that owns its records.  Every other field is shown, a null one
 // as `null` (`@FR-F-Render-Fields`, `@C143`).
 pub fn shown_field(fields: const vector<ir::DbField>, i: integer) -> boolean {
   f = fields[i]!;

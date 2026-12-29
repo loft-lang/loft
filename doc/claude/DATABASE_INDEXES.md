@@ -273,8 +273,7 @@ decides which when the group is built: its first vector is the PRIMARY, wherever
 or its first keyed member when it has no vector, and every other member gets a leading
 `u16::MAX` on its `other_indexes` marking it a VIEW. That marker is the only place the
 ownership fact lives, and its readers are the copy, the JSON default-init, the struct teardown
-walk, and the clear. A record's text and its comparison go through the first DECLARED member
-instead, whether or not it owns the records (`Field::group_written`).
+walk, the clear, and a record's text and its comparison (`Field::group_written`).
 
 Because the group is auto-formed, a struct literal that gives RECORDS to two members
 reads as two collections and behaves as one. That is documented behaviour, so it is not
