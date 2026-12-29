@@ -664,7 +664,7 @@ pub fn compile_bundle_with_placed(
       b_for_lint.open_world = true;
     }
     lil_layout::warn(e.diags, b_for_lint, f);
-    post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
+    post_scope_lints::bind_and_lint(e, b_for_lint, tree ?? 0, upto);
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;
       if !diagnostics::has_errors(e.diags) {
@@ -1876,8 +1876,7 @@ pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vec
     post_scope_lints::c_binding_call_unsupported(e, e.b);
     if len(e.refused) == 0 {
       b = front_bundle::graft(std, e.b);
-      b_lint = front_bundle::lint_snapshot(b);
-      post_scope_lints::run_post_scope_lints(e, b_lint, tree!);
+      post_scope_lints::bind_and_lint(e, b, tree!, upto);
       if world != "" { lil_layout::warn_running(e.diags, b, f, world); }
     }
   }

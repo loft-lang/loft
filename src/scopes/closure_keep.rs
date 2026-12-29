@@ -1930,7 +1930,9 @@ fn builds_all_move(
     let mut moved: HashMap<u16, Vec<u16>> = HashMap::default();
     let mut captured: HashSet<u16> = HashSet::default();
     for (r, build) in builds {
-        for (x, backing) in build_moves(r, build, data, function, code, borrowed_params)? {
+        for (x, backing) in build_moves(r, build, data, function, code, &|x| {
+            borrowed_params && function.is_argument(x)
+        })? {
             if !captured.insert(x) {
                 return None;
             }
@@ -1941,15 +1943,15 @@ fn builds_all_move(
 }
 
 /// The literals the build of record `r` captures, each with its backing, where every capture is
-/// one nothing reads after the build; `None` where one is not.  With `borrowed_params` a captured
-/// parameter is passed over.
+/// one nothing reads after the build; `None` where one is not.  A capture `borrowed` holds for is
+/// passed over: another owns its store.
 fn build_moves(
     r: u16,
     build: &Block,
     data: &Data,
     function: &Function,
     code: &Value,
-    borrowed_params: bool,
+    borrowed: &dyn Fn(u16) -> bool,
 ) -> Option<Vec<(u16, u16)>> {
     let database = data.def_nr("OpDatabase");
     let set_dbref = data.def_nr("OpSetDbRef");
@@ -1969,7 +1971,7 @@ fn build_moves(
             return None;
         };
         // A parameter's store is the caller's: the record borrows it, and moves without it.
-        if function.is_argument(*x) && borrowed_params {
+        if borrowed(*x) {
             continue;
         }
         let backing = own_literal_backing(*x, data, function, code)?;
@@ -1999,6 +2001,17 @@ pub(super) fn given_by(
     function: &Function,
     code: &Value,
 ) -> Option<Given> {
+    given_beside(value, data, function, code, &|x| function.is_argument(x))
+}
+
+/// [`given_by`], for a record that leaves the captures `borrowed` holds for where they are.
+pub(super) fn given_beside(
+    value: &Value,
+    data: &Data,
+    function: &Function,
+    code: &Value,
+    borrowed: &dyn Fn(u16) -> bool,
+) -> Option<Given> {
     let Value::Block(build) = value.unspan() else {
         // No fn-ref the callee could be handed is the one asked about, so none is named.
         return Scopes::rhs_is_another_closure(value, u16::MAX, function, data)
@@ -2011,7 +2024,7 @@ pub(super) fn given_by(
     let r = build.operators.iter().find_map(|o| built_by(o, database))?;
     let mut minted = 0usize;
     code.walk(&mut |n| minted += usize::from(built_by(n, database) == Some(r)));
-    let moves = build_moves(r, build, data, function, code, true)?;
+    let moves = build_moves(r, build, data, function, code, borrowed)?;
     let twice = |i: usize| moves[..i].iter().any(|(x, _)| *x == moves[i].0);
     if minted != 1 || (0..moves.len()).any(twice) {
         return None;

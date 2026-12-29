@@ -36,6 +36,7 @@ use ir_ctor_literal;
 use scope_witness;
 use scope_displaced_closure;
 use scope_held_answer;
+use scope_wrapper_chains;
 use scope_capture_builds;
 use scope_closure_copy;
 
@@ -161,6 +162,8 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     caller = queue[at]!;
     at += 1;
     settle_exits(b, caller);
+    scope_wrapper_chains::call_by_name(b, caller);
+    scope_wrapper_chains::name_inner_calls(b, caller);
     lend_copies(b, ops, from, caller, queue);
     hand_over_closures(b, ops, from, caller, built, queue);
     f = b.data.definitions[caller]!.variables;
@@ -1049,7 +1052,7 @@ fn returns_in(n: ir::Node, out: vector<ir::Node>) {
 
 // A function of this compilation with a body of its own
 // that a variant can copy.
-fn movable_callee(b: ir::Bundle, from: integer, g: integer) -> boolean {
+pub fn movable_callee(b: ir::Bundle, from: integer, g: integer) -> boolean {
   if g < from || g >= len(b.data.definitions) {
     return false;
   }
@@ -2707,7 +2710,7 @@ fn unbind_buffer(n: ir::Node, w: integer) -> ir::Node {
 
 // A definition `g`'s twin under `name`: the same body, no `pub` API, no parent.  A variant is a
 // twin (@FR-Fact-Twin) whose key — the source definition and the mask — is spelled into its name.
-fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
+pub fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[g]!];
   b.data.definitions[t].name = name;

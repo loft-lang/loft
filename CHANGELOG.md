@@ -95,6 +95,11 @@ function, that closure read released memory.  A choice that stayed in the functi
 rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
 `return` (#3274).
 
+**A link of a chain of closures is not made again while a loop keeps the chain.**  After `b = wrap(f); a = wrap(b);` in a
+loop, with `a` from outside it, `if i == 1 { b = made(9); }` is refused: give the new closure a name of its own.
+Making the chain in an inner loop, over a closure of the outer one, is refused too: make `b` once, ahead of
+the inner loop.  Some of these programs were right; no text tells them from those that read released memory (#3401).
+
 **All items of a list decide its type.**  `[S { n: 1 }, null]` was a `vector<S>` because of its first item:
 the `null` was stored as a record full of zeros, with a warning.  It is a `vector<S?>` now, as
 `[find(k), S { n: 1 }]` is, and the `null` reads back as absent.  The same holds for every kind of item
@@ -1138,6 +1143,12 @@ where `may` can answer its argument, freed a record twice (loft#3376).
 write to the answer changed the argument, or a store was released twice or never.  A record literal of a
 generic type fills every index of its linked group, and the answer of a callback written in the call,
 `ap(r, |h| { R { a: 3 } })`, is released when it is used in place (loft#3111).
+
+**A closure made over another closure in a loop keeps the one it calls.**  After `f = made(i); b = wrap(f); a = wrap(b);`
+in a loop, `a()` could call a closure the pass had released (#3401).
+
+**A closure given to a `&` parameter replaces the caller's.**  With `fn sets(l: &fn() -> integer, …) { l = …; }`, the
+closure the caller's name held before stayed in memory, or the new one was released twice (#3403).
 
 **A local given an `if` or a `match` again owns the record of the arm that ran.**
 `ft = if i == 0 { may(mk(5)) } else { ex(mk(5), mk(6)).tp }`, where `may` can answer its argument, read a record

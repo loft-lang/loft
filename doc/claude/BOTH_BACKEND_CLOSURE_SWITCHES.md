@@ -266,6 +266,27 @@ releases what it answered.  Guards:
 `L-CapOwn/2929y-a-closure-a-call-replaces-on-some-paths-is-the-names-on-the-others.loft`,
 `H-Drop/2929b-the-hook-of-what-a-replaced-closure-captured-runs-once.loft`.
 
+**`LOFT_NO_WRAPPER_CHAIN_NAMES=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves the names of a chain of
+closures (`a = wrap(wrap(f))`, `b = wrap(f); a = wrap(b)` in a block of the pass) as the text has them
+(`src/scopes/wrapper_chains.rs`): a link then ends ahead of `f`, and `a`, from outside the loop, calls a released closure.
+Guard: `L-CapOwn/3401-a-chain-of-closures-a-loop-makes-is-kept-whole.loft`.
+
+**`LOFT_NO_NAMED_WRAPPER_CALL=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves a call through a local that
+only ever names one function (`w = wrap; a = w(f)`) as a call through a function value (`wrapper_chains.rs`): what it
+makes is then unknown, and the pass releases `f`.
+
+**`LOFT_NO_CAPTURE_HANDED_ON=1`** (`@FR-L-CapOwn`, `@C180`, BOTH backends) reads no parameter that a function hands on to
+the call it answers (`fn nest(f) { wrap(f) }`, `src/capture_takeover.rs`): the caller then releases `f`.
+
+**`LOFT_NO_WRAPPED_BUILD_BORROW=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) takes a closure written in the frame and
+wrapped by a call for one the frame alone holds (`src/scopes/mixed_names.rs`).
+
+**`LOFT_NO_WRITTEN_ANSWER=1`** (`@FR-L-CapOwn`, before the refusals and the scope pass, BOTH backends) keeps a call of a
+function that writes a closure to its `&` parameter (`fn sets(l: &fn() -> integer, f: fn() -> integer) { l = fn() ->
+integer { f() }; }`) as it is; `src/scopes/written_answers.rs` otherwise makes `sets(a, f)` the bind `a = …` of what a
+twin of the function answers.  With the switch the closure `a` held is never released, or `a` calls a released one.
+Guard: `L-CapOwn/3403-a-closure-written-to-a-parameter-replaces-the-callers.loft`.
+
 **`LOFT_NO_PASS_END_VIEW_RESET=1`** (`@FR-L-CapOwn`, `@FR-H-FreeTwice`, the scope pass, BOTH backends) leaves a loop
 pass's view of a closure pointing at the record that pass released (`closure_keep_pass_end`, `src/scopes/closure_keep.rs`).
 A closure kept from an earlier pass and replaced after the loop is then held against that released record.  Guard:
