@@ -691,6 +691,24 @@ static char *loft_cpath(loft_cx *cx, loft_str p, const char *suffix) {
 
 static uint8_t loft_store_verify_image(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r, uint16_t tp, long recorded);
 
+/* `Stores::rebuild_into_scratch`: what is rooted in store `nr`, whose root record is `header` words,
+ * copied into a scratch store, one record behind the other.  The root stands at record 1 there too.
+ * 0xFFFF when the scratch does not hand that record out. */
+static uint16_t loft_image_rebuild(loft_cx *cx, const loft_tdesc *T, uint16_t nr, uint16_t tp, uint32_t header) {
+    uint16_t dst = loft_store_scratch(cx, header + 2);
+    loft_store_t *d = &cx->stores[dst];
+    if (loft_st_claim(cx, d, header) != 1) {
+        loft_store_drop(cx, dst);
+        return 0xFFFF;
+    }
+    int32_t dst_header = loft_st_i32(cx, d, 1, 0);
+    memcpy(d->buf + 8, cx->stores[nr].buf + 8, (size_t) header * 8);
+    loft_st_set_i32(cx, d, 1, 0, dst_header);
+    loft_ref src = { nr, 1, 8, 0 }, to = { dst, 1, 8, 0 };
+    loft_copy_claims(cx, T, tp, src, to);
+    return dst;
+}
+
 /* Stores::persist_copy (`store_persist_copy`): the collection rooted in `r`'s store rebuilt into
  * a scratch store, its trees laid out, written to `path` sized to its content, and the sidecar
  * beside it.  0 on a store with no root, a type no sidecar was prepared for, or an I/O error. */
@@ -700,7 +718,7 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
     int32_t header = loft_st_i32(cx, &cx->stores[r.store_nr], 1, 0);
     if (tp == 0xFFFF || header <= 0 || sc == 0 || sc->tp != tp) return 0;
     uint16_t dst;
-    loft_ref to;
+    loft_ref to = { 0, 1, 8, 0 };
     if (loft_type_has_dbref(cx, T, ntypes, tp, 0)) {
         /* The deep copy below moves records and rewrites no pointer, so a stored reference
          * would still name the LIVE store: such a type is carried through the converter at the
@@ -723,26 +741,13 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
         loft_ub_free(cx, &why);
         if (dst == 0xFFFF) return 0;
         to.store_nr = dst;
-        to.rec = 1;
-        to.pos = 8;
 #else
         return 0;
 #endif
     } else {
-        dst = loft_store_scratch(cx, (uint32_t) header + 2);
-        loft_store_t *d0 = &cx->stores[dst];
-        if (loft_st_claim(cx, d0, (uint32_t) header) != 1) {
-            loft_store_drop(cx, dst);
-            return 0;
-        }
-        int32_t dst_header = loft_st_i32(cx, d0, 1, 0);
-        memcpy(d0->buf + 8, cx->stores[r.store_nr].buf + 8, (size_t) header * 8);
-        loft_st_set_i32(cx, d0, 1, 0, dst_header);
-        loft_ref src = { r.store_nr, 1, 8, 0 };
+        dst = loft_image_rebuild(cx, T, r.store_nr, tp, (uint32_t) header);
+        if (dst == 0xFFFF) return 0;
         to.store_nr = dst;
-        to.rec = 1;
-        to.pos = 8;
-        loft_copy_claims(cx, T, tp, src, to);
     }
     loft_store_t *d = &cx->stores[dst];
     LOFT_SET_KNOWN(*d, tp);
@@ -1326,6 +1331,8 @@ static void loft_rekey_image(loft_cx *cx, const loft_sidecar *sc, loft_ref r) {
 }
 
 
+static const char *loft_image_compact(loft_cx *cx, uint16_t nr, uint32_t *returned);
+
 static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_sidecar *sc) {
     const char *who = "store_load";
     if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores || loft_path_refused(cx, path)) return 0;
@@ -1414,6 +1421,14 @@ static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_si
     if (ok) cx->stores[r.store_nr].legacy_nul = (uint8_t) legacy_nul;
     if (ok && trie_v1) loft_trie_refile(cx, sc->types, sc->tp, r.store_nr);
     if (ok && gate == 2) loft_rekey_image(cx, sc, r);
+    if (ok && !getenv("LOFT_NO_COMPACT_ON_LOAD")) {
+        uint32_t returned = 0;
+        const char *not_done = loft_image_compact(cx, r.store_nr, &returned);
+        if (getenv("LOFT_LOADER_STATS")) {
+            if (not_done) fprintf(stderr, "store_load: not compacted #%u \xe2\x80\x94 %s\n", (unsigned) r.store_nr, not_done);
+            else fprintf(stderr, "store_load: compacted #%u \xe2\x80\x94 %u words returned\n", (unsigned) r.store_nr, returned);
+        }
+    }
     return ok;
 }
 
@@ -1505,6 +1520,52 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
     loft_bits_clear(cx, &s->removed);
     loft_st_resync(cx, s);
     return 1;
+}
+
+/* `Stores::compact_slot`: a store just loaded, written together again when an eighth of it or more
+ * is free space between its records and room inside them.  Only here may records move: the load
+ * replaced every byte, so no reference into the store is live but the one to its root, which
+ * stays (`@FR-H-LongRef`).  0, or why the store was left as it is. */
+static const char *loft_image_compact(loft_cx *cx, uint16_t nr, uint32_t *returned) {
+    loft_store_t *s = &cx->stores[nr];
+    uint16_t tp = LOFT_KNOWN(*s);
+    if (tp == 0xFFFF || !loft_T) return "store records no type, so there is no schema to walk";
+    if (s->read_only) return "store is read-only or borrowed";
+    int32_t header = loft_st_i32(cx, s, LOFT_ST_PRIMARY, 0);
+    if (header <= 0) return "the root block is free or malformed";
+    if (loft_type_has_dbref(cx, loft_T, loft_T_n, tp, 0)) return "the collection holds a shape the rebuild cannot carry";
+    loft_usage u = loft_st_usage(cx, s);
+    if (!u.walk_complete) return "the block chain does not tile the store";
+    if (u.live_end_words <= LOFT_IMG_MIN_WORDS) return "the store is at or below the image floor";
+    if (((uint64_t) (u.live_end_words - u.claimed_words) + cx->vc_slack) * 8 <= u.live_end_words)
+        return "free space between records and slack inside them are together under the eighth the image format already allows";
+    uint16_t dst = loft_image_rebuild(cx, loft_T, nr, tp, (uint32_t) header);
+    if (dst == 0xFFFF) return "a fresh store did not hand out PRIMARY first";
+    loft_store_t *d = &cx->stores[dst];
+    s = &cx->stores[nr];
+    u = loft_st_usage(cx, d);
+    if (u.walk_complete) (void) loft_st_shrink_to(cx, d, u.live_end_words + u.live_end_words / 8);
+    if (d->size >= s->size) {
+        loft_store_drop(cx, dst);
+        return "already dense";
+    }
+    /* The two change buffers, and the one the file filled goes with the scratch. */
+    uint8_t *loose = s->buf;
+    uint32_t was = s->size;
+    loft_heap_moved(cx, s, was, d->size);
+    loft_heap_moved(cx, d, d->size, was);
+    s->buf = d->buf;
+    s->size = d->size;
+    d->buf = loose;
+    d->size = was;
+    *returned = was - s->size;
+    s->needs_coalesce = 0;
+    s->claimed_end = 0;
+    loft_bits_clear(cx, &s->referenced);
+    loft_bits_clear(cx, &s->removed);
+    loft_st_resync(cx, s);
+    loft_store_drop(cx, dst);
+    return 0;
 }
 
 /* ── store_verify (Stores::verify_graph_ok, validate_claims, `@FR-S-Sound`) ─────────────────
@@ -2275,6 +2336,7 @@ static void loft_vc_enter(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_
 static void loft_vc_walk(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
     cx->vc_depth = 0;
     cx->vc_records = 0;
+    cx->vc_slack = 0;
     cx->vc_at = loft_vc_nowhere;
     loft_validate_claims(cx, T, nt, tp, r, problems);
     while (*problems <= 8 && cx->vc_deep_n > 0) {
@@ -2332,6 +2394,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             LOFT_VC_BAD("vector record %u says %u elements of %u bytes and is %u words", cur, len, size, words);
             return;
         }
+        cx->vc_slack += words - (1 + ((uint64_t) len * size + 7) / 8);
         uint8_t k = LOFT_VC_KIND(d->elem);
         if (k == LOFT_VC_NONE) return;
         /* The length check above put every element inside the record: a text or a struct
@@ -2410,6 +2473,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * made dense before anything reads it through this build's placement. */
         if (ents && *problems == 0 && loft_h_written_at_buckets(cx, s, cur) && !loft_h_inline_densify(cx, s, cur))
             LOFT_VC_BAD("hash table record %u holds more entries than its buckets keep", cur);
+        if (ents && *problems == 0) cx->vc_slack += loft_h_inline_slack(cx, s, cur);
         free(ents);
         return;
     }

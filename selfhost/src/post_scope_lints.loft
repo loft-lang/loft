@@ -1589,7 +1589,7 @@ fn walk_fn_lints(
         SMember { e: recv, call: tcall } => {
           if !tcall && recv != null {
             rc_fn = temp_copy_return_callee(cx.p, b, recv!);
-            if rc_fn != "" {
+            if rc_fn != "" && !diagnostics::switched_off("LOFT_NO_LOST_TEMP_WRITE") {
               el::diag_warn(
                 cx,
                 "lost-write",
@@ -1964,7 +1964,7 @@ fn walk_expr_structures(
               }
             }
             cbody = cdef.code[0] ?? ir::NdNull;
-            if pvar >= 0 && !(cbody is NdNull) && (cdef.returned[0] ?? ir::TyVoid) is TyVoid && body_writes_param_field(b, cbody, pvar) {
+            if pvar >= 0 && !(cbody is NdNull) && (cdef.returned[0] ?? ir::TyVoid) is TyVoid && body_writes_param_field(b, cbody, pvar) && !diagnostics::switched_off("LOFT_NO_LOST_TEMP_WRITE") {
               el::diag_warn(
                 cx,
                 "lost-write",

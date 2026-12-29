@@ -184,8 +184,20 @@ fn said_already(d: Diagnostics, lvl: integer, msg: text, target_file: text, ln: 
   false
 }
 
+// The switch that turns the warning `code` off by itself, "" for none (DIAGNOSTICS.md § Switches).
+fn switch_of(code: text) -> text {
+  match code {
+    "constant-condition" => "LOFT_NO_CONSTANT_CONDITION",
+    "narrow-fallback" => "LOFT_NO_NARROW_FALLBACK",
+    "variant-field-unchecked" => "LOFT_NO_VARIANT_FIELD",
+    _ => ""
+  }
+}
+
+pub fn switched_off(name: text) -> boolean { name != "" && env_variable(name) != null }
+
 pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_file: text, ln: integer, cl: integer) {
-  drop_it = if lvl == DG_ADVICE || lvl == DG_WARNING { !reaches_author(d, target_file) } else { said_already(d, lvl, msg, target_file, ln, cl) };
+  drop_it = if lvl == DG_ADVICE || lvl == DG_WARNING { switched_off(switch_of(code)) || !reaches_author(d, target_file) } else { said_already(d, lvl, msg, target_file, ln, cl) };
   d.last_dropped = drop_it;
   if drop_it {
     return;

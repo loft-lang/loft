@@ -2121,6 +2121,9 @@ fn struct_of(b: ir::Bundle, a: ir::Attribute) -> integer {
 
 // warn_dead_stores
 pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
+  if diagnostics::switched_off("LOFT_NO_DEAD_STORES") {
+    return;
+  }
   dmap = opt_vr_disturb::params_map(b, std_end);
   confined: vector<MemoBool> = [];
   apart: vector<MemoApart> = [];

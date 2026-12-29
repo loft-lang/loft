@@ -151,6 +151,7 @@ selfhost_files! {
     the_selfhost_places_tests_pass => "places_test.loft",
     the_selfhost_help_tests_pass => "help_test.loft",
     the_selfhost_cli_outcomes_tests_pass => "cli_outcomes_test.loft",
+    the_selfhost_compact_load_tests_pass => "compact_load_test.loft",
     the_selfhost_host_paths_tests_pass => "host_paths_test.loft",
     the_selfhost_bash_tests_pass => "bash_test.loft",
     the_selfhost_own_code_advice_tests_pass => "own_code_advice_test.loft",

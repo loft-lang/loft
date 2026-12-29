@@ -304,6 +304,7 @@ Done, each with a test that is red on its fault:
 | 22 | A `#c` binding that is not what the system's header declares is named, with both texts (`c_refusal`) | `selfhost/tests/c_refusal_test.loft` |
 | 23 | `LOFT_PAGE_CACHE_BYTES` bounds the memory that a store read over HTTP takes, in a compiled program of either half too (loft#3396) | `selfhost/tests/page_cap_test.loft` |
 | 26 | What a run keeps goes when it lay unused for `LOFT_CACHE_TTL_HOURS`, or when it is more than `LOFT_CACHE_MAX_MB`; a sidecar without its image goes; a header that another loft wrote is not read | `selfhost/tests/kept_file_test.loft`, `selfhost/tests/per_file_state_test.loft` |
+| 31 | A store read back whose free space is an eighth or more is written together (`DATABASE.md`, `LOFT_NO_COMPACT_ON_LOAD`), in a compiled program of either half and in the port's interpreter (`loft_image_compact`); no save writes such a file now, an older one may be one | `selfhost/tests/compact_load_test.loft` |
 | 35 | An interpreted write into a value that `expose` pinned stops the program; the port let it through and said nothing.  A fault of the runtime ends a loop too, and no native is called after it | `selfhost/tests/exposed_write_test.loft` |
 
 Open, found by reading the rows that were to leave once more against R20:
@@ -318,9 +319,6 @@ Open, found by reading the rows that were to leave once more against R20:
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
 | 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
 | 30 | A library whose manifest says `[library] placement = "process"` or `"remote"` runs in a process of its own, or on another machine, and nobody who calls it can tell (`PLACEMENT.md`, `src/lib_placement/`); `LOFT_REQUIRE_PLACEMENT` refuses a call that would run inside.  In the port nothing reads the key: every library runs inside, and nothing says so.  An `exit(7)` in such a library ends the whole program there; the Rust's interpreter names the call that did it and the program that called fails | measured |
-| 31 | A store read back whose free space is more than seven eighths is written together (`DATABASE.md`, `LOFT_NO_COMPACT_ON_LOAD`).  The C runtime does not, so a file that shrank stays as large in memory | read |
-| 32 | A pinned library that is behind the newest release is named once in a run, with the command that takes it (`PKG_REGISTRY_RESOLUTION.md`, `LOFT_NO_UPGRADE_NOTICE`) | read |
-| 33 | A warning can be turned off by itself: `LOFT_NO_API_ADVICE`, `LOFT_NO_CONSTANT_CONDITION`, `LOFT_NO_DEAD_STORES`, `LOFT_NO_HINT_NOT_NULL`, `LOFT_NO_LOST_TEMP_WRITE`, `LOFT_NO_NARROW_FALLBACK` and `LOFT_NO_VARIANT_FIELD` (`DIAGNOSTICS.md`).  The port raises the warnings and reads none of the seven | read |
 | 34 | `LOFT_REQUIRE_NATIVE` makes a library that would run interpreted an error, and `LOFT_LIB_ORDER` prints each switch between libraries | read |
 
 **A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
@@ -684,9 +682,9 @@ written by hand in `src-ledger-judged.tsv`; `probes/src_tests.py --ledger` makes
   manifest key is missing but `[placement]` (Part 5, 3) and `wasm-bridge`.  Found by running both, and cured:
   the frame cap of 64 KiB (@C149; the port gave a wrong answer past it), a file without `main` on the
   interpreter, the line about a pin that is behind, and the words and exit codes for a test path, a project
-  directory and a `--path` that are not there (`selfhost/tests/cli_outcomes_test.loft`).  Left: `--native`
+  directory and a `--path` that are not there, and the switch of each warning (`selfhost/tests/cli_outcomes_test.loft`).  Left: `--native`
   does not count the values that wait in nested calls for the frame cap, where the C compiler lays out its
-  own frame; the switches of row 33 (Part 8).
+  own frame; `LOFT_NO_API_ADVICE`, whose two advices the port does not give yet (Part 11).
 
 Then bring the counts and the "not ported" sentences of [README.md](README.md) in line with it, and likewise
 the rows of [test-ledger-tests.tsv](test-ledger-tests.tsv) that are not closed.  `loft --check` and reading

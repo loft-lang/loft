@@ -574,8 +574,8 @@ as written).  A store holding references has them re-pointed at its slot from th
 sidecar recorded (`rebase_stored_refs`), read off the image's bytes before it is adopted, so a
 refusal leaves the store as it was; the load validates the block structure first
 (`Store::validate_structure`) and walks the image's numbers before it adopts it (`@FR-S-Sound`,
-@C178); compaction on load is not done (it declines for an image
-`store_persist_copy` wrote, which is already dense).  `tests/c_emit.rs` crosses a file written
+@C178); a loaded store is then written together where the interpreter's loader does it
+(`loft_image_compact`, `Stores::compact_slot`), which an image `store_persist_copy` wrote never needs.  `tests/c_emit.rs` crosses a file written
 by each backend with every reader — the interpreter, the C, `--native` — on a store of every
 collection kind, and checks the C's image and sidecar against the interpreter's byte for byte.
 
