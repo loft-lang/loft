@@ -1477,8 +1477,14 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  cw = el_ex_assign::inline_container(e, vars, x);
-  if cw >= 0 {
+  cw = el_ex_assign::linked_container(e, x);
+  linked = cw >= 0;
+  if !linked {
+    cw = el_ex_assign::inline_container(e, vars, x);
+  }
+  if linked {
+    // The place lies in what `cw` holds: read where it is.
+  } else if cw >= 0 {
     x = ex(el_ex_assign::bind_root(e, x.code, cw, el_vars::tp(vars, cw)), x.tp);
   } else if el_ex_assign::minting_call(e, x.code) {
     // `container_dep`'s own case: the subscript is on a loft function's fresh result, bound to
@@ -2077,8 +2083,11 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   lifted = -1;
   // (…and on a FIELD of such a result, `hb(3).h[k]`: the call bound where the field is read out
   // of it, `inline_container`, as a vector's index binds it.)
-  pcw = el_ex_assign::inline_container(e, vars, x);
-  if pcw >= 0 {
+  held = el_ex_assign::linked_container(e, x);
+  pcw = if held >= 0 { -1 } else { el_ex_assign::inline_container(e, vars, x) };
+  if held >= 0 {
+    lifted = held;
+  } else if pcw >= 0 {
     lifted = pcw;
     subject = el_ex_assign::bind_root(e, x.code, pcw, el_vars::tp(vars, pcw));
   } else if el_ex_null::ncr_owner(vars, x.code) >= 0 {

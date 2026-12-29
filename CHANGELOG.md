@@ -1150,6 +1150,17 @@ its place, and the list then showed that record's values, with nothing said.  Th
 argument, the answer was the argument's own list, and a `+=` on it changed both.  It is a copy now
 (loft#3262).
 
+**A list reached through a function that answers a link is the caller's own.**  With
+`fn def(e: E, n: integer) -> &D { e.defs[n]! }`, `def(e, 1).list[0]!.n = 5` wrote into a copy of the record
+and was lost (loft#3430), and `fn item(e: E, v: integer) -> &V { def(e, 1).list[v]! }` answered a part of that copy,
+which was never freed (loft#3303).
+
+**An element is found where it lies when the statement uses it.**  `e.defs[1]!.list[grow(e)]`, where `grow` adds to
+`e.defs`, read the room the list had left and answered null or another value, and `e.defs[1]!.list += [grow(e)]`
+was lost.  `e.defs[0]!.list = next(e)`, where `next` reads that same list, stored an empty one (loft#3475).  A function that is
+handed such an element and makes the list grow or shrink reads the element as it was at the call; one that writes the
+element after that is refused, where the write was lost without a word.
+
 **A variable read in the statement that binds it gives one error.**  `x = x + 1` for a new `x` was reported a second
 time as `Unknown variable 'x'`.
 

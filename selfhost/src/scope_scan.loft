@@ -77,6 +77,8 @@ pub struct Ops {
   // `disturbed_params_map`: the places each loft function disturbs through its
   // parameters, built by `check` before its loop.
   pub disturbed: vector<opt_vr_disturb::DPlace>,
+  // By definition: does it disturb a place one of its parameters reaches (`disturbed`)?
+  pub disturbs: vector<boolean> = [],
   // Of each frame scanned so far, for the verdicts read after the pass.
   pub frames: vector<FrameRecords> = [],
   pub cw_done: vector<boolean> = [],

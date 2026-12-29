@@ -3856,6 +3856,24 @@ fn has_null_ref_sentinel(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
+fn reads_a_heap_value(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdVar { n: v } => {
+      t = el_vars::tp(vars, v);
+      if !own::is_scalar(t) && !(el_types::base(t) is TyText) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if reads_a_heap_value(vars, c) {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::place_buffer_of`: `@FR-R-Place`'s admission for "the buffer
 // IS the place", shared by `h.v = f(…)` and `H { v: f(…) }`.
 pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node) -> PlaceBuf? {
@@ -3882,6 +3900,15 @@ pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::No
       for a in args[..-1] {
         if el_ir::reads_var(a, base!) {
           return null;
+        }
+      }
+      // A place held in a name of the compiler's (`e.defs[0]!.list = f(e)`) hides whose record it
+      // is, so any heap argument may reach it: the callee would read the list just cleared.
+      if starts_with(el_vars::label(vars, base!), "__place_") {
+        for a in args[..-1] {
+          if reads_a_heap_value(vars, a) {
+            return null;
+          }
         }
       }
       PlaceBuf { vr: vr, foreign: foreign! }

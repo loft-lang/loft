@@ -113,6 +113,12 @@ struct Owned { w: integer, value: ir::Node }
 
 fn owned_value_call(f: ir::Function, q: integer, call: ir::Node) -> Owned {
   tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, q)));
+  w = value_call_buffer(f, tp);
+  Owned { w: w, value: ir::NdBlock { block: [ir::Block { name: "owned_fresh_bind", operators: [ir::NdSet { var: w, inner: call }, ir::NdVar { n: w }], result: [scope_move_elide::with_deps(tp, [w])], scope: 0, var_size: 0 }] } }
+}
+
+// port: value_call_buffer — a `__ref_p2_N` of its own, under the next free name.
+pub fn value_call_buffer(f: ir::Function, tp: ir::TypeT) -> integer {
   k = 1;
   for _ in 0..len(f.names) + 1 {
     if len([for n in f.names if n.made && n.name == "__ref_p2_{k}" { 1 }]) == 0 {
@@ -122,7 +128,7 @@ fn owned_value_call(f: ir::Function, q: integer, call: ir::Node) -> Owned {
   }
   w = scope_fn::add_temp_var(f, "__ref_p2_{k}", tp);
   f.inline_refs += [w];
-  Owned { w: w, value: ir::NdBlock { block: [ir::Block { name: "owned_fresh_bind", operators: [ir::NdSet { var: w, inner: call }, ir::NdVar { n: w }], result: [scope_move_elide::with_deps(tp, [w])], scope: 0, var_size: 0 }] } }
+  w
 }
 
 // A producer minted here is past the end of `asked`, and is never asked itself.

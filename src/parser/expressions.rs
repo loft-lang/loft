@@ -3999,6 +3999,17 @@ use a separate collection or add after the loop"
         if rest.iter().any(|a| a.reads_var(base)) {
             return None;
         }
+        // A place held in a name of the compiler's (`e.defs[0]!.list = f(e)`) hides whose record
+        // it is, so any heap argument may reach it: the callee would read the list just cleared.
+        if self.vars.is_place_temp(base)
+            && rest.iter().any(|a| {
+                a.any_node(
+                &mut |n| matches!(n, Value::Var(v) if crate::scopes::by_place(self.vars.tp(*v))),
+            )
+            })
+        {
+            return None;
+        }
         Some((vr, foreign))
     }
 

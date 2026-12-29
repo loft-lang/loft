@@ -141,7 +141,7 @@ pub(crate) fn writes_vector(v: &Value, x: u16, data: &Data) -> bool {
 const WRITES_DEPTH: u8 = 6;
 
 /// The operators that write the vector their first argument names.
-const VECTOR_MUTATORS: &[&str] = &[
+pub(super) const VECTOR_MUTATORS: &[&str] = &[
     "OpClearVector",
     "OpRemoveVector",
     "OpKeepVectorRange",
@@ -279,6 +279,199 @@ fn place_root(place: &Value, data: &Data) -> Option<u16> {
             place_root(args.first()?, data)
         }
         _ => None,
+    }
+}
+
+/// Does the address of `place` lie in a list's record: a path with an element step in it, the
+/// `!` or `?` of one, or the place a `-> &T` call answers?
+pub(super) fn lies_in_a_list(place: &Value, data: &Data) -> bool {
+    match place.unspan() {
+        Value::Call(d, args) => {
+            place_call_repeats(data, *d)
+                || crate::use_analysis::names_a_place(data, *d)
+                    && (!matches!(data.def(*d).name(), "OpGetField" | "OpRefFromChildRec")
+                        || args.first().is_some_and(|b| lies_in_a_list(b, data)))
+        }
+        Value::Block(b) => held_element(b, data).is_some_and(|held| lies_in_a_list(held, data)),
+        _ => false,
+    }
+}
+
+/// Is `d` a `-> &T` function whose call may stand where its place is used?  It answers the same
+/// place then as where it was written, and running it has no other effect.  One with an effect of
+/// its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
+fn place_call_repeats(data: &Data, d: u32) -> bool {
+    data.def(d).returned_ref && only_reads(data, d, 0)
+}
+
+fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
+    let code = data.def(d).code();
+    if depth > 6 || matches!(code, Value::Null) {
+        return false;
+    }
+    let params = crate::pure_reuse::params(data, d);
+    !code.any_node(&mut |n| match n {
+        Value::CallRef(..) | Value::Yield(_) => true,
+        Value::Call(c, args) => {
+            let name = data.def(*c).name();
+            if name == "n_panic"
+                || crate::pure_reuse::reads_only(name)
+                || crate::shared_call::pure_native(data, *c)
+            {
+                false
+            } else if name.starts_with("Op") {
+                crate::pure_reuse::text_write_target(name).is_none_or(|t| {
+                    args.get(t)
+                        .and_then(|a| crate::pure_reuse::root(a, data))
+                        .is_none_or(|r| params.contains(&r))
+                })
+            } else {
+                !only_reads(data, *c, depth + 1)
+            }
+        }
+        _ => false,
+    })
+}
+
+/// Does the path `place` start at a `-> &T` call that has an effect of its own?
+fn starts_at_an_acting_call(place: &Value, data: &Data) -> bool {
+    let Value::Call(d, args) = place.unspan() else {
+        return false;
+    };
+    if data.def(*d).returned_ref {
+        return !place_call_repeats(data, *d);
+    }
+    crate::use_analysis::names_a_place(data, *d)
+        && args
+            .first()
+            .is_some_and(|b| starts_at_an_acting_call(b, data))
+}
+
+/// The type of a heap value an operand builds where it stands: a call's answer, a literal or a block's
+/// last value, or a choice of them.  `None` for a variable or a path, which name a value.
+fn built_value_type(operand: &Value, data: &Data) -> Option<Type> {
+    match operand.unspan() {
+        Value::Block(b) => Some(b.result.clone()).filter(|t| {
+            matches!(
+                t.base(),
+                Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
+            )
+        }),
+        Value::Insert(ops) => built_value_type(ops.last()?, data),
+        Value::If(_, then, other) => {
+            let of_then = built_value_type(then, data);
+            let of_other = built_value_type(other, data);
+            match (of_then, of_other) {
+                (Some(t), Some(o)) => Some(o.depend().into_iter().fold(t, |t, v| t.depending(v))),
+                (t, o) => t.or(o),
+            }
+        }
+        _ => Scopes::heap_call_return(operand, data),
+    }
+}
+
+/// The element type of the vector type at database row `row`.
+fn element_of(row: i32, data: &Data) -> Option<Type> {
+    data.definitions
+        .iter()
+        .filter(|d| {
+            i32::from(d.known_type()) == row && d.def_type != crate::data::DefType::Function
+        })
+        .find_map(|d| match d.returned().base() {
+            Type::Vector(elem, _) => Some(elem.as_ref().clone()),
+            _ => None,
+        })
+}
+
+/// What holds the element a `!` (`ncr`) or a `?` (`ncc`) reads: the bind its block starts with.
+/// A `?? d` whose default runs a call is no such read, as that call has a turn of its own.
+fn held_element<'a>(b: &'a crate::data::Block, data: &Data) -> Option<&'a Value> {
+    let Some(Value::Set(_, held)) = b.operators.first().map(Value::unspan) else {
+        return None;
+    };
+    (b.name == "ncr" || b.name == "ncc" && !b.operators[1..].iter().any(|op| runs_a_call(op, data)))
+        .then_some(held)
+}
+
+fn runs_a_call(v: &Value, data: &Data) -> bool {
+    v.any_node(&mut |n| {
+        matches!(n, Value::Call(c, _) if !data.def(*c).name().starts_with("Op"))
+            || matches!(n, Value::CallRef(..))
+    })
+}
+
+/// May evaluating `v` move the elements of a list: a call through a function value, a loft
+/// function that disturbs what a parameter reaches (`disturbed_params_map`, any depth), a
+/// native handed a heap value it may write, or an operator that reshapes a list?
+pub(super) fn may_move_a_list(
+    v: &Value,
+    data: &Data,
+    disturbed: Option<&super::DisturbedParams>,
+) -> bool {
+    v.any_node(&mut |n| match n {
+        Value::CallRef(..) => true,
+        Value::Call(d, _) => {
+            let def = data.def(*d);
+            let name = def.name();
+            if name.starts_with("Op") {
+                VECTOR_MUTATORS.contains(&name)
+                    || super::disturbance::is_growth_op(name)
+                    || name == "OpCopyRecord"
+            } else if data.is_native_callee(*d) {
+                !crate::shared_call::pure_native(data, *d)
+                    && def.attributes().iter().any(|a| {
+                        !a.constant
+                            && !crate::data::is_scalar(&a.typedef)
+                            && !matches!(a.typedef.base(), Type::Text(_))
+                    })
+            } else {
+                disturbed.is_none_or(|m| m.contains_key(d))
+            }
+        }
+        _ => false,
+    })
+}
+
+/// Evaluate the indices of `place` into temps `temp` makes, their binds pushed on `before` in
+/// source order: each one that runs a call and, with `every`, each one that is no literal.  The
+/// arguments of a `-> &T` call address the place it answers (`@FR-B-RefType-Return`), so they
+/// count as indices.
+pub(super) fn lift_indices(
+    place: &mut Value,
+    before: &mut Vec<Value>,
+    function: &mut Function,
+    data: &Data,
+    every: bool,
+    temp: &mut dyn FnMut(&mut Function, &Type) -> u16,
+) {
+    let target = place.unspan_mut();
+    if let Value::Block(b) = target {
+        if held_element(b, data).is_some()
+            && let Some(Value::Set(_, held)) = b.operators.first_mut().map(Value::unspan_mut)
+        {
+            lift_indices(held, before, function, data, every, temp);
+        }
+        return;
+    }
+    let Value::Call(d, args) = target else {
+        return;
+    };
+    if !crate::use_analysis::names_a_place(data, *d) && !place_call_repeats(data, *d) {
+        return;
+    }
+    if let Some(base) = args.first_mut() {
+        lift_indices(base, before, function, data, every, temp);
+    }
+    for arg in args.iter_mut().skip(1) {
+        if !(runs_a_call(arg, data) || every && !is_literal(arg)) {
+            continue;
+        }
+        let Some(tp) = Scopes::operand_value_type(arg, function, data) else {
+            continue;
+        };
+        let held = temp(function, &tp);
+        let index = std::mem::replace(arg, Value::Var(held));
+        before.push(v_set(held, index));
     }
 }
 
@@ -1008,6 +1201,9 @@ impl Scopes<'_> {
             self.lift_rebound_place(outer_call, &mut preamble, &mut ls, function, data);
             self.read_compound_place_first(outer_call, &mut preamble, &mut ls, function, data);
         }
+        if ls.len() == args.len() {
+            self.lift_moved_places(&mut preamble, &mut ls, function, data);
+        }
         // loft#2319 — a lift whose store this call consumes (the `0x8000` move frees it inside
         // the op) names a freed store once the call returns.  Read back as null after the call,
         // so its next bind — the next turn of a loop — starts from nothing instead of
@@ -1305,6 +1501,59 @@ impl Scopes<'_> {
         }
     }
 
+    /// `@FR-E-Place` — the address of an operand that is a path through a list's element
+    /// (`e.defs[1].list`, `def(e, 1).list`) is taken after every operand has run.  Taken where it
+    /// stands, it is a reference into the list's record, and a later operand that grows, shrinks
+    /// or replaces the list leaves it naming the old one: `e.defs[1].list[grow(e)]` read null, and
+    /// the write through it was lost.  Up to the last operand that may move a list
+    /// ([`may_move_a_list`]) each index of a path and each other value is evaluated into a
+    /// temp, in source order, and the call takes the addresses.  A path whose later operands move
+    /// nothing keeps its place.  `LOFT_NO_MOVED_PLACE_LIFT=1` leaves every path where it stands.
+    fn lift_moved_places(
+        &mut self,
+        preamble: &mut Vec<Value>,
+        ls: &mut [Value],
+        function: &mut Function,
+        data: &Data,
+    ) {
+        if ls.len() < 2 || !ls.iter().any(|o| lies_in_a_list(o, data)) {
+            return;
+        }
+        let Some(last) = (1..ls.len())
+            .rev()
+            .find(|&k| may_move_a_list(&ls[k], data, self.disturbed))
+        else {
+            return;
+        };
+        if !crate::keys::moved_place_lift_enabled()
+            || !ls[..last].iter().any(|o| lies_in_a_list(o, data))
+        {
+            return;
+        }
+        for operand in &mut ls[..=last] {
+            if lies_in_a_list(operand, data) {
+                self.lift_place_indices(operand, preamble, function, data, true);
+                continue;
+            }
+            if is_literal(operand) {
+                continue;
+            }
+            let tmp = if let Some(tp) = Self::operand_value_type(operand, function, data) {
+                self.new_value_lift(function, &tp)
+            } else if let Some(tp) = built_value_type(operand, data) {
+                // A value built in a buffer this frame owns, by a call or by a literal: the temp
+                // names it, and the buffer's own release stays the only one.
+                let tmp = self.new_lift_var(function, &tp);
+                function.set_skip_free(tmp);
+                tmp
+            } else {
+                continue;
+            };
+            let value = std::mem::replace(operand, Value::Var(tmp));
+            preamble.push(v_set(tmp, value));
+        }
+    }
+
     /// `@FR-E-Left` for a text operand: a text variable passed by VALUE (its parameter a
     /// `text`) is read by reference by the interpreter and the Rust backend, so a LATER operand
     /// that writes the variable — assigns it, or hands it to a parameter that is not a `text`
@@ -1403,27 +1652,49 @@ impl Scopes<'_> {
         {
             return;
         }
-        let Value::Var(x) = ls[0].unspan() else {
+        let Some(elem) = self.written_vector(ls, function, data) else {
             return;
         };
-        let x = *x;
-        // A `&vector` parameter reads through its link to the caller's vector.
-        let Type::Vector(elem, _) = function.tp(x).peel_link() else {
-            return;
-        };
-        let elem = elem.as_ref().clone();
-        if !ls[1..].iter().any(|later| writes_vector(later, x, data)) {
-            return;
-        }
         let elem_def = data.type_def_nr(&elem);
         if elem_def == u32::MAX {
             return;
         }
         let tp = Value::Int(i32::from(data.def(elem_def).known_type()));
         if let Some(field) =
-            self.copy_vector_into_lift(Value::Var(x), &elem, tp, preamble, function, data)
+            self.copy_vector_into_lift(ls[0].clone(), &elem, tp, preamble, function, data)
         {
             ls[0] = field;
+        }
+    }
+
+    /// The element type of the vector `ls` reads an element of, where a later operand may write it:
+    /// a variable's, or one a `-> &T` call with an effect of its own reaches.  That call runs once,
+    /// where it stands, so what it reached is read before the index moves it (`@FR-E-Place`).
+    fn written_vector(&self, ls: &[Value], function: &Function, data: &Data) -> Option<Type> {
+        match ls[0].unspan() {
+            Value::Var(x) => {
+                // A `&vector` parameter reads through its link to the caller's vector.
+                let Type::Vector(elem, _) = function.tp(*x).peel_link() else {
+                    return None;
+                };
+                ls[1..]
+                    .iter()
+                    .any(|later| writes_vector(later, *x, data))
+                    .then(|| elem.as_ref().clone())
+            }
+            Value::Call(_, args)
+                if crate::keys::moved_place_lift_enabled()
+                    && starts_at_an_acting_call(&ls[0], data)
+                    && ls[1..]
+                        .iter()
+                        .any(|later| may_move_a_list(later, data, self.disturbed)) =>
+            {
+                match args.as_slice() {
+                    [_, _, Value::Int(row)] => element_of(*row, data),
+                    _ => None,
+                }
+            }
+            _ => None,
         }
     }
 
@@ -1598,34 +1869,9 @@ impl Scopes<'_> {
         data: &Data,
         every: bool,
     ) {
-        let target = match place {
-            Value::Span(b) => &mut b.1,
-            other => other,
-        };
-        let Value::Call(d, args) = target else {
-            return;
-        };
-        if !crate::use_analysis::is_projection_op(data, *d) {
-            return;
-        }
-        if let Some(base) = args.first_mut() {
-            self.lift_place_indices(base, preamble, function, data, every);
-        }
-        for arg in args.iter_mut().skip(1) {
-            let runs_a_call = arg.any_node(&mut |n| {
-                matches!(n, Value::Call(c, _) if !data.def(*c).name().starts_with("Op"))
-                    || matches!(n, Value::CallRef(..))
-            });
-            if !(runs_a_call || every && !is_literal(arg)) {
-                continue;
-            }
-            let Some(tp) = Self::operand_value_type(arg, function, data) else {
-                continue;
-            };
-            let tmp = self.new_lift_var(function, &tp);
-            let index = std::mem::replace(arg, Value::Var(tmp));
-            preamble.push(v_set(tmp, index));
-        }
+        lift_indices(place, preamble, function, data, every, &mut |f, tp| {
+            self.new_lift_var(f, tp)
+        });
     }
 
     /// `@FR-E-Left` for a record operand that is no place: a literal or an update built in its
@@ -1662,13 +1908,21 @@ impl Scopes<'_> {
         }
     }
 
-    fn operand_value_type(operand: &Value, function: &Function, data: &Data) -> Option<Type> {
+    pub(super) fn operand_value_type(
+        operand: &Value,
+        function: &Function,
+        data: &Data,
+    ) -> Option<Type> {
         let tp = match operand.unspan() {
             Value::Call(d, _) => data.def(*d).returned().clone(),
             Value::Var(v) => function.tp(*v).clone(),
             Value::Block(b) => b.result.clone(),
             Value::If(_, then, _) => return Self::operand_value_type(then, function, data),
             Value::Insert(ops) => return Self::operand_value_type(ops.last()?, function, data),
+            Value::CallRef(f, _) => match function.tp(*f).base() {
+                Type::Function(_, ret, ..) => ret.as_ref().clone(),
+                _ => return None,
+            },
             _ => return None,
         };
         if crate::data::is_scalar(&tp) {
