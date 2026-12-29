@@ -49,9 +49,16 @@ struct FieldFill {
 /// `@FR-F-Default-Field` — the fields of one declaration, a struct's or a variant's, in order.
 #[derive(Default)]
 struct FieldFills {
-    /// The names a stored default reads, with the place of the field: `check_circular_init`.
-    init_deps: Vec<(String, Vec<String>, Position)>,
     fills: Vec<FieldFill>,
+}
+
+/// `@FR-F-Default-Field` — a stored default that reads a field declared further down: read once
+/// every field of the declaration is known.
+pub(crate) struct LateDefault {
+    field: String,
+    a_type: Type,
+    /// Its first token.
+    value: crate::lexer::Link,
 }
 
 impl Parser {
@@ -1127,6 +1134,7 @@ impl Parser {
                         break;
                     }
                 }
+                self.read_late_defaults(v_nr, &mut fills);
                 self.lexer.token("}");
                 // A struct-enum VARIANT holds fields like a struct, and `Stores::field` forms a
                 // linked group inside one on the same terms (@FR-Col-Group).  Both halves of
@@ -7511,6 +7519,7 @@ impl Parser {
                 break;
             }
         }
+        self.read_late_defaults(d_nr, &mut fills);
         self.lexer.token("}");
         self.lexer.has_token(";");
         // @PLN165 D7 — an instance this declaration minted (`Tree<T>` in `kids:
@@ -9110,6 +9119,13 @@ impl Parser {
         self.init_dollar_uses = 0;
         self.init_dollar_field_reads = 0;
         self.parse_field(d_nr, a_name);
+        self.default_reads_later = false;
+        let fill = self.field_fill(d_nr, a_name, at);
+        fills.fills.push(fill);
+    }
+
+    /// What fills the field just read, and what that reads.
+    fn field_fill(&self, d_nr: u32, a_name: &String, at: Position) -> FieldFill {
         let a = self.data.attr(d_nr, a_name);
         let fill = if a == usize::MAX {
             Fill::Written
@@ -9123,16 +9139,68 @@ impl Parser {
                 Fill::Written
             }
         };
-        let reads = self.init_field_deps.clone();
-        if !reads.is_empty() && fill != Fill::Computed {
-            fills.init_deps.push((a_name.clone(), reads.clone(), at));
-        }
-        fills.fills.push(FieldFill {
+        FieldFill {
             name: a_name.clone(),
             at,
             fill,
-            reads,
+            reads: self.init_field_deps.clone(),
             whole: self.init_dollar_uses > self.init_dollar_field_reads,
+        }
+    }
+
+    /// Every field of the declaration is read: read the defaults that waited for a later one
+    /// ([`LateDefault`]).  Both passes do so, in the order the first found them.
+    fn read_late_defaults(&mut self, d_nr: u32, fills: &mut FieldFills) {
+        let waiting = std::mem::take(&mut self.late_defaults);
+        if waiting.is_empty() {
+            return;
+        }
+        let end = self.lexer.link();
+        self.reading_late_defaults = true;
+        for late in waiting {
+            self.lexer.revert(late.value);
+            self.init_field_deps.clear();
+            self.init_dollar_uses = 0;
+            self.init_dollar_field_reads = 0;
+            let around = std::mem::replace(&mut self.field_table, FieldTable::Pending);
+            let mut a_type = late.a_type;
+            let mut value = Value::Null;
+            self.read_stored_default(d_nr, &late.field, &mut a_type, &mut value);
+            if let FieldTable::Built(outer) = std::mem::replace(&mut self.field_table, around) {
+                self.vars = *outer;
+            }
+            let a = self.data.attr(d_nr, &late.field);
+            if a != usize::MAX && value != Value::Null {
+                self.data.set_attr_value(d_nr, a, value);
+            }
+            if let Some(f) = fills.fills.iter_mut().find(|f| f.name == late.field) {
+                *f = self.field_fill(d_nr, &late.field, f.at);
+            }
+        }
+        self.reading_late_defaults = false;
+        self.default_reads_later = false;
+        self.lexer.revert(end);
+    }
+
+    /// The default at `value` is read once every field is known, for it reads one declared
+    /// further down.  The second pass is told where it ends, and how many lambda ordinals the
+    /// reading that found this out took.
+    fn read_default_late(
+        &mut self,
+        a_name: &str,
+        a_type: &Type,
+        value: crate::lexer::Link,
+        at: (u16, u32, u32),
+        named_before: u32,
+    ) {
+        let end = self.lexer.peek_pos();
+        let end = (end.line, end.pos);
+        let taken = self.drop_lambdas_named_since(named_before);
+        self.late_default_ends.insert(at, (end, taken));
+        self.late_defaults.push(LateDefault {
+            field: a_name.to_string(),
+            a_type: a_type.clone(),
+            value,
         });
     }
 
@@ -9140,7 +9208,13 @@ impl Parser {
     /// second pass, when every field is known, and said at the field, not at the closing `}`.
     fn check_field_fills(&mut self, fills: &FieldFills) {
         if !self.first_pass {
-            let circular = self.check_circular_init(&fills.init_deps);
+            let init_deps: Vec<(String, Vec<String>, Position)> = fills
+                .fills
+                .iter()
+                .filter(|f| !f.reads.is_empty() && f.fill != Fill::Computed)
+                .map(|f| (f.name.clone(), f.reads.clone(), f.at))
+                .collect();
+            let circular = self.check_circular_init(&init_deps);
             self.check_default_order(&fills.fills, &circular);
         }
     }
@@ -9742,7 +9816,35 @@ impl Parser {
         if !self.lexer.has_token("=") {
             return false;
         }
+        let at = *self.lexer.peek_pos();
+        let key = (self.data.source, at.line, at.pos);
+        if self.first_pass {
+            self.late_default_ends.remove(&key);
+        } else if let Some(&(end, taken)) = self.late_default_ends.get(&key) {
+            self.late_defaults.push(LateDefault {
+                field: a_name.clone(),
+                a_type: a_type.clone(),
+                value: self.lexer.link(),
+            });
+            self.skip_tokens(Some(end), None);
+            let root = format!("{}:{}", self.data.source, self.lambda_root());
+            *self.lambda_counters.entry(root).or_insert(0) += taken;
+            return true;
+        }
+        self.read_stored_default(d_nr, a_name, a_type, value)
+    }
+
+    /// The default itself, its `=` read.
+    fn read_stored_default(
+        &mut self,
+        d_nr: u32,
+        a_name: &String,
+        a_type: &mut Type,
+        value: &mut Value,
+    ) -> bool {
         self.enter_field_table(d_nr, a_name);
+        let first = *self.lexer.peek_pos();
+        self.default_reads_later = false;
         // #91: enable dep tracking so $.field accesses are recorded
         // for circular-init detection (same as init(expr) path).
         self.init_field_tracking = true;
@@ -9820,6 +9922,20 @@ impl Parser {
         }
         let tp = self.expression(value);
         self.dollar_record = outer;
+        // `@FR-F-Default-Field` — a field declared further down is read like any other, and has
+        // its type once every field is read.
+        if std::mem::take(&mut self.default_reads_later)
+            && !self.reading_late_defaults
+            && !matches!(a_type.base(), Type::Unknown(0))
+            && self.lexer.diagnostics().mark() == said
+        {
+            self.expected = Type::Unknown(0);
+            self.init_field_tracking = false;
+            let at = (self.data.source, first.line, first.pos);
+            self.read_default_late(a_name, a_type, value_start, at, named_before);
+            *value = Value::Null;
+            return true;
+        }
         // A call pass 1 cannot instantiate (`= sum([1, 2])`) builds nothing it could be read off.
         let built_nothing = self.first_pass && matches!(value, Value::Null) && !null_literal;
         let calls_open = self.open_calls != open_calls_before;
@@ -9909,7 +10025,10 @@ impl Parser {
         // over.  Lowered, it is a variable of the default's own function.
         let calls_below = forward_reference && !matches!(a_type.base(), Type::Unknown(0));
         // (A value of type `vector<T>` names its `T` through the record.)
-        let takes_record = reads_record || !self.type_vars_in(a_type).is_empty();
+        let mut open = self.type_vars_in(a_type);
+        // (A struct whose first field is being read has no field yet, as a type variable has none.)
+        open.retain(|tv| *tv != d_nr);
+        let takes_record = reads_record || !open.is_empty();
         let params = if takes_record {
             std::slice::from_ref(&record)
         } else {
@@ -10161,12 +10280,23 @@ impl Parser {
     /// them, for the default's own function reads its lambdas as its own, and no later reading
     /// gives them a body over captures that hold: so they have none.
     fn note_default_lambdas(&mut self, at: &Position, named_before: u32) {
-        let taken = self.lambdas_named - named_before;
-        if !self.first_pass || taken == 0 {
+        if !self.first_pass {
             return;
         }
-        self.default_lambdas
-            .insert((self.data.source, at.line, at.pos), taken);
+        let taken = self.drop_lambdas_named_since(named_before);
+        if taken > 0 {
+            self.default_lambdas
+                .insert((self.data.source, at.line, at.pos), taken);
+        }
+    }
+
+    /// The lambdas named since `named_before` are of a reading nothing keeps: they have no body.
+    /// Answers how many they are.
+    fn drop_lambdas_named_since(&mut self, named_before: u32) -> u32 {
+        let taken = self.lambdas_named - named_before;
+        if taken == 0 {
+            return 0;
+        }
         let root = self.lambda_root();
         let next = self.lambda_counters[&format!("{}:{root}", self.data.source)];
         for k in next - taken..next {
@@ -10175,6 +10305,7 @@ impl Parser {
                 self.data.definitions[d_nr as usize].code = Value::Null;
             }
         }
+        taken
     }
 
     /// The signature pass 1 gave this default's function, as `(parameters, call
@@ -10341,7 +10472,10 @@ impl Parser {
             return Value::Null;
         }
         let d_nr = self.context;
-        if self.first_pass && !Self::template_vars(&self.data, d_nr).is_empty() {
+        // (A struct whose first field is being read has no field yet, as a type variable has none.)
+        let mut open = Self::template_vars(&self.data, d_nr);
+        open.retain(|tv| Some(*tv) != self.dollar_record);
+        if self.first_pass && !open.is_empty() {
             // `@FR-G-Gen` — over a type variable of the header it stands in.
             self.data.definitions[d_nr as usize].def_type = DefType::Generic;
         }

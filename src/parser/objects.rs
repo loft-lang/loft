@@ -838,6 +838,8 @@ impl Parser {
         let in_lambda = name == "$" && self.in_lambda_body();
         if in_lambda && self.init_field_tracking {
             self.init_reads_record = true;
+            // (Read in place, a lambda has no record to take a field's type from.)
+            self.default_reads_later = true;
         }
         if in_lambda && let Some(record) = self.dollar_record {
             let tp = self.parse_var_inner(code, Self::RECORD_PARAM, parent_tp, name_pos);

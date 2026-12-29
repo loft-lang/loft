@@ -6653,6 +6653,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         self.settle_vector_literal(&aliases);
+        // `@FR-F-Default-Field` — a default read again once every field is known: until then an
+        // element naming a later field is not a null.
+        if in_t.is_unknown() && self.default_reads_later && !self.reading_late_defaults {
+            self.lexer.token("]");
+            return Some(Type::Unknown(0));
+        }
         if in_t.is_unknown()
             && !res.is_empty()
             && (open.is_some() || res.iter().all(|r| *r == Value::Null))

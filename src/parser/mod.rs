@@ -1888,6 +1888,15 @@ pub struct Parser {
     /// How many lambdas pass 1 read in place in a default it then gave a function of its own, by
     /// where the default starts (`Parser::minted_default_again`).
     pub(crate) default_lambdas: HashMap<(u16, u32, u32), u32>,
+    /// The defaults of the struct or variant being read that wait for a field declared further
+    /// down (`@FR-F-Default-Field`).
+    pub(crate) late_defaults: Vec<definitions::LateDefault>,
+    /// Those of every declaration, by where each starts: where it ends, and how many lambda
+    /// ordinals pass 1 took finding it out.
+    pub(crate) late_default_ends: HashMap<(u16, u32, u32), ((u32, u32), u32)>,
+    pub(crate) reading_late_defaults: bool,
+    /// The default being read reads, through `$`, a field not declared yet.
+    pub(crate) default_reads_later: bool,
     /// `(function, line, column)` of each struct literal pass 1 read twice.
     pub(crate) reread_literals: HashSet<(u32, u32, u32)>,
     /// The single **expected type** — the `⇐` checking mode (`@FR-T-Chk`) pushed into
@@ -3152,6 +3161,10 @@ impl Parser {
             lambda_counters: HashMap::new(),
             lambdas_named: 0,
             default_lambdas: HashMap::new(),
+            late_defaults: Vec::new(),
+            late_default_ends: HashMap::new(),
+            reading_late_defaults: false,
+            default_reads_later: false,
             reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,
