@@ -196,7 +196,8 @@ fn type_agrees(was: &crate::data::Type, is: &crate::data::Type) -> bool {
 }
 
 /// Every item kind, each used above its declaration: what the header sweep declares of it
-/// is what the program ends with.
+/// is what the program ends with.  A call read before a lambda (`Scaled.shown`, whose function
+/// stands further down) is not that lambda's answer.
 #[test]
 fn the_header_sweep_declares_every_signature_the_parse_ends_with() {
     let program = r#"
@@ -215,11 +216,15 @@ struct Bag { items: vector<Item>, tags: vector<text>, name: text = label_default
 struct Item { kind: Kind }
 enum Kind { Small, Large { w: integer } }
 fn label_default() -> text { "bag" }
+struct Scaled { n: integer = 4, by: integer = [1, 2].map(|x| { x * $.n })[1], shown: text = scaled_name($.n) }
+fn scaled_name(n: integer) -> text { "n{n}" }
 DEFAULT_EXTRA = 5;
 fn main() {
   b = Bag { items: [Item { kind: Small }, Item { kind: Large { w: 7 } }], tags: ["a", "bc"] };
   assert(total(b) == 5 + 1 + 7 + 2 + 7, "total {total(b)}");
   assert(label(b) == "2 items, first a", label(b));
+  s = Scaled {};
+  assert(s.by == 8 && s.shown == "n4", "{s}");
   assert(len(pairs(b)) == 2 && twice(4) == 8 && b.name == "bag", "the rest");
 }
 "#;
