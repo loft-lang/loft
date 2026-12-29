@@ -29,6 +29,9 @@ impl Cx<'_> {
         if tp <= 6 {
             return Ok(());
         }
+        if t.is_function() {
+            return self.names_functions(tp);
+        }
         match &t.parts {
             Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
                 // A linked group's members are filed together (`parse_group`), each of a kind
@@ -152,6 +155,16 @@ impl Cx<'_> {
         }
     }
 
+    /// The row's `.owes` member for a type a value of which can hold a field with a computed
+    /// default (a read of it owes the drain the ones the text leaves out); empty otherwise.
+    fn owes_flag(&self, tp: u16) -> &'static str {
+        if tp > 6 && self.stores.leaves_computed(tp) {
+            ", .owes = 1"
+        } else {
+            ""
+        }
+    }
+
     /// A synthetic `__nullable<S>` (`Data::nullable_enum_for`): its `Some` variant's value and
     /// the type and position of that variant's `payload` field, which a present object is
     /// read into (`walk_parsed_into`'s @PLN25 E2 arm); nothing for any other enum.
@@ -228,6 +241,7 @@ impl Cx<'_> {
             };
             let row = match &t.parts {
                 _ if tp <= 6 => format!(".kind = {tp}"),
+                _ if t.is_function() => ".kind = LOFT_P_FN".to_string(),
                 Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
                     self.record_row(&mut out, tp, fields)
                 }
@@ -278,9 +292,10 @@ impl Cx<'_> {
                 Parts::Base => ".kind = LOFT_P_OTHER".to_string(),
             };
             let row = format!(
-                "{{ {row}, .size = {size}, .name = {}{} }}",
+                "{{ {row}, .size = {size}, .name = {}{}{} }}",
                 c_string(&t.name),
-                self.refs_flag(tp)
+                self.refs_flag(tp),
+                self.owes_flag(tp)
             );
             rows.push(format!("[{tp}] = {row}"));
         }

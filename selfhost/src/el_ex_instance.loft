@@ -726,18 +726,14 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   is_tv = el_types::type_var(e, el_types::base(bound)) >= 0;
   textual = el_types::base(bound) is TyText;
   record = bound is TyReference && !is_tv;
-  has_fn_var = false;
   for v in tmpl.variables.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     // A vector backing's wrapper over the variable (`main_vector<T>`) is re-derived per
     // instance (`instance_vector_wrapper`, loft#2156): it names the variable only through its
     // field.
     wrapper = match el_types::base(t) { TyReference { n } => el::def(e, n).name.starts_with("main_vector<") && el_ex_substitute::type_mentions(el::def(e, n).attributes[0]!.typedef[0] ?? ir::TyVoid, h), _ => false };
-    // A parameter of function type (`f: fn(T) -> T`) is substituted as any other; a local of one
-    // is not carried.
-    if t is TyFunction && el_ex_substitute::type_mentions(t, h) {
-      has_fn_var = true;
-    }
+    // (A parameter of function type (`f: fn(T) -> T`) is substituted as any other; a local of one
+    // is not carried.)
     if !el_ex_substitute::bare_over(t, h, tuples: true) || (wrapper && !el_ex_instance_rewrite::writes_carried(e, bound)) {
       why_local = if wrapper { "a vector store at {type_kind(el_types::base(bound))}" } else { "{type_kind(t)}" };
       mint_nested_of_refused(e, g, h, bound, closing);
@@ -860,9 +856,6 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
         wrap_rows += [ur, uf];
       }
     }
-  }
-  if has_fn_var && closing && !e.first_pass {
-    _ = el_schema::int_store(e, 0, false);
   }
   for n in tv.names {
     f.names += [ir::NameNr { name: n.name, nr: n.nr, made: n.made }];

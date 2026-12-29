@@ -224,13 +224,14 @@ fn has_unit(units: &Path, lib: &Lib) -> bool {
 fn held_state(abs_file: &str) -> Result<(PathBuf, loft::timeout::LockFile), Stop> {
     let stem = fa::file_stem(Path::new(abs_file)).unwrap_or_else(|| "program".to_string());
     let states = crate::native_utils::build_dirs(abs_file).map(|d| d.join("per-file").join(&stem));
-    for state in &states {
+    for (nth, state) in states.iter().enumerate() {
         // The lock first: a cold build that holds it clears what lies below.
         if let Some(lock) = hold_state(state)?
             && ["", "hdr", "units"]
                 .iter()
                 .all(|d| crate::native_utils::takes_files(&state.join(d)))
         {
+            crate::native_utils::note_use(state, nth);
             return Ok((state.clone(), lock));
         }
     }
@@ -1280,7 +1281,7 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
             {
                 for line in text.lines().filter(|l| {
                     l.starts_with("extern const ")
-                        || l.starts_with(loft::c::TYPE_RECIPE)
+                        || l.starts_with(loft::per_file::RECIPE_OPEN)
                         || loft::c::dispatcher_code(l).is_some()
                         || *l == loft::c::DROP_CLOSURE
                         || *l == loft::c::TYPE_NAMED

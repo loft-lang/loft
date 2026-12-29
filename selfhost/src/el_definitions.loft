@@ -805,6 +805,24 @@ fn resolve_late_lambda_returns(e: el::El) {
   }
 }
 
+// `Parser::settle_named_defaults` (`@FR-F-Default-Field`): each function field whose default names a
+// function declared below holds that function before a body above the type is read against it.
+fn settle_named_defaults(e: el::El) {
+  items = e.named_below;
+  e.named_below = [];
+  for nb in items {
+    f = el::source_nr(e, nb.source, nb.callee);
+    if f < 0 || el::def(e, f).def_type != el::DT_FUNCTION {
+      continue;
+    }
+    for a in 0..len(e.b.data.definitions[nb.owner]!.attributes) {
+      if e.b.data.definitions[nb.owner]!.attributes[a]!.name == nb.field {
+        e.b.data.definitions[nb.owner].attributes[a].value = [ir::NdInt { n: f }];
+      }
+    }
+  }
+}
+
 fn widen_late_call_joins(e: el::El) {
   items = e.late_call_joins;
   e.late_call_joins = [];
@@ -2659,6 +2677,7 @@ pub fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolea
 pub fn between_passes(e: el::El) {
   adopted = [for st in e.adopted { st }];
   resolve_adopted_stubs(e);
+  settle_named_defaults(e);
   promote_forward_tuple_returns(e, adopted);
   promote_forward_ref_tuple_params(e, adopted);
   promote_forward_value_params(e);

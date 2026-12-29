@@ -411,7 +411,9 @@ impl Parser {
                 .any(|(h, _)| self.data.type_mentions(&tmpl_tp, *h));
             let is_a_variable = matches!(tmpl_tp.base(),
                 Type::Reference(d, _) if bindings.iter().any(|(h, _)| h == d));
-            if !over_a_variable || is_a_variable {
+            // A local that is a function names no row: only a field or an element has one.
+            let is_a_function = matches!(tmpl_tp.base(), Type::Function(..));
+            if !over_a_variable || is_a_variable || is_a_function {
                 continue;
             }
             let stale = i32::from(self.get_type(&tmpl_tp));

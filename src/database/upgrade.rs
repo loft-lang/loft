@@ -79,6 +79,8 @@ struct Run<'m> {
     /// The collections and children [`MAX_DEPTH`] values down, converted from here once the
     /// rest is ([`Stores::convert_later`]): a list of any length needs no stack as deep as it.
     later: Vec<Later>,
+    /// What was said of functions this program does not have, each once.
+    said: Vec<String>,
 }
 
 /// How many nested values the conversion follows on its own stack.
@@ -273,6 +275,7 @@ impl Stores {
                 range: None,
                 depth: 0,
                 later: Vec::new(),
+                said: Vec::new(),
             };
             let built = self.upgrade_into_new_store(&mut run, slot, new_root);
             match built {
@@ -645,6 +648,10 @@ impl Stores {
                 self.convert_reference(run, from, to);
                 Ok(())
             }
+            How::Function(numbers) => {
+                self.convert_function(run, (p.old, numbers), from, to, into);
+                Ok(())
+            }
             How::Variants { to: map, pairs } => {
                 self.convert_variant(run, map, pairs, from, to, into)
             }
@@ -736,12 +743,24 @@ impl Stores {
     /// default as a whole: a record's, those of the variant an enum took, and of a value held out
     /// of line.  A field's own comes after those of the value in it, which it replaces.
     fn owe_record_defaults(&mut self, run: &mut Run, tp: u16, to: &DbRef) {
+        let mut fields = Vec::new();
+        self.defaulted_fields(tp, to, &mut fields);
+        for (rec, tp, i) in fields {
+            let name = self.record_fields(tp)[i as usize].name.clone();
+            self.owe_default(run, &rec, tp, i, &name);
+        }
+    }
+
+    /// Every field of the value of type `tp` at `to`, with its record's place and type: a
+    /// record's, those of the variant an enum holds, and of a value held out of line.  A field
+    /// comes after those of the value in it.
+    pub(super) fn defaulted_fields(&self, tp: u16, to: &DbRef, out: &mut Vec<(DbRef, u16, u16)>) {
         let st = &self.allocations[to.store_nr as usize];
         match &self.types[tp as usize].parts {
             Parts::ChildRec(held) => {
-                let (held, rec) = (*held, st.get_u32_raw(to.rec, to.pos));
+                let rec = st.get_u32_raw(to.rec, to.pos);
                 if rec != 0 && rec != DbRef::ABSENT_REC {
-                    self.owe_record_defaults(run, held, &DbRef { rec, pos: 8, ..*to });
+                    self.defaulted_fields(*held, &DbRef { rec, pos: 8, ..*to }, out);
                 }
             }
             Parts::Enum(values) => {
@@ -750,21 +769,17 @@ impl Stores {
                     && let Some(&(variant, _)) = values.get(usize::from(tag) - 1)
                     && variant != u16::MAX
                 {
-                    self.owe_record_defaults(run, variant, to);
+                    self.defaulted_fields(variant, to, out);
                 }
             }
             Parts::Struct(fs) | Parts::EnumValue(_, fs) => {
-                let fields: Vec<(String, u16, u16)> = fs
-                    .iter()
-                    .map(|f| (f.name.clone(), f.content, f.position))
-                    .collect();
-                for (i, (name, content, position)) in fields.iter().enumerate() {
+                for (i, f) in fs.iter().enumerate() {
                     let at = DbRef {
-                        pos: to.pos + u32::from(*position),
+                        pos: to.pos + u32::from(f.position),
                         ..*to
                     };
-                    self.owe_record_defaults(run, *content, &at);
-                    self.owe_default(run, to, tp, i as u16, name);
+                    self.defaulted_fields(f.content, &at, out);
+                    out.push((*to, tp, i as u16));
                 }
             }
             _ => {}
@@ -898,6 +913,54 @@ impl Stores {
             let sn = u16::try_from(sn).unwrap_or(u16::MAX - 1);
             run.fixups.push((*to, (sn, rec, pos)));
         }
+    }
+
+    /// `@FR-D-Function` — the function at `from`, held by its number in the program that wrote the
+    /// store, into the slot `to` under this program's number.  One this program does not have
+    /// leaves the default of the field that holds it, and is named on stderr once for a field.
+    fn convert_function(
+        &mut self,
+        run: &mut Run,
+        (old, numbers): (u16, &BTreeMap<u32, u32>),
+        from: &DbRef,
+        to: &DbRef,
+        into: Container,
+    ) {
+        let nr = self.allocations[from.store_nr as usize].get_u32_raw(from.rec, from.pos);
+        if let Some(now) = numbers.get(&nr).copied().or((nr == 0).then_some(0)) {
+            self.allocations[to.store_nr as usize].set_u32_raw(to.rec, to.pos, now);
+            return;
+        }
+        let name = run
+            .old
+            .functions
+            .get(&old)
+            .and_then(|fs| fs.iter().find(|f| f.nr == nr))
+            .map(|f| f.name.clone());
+        let place = if let Container::Field(rec, tp, i) = into {
+            let f = &self.record_fields(tp)[i as usize];
+            let (content, field) = (f.content, f.name.clone());
+            self.write_absent_value(content, tp, i, to);
+            self.owe_default(run, &rec, tp, i, &field);
+            format!("{}.{field}", self.types[tp as usize].name)
+        } else {
+            self.allocations[to.store_nr as usize].set_u32_raw(to.rec, to.pos, 0);
+            "an element".to_string()
+        };
+        let said = Stores::lost_function(&place, name.as_deref());
+        if !run.said.contains(&said) {
+            crate::loft_eprintln!("{said}");
+            run.said.push(said);
+        }
+    }
+
+    /// What a load says of a stored function this program does not have, at `place`.
+    pub(super) fn lost_function(place: &str, name: Option<&str>) -> String {
+        let what = match name {
+            Some(name) => format!("the function `{name}`, which this program does not have there"),
+            None => "a function without a name".to_string(),
+        };
+        format!("{place}: the store holds {what}. It takes its default.")
     }
 
     /// Read a number through the old encoding and write it through the new one.
@@ -1515,13 +1578,21 @@ pub fn owed_key(tp: u16, field: u16) -> i64 {
 pub(crate) struct Owed {
     /// Each record owing a fill, with the key of the field it owes; for a routine call
     /// ([`routine_key`]), also its `old` record.
-    fills: Vec<(DbRef, i64, DbRef)>,
+    pub(super) fills: Vec<(DbRef, i64, DbRef)>,
     /// The `Release` the routine calls are told the store's release with.
     from: Option<DbRef>,
     /// The store the routines' records are in, released by [`Stores::owed_finish`].
-    scratch: Option<u16>,
+    pub(super) scratch: Option<u16>,
     /// How many of `fills` the drain has taken.
-    at: usize,
+    pub(super) at: usize,
+    /// Whether a text is being read whose computed defaults are owed (`super::owed`).
+    pub(super) reading: bool,
+    /// Which types can owe one, for the types the read met.
+    pub(super) types: Vec<(u16, bool)>,
+    /// The record a read answered and what it left in `json_errors()`.
+    pub(super) parsed: Option<(DbRef, Vec<String>)>,
+    /// The list whose drain made the call this one is of.
+    pub(super) outer: Option<Box<Owed>>,
 }
 
 impl Stores {
@@ -1806,7 +1877,7 @@ impl Stores {
         bytes: &[u8],
         what: &str,
     ) -> Result<(), String> {
-        self.reset_owed();
+        self.begin_owed();
         let root = self.allocations[slot as usize].known_type;
         let routines = self.upgrade_routines.clone();
         let converted = self
@@ -1854,18 +1925,6 @@ impl Stores {
             }
         }
         Ok(before)
-    }
-
-    /// The key of the next owed fill ([`owed_key`]), or -1 when the drain has taken them all;
-    /// its record is [`Stores::owed_record`].
-    pub fn owed_next(&mut self) -> i64 {
-        match self.owed.fills.get(self.owed.at) {
-            Some(&(_, key, _)) => {
-                self.owed.at += 1;
-                key
-            }
-            None => -1,
-        }
     }
 
     /// The record of the owed fill [`Stores::owed_next`] last answered.
@@ -1921,22 +1980,12 @@ impl Stores {
     }
 
     /// Forget what a drain still owed, releasing the routines' scratch store.
-    fn reset_owed(&mut self) {
-        let scratch = std::mem::take(&mut self.owed).scratch;
-        if let Some(sc) = scratch {
-            self.release_scratch(sc);
-        }
-    }
-
-    /// End a drain: forget the owed fills and release the routines' scratch store.
-    /// Answers whether the call the drain follows still succeeds, which a load always does
-    /// once its fills ran.
-    pub fn owed_finish(&mut self) -> bool {
-        let owed = std::mem::take(&mut self.owed);
+    pub(super) fn reset_owed(&mut self) {
+        let mut owed = std::mem::take(&mut self.owed);
+        self.owed.outer = owed.outer.take();
         if let Some(sc) = owed.scratch {
             self.release_scratch(sc);
         }
-        true
     }
 }
 

@@ -1515,6 +1515,19 @@ Closed by it:
   presence, both backends), `tests/value_record.rs` (which makers are admitted) and the pair
   gate `make nullable-road ARGS=--check`.
 
+## The character sentinel has one spelling
+
+> **The sentinel is the type's, not each reader's — measured 2026-08-22.** loft#1014 made
+> every site that WRITES a character agree on codepoint 0; five sites that READ one, or put
+> a character on the wire, still spelled it their own way, and `Stores::is_null`'s character
+> arm was unreachable as well as wrong. An absent character therefore serialised as a SPACE,
+> and `to_json()` emitted the loft literal `'q'` — not JSON — so a struct with a character
+> field could not round-trip through loft's own parser. On the wire a character is now a
+> one-character JSON **string**; a number is still read as its codepoint. Guarded by
+> `loft-suite/attic/scripts/character-across-the-json-surface.loft` on both backends, and the reason
+> the interpolation channel still differs (concatenation skips a bare `'\0'`) is the
+> collision this row names. QUALITY.md § `character` on the JSON surface.
+
 ## Deviations carried by types.md until 2026-12-16
 
 `D-Domain-Guard` opened 2026-09-08 and CLOSED 2026-09-12: the owner took the

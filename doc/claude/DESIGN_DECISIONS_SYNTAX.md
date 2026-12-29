@@ -716,6 +716,26 @@ the construction states what it answers.
 `loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
 **Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
 
+## C219 — A function answers a closure it was given or one it makes, never either
+
+**Decision.** `fn either(c: boolean, f: fn() -> integer) -> fn() -> integer { if c { f } else { made(9) } }`
+is refused at its definition; the refusal names both exits by their lines.  A function that always hands
+back the closure it was given (`fn back(f: …) -> … { f }`) is fine called by its name, and cannot be
+used as a value; a lambda answers neither a closure it captured nor one it was given.  The cure is one
+for all three: a closure that calls the given one, `fn() -> integer { f() }`.
+**Why.** The caller releases a closure the function made and leaves one it was given to its owner.  Where
+the answer is one or the other by the run, nothing in the text says which, and the compiler leaked
+the made one, released the given one twice, or read it after its release.  A flag carried with the
+closure is a run-time lifetime mechanism, and a copy of the given closure would not see what it writes.
+**What it costs.** Programs whose answer was called and dropped at once were right in part and are
+refused with the rest.  The libraries, the games and the compiler's own sources hold none.
+**Revisit when.** A closure is a value with a copy of its own (@PLN239 P5).
+Decided 2026-12-28 (owner, loft#3031).
+**Holds at:** `@C219` — `src/parser/given_answers.rs` (`check_given_answers`); `(L-CapOwn)` in
+[formal/closures.md](formal/closures.md); switch `LOFT_NO_GIVEN_ANSWER_REFUSAL=1`; guard
+`loft-suite/rules/closures/L-CapOwn/3031-a-function-answers-a-given-closure-or-its-own-refused.loft`.
+**Catalogue:** `formal/closures.md` `(L-CapOwn)`.
+
 ## C218 — A closure over a closure has one name, and so has the closure it calls
 
 **Decision.** After `sent = fn() { price() + 2 }`, `price` is not given another closure, and

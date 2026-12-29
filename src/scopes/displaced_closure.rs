@@ -110,7 +110,16 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
 /// argument that can carry one but at a parameter it owns (a moved variant's)?  Then the closure it
 /// answers, if any, is the caller's: it was made in the callee or below, or handed over to it, and
 /// no other name for it outlives the call.
+///
+/// A call through a function value answers no closure the value was handed or holds: such a function
+/// is refused as a value (`Parser::check_given_answers`).
 pub(crate) fn answers_own_closure(call: &Value, vars: &Function, data: &Data) -> bool {
+    if let Some(f) = call.value_call() {
+        return !crate::keys::given_answer_refusal_off()
+            && f < vars.count()
+            && matches!(vars.tp(f).base(), Type::Function(_, answer, ..)
+                if matches!(answer.base(), Type::Function(..)));
+    }
     let Value::Call(f, args) = call.unspan() else {
         return false;
     };
@@ -491,7 +500,9 @@ impl Walk<'_> {
             // A function's number alone is one that captured nothing.
             Value::Null | Value::Int(_) => Held::Nothing,
             Value::FnRef(_, u16::MAX, _) => Held::Nothing,
-            Value::Call(..) if released_here(rhs, self.vars, self.data) => Held::Sole,
+            Value::Call(..) | Value::CallRef(..) if released_here(rhs, self.vars, self.data) => {
+                Held::Sole
+            }
             Value::If(_, t, f) => self.answers(t).join(self.answers(f)),
             Value::Block(b) => b
                 .operators

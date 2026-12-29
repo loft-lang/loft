@@ -196,6 +196,7 @@ fn captured_only_by_borrowers(
         };
         if !data.def(*record).label().starts_with("__closure_")
             || local_slot(data, function, *record, v, "") == usize::MAX
+            || holds_copy_of(function, built_with, w, v)
         {
             continue;
         }
@@ -208,6 +209,17 @@ fn captured_only_by_borrowers(
         any = true;
     }
     any
+}
+
+/// Did the build of record local `w` take a pass's own copy of `v` (`loop_captures::copy`), which
+/// bears its name?  Then the slot of that name holds nothing of `v`.
+fn holds_copy_of(function: &Function, built_with: &CaptureBuilds, w: u16, v: u16) -> bool {
+    let name = function.name(v).to_string();
+    built_with.adopted.get(&w).is_some_and(|caps| {
+        caps.iter()
+            .any(|&(c, _)| c != v && function.is_skip_free(c) && goes_by(function, c, &name))
+            && caps.iter().all(|&(c, _)| c != v)
+    })
 }
 
 /// Does a closure record that LEAVES this frame hold the store of local `witness`?
@@ -693,6 +705,16 @@ pub(crate) fn capture_build_backings(
     out.pass_hosts = super::capture_adoption::pass_hosts(data, function, code);
     if builds_records && crate::keys::branch_shared_borrow() {
         borrow_branch_shared(data, function, code, &mut out);
+    }
+    if builds_records {
+        // The same verdict, for the closure of a struct that stays (`borrowed_beside_its_own`).
+        out.branch_shared
+            .extend(super::capture_adoption::borrowed_beside_its_own(
+                data,
+                function,
+                code,
+                &out.handed_host,
+            ));
     }
     out
 }

@@ -611,9 +611,37 @@ pub fn nullable_record_of(e: el::El, t: ir::TypeT) -> integer {
   -1
 }
 
+// port: written_tuple — the tuple type a declaration writes for the record a call answers one in
+// (`ref(__tuple<…>)`); void for any other type.  A tuple has ONE type inside a tuple or a list,
+// whatever built it: the record is how a call hands the value over (`@FR-T-Record`, loft#3379).  A
+// tuple with a droppable member stays the record: a list of records releases its elements' hooks.
+pub fn written_tuple(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyReference { n } => if n >= 0 && starts_with(el::def(e, n).name, "__tuple<") && env_variable("LOFT_NO_WRITTEN_TUPLE_MEMBER") == null && !type_owns(e, t, []) {
+      ir::TyTuple { elems: [for a in el::def(e, n).attributes { untagged(e, without_deps(a.typedef[0] ?? ir::TyVoid)) }] }
+    } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
+// A tuple's member type as the source writes it: a stored `S?` is the tagged slot
+// `__nullable<S>` (`@FR-L-Null-Tag`), which a reader of the member asks for by `S?`.
+fn untagged(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { untagged(e, m) }] },
+    TyEnum { n } => if n >= 0 && starts_with(el::def(e, n).name, "__nullable<") { element_value_type(e, t) } else { t },
+    _ => t
+  }
+}
+
 // `Parser::inferred_element`: the element type a vector takes from an item of type `t` where
-// nothing declares it — an `S?` item gives the slot a written `vector<S?>` has.
+// nothing declares it — an `S?` item gives the slot a written `vector<S?>` has, a call's tuple the
+// element a written `vector<(…)>` has.
 pub fn inferred_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  written = written_tuple(e, t);
+  if !(written is TyVoid) {
+    return normalize_stored_tuple_type(written);
+  }
   slot = nullable_record_element(e, t);
   if slot is TyVoid { t } else { slot }
 }
@@ -730,6 +758,23 @@ pub fn deps(t: ir::TypeT) -> vector<integer> {
     _ => []
   };
   [for d in r if d != MARKER { d }]
+}
+
+// `holds_bare_function`: whether a value of type `t` is, or holds as a member, a function that has
+// to be named: a function type has no null and no value of its own (`@FR-D-Function`).
+pub fn holds_bare_function(t: ir::TypeT) -> boolean {
+  match t {
+    TyFunction { args: _ } => true,
+    TyTuple { elems } => {
+      for m in elems {
+        if holds_bare_function(m) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 // A pointer field's type (`reference<T>` in a struct, the marker dep), through a `?`.

@@ -26,6 +26,7 @@ impl Parser {
     /// pass, and for a function with a `&` parameter (the twin's call would hand it on
     /// unlowered).
     pub(crate) fn fn_value_def(&mut self, d_nr: u32) -> u32 {
+        self.note_function_value(d_nr);
         let place = self.place_value_twin(d_nr);
         if place != d_nr {
             return place;

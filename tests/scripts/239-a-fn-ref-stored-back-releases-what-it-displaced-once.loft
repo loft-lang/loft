@@ -57,7 +57,7 @@ fn mk(i: integer) -> H { H { id: i } }
 fn mkf(i: integer) -> fn() -> integer { w = [mk(i)]; fn() -> integer { w[0].id } }
 fn keep(g: fn() -> integer) -> fn() -> integer { g }
 fn fresh(g: fn() -> integer) -> fn() -> integer { note("C{g()}"); mkf(g() + 1) }
-fn pick(g: fn() -> integer, c: boolean) -> fn() -> integer { if c { return g; } mkf(50) }
+fn pick(g: fn() -> integer, c: boolean) -> fn() -> integer { if c { return fn() -> integer { g() }; } mkf(50) }
 
 fn k1() { f = mkf(1); f = keep(f); note("R{f()}"); }
 fn k2() { f = mkf(10); f = fresh(f); note("R{f()}"); }

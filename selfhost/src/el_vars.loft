@@ -2134,6 +2134,14 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
       set_type(v, old, el_types::with_deps(tp(v, old), el_types::deps(t)));
     }
   }
+  // The slot a function field is called through: a field of a type pass 1 did not know yet minted
+  // none there, so its number can meet another field's.
+  if name == "__fn_ref_tmp" {
+    old = find(v, "_{name}_{n}", NameKind::Made);
+    if old >= 0 && !is_unknown(t) && el_types::without_deps(tp(v, old)) != el_types::without_deps(t) {
+      v.vars[old].type_def = [t];
+    }
+  }
   adopt_remint_deps(v, "_{name}_{n}", t, NameKind::Made);
   // `@FR-H-Move` — a `??` temp's moved mark is the bind's of THIS pass: the name pass 1 gave a
   // moved record join can be an integer join on pass 2 (`Function::unique`).

@@ -107,7 +107,12 @@ site.)
                declared below, the field itself, or `$` used whole — is refused at the
                declaration.  Any other `e` well-formed as that field's value is well-formed as
                its default.  A store upgrade fills a field the stored records lack in the same
-               way, record by record (plans/196).
+               way, record by record (plans/196), and so does a read of a text or a `JsonValue`
+               (`text as T`, `T.parse(…)`) a field the document leaves out, or gives a `null` or a
+               value that does not fit where the field takes its default: `$` is the record with
+               every member the document gives it, whatever their order, and the values in it
+               complete.  An entry is filed in its collection after its fields are filled, so a key
+               may be such a default.
 ```
 
 **In words.** A field default is read top-down: whatever it reads is already filled, because

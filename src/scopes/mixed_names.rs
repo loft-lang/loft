@@ -75,7 +75,7 @@ pub(super) fn frame_builds(data: &Data, function: &Function, code: &Value) -> Ve
 }
 
 /// Is `f` a local of the program's that holds a function and that no closure captured?
-fn names_a_closure(function: &Function, f: u16) -> bool {
+pub(super) fn names_a_closure(function: &Function, f: u16) -> bool {
     f < function.count()
         && matches!(function.tp(f).base(), Type::Function(..))
         && !function.is_argument(f)

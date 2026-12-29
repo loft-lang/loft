@@ -699,6 +699,8 @@ pub struct Parser {
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
+    /// The functions that answer a function, used as a value on pass 2 (`given_answers`).
+    pub(crate) function_values: Vec<given_answers::FunctionValue>,
     /// P17-D6 — every value pass 2 handed to a `par` worker or a call that may carry a
     /// closure in a field, judged once every body is final (`check_worker_carriers`).
     pub(crate) carrier_arguments: Vec<closure_flow::CarrierArgument>,
@@ -2169,6 +2171,10 @@ pub struct Parser {
     /// through `$` (`label`, `inner.label`), and each read already built with its path, so a
     /// read of a read extends it.
     pub(crate) default_paths: Vec<String>,
+    /// `@FR-F-Default-Field` — the function fields whose default names a function no walk had
+    /// read yet: the type, the field, and the name in the file that wrote it
+    /// (`settle_named_defaults`).
+    pub(crate) named_below: Vec<(u32, String, u16, String)>,
     pub(crate) default_path_reads: Vec<(Value, String, u32)>,
     /// Whether the init(expr) being parsed mentions `$` at all.
     ///
@@ -2657,9 +2663,12 @@ mod convert;
 pub(super) mod exposed_write;
 mod fitted_functions;
 mod forward_links;
+mod function_names;
 mod generic_return;
 mod generic_writes;
 mod generics;
+mod given_answers;
+mod given_closure;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -2903,6 +2912,7 @@ impl Parser {
             compound_checks: Vec::new(),
             key_write_checks: Vec::new(),
             closure_arguments: Vec::new(),
+            function_values: Vec::new(),
             carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
             comprehension_fact: None,
@@ -3237,6 +3247,7 @@ impl Parser {
             init_field_tracking: false,
             init_field_deps: Vec::new(),
             default_paths: Vec::new(),
+            named_below: Vec::new(),
             default_path_reads: Vec::new(),
             init_reads_record: false,
             init_dollar_uses: 0,

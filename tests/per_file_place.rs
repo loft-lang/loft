@@ -89,7 +89,7 @@ fn run(at: &Path, cache: &Path, temp: &Path, env: &[(&str, &Path)]) -> String {
     }
     let out = cmd.output().expect("loft runs");
     assert!(
-        out.status.success() && !at.join(".loft").exists(),
+        out.status.success() && !fa::exists(at.join(".loft")),
         "{}: {}",
         at.display(),
         String::from_utf8_lossy(&out.stderr)
@@ -102,11 +102,11 @@ fn states(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for d in fa::read_dir(root.join("programs")).unwrap_or_default() {
         let state = d.os_spelling().join("per-file/p");
-        if state.join("hdr").is_dir() && state.join("units").is_dir() {
+        if fa::is_dir(state.join("hdr")) && fa::is_dir(state.join("units")) {
             // A port named by `LOFT_PLACE_EXE` may build without a lock.
             assert!(
                 std::env::var_os("LOFT_PLACE_EXE").is_some()
-                    || state.with_extension("lock").exists(),
+                    || fa::exists(fa::with_extension(&state, "lock")),
                 "its lock lies beside it: {}",
                 state.display()
             );

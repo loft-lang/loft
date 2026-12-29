@@ -16,6 +16,7 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_dispatch;
+use el_given_answers;
 use el_ex_object;
 use scope_fn;
 use scope_par_writes;
@@ -327,6 +328,7 @@ fn kept_here(e: el::El, function: integer, ks: Keeps) {
 // (a fixpoint over the forwards).
 pub fn check_closure_keeps(e: el::El) {
   check_worker_carriers(e);
+  el_given_answers::check_given_answers(e);
   if len(e.ca_callee) == 0 {
     return;
   }

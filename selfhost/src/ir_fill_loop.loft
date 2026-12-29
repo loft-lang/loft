@@ -416,7 +416,10 @@ pub fn vector_element_type(b: ir::Bundle, content: ir::TypeT) -> integer {
       },
       _ => vector_element_type(b, inner),
     },
-    TyFunction { args: _ } => narrow_part(b, "int<0,false>", ir::PtInt { start: 0, nullable: false }, 4),
+    TyFunction { args: _ } => {
+      signature = lower::function_slot_name(b, content);
+      if signature == null { -1 } else { narrow_part(b, signature!, ir::PtInt { start: 0, nullable: false }, 4) }
+    },
     TyVector { inner } => {
       e = vector_element_type(b, inner);
       if e < 0 { -1 } else { vector(b, e) }
