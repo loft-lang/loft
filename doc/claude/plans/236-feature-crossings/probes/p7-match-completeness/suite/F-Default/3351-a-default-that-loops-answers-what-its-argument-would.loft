@@ -10,6 +10,7 @@
 // @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0
 // CHANNEL: the asserted values; the control counts no item of a comprehension.
 // ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: `test_a_default_reads_the_parameters_before_it` passes on that build too.
 
 struct P { n: integer }
 fn of(p: P) -> integer { p.n * 10 }
