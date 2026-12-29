@@ -236,6 +236,11 @@ fn render_facts(ts: vector<ir::DbType>, nodes: vector<integer>, name_ids: vector
       if ts[id]!.linked {
         lines += ["{nm}\tlinked"];
       }
+      // (`@FR-D-Function`) the functions a text can name there, by the number each has here.
+      if ir::is_function_slot(ts[id]!) {
+        named: vector<text> = [for f in ts[id]!.function_names { "{ts[id]!.function_nrs[f#index]!} {f.name}" }];
+        lines += ["{nm}\tfunctions={named.join(",")}"];
+      }
       fields: vector<ir::DbField> = match ts[id]!.parts[0] {
         PtStruct { fields: fs } => fs,
         PtEnumValue { fields: fs } => fs,

@@ -52,6 +52,7 @@ impl Cx<'_> {
                 self.keys_of(tp);
                 self.show_type(*elem)
             }
+            Parts::Int(..) if t.is_function() => self.names_functions(tp),
             Parts::Byte(..)
             | Parts::Short(..)
             | Parts::ShortRaw(..)
@@ -74,6 +75,25 @@ impl Cx<'_> {
             self.show_types.borrow_mut().remove(&tp);
         }
         r
+    }
+
+    /// `@FR-D-Function` — a body reads or writes a function value of type `tp` by its name: its
+    /// row of the type table says the names.  The functions are the program's, which a hosted
+    /// unit is compiled apart from, so there the interpreter runs the body.
+    pub(crate) fn names_functions(&self, tp: u16) -> Result<(), String> {
+        if self.open {
+            return Err("a function named in data, which only the program knows".into());
+        }
+        self.name_types();
+        self.describe_type(tp);
+        // (Declared with the unit's types: the render that names it is written after them.)
+        self.type_number(tp);
+        Ok(())
+    }
+
+    /// The functions a text can name in a slot of type `tp`, in the type table.
+    fn functions_of(&self, tp: u16) -> String {
+        format!("loft_types[{}].fns", self.type_number(tp))
     }
 
     /// A stored `reference<T>` field whose target type is known — the field `loft_show_top`
@@ -130,6 +150,10 @@ impl Cx<'_> {
             }
         }
         for &tp in &types {
+            // A split unit declares its types' numbers after these renders.
+            if self.split_units.get() && self.stores.types[tp as usize].is_function() {
+                let _ = writeln!(out, "extern const uint32_t {};", self.type_number(tp));
+            }
             let sx = self.table_suffix(tp);
             let _ = writeln!(
                 out,
@@ -269,9 +293,7 @@ impl Cx<'_> {
         let shown: Vec<&Field> = fields
             .iter()
             .enumerate()
-            .filter(|(i, f)| {
-                f.name != "enum" && !f.name.starts_with('#') && Field::group_written(fields, *i)
-            })
+            .filter(|(i, _)| Field::is_shown(fields, *i))
             .map(|(_, f)| f)
             .collect();
         let _ = writeln!(
@@ -284,8 +306,27 @@ impl Cx<'_> {
             "    int c = loft_show_open(cx, s, fmt, ind, complex_type, {});",
             i32::from(!shown.is_empty())
         );
+        // A field holding a function without a name is left out (`@FR-D-Function`), so which
+        // field is the first is known only at the render.
+        let is_function = |f: &Field| self.stores.types[f.content as usize].is_function();
+        let may_skip = shown.iter().any(|f| is_function(f));
+        if may_skip {
+            out.push_str("    int first = 1;\n");
+        }
         for (i, f) in shown.iter().enumerate() {
-            if i > 0 {
+            if is_function(f) {
+                let _ = writeln!(
+                    out,
+                    "    if (!loft_fn_nameless(cx, loft_field(cx, r, {}), {})) {{",
+                    f.position,
+                    self.functions_of(f.content)
+                );
+            }
+            if may_skip {
+                out.push_str(
+                    "    if (!first) loft_show_sep(cx, s, fmt, ind, c);\n    first = 0;\n",
+                );
+            } else if i > 0 {
                 out.push_str("    loft_show_sep(cx, s, fmt, ind, c);\n");
             }
             let _ = writeln!(
@@ -327,6 +368,9 @@ impl Cx<'_> {
                 );
             }
             out.push_str("    loft_rr_pop(cx);\n");
+            if is_function(f) {
+                out.push_str("    }\n");
+            }
         }
         let _ = writeln!(
             out,
@@ -343,6 +387,14 @@ impl Cx<'_> {
             "loft_push_char(cx, s, '}');"
         };
         let t = &self.stores.types[tp as usize];
+        if t.is_function() {
+            let _ = writeln!(
+                out,
+                "    (void) fmt; (void) ind;\n    loft_show_function(cx, s, r, {});",
+                self.functions_of(tp)
+            );
+            return;
+        }
         if let Some(call) = scalar_show(&t.parts) {
             let _ = writeln!(out, "    (void) fmt; (void) ind;\n    {call}");
             return;

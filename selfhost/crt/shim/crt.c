@@ -165,6 +165,7 @@ static uint32_t loft_crt_jl[12];
 #include "loft_parse.h"
 static uint32_t loft_crt_ntypes = 0;
 static loft_ptype *loft_crt_ptypes = 0;
+static uint32_t loft_crt_nptypes = 0;
 #include "loft_upgrade.h"
 #include "loft_engine.h"
 #include "loft_log.h"
@@ -2860,10 +2861,23 @@ static void loft_crt_drop_types(loft_cx *cx) {
         free((void *) loft_crt_types[i].fields);
         free((void *) loft_crt_types[i].variants);
         free((void *) loft_crt_types[i].keys);
+        free((void *) loft_crt_types[i].fns);
     }
     free(loft_crt_types);
     loft_crt_types = 0;
     loft_crt_ntypes = 0;
+    /* The parse table's rows hold keys of the table that goes, and a slot of a function value its
+     * names there: each row is written again when a read next asks for it. */
+    for (uint32_t i = 0; i < loft_crt_nptypes; i++) {
+        loft_ptype *r = &loft_crt_ptypes[i];
+        if (r->fields)
+            for (uint16_t k = 0; k < r->n; k++) free((void *) r->fields[k].grp);
+        free((void *) r->fields);
+        free((void *) r->vtypes);
+        free((void *) r->vnames);
+        free((void *) r->prefill);
+        memset(r, 0, sizeof *r);
+    }
 }
 
 int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
@@ -3412,7 +3426,6 @@ static const loft_tdesc *loft_parse_types(loft_cx *cx) {
 
 /* ── The parse table (`loft_ptypes`, the C backend's `parse_table`), built at run time from the
  * rows the runner derives from the schema (selfhost/src/ptypes.loft). ─────────────────────── */
-static uint32_t loft_crt_nptypes = 0;
 static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return loft_crt_ptypes; }
 
 /* A type is a vector variable's own store (`main_vector<T>`). */
@@ -3478,6 +3491,32 @@ void loft_crt_ptype_set(int64_t tp, int64_t kind, int64_t size, int64_t elem, in
     r->payload_tp = (uint16_t) payload_tp;
     r->payload_pos = (uint16_t) payload_pos;
     r->refs = (uint8_t) refs;
+}
+
+/* The functions a text can name in a slot of type `tp` (`loft_tdesc.fns`), by their numbers; the
+ * names follow, one `loft_crt_type_function_name` each. */
+void loft_crt_type_functions(int64_t tp, const int64_t *nrs, int64_t n) {
+    if (!LOFT_CRT_TP_OK(tp) || n < 0) return;
+    loft_fnname *f = (loft_fnname *) calloc((size_t) n + 1, sizeof *f);
+    if (!f) { fputs("loft: out of memory\n", stderr); abort(); }
+    for (int64_t i = 0; i < n; i++) {
+        f[i].nr = (uint32_t) nrs[i];
+        f[i].name = "";
+    }
+    loft_crt_types[tp].fns = f;
+}
+
+void loft_crt_type_function_name(int64_t tp, int64_t k, const char *name, int64_t nlen) {
+    loft_cx *cx = &loft_main_cx;
+    if (!LOFT_CRT_TP_OK(tp) || !loft_crt_types[tp].fns) return;
+    ((loft_fnname *) loft_crt_types[tp].fns)[k].name = loft_crt_cstr(cx, name, nlen);
+}
+
+/* A row whose type can hold a field with a computed default. */
+void loft_crt_ptype_owes(int64_t tp) {
+    loft_cx *cx = &loft_main_cx;
+    loft_ptype *r = loft_crt_prow(cx, tp);
+    if (r) r->owes = 1;
 }
 
 /* A record row's prefill image. */
@@ -3628,6 +3667,10 @@ int64_t loft_crt_jv(int64_t which, int64_t *ro, int64_t nro, int64_t s, int64_t 
     case 8: loft_crt_put_ref(cx, ro, nro, loft_jv_item(cx, v, i)); return 0;
     case 9: loft_crt_put_ref(cx, ro, nro, loft_jv_keys(cx, v)); return 0;
     case 10: loft_crt_put_ref(cx, ro, nro, loft_struct_from_jsonvalue(cx, loft_crt_ptypes, v, (uint16_t) i)); return 0;
+    /* The two reads whose computed defaults the drain fills: `T.parse(v)`, and the text `t` as the
+     * type in the low 16 bits of `i`, checked above them. */
+    case 11: return loft_store_parse_ahead_json(cx, loft_crt_ptypes, v, (uint16_t) i);
+    case 12: return loft_store_parse_ahead(cx, loft_crt_ptypes, ts, (uint16_t) i, (int) (i >> 16));
     case 20: return loft_jv_len(cx, v);
     case 21: return loft_jv_as_long(cx, v);
     case 22: return loft_jv_as_bool(cx, v);
@@ -3744,6 +3787,13 @@ int64_t loft_crt_record_from_text(int64_t *out, int64_t no, const char *text, in
     const char *d = getenv("LOFT_CRT_PTYPES");
     if (d && *d == '1') loft_crt_ptypes_dump(cx);
     loft_crt_put_ref(cx, out, no, loft_record_from_text(cx, loft_crt_ptypes, loft_crt_str(cx, text, len), (uint16_t) tp, checked != 0));
+    return 0;
+}
+
+/* The record the last read ahead of its cast made (`loft_take_parsed`). */
+int64_t loft_crt_take_parsed(int64_t *out, int64_t no) {
+    loft_cx *cx = &loft_main_cx;
+    loft_crt_put_ref(cx, out, no, loft_take_parsed(cx));
     return 0;
 }
 
@@ -6615,6 +6665,38 @@ int64_t loft_crt_windows(void) {
 #else
     return 0;
 #endif
+}
+
+/* `platform::private_temp_dir` into `out` (4096 bytes): its length. */
+int64_t loft_crt_private_temp(char *out) {
+    loft_text t = loft_private_temp_dir(&loft_main_cx);
+    size_t n = t.len < 4096 ? t.len : 0;
+    memcpy(out, t.p, n);
+    loft_text_free(&loft_main_cx, &t);
+    return (int64_t) n;
+}
+
+/* May this user put a file in the directory `path`?  Tried with one that is gone again, since a mode
+ * says nothing of a read-only file system; and quietly, since the caller has another place to ask of. */
+int64_t loft_crt_takes_files(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+    char pb[4096 + 64];
+#if defined(_WIN32)
+    snprintf(pb, sizeof pb, "%.*s/.try-%lu", (int) plen, path, (unsigned long) GetCurrentProcessId());
+    HANDLE h = CreateFileA(pb, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(h);
+#else
+    snprintf(pb, sizeof pb, "%.*s/.try-%ld", (int) plen, path, (long) getpid());
+    /* A file of this name is one a stopped run left, or a link another user put there: it goes, and the new
+     * one is made here or not at all. */
+    unlink(pb);
+    int fd = open(pb, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return 0;
+    close(fd);
+    unlink(pb);
+#endif
+    return 1;
 }
 
 /* `tighten_cache_binary`: a kept file is its owner's alone. */

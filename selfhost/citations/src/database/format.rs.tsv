@@ -22,3 +22,4 @@ registered	@PLN9	Runtime code (the host environment: arguments, variables, input
 registered	loft#891	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
 registered	loft#961	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
 registered	@FR-Path-Utf8	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
+registered	@C143	Which fields of a record are shown: `types::shown_field` in lib/loft_ir/src/types.loft, beside the port's other questions about a type.

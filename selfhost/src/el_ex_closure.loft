@@ -5,6 +5,7 @@
 // closure record it captures into (`closure_value`), and what the body writes or reads of the
 // names it captures (`writes_a_name`, `captured_names`, `reads_view_of`).
 // A part of `el_ex_assign`.
+use el_given_answers;
 use el_fn_sources;
 use el_held_defaults;
 use el_ex_base::*;
@@ -111,7 +112,7 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
     for opn in params {
       match e.p.nodes[opn] {
         SParam { name: opname, tp: optp } => {
-          opt = if optp != null { el_types::parse_type(e, optp!) } else { null };
+          opt = if optp != null { el_types::variant_or_type(e, optp!) } else { null };
           if opt != null {
             otyped += [el::Capture { name: opname, tp: opt! }];
           }
@@ -156,7 +157,7 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
     for pn in params {
       match e.p.nodes[pn] {
         SParam { tp: ptp } => {
-          pt = if ptp != null { el_types::parse_type(e, ptp!) } else { null };
+          pt = if ptp != null { el_types::variant_or_type(e, ptp!) } else { null };
           if pt == null { typed = false; } else { args += [pt!]; }
         },
         _ => { typed = false; }
@@ -193,7 +194,7 @@ fn first_pass_record(e: el::El, vars: el_vars::Vars, rec_nm: text, cnames: vecto
     ct = el_vars::tp(vars, cv);
     match ct {
       TyRefVar { inner: rvi } => {
-        if record_type(e, rvi) || el_convert::struct_enum(el_types::base(rvi)) || el_types::base(rvi) is TyVector || el_convert::plain_scalar(el_types::base(rvi)) || (el_types::base(rvi) is TyText && !(rvi is TyOptional)) {
+        if record_type(e, rvi) || el_convert::struct_enum(el_types::base(rvi)) || el_types::base(rvi) is TyVector || el_convert::plain_scalar(el_types::base(rvi)) || el_types::base(rvi) is TyText {
           ct = rvi;
         }
       },
@@ -255,7 +256,7 @@ fn register_nested_lambdas(e: el::El, vars: el_vars::Vars, n: integer, root: tex
             match e.p.nodes[pn] {
               SParam { name: pname, tp: ptp } => {
                 own += [pname];
-                pt = if ptp != null { el_types::parse_type(e, ptp!) } else { null };
+                pt = if ptp != null { el_types::variant_or_type(e, ptp!) } else { null };
                 if pt != null {
                   ntyped += [el::Capture { name: pname, tp: pt! }];
                 }
@@ -364,7 +365,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         for dpn in params {
           match e.p.nodes[dpn] {
             SParam { amp: damp, fixed: dfixed, tp: dtp } => {
-              pt0 = if dtp == null { ir::TyUnknown { n: 0 } } else { el_types::parse_type(e, dtp!) ?? ir::TyUnknown { n: 0 } };
+              pt0 = if dtp == null { ir::TyUnknown { n: 0 } } else { el_types::variant_or_type(e, dtp!) ?? ir::TyUnknown { n: 0 } };
               if dfixed {
                 d_consts = d_consts | (1l << len(d_args));
               }
@@ -527,7 +528,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // plain scalar is copied as the scalar is — `closure_attr_type` reads `peel_link`.)
         match ct {
           TyRefVar { inner: rvi } => {
-            if record_type(e, rvi) || el_types::base(rvi) is TyVector || el_types::base(rvi) is TyFunction || el_convert::plain_scalar(el_types::base(rvi)) || el_convert::plain_enum(el_types::base(rvi)) || (el_types::base(rvi) is TyText && !(rvi is TyOptional)) {
+            if record_type(e, rvi) || el_types::base(rvi) is TyVector || el_types::base(rvi) is TyFunction || el_convert::plain_scalar(el_types::base(rvi)) || el_convert::plain_enum(el_types::base(rvi)) || el_types::base(rvi) is TyText {
               ct = rvi;
             }
           },
@@ -2122,6 +2123,7 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
 // `LOFT_NO_VECTOR_VALUE_BODY=1`.  It is placed `at` the site that makes the value: the token
 // after the value, where the Rust parser's lexer stands when it calls `value_body`.
 pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
+  el_given_answers::note_function_value(e, d, at);
   def = el::def(e, d);
   if e.first_pass || env_variable("LOFT_NO_VALUE_BODY") != null {
     return d;
@@ -2762,6 +2764,15 @@ pub fn tuple_declared_type(x: Ex, want: vector<ir::TypeT>) -> ir::TypeT {
   ir::TyTuple { elems: out }
 }
 
+// The type of the conversion `made` of `x` to a tuple of `want`: one rebuilt member by member names the
+// copies it made (loft#3370).
+pub fn converted_tuple_type(made: ir::Node, x: Ex, want: vector<ir::TypeT>) -> ir::TypeT {
+  match el_ir::unspan(made) {
+    NdBlock { block } => if block[0].name == "tuple_convert" && len(block[0].result) > 0 { block[0].result[0]! } else { tuple_declared_type(x, want) },
+    _ => tuple_declared_type(x, want)
+  }
+}
+
 fn tuple_literal_tails(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdTuple { items: _ } => true,
@@ -2810,7 +2821,9 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
         TyTuple { elems: sub_w0 } => (el_types::base(hv) is TyTuple) && !(w is TyOptional),
         _ => false
       };
-      ok = nested_ok || (len(lit) == len(want) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
+      // (One read off a tuple that is no literal is the same value in a slot that may be absent.)
+      as_is = len(lit) != len(want) && !e.first_pass && !(hv is TyNull) && el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)));
+      ok = nested_ok || as_is || (len(lit) == len(want) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
       if !ok {
         return null;
       }
@@ -2854,6 +2867,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     el_vars::set_var_type(vars, held, x.tp);
   }
   out: vector<ir::Node> = [];
+  tps: vector<ir::TypeT> = [];
   for w in want {
     i = w#index;
     src = if held >= 0 { ir::NdTupleGet { var: held, idx: i } } else { lit[i]! };
@@ -2881,12 +2895,15 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     if c == null {
       return null;
     }
-    out += [c!];
+    // The member is READ out of the temporary, which releases it: the tuple takes a copy.
+    taken = if held >= 0 && !e.first_pass && !(is_scalar(wb2) || wb2 is TyText || wb2 is TyFunction) && (el_ir::unspan(c!) is NdTupleGet) { el_ex_tuple::member_owned_copy(e, vars, held, c!, el_types::with_deps(w, [held])) } else { null };
+    out += [if taken == null { c! } else { taken!.code }];
+    tps += [if taken == null { w } else { taken!.tp }];
   }
   if held < 0 {
     return ir::NdTuple { items: out };
   }
-  wt = ir::TyTuple { elems: want };
+  wt = ir::TyTuple { elems: tps };
   el_ir::v_block([el_ir::v_set(held, x.code), ir::NdTuple { items: out }], wt, "tuple_convert")
 }
 

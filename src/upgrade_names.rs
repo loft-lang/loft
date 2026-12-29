@@ -12,12 +12,18 @@ use crate::data::{Data, DefType, Definition};
 /// upgrade drain (`Parser::synth_upgrade_drain`).  By name in every source: `swap_world` is
 /// declared by the `engine_host` library, which `def_nr` (this source and the stdlib) does not
 /// search.
-pub(crate) const STORE_LOADS: [&str; 4] = [
+pub(crate) const STORE_LOADS: [&str; 6] = [
     "n_store_load",
     "n_store_load_url",
     "n_store_load_url_trusted",
     "n_swap_world",
+    TEXT_READS[0],
+    TEXT_READS[1],
 ];
+
+/// `text as T` and `T.parse(…)`, where the text can leave out a field whose default the program
+/// computes: they take the type read as their second argument.
+pub(crate) const TEXT_READS: [&str; 2] = ["n_store_parse_ahead", "n_store_parse_ahead_json"];
 
 /// @PLN196 — the name of the function that fills field `a_nr` of `d_nr` with its default, for a
 /// store upgrade: `__fill_<Struct>__<field>`, `__fill_<Enum>_<Variant>__<field>`, called by name

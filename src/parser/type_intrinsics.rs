@@ -66,7 +66,7 @@ impl Parser {
                         Level::Error,
                         "Undefined type {id} — sizeof needs a variable or a declared type"
                     );
-                } else if let Some(tp) = self.parse_type(u32::MAX, &id, false) {
+                } else if let Some(tp) = self.parse_asked_type(&id) {
                     found = true;
                     if !self.first_pass {
                         // `d_nr` is the def of the name the user typed — the alias `i32`, not
@@ -343,7 +343,7 @@ impl Parser {
                         Level::Error,
                         "Undefined type {id} — type_name needs a variable or a declared type"
                     );
-                } else if let Some(tp) = self.parse_type(u32::MAX, &id, false) {
+                } else if let Some(tp) = self.parse_asked_type(&id) {
                     found = true;
                     if !self.first_pass {
                         *val = self.type_name_value(&tp);

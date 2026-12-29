@@ -541,6 +541,11 @@ fn store_upgrade_owed_record() -> reference;
 fn store_upgrade_owed_finish() -> boolean fs#update;
 #rust"stores.owed_finish()"
 #impure(io)
+// `text as T` and `T.parse(text)` where a field of `T` has a computed default: the read, whose
+// absent fields the drain around it fills.  The cast then answers the record.
+fn store_parse_ahead(t: text, tp: integer, checked: boolean) -> boolean;
+#rust"stores.parse_ahead(@t, @tp as u16, @checked)"
+#impure(io)
 // The `upgrade` routines: the drain's wrapper registers each one before
 // the load, and an owed routine call takes its `old` record and the release it came from.
 fn store_upgrade_owed_old() -> reference;

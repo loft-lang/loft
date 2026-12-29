@@ -58,6 +58,74 @@ pub fn seed() -> Option<String> {
         .map(|c| c.seed.clone())
 }
 
+/// The extern lines of the units the link unit defines for: the per-file build's ([`seed`]), else
+/// those of the file `LOFT_C_LINK_SEED` names, read once.
+#[must_use]
+pub fn link_seed() -> Option<String> {
+    seed().or_else(|| {
+        crate::env_once!(@value Option<String>, {
+            std::env::var("LOFT_C_LINK_SEED")
+                .ok()
+                .and_then(|p| crate::file_access::read_to_string(p.as_str()).ok())
+        })
+        .clone()
+    })
+}
+
+/// Opens the line of recipes before an extern line of a type (`c::link::recipe_comment`).
+pub const RECIPE_OPEN: &str = "/* @type ";
+
+/// [`c_ident`] read back.
+pub(crate) fn from_c_ident(s: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut it = s.chars();
+    while let Some(ch) = it.next() {
+        if ch != '_' {
+            out.push(ch);
+            continue;
+        }
+        match it.next()? {
+            '_' => out.push('_'),
+            'u' => {
+                let hex: String = it.by_ref().take(6).collect();
+                out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+            }
+            h => {
+                let hex: String = std::iter::once(h).chain(it.next()).collect();
+                out.push(char::from(u8::from_str_radix(&hex, 16).ok()?));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The slots of function values the link's units name that a body alone made, by their recipes
+/// ([`RECIPE_OPEN`]): the program gives each its functions with its own (`Parser::name_functions`).
+#[must_use]
+pub fn seeded_function_types() -> Vec<String> {
+    let mut out = Vec::new();
+    for line in link_seed().unwrap_or_default().lines() {
+        let Some(list) = line
+            .strip_prefix(RECIPE_OPEN)
+            .and_then(|r| r.trim_end().strip_suffix("*/"))
+        else {
+            continue;
+        };
+        for recipe in list.split('|') {
+            let how = recipe
+                .trim()
+                .split_once(' ')
+                .and_then(|(_, how)| how.strip_prefix("function "));
+            if let Some(signature) = how.and_then(from_c_ident)
+                && !out.contains(&signature)
+            {
+                out.push(signature);
+            }
+        }
+    }
+    out
+}
+
 /// Is a native program to be built file by file?  Yes, unless `LOFT_PER_FILE=0` (or empty),
 /// which builds it as one front end, for bisecting.  Which builds take it is the caller's:
 /// `main` and the test runner, each of which [`want`]s it once it has decided.

@@ -72,6 +72,8 @@ pub fn stdlib_names() -> vector<text> {
     "n_store_persist_copy",
     "n_store_load",
     "n_store_upgrade_owed_next",
+    "n_store_parse_ahead",
+    "n_store_parse_ahead_json",
     "n_store_upgrade_owed_record",
     "n_store_upgrade_owed_finish",
     "n_store_upgrade_owed_old",

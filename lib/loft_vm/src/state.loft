@@ -3569,11 +3569,16 @@ pub fn cursor_peek(self: State, value_size: integer) {
 
 // `State::db_from_text` (`t as vector<T>`): the C runtime's parser over the parse table the
 // schema gives, a new store holding the value; null where `checked` and the text does not fit.
-pub fn db_from_text(self: State, val: text?, tp: integer, checked: boolean) -> DbRef {
+// With 2 in `checked` the text was read ahead, and its record is complete by now.
+pub fn db_from_text(self: State, val: text?, tp: integer, checked: integer) -> DbRef {
   self.load_table();
   ptypes::prepare(self.types, tp, self.ptold);
   io: vector<integer> = [NULL_STORE, 0, 0];
-  crt::record_from_text(io, val ?? "", tp, checked);
+  if checked >= 2 {
+    crt::take_parsed(io);
+  } else {
+    crt::record_from_text(io, val ?? "", tp, checked != 0);
+  }
   DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 }
 }
 

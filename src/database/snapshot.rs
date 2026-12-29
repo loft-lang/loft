@@ -488,6 +488,18 @@ fn write_type(out: &mut String, t: &Type) {
     if t.default_tag != 0 {
         let _ = write!(out, ",\"default_tag\":{}", t.default_tag);
     }
+    if !t.functions.is_empty() {
+        out.push_str(",\"functions\":[");
+        for (i, f) in t.functions.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "{{\"nr\":{},\"name\":", f.nr);
+            esc(out, &f.name);
+            out.push('}');
+        }
+        out.push(']');
+    }
     out.push('}');
 }
 
@@ -533,6 +545,18 @@ fn type_from(p: &Parsed) -> Result<Type, SchemaDecodeError> {
         release_plan: super::types::ReleasePlan::default(),
         // Only an upgrade's own rows hold an old key order, and none is snapshotted.
         key_order: super::types::KeyOrder::NullFirst,
+        functions: match field(p, "functions") {
+            Ok(rows) => arr(rows)?
+                .iter()
+                .map(|f| {
+                    Ok(super::NamedFunction {
+                        nr: as_i64(field(f, "nr")?)? as u32,
+                        name: as_str(field(f, "name")?)?,
+                    })
+                })
+                .collect::<Result<_, SchemaDecodeError>>()?,
+            Err(_) => Vec::new(),
+        },
     })
 }
 

@@ -10118,7 +10118,7 @@ What `f` answers for each element, in order: `map(v, f)` or `v.map(f)` — the r
 pub enum JsonValue {
   JNull,
   JBool { value: boolean },
-  JNumber { value: f64 },
+  JNumber { value: f64, digits: text? },
   JString { value: text },
   JArray { pub items: vector<JsonValue> },
   JObject { pub fields: vector<JsonField> },
@@ -10127,6 +10127,7 @@ pub enum JsonValue {
 ```
 
 Typed union of JSON values.  The discriminant (1..7) picks the active variant; variant data lives in the variant's fields. Matches the RFC 8259 kinds, plus `JInteger` for an integer-shaped number preserved to an exact `integer` (i64). Both numbers keep the wire format's width in every build: RFC 8259 numbers are doubles, and the parser writes them at 8 bytes.
+A number whose `value` would be written back as another one, such as `9007199254740993.5` or `1e400`, has the document's own spelling in `digits`: `to\_json` writes that.  For every other number `digits` is null, and so it is in a `JNumber` that a program makes.  Digits that do not read as `value` count as none.
 `JInteger` MUST stay the LAST variant: the store discriminant it gets (7) is hard-coded as `JV\_DISCR\_INT` in `src/native.rs`, and the existing variants' discriminants (1–6) must not shift.
 
 ```rust
@@ -10188,7 +10189,7 @@ Typed extractor — returns `null` on kind mismatch.
 pub fn as_long(self: const JsonValue) -> i64
 ```
 
-Typed extractor — returns `null` on kind mismatch.  A `JInteger` answers its exact value; a `JNumber` is truncated toward zero.
+Typed extractor — returns `null` on kind mismatch.  A `JInteger` answers its exact value; a `JNumber` is truncated toward zero, by its `digits` where it has them.  One outside `integer` answers `null`.
 
 ```rust
 pub fn as_bool(self: const JsonValue) -> boolean?

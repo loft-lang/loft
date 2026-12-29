@@ -237,6 +237,10 @@ pub struct LayoutDesc {
     /// shows it only where a `vector`/`sorted` over the type turned into an
     /// `array`/`ordered`; a store holding only a `hash<T>` gives no sign of it.
     pub linked: std::collections::BTreeSet<u16>,
+    /// `@FR-D-Function` — the functions the slot of a function value may name, by the number each
+    /// had in the program described.  Carried, never rendered: the numbers move with every
+    /// function a program gains, and the layout does not.
+    pub functions: BTreeMap<u16, Vec<crate::database::NamedFunction>>,
     /// loft#2237 — the keyed collections whose dump line lacked the key-order suffix this
     /// build renders for them ([`crate::placement::KEY_ORDER`]): images written before a null
     /// `float` / `single` / `text` key ordered first.  Empty for a description of the live
@@ -683,8 +687,12 @@ impl Stores {
         let mut names = BTreeMap::new();
         let mut sizes = BTreeMap::new();
         let mut linked = std::collections::BTreeSet::new();
+        let mut functions = BTreeMap::new();
         for kt in self.layout_closure(roots) {
             let t = &self.types[kt as usize];
+            if t.is_function() {
+                functions.insert(kt, t.functions.clone());
+            }
             if t.is_linked_flag() {
                 linked.insert(kt);
             }
@@ -714,6 +722,7 @@ impl Stores {
             sizes,
             placements: BTreeMap::new(),
             linked,
+            functions,
             old_order: std::collections::BTreeSet::new(),
         }
     }

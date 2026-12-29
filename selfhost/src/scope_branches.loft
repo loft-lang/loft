@@ -118,23 +118,8 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
     scope_scan::put(s.var_mapping, ov, nv);
     pre_inits += [nv];
   }
-  arm_scoped: vector<integer> = [];
-  kept: vector<integer> = [];
-  // Every local is asked of the same two arms, so each arm is counted once.
-  count_t: vector<integer> = [];
-  count_f: vector<integer> = [];
-  if len(pre_inits) > 0 {
-    count_t = scope_phase::var_mentions_in(t_val);
-    count_f = scope_phase::var_mentions_in(f_val);
-  }
-  for v in pre_inits {
-    if confined_among(s, b, v, t_val, f_val, f, count_t, count_f) {
-      arm_scoped += [v];
-    } else {
-      kept += [v];
-    }
-  }
-  pre_inits = kept;
+  arm_scoped = confined_of(s, b, pre_inits, t_val, f_val, f);
+  pre_inits = [for v in pre_inits if !scope_fn::has(arm_scoped, v) { v }];
   small_both: vector<integer> = [];
   t_vars: vector<integer> = [];
   f_vars: vector<integer> = [];
@@ -370,18 +355,55 @@ fn holds_answered_record(b: ir::Bundle, f: ir::Function, v: integer) -> boolean 
   scope_fn::has(f.inline_refs, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
 }
 
-fn confined_to_one_arm(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> boolean {
-  confined_among(s, b, v, t_val, f_val, f, scope_phase::var_mentions_in(t_val), scope_phase::var_mentions_in(f_val))
+// How often the two arms of one `if` name each variable (`var_mentions_in`), and the same of an
+// arm that is itself an `if` once it is asked: a chain of `else if` is counted once for all the
+// locals it is asked of.
+struct Arms {
+  in_t: vector<integer>,
+  in_f: vector<integer>,
+  within_t: vector<Within>,
+  within_f: vector<Within>,
 }
 
-// `confined_to_one_arm`, over how often each arm names each variable (`var_mentions_in`).
-fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function, count_t: vector<integer>, count_f: vector<integer>) -> boolean {
+// The `if` an arm is: how often its test names each variable, and its own arms.
+struct Within {
+  test: vector<integer>,
+  arms: Arms,
+}
+
+// The counts of the `if` with these parts, out of `all`, those of the whole of it: what the test
+// and the first arm do not name is the second's.
+fn within(cond: ir::Node, t: ir::Node, all: vector<integer>) -> Within {
+  test = scope_phase::var_mentions_in(cond);
+  in_t = scope_phase::var_mentions_in(t);
+  in_f = [for v in 0..len(all) { all[v]! - (test[v] ?? 0) - (in_t[v] ?? 0) }];
+  Within { test: test, arms: Arms { in_t: in_t, in_f: in_f, within_t: [], within_f: [] } }
+}
+
+// Those of `vs` that are confined to one arm of the `if` with these two.  The counts end here, before
+// the arms are scanned: a chain of `else if` would hold those of each of its levels at once.
+fn confined_of(s: scope_scan::Scopes, b: ir::Bundle, vs: vector<integer>, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  if len(vs) == 0 {
+    return out;
+  }
+  arms = Arms { in_t: scope_phase::var_mentions_in(t_val), in_f: scope_phase::var_mentions_in(f_val), within_t: [], within_f: [] };
+  for v in vs {
+    if confined_among(s, b, v, t_val, f_val, f, arms) {
+      out += [v];
+    }
+  }
+  out
+}
+
+// `confined_to_one_arm`: every mention of `v`, anywhere in the function, lies in one arm.
+fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function, arms: Arms) -> boolean {
   total = scope_scan::get(s.mentions, v);
   if total <= 0 || scope_fn::has(s.sunk, v) || (scope_fn::is_compiler_generated(f, v) && !holds_answered_record(b, f, v)) || scope_scan::get(s.var_mapping, v) >= 0 || scope_fn::has(s.var_mapping, v) {
     return false;
   }
-  in_t = count_t[v] ?? 0;
-  in_f = count_f[v] ?? 0;
+  in_t = arms.in_t[v] ?? 0;
+  in_f = arms.in_f[v] ?? 0;
   if in_t + in_f != total {
     return false;
   }
@@ -393,8 +415,8 @@ fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::N
   if collection && in_t > 0 && in_f > 0 && !per_arm_backing {
     return false;
   }
-  if (env_variable("LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE") ?? "") == ""
-    && ((in_t > 0 && !arm_opens_scope(s, b, v, t_val, f)) || (in_f > 0 && !arm_opens_scope(s, b, v, f_val, f)))
+  if ((in_t > 0 && !arm_opens_scope(s, b, v, t_val, f, arms.in_t, arms.within_t)) || (in_f > 0 && !arm_opens_scope(s, b, v, f_val, f, arms.in_f, arms.within_f)))
+    && (env_variable("LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE") ?? "") == ""
   {
     return false;
   }
@@ -409,7 +431,7 @@ fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::N
       continue;
     }
     n = scope_scan::get(s.mentions, x);
-    if n >= 0 && (count_t[x] ?? 0) + (count_f[x] ?? 0) != n {
+    if n >= 0 && (arms.in_t[x] ?? 0) + (arms.in_f[x] ?? 0) != n {
       return false;
     }
   }
@@ -417,10 +439,16 @@ fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::N
 }
 
 // `@FR-H-Drop`'s scope-end clause (`loft#2759`).
-fn arm_opens_scope(s: scope_scan::Scopes, b: ir::Bundle, v: integer, arm: ir::Node, f: ir::Function) -> boolean {
-  match scope_fn::unspan(arm) {
+fn arm_opens_scope(s: scope_scan::Scopes, b: ir::Bundle, v: integer, arm: ir::Node, f: ir::Function, all: vector<integer>, inside: vector<Within>) -> boolean {
+  match arm {
+    NdSpan { inner } => arm_opens_scope(s, b, v, inner, f, all, inside),
     NdBlock => true,
-    NdIf { cond, t, f: fb } => scope_phase::mentions_of(cond, v) == 0 && confined_to_one_arm(s, b, v, t, fb, f),
+    NdIf { cond, t, f: fb } => {
+      if len(inside) == 0 {
+        inside += [within(cond, t, all)];
+      }
+      (inside[0]!.test[v] ?? 0) == 0 && confined_among(s, b, v, t, fb, f, inside[0]!.arms)
+    },
     _ => false
   }
 }

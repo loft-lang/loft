@@ -2156,6 +2156,44 @@ fn a_load_of_defaults_that_compute_needs_the_file_alone() {
     }
 }
 
+/// `@FR-Cap-Safe`, `@FR-F-Default-Field` — a text read into a record computes the defaults it leaves
+/// out, so the reader needs what those defaults need, as it does where it builds the record.  Each
+/// shape reaches the clock through one more layer of the type read; a type beside it that nothing
+/// reads asks for nothing.
+#[test]
+fn a_read_that_computes_a_default_needs_what_the_default_needs() {
+    const TYPES: &str = "struct W { x: integer, at: integer = now() }\n\
+        enum E { A { x: integer, at: integer = now() }, B }\n\
+        struct Q { x: integer, y: integer = $.x * 2 }\n\
+        struct H { w: W }\nstruct V { ws: vector<W> }\nstruct K { ks: hash<W[x]> }\n\
+        struct O { w: W? }\nstruct U { e: E }\n\
+        struct D { x: integer, w: W = \"{{}}\" as W }\n";
+    for t in ["W", "E", "vector<W>", "H", "V", "K", "O", "U", "D"] {
+        let mut reads = vec![format!("t as {t}?"), format!("t as {t}")];
+        if !t.starts_with("vector") {
+            reads.push(format!("{t}.parse(t)"));
+            reads.push(format!("{t}.parse(json_parse(t))"));
+        }
+        for read in reads {
+            let src = format!("{TYPES}fn reads(t: text) -> boolean {{ r = {read}; r == null }}\n");
+            let v = parse_admit(&["fn:reads"], &[], &src).sandbox_admit();
+            assert!(
+                v.iter()
+                    .any(|x| matches!(x, CapViolation::UngrantedCap { group, .. } if group == "time#read")),
+                "`{read}` must need the clock, got {v:?}"
+            );
+            let v = parse_admit(&["fn:reads"], &["time#read"], &src).sandbox_admit();
+            assert!(v.is_empty(), "`{read}` with the clock granted, got {v:?}");
+        }
+    }
+    let src = format!("{TYPES}fn reads(t: text) -> integer {{ q = t as Q; q.y }}\n");
+    let v = parse_admit(&["fn:reads"], &[], &src).sandbox_admit();
+    assert!(
+        v.is_empty(),
+        "a default that computes alone needs no grant, got {v:?}"
+    );
+}
+
 /// The reviewed list of UNGATED stdlib functions — each one is admitted in every sandbox, so
 /// each must compute only on its arguments.  A function added to `default/` without a gate
 /// fails here until it is either gated (it reaches the host: a file, the environment, the

@@ -26,6 +26,7 @@ pub(crate) use format::fill_display_marks;
 mod io;
 pub mod journal;
 pub mod lazy;
+mod owed;
 mod rebase;
 pub use rebase::StoreRebase;
 #[cfg(not(feature = "wasm"))]
@@ -45,7 +46,7 @@ mod types;
 pub use allocation::{CLEAR_KEYED_VIEW, FILL_KEYED_SOURCE, timeline_summary};
 pub use descriptor::{BaseKind, Iterated, LayoutDesc, LayoutField, LayoutNode};
 pub use journal::Journal;
-pub use types::Type;
+pub use types::{NamedFunction, Type};
 pub use upgrade::{
     FileUpgrade, FileUpgradeJob, Fills, Pending, PendingFills, Routine, Routines, WorldPlan,
     WorldUpgrade, owed_key, routine_key,
@@ -256,6 +257,20 @@ impl Field {
     /// owns the records may be another one ([`Self::group_owner`]).
     pub(crate) fn group_written(fields: &[Field], i: usize) -> bool {
         fields[i].other_indexes.iter().all(|m| usize::from(*m) > i)
+    }
+
+    /// `@FR-F-Render-Fields` (@C143) — a record renders EVERY field it declares, a null one as
+    /// `null` (JSON `null` under `:j`), so `{x:3,y:null}` and `{"x":3,"y":null}` say what the
+    /// record holds.  The fields left out are the ones that are not values of the record at
+    /// all: the `enum` discriminator (the variant name already says it), an internal
+    /// `#`-named field, the captures beside a function field, and every member of a linked group
+    /// but its first ([`Self::group_written`]).  None of them is about null.
+    pub(crate) fn is_shown(fields: &[Field], i: usize) -> bool {
+        let f = &fields[i];
+        f.name != "enum"
+            && !f.name.starts_with('#')
+            && !f.name.ends_with("__closure_rec")
+            && Self::group_written(fields, i)
     }
 
     /// @PLN11 D2a read seam — `other_indexes` is module-private; expose it
@@ -681,6 +696,9 @@ pub struct Stores {
     /// Runtime-only:
     /// `clone` starts it empty.
     pub(crate) owed: upgrade::Owed,
+    /// The record a read with computed defaults answered, until the cast around it takes it
+    /// ([`Stores::take_parsed`]).
+    pub(crate) parsed: Option<DbRef>,
     /// @PLN196 step 9 — the `upgrade` routine of each record type, registered by the drain's
     /// wrapper before a converting load ([`Stores::upgrade_routine`]).
     pub(crate) upgrade_routines: upgrade::Routines,
@@ -1092,6 +1110,7 @@ impl Clone for Stores {
             last_filed: None,
             evacuated: Vec::new(),
             owed: upgrade::Owed::default(),
+            parsed: None,
             upgrade_routines: self.upgrade_routines.clone(),
             lazy_driver_allocs: None,
             files: Vec::new(),
@@ -1996,6 +2015,7 @@ impl Stores {
             last_filed: None,
             evacuated: Vec::new(),
             owed: upgrade::Owed::default(),
+            parsed: None,
             upgrade_routines: upgrade::Routines::new(),
             lazy_driver_allocs: None,
             files: Vec::new(),

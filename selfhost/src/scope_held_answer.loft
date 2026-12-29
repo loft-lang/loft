@@ -19,6 +19,7 @@ use scope_fn;
 use ir_pass_tree;
 use scope_capture_copy;
 use scope_displaced_closure;
+use scope_closure_copy;
 use scope_arm_release;
 
 // Write every held answer of the bodies from `from` on where it is given.
@@ -284,10 +285,15 @@ fn makes_closure(b: ir::Bundle, f: ir::Function, a: ir::Node) -> boolean {
 }
 
 // Per argument of `call`: does a call make it a closure that `call` is lent?  One it takes over is
-// released there.
+// released there.  A closure written in place beside one of them is named with it, the callee
+// answering either (`larger(fn() { p() }, made(1))`).
 fn lent_made(b: ir::Bundle, f: ir::Function, call: ir::Node) -> vector<boolean> {
   match scope_fn::unspan(call) {
-    NdCall { def_nr, args } => [for a in args { makes_closure(b, f, a) && !scope_displaced_closure::takes_closure(b, def_nr, a#index) }],
+    NdCall { def_nr, args } => {
+      lent = [for a in args { !scope_displaced_closure::takes_closure(b, def_nr, a#index) }];
+      beside = len([for a in args if lent[a#index]! && makes_closure(b, f, a) { 1 }]) > 0;
+      [for a in args { lent[a#index]! && (makes_closure(b, f, a) || (beside && is_literal(a))) }]
+    },
     NdCallRef { args } => [for a in args { makes_closure(b, f, a) }],
     _ => []
   }
@@ -347,7 +353,19 @@ fn name_made(b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Node {
 
 // `hands_back`, and no closure of the frame captured what `call` is handed.
 fn to_name(b: ir::Bundle, f: ir::Function, call: ir::Node) -> boolean {
-  hands_back(b, f, call) && !reads_captured(f, call)
+  if !hands_back(b, f, call) {
+    return false;
+  }
+  match scope_fn::unspan(call) {
+    // What a closure written in place captured is not handed on by its name.
+    NdCall { args } => len([for a in args if !is_literal(a) && reads_captured(f, a) { 1 }]) == 0,
+    _ => !reads_captured(f, call)
+  }
+}
+
+// Is `a` a closure written in place?
+fn is_literal(a: ir::Node) -> boolean {
+  match scope_fn::unspan(a) { NdBlock { block } => block[0]!.name == "fn_ref_with_closure", _ => false }
 }
 
 fn reads_captured(f: ir::Function, n: ir::Node) -> boolean {
@@ -372,7 +390,7 @@ pub fn hands_back(b: ir::Bundle, f: ir::Function, call: ir::Node) -> boolean {
       g.def_type == 1 && !ir_pass_tree::is_operator(g) && scope_fn::base(g.returned[0] ?? ir::TyVoid) is TyFunction
         && len([for a in args if !scope_displaced_closure::takes_closure(b, def_nr, a#index) && lends(b, f, a) { 1 }]) > 0
     },
-    NdCallRef { args } => len([for a in args if lends(b, f, a) { 1 }]) > 0,
+    NdCallRef { args } => scope_closure_copy::given_answer_refusal_off() && len([for a in args if lends(b, f, a) { 1 }]) > 0,
     _ => false
   }
 }

@@ -33,8 +33,8 @@ pub struct Out {
 }
 
 // Whole-image state for `OpConstStoreText` (`State::gen_text`,
-// `ir_store::run_image_consts`): `mode` 0 refuses per-function (`bgen_check`),
-// 1 counts record numbers on pass 1, 2 writes the constant-store bytes on pass 2.
+// `ir_store::run_image_consts`): `mode` 0 refuses per-function (`bgen_check`), 2 writes the
+// constant-store bytes.
 pub struct ConstTexts {
   pub mode: integer,
   pub next_rec: integer,
@@ -49,6 +49,9 @@ pub struct ConstTexts {
   // Per definition its number in the image the code goes into (`bgen_image::stream_behind`); empty
   // where that is its own.
   pub numbers: vector<integer> = [],
+  // Where in the stream a call's target stands, and the definition it calls: set once every
+  // function has its place (`bgen_image::aim`).
+  pub calls: vector<integer> = [],
 }
 
 // `State::code_add::<u8>` and its wider forms: little-endian, as the runner reads them.
@@ -155,6 +158,8 @@ pub struct Gen {
   // (`tuple_links::linked_narrow_members`); each holds its field encoding.
   linked: vector<integer>,
   text_mode: integer,
+  // `ConstTexts.calls` of this function.
+  calls: vector<integer>,
   text_rec: integer,
   text_strs: vector<text>,
   fn_start: integer,
@@ -1755,6 +1760,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
     add_op(g, if generator { "OpCoroutineCreate" } else { "OpCall" });
     put_i64(g.o, number_of(g, op));
     put_u16(g.o, size);
+    g.calls += [g.fn_start + len(g.o.code), op];
     put_i64(g.o, g.starts[op] ?? 0);
   }
   g.position += pushed(ret) - size;
@@ -3603,9 +3609,10 @@ fn unwritten(g: Gen, what: text) -> ir::TypeT {
   ir::TyVoid
 }
 
-// The ownership oracle's operator table for an image: built once, handed to every `function`.
+// The ownership oracle for an image: built once, handed to every `function`.  Writing the bytecode
+// changes no body, so what a function returns is worked out once for all of them.
 pub fn oracle(b: ir::Bundle) -> own::Ops {
-  own::ops_of(b)
+  own::shared_ops(b, -1)
 }
 
 // `retbuf_adopt`'s clause: is the adopted local bound to its witness's field somewhere?
@@ -3687,7 +3694,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
   ret = def.returned[0] ?? ir::TyVoid;
   fn_start = (starts[d] ?? 0) as integer;
   tviews = mark_text_views(b, d);
-  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, numbers: texts.numbers, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
+  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, calls: [], text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, numbers: texts.numbers, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
   if !body_null(def) {
     // The ownership oracle's whole-function walk, done once for the body rather than once per
     // question the writer asks (loft#1697).
@@ -3867,5 +3874,6 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     texts.stores += g.stores;
   }
   texts.next_rec = g.text_rec;
+  texts.calls += g.calls;
   g.o.code
 }

@@ -1,0 +1,204 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@C219`, `@FR-L-CapOwn` — whose closure a function answers is read off its text.
+//
+// A function answers a closure it was given (`fn back(f: fn() -> integer) -> fn() -> integer { f }`)
+// or one of its own.  Its caller releases the second and not the first, so a function that answers
+// one on this run and the other on the next is refused where it is written.  A call through a
+// function value names no function to read, so there every answer is the callee's own: a function
+// that hands a given closure back is no value, and a lambda answers neither a closure it captured
+// nor one it was given.  The way out is the same for all three: a closure that calls it,
+// `fn() -> integer { f() }`.
+// Part of the parser (`@I58`).
+use diagnostics;
+use el;
+use el_convert;
+use el_dispatch;
+use el_types;
+use ir;
+use own;
+use scope_closure_copy;
+use scope_fn;
+
+// How a message says whose closure is given, and the way out.
+struct GivenName {
+  what: text,
+  way_out: text
+}
+
+struct ExitAt {
+  value: ir::Node,
+  line: integer
+}
+
+struct LineAt {
+  line: integer
+}
+
+// Function `d` is used as a value at `at`.
+pub fn note_function_value(e: el::El, d: integer, at: ir::Position) {
+  if !e.first_pass && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyFunction {
+    e.value_fn += [d];
+    e.value_at += [at];
+  }
+}
+
+fn answer(v: ir::Node, line: integer, out: vector<ExitAt>) {
+  leaves: vector<ir::Node> = [];
+  scope_closure_copy::arms(v, leaves);
+  for l in leaves {
+    out += [ExitAt { value: l, line: line }];
+  }
+}
+
+// The values the exits of `n` answer, each with its line.
+fn exits(n: ir::Node, at: LineAt, tail: boolean, out: vector<ExitAt>) {
+  match n {
+    NdLine { n: l } => { at.line = l; },
+    NdSpan { pos, inner } => {
+      at.line = pos.line;
+      exits(inner, at, tail, out);
+    },
+    NdReturn { inner } => answer(inner, at.line, out),
+    NdIf { cond, t, f } => {
+      exits(cond, at, false, out);
+      exits(t, at, tail, out);
+      exits(f, at, tail, out);
+    },
+    NdBlock { block } => if block[0]!.name != "fn_ref_with_closure" && block[0]!.name != scope_closure_copy::FIELD_READ {
+      last = len(block[0]!.operators) - 1;
+      for op in block[0]!.operators {
+        exits(op, at, tail && op#index == last, out);
+      }
+    } else if tail {
+      answer(n, at.line, out);
+    } else {
+      each_exit(n, at, out);
+    },
+    _ => if tail { answer(n, at.line, out); } else { each_exit(n, at, out); }
+  }
+}
+
+fn each_exit(n: ir::Node, at: LineAt, out: vector<ExitAt>) {
+  for ch in scope_fn::children(n) {
+    exits(ch, at, false, out);
+  }
+}
+
+// `fn(a: integer) -> integer { f(a) }`: a closure over the one named `f`, of type `tp`.
+fn calls_it(e: el::El, f: text, tp: ir::TypeT) -> text {
+  match el_types::base(tp) {
+    TyFunction { args, result } => {
+      names = [for a in args { "{"abcdefghijklmnopqrstuvwxyz"[a#index % 26] ?? 'z'}{[for _i in 0..a#index / 26 { "a" }].join("")}" }];
+      written = [for a in args { "{names[a#index]!}: {el_convert::source_type_name(e, a)}" }];
+      answers = if el_types::base(result) is TyVoid { "" } else { " -> {el_convert::source_type_name(e, result)}" };
+      "`fn({written.join(", ")}){answers} {{ {f}({names.join(", ")}) }}`"
+    },
+    _ => "fn() {{ {f}() }}"
+  }
+}
+
+// The closure `of` names as given to `d`.
+fn given_name(e: el::El, d: integer, of: scope_closure_copy::Gives) -> GivenName {
+  def = el::def(e, d);
+  if len(of.params) > 0 {
+    v = def.variables.variables[of.params[0]!]!;
+    return GivenName { what: "a closure it was given (`{v.name}`)", way_out: calls_it(e, v.name, v.type_def[0] ?? ir::TyVoid) };
+  }
+  r = -1;
+  for a in def.attributes {
+    if own::attr_label(a) == "__closure" {
+      r = match el_types::base(a.typedef[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
+    }
+  }
+  held: vector<integer> = [];
+  if r >= 0 {
+    held = [for a in el::def(e, r).attributes if el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction { a#index }];
+  }
+  if len(held) != 1 {
+    return GivenName { what: "a closure it captured", way_out: "a closure that calls it" };
+  }
+  one = el::def(e, r).attributes[held[0]!]!;
+  GivenName { what: "a closure it captured (`{one.name}`)", way_out: calls_it(e, one.name, one.typedef[0] ?? ir::TyVoid) }
+}
+
+// The refusal of `d`, which answers a given closure at one exit and its own at another.
+fn mixed_answer(e: el::El, d: integer, of: scope_closure_copy::Gives) -> text {
+  def = el::def(e, d);
+  body = def.code[0] ?? ir::NdNull;
+  leaves: vector<ExitAt> = [];
+  at = LineAt { line: def.position.line };
+  exits(body, at, true, leaves);
+  given = -1;
+  own_at = -1;
+  for l in leaves {
+    one = scope_closure_copy::Gives { own: false, params: [] };
+    scope_closure_copy::value_gives(e.b, def.variables, body, l.value, [], [], one);
+    if one.own && own_at < 0 {
+      own_at = l.line;
+    }
+    if (one.captured || len(one.params) > 0) && given < 0 {
+      given = l.line;
+    }
+  }
+  if own_at < 0 { own_at = at.line; }
+  if given < 0 { given = at.line; }
+  g = given_name(e, d, of);
+  who = if is_lambda(def.name) { "this closure" } else { "`{el_dispatch::original_name(def.name)}`" };
+  where_at = if given == own_at { "{g.what} or one it makes (line {given})" } else { "{g.what} on line {given} and one it makes on line {own_at}" };
+  "{who} answers {where_at}: its caller cannot tell which of them to release. Answer {g.way_out} in place of the given one"
+}
+
+fn is_lambda(name: text) -> boolean {
+  name.contains("__lambda")
+}
+
+fn refuse(e: el::El, at: ir::Position, message: text) {
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", message, at.file, at.line, at.pos);
+}
+
+// Refuse each function whose answer does not say whose closure it is.
+// `LOFT_NO_GIVEN_ANSWER_REFUSAL=1` accepts them.
+pub fn check_given_answers(e: el::El) {
+  values = [for d in e.value_fn { d }];
+  ats = [for p in e.value_at { p }];
+  e.value_fn = [];
+  e.value_at = [];
+  if scope_closure_copy::given_answer_refusal_off() {
+    return;
+  }
+  refused: vector<integer> = [];
+  for d in 0..len(e.b.data.definitions) {
+    def = el::def(e, d);
+    if def.def_type != el::DT_FUNCTION || def.source == el::STD_SOURCE || !(el_types::base(def.returned[0] ?? ir::TyVoid) is TyFunction) {
+      continue;
+    }
+    of = scope_closure_copy::gives(e.b, d, []);
+    if of.own && (len(of.params) > 0 || of.captured) {
+      refused += [d];
+      refuse(e, def.position, mixed_answer(e, d, of));
+    } else if is_lambda(def.name) {
+      // Every lambda is a value.
+      values += [d];
+      ats += [def.position];
+    }
+  }
+  for d in values {
+    if refused.contains(d) {
+      continue;
+    }
+    of = scope_closure_copy::gives(e.b, d, []);
+    if len(of.params) == 0 && !of.captured {
+      continue;
+    }
+    g = given_name(e, d, of);
+    def = el::def(e, d);
+    if is_lambda(def.name) {
+      refused += [d];
+      refuse(e, def.position, "this closure answers {g.what}, and its caller cannot tell whose that is. Answer {g.way_out} instead");
+    } else {
+      refuse(e, ats[d#index]!, "`{el_dispatch::original_name(def.name)}` cannot be used as a value: it answers {g.what}, and a call through a function value cannot tell whose that is. Call it by its name, or let it answer {g.way_out}");
+    }
+  }
+}

@@ -1,55 +1,66 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// S16: field-name overlap involving struct-enum variants.
-// Scenario A: two struct-enum variants share field `score` at different offsets.
-//   Circle { radius: float, score: integer } — score is field 1 (offset 4)
-//   Box    { score: integer, size:   integer } — score is field 0 (offset 0)
-// Scenario B: a struct-enum variant and a plain struct share field `key`.
-//   Item     { key: integer, label: text } — variant field
-//   RawEntry { key: integer, data:  text } — plain struct, same offset (field 0)
-// All operations that do NOT use range queries must use each type's OWN key offset.
-// Range queries on sorted<EnumVariant[field]> are tested in 25-sorted-enum-range.loft.
+// Records that share a key's name, each beside a value of an enum.
+// Scenario A: `score` lies at different offsets, after a value of an enum and before one.
+// Scenario B: `key` lies at the same offset in a record with a value of an enum and in a plain one.
+// Every operation uses each type's OWN key offset.
 //
-// @FR-L-Enum: each variant lays its fields out on its own; `score` is read at its variant's offset.
-// @FR-Col-Lookup: a sorted lookup by the variant's key answers the record holding it.
+// @FR-L-Enum: a value of an enum held in a record keeps its variant and its fields.
+// @FR-Col-Lookup: a sorted lookup by the record's key answers the record holding it.
 
 enum Shape {
-  Circle { radius: float, score: integer },
-  Box { score: integer, size: integer },
+  Circle { radius: float },
+  Box { size: integer },
+}
+
+struct CircleRow {
+  shape: Shape,
+  score: integer,
+}
+
+struct BoxRow {
+  score: integer,
+  shape: Shape,
 }
 
 struct ShapeDb {
-  circles: sorted<Circle[score]>,
-  boxes: sorted<Box[score]>,
+  circles: sorted<CircleRow[score]>,
+  boxes: sorted<BoxRow[score]>,
 }
 
 enum Entry {
-  Item { key: integer, label: text },
+  Item { label: text },
+  Gap,
 }
 
-// Plain struct: key is field 0 (offset 0) — same offset as Item.key.
+struct ItemRow {
+  key: integer,
+  entry: Entry,
+}
+
+// Plain struct: key is field 0 (offset 0) — same offset as ItemRow.key.
 struct RawEntry {
   key: integer,
   data: text,
 }
 
 struct EntryDb {
-  items: sorted<Item[key]>,
+  items: sorted<ItemRow[key]>,
   raws: sorted<RawEntry[key]>,
 }
 
 fn main() {
-  // === Scenario A: sorted<Circle[score]> and sorted<Box[score]> in same file ===
+  // === Scenario A: sorted<CircleRow[score]> and sorted<BoxRow[score]> in same file ===
   sdb = ShapeDb {
     circles: [
-      Circle { radius: 1.0, score: 30 },
-      Circle { radius: 2.0, score: 10 },
-      Circle { radius: 3.0, score: 20 },
+      CircleRow { shape: Circle { radius: 1.0 }, score: 30 },
+      CircleRow { shape: Circle { radius: 2.0 }, score: 10 },
+      CircleRow { shape: Circle { radius: 3.0 }, score: 20 },
     ],
     boxes: [
-      Box { score: 5, size: 50 },
-      Box { score: 15, size: 100 },
-      Box { score: 25, size: 150 },
+      BoxRow { score: 5, shape: Box { size: 50 } },
+      BoxRow { score: 15, shape: Box { size: 100 } },
+      BoxRow { score: 25, shape: Box { size: 150 } },
     ],
   };
 
@@ -58,24 +69,24 @@ fn main() {
   for c in sdb.circles { circ_sum += c.score; }
   assert(circ_sum == 60, "circles full iteration sum: {circ_sum}");
 
-  // Lookup on circles — score for Circle is at offset 4 (after radius:float).
-  assert(sdb.circles[10].radius == 2.0, "circle lookup score=10: {sdb.circles[10].radius}");
+  // Lookup on circles — score lies after the shape.
+  assert("{sdb.circles[10].shape}" == "Circle {{radius:2}}", "circle lookup score=10: {sdb.circles[10].shape}");
 
   // Full iteration on boxes.
   box_sum = 0;
   for b in sdb.boxes { box_sum += b.score; }
   assert(box_sum == 45, "boxes full iteration sum: {box_sum}");
 
-  // Lookup on boxes — score for Box is at offset 0.
-  // Must NOT use Circle's offset (4) for score.
-  assert(sdb.boxes[5].size == 50, "box lookup score=5 size: {sdb.boxes[5].size}");
+  // Lookup on boxes — score lies before the shape.
+  // Must NOT use the offset `score` has in CircleRow.
+  assert("{sdb.boxes[5].shape}" == "Box {{size:50}}", "box lookup score=5: {sdb.boxes[5].shape}");
 
-  // === Scenario B: sorted<Item[key]> and sorted<RawEntry[key]> in same file ===
+  // === Scenario B: sorted<ItemRow[key]> and sorted<RawEntry[key]> in same file ===
   edb = EntryDb {
     items: [
-      Item { key: 1, label: "one" },
-      Item { key: 3, label: "three" },
-      Item { key: 2, label: "two" },
+      ItemRow { key: 1, entry: Item { label: "one" } },
+      ItemRow { key: 3, entry: Item { label: "three" } },
+      ItemRow { key: 2, entry: Item { label: "two" } },
     ],
     raws: [
       RawEntry { key: 10, data: "ten" },
@@ -90,7 +101,7 @@ fn main() {
   assert(item_sum == 6, "items full iteration sum: {item_sum}");
 
   // Lookup on items.
-  assert(edb.items[2].label == "two", "item lookup key=2: {edb.items[2].label}");
+  assert("{edb.items[2].entry}" == "Item {{label:\"two\"}}", "item lookup key=2: {edb.items[2].entry}");
 
   // Full iteration on raws.
   raw_sum = 0;

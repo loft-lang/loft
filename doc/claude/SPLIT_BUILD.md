@@ -81,7 +81,10 @@ file under a `[sandbox]` policy builds whole too: admission judges the body of e
 function (`@FR-Cap-Deny`), and a library placed from its header has none.  The program's directory
 keeps, per program, the headers of its library files and each library file's C unit
 (`.loft/per-file/<program>/`: `hdr/`, `units/`, and `main.uses`, the files the program's own
-file uses).  A build then runs:
+file uses).  Where the user cannot write in the program's directory, the state, its lock and the
+compiled binary lie in a directory of the program's own in the user's loft cache
+(`~/.cache/loft/programs/<hash of the directory>/`), and where that cannot be written either, in
+their private temporary directory (`native_utils::build_dirs`).  A build then runs:
 
 1. **The files that moved.**  A library file whose source changed, and a file that uses a
    header whose `@api` stamp changed, is built in a process of its own: a root that only uses

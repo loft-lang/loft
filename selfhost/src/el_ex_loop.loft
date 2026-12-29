@@ -2183,14 +2183,34 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if b.tp is TyRefVar {
     b = ex(b.code, el_types::peel_link(b.tp));
   }
-  in_t = if el_types::base(b.tp) is TyTuple { el_types::normalize_stored_tuple_type(b.tp) } else { el_types::without_deps(b.tp) };
-  pe_c = el_types::variant_parent(e, in_t);
-  if pe_c >= 0 {
-    in_t = ir::TyEnum { n: pe_c, is_ref: true, dep: [] };
+  // `@FR-T-Record`: a body that answers a tuple's record is that tuple in the vector, under the
+  // type a declaration writes for it.
+  from_record = false;
+  if el_types::is_unknown(declared) || declared is TyVoid || el_types::base(declared) is TyTuple {
+    match el_types::written_tuple(e, b.tp) {
+      TyTuple { elems: bws } => {
+        btd = match b.tp { TyReference { n: btn } => btn, _ => -1 };
+        bte = match el_types::base(declared) { TyTuple { elems: dws } => if el_types::tuple_def_of(e, [for dw in dws { el_types::without_deps(dw) }]) == btd { dws } else { bws }, _ => bws };
+        bub = if e.first_pass { null } else { el_ex_tuple::boxed_value_read(e, vars, b, btd, bte) };
+        b = if bub == null { ex(b.code, ir::TyTuple { elems: bte }) } else { bub! };
+        from_record = true;
+      },
+      _ => {}
+    }
   }
+  in_t = if el_types::base(b.tp) is TyTuple { el_types::normalize_stored_tuple_type(b.tp) } else { el_types::without_deps(b.tp) };
+  // (`@FR-C-Var`: a body that yields a variant fills a list of the enum, a tuple's members too.)
+  in_t = el_types::whole_element(e, in_t);
   conv_body = b.code;
+  if el_types::is_unknown(declared) && el_types::base(in_t) is TyTuple {
+    wide = el_ex_literal::widen_tuple_variant_members(e, in_t);
+    if !el_types::is_equal(e, wide, in_t) {
+      in_t = wide;
+      conv_body = stored(e, vars, b, in_t) ?? b.code;
+    }
+  }
   // (A body whose value is converted is no constant fill: what is pushed is not what is written.)
-  converted = false;
+  converted = from_record;
   if !el_types::is_unknown(declared) && !(declared is TyVoid) {
     if el_types::base(declared) is TyInteger && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
