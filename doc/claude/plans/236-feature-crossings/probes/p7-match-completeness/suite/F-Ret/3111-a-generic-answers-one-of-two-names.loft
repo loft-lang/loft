@@ -14,13 +14,13 @@ struct R { n: integer }
 enum E { A { q: integer }, B }
 
 fn id<T>(x: T) -> T { x }
-struct H<T> { v: T, w: T }
+struct H<T> { v: T, at: integer }
 fn held<T>(h: H<T>) -> T { h.v }
 
 fn either_of_two_names<T>(x: T, z: T, c: boolean) -> T { a = id(x); b = id(z); if c { b } else { a } }
 fn a_name_bound_twice_or_another<T>(x: T, z: T, c: boolean) -> T { a = id(x); b = id(z); y = a; y = b; if c { y } else { a } }
 fn early_or_last<T>(x: T, z: T, c: boolean) -> T { a = id(x); b = id(z); if c { return b; } a }
-fn a_call_or_a_member<T>(x: T, z: T, c: boolean) -> T { h = H { v: x, w: z }; if c { held(h) } else { h.w } }
+fn a_call_or_a_member<T>(x: T, z: T, c: boolean) -> T { h = H { v: x, at: 1 }; k = H { v: z, at: 2 }; if c { held(h) } else { k.v } }
 
 fn test_a_record() {
   a: R = R { n: 1 };

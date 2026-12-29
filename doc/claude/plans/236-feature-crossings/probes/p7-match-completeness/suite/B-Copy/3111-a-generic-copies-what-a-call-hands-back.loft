@@ -16,7 +16,7 @@ struct R { n: integer }
 enum E { A { q: integer }, B }
 
 fn id<T>(x: T) -> T { x }
-struct H<T> { v: T, w: T }
+struct H<T> { v: T, at: integer }
 fn held<T>(h: H<T>) -> T { h.v }
 
 fn named<T>(x: T, z: T, c: boolean) -> T { y = id(x); if c { y } else { id(z) } }
@@ -26,7 +26,7 @@ fn an_arm_calls<T>(x: T, z: T, c: boolean) -> T { y = if c { id(x) } else { z };
 fn an_arm_calls_in_a_loop<T>(x: T, z: T, c: boolean) -> T { y = z; for _ in 0..3 { y = if c { id(x) } else { z }; } y }
 fn one_of_two_names<T>(x: T, z: T, c: boolean) -> T { a = x; b = z; r = if c { b } else { a }; a = z; b = x; r }
 fn one_of_two_names_in_a_loop<T>(x: T, z: T, c: boolean) -> T { a = x; b = z; r = x; for _ in 0..3 { r = if c { b } else { a }; } r }
-fn out_of_a_record<T>(x: T, z: T, c: boolean) -> T { y = held(H { v: x, w: z }); if c { y = z; } y }
+fn out_of_a_record<T>(x: T, z: T, c: boolean) -> T { y = held(H { v: x, at: 1 }); if c { y = z; } y }
 
 fn test_a_record() {
   a: R = R { n: 1 };
