@@ -990,7 +990,9 @@ fn record_answered(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT? {
 // (`y = v[1]`): the element held in a `__ref_N` borrowing the vector (never freed), each member
 // read at its field's position into the stack tuple ("tuple_unbox").  The local keeps the read's
 // type (`τ?` by a computed index).  A tuple with a heap member is left as it is.
-pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
+// (With `bind` the value is bound: a tuple with a tuple that holds a heap member is read through its
+// cursor, and `tuple_bound` copies each such member, `@FR-B-Copy`.)
+pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex, bind: boolean = false) -> Ex? {
   elems = match el_types::base(x.tp) { TyTuple { elems: ue } => ue, _ => return null };
   root = -1;
   is_vec_get = false;
@@ -1034,7 +1036,16 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   };
   // (A plain-struct record member is copied into a `__ref_p2_N` of the bind's own, below.)
   if root < 0 || len([for um in elems if !(flat(um) || um is TyFunction || plain_struct_member(e, um) || heap_unbox(um) || match el_types::base(um) { TyTuple { elems: une } => len([for un in une if !flat(un) { 1 }]) == 0, _ => false }) { um }]) > 0 {
-    return null;
+    nested = len([for nm in elems if el_types::base(nm) is TyTuple { 1 }]) > 0;
+    if !bind || !nested || td < 0 {
+      return null;
+    }
+    at = match el_ir::unspan(x.code) { NdCall { def_nr: nd, args: na } => if el::def(e, nd).name == "OpGetVectorNullable" { el::cl(e, "OpGetVector", na) } else { el_ir::unspan(x.code) }, _ => x.code };
+    ub = unbox_tuple_dbref(e, vars, at, td, elems, force_p1: true);
+    if e.first_pass || ub == null {
+      return null;
+    }
+    return ex(ub!.code, if x.tp is TyOptional { ir::TyOptional { inner: ub!.tp } } else { ub!.tp });
   }
   if td < 0 {
     return null;
@@ -3463,9 +3474,10 @@ fn choice_place_root(e: el::El, vars: el_vars::Vars, v: ir::Node) -> integer {
 }
 
 // The tuple `x`, which a choice answers, copied once it has answered (loft#3341, loft#3355); `x` as
-// it is where no arm names a place, null where a member's type was refused.
+// it is where no arm names a place, or where a member has a hook: two records would each run it.  Null
+// where a member's type was refused.
 pub fn tuple_choice_bound(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
-  if !(el_types::base(x.tp) is TyTuple) || !tuple_choice_answers_place(e, vars, x.code) {
+  if !(el_types::base(x.tp) is TyTuple) || !tuple_choice_answers_place(e, vars, x.code) || el_types::type_owns(e, el_types::base(x.tp), []) {
     return x;
   }
   root = choice_place_root(e, vars, x.code);

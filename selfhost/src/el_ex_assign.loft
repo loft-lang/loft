@@ -3894,7 +3894,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el_vars::mark_copy_bound(vars, v, "parse_assign_op_inner");
   }
   if op == "=" {
-    ux = el_ex_tuple::unbox_tuple_element(e, vars, x);
+    ux = el_ex_tuple::unbox_tuple_element(e, vars, x, bind: true);
     if ux != null {
       x = ux!;
     }
