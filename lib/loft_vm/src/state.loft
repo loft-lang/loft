@@ -197,6 +197,9 @@ pub struct State {
   pub gen_fns: vector<integer>,
   pub poison: boolean,
   pub log_faults: boolean,
+  // `--dev-soft-halt`: a fault the run goes on past is told of as it happens; did one?
+  pub soft_halt: boolean,
+  pub softened: boolean,
 }
 
 // What `OpNewRecord` / `OpFinishRecord` file a record into, derived once per parent type and
@@ -442,7 +445,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on() || crt::trace_db(), trace_db: crt::trace_db(), fnref_nat: [], fnref_dest: [], lazy_on: false, lazy_drivers: [], lazy_refusal: "", lazy_at: [], lazy_key: null, text_slots: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on() || crt::trace_db() || crt::told_stores() || (env_variable("LOFT_REFREE_FAILS") ?? "0") != "0", trace_db: crt::trace_db(), soft_halt: soft_halt_on(), fnref_nat: [], fnref_dest: [], lazy_on: false, lazy_drivers: [], lazy_refusal: "", lazy_at: [], lazy_key: null, text_slots: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false };
   unlike = op_names::unlike(img.ops, op_table::names());
   if unlike != "" {
     s.stop(unlike);
@@ -1225,12 +1228,18 @@ fn recoverable_log_msg(what: text) -> text {
   what
 }
 
+// Does the run tell of each fault it goes on past (`--dev-soft-halt`, `LOFT_DEV_SOFT_HALT=1`)?
+fn soft_halt_on() -> boolean {
+  v = env_variable("LOFT_DEV_SOFT_HALT") ?? "";
+  v == "1" || v == "true"
+}
+
 // `State::raise_recoverable`: a fault the run survives (a division by zero, a value outside its
 // range): recorded, logged when a production/program logger is attached (`@FR-E-Report`), and
 // the operator answers its null or default — the run goes on, as a production run does (@C66, @P356).
 pub fn raise_recoverable_at(self: State, code_pos: integer, depth: integer, what: text) {
   self.reported += [what];
-  if !self.log_faults {
+  if !self.log_faults && !self.soft_halt {
     return;
   }
   file = "";
@@ -1254,7 +1263,14 @@ pub fn raise_recoverable_at(self: State, code_pos: integer, depth: integer, what
       line = (self.lines[2 * lo - 1] ?? 0) as integer;
     }
   }
-  crt::log(1, recoverable_log_msg(what), file, line);
+  said = recoverable_log_msg(what);
+  if self.log_faults {
+    crt::log(1, said, file, line);
+  }
+  if self.soft_halt {
+    self.softened = true;
+    eprintln("soft-halt: {said[(said.find("] ") ?? -2) + 2..]} at {file}:{line}");
+  }
 }
 
 pub fn raise_recoverable(self: State, what: text) {

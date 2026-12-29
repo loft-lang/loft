@@ -27,7 +27,7 @@ SETTINGS = {
     "store": [["-DLOFT_NO_WILDERNESS"], ["-DLOFT_NO_CARVE_IN_PLACE"], ["-DLOFT_POISON"]],
 }
 # Tests over sockets and child processes as Unix has them.
-UNIX_ONLY = {"bytes"}
+UNIX_ONLY = {"bytes", "told"}
 # The builds whose `<test> layout` must print the same: they differ in the structure that holds a
 # free block, never in which block a claim takes.
 SAME_LAYOUT = {"store": [[], ["-DLOFT_NO_WILDERNESS"], ["-DLOFT_NO_CARVE_IN_PLACE"]]}

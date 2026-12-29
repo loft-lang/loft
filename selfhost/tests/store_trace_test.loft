@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Two switches that find who freed a store, and who still held it (doc/claude/DEBUG_STORES.md): `LOFT_TRACE_DB`
+// Three switches that find who freed a store, and who still held it (doc/claude/DEBUG_STORES.md): `LOFT_TRACE_DB`
 // tells of each store asked for and each one given back, `LOFT_NO_SLOT_REUSE` gives the number of a freed store to
-// no other one.  Neither changes what a program answers, so a test of the program itself cannot hold them.
+// no other one, `LOFT_STORES=timeline` tells of the stores alive.  A fourth, `LOFT_TRACE_ASSERTS`, keeps the place
+// of each `assert` that ran.  None changes what a program answers, so a test of the program itself cannot hold them.
 //
-// @falsified-at: 2ac7a8935, on loft in loft, which had neither switch
-// CHANNEL: the `[db]` lines on the error output of an interpreted program.
-// WITNESS: no store told of as made or given back, so `freed` and `made` are empty.
+// @falsified-at: 2ac7a8935, on loft in loft, which had none of the switches
+// CHANNEL: the `[db]` and `[timeline]` lines on the error output of a program.
+// WITNESS: no store told of as made or given back.
 // HOLDS: what each program prints.
 // @ARGS: --lib lib/process/src
 use process;
@@ -76,4 +77,90 @@ fn test_a_freed_number_is_kept_from_the_next_store() {
   assert(shared.out == "2 3 4" && shared.made == ["2", "3", "2", "4"] && shared.freed == ["2", "4", "2", "3"], "{shared}");
   own = told(p, "LOFT_NO_SLOT_REUSE=1");
   assert(own.out == "2 3 4" && own.made == ["2", "3", "4", "5"] && own.freed == ["2", "5", "4", "3"], "{own}");
+}
+
+struct Alive { made: vector<text>, freed: vector<text>, end: text }
+
+// The stores of a run by the names a `timeline` gives them, `<number>.<make>`; of a compiled program those the
+// program itself tells of, with where it was, for the compiler of one may tell of its own.
+fn alive(how: text, p: text) -> Alive {
+  d = "{temp_dir() ?? "."}/loft-alive-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/p.loft").write(p);
+  c: process::Command = "env LOFT_NO_CACHE=1 LOFT_STORES=timeline {process::path(beside())} --no-warnings {process::flag(how)} {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 120000);
+  assert(r.code == 0 && r.stdout == "2 3 4", "{how}: {r.code} {r.stdout}{r.stderr}");
+  a = Alive { made: [], freed: [], end: "" };
+  for l in r.stderr.split('\n') {
+    if l.starts_with("[timeline] SUMMARY: ") { a.end = l[20..l.find(" (working") ?? size(l)]; }
+    if how == "--native" && !l.contains(" in=") { continue; }
+    if l.starts_with("[timeline] alloc #") { a.made += [l[18..l.find("  ") ?? 18]]; }
+    if l.starts_with("[timeline] free  #") { a.freed += [l[18..l.find("  ·") ?? 18]]; }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  a
+}
+
+// The same program: its first store and the third that takes its number are two in the timeline, and what lived at
+// once is told apart from what was left.  (An interpreted program has two more, its stack and its constants.)
+fn test_a_timeline_names_each_store_once() {
+  p = "struct P {{ n: integer }}\nfn mk(i: integer) -> P {{ P {{ n: i }} }}\nfn main() {{\n  a: P? = mk(1);\n  b = mk(2);\n  a = null;\n  c = mk(3);\n  d = mk(4);\n  print(\"{{b.n}} {{c.n}} {{d.n}}\");\n}}\n";
+  a = alive("--interpret", p);
+  assert(a.made == ["0.0", "1.1", "2.2", "3.3", "2.4", "4.5"] && a.freed == ["2.2", "4.5", "2.4", "3.3"], "{a}");
+  assert(a.end == "6 allocs, 4 frees, peak 5 concurrently-live", "{a}");
+  a = alive("--native", p);
+  assert(a.made == ["0.0", "1.1", "0.2", "2.3"] && a.freed == ["0.0", "2.3", "0.2", "1.1"], "{a}");
+  assert(a.end == "4 allocs, 4 frees, peak 3 concurrently-live", "{a}");
+}
+
+// An `assert` in a branch no run takes is the one the kept places lack, interpreted and compiled.
+fn test_an_assert_that_never_ran_is_missing() {
+  for how in ["--interpret", "--native"] {
+    d = "{temp_dir() ?? "."}/loft-asserts-{now()}-{ticks()}";
+    _ = mkdir_all(d);
+    _ = file("{d}/p.loft").write("fn f(x: integer) {{\n  if x > 5 {{\n    assert(x == 6, \"six\");\n  }}\n}}\nfn main() {{\n  f(len(arguments()));\n  for i in 0..2 {{\n    assert(i < 2, \"two\");\n  }}\n  print(\"8\");\n}}\n");
+    c: process::Command = "env LOFT_NO_CACHE=1 {process::path("LOFT_TRACE_ASSERTS={d}/ran")} {process::path(beside())} --no-warnings {process::flag(how)} {process::path("{d}/p.loft")}";
+    r = c.run(timeout: 120000);
+    ran = file("{d}/ran").content() ?? "";
+    gone: process::Command = "rm -rf {process::path(d)}";
+    _ = gone.run();
+    assert(r.code == 0 && r.stdout == "8", "{how}: {r.code} {r.stdout}{r.stderr}");
+    lines = [for l in ran.split('\n') if l != "" { l[(l.rfind(":") ?? 0)..] }];
+    assert(lines == [":9", ":9"], "{how}: {ran}");
+  }
+}
+
+// What a program says on its error output, run with two switches (`NAME=value`).
+fn said(how: text, one: text, other: text, src: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-left-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/p.loft").write(src);
+  c: process::Command = "env LOFT_NO_CACHE=1 {one} {other} {process::path(beside())} --no-warnings {process::flag(how)} {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 120000);
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  "{r.code} {r.stdout} {r.stderr}"
+}
+
+// A run that leaves stores behind says how many and of which type, and its answer and its code stay as they are.
+// Two switches put the fault back that leaves the record a loop replaces: one for each call of `pick`.
+fn test_a_run_tells_what_it_left() {
+  p = "struct M {{ hp: integer, name: text }}\nfn dflt() -> M {{ M{{hp: -1, name: \"d\"}} }}\nfn pick(t: vector<M>, salt: integer) -> M {{\n  pool: vector<M> = [];\n  for p in 0..len(t) {{ pool += [t[p] ?? dflt()]; }}\n  chosen = dflt();\n  np = len(pool);\n  for wj in 0..np {{ if salt % np == wj {{ chosen = pool[wj] ?? dflt(); }} }}\n  chosen\n}}\nfn main() {{\n  t: vector<M> = [];\n  for k in 0..4 {{ t += [M{{hp: k, name: \"m\"}}]; }}\n  n = 0;\n  for i in 0..8 {{ n += pick(t, i).hp; }}\n  print(\"{{n}}\");\n}}\n";
+  told = said("--interpret", "LOFT_NO_JOIN_OWN=1", "LOFT_NO_OWNER_WITNESS=1", p);
+  assert(told.starts_with("0 12 ") && told.contains("Warning: 8 stores not freed at program exit: kt=") && told.contains(" M×8"), told);
+  assert(said("--interpret", NOTHING, NOTHING, p).trim() == "0 12", "nothing is left without the fault");
+}
+
+// A store given back twice ends the run, and with the switch it is told where each of the two was: a compiled
+// program names them as an interpreted one does.
+fn test_a_store_given_back_twice_names_both_places() {
+  p = "fn main() {{\n  d: vector<integer> = [8];\n  g = fn(k: integer) -> integer {{ d[0] }};\n  print(\"{{g(0)}}\");\n}}\n";
+  for how in ["--interpret", "--native"] {
+    told = said(how, "LOFT_NO_FNREF_STAND_DOWN=1", "LOFT_REFREE_FAILS=1", p);
+    at = told.find("a store was freed twice: store #") ?? size(told);
+    first = told[at..].find(" freed `") ?? size(told);
+    again = told[at..].find(", freed again `") ?? 0;
+    assert(told.starts_with("1 8") && first < again && told[at..].contains("p.loft line "), "{how}: {told}");
+  }
 }

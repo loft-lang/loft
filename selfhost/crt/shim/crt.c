@@ -93,10 +93,18 @@ static uint64_t loft_crt_op_moved[3] = { 0, 0, 0 };
 #define LOFT_OP_MOVED_RELOCATE(n) do { if (LOFT_UNLIKELY(loft_crt_op_census_on)) loft_crt_op_moved[1] += (uint64_t) (n); } while (0)
 #define LOFT_OP_MOVED_TEXT(n) do { if (LOFT_UNLIKELY(loft_crt_op_census_on)) loft_crt_op_moved[2] += (uint64_t) (n); } while (0)
 #define LOFT_STORE_SKIP(nr) loft_crt_rev_skip_slot(nr)
-static inline int loft_crt_is_strict(void);
-#define LOFT_NO_REUSE_ON (loft_crt_is_strict() || loft_crt_no_reuse_on)
-#define LOFT_STORE_FREE_ASKED(nr, live) do { if (LOFT_UNLIKELY(loft_crt_trace_db_on)) \
-        fprintf(stderr, "[db] free #%u name= pc=%u already_free=%s\n", (unsigned) (nr), (unsigned) loft_crt_cur_pc, (live) ? "false" : "true"); } while (0)
+/* `LOFT_POISON_CLAIM`: what a program claims reads 0xDEADBEEF until it is written. */
+static int loft_crt_poison_claim_on = -1;
+static LOFT_COLD int loft_crt_poison_claim_ask(void) {
+    const char *v = getenv("LOFT_POISON_CLAIM");
+    return loft_crt_poison_claim_on = v && *v && strcmp(v, "0") != 0;
+}
+#define LOFT_POISON_CLAIM 1
+#define LOFT_POISON_CLAIM_ON (loft_crt_poison_claim_on < 0 ? loft_crt_poison_claim_ask() : loft_crt_poison_claim_on)
+#define LOFT_STORE_REPORT 1
+#define LOFT_ASSERT_TRACE 1
+static int loft_crt_asserts_told = -1; /* `LOFT_TRACE_ASSERTS`: not asked yet */
+#define LOFT_TOLD_AT(cx) fprintf(stderr, " pc=%u", (unsigned) loft_crt_cur_pc)
 #define LOFT_STORE_MADE(nr) (loft_crt_note_pc((nr), loft_crt_cur_pc), loft_crt_note_subject((nr), loft_crt_subject_on))
 #include "loft_store.h"
 static int loft_crt_strict_on = -1;
@@ -121,8 +129,6 @@ static void loft_crt_show_chain(void);
 static int loft_crt_keyed_verify_on = -1;
 static int loft_crt_no_one_probe_on = -1;
 static int loft_crt_no_typed_keyed_on = -1;
-static int loft_crt_no_reuse_on = 0;
-static int loft_crt_trace_db_on = 0;
 static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
 #define loft_store_freed(cx, nr) (loft_store_freed(cx, nr), loft_crt_on_store_freed(cx, nr))
 #include "loft_rt.h"
@@ -254,12 +260,6 @@ static void loft_crt_refresh_env(void) {
     loft_crt_no_one_probe_on = (nop && *nop && strcmp(nop, "0") != 0) ? 1 : 0;
     const char *ntk = getenv("LOFT_NO_TYPED_KEYED");
     loft_crt_no_typed_keyed_on = (ntk && *ntk && strcmp(ntk, "0") != 0) ? 1 : 0;
-    /* `LOFT_NO_SLOT_REUSE`: a freed store's number is given to no other, without the reports of
-     * `LOFT_STRICT_STORES`.  `LOFT_TRACE_DB`: a line for each record store asked for and each free. */
-    const char *nr = getenv("LOFT_NO_SLOT_REUSE");
-    loft_crt_no_reuse_on = (nr && *nr && strcmp(nr, "0") != 0) ? 1 : 0;
-    const char *td = getenv("LOFT_TRACE_DB");
-    loft_crt_trace_db_on = (td && *td && strcmp(td, "0") != 0) ? 1 : 0;
     (void) getenv("LOFT_NO_FAST_ORDER");
     (void) getenv("LOFT_NO_HALF_LOAD");
 }
@@ -823,10 +823,13 @@ int64_t loft_crt_watch_step(int64_t pc) {
 int64_t loft_crt_strict_enabled(void) { return loft_crt_is_strict(); }
 
 /* `LOFT_TRACE_DB`: is each record store asked for told of? */
-int64_t loft_crt_trace_db(void) {
-    (void) loft_crt_is_strict();
-    return loft_crt_trace_db_on;
-}
+int64_t loft_crt_trace_db(void) { return loft_told_on(&loft_main_cx) && loft_told_db; }
+
+/* `LOFT_STORES`: is anything told of each store? */
+int64_t loft_crt_told_stores(void) { return loft_told_on(&loft_main_cx) && loft_told_mode != 0; }
+
+/* The end of a run that left `left` of the program's stores. */
+void loft_crt_told_end(int64_t left) { loft_told_end(&loft_main_cx, (uint32_t) left); }
 
 /* How many uses after free the run made so far. */
 int64_t loft_crt_strict_count(void) {
@@ -2416,12 +2419,13 @@ int64_t loft_crt_stack_str(char *out, int64_t cap, int64_t store, int64_t at) {
     return len;
 }
 
-/* A store of the interpreter itself given back: `LOFT_TRACE_DB` tells of the program's. */
+/* A store of the interpreter itself given back: the program's are the ones told of. */
 static void loft_crt_free_own(loft_cx *cx, loft_ref r) {
-    const int on = loft_crt_trace_db_on;
-    loft_crt_trace_db_on = 0;
+    const int db = loft_told_db, mode = loft_told_mode;
+    loft_told_db = loft_told_mode = 0;
     loft_free_ref(cx, r);
-    loft_crt_trace_db_on = on;
+    loft_told_db = db;
+    loft_told_mode = mode;
 }
 
 /* The run's end: the stack store released (a pinned store keeps itself from `loft_free_ref`). */
@@ -4845,7 +4849,11 @@ void loft_crt_panic(const char *msg, int64_t mlen, const char *file, int64_t fle
 
 void loft_crt_assert(int64_t test, const char *msg, int64_t mlen, const char *file, int64_t flen, int64_t line) {
     loft_cx *cx = &loft_main_cx;
-    if (test == 1) return;
+    if (loft_crt_asserts_told < 0) {
+        const char *to = getenv("LOFT_TRACE_ASSERTS");
+        loft_crt_asserts_told = to && *to;
+    }
+    if (test == 1 && !loft_crt_asserts_told) return;
     LOFT_CRT_TRY_VOID(cx);
     loft_assert(cx, (uint8_t) test, loft_crt_str(cx, msg, mlen), loft_crt_str(cx, file, flen), line);
     LOFT_CRT_END(cx);

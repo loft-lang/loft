@@ -2034,3 +2034,5 @@ redundant_free.rs	a_default_arm_mint_is_released_once	closed: selfhost/tests/sto
 redundant_free.rs	a_keyed_default_arm_mint_is_released_once	closed: selfhost/tests/store_trace_test.loft::test_a_store_is_given_back_once (the four programs, and the switch that gives a store back twice)
 redundant_free.rs	the_borrow_arm_releases_nothing_twice	closed: selfhost/tests/store_trace_test.loft::test_a_store_is_given_back_once (the four programs, and the switch that gives a store back twice)
 redundant_free.rs	the_harness_can_see_a_redundant_free	closed: selfhost/tests/store_trace_test.loft::test_a_store_is_given_back_once (the four programs, and the switch that gives a store back twice)
+runtime_warnings.rs	g4g_soft_halt_continues_past_faults	closed: selfhost/tests/soft_halt_test.loft::test_a_run_tells_of_each_fault_it_goes_on_past
+runtime_warnings.rs	soft_halt_names_each_fault_at_its_own_line	closed: selfhost/tests/soft_halt_test.loft::test_a_fault_in_a_call_has_its_own_line

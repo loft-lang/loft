@@ -905,7 +905,28 @@ LOFT_STATE int (*loft_fault_logger)(loft_cx *cx, int sev, const char *label, con
 #define LOFT_SAYS_FAULT(cx) 1
 #endif
 
+#ifdef LOFT_ASSERT_TRACE
+/* `LOFT_TRACE_ASSERTS=<path>`: `file:line` of each assert that runs, added to that file.  Held beside the
+ * asserts of the source it names those no run reaches.  One write for a line, so processes and threads
+ * that share the file do not mix theirs. */
+static LOFT_COLD void loft_assert_ran(loft_cx *cx, loft_str file, int64_t line) {
+    const char *path = getenv("LOFT_TRACE_ASSERTS");
+    char row[1200];
+    FILE *f;
+    int n;
+    if (!path || !*path) return;
+    n = snprintf(row, sizeof row, "%.*s:%lld\n", (int) (file.len < 1024 ? file.len : 1024), file.p ? file.p : "", (long long) line);
+    f = fopen(path, "ab");
+    if (!f) return;
+    fwrite(row, 1, (size_t) n, f);
+    fclose(f);
+}
+#endif
+
 static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str file, int64_t line) {
+#ifdef LOFT_ASSERT_TRACE
+    loft_assert_ran(cx, file, line);
+#endif
     if (test == 1) return;
     if (cx->lazy_jmp) loft_lazy_contain(cx, "assertion_failed", "assertion failed: ", message);
     if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger &&
@@ -1641,7 +1662,7 @@ static LOFT_COLD void loft_fault_report(loft_cx *cx, const char *message, const 
 static LOFT_COLD void loft_fault_reportf(loft_cx *cx, const char *file, uint32_t line, const char *fmt, ...) {
     char m[256];
     va_list ap;
-    if (!loft_warn_logger || cx->in_test) return;
+    if (cx->in_test || (!loft_warn_logger && !loft_soft_halt(cx))) return;
     va_start(ap, fmt);
     vsnprintf(m, sizeof m, fmt, ap);
     va_end(ap);
@@ -1684,8 +1705,12 @@ static LOFT_COLD void loft_write_dropped(loft_cx *cx, loft_ref r, const char *fi
 #define LOFT_STRICT_ON 1
 #endif
 /* A freed store's number is given to no other one: with the checks, or alone (`LOFT_NO_SLOT_REUSE`). */
-#if defined(LOFT_STRICT_STORES) && !defined(LOFT_NO_REUSE_ON)
-#define LOFT_NO_REUSE_ON LOFT_STRICT_ON
+#if defined(LOFT_STORE_REPORT) && defined(LOFT_STRICT_STORES)
+#define LOFT_NO_REUSE_ON(cx) (LOFT_STRICT_ON || loft_told_keeps_numbers(cx))
+#elif defined(LOFT_STORE_REPORT)
+#define LOFT_NO_REUSE_ON(cx) loft_told_keeps_numbers(cx)
+#elif defined(LOFT_STRICT_STORES)
+#define LOFT_NO_REUSE_ON(cx) LOFT_STRICT_ON
 #endif
 #if defined(LOFT_POISON) && !defined(LOFT_POISON_ON)
 #define LOFT_POISON_ON 1
@@ -1694,7 +1719,7 @@ static LOFT_COLD void loft_write_dropped(loft_cx *cx, loft_ref r, const char *fi
  * the line it was at (`loft_frame_site`; a C unit has no bytecode position) — so a use after free
  * names the free that killed it, and the re-free census (`LOFT_DOUBLE_FREE`) tells a re-free from
  * the same site from one from another.  Kept by either instrument, as the interpreter keeps it. */
-#if defined(LOFT_STRICT_STORES) || defined(LOFT_DOUBLE_FREE)
+#if defined(LOFT_STRICT_STORES) || defined(LOFT_DOUBLE_FREE) || defined(LOFT_STORE_REPORT)
 typedef struct loft_free_site { const char *fn, *file; uint32_t line; } loft_free_site;
 
 /* Where the program is now: the innermost frame and the line it is at. */
@@ -1976,6 +2001,137 @@ static void loft_host_sync(loft_cx *cx) {
 #define LOFT_STORE_SKIP(nr) 0
 #endif
 
+#ifdef LOFT_STORE_REPORT
+/* What a run tells of its stores, as the environment asks (doc/claude/DEBUG_STORES.md): `LOFT_STORES`
+ * (`log`, `warn`, `timeline`) and `LOFT_TRACE_DB`; and whether a freed number is used again
+ * (`LOFT_NO_SLOT_REUSE`).  The driver builds a program with it when one of them is set, and the shim
+ * always carries it.  The stores of a `par` worker are its own, and not told of.
+ *
+ * `LOFT_TOLD_AT(cx)` writes where the program is now: the shim has a position in the bytecode only. */
+LOFT_STATE int loft_told_mode LOFT_INIT(-1); /* not asked yet, 0 for nothing, or the mode's first letter */
+LOFT_STATE int loft_told_db LOFT_INIT(0);
+LOFT_STATE int loft_told_no_reuse LOFT_INIT(0);
+LOFT_STATE uint64_t loft_told_made LOFT_INIT(0);
+LOFT_STATE uint64_t loft_told_freed LOFT_INIT(0);
+LOFT_STATE uint32_t loft_told_peak LOFT_INIT(0);
+LOFT_STATE uint32_t loft_told_max LOFT_INIT(0);
+/* Per store number, which make of all it was: the number is given out again, `<number>.<make>` is not. */
+LOFT_STATE uint64_t *loft_told_seq LOFT_INIT(0);
+LOFT_STATE uint32_t loft_told_nseq LOFT_INIT(0);
+
+static LOFT_COLD int loft_told_asked(loft_cx *cx, const char *name) {
+    const char *v = getenv(name);
+    return v && *v && strcmp(v, "0") != 0;
+}
+
+static LOFT_COLD void loft_told_ask(loft_cx *cx) {
+    const char *m = getenv("LOFT_STORES");
+    loft_told_mode = m && (strcmp(m, "log") == 0 || strcmp(m, "warn") == 0 || strcmp(m, "timeline") == 0) ? *m : 0;
+    loft_told_db = loft_told_asked(cx, "LOFT_TRACE_DB");
+    loft_told_no_reuse = loft_told_asked(cx, "LOFT_NO_SLOT_REUSE");
+}
+
+static int loft_told_on(loft_cx *cx) {
+    if (loft_told_mode < 0) loft_told_ask(cx);
+    return cx == &loft_main_cx;
+}
+
+static int loft_told_keeps_numbers(loft_cx *cx) {
+    if (loft_told_mode < 0) loft_told_ask(cx);
+    return loft_told_no_reuse;
+}
+
+static LOFT_COLD uint32_t loft_told_live(loft_cx *cx) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < cx->nstores; i++) n += cx->stores[i].live != 0;
+    return n;
+}
+
+#ifndef LOFT_TOLD_AT
+static LOFT_COLD void loft_told_at(loft_cx *cx) {
+    loft_free_site w = loft_site_here(cx);
+    if (w.fn) fprintf(stderr, " at=%s:%u in=%s", w.file, (unsigned) w.line, w.fn);
+}
+#define LOFT_TOLD_AT(cx) loft_told_at(cx)
+#endif
+
+/* Store `nr` was made. */
+static LOFT_COLD void loft_told_make(loft_cx *cx, uint32_t nr) {
+    uint32_t live;
+    if (!loft_told_on(cx) || !loft_told_mode) return;
+    live = loft_told_live(cx);
+    if (nr >= loft_told_max) loft_told_max = nr + 1;
+    if (loft_told_mode == 'l') {
+        fprintf(stderr, "[store] + alloc #%u              | active=%-4u max=%-4u size=%u\n", (unsigned) nr, (unsigned) live,
+                (unsigned) loft_told_max, (unsigned) cx->stores[nr].size);
+    } else if (loft_told_mode == 'w') {
+        if (live > 30)
+            fprintf(stderr, "[store] WARNING: %u active stores (max=%u) \xe2\x80\x94 possible leak at alloc #%u\n",
+                    (unsigned) live, (unsigned) loft_told_max, (unsigned) nr);
+    } else {
+        if (nr >= loft_told_nseq) {
+            uint32_t n = nr * 2 + 64;
+            uint64_t *p = (uint64_t *) realloc(loft_told_seq, (size_t) n * sizeof *p);
+            if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
+            loft_told_seq = p;
+            loft_told_nseq = n;
+        }
+        if (live > loft_told_peak) loft_told_peak = live;
+        loft_told_seq[nr] = loft_told_made++;
+        fprintf(stderr, "[timeline] alloc #%u.%llu  \xc2\xb7              live=%u size=%u", (unsigned) nr,
+                (unsigned long long) loft_told_seq[nr], (unsigned) live, (unsigned) cx->stores[nr].size);
+        LOFT_TOLD_AT(cx);
+        fputc('\n', stderr);
+    }
+}
+
+/* Store `nr`, which lives, is given back. */
+static LOFT_COLD void loft_told_free(loft_cx *cx, uint32_t nr) {
+    if (!loft_told_on(cx)) return;
+    if (loft_told_mode == 'l') {
+        fprintf(stderr, "[store] - free   #%u              | active=%-4u max=%u\n", (unsigned) nr,
+                (unsigned) loft_told_live(cx), (unsigned) loft_told_max);
+    } else if (loft_told_mode == 't') {
+        loft_told_freed++;
+        fprintf(stderr, "[timeline] free  #%u.%llu  \xc2\xb7              live=%u", (unsigned) nr,
+                (unsigned long long) (nr < loft_told_nseq ? loft_told_seq[nr] : 0), (unsigned) loft_told_live(cx) - 1);
+        LOFT_TOLD_AT(cx);
+        fputc('\n', stderr);
+    }
+}
+
+/* A free of store `nr` was asked for, whether it lives or not. */
+static LOFT_COLD void loft_told_free_asked(loft_cx *cx, uint32_t nr) {
+    if (!loft_told_on(cx) || !loft_told_db) return;
+    fprintf(stderr, "[db] free #%u name=", (unsigned) nr);
+    LOFT_TOLD_AT(cx);
+    fprintf(stderr, " already_free=%s\n", cx->stores[nr].live ? "false" : "true");
+}
+
+/* The run's end: the most stores that lived at once beside what is left of them, `left`. */
+static LOFT_COLD void loft_told_end(loft_cx *cx, uint32_t left) {
+    if (!loft_told_on(cx) || loft_told_mode != 't') return;
+    fflush(stdout);
+    fprintf(stderr, "[timeline] SUMMARY: %llu allocs, %llu frees, peak %u concurrently-live (working set) \xe2\x80\x94 ",
+            (unsigned long long) loft_told_made, (unsigned long long) loft_told_freed, (unsigned) loft_told_peak);
+    if (left) fprintf(stderr, "%u user store(s) LEAKED \xe2\x80\x94 see the leak warning for which\n", (unsigned) left);
+    else fputs("NO leak (every user store freed)\n", stderr);
+}
+
+#ifndef LOFT_SHIM_UNIT
+/* A record store asked for by a compiled program: its type, and the reference that stood in its place. */
+static LOFT_COLD void loft_told_database(loft_cx *cx, const loft_ref *var, uint32_t bytes, uint16_t tp) {
+    if (!loft_told_on(cx) || !loft_told_db) return;
+    fprintf(stderr, "[db] OpDatabase db_tp=%u name=%s", (unsigned) tp, tp < loft_ntn ? loft_tn[tp] : "?");
+    LOFT_TOLD_AT(cx);
+    fprintf(stderr, " db=#%u@%u,%u size=%u\n", (unsigned) var->store_nr, (unsigned) var->rec, (unsigned) var->pos, (unsigned) bytes);
+}
+static LOFT_COLD void loft_told_database_now(loft_cx *cx, const loft_ref *var) {
+    if (loft_told_on(cx) && loft_told_db) fprintf(stderr, "[db]   -> now #%u\n", (unsigned) var->store_nr);
+}
+#endif
+#endif
+
 static uint32_t loft_store_make(loft_cx *cx, int counted) {
     uint32_t nr = 0;
 #ifdef LOFT_HOSTED
@@ -1987,16 +2143,16 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
         return nr;
     }
 #endif
-#ifdef LOFT_STRICT_STORES
+#ifdef LOFT_NO_REUSE_ON
     /* `no_slot_reuse`: every slot below the floor was made once, and stays dead once freed. */
-    if (LOFT_NO_REUSE_ON) nr = cx->strict_floor;
+    if (LOFT_NO_REUSE_ON(cx)) nr = cx->strict_floor;
     else
 #endif
     if (cx->hint_table == cx->stores && cx->hint <= cx->nstores) nr = cx->hint;
     while (nr < cx->nstores && (cx->stores[nr].live || LOFT_STORE_SKIP(nr))) nr++;
-#ifdef LOFT_STRICT_STORES
-    if (LOFT_NO_REUSE_ON) cx->strict_floor = nr + 1;
-    if (LOFT_NO_REUSE_ON && nr >= 0xFFFF) {
+#ifdef LOFT_NO_REUSE_ON
+    if (LOFT_NO_REUSE_ON(cx)) cx->strict_floor = nr + 1;
+    if (LOFT_NO_REUSE_ON(cx) && nr >= 0xFFFF) {
         uint32_t live = 0, i;
         for (i = 0; i < cx->nstores; i++) live += cx->stores[i].live != 0;
         fprintf(stderr, "loft: store table exhausted by the checking mode, not by a leak: this run made 65535 "
@@ -2046,6 +2202,9 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
         s->serial = ++cx->stores_allocated;
         LOFT_TRACE("N %s %u\n", loft_trace_name(cx, s), s->size);
     }
+#ifdef LOFT_STORE_REPORT
+    loft_told_make(cx, nr);
+#endif
     return nr;
 }
 
@@ -2294,7 +2453,13 @@ static void loft_database_typed(loft_cx *cx, loft_ref *var, uint32_t bytes, uint
         memset(loft_at(cx, s, rec, 8), 0, bytes);
         return;
     }
+#if defined(LOFT_STORE_REPORT) && !defined(LOFT_SHIM_UNIT)
+    loft_told_database(cx, var, bytes, tp);
+#endif
     loft_database(cx, var, bytes);
+#if defined(LOFT_STORE_REPORT) && !defined(LOFT_SHIM_UNIT)
+    loft_told_database_now(cx, var);
+#endif
     LOFT_SET_KNOWN(cx->stores[var->store_nr], tp);
     loft_set_u32(cx, &cx->stores[var->store_nr], var->rec, 4, loft_tp_out(cx, tp));
 }
@@ -2315,7 +2480,13 @@ static void loft_database_wrapper(loft_cx *cx, const struct loft_tdesc_s *T, lof
         loft_set_u32(cx, &cx->stores[var->store_nr], var->rec, var->pos, 0);
         return;
     }
+#if defined(LOFT_STORE_REPORT) && !defined(LOFT_SHIM_UNIT)
+    loft_told_database(cx, var, bytes, tp);
+#endif
     loft_database(cx, var, bytes);
+#if defined(LOFT_STORE_REPORT) && !defined(LOFT_SHIM_UNIT)
+    loft_told_database_now(cx, var);
+#endif
     LOFT_SET_KNOWN(cx->stores[var->store_nr], tp);
     /* The root carries its type at byte 4, as `OpDatabase` writes it and the typed mint does
      * (`loft_database_typed`): `sizeof` of a reference reads it (`OpSizeofRef`), on the
@@ -2511,11 +2682,32 @@ static void loft_drop_leave(loft_cx *cx, loft_ref r, uint16_t tp) {
     if (loft_drop_own_root(cx, r, tp)) cx->stores[r.store_nr].released_root = 1;
 }
 
-static void loft_refree_fail(loft_cx *cx, uint32_t nr) {
-    char m[160];
+#ifdef LOFT_STORE_REPORT
+/* `by` and a place of the program, as a fault names one: the host's own position is a number, which it turns
+ * into a function and a line itself. */
+static LOFT_COLD void loft_place_text(char *to, size_t room, const char *by, const loft_free_site *w) {
+#ifdef LOFT_STRICT_AT
+    snprintf(to, room, "%s pc=%u", by, (unsigned) w->line);
+#else
+    if (w->fn && *w->fn) snprintf(to, room, "%s `%.80s` %.80s line %u", by, w->fn, w->file, (unsigned) w->line);
+#endif
+}
+#endif
+
+static LOFT_COLD void loft_refree_fail(loft_cx *cx, uint32_t nr) {
+    char m[600], first[200] = "", again[200] = "; LOFT_REFREE_FAILS=1 names the line of each free";
+#ifdef LOFT_STORE_REPORT
+    /* `Stores::refuse_refree` names both frees: the first is the one that is right, or not. */
+    const loft_free_site *w = loft_freed_site(cx, nr);
+    if (w && w->line) {
+        loft_free_site here = loft_site_here(cx);
+        loft_place_text(first, sizeof first, " freed", w);
+        loft_place_text(again, sizeof again, ", freed again", &here);
+    }
+#endif
     snprintf(m, sizeof m,
-             "a store was freed twice: store #%u (a defect in the loft compiler; please report it)",
-             (unsigned) nr);
+             "a store was freed twice: store #%u%s%s (a defect in the loft compiler; please report it)",
+             (unsigned) nr, first, again);
     /* `@C66`, `@C80`: a production run never exits, an internal error included.  The fault is
      * logged and the run goes on; the caller then returns without freeing — the refusal
      * `@FR-H-FreeTwice` states — as the interpreter's `raise_runtime` does in production. */
@@ -2542,8 +2734,8 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
     if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores) return;
     if (cx->sp_n && loft_slice_give(cx, r.store_nr)) return;
     loft_store_t *s = &cx->stores[r.store_nr];
-#ifdef LOFT_STORE_FREE_ASKED
-    LOFT_STORE_FREE_ASKED(r.store_nr, s->live);
+#ifdef LOFT_STORE_REPORT
+    loft_told_free_asked(cx, r.store_nr);
 #endif
 #ifdef LOFT_DOUBLE_FREE
     if (!s->pinned && !s->live) loft_note_double_free(cx, r.store_nr);
@@ -2576,18 +2768,21 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
     /* `@PLN206 P4c` — the store's final content, for `scripts/store_diff.py`. */
     loft_store_dump_one(cx, s);
 #endif
+#ifdef LOFT_STORE_REPORT
+    loft_told_free(cx, r.store_nr);
+#endif
     s->live = 0;
     loft_store_freed(cx, r.store_nr);
-#if defined(LOFT_DOUBLE_FREE)
+#if defined(LOFT_DOUBLE_FREE) || defined(LOFT_STORE_REPORT)
     loft_note_free(cx, r.store_nr);
 #elif defined(LOFT_STRICT_STORES)
     if (LOFT_STRICT_ON) loft_note_free(cx, r.store_nr);
 #endif
-#ifdef LOFT_STRICT_STORES
+#ifdef LOFT_NO_REUSE_ON
     /* `Stores::trim_free_top`, as the interpreter's strict mode keeps it: a freed TOP slot
      * lowers the floor, down past every dead slot under it, so the next store takes that
      * number again — a run that frees and re-makes in a loop stays within the table. */
-    if (LOFT_NO_REUSE_ON && r.store_nr + 1u == cx->strict_floor)
+    if (LOFT_NO_REUSE_ON(cx) && r.store_nr + 1u == cx->strict_floor)
         while (cx->strict_floor > 0 && !cx->stores[cx->strict_floor - 1].live) cx->strict_floor--;
 #endif
     LOFT_TRACE("F %s\n", loft_trace_name(cx, s));

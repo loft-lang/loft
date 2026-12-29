@@ -48,6 +48,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 30 | An installed loft in loft needs the C runtime's sources and `index/features.json` beside `default/`. | `make install` puts both in `share/loft` |
 | 31 | A `[sandbox]` list over several lines is refused, by both compilers now, though every other list of a `loft.toml` may be written so (loft#3175). | Left as it is: it is safe and says how to write it. Reading such a list is a small change in both |
 | 32 | A library may ask for a process of its own, or another machine (`[library] placement`, `PLACEMENT.md`; 3,010 lines of Rust in `src/lib_placement/`). Loft in loft runs every library inside, as the Rust does on Windows and under `--native`. | `LOFT_REQUIRE_PLACEMENT` refuses that and names the library; without it the program runs without the isolation. Written again before the Rust goes, or dropped from the Rust first? |
+| 33 | 285 switches of the Rust put a cure off, so that a test can show the fault once more, or an improvement, to compare speed. Loft in loft has few of them. | They leave with the Rust: a guard says which commit it was red at, and an improvement is compared between two builds. One that a released page of the manual names stays |
 | 18 | `delete`, `rmdir` and `move` still look for a second spelling, which a suite cell pins (R19). | Left as it is |
 | 19 | `scripts/claim.py` uses GraphQL, which a cloud session is refused. | The script uses REST |
 

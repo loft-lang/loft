@@ -34,8 +34,8 @@ pub fn asks(def: const ir::Definition) -> boolean {
   }
 }
 
-// The live stores made after `mark`, as rows of one type each: the most first, then by type.
-pub fn rows_since(b: const ir::Bundle, mark: integer) -> vector<text> {
+// The live stores made after `mark`, one row for each type: the most first, then by type.
+fn left_since(mark: integer) -> vector<Row> {
   rows: vector<Row> = [];
   for nr in 0..crt::nstores() {
     if !crt::store_live(nr) || crt::store_serial(nr) <= mark {
@@ -57,13 +57,32 @@ pub fn rows_since(b: const ir::Bundle, mark: integer) -> vector<text> {
   for r in rows {
     most_first += [Row { known: r.known, count: r.count }];
   }
+  [for r in most_first { r }]
+}
+
+// The same as `Type×N`, without those only the compiler has a name for.
+pub fn rows_since(b: const ir::Bundle, mark: integer) -> vector<text> {
   out: vector<text> = [];
-  for r in most_first {
+  for r in left_since(mark) {
     t = b.types[r.known];
     if t == null || t.name.starts_with("__") {
       continue;
     }
     out += ["{t.name.replace("main_vector<", "vector<")}×{r.count}"];
+  }
+  out
+}
+
+// The same as a program's own report names them, five at most (`kt=7 V×2, kt=9 W×1`), after how many there are.
+pub fn report_since(b: const ir::Bundle, mark: integer) -> text {
+  rows = left_since(mark);
+  out = REPORT;
+  for r in rows {
+    if r#index == 5 {
+      out += " ... and {len(rows) - 5} more";
+      break;
+    }
+    out += "{if r#index > 0 { ", " } else { "" }}kt={r.known} {b.types[r.known]?.name ?? "?"}×{r.count}";
   }
   out
 }

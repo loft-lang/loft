@@ -354,6 +354,19 @@ fn place_of(self: state::State, pc: integer) -> text {
   "`{self.names[d] ?? "?"}` {file.split('/')[-1] ?? file} line {self.call_line(pc)} (pc={pc})"
 }
 
+// The fault `why` with each `pc=<position>` the runtime wrote as the function and the line it is at.
+pub fn with_places(self: state::State, why: text) -> text {
+  if !why.starts_with("a store was freed twice") { return why; }
+  out = "";
+  for part in why.replace(" pc=", "\n").split('\n') {
+    if part#index == 0 { out = part; continue; }
+    digits = 0;
+    for c in part { if c < '0' || c > '9' { break; } digits += 1; }
+    out += " {self.place_of(part[..digits] as integer? ?? 0)}{part[digits..]}";
+  }
+  out
+}
+
 // The uses of a freed store since the last telling (`keys::strict_store_violation`).  The
 // runtime does not say whether an access read or wrote, nor which variable's end freed the store.
 pub fn tell_strict(self: state::State) {

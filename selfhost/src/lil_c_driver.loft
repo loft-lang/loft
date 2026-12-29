@@ -126,6 +126,15 @@ pub fn cc_flags(tier: integer) -> vector<text> {
       flags += ["-D{name}"];
     }
   }
+  // A run that tells of its stores (`LOFT_STORES`, `LOFT_TRACE_DB`), or gives no number out twice, asks itself
+  // which; one that frees a store twice names both places (`LOFT_REFREE_FAILS`).
+  if "{env_variable("LOFT_STORES") ?? ""}{env_variable("LOFT_TRACE_DB") ?? ""}{env_variable("LOFT_NO_SLOT_REUSE") ?? ""}{env_variable("LOFT_REFREE_FAILS") ?? ""}" != "" {
+    flags += ["-DLOFT_STORE_REPORT"];
+  }
+  // `LOFT_TRACE_ASSERTS=<path>`: the program adds the place of each assert it runs to that file.
+  if env_variable("LOFT_TRACE_ASSERTS") != null {
+    flags += ["-DLOFT_ASSERT_TRACE"];
+  }
   // These two are on for any value, as the interpreter reads them.
   for name in ["LOFT_DOUBLE_FREE", "LOFT_LEAK_SITES"] {
     if env_variable(name) != null {

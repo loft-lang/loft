@@ -974,8 +974,9 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     } else {
       fill_run::run_def(b, img, s, d)
     };
-    fault = !ok || s.fault != "";
-    fault_msg = s.fault;
+    // (Under `--dev-soft-halt` a test that went on past a fault failed, as the run of a program ends with 1.)
+    fault = !ok || s.fault != "" || s.softened;
+    fault_msg = if s.fault == "" && s.softened { "runtime error" } else { s.fault };
     asked = !fault && lil_test_leaks::asks(def);
     strict_viol = crt::strict_violations();
     leaked = if asked { crt::live_stores() - live_before } else { 0 };
@@ -986,7 +987,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     }
     if strict_stores && !fault && (strict_viol > 0 || leaked > 0) {
       if leaked > 0 {
-        eprintln("[strict-store] NEVER FREED: {leaked} stores not freed at program exit");
+        eprintln("[strict-store] NEVER FREED: {leaked}{lil_test_leaks::report_since(b, mark)}");
       }
       eprintln("[strict-store] FAILED: {strict_viol + leaked} store-lifetime violation(s)");
     }
@@ -1323,7 +1324,10 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     lil_fault::shown(s, b.data.definitions, lil_fault::program_root(canonical_path(prog_path)))
   } else { "" };
   strict_viol = crt::strict_violations();
-  leaked = if ok && fault == "" && strict_stores { crt::live_stores() - live_before } else { 0 };
+  // (`@FR-H-FreeAll`: what a program that returned did not give back, by type.)
+  leaked = if ok && fault == "" { crt::live_stores() - live_before } else { 0 };
+  left = if leaked > 0 { lil_test_leaks::report_since(b, mark) } else { "" };
+  crt::told_end(leaked);
   leaked_texts = if leak_check || strict_stores || text_tl_on { crt::live_texts() - texts_before } else { 0 };
   if text_tl_on {
     crt::text_tl_summary();
@@ -1333,7 +1337,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::test_arm(false);
   crt::set_store_limit(0);
   crt::leave_source_dir();
-  went_on = crt::had_fatal();
+  went_on = crt::had_fatal() || s.softened;
   crt::program_run(false);
   // `exit(code)` says nothing; its low byte is the program's code (`@FR-F-Exit`, @C208).
   if fault.starts_with("exit(") {
@@ -1345,10 +1349,13 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   }
   if strict_stores && (strict_viol > 0 || leaked > 0) {
     if leaked > 0 {
-      eprintln("[strict-store] NEVER FREED: {leaked} stores not freed at program exit");
+      eprintln("[strict-store] NEVER FREED: {leaked}{left}");
     }
     eprintln("[strict-store] FAILED: {strict_viol + leaked} store-lifetime violation(s)");
     return 1;
+  }
+  if leaked > 0 {
+    eprintln("Warning: {leaked}{left}");
   }
   if leaked_texts > 0 && (leak_check || strict_stores || (env_variable("LOFT_TEXT_TIMELINE") ?? "") == "fail") {
     eprintln("Warning: {leaked_texts} text buffer(s) not freed at program exit");
@@ -1363,6 +1370,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
 // is 1 when one failed, or what `exit` was given.
 fn run_its_functions(b: ir::Bundle, img: ir::RunImage, ann: lil_test_ann::Annotations, root: text) -> integer {
   failed = 0;
+  softened = false;
   for d in discover_tests(b, false, lil_test_ann::Selector { path: "", has_filter: false, names: [] }) {
     name = b.data.definitions[d]!.name[2..];
     crt::strict_reset();
@@ -1372,6 +1380,7 @@ fn run_its_functions(b: ir::Bundle, img: ir::RunImage, ann: lil_test_ann::Annota
     ok = fill_run::run_def(b, img, s, d) && s.fault == "";
     fault = s.fault;
     lil_fault::logged(s, b.data.definitions);
+    softened = softened || s.softened;
     shown = if ok || fault.starts_with("not carried") { "" } else { lil_fault::shown(s, b.data.definitions, root) };
     crt::release_stores_since(mark);
     s.free_state();
@@ -1388,7 +1397,7 @@ fn run_its_functions(b: ir::Bundle, img: ir::RunImage, ann: lil_test_ann::Annota
       failed += 1;
     }
   }
-  if failed > 0 { 1 } else { 0 }
+  if failed > 0 || softened { 1 } else { 0 }
 }
 
 // A program compiled from `texts`, which hold its own file first, to go on running open (`lil_reload`).

@@ -179,6 +179,12 @@ fn c_strict_enabled() -> integer;
 fn c_trace_db() -> integer;
 #c "loft_crt_trace_db" "int64_t()"
 
+fn c_told_stores() -> integer;
+#c "loft_crt_told_stores" "int64_t()"
+
+fn c_told_end(left: integer);
+#c "loft_crt_told_end" "void(int64_t)"
+
 fn c_watch_step(pc: integer) -> integer;
 #c "loft_crt_watch_step" "int64_t(int64_t)"
 
@@ -468,6 +474,16 @@ pub fn strict_on() -> boolean {
 // frees, the interpreter the others, for it has the types by name.
 pub fn trace_db() -> boolean {
   c_trace_db() != 0
+}
+
+// Is each store told of as it is made and given back (`LOFT_STORES`: `log`, `warn` or `timeline`)?
+pub fn told_stores() -> boolean {
+  c_told_stores() != 0
+}
+
+// The last line of a `timeline`, of a run that left `left` of the program's stores.
+pub fn told_end(left: integer) {
+  c_told_end(left);
 }
 
 // The next operator starts at `pc`: how many uses of a freed store wait to be told.

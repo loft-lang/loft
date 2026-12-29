@@ -2090,7 +2090,7 @@ static void loft_cx_end(loft_cx *cx) {
 #if defined(LOFT_HALT_RELEASE)
     free(cx->held);
 #endif
-#if defined(LOFT_STRICT_STORES) || defined(LOFT_DOUBLE_FREE)
+#if defined(LOFT_STRICT_STORES) || defined(LOFT_DOUBLE_FREE) || defined(LOFT_STORE_REPORT)
     free(cx->freed_at);
 #endif
 #if defined(LOFT_LEAK_SITES)

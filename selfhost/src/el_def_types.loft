@@ -411,7 +411,8 @@ fn check_declared_size(e: el::El, d: integer, width: integer, at: integer) {
     return;
   }
   range = spec.max - spec.min + 1;
-  codes = 1 << (8 * width);
+  // (Eight bytes hold every range: the shift that counts their codes is outside what `<<` takes.)
+  codes = if width >= 8 { 0 } else { 1 << (8 * width) };
   // `@FR-L-Narrow`: a declared width must hold the range's codes, one more when the type is nullable.
   // loft#1501: a `size(n)` too narrow for the declared limit is refused, not left to lose values.
   if width >= 8 || range + (if nullable { 1 } else { 0 }) <= codes {
