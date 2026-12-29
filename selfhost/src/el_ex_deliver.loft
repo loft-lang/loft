@@ -1465,7 +1465,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     return code;
   }
   // A `null` or diverging (`@FR-C-Never`) tail answers the sentinel and delivers nothing into the buffer.
-  if el_ex_copy::null_sentinel_tail(e, code) || el_ex_copy::halt_tail(e, tail) {
+  // (So does a written `return null`.)
+  returned_null = match tail { NdReturn { inner: rnull } => match el_ir::unspan(rnull) { NdNull => true, NdCall { def_nr: rnd, args: rna } => len(rna) == 0 && el::def(e, rnd).name == "OpNullRefSentinel", _ => false }, _ => false };
+  if returned_null || el_ex_copy::null_sentinel_tail(e, code) || el_ex_copy::halt_tail(e, tail) {
     return code;
   }
   // A body ending in a `return` that delivered into the buffer itself (`return q ?? […]`:

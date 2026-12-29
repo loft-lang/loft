@@ -2456,6 +2456,18 @@ fn assignment_through_present(e: el::El, vars: el_vars::Vars, at: integer, fixed
   null
 }
 
+// Is the target `x#lock`, which is no place any more?  It is said so here.
+fn writes_removed_lock(e: el::El, target: integer) -> boolean {
+  match e.p.nodes[target] {
+    SVarAttr { at, var, attr, arg, tp } => {
+      if attr != "lock" || arg != null || tp != null { return false; }
+      if !e.first_pass { el::error_past(e, at + 3, el_ex_null::lock_removed(var)); }
+      true
+    },
+    _ => false
+  }
+}
+
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
   if rhs != null && var_override < 0 {
     through = assignment_through_present(e, vars, at, fixed, op, target_in, rhs!);
@@ -3072,6 +3084,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
+    if writes_removed_lock(e, target_in) { return ex(ir::NdNull, ir::TyVoid); }
     el::refuse(e, "an assignment to a place that is not a plain local");
     return ex(ir::NdNull, ir::TyVoid);
   }

@@ -150,6 +150,7 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
   } else if s.native >= 0 {
     idx = s.native;
     s.native = -1;
+    if s.stopped { return false; }
     if trace {
       eprintln("at {s.code_pos} sp {s.stack_pos} native {img.natives[idx] ?? ""}");
     }
@@ -168,7 +169,7 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
         s.stack_pos = ctx.regs[0] ?? 0;
         if len(ctx.pjobs) > jobs {
           s.code_pos = ctx.regs[1] ?? 0;
-          s.enter(-1, back);
+          s.enter(state::worker_at(s.code_pos), back);
           s.par_depths += [s.depth];
         }
       }
@@ -380,8 +381,12 @@ fn par_block(img: ir::RunImage, s: state::State) {
   }
 }
 
-// The program's `main` run to its end; false with the reason in `s.fault` where it stops.
-pub fn run_main(img: ir::RunImage, s: state::State) -> boolean {
+// The program's `main` run to its end; false with the reason in `s.fault` where it stops.  One that
+// takes the program's arguments, or answers a value through a buffer, is entered as `run_def` does.
+pub fn run_main(b: ir::Bundle, img: ir::RunImage, s: state::State) -> boolean {
+  if len(b.data.definitions[img.main]?.attributes ?? []) > 0 {
+    return run_def(b, img, s, img.main);
+  }
   end = len(img.code);
   s.code_pos = end;
   s.fn_call(img.main, 0, img.starts[img.main] ?? 0);

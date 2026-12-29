@@ -1206,16 +1206,18 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // An arm block answering a written `null` (a variant arm with bindings): its tail is
         // the result's null and the block is typed as the result.
         out[a#index].code = replace_block_null(a.code, nl!, result);
-      } else if hn != null && el_ex_if::ends_in_halt(e, a.code) {
-        // `@FR-C-Never`: the halt, then a value of the result type no run reaches.
+      } else if (hn != null && el_ex_if::ends_in_halt(e, a.code)) || (nl != null && el_convert::yields_only_null(e, a.code)) {
+        // `@FR-C-Never`: the halt, then a value of the result type no run reaches; and an arm whose
+        // every path answers `null` or leaves keeps its code, the result's null behind it (`@FR-N-Join`).
+        behind = if el_ex_if::ends_in_halt(e, a.code) { hn } else { nl };
         out[a#index].code = match a.code {
           NdBlock { block } => {
             hb = block[0];
-            hb.operators += [hn!];
+            hb.operators += [behind!];
             hb.result = [result];
             ir::NdBlock { block: [hb] }
           },
-          _ => el_ir::v_block([a.code, hn!], result, "halt")
+          _ => el_ir::v_block([a.code, behind!], result, "halt")
         };
       }
     }

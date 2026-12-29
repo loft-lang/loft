@@ -71,6 +71,7 @@ use el_def_place_return;
 use per_file;
 use el_headers;
 use el_ex_text_return;
+use el_exposed_write;
 use el_ex_substitute;
 use abstract_alias;
 
@@ -1970,6 +1971,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
     e.b.data.definitions[e.context].code = [code];
     el_ex_assign::refuse_unmarked_foreign_return(e, vars, code, el::after_node(e, body!));
+    el_exposed_write::warn(e, vars, code);
     // The return-promotion verdicts Rust's `ref_return` takes on this body, for the route gate.
     el_retpromo::report(e, vars, code, body!, el_retpromo::body_end(e, body!), inferred: infers && e.first_pass);
     if e.first_pass {
