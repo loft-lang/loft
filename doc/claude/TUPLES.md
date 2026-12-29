@@ -980,4 +980,4 @@ fn main() {
   L2 nested field patterns tracked in PLANNING.md
 - [PLANNING.md](PLANNING.md) — T1 backlog
 - `src/parser/control.rs` — `parse_match`, `parse_scalar_match`, `parse_vector_match`
-- `src/data.rs` — `Type::Tuple`, `Value::TupleGet`, `Value::TuplePut`
+- `src/data/types.rs`, `src/data/value.rs` — `Type::Tuple`, `Value::TupleGet`, `Value::TuplePut`

@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index bd2257bdf9..3994dbcdea 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -9024,8 +9024,8 @@ impl Data {
+diff --git a/src/data/operators.rs b/src/data/operators.rs
+--- a/src/data/operators.rs
++++ b/src/data/operators.rs
+@@ -605,8 +605,8 @@ impl Data {
      pub fn is_hook_key(name: &str) -> bool {
          name.ends_with(Self::DROP_SUFFIX)
              || name.ends_with(Self::COPY_SUFFIX)

@@ -541,7 +541,7 @@ An element at `idx` with ideal slot `ideal` moves to `hole` when `d_hole < d_idx
 collection on both backends (interpreter + `--native`). The `Radix(u16,
 Vec<u16>)` variant of `Parts` is the schema-level marker — content type nr
 plus the coordinate key field indices; the runtime `Type::Radix(content,
-coord_fields, deps)` (`src/data.rs`) mirrors it. This was renamed from
+coord_fields, deps)` (`src/data/types.rs`) mirrors it. This was renamed from
 `Spatial` to `Radix` (storage-honest — the language keyword stays `spatial`).
 
 The backing structure is a **store-backed binary PATRICIA/radix tree**

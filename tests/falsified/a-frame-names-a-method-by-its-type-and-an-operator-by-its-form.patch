@@ -1,8 +1,7 @@
-diff --git a/src/data.rs b/src/data.rs
-index 5456fcf4bb..03fe734dbd 100644
---- a/src/data.rs
-+++ b/src/data.rs
-@@ -6111,7 +6111,7 @@ impl Definition {
+diff --git a/src/data/definition.rs b/src/data/definition.rs
+--- a/src/data/definition.rs
++++ b/src/data/definition.rs
+@@ -1845,7 +1845,7 @@ impl Definition {
      /// `Money.plus`), any other key as it is.
      #[must_use]
      pub fn trace_name(&self) -> String {
