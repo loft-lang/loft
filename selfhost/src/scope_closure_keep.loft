@@ -28,6 +28,7 @@ use scope_closure_copy;
 use scope_called_closures;
 use scope_phase;
 use scope_mixed_names;
+use scope_wrapped_builds;
 use scope_capture_takeover;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
@@ -981,6 +982,11 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   for r in scope_mixed_names::frame_builds(b, f, code) {
     if !scope_scan::list_has_key(out.given, r) {
       out.given += [scope_scan::VarList { v: r, items: [] }];
+    }
+  }
+  for m in scope_wrapped_builds::moved(b, f, code) {
+    if !scope_scan::list_has_key(out.given, m.v) {
+      out.given += [m];
     }
   }
   confined = pass_confined_records(b, f, code);

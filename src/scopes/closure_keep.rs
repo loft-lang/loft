@@ -1401,6 +1401,9 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         given: super::called_closures::given_builds(data, function, code),
         ..ClosureKeep::default()
     };
+    for (r, backings) in super::wrapped_builds::moved(data, function, code) {
+        out.given.entry(r).or_insert(backings);
+    }
     // What the record captured stays with the frame, so no backing goes along.
     for (record, _) in super::mixed_names::frame_builds(data, function, code) {
         out.given.entry(record).or_default();
