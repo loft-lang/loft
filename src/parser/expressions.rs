@@ -10524,50 +10524,8 @@ use a separate collection or add after the loop"
             // a base that is not a `Var` of the stash's struct never qualifies.
             let target = self.last_field_target.take();
             let resolved = target.and_then(|(sd, field, read_count)| {
-                let base_var = match code.unspan() {
-                    Value::Call(_, args) => match args.first().map(Value::unspan) {
-                        Some(Value::Var(r)) => Some(*r),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let base_ok = base_var.is_some_and(
-                    |r| matches!(self.vars.tp(r), Type::Reference(bsd, _) if *bsd == sd),
-                );
-                if !base_ok {
-                    return None;
-                }
-                let has = |right: &str| {
-                    self.member_access
-                        .get(&(sd, field.clone()))
-                        .is_some_and(|l| l.iter().any(|t| t.ends_with(right)))
-                };
-                // @PLN86 F6 — a `+=` to an `#append`-linked field is an APPEND
-                // (grow the collection); otherwise an `#update`-linked write is
-                // an UPDATE (F5).  Neither → the coarse 2.4 reject.
-                // `@FR-Cap-Write`: `r = append ⟹ m : collection` — a scalar `+=`
-                // changes the value in place, an UPDATE, whatever link it carries
-                // (`@FR-Cap-Write`: `m.sc += 1` is no append).
-                let collection = {
-                    let a = self.data.attr(sd, &field);
-                    a != usize::MAX
-                        && matches!(
-                            self.data.attr_type(sd, a).base(),
-                            Type::Vector(..)
-                                | Type::Hash(..)
-                                | Type::Sorted(..)
-                                | Type::Index(..)
-                                | Type::Radix(..)
-                                | Type::Trie(..)
-                        )
-                };
-                if op == "+=" && collection && has("#append") {
-                    Some((sd, field, read_count, true))
-                } else if has("#update") {
-                    Some((sd, field, read_count, false))
-                } else {
-                    None
-                }
+                let is_append = self.right_of_write(code, sd, &field, op)?;
+                Some((sd, field, read_count, is_append))
             });
             if let Some((sd, field, read_count, is_append)) = resolved {
                 let ctx = self.context;
@@ -10588,6 +10546,139 @@ use a separate collection or add after the loop"
             } else {
                 self.sandbox_raw_writes.entry(self.context).or_insert(pos);
             }
+        }
+    }
+
+    /// `@FR-Cap-Write` — the right a write with `op` to the place `code` needs, where that place is
+    /// the member `field` of the record `sd` and carries it: `Some(true)` for `append`,
+    /// `Some(false)` for `update`, `None` where the member grants neither.
+    fn right_of_write(&self, code: &Value, sd: u32, field: &str, op: &str) -> Option<bool> {
+        let base_var = match code.unspan() {
+            Value::Call(_, args) => match args.first().map(Value::unspan) {
+                Some(Value::Var(r)) => Some(*r),
+                _ => None,
+            },
+            _ => None,
+        };
+        // A record that may be absent carries the rights of its fields as any other does.
+        let base_ok = base_var.is_some_and(
+            |r| matches!(self.vars.tp(r).base(), Type::Reference(bsd, _) if *bsd == sd),
+        );
+        if !base_ok {
+            return None;
+        }
+        let has = |right: &str| {
+            self.member_access
+                .get(&(sd, field.to_string()))
+                .is_some_and(|l| l.iter().any(|t| t.ends_with(right)))
+        };
+        // @PLN86 F6 — a `+=` to an `#append`-linked field is an APPEND
+        // (grow the collection); otherwise an `#update`-linked write is
+        // an UPDATE (F5).  Neither → the coarse 2.4 reject.
+        // `@FR-Cap-Write`: `r = append ⟹ m : collection` — a scalar `+=`
+        // changes the value in place, an UPDATE, whatever link it carries
+        // (`@FR-Cap-Write`: `m.sc += 1` is no append).
+        let a = self.data.attr(sd, field);
+        let collection =
+            a != usize::MAX && super::vectors::is_collection(self.data.attr_type(sd, a).base());
+        if op == "+=" && collection && has("#append") {
+            Some(true)
+        } else if has("#update") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Is `place` a variable or a part read out of one?  What a function answers is neither,
+    /// whatever variables it was given.
+    fn read_from_variable(&self, place: &Value) -> bool {
+        match place.unspan() {
+            Value::Var(_) => true,
+            Value::Call(op, args) => {
+                self.data.def(*op).is_operator()
+                    && args.first().is_some_and(|a| self.read_from_variable(a))
+            }
+            _ => false,
+        }
+    }
+
+    /// The member of a record that `place` reads from a variable, and the record.
+    fn member_read(&self, place: &Value) -> Option<(u32, String)> {
+        let Value::Call(op, args) = place.unspan() else {
+            return None;
+        };
+        let [base, Value::Int(offset), ..] = args.as_slice() else {
+            return None;
+        };
+        let Value::Var(v) = base.unspan() else {
+            return None;
+        };
+        let Type::Reference(sd, _) = self.vars.tp(*v).base() else {
+            return None;
+        };
+        if self.data.def(*op).name() != "OpGetField" {
+            return None;
+        }
+        let known = self.data.def(*sd).known_type();
+        self.data
+            .def(*sd)
+            .attributes()
+            .iter()
+            .find(|a| i32::from(self.database.position(known, &a.name)) == *offset)
+            .map(|a| (*sd, a.name.clone()))
+    }
+
+    /// `@FR-Cap-Write` — a sandboxed function calls `callee`, a library function that writes the
+    /// list `place` it is called on.  The line is that of `place += […]`: the host's list is
+    /// changed under the `update` right of the field that holds it, and refused otherwise; one
+    /// the function made is its own (`@FR-Cap-Own`).
+    pub(crate) fn judge_list_write(&mut self, callee: &str, place: &Value, tp: &Type) {
+        if !self.in_sandbox || self.first_pass {
+            return;
+        }
+        let hosts = match place.unspan() {
+            Value::Var(v) => self.whole_write_is_host_owned(*v, "+="),
+            // A list no variable names is the answer of a function or a literal: the host's where
+            // its type says it lies in what a parameter reaches.
+            other if !self.read_from_variable(other) => {
+                let args = self.given_params();
+                tp.depend()
+                    .into_iter()
+                    .any(|d| self.root_aliases_argument(d, &args))
+            }
+            other => self.raw_write_is_host_owned(other),
+        };
+        if !hosts {
+            return;
+        }
+        let ctx = self.context;
+        let pos = *self.lexer.peek_pos();
+        if let Some((sd, field)) = self.member_read(place)
+            && self.right_of_write(place, sd, &field, "=") == Some(false)
+        {
+            // Naming the field to write it is no read of it.
+            if let Some(reads) = self.sandbox_field_reads.get_mut(&ctx) {
+                for t in self
+                    .member_access
+                    .get(&(sd, field.clone()))
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| t.ends_with("#read"))
+                {
+                    if let Some(at) = reads.iter().rposition(|(r, _)| r == t) {
+                        reads.remove(at);
+                    }
+                }
+            }
+            self.sandbox_field_updates
+                .entry(ctx)
+                .or_default()
+                .push((sd, field, pos));
+        } else {
+            self.sandbox_list_writes
+                .entry(ctx)
+                .or_insert_with(|| (callee.to_string(), pos));
         }
     }
 
@@ -15812,7 +15903,13 @@ use a separate collection or add after the loop"
             ));
         }
         self.frozen_through(node, true).map(|(field, value)| {
-            if value {
+            // A capture is a field of the closure's record; the author wrote the captured name.
+            if let Some((_, captured)) = field
+                .strip_prefix("__closure_")
+                .and_then(|rest| rest.split_once('.'))
+            {
+                format!("'{captured}', which the closure captured read-only,")
+            } else if value {
                 format!("value-const field '{field}'")
             } else {
                 format!("const field '{field}'")

@@ -433,6 +433,14 @@ fn check_sandboxed_syn_body(
   built_locals = collect_built_locals(p, work, param_names);
   links = links_made(p, work);
   walked = loops_walked(p, work);
+  for w in e.list_writes {
+    if w.d == dfn.def_nr {
+      refused = list_write_refusal(e, b, cap_info, dfn, def, prof, has_prof, pos_str, links, w);
+      if refused != null && !errors.contains(refused!) {
+        errors += [refused!];
+      }
+    }
+  }
 
   // Walk syntax nodes of the body for `par`/`parallel`, fn-refs, locked param overrides, reads & writes.
   work2: vector<integer> = [body_idx!];
@@ -574,8 +582,45 @@ fn check_sandboxed_syn_body(
   }
 }
 
+// `@FR-Cap-Write` — the refusal of a library function called on a list of the host's that it writes
+// (`v.sort()`), or null.  The line is that of `v += […]`: the host's list is changed under the
+// `update` right of the field that holds it, and one the function made is its own (`@FR-Cap-Own`).
+fn list_write_refusal(
+  e: el::El,
+  b: ir::Bundle,
+  cap_info: SyntaxCapInfo,
+  dfn: DesigFn,
+  def: ir::Definition,
+  prof: SandboxProfile,
+  has_prof: boolean,
+  pos_str: text,
+  links: vector<PlaceLink>,
+  w: el::ListWrite
+) -> text? {
+  hosts = if w.root == "" {
+    len([for h in w.held if reaches_parameter(def, links, h) { 1 }]) > 0
+  } else if w.whole {
+    name_written(def, links, w.root, "+=")
+  } else {
+    write_reaches_host(e, b, def, prof, has_prof, links, w.root)
+  };
+  if !hosts {
+    return null;
+  }
+  rights = if w.field == "" { [] } else { field_links_for(cap_info, w.holder, w.field, "#update") };
+  for tok in rights {
+    if !(has_prof && profile_allows(prof, tok)) {
+      return "{pos_str}: sandboxed `{dfn.fn_name}` writes host field `{w.field}`, which needs capability `{tok}` — not granted.";
+    }
+  }
+  if len(rights) > 0 {
+    return null;
+  }
+  "{pos_str}: sandboxed `{dfn.fn_name}` changes a list it was given with `{w.callee}` — a sandboxed script may not directly mutate host data.\n  fix: work on a copy (`c = v; c.{w.callee}(…);`), or let the host grant `update` on the field that holds the list."
+}
+
 fn raw_write_refusal(dfn: DesigFn, pos_str: text) -> text {
-  "{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements."
+  "{pos_str}: sandboxed `{dfn.fn_name}` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.\n  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.  A write through a link names no field: where the profile grants the field `r = &x.field` links to, write `x.field = …` itself."
 }
 
 // `@FR-Cap-Write` — the refusals of a write to the place `target`, by whatever form it is spelled.  Who

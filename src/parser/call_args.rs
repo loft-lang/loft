@@ -396,6 +396,9 @@ impl Parser {
             // carries the signature a program is judged by.
             let callee_is_op = self.data.def(d_nr).is_operator();
             if report && !self.first_pass && !callee_is_op {
+                if nr == 0 {
+                    self.note_list_call(d_nr, &actual_code, actual_type);
+                }
                 let attr = self.data.def(d_nr).attributes().get(nr);
                 let param_const = attr.is_some_and(|a| a.value_const);
                 let param = attr.map(|a| a.name.clone());

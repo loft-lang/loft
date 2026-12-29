@@ -50,6 +50,15 @@ digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` sti
 `as_long()` answers null when no `integer` holds the number, where it answered the largest one.
 `{v}`, which shows the variant and its fields, shows one field more, `digits` (loft#3359).
 
+**A `const` list is not sorted, reversed or spliced.**  `sort`, `reverse`, `insert` and `remove` on a list that
+came in as `const` changed the caller's list without a word; they are refused now, as `clear` is.  Work on a
+copy, `c = v; c.sort();`, or take the list without `const` (loft#3432).
+
+**A function under a `[sandbox]` policy does not sort, reverse or splice a list it was given.**  `sort`,
+`reverse`, `insert`, `remove` and `clear` on a parameter, on a field of one or through a link to one are refused
+at load, as `v += [9]` is.  Work on a copy, `c = v; c.sort();`, or let the policy grant `update` on the field that
+holds the list; an `append` right does not open them.
+
 **A variable, a list, a field and an answer are of the enum, never of one variant.**  `x: Dot = …`,
 `vector<Dot>`, `-> Dot`, `d: Dot` in a struct, a constant and a tuple's member are refused for a variant `Dot`
 of `Shape`: write `Shape`.  A parameter still takes one variant, and after `x = Dot { … }` both `x.r` and

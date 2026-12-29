@@ -696,6 +696,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         loc = outer_capture(e, lc.name);
         lc.own = if lv >= 0 || loc == null { el_rebind::own_here(vars, lc.name) } else { loc!.own };
         lc.linked = if lv >= 0 { el_vars::tp(vars, lv) is TyRefVar } else { loc != null && loc!.linked };
+        lc.constant = if lv >= 0 { el_types::names_callers_value(el_vars::tp(vars, lv)) && (vars.vars[lv].value_const || vars.const_view_vars.contains(lv)) } else { loc != null && loc!.constant };
         lc.present = !lc.linked && if lv >= 0 { vars.present.contains(lv) } else { loc != null && el_ex_proof::capture_present(e, vars, loc!) };
       }
       ctx = e.context;
@@ -1130,7 +1131,9 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
     // `@FR-B-Scope`: the slot bears the variable's own name, so two variables of one spelling are
     // two captures (loft#3017).
     slot = el_rebind::own_slot(e, d, c.name);
-    e.b.data.definitions[rd].attributes += [el::attribute(slot, ft)];
+    held = el::attribute(slot, ft);
+    held.value_const = c.constant;
+    e.b.data.definitions[rd].attributes += [held];
     note_shared_vector(e, rd, slot, c.tp);
     // (`synthesize_closure_record`, loft#1869: a captured function value keeps its closure
     // RECORD beside its number, a hidden shared pointer.)
