@@ -5168,7 +5168,7 @@ impl Parser {
                     // that means "no default".
                     let null_literal = self.lexer.peek_token("null");
                     let dflt_fn = self.default_fn_name(fn_name, arguments, &attr_name);
-                    if !matches!(typedef, Type::RefVar(_))
+                    if !matches!(typedef.base(), Type::RefVar(_))
                         && let Some(call) =
                             self.minted_default_again(&dflt_fn, arguments, &typedef, &dpos)
                     {
@@ -5220,10 +5220,7 @@ impl Parser {
                     // A `Rewritten(T)` marker wraps an untyped literal whose type is
                     // fixed by context later (e.g. `[]` parses as `Rewritten(Unknown)`);
                     // look through it so such a literal counts as unknown here.
-                    let dtype_concrete = match &dtype {
-                        Type::Rewritten(inner) => inner.as_ref(),
-                        other => other,
-                    };
+                    let dtype_concrete = dtype.peel_rewritten();
                     // A by-reference param (`&T`, `Type::RefVar`) is exempt: `convert`
                     // would ref-coerce the default into a `text_ref`-style block that
                     // takes `&Var(slot)` of the DEFINING frame — valid transiently at a
@@ -5235,7 +5232,7 @@ impl Parser {
                     if !typedef.is_unknown()
                         && !dtype_concrete.is_unknown()
                         && !matches!(t, Value::Null)
-                        && !matches!(typedef, Type::RefVar(_))
+                        && !matches!(typedef.base(), Type::RefVar(_))
                         && !self.convert(&mut t, &dtype, &typedef)
                     {
                         self.validate_convert("default value", &dtype, &typedef, &dpos);
@@ -5336,7 +5333,7 @@ impl Parser {
                     // The function's own reading of the default reports what is wrong with it.  This
                     // one is read where no local can live: `{ q = 4; q }` lost `q`.
                     let stopped = self.lexer.diagnostics().mark() != said;
-                    if mint && !matches!(typedef, Type::RefVar(_)) {
+                    if mint && !matches!(typedef.base(), Type::RefVar(_)) {
                         self.lexer.rewind_diagnostics(said);
                         self.note_default_lambdas(&dpos, named_before);
                     }
@@ -5352,7 +5349,7 @@ impl Parser {
                                 .unwrap_or_default();
                             t = Value::Call(d_nr, call_args);
                         }
-                    } else if !matches!(typedef, Type::RefVar(_)) && mint {
+                    } else if !matches!(typedef.base(), Type::RefVar(_)) && mint {
                         // Pass 1's signature is the one the function HAS, so pass 2 re-parses
                         // the body against those parameters rather than against a list
                         // recomputed from a tree that now resolves more names than pass 1's
@@ -5401,7 +5398,7 @@ impl Parser {
             if !self.first_pass
                 && typedef.is_unknown()
                 && val == Value::Null
-                && (!self.default || !matches!(typedef, Type::Vector(_, _)))
+                && (!self.default || !matches!(typedef.base(), Type::Vector(_, _)))
             {
                 diagnostic!(
                     self.lexer,
@@ -10133,10 +10130,7 @@ impl Parser {
     /// it is hoisted into delivers it at the field's type (loft#703), and that function
     /// converts its own result.
     fn convert_stored_default(&mut self, value: &mut Value, tp: &Type, a_type: &Type) {
-        let dtype_concrete = match tp {
-            Type::Rewritten(inner) => inner.as_ref(),
-            other => other,
-        };
+        let dtype_concrete = tp.peel_rewritten();
         if !self.first_pass
             && !a_type.is_unknown()
             && !dtype_concrete.is_unknown()
